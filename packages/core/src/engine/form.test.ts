@@ -529,6 +529,24 @@ describe("a linked default", () => {
     expect(given(dev)).toMatchObject({ size: "small", repos: ["dev-catalog", "shared"] })
   })
 
+  it("decides a bare `if` as a template does: an unticked box, 0 and an empty list are false", () => {
+    const spec = toyFormSpec([
+      field("Flag", { type: "bool" }),
+      field("Count", { type: "int", default: 0 }),
+      field("Names", { type: "list", default: [] }),
+      field("flagSays", { default: "{{ if .Flag }}on{{ else }}off{{ end }}" }),
+      field("countSays", { default: "{{ if .Count }}some{{ else }}none{{ end }}" }),
+      field("namesSay", { default: "{{ if .Names }}named{{ else }}unnamed{{ end }}" }),
+    ])
+    expect(given(formOf(spec))).toMatchObject({
+      flagSays: "off",
+      countSays: "none",
+      namesSay: "unnamed",
+    })
+    const set = enter(formOf(spec), { Flag: true, Count: 2, Names: ["a"] }, "person", NONE).form
+    expect(given(set)).toMatchObject({ flagSays: "on", countSays: "some", namesSay: "named" })
+  })
+
   it("takes the field's type from what it comes to, and is the field's error when it can't", () => {
     const spec = toyFormSpec([
       field("base", { type: "int", default: 8000 }),

@@ -26,6 +26,7 @@ A configuration error stops one block: the runbook opens, and the block shows th
 - [`generateFile="false"` writes nothing](#generatefilefalse-writes-nothing).
 - [Exit code 2 is a warning](#exit-code-2-is-a-warning): the blocks after a script that exits 2 can run.
 - [A sign-in block's `expect: skip` looks for a login](#a-sign-in-blocks-expect-skip-looks-for-a-login): a runbook test's step that skipped a sign-in block fails when the block finds a login.
+- [A bare `if` decides as a template does](#a-bare-if-decides-as-a-template-does): in a block's text, `{{ if .inputs.X }}` on an unchecked box, `0`, or an empty list or map takes its `{{ else }}` branch.
 
 To find `{{ }}` in your scripts, run this in the folder that holds your runbooks. It prints each line of a `command` prop that holds `{{`, and each line that holds `{{` in a file a block names with `path`:
 
@@ -67,6 +68,7 @@ A hit in an Inputs block's `boilerplate.yml` is expected: a form still fills in 
 | [TemplateInline writes its file on Generate](#templateinline-writes-its-file-on-generate) | Nothing |
 | [`generateFile="false"` writes nothing](#generatefilefalse-writes-nothing) | Nothing |
 | [Exit code 2 is a warning](#exit-code-2-is-a-warning) | Nothing |
+| [A bare `if` decides as a template does](#a-bare-if-decides-as-a-template-does) | Nothing |
 
 The sections below take the table's order: the changes that refuse a runbook or stop a block, then the one that warns, then the ones no check reports.
 
@@ -330,6 +332,12 @@ To update a test whose sign-in step expects `skip`:
 - If the test doesn't care, leave the step out.
 
 See [Testing sign-in blocks](/authoring/testing/#testing-sign-in-blocks).
+
+## A bare `if` decides as a template does
+
+Earlier versions read a bare reference in an `{{ if }}` in a block's text, such as its `title`, as true whenever it had any text, so `false`, `0`, `[]` and `{}` took the `{{ if }}` branch. Now it decides as a `<Template>` does: an unchecked box, `0`, and an empty string, list or map take the `{{ else }}` branch. A string field that holds the text `false` or `0` still takes the `{{ if }}` branch. See [Choosing a prop's text](/authoring/inputs-and-outputs/#choosing-a-props-text).
+
+To update, nothing, unless a runbook relied on the earlier reading. Then compare the value's text instead: `{{ if ne .inputs.X "" }}`.
 
 ## Saved sessions and settings
 

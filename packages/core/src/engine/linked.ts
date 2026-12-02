@@ -671,13 +671,16 @@ interface Reads {
   readonly lookup: LinkLookup
   readonly field: (path: ReadonlyArray<string>) => {
     readonly read: Linked<Held<FieldValue>> | undefined
-    readonly text?: string
+    readonly value?: FieldValue
   }
   readonly output: (block: BlockId, key: string) => Held<string> | "notRun" | undefined
 }
 
 function makeReads(lookup: LinkLookup): Reads {
-  const fields = new Map<string, { read: Linked<Held<FieldValue>> | undefined; text?: string }>()
+  const fields = new Map<
+    string,
+    { read: Linked<Held<FieldValue>> | undefined; value?: FieldValue }
+  >()
   const outputs = new Map<string, Held<string> | "notRun" | undefined>()
   return {
     lookup,
@@ -688,7 +691,7 @@ function makeReads(lookup: LinkLookup): Reads {
       const [name, ...keys] = path
       const read = lookup.field(name!)
       const at = read?._tag === "Ready" ? valueAt(reveal(read.value), keys) : undefined
-      const found = at === undefined ? { read } : { read, text: templateText(at) }
+      const found = at === undefined ? { read } : { read, value: at }
       fields.set(key, found)
       return found
     },
@@ -787,7 +790,7 @@ function partComesTo(
     const filled = fillWithin(
       code,
       {
-        input: (path) => reads.field(path).text,
+        input: (path) => reads.field(path).value,
         output: (block, key) => {
           const output = reads.output(block, key)
           return output === undefined || output === "notRun" ? undefined : reveal(output)
@@ -842,7 +845,7 @@ function readReference(
     return { _tag: "Read", sensitive: given.sensitive, root: text, text }
   }
   const name = reference.path[0]!
-  const { read, text } = reads.field(reference.path)
+  const { read, value } = reads.field(reference.path)
   if (read === undefined)
     return failed(
       `reads ${written(reference)}, but no field of this form, or of the forms it reads, is named "${name}"`,
@@ -854,9 +857,14 @@ function readReference(
     case "Rendering":
       return read
     case "Ready":
-      if (text === undefined)
+      if (value === undefined)
         return failed(`reads ${written(reference)}, which "${name}" doesn't hold`)
-      return { _tag: "Read", sensitive: read.value.sensitive, root: reveal(read.value), text }
+      return {
+        _tag: "Read",
+        sensitive: read.value.sensitive,
+        root: reveal(read.value),
+        text: templateText(value),
+      }
   }
 }
 

@@ -7,21 +7,24 @@
  *
  * - `{{ .inputs.<path> }}` and `{{ .outputs.<id>.<key> }}`: the value;
  * - `{{ if C }}`, `{{ else if C }}`, `{{ else }}` and `{{ end }}`, nested,
- *   C a reference or `eq` or `ne` of two operands, a reference with no
- *   value empty in C;
+ *   C a reference, true as Go's `if` decides (`isTemplateTrue`), or `eq`
+ *   or `ne` of two operands' text, a reference with no value empty in C;
  * - comments, string constants and the `{{-` and `-}}` trims.
  *
  * A sensitive value is `<redacted>`, an empty one empty (`maskOutput`), in
- * C too. Anything else stays as written: a reference with no value, any
- * other action, and every conditional of a text whose conditionals do not
- * pair. An action left as written trims nothing beside it.
+ * `eq` and `ne` too; a bare reference decides on the value itself, as the
+ * template a block renders does. Anything else stays as written: a
+ * reference with no value, any other action, and every conditional of a
+ * text whose conditionals do not pair. An action left as written trims
+ * nothing beside it.
  *
  * Markdown (`fillMarkdown`) is filled as the contract's Filling says: each
  * reference a hole, the author's text parsed, then each hole its value, as
  * text.
  */
-import { Result, Schema, SchemaIssue } from "effect"
+import { Redacted, Result, Schema, SchemaIssue } from "effect"
 import type { BlockId } from "@runbooks/blocks-core/contract"
+import { type FieldValue, isTemplateTrue, templateText } from "@runbooks/blocks-core/form"
 import { maskOutput, type OutputValue } from "../domain/exec/outputValues.ts"
 import type { TreeNode } from "./tree.ts"
 import { markdownTree } from "./markdown.ts"
@@ -35,11 +38,15 @@ import {
 } from "./valueTemplate.ts"
 
 /**
- * What a fill reads: the value a reference names, as text, `Redacted` when
- * it is sensitive, or undefined where it has none.
+ * What a fill reads: the value a reference names, `Redacted` when it is
+ * sensitive, or undefined where it has none. A form's value is as the form
+ * holds it (a bool, a number, a list, a map or text), so an `if` decides
+ * on it as a template does; an output is text.
  */
 export interface FillSources {
-  readonly input: (path: ReadonlyArray<string>) => OutputValue | undefined
+  readonly input: (
+    path: ReadonlyArray<string>,
+  ) => FieldValue | Redacted.Redacted<FieldValue> | undefined
   readonly output: (block: BlockId, key: string) => OutputValue | undefined
 }
 
@@ -411,16 +418,22 @@ function trim(items: Item[], evaluated: (holds: ActionHolds) => boolean): void {
 /** A value a template reads: `.inputs.<path>` (or a name, as `boilerplate` reads one), or `.outputs.<block>.<key>`. */
 export type Reference = Extract<ActionHolds, { readonly _tag: "Input" | "Output" }>
 
-function lookup(reference: Reference, sources: FillSources): OutputValue | undefined {
+function lookup(
+  reference: Reference,
+  sources: FillSources,
+): FieldValue | Redacted.Redacted<FieldValue> | undefined {
   return reference._tag === "Input"
     ? sources.input(reference.path)
     : sources.output(reference.block, reference.key)
 }
 
-/** A reference's value as text, a sensitive one `<redacted>`, or undefined where it has none. */
+/** A reference's value as a template prints it, a sensitive one `<redacted>`, or undefined where it has none. */
 function textOf(reference: Reference, sources: FillSources): string | undefined {
   const value = lookup(reference, sources)
-  return value === undefined ? undefined : maskOutput(value)
+  if (value === undefined) return undefined
+  return Redacted.isRedacted(value)
+    ? maskOutput(Redacted.make(templateText(Redacted.value(value))))
+    : templateText(value)
 }
 
 /** An operand's text: a reference with no value is empty, a sensitive one `<redacted>`. */
@@ -428,10 +441,18 @@ function operandText(operand: Operand, sources: FillSources): string {
   return operand._tag === "Constant" ? operand.text : (textOf(operand, sources) ?? "")
 }
 
+/** Whether an operand is true in an `if`, from its value in clear: a reference with no value is false. */
+function operandTrue(operand: Operand, sources: FillSources): boolean {
+  if (operand._tag === "Constant") return isTemplateTrue(operand.text)
+  const value = lookup(operand, sources)
+  if (value === undefined) return false
+  return isTemplateTrue(Redacted.isRedacted(value) ? Redacted.value(value) : value)
+}
+
 function isTrue(condition: Condition, sources: FillSources): boolean {
   switch (condition._tag) {
     case "Set":
-      return operandText(condition.operand, sources) !== ""
+      return operandTrue(condition.operand, sources)
     case "Compare":
       return (
         (operandText(condition.left, sources) === operandText(condition.right, sources)) ===

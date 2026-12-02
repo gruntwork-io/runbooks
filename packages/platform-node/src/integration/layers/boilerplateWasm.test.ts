@@ -9,6 +9,7 @@ import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Effect, Layer, ManagedRuntime, Result } from "effect"
+import { type FieldValue, isTemplateTrue } from "@runbooks/blocks-core/form"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import { WasmRuntime } from "@runbooks/core/services/WasmRuntime"
 import { nodeWasmRuntime } from "../../layers/NodeWasmRuntime.ts"
@@ -101,6 +102,33 @@ describe("the boilerplate WASM in the folder it is given", () => {
     expect(await succeeds(template, variables)).toBe(
       [...VALUES, ...VALUES, VALUES.join("")].join("|"),
     )
+  })
+
+  // The fill decides the `if` in a block's text with isTemplateTrue, so a
+  // title takes the branch a <Template> takes on the same value.
+  it("decides an `if` on each value as isTemplateTrue does", async () => {
+    const values: ReadonlyArray<FieldValue> = [
+      false,
+      true,
+      0,
+      -0,
+      1,
+      -1,
+      0.5,
+      "",
+      " ",
+      "false",
+      "0",
+      [],
+      [""],
+      [false],
+      {},
+      { a: "" },
+    ]
+    const decided: Array<readonly [FieldValue, string]> = []
+    for (const value of values)
+      decided.push([value, await succeeds("{{ if .v }}true{{ else }}false{{ end }}", { v: value })])
+    expect(decided).toEqual(values.map((value) => [value, String(isTemplateTrue(value))]))
   })
 
   it("runs no shell, reads no environment variable and opens no file", async () => {
