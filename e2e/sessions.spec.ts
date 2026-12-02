@@ -18,7 +18,7 @@
  *
  * Its steps are today's, in the new window's words:
  * - a block is `#runbook-block-<id>`, its status `.block-status`, its run's
- *   log `getByLabel("Log")` and its outputs `getByLabel("Outputs")`;
+ *   log `getByLabel("Log output", { exact: true })` and its outputs `getByLabel("Outputs", { exact: true })`;
  * - a block that waits for another offers no Run, where today's disabled it,
  *   and so does a Finish with no final check once it is done
  *   (`TaskBlock.staysDone`);
@@ -210,7 +210,7 @@ test.describe("Saved sessions", () => {
   /** Runs the `show` block and gives the directory its script ran in. */
   async function showSession(page: Page, saved: string): Promise<string> {
     const block = await run(page, "show")
-    const log = block.getByLabel("Log")
+    const log = block.getByLabel("Log output", { exact: true })
     await expect(log).toHaveText(new RegExp(`^saved=${saved}$`, "m"))
     return pwdIn(log)
   }
@@ -410,8 +410,12 @@ test.describe("Saved sessions", () => {
 
       await greetingField(first.page).fill("bonjour")
       await blockOf(first.page, "config").getByRole("button", { name: "Submit" }).click()
+      // The Submit renews greet's next run: a Run of the one drawn before it is refused.
+      await expect(blockOf(first.page, "config").locator(".block-status")).toHaveText("Done")
       const greet = await run(first.page, "greet")
-      await expect(greet.getByLabel("Log")).toContainText("bonjour from greet")
+      await expect(greet.getByLabel("Log output", { exact: true })).toContainText(
+        "bonjour from greet",
+      )
     } finally {
       await first.app.close()
     }
@@ -433,12 +437,18 @@ test.describe("Saved sessions", () => {
       const viewLogs = greet.getByRole("button", { name: "View Logs", exact: true })
       await expect(viewLogs).toHaveAttribute("aria-expanded", "false")
       await viewLogs.click()
-      await expect(greet.getByLabel("Log")).toContainText("bonjour from greet")
-      await expect(greet.getByLabel("Outputs").locator("dt")).toHaveText(["greeting"])
+      await expect(greet.getByLabel("Log output", { exact: true })).toContainText(
+        "bonjour from greet",
+      )
+      await expect(greet.getByLabel("Outputs", { exact: true }).locator("dt")).toHaveText([
+        "greeting",
+      ])
 
       // The script that reads the output runs without the first running again.
       const reply = await run(second.page, "reply")
-      await expect(reply.getByLabel("Log")).toContainText("reply to bonjour")
+      await expect(reply.getByLabel("Log output", { exact: true })).toContainText(
+        "reply to bonjour",
+      )
 
       await resetFromMenu(second)
 
@@ -523,7 +533,7 @@ test.describe("Saved sessions", () => {
     try {
       await expectRunbook(first.page, "Clone runbook")
       const made = await run(first.page, "checkout")
-      checkout = path.join(await pwdIn(made.getByLabel("Log")), "checkout")
+      checkout = path.join(await pwdIn(made.getByLabel("Log output", { exact: true })), "checkout")
       const block = blockOf(first.page, "repo")
       const use = block.getByRole("button", { name: "Use This Repo", exact: true })
       await expect(use).toBeEnabled({ timeout: 30_000 })
@@ -542,7 +552,9 @@ test.describe("Saved sessions", () => {
       await expect(block.locator(".block-status")).toHaveText("Done")
       await expect(block.getByRole("button", { name: "Reset", exact: true })).toBeVisible()
       const where = await run(second.page, "where")
-      await expect(where.getByLabel("Log")).toContainText(`repo=${checkout}`)
+      await expect(where.getByLabel("Log output", { exact: true })).toContainText(
+        `repo=${checkout}`,
+      )
     } finally {
       await second.app.close()
     }
@@ -636,7 +648,9 @@ test.describe("Saved sessions", () => {
       // A running script makes the switch ask first.
       const wait = blockOf(page, "wait")
       await wait.getByRole("button", { name: "Run", exact: true }).click()
-      await expect(wait.getByLabel("Log")).toContainText("waiting", { timeout: 30_000 })
+      await expect(wait.getByLabel("Log output", { exact: true })).toContainText("waiting", {
+        timeout: 30_000,
+      })
       dialog = await openSessions(page)
       await sessionButton(dialog, secondName).click()
       const confirm = page.getByRole("alertdialog")

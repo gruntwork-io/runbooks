@@ -64,7 +64,7 @@ test.describe("Finish in the window", () => {
     await done.getByRole("button", { name: "Finish", exact: true }).click()
     await expect(done).toHaveAttribute("data-status", "Done")
     await expect(done).toHaveAttribute("data-outcome", "success")
-    await expect(done.getByLabel("Log")).toHaveText("")
+    await expect(done.getByLabel("Log output", { exact: true })).toHaveText("")
 
     await setup.getByRole("button", { name: "Run", exact: true }).click()
     await expect(setup).toHaveAttribute("data-status", "Done")
@@ -73,16 +73,18 @@ test.describe("Finish in the window", () => {
     await checked.getByRole("button", { name: "Finish", exact: true }).click()
     await expect(checked).toHaveAttribute("data-status", "Done")
     await expect(checked).toHaveAttribute("data-outcome", "success")
-    await expect(checked.getByLabel("Log")).toHaveText(/^\[[\dTZ:-]+\] \[INFO\] +the setup ran\n$/)
-    await expect(checked.getByLabel("Outputs").locator("dt")).toHaveText(["state"])
-    await expect(checked.getByLabel("Outputs").locator("dd")).toHaveText(["ready"])
+    await expect(checked.getByLabel("Log output", { exact: true })).toHaveText(
+      /^\[[\dTZ:-]+\] \[INFO\] +the setup ran\n$/,
+    )
+    await expect(checked.getByLabel("Outputs", { exact: true }).locator("dt")).toHaveText(["state"])
+    await expect(checked.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText(["ready"])
 
     await warned.getByRole("button", { name: "Finish", exact: true }).click()
     await expect(warned).toHaveAttribute("data-outcome", "warning")
     // Its warnMessage, in place of "Done, with warnings".
     await expect(warned.locator(".block-status")).toHaveText("Finished, with something to look at")
     // The log_warn line, then why a warning still gives its outputs.
-    await expect(warned.getByLabel("Log")).toHaveText(
+    await expect(warned.getByLabel("Log output", { exact: true })).toHaveText(
       /^\[[\dTZ:-]+\] \[WARN\] +one service is still starting\nThe script exited with code 2, a warning: its outputs are kept, and the blocks after it can run\.\n$/,
     )
 

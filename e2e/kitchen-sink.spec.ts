@@ -52,7 +52,7 @@ const block = (page: Page, id: string) => page.locator(`#runbook-block-${blockId
 
 /** Each line of the file a TemplateInline's view shows, its number aside (blocks/template-inline/View.tsx). */
 const lines = (view: Locator) =>
-  view.getByLabel("File text").locator("code > span > span:last-child")
+  view.getByLabel("File text", { exact: true }).locator("code > span > span:last-child")
 
 /** Each block id the runbook writes, in its order: the old spec's 39. */
 const BLOCK_IDS = [
@@ -188,14 +188,16 @@ test.describe("kitchen-sink in the window", () => {
     await expect(inline).toHaveAttribute("data-status", "Done")
     await expect(inline).toHaveAttribute("data-outcome", "success")
     await expect(inline.locator(".block-status")).toHaveText("Inline command succeeded!")
-    await expect(inline.getByLabel("Log")).toContainText("Hello from an inline command!")
+    await expect(inline.getByLabel("Log output", { exact: true })).toContainText(
+      "Hello from an inline command!",
+    )
 
     // A script at a path in the runbook's folder runs, and its outputs fill the descriptions that name them.
     const setup = block(page, "setup-outputs")
     await setup.getByRole("button", { name: "Run", exact: true }).click()
     await expect(setup).toHaveAttribute("data-status", "Done")
     await expect(setup).toHaveAttribute("data-outcome", "success")
-    await expect(setup.getByLabel("Outputs").locator("dd")).toHaveText([
+    await expect(setup.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
       "123456789012",
       "us-west-2",
       "kitchen-sink",
@@ -216,7 +218,9 @@ test.describe("kitchen-sink in the window", () => {
     await expect(check).toHaveAttribute("data-status", "Done")
     await expect(check).toHaveAttribute("data-outcome", "success")
     await expect(check.locator(".block-status")).toHaveText("Version 1.0.0 looks good!")
-    await expect(check.getByLabel("Log")).toContainText("Checking tool version: 1.0.0")
+    await expect(check.getByLabel("Log output", { exact: true })).toContainText(
+      "Checking tool version: 1.0.0",
+    )
 
     // The TemplateInlines wait for list-complex-data's outputs, then range over its JSON list and map.
     const users = block(page, "users-list")
@@ -267,16 +271,24 @@ test.describe("kitchen-sink in the window", () => {
     await succeeds("set-env", "Run")
     const verifyEnv = await succeeds("verify-env", "Check")
     await expect(verifyEnv.locator(".block-status")).toHaveText("Environment variables passed!")
-    await expect(verifyEnv.getByLabel("Log")).toContainText("OK: KS_ENV_VAR=kitchen-sink-value")
-    await expect(verifyEnv.getByLabel("Log")).toContainText("OK: KS_COUNTER=42")
+    await expect(verifyEnv.getByLabel("Log output", { exact: true })).toContainText(
+      "OK: KS_ENV_VAR=kitchen-sink-value",
+    )
+    await expect(verifyEnv.getByLabel("Log output", { exact: true })).toContainText(
+      "OK: KS_COUNTER=42",
+    )
 
     // macOS's /tmp is a link to /private/tmp.
     const changeDir = await succeeds("change-dir", "Run")
-    await expect(changeDir.getByLabel("Log")).toContainText(/Changed to: (\/private)?\/tmp/)
+    await expect(changeDir.getByLabel("Log output", { exact: true })).toContainText(
+      /Changed to: (\/private)?\/tmp/,
+    )
     const verifyWorkdir = await succeeds("verify-workdir", "Check")
     await expect(verifyWorkdir.locator(".block-status")).toHaveText(
       "Started in the working directory.",
     )
-    await expect(verifyWorkdir.getByLabel("Log")).toContainText("OK: Working directory is /")
+    await expect(verifyWorkdir.getByLabel("Log output", { exact: true })).toContainText(
+      "OK: Working directory is /",
+    )
   })
 })

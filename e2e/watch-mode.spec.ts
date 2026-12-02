@@ -107,7 +107,7 @@ test.describe("Watch mode", () => {
     await editRunbook(page, path.join(folder, "runbook.mdx"))
 
     const block = await runGreet(page)
-    await expect(block.getByLabel("Log")).toHaveText(printed("watch-after"))
+    await expect(block.getByLabel("Log output", { exact: true })).toHaveText(printed("watch-after"))
     await expect(block.getByRole("region", { name: "Script changed" })).toHaveCount(0)
   })
 
@@ -133,13 +133,17 @@ test.describe("Watch mode", () => {
       await expect(diff).toContainText("+echo script-after")
 
       await runGreet(page)
-      await expect(block.getByLabel("Log")).toHaveText(printed("script-before"))
+      await expect(block.getByLabel("Log output", { exact: true })).toHaveText(
+        printed("script-before"),
+      )
 
       await block.getByRole("button", { name: "Reload script" }).click()
       await expect(notice).toHaveCount(0)
 
       await runGreet(page)
-      await expect(block.getByLabel("Log")).toHaveText(printed("script-after"))
+      await expect(block.getByLabel("Log output", { exact: true })).toHaveText(
+        printed("script-after"),
+      )
     })
   }
 
@@ -165,7 +169,9 @@ test.describe("Watch mode", () => {
     await expect(runbookHeading(page, "Before edit")).toBeVisible()
     await expect(page.getByRole("heading", { name: "After edit" })).toHaveCount(0)
     const block = await runGreet(page)
-    await expect(block.getByLabel("Log")).toHaveText(printed("watch-before"))
+    await expect(block.getByLabel("Log output", { exact: true })).toHaveText(
+      printed("watch-before"),
+    )
   })
 
   test("saving runbook.mdx unchanged after a script edit shows and runs the edited script", async ({
@@ -191,7 +197,9 @@ test.describe("Watch mode", () => {
     await expect(block.getByRole("region", { name: "Script changed" })).toHaveCount(0)
     await expect(code).toHaveText("#!/bin/bash\necho script-after\n")
     await runGreet(page)
-    await expect(block.getByLabel("Log")).toHaveText(printed("script-after"))
+    await expect(block.getByLabel("Log output", { exact: true })).toHaveText(
+      printed("script-after"),
+    )
   })
 
   test("with --disable-live-file-reload, saving runbook.mdx unchanged keeps the script as the session read it", async ({
@@ -212,7 +220,9 @@ test.describe("Watch mode", () => {
 
     await expect(block.getByTestId("script-change-diff")).toContainText("-echo script-before")
     await runGreet(page)
-    await expect(block.getByLabel("Log")).toHaveText(printed("script-before"))
+    await expect(block.getByLabel("Log output", { exact: true })).toHaveText(
+      printed("script-before"),
+    )
   })
 
   test("--disable-live-file-reload reloads the runbook's inline commands too", async ({
@@ -225,7 +235,7 @@ test.describe("Watch mode", () => {
     await editRunbook(page, path.join(folder, "runbook.mdx"))
 
     const block = await runGreet(page)
-    await expect(block.getByLabel("Log")).toHaveText(printed("watch-after"))
+    await expect(block.getByLabel("Log output", { exact: true })).toHaveText(printed("watch-after"))
     await expect(block.getByRole("region", { name: "Script changed" })).toHaveCount(0)
   })
 })

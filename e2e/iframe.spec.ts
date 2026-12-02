@@ -294,7 +294,8 @@ test.describe("Iframe in the window", () => {
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("misconfigured")] })
-    const errorsOf = (id: string) => blockOf(page, id).getByLabel("Configuration errors")
+    const errorsOf = (id: string) =>
+      blockOf(page, id).getByLabel("Configuration errors", { exact: true })
 
     await expect(blockOf(page, "no_src").locator(".block-header")).toContainText("<Iframe>")
     await expect(errorsOf("no_src")).toHaveText("Line 7: <Iframe> needs the `src` prop.")

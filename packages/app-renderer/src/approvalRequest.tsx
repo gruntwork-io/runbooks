@@ -7,6 +7,13 @@
  * came through, and the frame shows it for as long as the block's view
  * holds it: the engine withdraws one that no longer holds (`Approval`).
  *
+ * An agent's run of a task with a next run names its version
+ * (`Approval.nextRunVersion`), and the request draws that next run
+ * (`nextRun.tsx`), in place of the body above Run, so the person approves
+ * what they read. While the window shows another, Approve is off and the
+ * request says why: the engine withdraws a request whose next run changed,
+ * and the agent can ask again (contract decision #2).
+ *
  * It shows on a block folded once done too, since nothing else answers it.
  * Instruction mode runs nothing, so there it offers Deny alone and says to
  * turn the mode off to approve. Both buttons are off while the engine is
@@ -14,7 +21,7 @@
  * view. An ask that failed says why under them, and turns them on again.
  */
 import { Effect } from "effect"
-import { useContext, useState } from "react"
+import { type ReactNode, useContext, useState } from "react"
 import type { Approval, BlockView } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { FollowingContext, useInstructionMode } from "./following.ts"
@@ -25,9 +32,15 @@ type Answering = "open" | "asking" | "taken"
 export function ApprovalRequest({
   block,
   approval,
+  nextRun,
 }: {
   readonly block: BlockView["block"]
   readonly approval: Approval
+  /**
+   * For a run's request that names a next run's version: that next run,
+   * drawn, while the window shows it, else nothing.
+   */
+  readonly nextRun: ReactNode
 }) {
   const following = useContext(FollowingContext)
   const instructionMode = useInstructionMode()
@@ -45,6 +58,8 @@ export function ApprovalRequest({
     )
   }
   const off = answering !== "open"
+  // A run of a next run this window doesn't show can't be approved here.
+  const changed = approval.nextRunVersion !== undefined && nextRun === null
   return (
     <section className="block-approval" aria-label="An agent's request">
       <p>
@@ -57,11 +72,19 @@ export function ApprovalRequest({
           again.
         </p>
       ) : null}
+      {approval.nextRunVersion === undefined ? null : changed ? (
+        <p>
+          What it would run changed since the agent asked, so it can't be approved. The request
+          goes, and the agent can ask again.
+        </p>
+      ) : (
+        <div className="block-approval-next-run">{nextRun}</div>
+      )}
       <div className="block-approval-actions">
         {instructionMode ? (
           <p>Turn off instruction mode to approve it.</p>
         ) : (
-          <Button type="button" size="sm" disabled={off} onClick={() => answer(true)}>
+          <Button type="button" size="sm" disabled={off || changed} onClick={() => answer(true)}>
             Approve
           </Button>
         )}

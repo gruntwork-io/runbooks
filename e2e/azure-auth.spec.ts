@@ -73,7 +73,7 @@ test.describe("AzureAuth in the window", () => {
 
     // kitchen-sink: AzureAuth renders, its own title heading it, with no errors.
     await expect(sp.locator(".block-title")).toHaveText("Azure Authentication (Optional)")
-    await expect(sp.getByLabel("Configuration errors")).toHaveCount(0)
+    await expect(sp.getByLabel("Configuration errors", { exact: true })).toHaveCount(0)
     await expect(sp.getByRole("alert")).toHaveCount(0)
 
     // A tab per sign-in method the provider describes, on the block's default, the tenant filled in.

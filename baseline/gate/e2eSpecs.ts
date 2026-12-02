@@ -64,8 +64,6 @@ export const ROWS = {
   resolvedValues: "The window draws no `resolvedValue`, `unresolved`, `validations` or `reviewed`",
   checkAgain: "While a credential block waits at a source, the window offers no Check again",
   markDone: "instruction mode has no Mark as done",
-  commandScript:
-    "Command draws no command, script metadata or environment variables with their chips",
   authHelp: "The auth blocks' placeholders and help text need a protocol addition",
   prerequisitesLog: "Every task's log opens on a run; today's Prerequisites keeps its log closed",
 } as const
@@ -298,7 +296,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/concurrent-runs.spec.ts",
         test: CANCELLED_RERUN,
-        asserts: 'await expect(consumer.getByLabel("Log")).toHaveText("read run 1\\n")',
+        asserts:
+          'await expect(consumer.getByLabel("Log output", { exact: true })).toHaveText("read run 1\\n")',
       },
       {
         file: "e2e/concurrent-runs.spec.ts",
@@ -375,8 +374,11 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
           {
             file: "e2e/command.spec.ts",
             test: COMMAND_END_TO_END,
-            asserts:
-              'await expect(consume.getByLabel("Outputs").locator("dd")).toHaveText(["eu-west-2/us-east-1"])',
+            asserts: [
+              'await expect(consume.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([',
+              '"eu-west-2/us-east-1",',
+              "])",
+            ].join("\n"),
           },
         ],
       },
@@ -563,7 +565,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/aws-auth.spec.ts",
         test: AWS_SIGN_IN,
-        asserts: 'await expect(keys.getByLabel("Configuration errors")).toHaveCount(0)',
+        asserts:
+          'await expect(keys.getByLabel("Configuration errors", { exact: true })).toHaveCount(0)',
       },
       {
         file: "e2e/check.spec.ts",
@@ -573,13 +576,17 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/command.spec.ts",
         test: COMMAND_END_TO_END,
-        asserts:
-          'await expect(setup.getByLabel("Outputs").locator("dd")).toHaveText(["us-east-1"])',
+        asserts: [
+          'await expect(setup.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([',
+          '"us-east-1",',
+          "])",
+        ].join("\n"),
       },
       {
         file: "e2e/dir-picker.spec.ts",
         test: "root-dir: the dropdowns pick the Path, Submit gives PATH to the block that reads it, and Select takes PATH back",
-        asserts: 'await expect(target.getByLabel("Configuration errors")).toHaveCount(0)',
+        asserts:
+          'await expect(target.getByLabel("Configuration errors", { exact: true })).toHaveCount(0)',
       },
       {
         file: "e2e/git-auth.spec.ts",
@@ -589,7 +596,11 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/git-clone.spec.ts",
         test: GIT_CLONE_END_TO_END,
-        asserts: 'await expect(clone.getByLabel("Log")).toContainText("Clone complete: 3 files.")',
+        asserts: [
+          'await expect(clone.getByLabel("Log output", { exact: true })).toContainText(',
+          '"Clone complete: 3 files.",',
+          ")",
+        ].join("\n"),
       },
       {
         file: "e2e/git-pull-request.spec.ts",
@@ -606,7 +617,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/google-auth.spec.ts",
         test: GOOGLE_SIGN_IN,
-        asserts: 'await expect(key.getByLabel("Configuration errors")).toHaveCount(0)',
+        asserts:
+          'await expect(key.getByLabel("Configuration errors", { exact: true })).toHaveCount(0)',
       },
       {
         file: "e2e/inputs.spec.ts",
@@ -623,7 +635,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/template-inline.spec.ts",
         test: TEMPLATE_INLINE_GENERATE,
-        asserts: 'await expect(shown.getByLabel("File text")).toContainText("SERVICE_NAME=api")',
+        asserts:
+          'await expect(shown.getByLabel("File text", { exact: true })).toContainText("SERVICE_NAME=api")',
       },
       {
         file: "e2e/template.spec.ts",
@@ -690,7 +703,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         file: "e2e/kitchen-sink.spec.ts",
         test: "trusted: expr-test's and expr-check's titles follow all-types' Submit, an inline and a script Command run, check-with-inputs checks its form's value, and users-list and teams-list render list-complex-data's JSON",
         asserts: [
-          'await expect(setup.getByLabel("Outputs").locator("dd")).toHaveText([',
+          'await expect(setup.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([',
           '"123456789012",',
           '"us-west-2",',
           '"kitchen-sink",',
@@ -779,11 +792,11 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways",
         asserts: "expect(pane.scroll).toBe(pane.client)",
       },
-    ],
-    uncovered: [
+      // The command box clear of the block id label (:295).
       {
-        what: "the command box clear of the block id label (:295): Command draws no command",
-        row: ROWS.commandScript,
+        file: "e2e/long-paths.spec.ts",
+        test: "stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways",
+        asserts: "expect(script.y, id).toBeGreaterThanOrEqual(label.y + label.height)",
       },
     ],
   },
@@ -1046,7 +1059,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/watch-mode.spec.ts",
         test: "reloads the runbook and runs the edited command after runbook.mdx changes",
-        asserts: 'await expect(block.getByLabel("Log")).toHaveText(printed("watch-after"))',
+        asserts:
+          'await expect(block.getByLabel("Log output", { exact: true })).toHaveText(printed("watch-after"))',
       },
       {
         file: "e2e/watch-mode.spec.ts",
@@ -1056,12 +1070,20 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/watch-mode.spec.ts",
         test: "with --disable-live-file-reload, saving runbook.mdx unchanged keeps the script as the session read it",
-        asserts: 'await expect(block.getByLabel("Log")).toHaveText(printed("script-before"))',
+        asserts: [
+          'await expect(block.getByLabel("Log output", { exact: true })).toHaveText(',
+          'printed("script-before"),',
+          ")",
+        ].join("\n"),
       },
       {
         file: "e2e/watch-mode.spec.ts",
         test: "with no flags, a runbook saved on disk isn't reloaded: the page and its runs keep the runbook opened",
-        asserts: 'await expect(block.getByLabel("Log")).toHaveText(printed("watch-before"))',
+        asserts: [
+          'await expect(block.getByLabel("Log output", { exact: true })).toHaveText(',
+          'printed("watch-before"),',
+          ")",
+        ].join("\n"),
       },
     ],
     uncovered: [
@@ -1072,7 +1094,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
           {
             file: "e2e/watch-mode.spec.ts",
             test: "--disable-live-file-reload reloads the runbook's inline commands too",
-            asserts: 'await expect(block.getByLabel("Log")).toHaveText(printed("watch-after"))',
+            asserts:
+              'await expect(block.getByLabel("Log output", { exact: true })).toHaveText(printed("watch-after"))',
           },
         ],
       },
@@ -1117,15 +1140,19 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
           "])",
         ].join("\n"),
       },
+      // deploy-env's chip showing "/tmp/hello-world" before Run (:47).
+      {
+        file: "e2e/chapter.spec.ts",
+        test: CHAPTERS,
+        asserts: [
+          "await expect(",
+          'frameOf(page, "deploy").getByRole("region", { name: "Environment variables" }).locator("dd"),',
+          ').toHaveText(["hello-world", "/tmp/hello-world"])',
+        ].join("\n"),
+      },
       CHECKS_CONSOLE,
     ],
-    uncovered: [
-      { what: "the Verify chapter's Finish having a title", change: "requiredTitle" },
-      {
-        what: 'deploy-env\'s chip showing "/tmp/hello-world" before Run (:47)',
-        row: ROWS.commandScript,
-      },
-    ],
+    uncovered: [{ what: "the Verify chapter's Finish having a title", change: "requiredTitle" }],
   },
   "web/e2e/instruction-mode.spec.ts": {
     covers: [
@@ -1209,11 +1236,23 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "waits for the output it reads, then gets it as data, and only that block does",
         asserts: 'await expect(fetch.locator(".block-status")).toHaveText("Done")',
       },
+      // A Check's chip naming the output it waits for (:21-23), then showing it (:48-49).
+      {
+        file: "e2e/script-env.spec.ts",
+        test: "waits for the output it reads, then gets it as data, and only that block does",
+        asserts:
+          'await expect(env.locator("dd")).toHaveText(["fetch_title.title waits for fetch_title"])',
+      },
+      {
+        file: "e2e/script-env.spec.ts",
+        test: "waits for the output it reads, then gets it as data, and only that block does",
+        asserts: 'await expect(env.locator("dd")).toHaveText([TITLE])',
+      },
       CHECKS_CONSOLE,
     ],
     uncovered: [
       {
-        what: "a Check's chip naming the output it waits for (:21-23, :48-49); typing a value in its place, data-state entered, the run printing it, Reset, and the field for a long title scrolling inside the block (:26-58)",
+        what: "typing a value in place of the chip, data-state entered, the run printing it, Reset, and the field for a long title scrolling inside the block (:26-58)",
         row: "no chip names the output a Check's `env` waits for",
       },
     ],
@@ -1302,8 +1341,11 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/sample-runbooks.spec.ts",
         test: "demo3: opens clean, with test2's defaults, the TemplateInlines rendered, and test6's own form, which test6 runs with",
-        asserts:
-          'await expect(test6.getByLabel("Log")).toContainText("Project: my-awesome-project by Developer")',
+        asserts: [
+          'await expect(test6.getByLabel("Log output", { exact: true })).toContainText(',
+          '"Project: my-awesome-project by Developer",',
+          ")",
+        ].join("\n"),
       },
       {
         file: "e2e/sample-runbooks.spec.ts",
@@ -1346,8 +1388,11 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/sample-runbooks.spec.ts",
         test: "homepage-demo: opens clean, with its tools, its form's defaults and deploy; Check the tools finds git, and deploy runs with the Environment submitted",
-        asserts:
-          'await expect(deploy.getByLabel("Log")).toContainText("Deploying my-service to staging...")',
+        asserts: [
+          'await expect(deploy.getByLabel("Log output", { exact: true })).toContainText(',
+          '"Deploying my-service to staging...",',
+          ")",
+        ].join("\n"),
       },
       {
         file: "e2e/sample-runbooks.spec.ts",

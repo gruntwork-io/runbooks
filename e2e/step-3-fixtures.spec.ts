@@ -466,7 +466,7 @@ async function take(page: Page, step: Step) {
 
 /** The outputs the block shows, by name. */
 async function outputsOf(page: Page, block: string) {
-  const list = blockOf(page, block).getByLabel("Outputs")
+  const list = blockOf(page, block).getByLabel("Outputs", { exact: true })
   const names = await list.locator("dt").allTextContents()
   const values = await list.locator("dd").allTextContents()
   return Object.fromEntries(names.map((name, i) => [name, values[i]]))

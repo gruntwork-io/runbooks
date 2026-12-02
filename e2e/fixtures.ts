@@ -571,3 +571,18 @@ export async function recordBrowserOpens(
   )
   return () => readFromMain(app, () => Reflect.get(globalThis, "opened"), undefined)
 }
+
+/**
+ * Does `action`, then waits until `block`'s frame draws a new next run, its
+ * version (`data-next-run`) another: a Run then sends the new one. For an
+ * action that renews the version and changes nothing else the frame draws,
+ * as a value typed in a form before its first Submit, whose readers get
+ * its starting values until then. A Run clicked before would be refused.
+ */
+export async function renewing(block: Locator, action: () => Promise<unknown>): Promise<void> {
+  const nextRun = block.locator(".next-run")
+  const before = await nextRun.getAttribute("data-next-run")
+  if (before === null) throw new Error("The block draws no next run.")
+  await action()
+  await expect(nextRun).not.toHaveAttribute("data-next-run", before)
+}

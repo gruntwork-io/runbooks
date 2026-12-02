@@ -30,8 +30,11 @@
  *   packages/app-main/src/engine.ts), as aws-auth.spec.ts does: AwsAuth and
  *   GoogleAuth sign in through the fake providers, not plugins the run may
  *   not have. Nothing contacts AWS, Google, GitHub or GitLab.
- * - The command box clear of the block id label is not here: Command draws
- *   no command (the index's Follow-ups owed).
+ * - The command box clear of the block id label (:295): the label is in
+ *   the frame's header, so each script box, above its block's Run, is
+ *   checked to sit wholly under it. The old spec checked untitled blocks
+ *   too, whose box was the first row beside a label pinned to the corner;
+ *   every frame here has its header.
  *
  * git, in make_checkout's script and in GitClone, reads no config of the
  * person's, as in the old spec: a global `url.<base>.insteadOf` would change
@@ -198,6 +201,16 @@ test.describe("long paths", () => {
     await trust(page)
     const blockOf = (id: string) => page.locator(`#runbook-block-${id}`)
 
+    // Each script box sits under its block's id label, clear of it.
+    for (const id of ["make_checkout", "cmd_described", "check_described"]) {
+      const [label, script] = await Promise.all([
+        blockOf(id).locator(".block-id").boundingBox(),
+        blockOf(id).getByLabel("Script", { exact: true }).boundingBox(),
+      ])
+      if (label === null || script === null) throw new Error(`${id}: no id label or script box`)
+      expect(script.y, id).toBeGreaterThanOrEqual(label.y + label.height)
+    }
+
     const make = blockOf("make_checkout")
     await make.getByRole("button", { name: "Run", exact: true }).click()
     await expect(make).toHaveAttribute("data-status", "Done")
@@ -208,8 +221,10 @@ test.describe("long paths", () => {
     await local.getByRole("button", { name: "Use This Repo", exact: true }).click()
     await expect(local).toHaveAttribute("data-status", "Done")
     await expect(local).toHaveAttribute("data-outcome", "success")
-    await expect(local.getByLabel("Log")).toContainText(`from ${REMOTE_URL}.`)
-    await expect(local.getByLabel("Outputs").locator("dd")).toHaveText([
+    await expect(local.getByLabel("Log output", { exact: true })).toContainText(
+      `from ${REMOTE_URL}.`,
+    )
+    await expect(local.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
       new RegExp(`/${SEGMENT}$`),
       OWNER,
       SEGMENT,

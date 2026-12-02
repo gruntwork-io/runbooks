@@ -6,11 +6,11 @@
  * title as data, shell syntax and all, and nothing in it runs. The next
  * block doesn't see it.
  *
- * What differs from the old spec: the rebuilt frame draws no list of a
- * block's environment variables, so there is no chip for the output
- * print-title waits for, nothing to type in its place, and no Reset. The
- * frame says which block it waits for, and offers no Check until that
- * block has run, where the old frame showed Check disabled.
+ * What differs from the old spec: the rebuilt frame lists a block's
+ * environment variables with a chip for the output print-title waits for,
+ * but there is nothing to type in its place, and no Reset. The frame says
+ * which block it waits for, and offers no Check until that block has run,
+ * where the old frame showed Check disabled.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
@@ -43,21 +43,30 @@ test.describe("A block's env in the window", () => {
     const gone = page.locator("#runbook-block-title_is_gone")
     const check = print.getByRole("button", { name: "Check", exact: true })
 
-    // Before fetch-title runs, print-title says it waits for it, and can't run.
+    // Before fetch-title runs, print-title says it waits for it, and can't run. Its env names
+    // the output it waits for, and links to fetch-title.
     await expect(print.locator(".block-blockers").getByRole("listitem")).toHaveText([
       "fetch_title to run successfully",
     ])
     await expect(check).toHaveCount(0)
+    const env = print.getByRole("region", { name: "Environment variables" })
+    await expect(env.locator("dd")).toHaveText(["fetch_title.title waits for fetch_title"])
+    await expect(env.getByRole("link", { name: "fetch_title" })).toHaveAttribute(
+      "href",
+      "#runbook-block-fetch_title",
+    )
 
     await fetch.getByRole("button", { name: "Run", exact: true }).click()
     await expect(fetch.locator(".block-status")).toHaveText("Done")
     await expect(print.locator(".block-blockers")).toHaveCount(0)
+    // Its env shows the title as data before the run.
+    await expect(env.locator("dd")).toHaveText([TITLE])
 
     // print-title prints the title as it got it, and gives it back as its output.
     await check.click()
     await expect(print.locator(".block-status")).toHaveText("Done")
-    await expect(print.getByLabel("Log")).toContainText(`Title: ${TITLE}`)
-    const outputs = print.getByLabel("Outputs")
+    await expect(print.getByLabel("Log output", { exact: true })).toContainText(`Title: ${TITLE}`)
+    const outputs = print.getByLabel("Outputs", { exact: true })
     await expect(outputs.locator("dt")).toHaveText(["title"])
     await expect(outputs.locator("dd")).toHaveText([TITLE])
 

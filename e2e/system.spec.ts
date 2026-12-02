@@ -523,7 +523,7 @@ tools:
     await expect(block).toHaveAttribute("data-status", "Done")
     await expect(block).toHaveAttribute("data-outcome", "success")
     await expect(tool).toHaveAttribute("data-status", "found")
-    await expect(block.getByLabel("Log")).toContainText(`[WARN]  ${words}`)
+    await expect(block.getByLabel("Log output", { exact: true })).toContainText(`[WARN]  ${words}`)
   })
 
   test("a terminal launch gives scripts the value it was started with, over the profile's", async ({

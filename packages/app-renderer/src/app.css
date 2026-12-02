@@ -617,6 +617,13 @@
   .block-approval-actions {
     @apply flex flex-wrap items-center gap-2;
   }
+  /* The next run an agent's run asks approval for (nextRun.tsx), on the page's background, as the body draws it. */
+  .block-approval-next-run {
+    @apply rounded border border-border bg-background p-3 text-foreground;
+  }
+  .block .block-approval-next-run .next-run {
+    @apply mb-0;
+  }
 
   /* A run's question about a folder already there (frame.tsx's ExistingFolderQuestion): a warning, as today's GitClone's. */
   .block-existing-folder {
@@ -692,6 +699,85 @@
   }
   .block .source-view-code {
     @apply m-0 max-h-96 overflow-auto rounded-none border-t border-border bg-muted p-3 font-mono text-xs whitespace-pre;
+  }
+  /* A next run's facts in the head, from the next run (nextRun.tsx), beside the path. */
+  .block .source-view-head .source-view-facts {
+    @apply p-0;
+  }
+
+  /*
+   * A task's next run above its actions (nextRun.tsx), as today's
+   * ScriptBlock.tsx draws a script before Run: its environment variables
+   * (EnvVars.tsx), each value a chip (ValueChip.tsx), then its script's
+   * metadata line and its code in today's dark box, capped in height.
+   */
+  .block .next-run {
+    @apply mb-3 space-y-3;
+  }
+  .block .next-run-heading {
+    @apply m-0 mb-1 text-xs font-semibold text-muted-foreground;
+  }
+  .block .next-run-vars {
+    @apply m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 p-0 font-mono text-xs;
+  }
+  .block .next-run-vars dt {
+    @apply m-0 p-0 font-normal text-muted-foreground not-italic;
+  }
+  .block .next-run-vars dd {
+    @apply m-0 p-0 break-all whitespace-pre-wrap text-foreground;
+  }
+  .next-run-ref {
+    @apply mx-0.5 inline-flex max-w-full items-center gap-1 rounded border border-border bg-muted px-1.5 py-px text-left align-middle font-mono text-xs text-foreground;
+  }
+  .next-run-ref > svg {
+    @apply size-3 shrink-0 text-muted-foreground;
+  }
+  .next-run-ref > span {
+    @apply min-w-0;
+  }
+  .next-run-ref[data-state="Waiting"] {
+    @apply border-warning/40 bg-warning-muted text-warning-foreground;
+  }
+  .next-run-ref[data-state="Waiting"] > svg {
+    @apply text-warning;
+  }
+  .next-run-ref[data-state="Missing"] {
+    @apply border-destructive/40 bg-destructive-muted text-destructive;
+  }
+  .next-run-ref[data-state="Missing"] > svg {
+    @apply text-destructive;
+  }
+  .next-run-says,
+  .next-run-empty {
+    @apply font-sans text-muted-foreground italic;
+  }
+  .next-run-too-large {
+    @apply mt-0.5 block font-sans text-destructive;
+  }
+  .block .next-run-facts {
+    @apply m-0 mb-2 flex flex-wrap items-center gap-x-1 gap-y-1 p-0 text-xs text-muted-foreground;
+  }
+  .block .next-run-facts dt {
+    @apply m-0 p-0 font-semibold not-italic;
+  }
+  .block .next-run-facts dd {
+    @apply m-0 mr-2 p-0 font-mono;
+  }
+  .block .next-run-code {
+    @apply m-0 max-h-64 overflow-auto rounded bg-gray-900 p-3 font-mono text-xs text-gray-100;
+  }
+  .block .next-run-code > code {
+    @apply bg-transparent p-0 whitespace-pre-wrap wrap-anywhere;
+  }
+  /* An invisible character, by its code point (scriptText.tsx): amber, on the dark box and the light one alike. */
+  .block .next-run-invisible {
+    @apply mx-px rounded-sm bg-amber-300 px-0.5 font-sans text-[10px] font-semibold text-black;
+  }
+  .block .next-run-invisible-note {
+    @apply m-0 mb-2 flex items-start gap-1.5 text-xs text-warning-foreground;
+  }
+  .next-run-invisible-note > svg {
+    @apply mt-px size-3.5 shrink-0;
   }
 
   /*

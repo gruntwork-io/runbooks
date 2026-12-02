@@ -74,13 +74,17 @@ test.describe("GitClone in the window", () => {
     await clone.getByRole("button", { name: "Clone", exact: true }).click()
     await expect(clone).toHaveAttribute("data-status", "Done")
     await expect(clone).toHaveAttribute("data-outcome", "success")
-    await expect(clone.getByLabel("Log")).toContainText("Cloning into")
-    await expect(clone.getByLabel("Log")).toContainText("Clone complete: 3 files.")
+    await expect(clone.getByLabel("Log output", { exact: true })).toContainText("Cloning into")
+    await expect(clone.getByLabel("Log output", { exact: true })).toContainText(
+      "Clone complete: 3 files.",
+    )
     // After a run: the run button again, and Reset, in place of today's Clone again.
     await expect(clone.getByRole("button", { name: "Clone", exact: true })).toBeVisible()
     await expect(clone.getByRole("button", { name: "Reset", exact: true })).toBeVisible()
-    await expect(clone.getByLabel("Outputs").locator("dt")).toHaveText(OUTPUT_NAMES)
-    await expect(clone.getByLabel("Outputs").locator("dd")).toHaveText([
+    await expect(clone.getByLabel("Outputs", { exact: true }).locator("dt")).toHaveText(
+      OUTPUT_NAMES,
+    )
+    await expect(clone.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
       /\/infra$/,
       "acme",
       "infra",
@@ -121,10 +125,10 @@ test.describe("GitClone in the window", () => {
     await checkout.getByRole("button", { name: "Use This Repo", exact: true }).click()
     await expect(checkout).toHaveAttribute("data-status", "Done")
     await expect(checkout).toHaveAttribute("data-outcome", "success")
-    await expect(checkout.getByLabel("Log")).toContainText(
+    await expect(checkout.getByLabel("Log output", { exact: true })).toContainText(
       "from https://git.example.com/acme/infra.git.",
     )
-    await expect(checkout.getByLabel("Outputs").locator("dd")).toHaveText([
+    await expect(checkout.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
       /\/infra$/,
       "acme",
       "infra",
@@ -136,7 +140,7 @@ test.describe("GitClone in the window", () => {
     await expect(missing.locator(".block-status")).toContainText(
       "Failed: git could not clone https://git.example.com/acme/missing.git (exit 128)",
     )
-    await expect(missing.getByLabel("Outputs")).toHaveCount(0)
+    await expect(missing.getByLabel("Outputs", { exact: true })).toHaveCount(0)
   })
 
   test("runs existing-folder: a clone into its folder already there asks first; Cancel leaves the folder, Use existing keeps its marker file and gives the outputs, and Delete & Clone clones fresh", async ({
@@ -159,7 +163,8 @@ test.describe("GitClone in the window", () => {
       await expect(block).toHaveAttribute("data-status", "Done")
       await expect(block).toHaveAttribute("data-outcome", "success")
     }
-    const folder = (await clone.getByLabel("Outputs").locator("dd").first().textContent()) ?? ""
+    const folder =
+      (await clone.getByLabel("Outputs", { exact: true }).locator("dd").first().textContent()) ?? ""
     expect(folder).toMatch(/\/infra$/)
     const marker = path.join(folder, "marker.txt")
     expect(fs.readFileSync(marker, "utf8")).toBe("kept\n")
@@ -188,10 +193,10 @@ test.describe("GitClone in the window", () => {
     await question.getByRole("button", { name: "Use existing", exact: true }).click()
     await expect(again).toHaveAttribute("data-status", "Done")
     await expect(again).toHaveAttribute("data-outcome", "success")
-    await expect(again.getByLabel("Log")).toContainText(
+    await expect(again.getByLabel("Log output", { exact: true })).toContainText(
       "from https://git.example.com/acme/infra.git, as it is: nothing is fetched or checked out.",
     )
-    await expect(again.getByLabel("Outputs").locator("dd")).toHaveText([
+    await expect(again.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
       folder,
       "acme",
       "infra",
@@ -203,7 +208,9 @@ test.describe("GitClone in the window", () => {
     // Delete & Clone: asked again, as the folder is still there, then a fresh clone, with no marker.
     await again.getByRole("button", { name: "Clone", exact: true }).click()
     await question.getByRole("button", { name: "Delete & Clone", exact: true }).click()
-    await expect(again.getByLabel("Log")).toContainText("Clone complete: 1 file.")
+    await expect(again.getByLabel("Log output", { exact: true })).toContainText(
+      "Clone complete: 1 file.",
+    )
     await expect(again).toHaveAttribute("data-status", "Done")
     await expect(again).toHaveAttribute("data-outcome", "success")
     expect(fs.existsSync(marker)).toBe(false)
@@ -228,7 +235,9 @@ test.describe("GitClone in the window", () => {
     await planted.getByRole("button", { name: "Use This Repo", exact: true }).click()
     await expect(planted).toHaveAttribute("data-status", "Done")
     await expect(planted).toHaveAttribute("data-outcome", "success")
-    await expect(planted.getByLabel("Log")).toContainText(": 1 file, which has no remote.")
+    await expect(planted.getByLabel("Log output", { exact: true })).toContainText(
+      ": 1 file, which has no remote.",
+    )
     const ran = fs
       .readdirSync(userDataDir, { recursive: true, encoding: "utf8" })
       .filter((file) => path.basename(file) === "fsmonitor-ran")
@@ -315,7 +324,7 @@ test.describe("GitClone in the window", () => {
       await expect(adopt).toHaveAttribute("data-status", "Done")
       await expect(adopt).toHaveAttribute("data-outcome", "success")
 
-      const log = adopt.getByLabel("Log")
+      const log = adopt.getByLabel("Log output", { exact: true })
       await expect(log).toContainText(
         `Adopting the checkout at ${mine}, a checkout of https://git.example.com/acme/infra.git: cloning its commits into `,
       )
@@ -326,14 +335,16 @@ test.describe("GitClone in the window", () => {
         "Pointing the clone's origin at https://git.example.com/acme/infra.git, as the checkout's.",
       )
       await expect(log).toContainText("Clone complete: 2 files.")
-      await expect(adopt.getByLabel("Outputs").locator("dd")).toHaveText([
+      await expect(adopt.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
         /\/infra$/,
         "acme",
         "infra",
         "",
         "",
       ])
-      const clone = (await adopt.getByLabel("Outputs").locator("dd").first().textContent()) ?? ""
+      const clone =
+        (await adopt.getByLabel("Outputs", { exact: true }).locator("dd").first().textContent()) ??
+        ""
       expect(path.relative(made, clone).startsWith("..")).toBe(true)
 
       // The checkout's last commit, its origin, its objects copied, not linked, and not its changes.

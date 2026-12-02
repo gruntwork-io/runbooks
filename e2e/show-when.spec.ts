@@ -33,11 +33,18 @@ const run = async (page: Page, id: string, button = "Run", ends = "Done") => {
   await expect(block.locator(".block-status")).toHaveText(ends)
 }
 
-/** Picks `provider` in the form and runs the command that outputs it. */
+/**
+ * Picks `provider` in the form and runs the command that outputs it, once
+ * it draws the next run they renewed: the first Submit's, then the pick's.
+ */
 const pick = async (page: Page, provider: string) => {
   const form = frameOf(page, "provider")
   await form.getByRole("combobox", { name: "Provider" }).selectOption(provider)
   await form.getByRole("button", { name: "Submit", exact: true }).click()
+  await expect(form).toHaveAttribute("data-status", "Done")
+  await expect(
+    frameOf(page, "pick_provider").getByRole("region", { name: "Environment variables" }),
+  ).toContainText(provider)
   await run(page, "pick_provider")
 }
 
@@ -148,15 +155,19 @@ test.describe("ShowWhen in the window", () => {
   }) => {
     const { page } = await launch({ args: [testdata("misconfigured")] })
     await trust(page)
-    await expect(frameOf(page, "no_comparison").getByLabel("Configuration errors")).toHaveText(
+    await expect(
+      frameOf(page, "no_comparison").getByLabel("Configuration errors", { exact: true }),
+    ).toHaveText(
       "Line 13: the `equals` prop of <ShowWhen>: set one of `equals`, `notEquals` or `in`, the value the output is compared with",
     )
-    await expect(frameOf(page, "no_key").getByLabel("Configuration errors")).toHaveText(
+    await expect(
+      frameOf(page, "no_key").getByLabel("Configuration errors", { exact: true }),
+    ).toHaveText(
       'Line 43: `output` on <ShowWhen id="no_key"> reads pick.REGION, and <Command id="pick"> doesn\'t declare `REGION`. It declares: PROVIDER.',
     )
-    await expect(frameOf(page, "names_itself").getByLabel("Configuration errors")).toContainText(
-      "A block can't show by its own result.",
-    )
+    await expect(
+      frameOf(page, "names_itself").getByLabel("Configuration errors", { exact: true }),
+    ).toContainText("A block can't show by its own result.")
     // A misconfigured ShowWhen hides nothing: the block inside runs.
     await run(page, "inside_broken")
     // The configured one hides its block until the output exists, then shows it.

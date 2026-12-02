@@ -66,7 +66,9 @@ test.describe("Linked defaults in the window", () => {
       }
     })
     expect(fits).toEqual({ within: true, scrolls: false })
-    const preview = page.locator("#runbook-block-naming_preview").getByLabel("File text")
+    const preview = page
+      .locator("#runbook-block-naming_preview")
+      .getByLabel("File text", { exact: true })
     await expect(preview).toContainText("Service name: web-service")
     await naming.getByRole("textbox", { name: "App Name" }).fill("api")
     await expect(serviceName).toHaveText("api-service")

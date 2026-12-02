@@ -59,7 +59,7 @@ test.describe("GoogleAuth in the window", () => {
 
     // kitchen-sink: GoogleAuth renders, its own title heading it, with no errors.
     await expect(key.locator(".block-title")).toHaveText("Google Cloud Authentication (Optional)")
-    await expect(key.getByLabel("Configuration errors")).toHaveCount(0)
+    await expect(key.getByLabel("Configuration errors", { exact: true })).toHaveCount(0)
     await expect(key.getByRole("alert")).toHaveCount(0)
 
     // A long description wraps inside the block, which stays inside the runbook.

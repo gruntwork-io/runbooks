@@ -170,7 +170,7 @@ test.describe("Prerequisites in the window", () => {
     const hint = before.locator('[data-testid="install-runbooks-demo-tool"]')
     await expect(hint).toBeVisible()
     await expect(hint.locator("code")).toHaveText("install")
-    await expect(before.getByLabel("Log")).toHaveText(
+    await expect(before.getByLabel("Log output", { exact: true })).toHaveText(
       /^\[[\dTZ:-]+\] \[ERROR\] runbooks-demo-tool: not found on PATH\.\n\[[\dTZ:-]+\] \[ERROR\] Tools to install or update: runbooks-demo-tool\.\n$/,
     )
     // The message's line was there before the run, so the tools stay where they were.
@@ -190,10 +190,10 @@ test.describe("Prerequisites in the window", () => {
       tools.getByText("The optional tool isn't installed. The runbook works without it."),
     ).toBeVisible()
     // Each tool's line, then the warning, once.
-    await expect(tools.getByLabel("Log")).toHaveText(
+    await expect(tools.getByLabel("Log output", { exact: true })).toHaveText(
       /^\[[\dTZ:-]+\] \[INFO\] +bash [\d.]+ \(needs >= 3\): found at \/.*\n\[[\dTZ:-]+\] \[INFO\] +runbooks-demo-tool 1\.2\.3 \(needs >= 1\.2\): found at \/.*\/bin\/runbooks-demo-tool\n\[[\dTZ:-]+\] \[INFO\] +runbooks-no-such-tool: not found on PATH\. sh is installed instead\.\n\[[\dTZ:-]+\] \[INFO\] +sh: found at \/.*\n\[[\dTZ:-]+\] \[WARN\] +runbooks-optional-tool: not found on PATH\. This tool is optional\.\nThe required tools are installed\. Optional tools to install or update: runbooks-optional-tool\.\n$/,
     )
-    const outputs = tools.getByLabel("Outputs")
+    const outputs = tools.getByLabel("Outputs", { exact: true })
     await expect(outputs.locator("dt")).toHaveText([
       "bash_path",
       "bash_version",
@@ -234,10 +234,10 @@ test.describe("Prerequisites in the window", () => {
     await expect(broken.locator('[data-testid="tool-error-runbooks-demo-tool"]')).toContainText(
       '"runbooks-demo-tool --refused" exited with code 3. It printed:',
     )
-    await expect(broken.getByLabel("Log")).toContainText(
+    await expect(broken.getByLabel("Log output", { exact: true })).toContainText(
       '"runbooks-demo-tool --refused" exited with code 3. It printed:',
     )
-    await expect(broken.getByLabel("Log")).toContainText(
+    await expect(broken.getByLabel("Log output", { exact: true })).toContainText(
       "runbooks-demo-tool: unknown flag --refused",
     )
   })

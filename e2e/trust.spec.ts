@@ -60,7 +60,7 @@ test.describe("the trust prompt", () => {
 
     await prompt.getByRole("button", { name: "I trust this runbook" }).click()
     await expect(prompt).toHaveCount(0)
-    await expect(block.getByLabel("File text")).toContainText("SERVICE_NAME=api")
+    await expect(block.getByLabel("File text", { exact: true })).toContainText("SERVICE_NAME=api")
     const written = fs
       .readdirSync(userDataDir, { recursive: true, encoding: "utf8" })
       .filter((file) => path.basename(file) === "service.env")

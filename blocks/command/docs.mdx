@@ -612,6 +612,22 @@ A block that names a repository with `repository` starts in it, and `$REPO_FILES
 cp "$REPO_FILES/config.yaml" "$GENERATED_FILES/"
 ```
 
+## Before a run
+
+{/* The human's ruling of 2026-11-30, on whether the rebuild shows a script task's next run before Run: "add the command preview". */}
+
+Above its **Run** button, the block shows what a run started now would run:
+
+- **Environment variables.** Each variable its `env` sets, by name, with its value as a run would get it. Each value it reads from an input or another block's output shows as a chip. A [sensitive](#setting-variables-with-env) value shows its name and "hidden: it is sensitive", never the value. A value with nothing yet says what it waits for, with a link to the block: the block whose output it reads, or the form whose field is empty. A value that isn't there says "missing: a run fails".
+- **The script.** An inline `command` shows its language, its number of lines and its text as written, in a box that scrolls once it's long. A script file named with `path` shows its path, language and number of lines, and **View Source Code** opens its text.
+- **Invisible characters.** A script that holds characters that draw as nothing, or that change how the text around them reads, such as U+202E, which reverses it, says how many it holds. The text shows each one in its place by its code point, such as `U+202E`, highlighted.
+
+The view follows the forms the block reads. Until a form's first **Submit**, a run gets the form's starting values, and the view shows those. After it, a value you type shows at once.
+
+**Run** runs what the view shows. If the script or a value it reads changes between what you read and your click, as when someone types in a field the block reads or a block it reads from finishes a run, the block doesn't run. It says "It didn't run: its script or a value it reads changed since it was shown. Check them, then run it again." and shows the new run. Click **Run** again to run that.
+
+When an [AI agent](/commands/mcp/) asks to run the block, its request in the block shows the run it asks for, and **Approve** runs exactly that. If the run changes before you approve it, the request can't be approved: it goes, and the agent can ask again.
+
 ## Viewing logs
 
 While a command runs, its output streams into the collapsible **View Logs** panel under the block, which opens when the run starts. Closing the panel closes its search, and opening the search opens the panel. The panel holds the last 10,000 lines of a run. When a run writes more, a note above the log says which lines it shows, such as "Lines 2001 to 12000 of 12000." The panel's toolbar offers:

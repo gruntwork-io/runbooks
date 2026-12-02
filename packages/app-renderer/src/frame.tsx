@@ -39,7 +39,14 @@
  *   it: a form's fields and actions, a task's fields, actions, log and
  *   outputs. A form's view gets its fields and folders too
  *   (`BlockView.fields`, `BlockView.folders`), and a task's what its
- *   latest run found (`BlockView.findings`). A task's default
+ *   latest run found (`BlockView.findings`). A task that runs a script
+ *   draws its next run (`ShownView.nextRun`) above its actions: its `env`
+ *   filled, and its scripts (`nextRun.tsx`). Its run sends the version of
+ *   the next run drawn when the person clicked (`RunBlock.nextRunVersion`),
+ *   which the engine refuses once the block's next run is another, and
+ *   the frame says so and draws the new one. While an agent's run of it
+ *   waits for the person's approval, its request draws it instead
+ *   (`approvalRequest.tsx`). A task's default
  *   offers the actions the engine says it takes now (`BlockView.actions`),
  *   a run as Run or its block's own word for one, and once a run has
  *   ended its word for another, as "Check again" (`BlockView.labels`),
@@ -49,8 +56,8 @@
  *   actions, with the same view. A credential block's default is not
  *   written yet, and a display block always has a view;
  * - under the body, a source view ("View Source Code") for each script file
- *   the block names (`DocumentBlock.scriptFiles`), closed at first
- *   (`sourceView.tsx`);
+ *   the block names (`DocumentBlock.scriptFiles`) that its next run doesn't
+ *   show above its actions, closed at first (`sourceView.tsx`);
  * - hiding: a block the engine hides (`ShownView.hidden`), by its show
  *   condition or one of a block it is written inside, is drawn with the
  *   `hidden` attribute, so it keeps what it holds, as today's ShowWhen
@@ -123,6 +130,7 @@ import {
   type ExistingFolder,
   fieldLabel,
   type Instruction,
+  type NextRun,
   type OutputView,
   type ShownView,
   describeShowCondition,
@@ -141,6 +149,7 @@ import {
 import { FormView } from "./formView.tsx"
 import { LogView } from "./logs/logView.tsx"
 import { InlineMarkdown, linkTarget, Markdown } from "./markdown.tsx"
+import { filesOf, NextRunView } from "./nextRun.tsx"
 import { place } from "./place.ts"
 import { ScriptChange } from "./scriptChange.tsx"
 import { SourceView } from "./sourceView.tsx"
@@ -349,11 +358,20 @@ export function BlockFrame({
   const instructed = instructionMode && instructedIn(block.class)
   const hidden = useHidden(runbook)
   const [said, setSaid] = useState<string>()
+  // The next run the frame draws above Run, which instruction mode doesn't.
+  const drawn = instructed ? undefined : shown?.nextRun
+  // A run of what the person read: the engine refuses it once the block's next run is another (`NextRunChanged`).
+  const read = (request: ViewRequest): ViewRequest =>
+    request._tag === "RunBlock" && drawn !== undefined
+      ? { ...request, nextRunVersion: drawn.version }
+      : request
   // Ends once the engine answered, and the frame says what it answered.
   const ask = (request: ViewRequest): Effect.Effect<void> =>
     block.id === undefined || (instructionMode && !takenInInstructionMode(request))
       ? Effect.void
-      : Effect.flatMap(following.act(block.id, request), (line) => Effect.sync(() => setSaid(line)))
+      : Effect.flatMap(following.act(block.id, read(request)), (line) =>
+          Effect.sync(() => setSaid(line)),
+        )
   const act = (request: ViewRequest) => {
     Effect.runFork(ask(request))
   }
@@ -362,7 +380,9 @@ export function BlockFrame({
   const tell = (request: ViewRequest): Effect.Effect<string | undefined> =>
     block.id === undefined
       ? Effect.succeed(undefined)
-      : Effect.tap(following.act(block.id, request), (line) => Effect.sync(() => setSaid(line)))
+      : Effect.tap(following.act(block.id, read(request)), (line) =>
+          Effect.sync(() => setSaid(line)),
+        )
   // As `ask`, for a view that shows what the engine answered itself, so the frame says nothing of it.
   // Only Body's views take it, which instruction mode never draws.
   const answer = (request: ViewRequest): Effect.Effect<string | undefined> =>
@@ -400,6 +420,16 @@ export function BlockFrame({
         session={session}
       />
     )
+  // A task's next run, drawn from the document's props: `filled` keeps only the props a view shows.
+  const nextRunView = (nextRun: NextRun) =>
+    written._tag === "Configured" ? (
+      <NextRunView block={written} nextRun={nextRun} status={status} onPage={onPage} />
+    ) : null
+  // An agent's run of the next run the engine shows: its request draws it, by Approve, in place of the body.
+  const approving =
+    view?.approval?.nextRunVersion !== undefined &&
+    view.approval.nextRunVersion === shown?.nextRun?.version
+  const nextRun = drawn === undefined || approving ? null : nextRunView(drawn)
   const nested = block._tag === "Configured" && block.nestedIn !== undefined
   // The auth view says a credential block's state in its own words.
   const drawsState =
@@ -455,7 +485,12 @@ export function BlockFrame({
         <p className="block-condition">{`Only when ${describeShowCondition(condition)}:`}</p>
       )}
       {view?.approval === undefined ? null : (
-        <ApprovalRequest key={view.approval.approval} block={view.block} approval={view.approval} />
+        <ApprovalRequest
+          key={view.approval.approval}
+          block={view.block}
+          approval={view.approval}
+          nextRun={approving && shown?.nextRun !== undefined ? nextRunView(shown.nextRun) : null}
+        />
       )}
       {folded ? null : (
         <>
@@ -523,6 +558,7 @@ export function BlockFrame({
                     cancel={cancel}
                     hidden={hidden}
                     fields={fields}
+                    nextRun={nextRun}
                     instructionMode={instructionMode}
                     onPage={onPage}
                     runbook={runbook}
@@ -532,7 +568,7 @@ export function BlockFrame({
                   >
                     {children}
                   </Body>
-                  <SourceViews block={block} />
+                  <SourceViews block={block} shownAbove={filesOf(shown?.nextRun)} />
                 </>
               )}
             </>
@@ -932,13 +968,22 @@ function CancelWaited({
 }
 
 /**
- * A source view for each script file the block names. Instruction mode
- * shows the script in the instruction, so the frame draws none there.
+ * A source view for each script file the block names, but those its next
+ * run draws above its actions. Instruction mode shows the script in the
+ * instruction, so the frame draws none there.
  */
-function SourceViews({ block }: { readonly block: Configured }) {
+function SourceViews({
+  block,
+  shownAbove,
+}: {
+  readonly block: Configured
+  readonly shownAbove: ReadonlySet<string>
+}) {
   const { id, scriptFiles } = block
   if (id === undefined || scriptFiles === undefined) return null
-  return scriptFiles.map((path) => <SourceView key={path} block={id} path={path} />)
+  return scriptFiles
+    .filter((path) => !shownAbove.has(path))
+    .map((path) => <SourceView key={path} block={id} path={path} />)
 }
 
 /** The block's own view, or its class's default. Credential blocks get theirs with their first blocks. */
@@ -951,6 +996,7 @@ function Body({
   cancel,
   hidden,
   fields,
+  nextRun,
   instructionMode,
   onPage,
   runbook,
@@ -972,6 +1018,8 @@ function Body({
   readonly hidden: Hidden
   /** The block's fields, a form's or a task's own, drawn. */
   readonly fields: ReactNode
+  /** A task's next run, drawn (`NextRunView`), or nothing. */
+  readonly nextRun: ReactNode
   /** Whether the window is in instruction mode, where the frame offers no action: it runs nothing. */
   readonly instructionMode: boolean
   /** The ids of the blocks on the page, which a link to one scrolls to. */
@@ -1048,6 +1096,7 @@ function Body({
         <div className="block-body">
           {own}
           {fields}
+          {nextRun}
           <TaskView view={view} act={act} tell={tell} run={runLabel(view)} runbook={runbook} />
         </div>
       )

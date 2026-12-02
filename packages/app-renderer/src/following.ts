@@ -345,6 +345,7 @@ const ask = (
 ): Effect.Effect<string | undefined> => {
   const asked = (() => {
     switch (request._tag) {
+      // With the version of the next run the frame drew, which the engine runs only while it is the block's.
       case "RunBlock": {
         // A reply to the question the window shows, never sent ahead: its two keys only, so a
         // view that sent no path, or `ahead`, sends nothing the engine takes.
@@ -356,6 +357,9 @@ const ask = (
             ...(reply === undefined
               ? {}
               : { existingFolder: { choice: reply.choice, path: reply.path } }),
+            ...(request.nextRunVersion === undefined
+              ? {}
+              : { nextRunVersion: request.nextRunVersion }),
           }),
           (result) => ran(result, reply !== undefined),
         )
