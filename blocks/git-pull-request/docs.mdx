@@ -82,7 +82,7 @@ The block doesn't wait for them: a value that isn't there yet, such as an output
 
 1. It checks, before changing anything: the provider and its token (see [The token](#the-token)), on GitHub that `origin` names a GitHub owner and repository (see [The repository](#the-repository)), the branch names, and the changes it would commit. A change that is in a `.git` folder, or a symbolic link that leads into one, such as `x -> .git/config` or `x -> .git/hooks/pre-commit` before that hook exists, fails the run: a branch that carries it would let a later write through it change git's config or hooks. So does a symbolic link Runbooks can't follow, such as two links that point at each other, since where it leads can't be told. A link to a file that isn't there yet, outside `.git`, is committed.
 2. It stages every change in the repository, except a folder that is a repository of its own, which it leaves out and names in the log.
-3. It makes the branch from the one checked out, and commits.
+3. It makes the branch from the one checked out, and commits. When git has no identity of its own (no `user.name` and `user.email`), the commit's author is the user the token signs in as, which the run asks the provider for before step 2: see [The token](#the-token).
 4. It pushes the branch to `origin`, with the token.
 5. It opens the request with the labels. On GitHub, the labels are applied once the pull request is open, and a label that can't be applied leaves it open, and the log says so.
 
@@ -110,6 +110,8 @@ The push sends the token as an HTTP header that lasts as long as the push: it is
 `gitAuthId` names a git credential block, such as a [GitAuth](/authoring/blocks/gitauth/) block. The block waits for it, then sends its login's token, for the host the login is for, in place of its variables' token. A login of another provider than the request's fails the run, and the message names the block and both providers: a `<GitHubPullRequest>` whose `gitAuthId` names a GitLab login, for example. The block doesn't fall back to its variables' token then. Nor does it when the login is for another host than `origin`'s: the message says to name a login for `origin`'s host in `gitAuthId`, since `GITHUB_HOST` or `GITLAB_HOST` changes nothing while `gitAuthId` names a login.
 
 When the run fails for the token, its message links to the block that gave it, the one `gitAuthId` names or the one in `envFrom` that set the variable, and the link scrolls to that block: a login of another provider, a token for another host than `origin`'s, a token the provider's API refuses (an HTTP 401, which says so, or a 403, in the provider's words), and a sign-in that can't give the token as the run starts, such as one that has just expired (see [GitAuth's Expiring tokens](/authoring/blocks/gitauth/#expiring-tokens)). A token that no block gave, from the block's own `env` or Runbooks' environment, links to none. A push git refuses fails in git's words, with no link.
+
+Before anything is committed, the run asks the provider who the token signs in as, for the commit's author when git has no identity of its own. A token the provider refuses there, with an HTTP 401, fails the run then, with the message and link above, and nothing is committed or pushed. Any other failure of that question, such as no answer or a 403, leaves the commit to git's own identity, and the run goes on.
 
 ## Running it again
 
@@ -213,4 +215,5 @@ A `<GitPullRequest>` pushes, so a [runbook test](/authoring/testing/) never runs
 - A certificate error from the provider's API says whether adding a CA certificate fixes it, and the **Branch Name** to run again with. Before, the block showed the API's error alone.
 - A push that stalls stops after 10 minutes. Before, it waited until the user stopped it.
 - A run that fails for its token links to the block that gave it (see [The token](#the-token)). Before, the error named no block. {/* The human's ruling 7c's note (2026-12-02): "clone/push blocks need the ability to click a link to go to the gitauth block that it relies on if it errors". */}
+- A token the provider refuses (an HTTP 401) when the run asks who it signs in as fails the run before anything is committed, with the link to the block that gave it. Before, the run went on and committed as git's own identity, which on a machine with none failed in git's words. {/* The human's ruling 7c's note (2026-12-02): "clone/push blocks need the ability to click a link to go to the gitauth block that it relies on if it errors". */}
 - An [AI agent](/commands/mcp/) sets the form with `set_inputs` and runs the block, as for any task. Before, the in-app agent had the block's own `push` and `delete_branch_and_retry` actions.

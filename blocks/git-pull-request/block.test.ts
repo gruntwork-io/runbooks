@@ -355,6 +355,8 @@ interface Repo {
   checkedOut?: string
   /** git can't read the repository: a query fails as git's exit 128 does. */
   unreadable?: boolean
+  /** git has no identity of its own: a commit that names no author fails, as git's does. */
+  noIdentity?: boolean
 }
 
 interface World {
@@ -370,6 +372,11 @@ interface World {
   readonly user?: () => Effect.Effect<
     { readonly login: string; readonly name?: string },
     GitHubApiError
+  >
+  /** What GitLab answers to the token's check, as `user` is GitHub's. */
+  readonly gitlabUser?: () => Effect.Effect<
+    { readonly login: string; readonly name?: string },
+    GitLabApiError
   >
 }
 
@@ -446,10 +453,18 @@ const run = async (
             repo.current = branch
           }),
     commit: (_path, message, commit) =>
-      Effect.sync(() => {
-        steps.push(`commit ${message}`)
-        authors.push(commit?.author?.name)
-      }),
+      repo.noIdentity === true && commit?.author === undefined
+        ? Effect.fail(
+            new GitError({
+              command: "git commit",
+              stderr: "Author identity unknown\n\n*** Please tell me who you are.",
+              exitCode: 128,
+            }),
+          )
+        : Effect.sync(() => {
+            steps.push(`commit ${message}`)
+            authors.push(commit?.author?.name)
+          }),
     push: (_path, _remote, branch, push) =>
       Effect.sync(() => void pushes.push({ branch, token: push?.token, username: push?.username })),
     deleteBranch: (_path, branch) =>
@@ -478,7 +493,13 @@ const run = async (
         )
       }),
   })
+  const gitlabUser = world.gitlabUser
   const gitlab = makeTestGitLabClient({
+    ...(gitlabUser === undefined
+      ? {}
+      : {
+          validateToken: () => Effect.map(Effect.suspend(gitlabUser), (found) => ({ user: found })),
+        }),
     createPullRequest: (token, params, host) =>
       Effect.suspend(() => {
         opened.push({ token, params, ...(host === undefined ? {} : { host }) })
@@ -742,6 +763,84 @@ describe("GitPullRequest's run", () => {
         { envSources: { GITHUB_TOKEN: "github" } },
       )
       expect(wrongHost.failedFor).toEqual({ block: "github", kind: "pinMismatch" })
+    })
+
+    // A token the host refuses is refused at the check of who it signs in
+    // as, before the request. On a machine with no git identity of its own,
+    // carrying on would fail the commit in git's words, with no link.
+    it("stops at the check of who the token signs in as when the host refuses it there, before anything is committed, on a machine with no git identity", async () => {
+      const onGitHub = await run(
+        { provider: "github" },
+        { repo: { ...github(), noIdentity: true }, user: refusing(401) },
+        {
+          credential: { provider: "github", host: "github.com", token: "fake-named-token-3c9a" },
+          values: { branchName: "add-vpc" },
+        },
+      )
+      const onGitLab = await run(
+        { provider: "gitlab" },
+        {
+          repo: {
+            ...github(),
+            remote: "git@gitlab.example.com:platform/infra.git",
+            noIdentity: true,
+          },
+          gitlabUser: () =>
+            Effect.fail(new GitLabApiError({ status: 401, message: "401 Unauthorized" })),
+        },
+        {
+          env: { GITHUB_TOKEN: "", GITLAB_TOKEN: GITLAB, GITLAB_HOST: "gitlab.example.com" },
+          envSources: { GITLAB_TOKEN: "gitlab" },
+          values: { MRTitle: "Add the VPC", branchName: "add-vpc" },
+        },
+      )
+      expect([onGitHub, onGitLab].map((r) => r.failure)).toEqual([
+        "GitHub at github.com refused the token, so the pull request was not opened: Bad credentials. Sign in again, then run this block again with Branch Name add-vpc.",
+        "GitLab at gitlab.example.com refused the token, so the merge request was not opened: 401 Unauthorized. Sign in again, then run this block again with Branch Name add-vpc.",
+      ])
+      expect([onGitHub, onGitLab].map((r) => r.failedFor)).toEqual([
+        { block: "signin", kind: "accessDenied" },
+        { block: "gitlab", kind: "accessDenied" },
+      ])
+      for (const refused of [onGitHub, onGitLab]) {
+        expect(refused.steps).toEqual([])
+        expect(refused.pushes).toEqual([])
+        expect(refused.opened).toEqual([])
+      }
+    })
+
+    it("commits as git's own identity when the check fails for any other reason, and opens the request", async () => {
+      const failures = [
+        new GitHubApiError({ status: 0, kind: "network", message: "connect ECONNREFUSED" }),
+        new GitHubApiError({ status: 500, message: "Server Error" }),
+        new GitHubApiError({ status: 403, message: "Resource not accessible by integration" }),
+      ]
+      const onGitHub = await Promise.all(
+        failures.map((failure) =>
+          run(
+            { provider: "github" },
+            { repo: github(), user: () => Effect.fail(failure) },
+            { envSources: { GITHUB_TOKEN: "github" }, values: { branchName: "add-vpc" } },
+          ),
+        ),
+      )
+      const onGitLab = await run(
+        { provider: "gitlab" },
+        {
+          repo: { ...github(), remote: "git@gitlab.example.com:platform/infra.git" },
+          gitlabUser: () =>
+            Effect.fail(new GitLabApiError({ status: 502, message: "Bad Gateway" })),
+        },
+        {
+          env: { GITHUB_TOKEN: "", GITLAB_TOKEN: GITLAB, GITLAB_HOST: "gitlab.example.com" },
+          values: { MRTitle: "Add the VPC", branchName: "add-vpc" },
+        },
+      )
+      for (const result of [...onGitHub, onGitLab]) {
+        expect(result.failure).toBeUndefined()
+        expect(result.authors).toEqual([undefined])
+        expect(result.opened).toHaveLength(1)
+      }
     })
 
     it("names no block for a token no block gave, nor for a failure that isn't the token's", async () => {

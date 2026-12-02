@@ -444,8 +444,9 @@ const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: strin
         const reason = reasonOf(error)
         // The host refused the token: a 401, one it doesn't take (expired,
         // revoked), says so; a 403, one that may not do this, or not now,
-        // keeps the host's words. Either names the block that gave it. The
-        // branch is pushed by then.
+        // keeps the host's words. Either names the block that gave it. A 401
+        // to the check of who the token signs in as stops the run before
+        // anything is committed; one to the request comes after the push.
         if (error._tag === "GitHubApiError" || error._tag === "GitLabApiError") {
           if (error.status === 401)
             return Effect.fail(

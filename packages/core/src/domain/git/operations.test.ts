@@ -13,7 +13,7 @@ import { makeTestEnvironment } from "../../test-utils/TestEnvironment.ts"
 import { makeTestFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { makeTestLayer } from "../../test-utils/TestLayer.ts"
 import { makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
-import { GitError, GitLabApiError } from "../../errors/index.ts"
+import { GitError, GitHubApiError, GitLabApiError } from "../../errors/index.ts"
 
 // ---------------------------------------------------------------------------
 // parseOwnerRepoFromURL
@@ -841,6 +841,106 @@ describe("the commit's fallback author", () => {
     await flow()
     expect(checkedAt).toEqual([expected])
   })
+})
+
+describe("the commit's fallback author, when the token's check fails", () => {
+  // What each flow did, in order, when GitHub's and GitLab's check of the
+  // token fails with `status` (and `kind`).
+  const flowWith = async (
+    flow:
+      | "a pull request"
+      | "a merge request"
+      | "a GitHub default branch"
+      | "a GitLab default branch",
+    status: number,
+    kind?: "network",
+  ) => {
+    const used: string[] = []
+    const failure = { status, message: "Bad credentials", ...(kind === undefined ? {} : { kind }) }
+    const opened = (p: { readonly headBranch: string }) =>
+      Effect.sync(() => {
+        used.push("open")
+        return { url: "https://ghes.acme.com/o/r/pull/1", number: 1, branch: p.headBranch }
+      })
+    const layer = makeTestLayer({
+      git: {
+        getRemoteUrl: () => Effect.succeed("git@gitlab.acme.com:group/project.git"),
+        status: () => Effect.succeed([{ path: "new.tf", status: "A" }]),
+        hasCommits: () => Effect.succeed(false),
+        createBranch: () => Effect.sync(() => void used.push("branch")),
+        stageAll: () => Effect.sync(() => void used.push("stage")),
+        commit: (_path, _message, options) =>
+          Effect.sync(() => void used.push(`commit as ${options?.author?.name ?? "git's own"}`)),
+        push: () => Effect.sync(() => void used.push("push")),
+      },
+      github: {
+        validateToken: () => Effect.fail(new GitHubApiError(failure)),
+        createPullRequest: (_token, p) => opened(p),
+      },
+      gitlab: {
+        validateToken: () => Effect.fail(new GitLabApiError(failure)),
+        createPullRequest: (_token, p) => opened(p),
+      },
+    })
+    const request = {
+      owner: "group",
+      repo: "project",
+      title: "T",
+      baseBranch: "main",
+      headBranch: "runbook/1",
+      commitMessage: "Change",
+      repoPath: "/repo",
+      host: "ghes.acme.com",
+    }
+    const seed = (provider: "github" | "gitlab") =>
+      seedDefaultBranch("tok", {
+        repoPath: "/repo",
+        branch: "main",
+        provider,
+        host: "ghes.acme.com",
+      })
+    const effect: Effect.Effect<unknown, unknown, Layer.Success<typeof layer>> = flow ===
+    "a pull request"
+      ? createPullRequest("tok", request)
+      : flow === "a merge request"
+        ? createMergeRequest("tok", request)
+        : seed(flow === "a GitHub default branch" ? "github" : "gitlab")
+    const result = await Effect.runPromise(effect.pipe(Effect.result, Effect.provide(layer)))
+    return { result, used }
+  }
+
+  const flows = [
+    ["a pull request", "GitHubApiError"],
+    ["a merge request", "GitLabApiError"],
+    ["a GitHub default branch", "GitHubApiError"],
+    ["a GitLab default branch", "GitLabApiError"],
+  ] as const
+
+  // A token the forge refuses would be refused by the request too, and on a
+  // machine with no git identity the commit would fail first, in git's
+  // words: the forge's 401 is what the caller is given.
+  it.each(flows)(
+    "for %s, a token the forge refuses (401) fails the flow with its %s, before anything is committed or pushed",
+    async (flow, tag) => {
+      const { result, used } = await flowWith(flow, 401)
+      expect(result._tag).toBe("Failure")
+      if (result._tag === "Failure")
+        expect(result.failure).toMatchObject({ _tag: tag, status: 401, message: "Bad credentials" })
+      expect(used).toEqual([])
+    },
+  )
+
+  it.each(flows)(
+    "for %s, a check that fails any other way (no answer, a 403, a 500) commits as git's own identity",
+    async (flow) => {
+      for (const [status, kind] of [[0, "network"], [403], [500]] as const) {
+        const { result, used } = await flowWith(flow, status, kind)
+        expect(result._tag).toBe("Success")
+        expect(used).toContain("commit as git's own")
+        expect(used.at(-1)).toBe(flow.endsWith("request") ? "open" : "push")
+      }
+    },
+  )
 })
 
 // ---------------------------------------------------------------------------
