@@ -1078,7 +1078,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
     ],
     uncovered: [
       {
-        left: "a Check's chip naming the output it waits for (:21-23, :48-49), which the index holds for Command only (ROWS.commandScript); typing a value in its place, data-state entered, the run printing it, Reset, and the field for a long title scrolling inside the block (:26-58): the engine keeps no value entered for an output",
+        what: "a Check's chip naming the output it waits for (:21-23, :48-49); typing a value in its place, data-state entered, the run printing it, Reset, and the field for a long title scrolling inside the block (:26-58)",
+        row: "no chip names the output a Check's `env` waits for",
       },
     ],
   },
