@@ -10,10 +10,10 @@ tests:
       cd-subdir changes directory and verify-cwd runs in the drifted CWD
       (CWD propagation works end-to-end). Backend coverage for the UI test
       that used to live in web/e2e/test-sample-runbooks.spec.ts.
-    # clone-after-cd reads test-remotes/infra.bundle, not the network: see its README.
+    # clone-after-cd reads testdata/test-fixtures/git-remotes/infra.bundle, not the network: see its README.
     env:
       GIT_CONFIG_COUNT: "1"
-      GIT_CONFIG_KEY_0: url.${RUNBOOKS_TEST_DIR}/test-remotes/infra.bundle.insteadOf
+      GIT_CONFIG_KEY_0: url.${RUNBOOKS_TEST_DIR}/../../test-fixtures/git-remotes/infra.bundle.insteadOf
       GIT_CONFIG_VALUE_0: https://git.example.invalid/acme/infra.git
     inputs:
       clone-after-cd.gitUrl: https://git.example.invalid/acme/infra.git
