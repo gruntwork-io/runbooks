@@ -69,6 +69,7 @@ export const ROWS = {
   authHelp: "The auth blocks' placeholders and help text need a protocol addition",
   cloneOverDialog: "GitClone's clone into a folder that is already there",
   installReason: "The welcome screen's Install command line tool says why it can't install",
+  prerequisitesLog: "Every task's log opens on a run; today's Prerequisites keeps its log closed",
 } as const
 
 /**
@@ -1177,6 +1178,12 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         asserts: "expect(layouts).toEqual([layouts[0]])",
       },
       CHECKS_CONSOLE,
+    ],
+    uncovered: [
+      {
+        what: "the whole block's size kept through fail, Check again and warn (:20 watches the block's test id, its log and outputs with it): the rebuilt frame opens the log and adds the outputs below the view after a run, so the test watches the view alone",
+        row: ROWS.prerequisitesLog,
+      },
     ],
   },
   "web/e2e/resize-runbook.spec.ts": {
