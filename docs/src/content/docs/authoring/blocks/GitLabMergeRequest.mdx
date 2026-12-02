@@ -63,6 +63,8 @@ After a successful create, the block produces outputs that can be referenced by 
 | `PR_ID` | The merge request **iid**, its number within the project | `42` |
 | `PR_URL` | The full URL of the created merge request | `https://gitlab.com/acme-corp/infrastructure/-/merge_requests/42` |
 
+If the head branch already has an open MR into the same target branch, in the same project, the push adds the commits to it and the block succeeds with that MR's `PR_ID` and `PR_URL`, saying it updated the open MR rather than opening a new one. The open MR's title, description and labels are left as they are. An MR from a fork's branch of the same name doesn't count.
+
 Pass an output to a later block's script with its [`env`](/authoring/blocks/command/#passing-values-as-environment-variables) prop:
 
 ```mdx
