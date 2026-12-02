@@ -1305,7 +1305,10 @@ describe("a host typed at the host level", () => {
         Stream.runCollect(Stream.take(signInWith(provider, "oauth", {}, at), 1)),
       )
       return {
-        first: first._tag === "Failure" ? first.failure.kind : first.success.map((e) => e._tag),
+        first:
+          first._tag === "Failure"
+            ? [first.failure.kind, first.failure.message]
+            : first.success.map((e) => e._tag),
         started: seen.started,
       }
     }
@@ -1313,16 +1316,20 @@ describe("a host typed at the host level", () => {
       first: ["OpenUrl"],
       started: [["Iv1.own", ["repo"], "ghes.acme.dev"]],
     })
-    // Another host's app, and github.com's own, are not this host's.
-    expect(await firstOf({ "oauthClientId:ghes.other.dev": "Iv1.other" })).toEqual({
-      first: "invalidParams",
+    // Another host's app, github.com's own (a string oauthClientId on a
+    // block that pins no host), and none are not this host's. Review of
+    // #1712: the words hold for each, where they named the block's
+    // oauthClientId as what was missing.
+    const refused = {
+      first: [
+        "invalidParams",
+        "Sign-in with GitHub isn't set up for ghes.acme.dev: it needs the client ID of an OAuth app registered on that instance, and the block's oauthClientId gives none for ghes.acme.dev. Use a personal access token or 'gh auth login --hostname ghes.acme.dev' instead.",
+      ],
       started: [],
-    })
-    expect(await firstOf({ "oauthClientId:github.com": "Iv1.dotcom" })).toEqual({
-      first: "invalidParams",
-      started: [],
-    })
-    expect(await firstOf({})).toEqual({ first: "invalidParams", started: [] })
+    }
+    expect(await firstOf({ "oauthClientId:ghes.other.dev": "Iv1.other" })).toEqual(refused)
+    expect(await firstOf({ "oauthClientId:github.com": "Iv1.dotcom" })).toEqual(refused)
+    expect(await firstOf({})).toEqual(refused)
   })
 
   it("is the host a resumed session finds its login at again, from the block's own values, with the token typed for it", async () => {

@@ -122,10 +122,14 @@ export const resolveOAuthClientId = (host: string, configured?: string): string 
   return githubHostKind(host) === "dotcom" ? (clientId ?? DEFAULT_GITHUB_OAUTH_CLIENT_ID) : clientId
 }
 
-/** User-facing copy for an enterprise host with no OAuth app configured. */
+/**
+ * User-facing copy for an enterprise host with no OAuth app configured. It
+ * holds whether the block has no `oauthClientId`, one for another host (a
+ * string is for the host it pins, or github.com), or a map without `host`.
+ */
 export const oauthUnavailableMessage = (host: string): string =>
-  `Sign-in with GitHub isn't set up for ${host}: it needs an OAuth app registered on that instance ` +
-  `(the block's oauthClientId). Use a personal access token or 'gh auth login --hostname ${host}' instead.`
+  `Sign-in with GitHub isn't set up for ${host}: it needs the client ID of an OAuth app registered on that instance, ` +
+  `and the block's oauthClientId gives none for ${host}. Use a personal access token or 'gh auth login --hostname ${host}' instead.`
 
 // ---------------------------------------------------------------------------
 // Credential Detection
