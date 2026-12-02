@@ -170,7 +170,10 @@ export const LIMITS = {
   /**
    * The values one `SetValues` enters, and the characters of all of them as
    * JSON: a window's message holds no more (`MAX_PAGE_MESSAGE`), and an
-   * agent's is refused past it, naming the limit.
+   * agent's is refused past it, naming the limit. `maxValues` is also the
+   * most parts one value's template may hold (`FieldView.parts`): a typed
+   * value with more is refused, naming it, and a default with more is a
+   * configuration error.
    */
   maxValues: 256,
   maxValuesChars: 1_048_576,
@@ -525,7 +528,12 @@ export const FieldView = Schema.Struct({
    * `{{ }}` in it that renders. What it comes to (`resolvedValue`) is its
    * text with each part as it stands: what it comes to, or the value
    * entered in its place. Absent for a sensitive field, and for a typed
-   * value that renders nothing.
+   * value that renders nothing. At most `LIMITS.maxValues` parts in all,
+   * as a value holds no more: each is read, and may be rendered, on its
+   * own. A form's renders have one preview's time between them
+   * (`previewTimeLimitMillis`) until a value or an output moves; a part
+   * whose render that time ran out for is `Failed`, and its string kept
+   * as written.
    */
   parts: Schema.optionalKey(Schema.Array(ValueLine)),
 })

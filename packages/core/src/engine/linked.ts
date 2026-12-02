@@ -123,6 +123,18 @@ const namesRead = (value: FieldValue): ReadonlyArray<string> =>
     ),
   )
 
+/**
+ * Why `value` holds too many parts for a value (`LIMITS.maxValues`, the
+ * parts one SetValues may enter), or undefined when it does not: each part
+ * is read, and may be rendered, on its own, and a view lists each.
+ */
+export function tooManyParts(value: FieldValue): string | undefined {
+  const count = partsIn(shapeOf(value)).length
+  return count > LIMITS.maxValues
+    ? `holds ${count} parts in {{ }}, more than the ${LIMITS.maxValues} a value may hold.`
+    : undefined
+}
+
 const WHY = {
   unclosed: "a `{{` with no `}}` after it",
   unpaired: "an `if`, `range`, `with`, `else` or `end` that doesn't pair",
@@ -148,6 +160,8 @@ export function linkProblems(fields: ReadonlyArray<Field>): ReadonlyArray<string
     ),
   )
   const unfillable = Array.from(linked).flatMap(([name, value]) => {
+    const many = tooManyParts(value)
+    if (many !== undefined) return [`The default of the field "${name}" ${many}`]
     for (const text of stringsIn(value)) {
       const part = unwrittenPart(text)
       if (part === undefined) continue
@@ -559,6 +573,21 @@ export function readTemplate(
   options: ReadOptions = {},
 ): TemplateRead {
   const shape = shapeOf(value)
+  const many = tooManyParts(value)
+  if (many !== undefined) {
+    // Not one read: a typed value is as typed, a default fails (`linkProblems` refuses it first).
+    const all = new Set(templatesIn(shape).map((template) => template.index))
+    return {
+      value:
+        options.typed === true
+          ? { _tag: "Ready", value: hold(field.sensitive, shapeText(shape)) }
+          : failed(many.replace(/\.$/, "")),
+      kept: all,
+      rendered: false,
+      shape,
+      parts: [],
+    }
+  }
   const reads = makeReads(lookup)
   let left = LIMITS.maxValuesChars
   let over = false

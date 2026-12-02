@@ -42,6 +42,7 @@ import {
   readTemplate,
   shapeOf,
   type TemplateRead,
+  tooManyParts,
   waitMessages,
 } from "./linked.ts"
 import type { FieldView, Origin } from "./protocol.ts"
@@ -589,12 +590,16 @@ export function enter(
       const hint = near === undefined ? "" : ` Did you mean "${near}"?`
       return [[name, `The form has no field "${name}".${hint}`]]
     }
-    const refusal = refusalOf(field, origin)
+    const refusal = refusalOf(field, origin) ?? tooManyFor(field, sent.get(name)!)
     return refusal === undefined ? [] : [[name, refusal]]
   })
   const valued = form.map((entry) => {
     const sentValue = sent.get(entry.field.name)
-    if (sentValue === undefined || refusalOf(entry.field, origin) !== undefined) return entry
+    if (
+      sentValue === undefined ||
+      (refusalOf(entry.field, origin) ?? tooManyFor(entry.field, sentValue)) !== undefined
+    )
+      return entry
     const value = fill(entry.field, sentValue)
     const changed =
       !sameValue(revealed(entry), value === undefined ? undefined : reveal(value)) ||
@@ -611,6 +616,13 @@ export function enter(
   for (const [name, reason] of withParts.rejected)
     refused.set(name, refused.has(name) ? `${refused.get(name)} ${reason}` : reason)
   return { form: withParts.form, rejected: Object.fromEntries(refused) }
+}
+
+/** Why `field` may not hold `value`, a template with more parts than a value may hold (`tooManyParts`), if it is one. */
+function tooManyFor(field: Field, value: FieldValue): string | undefined {
+  if (field.sensitive || !isLinked(value)) return undefined
+  const many = tooManyParts(value)
+  return many === undefined ? undefined : `"${field.name}" ${many}`
 }
 
 /**

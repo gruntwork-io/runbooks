@@ -31,6 +31,8 @@ export interface RenderBounds {
 export interface RenderedText {
   readonly text: string
   readonly length: number
+  /** How long it had the runtime to itself, in milliseconds, where the runtime times it. */
+  readonly millis?: number
 }
 
 /** Per-file result inside a renderFiles response. */

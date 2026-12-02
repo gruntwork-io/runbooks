@@ -292,14 +292,23 @@ const cutNote = (cut: number): string =>
 const CUT_LINE_KEEPS = LIMITS.maxLogLineLength - cutNote(Number.MAX_SAFE_INTEGER).length
 
 /**
- * The renders of values' templates a session keeps (`valueRenders`): more
- * than a runbook's forms ask for at once, so one step's reads never put
- * out one another's.
+ * The renders of values' templates a session keeps (`valueRenders`) at
+ * least: more if its forms may hold more parts (`LIMITS.maxValues` for
+ * each field), so what the forms read now is never put out, and a read
+ * never asks for one again.
  */
 const VALUE_RENDERS_KEPT = 1_024
 
-/** The times `valueRendersSettled` waits for renders that ask for more before it stops waiting. */
-const VALUE_RENDER_PASSES = 32
+/**
+ * What a value's render (`SessionOptions.renderValue`) gave, and how long
+ * it had the renderer, in milliseconds: whether it was stopped at its
+ * time limit.
+ */
+export interface TimedRender {
+  readonly render: ValueRender
+  readonly millis: number
+  readonly tookTooLong: boolean
+}
 
 /**
  * A line as a run's log holds it, in at most `LIMITS.maxLogLineLength`
@@ -1822,7 +1831,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   readonly renderValue: (
     template: string,
     variables: Readonly<Record<string, unknown>>,
-  ) => Effect.Effect<ValueRender>
+    timeLimitMillis: number,
+  ) => Effect.Effect<TimedRender>
   /** The prefix each credential block asks the environment under first (`EngineOptions.envPrefixes`). */
   readonly envPrefixes: ReadonlyMap<BlockId, string>
   /**
@@ -1922,56 +1932,114 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /**
    * What the boilerplate renderer made of each template a form's value or
    * default holds that the fill does not render, by template and
-   * variables, the most recently read last: `VALUE_RENDERS_KEPT` at most.
+   * variables, the most recently read last: `VALUE_RENDERS_KEPT` at
+   * most, or as many as the forms' fields may hold parts, if more.
    */
   const valueRenders = new Map<string, ValueRender>()
-  /** Each value's render while it runs, by its key in `valueRenders`. The scope's close ends them. */
+  const valueRendersKept = () => {
+    let fields = 0
+    for (const form of forms.values()) fields += form.length
+    return Math.max(VALUE_RENDERS_KEPT, fields * LIMITS.maxValues)
+  }
+  /** Each value's render while it runs or waits its turn, by its key in `valueRenders`. The scope's close ends them. */
   const valueRendering = yield* Scope.provide(FiberMap.make<string, void, never>(), scope)
   const startValueRender = yield* FiberMap.runtime(valueRendering)()
+  /** The keys of the renders `valueRendering` runs or holds: one asked for again meanwhile is not started again. */
+  const valueRendersRunning = new Set<string>()
   /**
-   * What the renderer made of `template` with `variables` (`FormSources.render`),
-   * or undefined while it renders: one asked for the first time starts,
-   * and once it ends, the step that takes it moves each form that reads it.
+   * The time each form's renders have had the renderer since a step last
+   * moved a value or an output (`movedPlaces`), by the form's index: at
+   * most `LIMITS.previewTimeLimitMillis` between them, as one preview's
+   * render. Each form's renders take their turns one at a time (`lock`),
+   * so each starts with what the ones before left.
    */
-  const renderOfValue: LinkLookup["render"] = (template, variables) => {
-    const key = JSON.stringify([template, variables])
-    const known = valueRenders.get(key)
-    if (known !== undefined) {
-      valueRenders.delete(key)
-      valueRenders.set(key, known)
-      return known
-    }
-    // Once the session is closing, its scope's close ends every render.
-    if (!closing())
-      startValueRender(
-        key,
-        Effect.flatMap(options.renderValue(template, variables), (rendered) =>
-          update(() => {
-            valueRenders.set(key, rendered)
-            for (const old of valueRenders.keys()) {
-              if (valueRenders.size <= VALUE_RENDERS_KEPT) break
-              valueRenders.delete(old)
-            }
-          }),
-        ),
-        { onlyIfMissing: true },
-      )
-    return undefined
+  const valueRenderBudgets = new Map<
+    number,
+    { spentMillis: number; readonly lock: Semaphore.Semaphore }
+  >()
+  const budgetOf = (index: number) => {
+    const known = valueRenderBudgets.get(index)
+    if (known !== undefined) return known
+    const made = { spentMillis: 0, lock: Semaphore.makeUnsafe(1) }
+    valueRenderBudgets.set(index, made)
+    return made
+  }
+  const BUDGET_SPENT: ValueRender = {
+    _tag: "Failed",
+    error: `it and the form's other templates took over ${LIMITS.previewTimeLimitMillis} ms to render together`,
   }
   /**
+   * What the renderer made of `template` with `variables` for the form at
+   * `index` (`FormSources.render`), or undefined while it renders: one
+   * asked for the first time starts, within what the form's time left
+   * (`valueRenderBudgets`), and fails at once when none is left. Its
+   * text is kept once it ends; when the last render that runs ends, one
+   * step moves each form that reads them, so a value of many parts is
+   * read again once, not once for each.
+   */
+  const renderOfValue =
+    (index: number): LinkLookup["render"] =>
+    (template, variables) => {
+      const key = JSON.stringify([template, variables])
+      const known = valueRenders.get(key)
+      if (known !== undefined) {
+        valueRenders.delete(key)
+        valueRenders.set(key, known)
+        return known
+      }
+      const budget = budgetOf(index)
+      if (budget.spentMillis >= LIMITS.previewTimeLimitMillis) return BUDGET_SPENT
+      // Once the session is closing, its scope's close ends every render.
+      if (closing() || valueRendersRunning.has(key)) return undefined
+      valueRendersRunning.add(key)
+      /** Its render, with the time the form's renders before it left, or none once that ran out. */
+      const rendering = budget.lock.withPermits(1)(
+        Effect.suspend(() => {
+          const left = LIMITS.previewTimeLimitMillis - budget.spentMillis
+          if (left <= 0) return Effect.succeed(BUDGET_SPENT)
+          return Effect.map(options.renderValue(template, variables, left), (timed) => {
+            budget.spentMillis += timed.millis
+            if (!timed.tookTooLong) return timed.render
+            // Stopped short of a render's own limit: the form's time ran out.
+            return left < LIMITS.previewTimeLimitMillis
+              ? BUDGET_SPENT
+              : {
+                  _tag: "Failed" as const,
+                  error: `it took over ${LIMITS.previewTimeLimitMillis} ms`,
+                }
+          })
+        }),
+      )
+      const keep = (rendered: ValueRender) => {
+        // One the form's time ran out for is not kept: asked again, it fails at once.
+        if (rendered !== BUDGET_SPENT) {
+          valueRenders.set(key, rendered)
+          const kept = valueRendersKept()
+          for (const old of valueRenders.keys()) {
+            if (valueRenders.size <= kept) break
+            valueRenders.delete(old)
+          }
+        }
+        valueRendersRunning.delete(key)
+        return valueRendersRunning.size === 0 ? update(() => {}) : Effect.void
+      }
+      // Never within the read that asked for it: a renderer that answers at
+      // once would end it, and move the forms, while that read still runs.
+      startValueRender(key, Effect.yieldNow.pipe(Effect.andThen(rendering), Effect.flatMap(keep)))
+      return undefined
+    }
+
+  /**
    * Waits until no value's render runs, as each form's fields need them
-   * now: one that ends moves the forms that read it, which may ask for
-   * more. Each render is bounded (`renderValue`), and a template asks for
-   * no more than its fields' do, so it ends; it stops waiting after
-   * `VALUE_RENDER_PASSES` all the same.
+   * now. The last of the renders that run moves the forms before it ends
+   * (`renderOfValue`), so one that reads what it made starts while it
+   * still runs, and is waited for too. A form's renders have its time
+   * between them (`valueRenderBudgets`), so they end.
    */
   const valueRendersSettled: Effect.Effect<void> = Effect.gen(function* () {
-    for (let pass = 0; pass < VALUE_RENDER_PASSES; pass++) {
-      // Reading each form asks for the renders its fields need now.
-      for (const [index, form] of forms) isReadable(form, formSourcesOf(index))
-      if ((yield* FiberMap.size(valueRendering)) === 0) return
-      yield* FiberMap.awaitEmpty(valueRendering)
-    }
+    // Reading each form asks for the renders its fields need now.
+    for (const [index, form] of forms) isReadable(form, formSourcesOf(index))
+    yield* FiberMap.awaitEmpty(valueRendering)
   })
   const lock = yield* Semaphore.make(1)
   /** Wakes `events` and `waitForBlock` readers. Each keeps one pending wake at most. */
@@ -2561,7 +2629,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           return outputs === undefined ? "notRun" : outputs.get(key)
         })
       },
-      render: renderOfValue,
+      render: renderOfValue(index),
       // As `field` and `output` find them: the last form read that has the field, the block's declaration.
       sensitive: (named) => {
         if (node === undefined) return false
@@ -2891,12 +2959,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * outputs were published or withdrawn, whatever their values.
    */
   const movedPlaces = new Set<number>()
+  /** Notes that the step moved the place `at`: each form's renders have their time again (`valueRenderBudgets`). */
+  const movePlace = (at: number) => {
+    movedPlaces.add(at)
+    for (const budget of valueRenderBudgets.values()) budget.spentMillis = 0
+  }
 
   /** Notes the place of the block whose outputs `event` publishes or withdraws, if it does. */
   const movedBy = (event: EngineEvent) => {
     if (event._tag !== "OutputsPublished" && event._tag !== "OutputsWithdrawn") return
     const at = blockIndices.get(event.block)
-    if (at !== undefined) movedPlaces.add(at)
+    if (at !== undefined) movePlace(at)
   }
 
   /**
@@ -3235,12 +3308,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       if (outputs === undefined) {
         if (before === undefined) return []
         published.delete(slot.index)
-        movedPlaces.add(slot.index)
+        movePlace(slot.index)
         return [{ _tag: "OutputsWithdrawn", block: slot.id }]
       }
       if (before !== undefined && sameOutputs(before, outputs)) return []
       published.set(slot.index, outputs)
-      movedPlaces.add(slot.index)
+      movePlace(slot.index)
       return [{ _tag: "OutputsPublished", block: slot.id, outputs: outputsView(outputs) }]
     })
 
@@ -5260,7 +5333,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               const sources = formSourcesOf(slot.index)
               const entered = enter(form, values, origin, sources, parts)
               // Equal values or not: a next run that reads the form renews its version.
-              movedPlaces.add(slot.index)
+              movePlace(slot.index)
               changeForm(slot, entered.form, emit)
               return {
                 errors: Object.fromEntries(fieldErrors(entered.form, sources)),

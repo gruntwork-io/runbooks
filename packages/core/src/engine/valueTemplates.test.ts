@@ -6,10 +6,11 @@
  * by the test; the app's engine tests render with the real one.
  */
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Fiber, Layer, Schema } from "effect"
+import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
-import type { RenderBounds } from "../services/WasmRuntime.ts"
+import { RenderError } from "../errors/index.ts"
+import type { RenderBounds, RenderedText } from "../services/WasmRuntime.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
@@ -24,8 +25,9 @@ const RUNBOOK = "/rb/runbook.mdx"
 const CONFIG = Schema.decodeSync(BlockId)("config")
 
 /**
- * A form of a Name, "web" by default, a Count, a whole number, and a
- * Label whose default calls a function; `say` reads the Label.
+ * A form of a Name, "web" by default, a Count, a whole number, a Label
+ * whose default calls a function, and Items, a list; `say` reads the
+ * Label.
  */
 const FORM = [
   '<Form id="config">',
@@ -38,6 +40,8 @@ const FORM = [
   "- name: Label",
   "  type: string",
   '  default: "{{ .Name | upper }}"',
+  "- name: Items",
+  "  type: list",
   "```",
   "</Form>",
   "",
@@ -52,16 +56,26 @@ interface Call {
   readonly bounds: RenderBounds
 }
 
+/** What the stand-in renderer gives for a template, once the test lets it answer. */
+type Answer = (call: Call) => Effect.Effect<RenderedText, RenderError>
+
+/** The Name it reads, upper case, as `{{ .Name | upper }}` does. */
+const UPPER_NAME: Answer = ({ variables }) => {
+  const text = String(variables["Name"]).toUpperCase()
+  return Effect.succeed({ text, length: text.length })
+}
+
 /**
- * Runs `program` against an engine over `FORM` whose renderer waits for
- * `open` before it answers, each call noted in `calls`. It gives the
- * Name it reads, upper case, as `{{ .Name | upper }}` does.
+ * Runs `program` against an engine over `runbook`, `FORM` unless given,
+ * whose renderer waits for `open` before it answers (`answer`, the Name
+ * upper case unless given), each call noted in `calls`.
  */
 const withRenderer = <A, E>(
   program: (tools: {
     readonly calls: ReadonlyArray<Call>
     readonly open: Effect.Effect<void>
   }) => Effect.Effect<A, E, Engine | Caller>,
+  { answer = UPPER_NAME, runbook = FORM }: { answer?: Answer; runbook?: string } = {},
 ): Promise<A> =>
   Effect.runPromise(
     Effect.gen(function* () {
@@ -74,8 +88,7 @@ const withRenderer = <A, E>(
           Effect.gen(function* () {
             calls.push({ template, variables, bounds })
             yield* Deferred.await(gate)
-            const text = String(variables["Name"]).toUpperCase()
-            return { text, length: text.length }
+            return yield* answer({ template, variables, bounds })
           }),
         renderTemplate: () => Effect.die("a value renders no folder"),
       })
@@ -94,7 +107,7 @@ const withRenderer = <A, E>(
         Effect.provide(testSessionStore({})),
         Effect.provide(makeTestGitClient()),
         Effect.provide(renderer),
-        Effect.provide(Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: FORM }))),
+        Effect.provide(Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook }))),
         Effect.provideService(Caller, { origin: "person" }),
       )
     }),
@@ -212,5 +225,250 @@ describe("a function in a default", () => {
       ran: "Started",
       label: { _tag: "Shown", value: "WEB" },
     })
+  })
+})
+
+/** `R(<template's code>)`, at once, as a render that took `millis`; past its bounds' time, stopped there. */
+const timed =
+  (millis: number): Answer =>
+  ({ template, bounds }) => {
+    if (millis > bounds.timeLimitMillis)
+      return Effect.fail(
+        new RenderError({
+          message: "stopped",
+          tookTooLong: true,
+          millis: bounds.timeLimitMillis,
+        }),
+      )
+    const text = `R(${template.replaceAll(/[{}]/g, "").trim()})`
+    return Effect.succeed({ text, length: text.length, millis })
+  }
+
+/** The templates of Items' renders the session asked for, in order. */
+const itemCalls = (calls: ReadonlyArray<Call>) =>
+  calls.filter(({ template }) => template.startsWith("{{ add"))
+
+describe("a form's renders", () => {
+  it("refuse a value of more parts than a value may hold, at once, and render none of them", async () => {
+    const seen = await withRenderer(
+      ({ calls, open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          yield* let_
+          const items = Array.from({ length: 2_000 }, (_, n) => `{{ add ${n} 1 }}`)
+          const started = performance.now()
+          const set = yield* engine.setValues({ session, block: CONFIG, values: { Items: items } })
+          const took = performance.now() - started
+          const { fields } = yield* engine.getBlock({ session, block: CONFIG })
+          return {
+            rejected: set.rejected,
+            took,
+            renders: itemCalls(calls).length,
+            items: fields?.find((field) => field.name === "Items")?.value,
+          }
+        }),
+      { answer: timed(1) },
+    )
+    expect(seen.rejected).toEqual({
+      Items: `"Items" holds 2000 parts in {{ }}, more than the ${LIMITS.maxValues} a value may hold.`,
+    })
+    expect(seen.renders).toBe(0)
+    expect(seen.items).toBeUndefined()
+    expect(seen.took).toBeLessThan(2_000)
+  })
+
+  it("take the time one render has between them, each what the ones before left, and have it again once a value moves", async () => {
+    const seen = await withRenderer(
+      ({ calls, open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          yield* let_
+          const items = (tag: string) =>
+            Array.from({ length: 5 }, (_, n) => `{{ add ${n} 1 }}${tag}`)
+          const resolved = Effect.map(
+            engine.getBlock({ session, block: CONFIG }),
+            ({ fields }) => fields?.find((field) => field.name === "Items")?.resolvedValue,
+          )
+          // Label's render, at open, ends first: a SetValues waits for it.
+          yield* engine.setValues({ session, block: CONFIG, values: {} })
+          yield* engine.setValues({ session, block: CONFIG, values: { Items: items("a") } })
+          const first = yield* resolved
+          const firstLimits = itemCalls(calls).map(({ bounds }) => bounds.timeLimitMillis)
+          const limits = (from: number) =>
+            itemCalls(calls)
+              .slice(from)
+              .map(({ bounds }) => bounds.timeLimitMillis)
+          yield* engine.setValues({ session, block: CONFIG, values: { Items: items("b") } })
+          const again = limits(firstLimits.length)
+          // The first list again: what rendered is kept, and what the time ran out for renders now.
+          yield* engine.setValues({ session, block: CONFIG, values: { Items: items("a") } })
+          const third = itemCalls(calls)
+            .slice(firstLimits.length + again.length)
+            .map(({ template, bounds }) => [template, bounds.timeLimitMillis])
+          return { first, firstLimits, again, third }
+        }),
+      { answer: timed(700) },
+    )
+    const limit = LIMITS.previewTimeLimitMillis
+    // 700 ms each: two render, the third is stopped at what is left, and the rest fail at once.
+    expect(seen.firstLimits).toEqual([limit, limit - 700, limit - 1_400])
+    expect(seen.first).toEqual({
+      _tag: "Shown",
+      value: [
+        "R(add 0 1 a)",
+        "R(add 1 1 a)",
+        // What can't render is kept as typed.
+        "{{ add 2 1 }}a",
+        "{{ add 3 1 }}a",
+        "{{ add 4 1 }}a",
+      ],
+    })
+    expect(seen.again).toEqual([limit, limit - 700, limit - 1_400])
+    expect(seen.third).toEqual([
+      ["{{ add 2 1 }}a", limit],
+      ["{{ add 3 1 }}a", limit - 700],
+      ["{{ add 4 1 }}a", limit - 1_400],
+    ])
+  })
+
+  it("are kept while the forms read them, past the most kept otherwise, so none is asked for twice", async () => {
+    const lists = ["L1", "L2", "L3", "L4", "L5"]
+    const runbook = [
+      '<Form id="config">',
+      "```yaml",
+      "- name: Count",
+      "  type: int",
+      ...lists.flatMap((name) => [`- name: ${name}`, "  type: list"]),
+      "```",
+      "</Form>",
+    ].join("\n")
+    const asked = await withRenderer(
+      ({ calls, open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          yield* let_
+          // 1,280 renders, more than the session keeps beyond those the forms read.
+          const values = Object.fromEntries(
+            lists.map((name) => [
+              name,
+              Array.from({ length: LIMITS.maxValues }, (_, n) => `{{ add ${n} 1 }}${name}`),
+            ]),
+          )
+          yield* engine.setValues({ session, block: CONFIG, values })
+          const first = calls.length
+          yield* engine.setValues({ session, block: CONFIG, values: { Count: 3 } })
+          yield* engine.setValues({ session, block: CONFIG, values: { Count: 4 } })
+          return { first, after: calls.length }
+        }),
+      { answer: timed(0), runbook },
+    )
+    expect(asked).toEqual({ first: 5 * LIMITS.maxValues, after: 5 * LIMITS.maxValues })
+  })
+
+  it("put out the least recently read first: one read all along stays", async () => {
+    const labels = await withRenderer(
+      ({ calls, open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          yield* let_
+          // Label's render, first of all, then 1,280 others the session keeps at most 1,024 of.
+          for (const round of ["a", "b", "c", "d", "e"])
+            yield* engine.setValues({
+              session,
+              block: CONFIG,
+              values: {
+                Items: Array.from(
+                  { length: LIMITS.maxValues },
+                  (_, n) => `{{ add ${n} 1 }}${round}`,
+                ),
+              },
+            })
+          return calls.filter(({ template }) => template === "{{ .Name | upper }}").length
+        }),
+      { answer: timed(0) },
+    )
+    expect(labels).toBe(1)
+  })
+
+  it("that wait for one another end before SetValues answers", async () => {
+    const runbook = [
+      '<Form id="config">',
+      "```yaml",
+      "- name: Name",
+      "  type: string",
+      "  default: web",
+      ...["A", "B", "C", "D"].flatMap((name, at, all) => [
+        `- name: ${name}`,
+        "  type: string",
+        `  default: "{{ .${at === 0 ? "Name" : all[at - 1]} | ${at % 2 === 0 ? "upper" : "lower"} }}"`,
+      ]),
+      "```",
+      "</Form>",
+    ].join("\n")
+    // `{{ .X | upper }}` and `{{ .X | lower }}`, as boilerplate's functions do.
+    const cases: Answer = ({ template, variables }) => {
+      const [, name, how] = /^\{\{ \.(\w+) \| (upper|lower) \}\}$/.exec(template) ?? []
+      const value = String(variables[name ?? ""])
+      const text = how === "upper" ? value.toUpperCase() : value.toLowerCase()
+      return Effect.succeed({ text, length: text.length })
+    }
+    const resolved = await withRenderer(
+      ({ open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          yield* let_
+          yield* engine.setValues({ session, block: CONFIG, values: { Name: "Api" } })
+          const { fields } = yield* engine.getBlock({ session, block: CONFIG })
+          return fields?.flatMap((field) => (field.name === "Name" ? [] : [field.resolvedValue]))
+        }),
+      { answer: cases, runbook },
+    )
+    expect(resolved).toEqual(
+      ["API", "api", "API", "api"].map((value) => ({ _tag: "Shown", value })),
+    )
+  })
+
+  it("read the forms again once the renders that run end, not once for each, nor within the read that asked", async () => {
+    const changesOf = (answersAtOnce: boolean) =>
+      withRenderer(({ open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          // Label's render, at open, ends first.
+          yield* let_
+          const { sequence } = yield* engine.setValues({ session, block: CONFIG, values: {} })
+          const recording = yield* Effect.forkChild(
+            Stream.runCollect(
+              engine.events({ session, ...(sequence === undefined ? {} : { after: sequence }) }),
+            ),
+          )
+          const setting = engine.setValues({
+            session,
+            block: CONFIG,
+            values: { Items: Array.from({ length: 20 }, (_, n) => `{{ add ${n} 1 }}`) },
+          })
+          if (answersAtOnce) yield* setting
+          else {
+            const set = yield* Effect.forkChild(setting)
+            yield* Effect.sleep("50 millis")
+            yield* Fiber.join(set)
+          }
+          yield* engine.closeSession({ session })
+          const events = yield* Fiber.join(recording)
+          return events.filter(
+            ({ event }) =>
+              event._tag === "FieldsChanged" &&
+              event.fields.some((field) => field.name === "Items" && field.parts !== undefined),
+          ).length
+        }),
+      )
+    // The SetValues, then the step once the Items' renders end: not one for each of the twenty.
+    expect(await changesOf(false)).toBe(2)
+    expect(await changesOf(true)).toBe(2)
   })
 })

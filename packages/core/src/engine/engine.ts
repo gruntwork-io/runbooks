@@ -749,21 +749,23 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             formValues: options.formValues ?? "afterSubmit",
             envPrefixes: options.envPrefixes ?? new Map(),
             // One over the most a value may hold, so a longer text is known by its length.
-            renderValue: (template, variables) =>
+            renderValue: (template, variables, timeLimitMillis) =>
               renderer
                 .renderPreview(template, variables, {
-                  timeLimitMillis: LIMITS.previewTimeLimitMillis,
+                  timeLimitMillis,
                   maxChars: LIMITS.maxValuesChars + 1,
                 })
                 .pipe(
                   Effect.match({
-                    onSuccess: ({ text }) => ({ _tag: "Rendered" as const, text }),
+                    onSuccess: ({ text, millis = 0 }) => ({
+                      render: { _tag: "Rendered" as const, text },
+                      millis,
+                      tookTooLong: false,
+                    }),
                     onFailure: (error) => ({
-                      _tag: "Failed" as const,
-                      error:
-                        error.tookTooLong === true
-                          ? `it took over ${LIMITS.previewTimeLimitMillis} ms`
-                          : error.message,
+                      render: { _tag: "Failed" as const, error: error.message },
+                      millis: error.millis ?? 0,
+                      tookTooLong: error.tookTooLong === true,
                     }),
                   }),
                 ),

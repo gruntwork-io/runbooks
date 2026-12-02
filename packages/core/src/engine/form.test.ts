@@ -303,6 +303,44 @@ describe("a form's problems", () => {
     ])
   })
 
+  it("are a linked default of more parts than a value may hold, and a typed one is refused, or kept as typed when a saved session holds it", () => {
+    const most = Array.from({ length: LIMITS.maxValues }, (_, n) => `{{ .Region }}-${n}`)
+    const many = [...most, "{{ .Region }}-last"]
+    const too = `holds ${LIMITS.maxValues + 1} parts in {{ }}, more than the ${LIMITS.maxValues} a value may hold.`
+    expect(
+      problemsOf(
+        toyFormSpec([
+          field("Region", { default: "us" }),
+          field("Most", { type: "list", default: most }),
+          field("Many", { type: "list", default: many }),
+        ]),
+      ),
+    ).toEqual([`The default of the field "Many" ${too}`])
+    const form = formOf(
+      toyFormSpec([field("Region", { default: "us" }), field("Tags", { type: "list" })]),
+    )
+    const asked: string[] = []
+    const sources: FormSources = {
+      ...NONE,
+      render: (template, variables) => {
+        asked.push(template)
+        return toyRender(template, variables)
+      },
+    }
+    const typed = enter(form, { Tags: many }, "agent", sources)
+    expect(typed.rejected).toEqual({ Tags: `"Tags" ${too}` })
+    expect(viewOf(typed.form, "Tags")?.value).toBeUndefined()
+    const fits = enter(form, { Tags: most }, "agent", sources).form
+    expect(viewOf(fits, "Tags")?.parts).toHaveLength(LIMITS.maxValues)
+    // A session saved before the limit: as typed, no part read.
+    const restored = restoreValues(form, { values: { Region: "us", Tags: many } })
+    const view = viewOf(restored, "Tags", sources)
+    expect(view?.value).toEqual({ _tag: "Shown", value: many })
+    expect([view?.resolvedValue, view?.parts]).toEqual([undefined, undefined])
+    expect(given(restored, sources)).toMatchObject({ Tags: many })
+    expect(asked).toEqual([])
+  })
+
   it("are a linked default that reads itself, by name or through the fields it reads, a function's too", () => {
     const spec = toyFormSpec([
       field("a", { default: "{{ .b }}" }),
@@ -624,8 +662,10 @@ describe("a linked default", () => {
   it("reads each value once, however often it names it, and stops at the most it may hold", () => {
     const [many] = formOf(toyFormSpec([field("many")]))
     let reads = 0
-    const big = hold(false, ["z".repeat(100_000)])
-    const linked = linkedValue(many!.field, "{{ .big }}".repeat(20_000), {
+    // As many parts as a value may hold, each over its share of the characters.
+    const share = Math.ceil(LIMITS.maxValuesChars / LIMITS.maxValues) + 1
+    const big = hold(false, "z".repeat(share))
+    const linked = linkedValue(many!.field, "{{ .big }}".repeat(LIMITS.maxValues), {
       field: () => {
         reads++
         return { _tag: "Ready", value: big }
@@ -637,14 +677,18 @@ describe("a linked default", () => {
     expect(linked).toEqual({ _tag: "Failed", error: tooLong })
     expect(reads).toBe(1)
     let outputReads = 0
-    const fromOutputs = linkedValue(many!.field, "{{ .outputs.list.big }}".repeat(20_000), {
-      field: () => undefined,
-      output: () => {
-        outputReads++
-        return hold(false, "z".repeat(100_000))
+    const fromOutputs = linkedValue(
+      many!.field,
+      "{{ .outputs.list.big }}".repeat(LIMITS.maxValues),
+      {
+        field: () => undefined,
+        output: () => {
+          outputReads++
+          return hold(false, "z".repeat(share))
+        },
+        render: toyRender,
       },
-      render: toyRender,
-    })
+    )
     expect(fromOutputs).toEqual({ _tag: "Failed", error: tooLong })
     expect(outputReads).toBe(1)
   })

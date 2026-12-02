@@ -129,6 +129,9 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
         worker.off("error", onError)
         worker.off("exit", onExit)
       }
+      // Timed from when the worker, loaded, takes it, as its time limit is.
+      const began = performance.now()
+      const millis = () => Math.round(performance.now() - began)
       // One render at a time, and a worker whose render was given up is
       // ended: any answer is this render's.
       const onMessage = (message: unknown) => {
@@ -139,10 +142,16 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
           case "Rendered":
             done()
             if (reply.memoryBytes > WORKER_RETIRE_BYTES) retire(running)
-            return resume(Effect.succeed({ text: reply.text, length: reply.length }))
+            return resume(
+              Effect.succeed({ text: reply.text, length: reply.length, millis: millis() }),
+            )
           case "Failed":
             done()
-            return resume(Effect.fail(new WasmError({ message: reply.message, kind: "internal" })))
+            return resume(
+              Effect.fail(
+                new WasmError({ message: reply.message, kind: "internal", millis: millis() }),
+              ),
+            )
           case "Stopped":
             return ended(reply.message)
           default: {
@@ -154,7 +163,7 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
       const ended = (message: string) => {
         done()
         retire(running)
-        resume(Effect.fail(new WasmError({ message, kind: "internal" })))
+        resume(Effect.fail(new WasmError({ message, kind: "internal", millis: millis() })))
       }
       const onError = (error: Error) => ended(failedWorker(error))
       const onExit = (code: number) => ended(endedWorker(code))
@@ -184,6 +193,7 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
                   new WasmError({
                     message: `The template took over ${millis} ms to render, and was stopped.`,
                     kind: "tookTooLong",
+                    millis,
                   }),
                 ),
               onSome: (text) => Effect.succeed(text),
