@@ -543,6 +543,12 @@ describe("a Run of the next run its frame drew", () => {
         env: [{ name: "NAME", parts: [reference(input("Name"), { _tag: "Shown", value })] }],
       },
     })
+  /**
+   * The version the frame of `id` holds for the e2e tests (`data-next-run`,
+   * which fixtures.ts's `renewing` waits on): the one its Run sends.
+   */
+  const signalled = (id: string) =>
+    frameOf(id).querySelector(".next-run")?.getAttribute("data-next-run")
 
   it("sends the version of the next run each frame draws with a run only, and none for a block that draws none or a form's Submit", async () => {
     const user = userEvent.setup()
@@ -575,6 +581,7 @@ describe("a Run of the next run its frame drew", () => {
       placed({ id: "plain" }),
       placed({ id: "who", class: "form" }),
     )
+    expect([signalled("greet"), signalled("later")]).toEqual([VERSION, OTHER])
     await user.click(within(frameOf("greet")).getByRole("button", { name: "Run" }))
     await user.click(within(frameOf("greet")).getByRole("button", { name: "Reset" }))
     await user.click(within(frameOf("later")).getByRole("button", { name: "Run" }))
@@ -654,6 +661,7 @@ describe("a Run of the next run its frame drew", () => {
       with_.live.set({ ...with_.live.get(), shown: new Map([[0, named("Bob", OTHER)]]) }),
     )
     expect(variablesIn("greet")).toEqual([["NAME", "Bob"]])
+    expect(signalled("greet")).toBe(OTHER)
     expect(frameOf("greet").querySelector(".block-said")?.textContent).toBe(refused)
     await user.click(screen.getByRole("button", { name: "Run" }))
     expect(asked).toEqual([
