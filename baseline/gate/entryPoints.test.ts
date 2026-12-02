@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -12,6 +13,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { importGraph } from "../../scripts/import-graph.ts"
 import { E2E_COUNTERPARTS, proofsOf } from "./e2eSpecs.ts"
+import { ENTRIES, GUARDED } from "./fakes.ts"
 
 /**
  * The gates run as `just` runs them: `bun baseline/gate/<gate>.ts`, a
@@ -188,23 +190,34 @@ describe("bun baseline/gate/fakes.ts", () => {
     TEST_WITHIN,
   )
 
-  // A tree of the gate and two entries: the CLI's imports the fake provider
-  // itself. GUARDED and COMPUTED name files this tree lacks, so their stale
-  // lines fail the run too; the UNGUARDED line is this case's own.
+  /**
+   * What GUARDED's proofs read that no import names: the plugins' lock, and
+   * the AwsAuth fixture engine.test.ts opens. Without them a proof fails
+   * in the copy, and its STALE GUARD line fails the run too.
+   */
+  const PROOFS_READ = ["resources/plugins.lock", "blocks/aws-auth/testdata/detect/runbook.mdx"]
+
+  // A copy of what the gate reads of this tree, its one fault the CLI's entry
+  // importing the fake provider itself: no other line fails the run.
   it(
-    "exits 1 for an entry that imports the fake provider past no guard, naming the entry and the fake",
+    "exits 1 for an entry that imports the fake provider past no guard, naming the entry and the fake, with no other fault",
     async () => {
-      const root = treeFor(GATE)
+      const loaded = [...ENTRIES, ...Object.values(GUARDED).map(({ proof }) => proof.file)].flatMap(
+        (file) => importGraph(ROOT, file).files.map(({ name }) => name),
+      )
+      const root = treeFor(GATE, [...loaded, ...PROOFS_READ])
+      const cli = "packages/cli/src/main.ts"
       write(root, {
-        "packages/cli/src/main.ts": 'import { fake } from "../../core/src/credential/fake.ts"\n',
-        "packages/app-main/src/main.ts": "export const app = 1\n",
-        "packages/core/src/credential/fake.ts": "export const fake = 1\n",
+        [cli]: `${readFileSync(path.join(ROOT, cli), "utf8")}import "../../core/src/credential/fake.ts"\n`,
       })
       const ran = await run(root, GATE)
       expect(ran).toMatchObject({ exit: 1 })
       expect(ran.lines.filter((line) => line.startsWith("UNGUARDED "))).toEqual([
-        "UNGUARDED packages/cli/src/main.ts loads packages/core/src/credential/fake.ts through packages/cli/src/main.ts",
+        `UNGUARDED ${cli} loads packages/core/src/credential/fake.ts through ${cli}`,
       ])
+      expect(
+        ran.lines.filter((line) => /^(?:STALE|NO REAL PROVIDERS|COMPUTED IMPORT) /u.test(line)),
+      ).toEqual([])
     },
     TEST_WITHIN,
   )
