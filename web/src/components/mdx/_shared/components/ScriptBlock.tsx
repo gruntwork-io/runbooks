@@ -22,16 +22,25 @@ import { EnvVars } from "./EnvVars"
 import { ProgressStep } from "./ProgressStep"
 import { ScriptChangeNotice } from "./ScriptChangeNotice"
 import { useRunSequencing } from "../hooks/useRunSequencing"
-import { isRunBlocked } from "@/lib/blockRuns"
+import { isRunBlocked, showWhenBlockState } from "@/lib/blockRuns"
+import { useBlockRuns } from "@/contexts/useBlockRuns"
+import { usePageBlocks } from "@/contexts/ComponentIdRegistry"
 import { ErrorDisplay } from "@/components/mdx/_shared/components/ErrorDisplay"
 import { useComponentIdRegistry } from "@/contexts/ComponentIdRegistry"
 import { useInstructionMode } from "@/contexts/useInstructionMode"
 import { useErrorReporting } from "@/contexts/useErrorReporting"
+import { issueAnchor } from "@/contexts/ErrorReportingContext.types"
 import { useSessionHistory } from "@/contexts/useSessionHistory"
+import { useAgentBlock } from "@/contexts/useAgentBridge"
+import { maskOutputs } from "@/lib/outputValues"
 import { runEnded } from "@/lib/sessionHistory"
 import { resolveTemplateReferences } from "@/lib/templateUtils"
 import type { AppError } from "@/types/error"
 import { scriptTemplateWarning } from "../../../../../../src/domain/exec/scriptTemplates.ts"
+import {
+  describeShowWhenBlock,
+  type ShowWhenBlockProp,
+} from "../../../../../../src/domain/exec/showWhenBlock.ts"
 import type { ComponentType, ExecutionStatus } from "../types"
 import type { StatusStyles } from "../lib/statusStyles"
 
@@ -103,6 +112,7 @@ export interface ScriptBlockProps {
   gitAuthId?: string | undefined
   /** Reference to a GoogleAuth block by ID for Google Cloud credentials. The block's credentials will be passed as environment variables (GOOGLE_APPLICATION_CREDENTIALS, GOOGLE_CLOUD_PROJECT, CLOUDSDK_CORE_PROJECT, GOOGLE_PROJECT, CLOUDSDK_CORE_ACCOUNT, and the region/zone vars). */
   googleAuthId?: string | undefined
+  azureAuthId?: string | undefined
   successMessage?: string | undefined
   /** Warning message (Check only — Command never reaches the warn state). */
   warnMessage?: string | undefined
@@ -115,6 +125,8 @@ export interface ScriptBlockProps {
   timeoutMs?: number | undefined
   /** IDs of Command or Check blocks that must have run successfully, and not be running, before this block can run. */
   dependsOn?: string | string[] | undefined
+  /** Shows the block only while another block's latest run ended a given way: `showWhenBlock={{ id: "check-plan", status: "fail" }}`. `status` is success, warn or fail, or a list of them. While the block runs it stays shown. */
+  showWhenBlock?: ShowWhenBlockProp | undefined
   /** Whether this block must run alone. While it runs no other Command or Check block can start, and it can't start while another one is running. */
   exclusive?: boolean | undefined
   /** Shown inside the block once it succeeds (Finish's next steps). In instruction mode it is always shown. */
@@ -146,6 +158,7 @@ export function ScriptBlock({
   githubAuthId,
   gitAuthId,
   googleAuthId,
+  azureAuthId,
   successMessage = "Success",
   warnMessage = "Warning",
   failMessage = "Failed",
@@ -154,6 +167,7 @@ export function ScriptBlock({
   usePty,
   timeoutMs,
   dependsOn,
+  showWhenBlock,
   exclusive = false,
   successContent,
   onComplete,
@@ -206,6 +220,8 @@ export function ScriptBlock({
     hasGitHubAuthDependency,
     unmetGoogleAuthDependency,
     hasGoogleAuthDependency,
+    unmetAzureAuthDependency,
+    hasAzureAuthDependency,
     isRendering,
     renderError,
     templateContext,
@@ -230,6 +246,7 @@ export function ScriptBlock({
     githubAuthId,
     gitAuthId,
     googleAuthId,
+    azureAuthId,
     children,
     componentType: variant.componentType,
     usePty,
@@ -281,6 +298,17 @@ export function ScriptBlock({
     outputDependencyIds: outputDependencyBlockIds,
     stop: cancel,
   })
+
+  const { runs } = useBlockRuns()
+  const pageBlocks = usePageBlocks()
+  const visibility = showWhenBlockState({
+    blockId: id,
+    value: showWhenBlock,
+    status,
+    runs,
+    isOnPage: showWhenBlock?.id ? pageBlocks.isOnPage(showWhenBlock.id) : undefined,
+  })
+  const showWhenBlockError = visibility.error
 
   // Clone children and add variant="embedded" prop if it's an Inputs component
   const childrenWithVariant = useMemo(() => {
@@ -386,6 +414,13 @@ export function ScriptBlock({
         severity: "error",
         message: envError,
       })
+    } else if (showWhenBlockError) {
+      reportError({
+        componentId: id,
+        componentType: variant.name,
+        severity: "error",
+        message: showWhenBlockError,
+      })
     } else if (missingInputsConfig) {
       reportError({
         componentId: id,
@@ -402,12 +437,98 @@ export function ScriptBlock({
     isDuplicate,
     getFileError,
     envError,
+    showWhenBlockError,
     missingInputsConfig,
     inputDependencies,
     reportError,
     clearError,
     variant.name,
   ])
+
+  // What an AI agent sees of this block and does to it, through the app's MCP
+  // server: Run and Stop are this block's own buttons.
+  const agentBlockedBy = (): string[] => {
+    const reasons: string[] = []
+    if (validationError) reasons.push(validationError.message)
+    if (getFileError) reasons.push(getFileError.message)
+    if (envError) reasons.push(envError)
+    if (isDuplicate) reasons.push(`Duplicate block id "${id}"`)
+    if (instructionMode)
+      reasons.push("Instruction mode is on: blocks show instructions instead of running")
+    if (status === "running") reasons.push("Already running")
+    if (isRendering) reasons.push("The script is still being rendered")
+    if (renderError) reasons.push(`The script couldn't be rendered: ${renderError.message}`)
+    if (inputDependencies.length > 0 && !hasAllInputDependencies) {
+      reasons.push(`Inputs without a value: ${unmetInputDependencies.join(", ")}`)
+    }
+    for (const dep of unmetOutputDependencies) {
+      reasons.push(`Waiting for outputs of "${dep.blockId}": ${dep.outputNames.join(", ")}`)
+    }
+    for (const dep of [
+      unmetAwsAuthDependency,
+      unmetGitHubAuthDependency,
+      unmetGoogleAuthDependency,
+      unmetAzureAuthDependency,
+    ]) {
+      if (dep) reasons.push(`Auth block "${dep.blockId}" hasn't authenticated`)
+    }
+    for (const { run, reason } of runBlockers.running) {
+      reasons.push(
+        reason === "exclusive"
+          ? `Block "${run.blockId}" is running, and one of the two is exclusive`
+          : `Block "${run.blockId}" it depends on is running`,
+      )
+    }
+    if (runBlockers.notSucceeded.length > 0) {
+      reasons.push(`dependsOn: ${runBlockers.notSucceeded.join(", ")} hasn't succeeded`)
+    }
+    if (scriptless && status === "success") reasons.push("Already done")
+    return reasons
+  }
+  // Set when an agent starts a run, until the block's status shows it: a
+  // second start in that gap would cancel the first run partway
+  const agentRunPendingRef = useRef(false)
+  useEffect(() => {
+    agentRunPendingRef.current = false
+  }, [status])
+  useAgentBlock(id, {
+    type: variant.name,
+    readsForms: () => [...[inputsId ?? []].flat(), ...(inlineInputsId ? [inlineInputsId] : [])],
+    title: resolvedTitle,
+    status: () => status,
+    blockedBy: agentBlockedBy,
+    detail: (logOffset, logLimit) => {
+      const page = logs.slice(logOffset, logOffset + logLimit).map((entry) => entry.line)
+      return {
+        logs: page,
+        logOffset,
+        logTotal: logs.length,
+        nextLogOffset: Math.min(logOffset, logs.length) + page.length,
+        outputs: outputs ? maskOutputs(outputs) : {},
+        ...(execError
+          ? {
+              error: execError.details
+                ? `${execError.message}: ${execError.details}`
+                : execError.message,
+            }
+          : {}),
+      }
+    },
+    run: () => {
+      if (agentRunPendingRef.current) return { started: false, reason: "A run is already starting" }
+      const blocked = agentBlockedBy()
+      if (blocked.length > 0) return { started: false, reason: blocked.join("; ") }
+      agentRunPendingRef.current = true
+      if (scriptless) completeScriptless()
+      else handleExecute()
+      return { started: true }
+    },
+    cancel: () => {
+      if (status !== "running") return false
+      cancel()
+      return true
+    },
+  })
 
   const statusClasses = variant.statusStyles.getStatusClasses(status)
   const iconClasses = variant.statusStyles.getStatusIconClasses(status)
@@ -433,7 +554,10 @@ export function ScriptBlock({
   // Early return for file errors - show only error message
   if (getFileError) {
     return (
-      <div className="relative rounded-sm border bg-destructive-muted border-destructive/30 mb-5 p-4">
+      <div
+        {...issueAnchor(id)}
+        className="relative rounded-sm border bg-destructive-muted border-destructive/30 mb-5 p-4"
+      >
         <div className="flex items-center text-destructive">
           <XCircle className="size-6 mr-4 flex-shrink-0" />
           <div className="text-md">
@@ -455,7 +579,10 @@ export function ScriptBlock({
   // An env prop that isn't valid registers no script, so the block can't run
   if (envError) {
     return (
-      <div className="relative rounded-sm border bg-destructive-muted border-destructive/30 mb-5 p-4">
+      <div
+        {...issueAnchor(id)}
+        className="relative rounded-sm border bg-destructive-muted border-destructive/30 mb-5 p-4"
+      >
         <div className="flex items-center text-destructive">
           <XCircle className="size-6 mr-4 flex-shrink-0" />
           <div className="text-md">
@@ -468,10 +595,32 @@ export function ScriptBlock({
     )
   }
 
+  // A showWhenBlock prop that isn't valid can't decide when the block shows
+  if (showWhenBlockError) {
+    return (
+      <div
+        {...issueAnchor(id)}
+        className="relative rounded-sm border bg-destructive-muted border-destructive/30 mb-5 p-4"
+      >
+        <div className="flex items-center text-destructive">
+          <XCircle className="size-6 mr-4 flex-shrink-0" />
+          <div className="text-md">
+            <strong>{variant.fileErrorHeading}:</strong>
+            <br />
+            {showWhenBlockError}
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   // Check if command/script requires variables but none are configured
   if (missingInputsConfig) {
     return (
-      <div className="relative rounded-sm border bg-warning-muted border-warning/30 mb-5 p-4">
+      <div
+        {...issueAnchor(id)}
+        className="relative rounded-sm border bg-warning-muted border-warning/30 mb-5 p-4"
+      >
         <div className="flex items-center text-warning-foreground">
           <AlertTriangle className="size-6 mr-4 flex-shrink-0" />
           <div className="text-md">
@@ -510,7 +659,15 @@ export function ScriptBlock({
   // from the raw script content so it works regardless of dependency state.
   // A nested <Inputs> stays a form: it is how the user supplies the values
   // substituted into the displayed command.
+  // A block with showWhenBlock is always shown, with its condition: nothing
+  // runs, so no block has a result to decide it.
   if (instructionMode) {
+    const condition = visibility.condition
+    const instructionDescription = condition
+      ? [`Only when ${describeShowWhenBlock(condition)}.`, resolvedDescription]
+          .filter(Boolean)
+          .join(" ")
+      : resolvedDescription
     return (
       <Instruction
         id={id}
@@ -518,7 +675,7 @@ export function ScriptBlock({
         title={
           resolvedTitle || (path ? variant.instructionPathTitle : variant.instructionInlineTitle)
         }
-        description={resolvedDescription}
+        description={instructionDescription}
         command={scriptless || path ? undefined : rawScriptContent}
         source={
           path
@@ -535,6 +692,10 @@ export function ScriptBlock({
     )
   }
 
+  // Hidden by showWhenBlock. Without its ProgressStep, it isn't a step of the
+  // runbook's progress either.
+  if (!visibility.shown) return null
+
   // Determine if the action button should be disabled
   const isRunDisabled =
     status === "running" ||
@@ -544,6 +705,7 @@ export function ScriptBlock({
     !hasAwsAuthDependency ||
     !hasGitHubAuthDependency ||
     !hasGoogleAuthDependency ||
+    !hasAzureAuthDependency ||
     isRunBlocked(runBlockers) ||
     (scriptless && status === "success")
 
@@ -782,6 +944,14 @@ export function ScriptBlock({
                 dependency={unmetGoogleAuthDependency}
                 heading="Waiting for Google Cloud authentication:"
                 hint="Authenticate with the referenced GoogleAuth block first."
+              />
+            )}
+
+            {hasAllInputDependencies && hasAllOutputDependencies && (
+              <UnmetAuthDependencyWarning
+                dependency={unmetAzureAuthDependency}
+                heading="Waiting for Azure authentication:"
+                hint="Sign in with the referenced AzureAuth block first."
               />
             )}
 
