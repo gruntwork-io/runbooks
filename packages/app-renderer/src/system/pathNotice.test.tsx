@@ -33,7 +33,7 @@ const REASONS = [
 ].map((why) => `Runbooks couldn't read PATH again from your login shell: ${why}`)
 /** What the notice says a read needs, true whichever reason it failed for. */
 const NEEDS =
-  "To read it, SHELL must name a login shell that is installed, and in a terminal $SHELL -ilc env must finish and print your environment, PATH among it: the reason above says which of these failed."
+  "To read PATH again, SHELL must name a login shell that is installed, and in a terminal $SHELL -ilc env must finish soon and print your environment, PATH among it, without much else: the reason above says which of these failed."
 
 const failure = (n: number, message = NO_PATH) => ({ _tag: "NotRead", failure: n, message })
 
@@ -100,6 +100,8 @@ describe("the notice that main can't read PATH again", () => {
       expect(text).toContain(reason)
       expect(text).toContain(NEEDS)
       expect(text).not.toContain("fix what stops it")
+      // No reason has a file to edit for the person: SHELL unset or missing has none.
+      expect(text).not.toMatch(/\bedit\b|rc file|\.(zsh|bash)rc|\.profile|fix what/i)
     }
   })
 
