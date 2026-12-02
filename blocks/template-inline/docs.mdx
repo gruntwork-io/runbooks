@@ -93,6 +93,10 @@ The block renders its template once you trust the runbook, and again each time a
 - A template over 262,144 characters isn't rendered, and a file over 262,144 characters is cut there, with a note that says how many characters it left out.
 - A render that takes over 2 seconds is stopped, and the block says it took too long: check the template for a loop that doesn't end.
 
+{/* The human's ruling of 2026-12-02 (5): "Bring back today's two buttons now." */}
+
+The bar above the file has two copy buttons, as in earlier versions. **Copy local path**, beside the file's name, copies that name. **Copy raw file**, at the right, copies the file's text. Each copies what the block shows, a sensitive value as `<redacted>`, and shows a check mark for two seconds once it has. A file cut to show has no **Copy raw file**, as it would copy only part of it.
+
 ## Generating the file
 
 With `generateFile`, the block is a step of the runbook with a **Generate** button. Generate renders the template with the values it reads, a sensitive one as it is, and writes the file at `outputPath` in the generated folder, or in the repository with `target="worktree"`.
@@ -140,7 +144,7 @@ A runbook's tests run Generate as a step, `- block: <id>`, and check the file wi
 
 - **Renders after trust.** Earlier versions rendered the template as soon as the runbook opened.
 - **Instruction mode renders only a session you trusted before.** Instruction mode doesn't ask for trust, so in a new session the block shows its template as written. Earlier versions rendered it there with no trust.
-- **A sensitive value is `<redacted>` in the file shown.** Earlier versions showed a sensitive input in clear, and redacted a sensitive output only.
+- **A sensitive value is `<redacted>` in the file shown**, and in what its copy buttons copy. Earlier versions showed a sensitive input in clear, and redacted a sensitive output only.
 - **A template error shows as an error.** Earlier versions showed the file with `[template error: …]` in it where a part failed.
 - **Generate, then Update.** Earlier versions with `generateFile` wrote the file as the runbook opened, and again each time a value changed. Now it writes only on a click: **Generate** the first time, then **Update**, which shows what it would change first.
 - **`generateFile="false"` writes nothing.** Earlier versions read the text `"false"` as true, and wrote the file.
@@ -152,5 +156,4 @@ A runbook's tests run Generate as a step, `- block: <id>`, and check the file wi
 - **Values are text.** A value or an output holding `{{ }}` was rendered as a template.
 - **The template reads only the outputs it names**, and waits for them, rather than every output on the page.
 - **A block without `generateFile` needs no `id`.**
-- **No copy buttons yet.** Earlier versions had buttons above the file to copy its text and its path. Select the text to copy it.
 - **An empty field with a default doesn't hold the file up.** Earlier versions waited while any field the template read was empty, so an optional one needed a default that wasn't empty.
