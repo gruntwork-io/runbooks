@@ -3145,6 +3145,247 @@ const selecting = (info: ProviderInfo, detected: Identity) =>
     select: (targets) => Effect.succeed(who(targets.account ?? "", targets.role)),
   })
 
+describe("the sign-in methods a block offers (its request's `methods`)", () => {
+  /** The methods a SignedOut block offers, by name, and the one it opens on. */
+  const offeredBy = (rb: EnvSession, block = "cloud") =>
+    Effect.map(rb.view(block), (view) =>
+      view.credential?._tag === "SignedOut"
+        ? {
+            methods: view.credential.methods.map((method) => method.name),
+            defaultMethod: view.credential.defaultMethod,
+          }
+        : view.credential?._tag,
+    )
+
+  it("offers the methods it names, in its order and each once, and every one its provider describes, in the provider's order, when it names none", async () => {
+    const cases = [
+      ["", ["sso", "keys"]],
+      ['methods={["keys", "sso"]}', ["keys", "sso"]],
+      ['methods={["keys"]}', ["keys"]],
+      ['methods={["keys", "sso", "keys"]}', ["keys", "sso"]],
+      ["methods={[]}", ["sso", "keys"]],
+    ] as const
+    const seen: Array<unknown> = []
+    for (const [methods] of cases)
+      seen.push(
+        await withCloud(
+          `<CloudLogin id="cloud" detect={false} ${methods} />`,
+          { cloud: cloud() },
+          (rb) =>
+            Effect.gen(function* () {
+              yield* rb.until("cloud", "SignedOut")
+              return yield* offeredBy(rb)
+            }),
+        ),
+      )
+    expect(seen).toEqual(cases.map(([, methods]) => ({ methods, defaultMethod: undefined })))
+  })
+
+  it("fills in the defaults of each method it offers, and opens on its default method only when it offers it", async () => {
+    const views = await withCloud(
+      runbookOf(
+        '<CloudLogin id="offers" detect={false} method="keys" methods={["sso", "keys"]} defaults={{ keys: { accessKey: "AKIA1" } }} />',
+        '<CloudLogin id="leaves" detect={false} method="sso" methods={["keys"]} defaults={{ sso: { startUrl: "https://x" } }} />',
+      ),
+      { cloud: cloud() },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("offers", "SignedOut")
+          yield* rb.until("leaves", "SignedOut")
+          return [(yield* rb.view("offers")).credential, (yield* rb.view("leaves")).credential]
+        }),
+    )
+    expect(views).toEqual([
+      expect.objectContaining({
+        defaultMethod: "keys",
+        methods: [
+          expect.objectContaining({ name: "sso", defaults: {} }),
+          expect.objectContaining({ name: "keys", defaults: { accessKey: "AKIA1" } }),
+        ],
+      }),
+      expect.objectContaining({
+        methods: [expect.objectContaining({ name: "keys", defaults: {} })],
+      }),
+    ])
+    expect(views[1]).not.toHaveProperty("defaultMethod")
+  })
+
+  it("refuses a sign-in with a method it doesn't offer, the person's or an agent's, naming the ones it does, and asks its provider nothing", async () => {
+    const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
+      Effect.provideService(command, Caller, { origin: "agent" })
+    const sso = { _tag: "SignIn", method: "sso", fields: {} } as const
+    const refused: ActResult = {
+      _tag: "NotOffered",
+      field: "method",
+      value: "sso",
+      offered: ["keys"],
+    }
+    await withCloud(
+      '<CloudLogin id="cloud" detect={false} methods={["keys"]} />',
+      { cloud: cloud() },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          expect(yield* rb.act("cloud", sso)).toEqual(refused)
+          expect(yield* asAgent(rb.act("cloud", sso))).toEqual(refused)
+          expect(yield* offeredBy(rb)).toEqual({ methods: ["keys"], defaultMethod: undefined })
+        }),
+      { settings: testSettingsStore({ agentAccess: true }) },
+    )
+    expect(callsOf("cloud")).toEqual(["open", "describe"])
+  })
+
+  it("is Unavailable when it offers a method its provider doesn't describe, naming the provider's, and stays so on Check again", async () => {
+    const states = await withCloud(
+      '<CloudLogin id="cloud" detect={false} methods={["keys", "passkey"]} />',
+      { cloud: cloud() },
+      (rb) =>
+        Effect.gen(function* () {
+          const first = yield* rb.until("cloud", "Unavailable")
+          expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual({ _tag: "Accepted" })
+          yield* rb.until("cloud", "Detecting")
+          return [first, yield* rb.until("cloud", "Unavailable")]
+        }),
+    )
+    for (const state of states)
+      expect(state).toMatchObject({
+        _tag: "Unavailable",
+        error: {
+          kind: "providerFailed",
+          message: expect.stringMatching(
+            /no sign-in method passkey, which CloudLogin offers: its methods are sso, keys\./,
+          ),
+        },
+      })
+    expect(callsOf("cloud")).toEqual(["open", "describe", "open", "describe"])
+  })
+
+  const CHOOSE =
+    '<Form id="config">\n```yaml\n- name: m\n  type: string\n  default: sso\n- name: n\n  type: string\n  default: adc\n- name: region\n  type: string\n  default: eu-west-1\n```\n</Form>'
+
+  /** A provider that signs in with sso as 111, finds 111 at the named source `adc` and in the block's own values, and nowhere else. */
+  const takesBack = cloud({
+    signIn: () => Stream.make(signedIn(who("111"))),
+    detect: (sources) =>
+      Effect.succeed(
+        Option.fromUndefinedOr(
+          sources
+            .map((source) =>
+              source.kind === "values" && source.from === "cloud"
+                ? { identity: who("111"), source: "cloud" }
+                : source.kind === "named" && source.name === "adc"
+                  ? { identity: who("111"), source: "adc" }
+                  : undefined,
+            )
+            .find((detected) => detected !== undefined),
+        ),
+      ),
+  })
+
+  /** Whether `cloud`'s provider was asked to look in the block's own values. */
+  const triedAgain = () => askedOf("cloud").includes("cloud")
+
+  it("takes back the login it signed in with, once started over, only while it still offers that method", async () => {
+    const outcomes: Array<unknown> = []
+    for (const next of [
+      { m: "sso", region: "us-east-1" },
+      { m: "keys", region: "eu-west-1" },
+    ])
+      outcomes.push(
+        await withCloud(
+          runbookOf(
+            CHOOSE,
+            '<CloudLogin id="cloud" account="111" role="Admin" detect={false} methods={["{{ .inputs.m }}", "keys"]} region="{{ .inputs.region }}" inputsId="config" />',
+          ),
+          { cloud: takesBack },
+          (rb) =>
+            Effect.gen(function* () {
+              yield* rb.until("cloud", "SignedOut")
+              yield* rb.act("cloud", { _tag: "SignIn", method: "sso", fields: {} })
+              yield* rb.until("cloud", "Ready")
+              yield* rb.set("config", next)
+              expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+              yield* rb.until("cloud", "Detecting")
+              const state = yield* rb.until("cloud", next.m === "sso" ? "Ready" : "SignedOut")
+              return { state: state._tag, triedAgain: triedAgain() }
+            }),
+        ),
+      )
+    expect(outcomes).toEqual([
+      { state: "Ready", triedAgain: true },
+      { state: "SignedOut", triedAgain: false },
+    ])
+  })
+
+  it("takes back a login it found, once started over, only while it still detects from that source", async () => {
+    const outcomes: Array<unknown> = []
+    for (const next of [
+      { n: "adc", region: "us-east-1" },
+      { n: "gcloud", region: "eu-west-1" },
+    ])
+      outcomes.push(
+        await withCloud(
+          runbookOf(
+            CHOOSE,
+            '<CloudLogin id="cloud" account="111" role="Admin" sources={[]} named={["{{ .inputs.n }}"]} region="{{ .inputs.region }}" inputsId="config" />',
+          ),
+          { cloud: takesBack },
+          (rb) =>
+            Effect.gen(function* () {
+              const atFirst = yield* rb.until("cloud", "Ready")
+              expect(atFirst).toMatchObject({ source: "adc" })
+              yield* rb.set("config", next)
+              expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+              yield* rb.until("cloud", "Detecting")
+              const state = yield* rb.until("cloud", next.n === "adc" ? "Ready" : "SignedOut")
+              return { state: state._tag, triedAgain: triedAgain() }
+            }),
+        ),
+      )
+    expect(outcomes).toEqual([
+      { state: "Ready", triedAgain: true },
+      { state: "SignedOut", triedAgain: false },
+    ])
+  })
+
+  it("takes back a login it found in a block's outputs, once started over, while it still detects from that block", async () => {
+    await withCloud(
+      runbookOf(
+        CHOOSE,
+        // Not "keys", which names a method too.
+        KEYS.replace('id="keys"', 'id="creds"'),
+        '<CloudLogin id="cloud" account="111" role="Admin" sources={[]} keysFrom="creds" region="{{ .inputs.region }}" inputsId="config" />',
+      ),
+      {
+        cloud: cloud({
+          detect: (sources) =>
+            Effect.succeed(
+              Option.fromUndefinedOr(
+                sources
+                  .map((source) =>
+                    source.kind === "values" && ["cloud", "creds"].includes(source.from)
+                      ? { identity: who("111"), source: source.from }
+                      : undefined,
+                  )
+                  .find((detected) => detected !== undefined),
+              ),
+            ),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.run("creds")
+          expect(yield* rb.until("cloud", "Ready")).toMatchObject({ source: "creds" })
+          yield* rb.set("config", { region: "us-east-1" })
+          expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+          yield* rb.until("cloud", "Detecting")
+          yield* rb.until("cloud", "Ready")
+        }),
+    )
+    expect(askedOf("cloud")).toEqual(["creds", "cloud"])
+  })
+})
+
 describe("a level with no target", () => {
   it("chooses no target at an optional level, and is Ready with none", async () => {
     await withCloud(

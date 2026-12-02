@@ -81,6 +81,7 @@ const signIn = defineCredential({
     pins: {},
     requirements: [],
     settings: {},
+    methods: Option.none(),
     defaultMethod: Option.none(),
     methodDefaults: {},
   }),

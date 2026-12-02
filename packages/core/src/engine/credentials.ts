@@ -74,6 +74,7 @@
  */
 import type { Duration } from "effect"
 import {
+  Array as Arr,
   Cause,
   Clock,
   DateTime,
@@ -113,6 +114,7 @@ import type {
   Detected,
   Identity,
   Level,
+  Method,
   ProviderConfig,
   ProviderInfo,
   ResolvedSource,
@@ -274,9 +276,22 @@ interface Credential {
 // Rules
 // ---------------------------------------------------------------------------
 
-/** The sign-in methods as the view draws them: the block's defaults filled in, never a secret field's. */
+/**
+ * The provider's methods the block offers: those its request names, in its
+ * order, each once, or every one, in the provider's order, when it names
+ * none. A name the provider does not describe offers nothing here: opening
+ * the provider refused it (`methodsDescribed`).
+ */
+const offeredOf = (info: ProviderInfo, request: CredentialRequest): ReadonlyArray<Method> =>
+  Option.match(request.methods, {
+    onNone: () => info.methods,
+    onSome: (names) =>
+      Arr.dedupe(names).flatMap((name) => info.methods.filter((method) => method.name === name)),
+  })
+
+/** The sign-in methods the block offers, as the view draws them: the block's defaults filled in, never a secret field's. */
 const methodViews = (info: ProviderInfo, request: CredentialRequest): ReadonlyArray<MethodView> =>
-  info.methods.map((method) => {
+  offeredOf(info, request).map((method) => {
     const shown = new Set(method.fields.filter((field) => !field.secret).map((field) => field.name))
     const given = Object.hasOwn(request.methodDefaults, method.name)
       ? request.methodDefaults[method.name]
@@ -460,6 +475,45 @@ const namesDeclared = (info: ProviderInfo, slot: CredentialSlot) => {
         }),
       )
 }
+
+/**
+ * Fails when the block offers a sign-in method its provider does not
+ * describe: the block was written for another version of the provider.
+ */
+const methodsDescribed = (info: ProviderInfo, request: CredentialRequest, slot: CredentialSlot) => {
+  const unknown = Option.match(request.methods, {
+    onNone: () => [],
+    onSome: (names) =>
+      Arr.dedupe(names).filter((name) => !info.methods.some((method) => method.name === name)),
+  })
+  return unknown.length === 0
+    ? Effect.void
+    : Effect.fail(
+        new CredentialError({
+          kind: "providerFailed",
+          message: `The ${slot.block.provider} credential provider has no sign-in method ${unknown.join(", ")}, which ${slot.block.name} offers: its methods are ${info.methods.map((method) => method.name).join(", ")}. The app and the provider do not match: update the app.`,
+        }),
+      )
+}
+
+/**
+ * Whether the block still takes a login from `source`, where a login it
+ * held came from: a sign-in method it offers, or one of its detection
+ * sources (`env` for an env source of any prefix, a source the provider
+ * names by its name, a block's outputs by the block's id).
+ */
+const stillTakes = (opened: Opened, request: CredentialRequest, source: string): boolean =>
+  opened.methods.some((method) => method.name === source) ||
+  request.detect.some((detect) => {
+    switch (detect.kind) {
+      case "env":
+        return source === "env"
+      case "named":
+        return source === detect.name
+      case "outputs":
+        return source === detect.from
+    }
+  })
 
 /** The error a call that stopped with `cause` ended with: a defect is the provider's failure. */
 function errorOf(cause: Cause.Cause<CredentialError>): CredentialError {
@@ -756,6 +810,7 @@ export function makeCredentials(
           )
           const info = yield* bounded(provider.describe).pipe(
             Effect.tap((described) => namesDeclared(described, credential.slot)),
+            Effect.tap((described) => methodsDescribed(described, request, credential.slot)),
             Effect.onError(() => Scope.close(scope, Exit.void)),
           )
           const opened: Opened = {
@@ -1004,8 +1059,9 @@ export function makeCredentials(
 
   /**
    * The block's saved login, found again. A block that names another
-   * provider now does not try it, and one not found leaves the block to
-   * detect as it would. Its provider is opened only to try one.
+   * provider now does not try it, nor one that no longer takes a login
+   * from where it came (`stillTakes`), and one not found leaves the block
+   * to detect as it would. Its provider is opened only to try one.
    */
   const resumed = (
     credential: Credential,
@@ -1023,7 +1079,9 @@ export function makeCredentials(
       ]),
     )
     return Effect.flatMap(opening, (opened) =>
-      foundAgain(credential, opened, values, saved.source, saved.targets),
+      stillTakes(opened, requestOf(credential), saved.source)
+        ? foundAgain(credential, opened, values, saved.source, saved.targets)
+        : Effect.succeed(Option.none()),
     )
   }
 

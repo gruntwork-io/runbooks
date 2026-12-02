@@ -64,6 +64,7 @@ describe("AzureAuth's request", () => {
       pins: {},
       requirements: [],
       settings: {},
+      methods: Option.none(),
       defaultMethod: Option.some("cli"),
       methodDefaults: { cli: {}, device_code: {}, service_principal: {} },
     })

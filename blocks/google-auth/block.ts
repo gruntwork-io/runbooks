@@ -266,6 +266,7 @@ export const request = (p: GoogleAuthProps): CredentialRequest => {
     pins: project === undefined ? {} : { project },
     requirements: scopes.length === 0 ? [] : [{ kind: "scopes", scopes }],
     settings: filledIn({ defaultRegion: p.defaultRegion, defaultZone: p.defaultZone }),
+    methods: Option.none(),
     defaultMethod: Option.some(METHODS.find((method) => method === p.defaultTab) ?? DEFAULT_TAB),
     methodDefaults: {
       service_account: filledIn({ project }),

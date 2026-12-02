@@ -49,6 +49,7 @@ describe("GoogleAuth's request", () => {
       pins: {},
       requirements: [],
       settings: {},
+      methods: Option.none(),
       defaultMethod: Option.some("service_account"),
       methodDefaults: { service_account: {}, oauth: {}, gcloud: {} },
     })

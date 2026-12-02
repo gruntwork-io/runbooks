@@ -152,6 +152,7 @@ export const request = (p: AwsAuthProps): CredentialRequest => {
         : {},
     requirements: [],
     settings: p.defaultRegion === undefined ? {} : { defaultRegion: p.defaultRegion },
+    methods: Option.none(),
     defaultMethod: Option.some(tab),
     methodDefaults: {
       credentials: region,
