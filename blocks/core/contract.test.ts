@@ -761,6 +761,25 @@ describe("BlockStatus", () => {
     ).toThrow(/\["credential"\]\["kind"\]/)
   })
 
+  // Review of #1713, survivor m13b: the block a client links to is a block
+  // id, normalized, never any text.
+  it("decodes a credential failure's block as a block id: normalized, and refused when it is no id", () => {
+    const failed = (block: string) => ({
+      _tag: "Failed",
+      error: { _tag: "TaskFailed", message: "m", credential: { block, kind: "expired" } },
+    })
+    const decoded = Schema.decodeUnknownSync(BlockStatus)(failed("git-auth"))
+    expect(
+      decoded._tag === "Failed" && decoded.error._tag === "TaskFailed"
+        ? decoded.error.credential?.block
+        : undefined,
+    ).toBe(Schema.decodeSync(BlockId)("git_auth"))
+    for (const block of ["", "../git", "git auth", "git.auth"])
+      expect(() => Schema.decodeUnknownSync(BlockStatus)(failed(block))).toThrow(
+        /\["credential"\]\["block"\]/,
+      )
+  })
+
   it("rejects a done block without an outcome", () => {
     expect(() => Schema.decodeUnknownSync(BlockStatus)({ _tag: "Done" })).toThrow()
   })
