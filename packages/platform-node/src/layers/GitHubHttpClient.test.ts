@@ -476,6 +476,44 @@ describe("GitHubHttpClient listRepos owner resolution", () => {
 })
 
 describe("GitHubHttpClient pull requests", () => {
+  // Review of #1716: a rate limit's 403 is not the token's fault.
+  it("says a refusal is a rate limit for a 429, and for a 403 with GitHub's rate-limit headers, and not for a plain 403", async () => {
+    const answers: ReadonlyArray<readonly [number, Record<string, string>]> = [
+      [429, {}],
+      [403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1767225600" }],
+      [403, { "retry-after": "60" }],
+      [403, { "x-ratelimit-remaining": "4999" }],
+      [403, {}],
+      [401, { "x-ratelimit-remaining": "0" }],
+    ]
+    const refusals = []
+    for (const [status, headers] of answers) {
+      mockFetch(
+        () =>
+          new Response(JSON.stringify({ message: "no" }), {
+            status,
+            headers: { "Content-Type": "application/json", ...headers },
+          }),
+      )
+      const result = await Effect.runPromise(
+        Effect.result(
+          withClient(Effect.flatMap(GitHubClient, (c) => c.createPullRequest("ghp_t", params))),
+        ),
+      )
+      refusals.push(
+        result._tag === "Failure" ? [result.failure.status, result.failure.rateLimited] : "opened",
+      )
+    }
+    expect(refusals).toEqual([
+      [429, true],
+      [403, true],
+      [403, true],
+      [403, undefined],
+      [403, undefined],
+      [401, undefined],
+    ])
+  })
+
   const params: PullRequestParams = {
     owner: "o",
     repo: "r",

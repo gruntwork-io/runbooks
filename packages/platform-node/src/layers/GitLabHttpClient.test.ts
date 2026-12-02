@@ -571,6 +571,22 @@ describe("GitLabHttpClient.createPullRequest", () => {
       return yield* client.createPullRequest(token, params)
     }).pipe(Effect.provide(GitLabHttpClientLive))
 
+  // Review of #1716: a rate limit is not the token's fault; GitLab's 403 is.
+  it("says a 429 is a rate limit, and a 403 is not", async () => {
+    const refusals = []
+    for (const status of [429, 403]) {
+      mockFetch(() => json({ message: "no" }, status))
+      const result = await Effect.runPromise(Effect.result(createMR("glpat-abc")))
+      refusals.push(
+        result._tag === "Failure" ? [result.failure.status, result.failure.rateLimited] : "opened",
+      )
+    }
+    expect(refusals).toEqual([
+      [429, true],
+      [403, undefined],
+    ])
+  })
+
   it("URL-encodes the nested project path, maps iid (not id), and sends labels as a comma string", async () => {
     let requestedUrl: string | null = null
     let sentBody: Record<string, unknown> | null = null
