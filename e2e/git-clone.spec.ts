@@ -1,6 +1,6 @@
 /**
- * GitClone in the window, end to end: its end-to-end, existing-folder and
- * untrusted-folders test runbooks (blocks/git-clone/testdata) opened in
+ * GitClone in the window, end to end: its end-to-end, existing-folder,
+ * untrusted-folders and adopt test runbooks (blocks/git-clone/testdata) opened in
  * place and trusted through the trust prompt, then run in the window as
  * their runbook_test.yml runs them, with a real git and no network: each
  * repository is made in the session's working folder by the runbook's own
@@ -9,11 +9,13 @@
  * buttons after a run; each block's status, log and outputs as the window
  * shows them; a block that names the clone in `repository`; a local
  * checkout; what a clone into a folder already there asks, and each
- * answer; and the two folders whose own config no git the block runs may
- * obey.
+ * answer; the two folders whose own config no git the block runs may
+ * obey; and a checkout outside the working folder, adopted by its full
+ * path, which this file makes.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
+import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
@@ -236,5 +238,124 @@ test.describe("GitClone in the window", () => {
     await expect(files.locator(".block-status")).toHaveText(
       "Failed: files is not a git checkout: git finds no repository there.",
     )
+  })
+
+  test("runs adopt: the person adopts a checkout outside the working folder by its full path, which clones its commits and its origin with no network, leaves its changes there, and runs nothing its own config names", async ({
+    launch,
+  }) => {
+    // The checkout, made here beside the app's data folder, outside the session's working
+    // folder and on its file system: one of acme/infra, with changes not committed, and
+    // config naming a command for each thing git may run from a checkout's config, each of
+    // which would leave a file in `marks`.
+    fs.mkdirSync(test.info().outputPath("adopt"), { recursive: true })
+    const made = fs.realpathSync(test.info().outputPath("adopt"))
+    const mine = path.join(made, "mine")
+    const marks = path.join(made, "marks")
+    const hooks = path.join(made, "hooks")
+    for (const dir of [mine, marks, hooks]) fs.mkdirSync(dir)
+    const git = (...args: string[]) =>
+      execFileSync(
+        "env",
+        [
+          "GIT_CONFIG_GLOBAL=/dev/null",
+          "GIT_CONFIG_NOSYSTEM=1",
+          "git",
+          "-c",
+          "user.name=Runbooks",
+          "-c",
+          "user.email=runbooks@example.com",
+          "-c",
+          "commit.gpgsign=false",
+          ...args,
+        ],
+        { cwd: mine, stdio: "pipe" },
+      )
+    try {
+      git("init", "-q", "-b", "main")
+      fs.writeFileSync(path.join(mine, "main.tf"), "resource {}\n")
+      fs.writeFileSync(path.join(mine, ".gitattributes"), "*.tf filter=planted\n")
+      git("add", ".")
+      git("commit", "-qm", "First commit")
+      const mark = (name: string) => `touch ${JSON.stringify(path.join(marks, name))}`
+      for (const hook of ["post-checkout", "post-index-change", "reference-transaction"])
+        fs.writeFileSync(path.join(hooks, hook), `#!/bin/sh\n${mark(hook)}\n`, {
+          mode: 0o755,
+        })
+      for (const [key, value] of [
+        ["remote.origin.url", "https://git.example.com/acme/infra.git"],
+        ["core.hooksPath", hooks],
+        ["core.fsmonitor", mark("fsmonitor")],
+        ["filter.planted.clean", `${mark("clean")}; cat`],
+        ["filter.planted.smudge", `${mark("smudge")}; cat`],
+        ["filter.planted.process", mark("process")],
+      ] as const)
+        git("config", key, value)
+      fs.writeFileSync(path.join(mine, "main.tf"), "resource { changed = true }\n")
+      fs.writeFileSync(path.join(mine, "notes.txt"), "mine\n")
+
+      const { page } = await launch({ args: [testdata("adopt")] })
+      await expectCleanRunbook(page)
+      const adopt = page.locator("#runbook-block-adopt")
+      await trust(page)
+
+      // The field is the last of the folded settings, empty, and the person types the path.
+      await adopt.getByRole("button", { name: "Additional Settings" }).click()
+      await expect(adopt.locator(".form-label")).toHaveText([
+        "Source*",
+        "Git URL*",
+        "Ref",
+        "Repo Path",
+        "Local Path",
+        "Adopt Checkout",
+      ])
+      const field = adopt.getByRole("textbox", { name: "Adopt Checkout" })
+      await expect(field).toHaveValue("")
+      await field.fill(mine)
+      await adopt.getByRole("button", { name: "Clone", exact: true }).click()
+      await expect(adopt).toHaveAttribute("data-status", "Done")
+      await expect(adopt).toHaveAttribute("data-outcome", "success")
+
+      const log = adopt.getByLabel("Log")
+      await expect(log).toContainText(
+        `Adopting the checkout at ${mine}, a checkout of https://git.example.com/acme/infra.git: cloning its commits into `,
+      )
+      await expect(log).toContainText(
+        "with no network. 2 files changed or not tracked there aren't cloned: they stay there.",
+      )
+      await expect(log).toContainText(
+        "Pointing the clone's origin at https://git.example.com/acme/infra.git, as the checkout's.",
+      )
+      await expect(log).toContainText("Clone complete: 2 files.")
+      await expect(adopt.getByLabel("Outputs").locator("dd")).toHaveText([
+        /\/infra$/,
+        "acme",
+        "infra",
+        "",
+        "",
+      ])
+      const clone = (await adopt.getByLabel("Outputs").locator("dd").first().textContent()) ?? ""
+      expect(path.relative(made, clone).startsWith("..")).toBe(true)
+
+      // The checkout's last commit, its origin, its objects hard-linked, and not its changes.
+      expect(fs.readFileSync(path.join(clone, "main.tf"), "utf8")).toBe("resource {}\n")
+      expect(fs.existsSync(path.join(clone, "notes.txt"))).toBe(false)
+      expect(fs.readFileSync(path.join(clone, ".git", "config"), "utf8")).toContain(
+        "url = https://git.example.com/acme/infra.git",
+      )
+      const objects = fs
+        .readdirSync(path.join(clone, ".git", "objects"), { recursive: true, encoding: "utf8" })
+        .map((file) => path.join(clone, ".git", "objects", file))
+        .filter((file) => fs.statSync(file).isFile())
+      expect(objects.filter((file) => fs.statSync(file).nlink > 1).length).toBeGreaterThan(0)
+
+      // Nothing the checkout's config names ran, and its changes are still there.
+      expect(fs.readdirSync(marks)).toEqual([])
+      expect(fs.readFileSync(path.join(mine, "notes.txt"), "utf8")).toBe("mine\n")
+      expect(fs.readFileSync(path.join(mine, "main.tf"), "utf8")).toBe(
+        "resource { changed = true }\n",
+      )
+    } finally {
+      fs.rmSync(made, { recursive: true, force: true })
+    }
   })
 })
