@@ -873,17 +873,45 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "other instance: a host typed under Other instance… is refused at its field when it isn't one, and signed in to with the token typed, the one request it gets, and the run that names the block gets that host",
         asserts: 'await expect(hosts.getByRole("button").last()).toHaveText("Other instance…")',
       },
+      {
+        file: "e2e/system-trust.spec.ts",
+        test: "trusts Node's own roots and the OS trust store from start, and finds certificates in the store where this machine's Node does",
+        asserts: "expect(main.system).toBeGreaterThanOrEqual(Math.min(found, 1))",
+      },
+      {
+        file: "e2e/system-trust.spec.ts",
+        test: "trusts Node's own roots and the OS trust store from start, and finds certificates in the store where this machine's Node does",
+        asserts: "expect(main.untrusted).toEqual({ system: 0, bundled: 0 })",
+      },
+      {
+        file: "e2e/git-auth.spec.ts",
+        test: "glab: a self-hosted GitLab glab is logged into is found, with where it was found, and signing in another way lists glab's hosts after gitlab.com",
+        asserts:
+          'await expect(gitlab.getByText("Found a login in the cli source. Use it?")).toBeVisible()',
+      },
+      {
+        file: "e2e/git-auth.spec.ts",
+        test: "glab: a self-hosted GitLab glab is logged into is found, with where it was found, and signing in another way lists glab's hosts after gitlab.com",
+        asserts:
+          'await expect(hosts.getByRole("button")).toHaveText([\n"gitlab.com (https://gitlab.com)",\n`${forge.host} (${forge.web})`,\n"Other instance…",\n])',
+      },
+      {
+        file: "e2e/git-auth.spec.ts",
+        test: "untrusted certificate: glab's GitLab, whose certificate no authority the app trusts signed, is refused with why and what to do, gets nothing, and is signed in to by Check again once the custom CA trusts it",
+        asserts:
+          "await expect(refused).toContainText(\n`Not signed in: GitLab at ${forge.web}: its certificate isn't signed by an authority Runbooks trusts.`,\n{ timeout: 15_000 },\n)",
+      },
+      {
+        file: "e2e/git-auth.spec.ts",
+        test: "untrusted certificate: glab's GitLab, whose certificate no authority the app trusts signed, is refused with why and what to do, gets nothing, and is signed in to by Check again once the custom CA trusts it",
+        asserts: 'await expect(gitlab.getByText("Signed in.")).toBeVisible()',
+      },
     ],
     uncovered: [
       { what: "gh's signed-out and install hints (:331, :367)", row: ROWS.authHelp },
       { what: "Check again detecting again (:331)", row: ROWS.checkAgain },
-      { left: "the system trust store canary, read in main (:148)" },
-      {
-        left: 'a self-hosted GitLab "Detected from glab CLI" and glab\'s hosts in the host list: git-auth.spec.ts runs no gh or glab that holds a login: dev mode runs neither, and its other instance test gives them empty configuration folders',
-      },
       { what: "the ca_cert harvest (:192)", change: "caCertHarvest" },
       { what: "the glab probe's degraded auth (:294)", change: "degradedSignIn" },
-      { left: "GitLab's TLS card, and Retry with an injected CA (:246)" },
       { what: "recent hosts kept across a restart (:391)", change: "recentHosts" },
     ],
   },
