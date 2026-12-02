@@ -19,7 +19,14 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
-import { Caller, type EventEnvelope, LIMITS, type SessionId } from "./protocol.ts"
+import { SettingsStore } from "./settings.ts"
+import {
+  Caller,
+  type EventEnvelope,
+  LIMITS,
+  type SessionId,
+  type SettingsChange,
+} from "./protocol.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const CONFIG = Schema.decodeSync(BlockId)("config")
@@ -68,14 +75,18 @@ const UPPER_NAME: Answer = ({ variables }) => {
 /**
  * Runs `program` against an engine over `runbook`, `FORM` unless given,
  * whose renderer waits for `open` before it answers (`answer`, the Name
- * upper case unless given), each call noted in `calls`.
+ * upper case unless given), each call noted in `calls`, with `settings`.
  */
 const withRenderer = <A, E>(
   program: (tools: {
     readonly calls: ReadonlyArray<Call>
     readonly open: Effect.Effect<void>
-  }) => Effect.Effect<A, E, Engine | Caller>,
-  { answer = UPPER_NAME, runbook = FORM }: { answer?: Answer; runbook?: string } = {},
+  }) => Effect.Effect<A, E, Engine | Caller | SettingsStore>,
+  {
+    answer = UPPER_NAME,
+    runbook = FORM,
+    settings = {},
+  }: { answer?: Answer; runbook?: string; settings?: SettingsChange } = {},
 ): Promise<A> =>
   Effect.runPromise(
     Effect.gen(function* () {
@@ -103,7 +114,7 @@ const withRenderer = <A, E>(
           }),
         ),
         Effect.provide(testCredentialProviders({}, [])),
-        Effect.provide(testSettingsStore({})),
+        Effect.provide(testSettingsStore(settings)),
         Effect.provide(testSessionStore({})),
         Effect.provide(makeTestGitClient()),
         Effect.provide(renderer),
@@ -1048,6 +1059,197 @@ describe("a call's wait for renders", () => {
           },
         },
       ],
+    })
+  }, 20_000)
+
+  it("of a run holds no lock: a person's SetValues of another form answers while the run waits", async () => {
+    const release = Latch.makeUnsafe(false)
+    const seen = await withRenderer(
+      ({ calls, open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          const opened = yield* engine.getSession({ session })
+          yield* engine.trustSession({ session, hash: opened.trust.hash })
+          yield* let_
+          yield* configRendered(session)
+          for (const block of [CONFIG, OTHER]) yield* engine.runBlock({ session, block })
+          const agent = yield* Effect.forkChild(
+            asAgent(
+              engine.setValues({ session, block: CONFIG, values: { Agent: ["{{ slow 0 }}"] } }),
+            ),
+          )
+          yield* until(() => calls.some(({ template }) => template === "{{ slow 0 }}"))
+          const run = yield* Effect.forkChild(
+            engine.runBlock({ session, block: Schema.decodeSync(BlockId)("say_config") }),
+          )
+          // Time for the run to start its wait, which would hold the lock were it under it.
+          yield* Effect.sleep("100 millis")
+          const person = yield* Effect.forkChild(
+            engine.setValues({ session, block: OTHER, values: { Name: "web" } }),
+          )
+          yield* until(() => person.pollUnsafe() !== undefined)
+          const answered = {
+            person: person.pollUnsafe() !== undefined,
+            runWaits: run.pollUnsafe() === undefined,
+          }
+          yield* release.open
+          yield* Fiber.join(person)
+          yield* Fiber.join(run)
+          yield* Fiber.join(agent)
+          yield* engine.closeSession({ session })
+          return answered
+        }),
+      { answer: slowUntil(release), runbook: [SHARED, OTHER_FORM].join("\n\n") },
+    )
+    expect(seen).toEqual({ person: true, runWaits: true })
+  }, 20_000)
+
+  /** An agent's run of say_config, waiting for config to render an agent's late value while the person makes `change`. */
+  const agentRunAcross = (change: SettingsChange) => {
+    const release = Latch.makeUnsafe(false)
+    return withRenderer(
+      ({ calls, open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const settings = yield* SettingsStore
+          const session = yield* open
+          const opened = yield* engine.getSession({ session })
+          yield* engine.trustSession({ session, hash: opened.trust.hash })
+          yield* let_
+          yield* configRendered(session)
+          yield* engine.runBlock({ session, block: CONFIG })
+          const agent = yield* Effect.forkChild(
+            asAgent(
+              // Every value of the form it reads entered, so reviewed: its run asks no review first.
+              engine.setValues({
+                session,
+                block: CONFIG,
+                values: { Name: "web", Agent: ["{{ late 0 }}"], Person: "p" },
+              }),
+            ),
+          )
+          yield* until(() => calls.some(({ template }) => template === "{{ late 0 }}"))
+          const run = yield* Effect.forkChild(
+            asAgent(engine.runBlock({ session, block: Schema.decodeSync(BlockId)("say_config") })),
+          )
+          yield* Effect.sleep("100 millis")
+          const waited = run.pollUnsafe() === undefined
+          yield* settings.change(change)
+          yield* release.open
+          const ran = yield* Effect.result(Fiber.join(run))
+          yield* Fiber.join(agent)
+          yield* engine.closeSession({ session })
+          return { waited, ran }
+        }),
+      {
+        answer: slowUntil(release),
+        runbook: [SHARED, OTHER_FORM].join("\n\n"),
+        settings: { agentAccess: true, confirmAgentRuns: false },
+      },
+    )
+  }
+
+  it("of a run reads agent access again once it ends: turned off during it, an agent's run is refused", async () => {
+    expect(await agentRunAcross({ agentAccess: false })).toMatchObject({
+      waited: true,
+      ran: { _tag: "Failure", failure: { _tag: "Forbidden", reason: "agentAccessOff" } },
+    })
+  }, 20_000)
+
+  it("of a run reads confirmAgentRuns again once it ends: turned on during it, an agent's run asks for approval", async () => {
+    expect(await agentRunAcross({ confirmAgentRuns: true })).toMatchObject({
+      waited: true,
+      ran: { _tag: "Success", success: { _tag: "AwaitingApproval" } },
+    })
+  }, 20_000)
+
+  it("of a run that the session closes during is UnknownSession, and starts nothing", async () => {
+    const release = Latch.makeUnsafe(false)
+    const seen = await withRenderer(
+      ({ calls, open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          const opened = yield* engine.getSession({ session })
+          yield* engine.trustSession({ session, hash: opened.trust.hash })
+          yield* let_
+          yield* configRendered(session)
+          yield* engine.runBlock({ session, block: CONFIG })
+          const agent = yield* Effect.forkChild(
+            asAgent(
+              engine.setValues({ session, block: CONFIG, values: { Agent: ["{{ late 0 }}"] } }),
+            ),
+          )
+          yield* until(() => calls.some(({ template }) => template === "{{ late 0 }}"))
+          const run = yield* Effect.forkChild(
+            engine.runBlock({ session, block: Schema.decodeSync(BlockId)("say_config") }),
+          )
+          yield* Effect.sleep("100 millis")
+          const waited = run.pollUnsafe() === undefined
+          yield* engine.closeSession({ session })
+          yield* release.open
+          const ran = yield* Effect.result(Fiber.join(run))
+          yield* Effect.result(Fiber.join(agent))
+          return { waited, ran }
+        }),
+      { answer: slowUntil(release), runbook: [SHARED, OTHER_FORM].join("\n\n") },
+    )
+    expect(seen).toMatchObject({
+      waited: true,
+      ran: { _tag: "Failure", failure: { _tag: "UnknownSession" } },
+    })
+  }, 20_000)
+
+  it("of a run comes after what refuses an agent whatever the session holds: agent access off, and a Delete & Clone", async () => {
+    /** An agent's run of say_config, whose form renders the agent's slow value: its answer, and whether it came while that rendered. */
+    const refusedWhileRendering = (settings: SettingsChange) => {
+      const release = Latch.makeUnsafe(false)
+      return withRenderer(
+        ({ calls, open: let_ }) =>
+          Effect.gen(function* () {
+            const engine = yield* Engine
+            const session = yield* open
+            const opened = yield* engine.getSession({ session })
+            yield* engine.trustSession({ session, hash: opened.trust.hash })
+            yield* let_
+            yield* configRendered(session)
+            yield* engine.runBlock({ session, block: CONFIG })
+            const agent = yield* Effect.forkChild(
+              asAgent(
+                engine.setValues({ session, block: CONFIG, values: { Agent: ["{{ slow 0 }}"] } }),
+              ),
+            )
+            yield* until(() => calls.some(({ template }) => template === "{{ slow 0 }}"))
+            const run = yield* Effect.forkChild(
+              Effect.flip(
+                asAgent(
+                  engine.runBlock({
+                    session,
+                    block: Schema.decodeSync(BlockId)("say_config"),
+                    existingFolder: { choice: "delete", ahead: true },
+                  }),
+                ),
+              ),
+            )
+            yield* until(() => run.pollUnsafe() !== undefined)
+            const whileRendering = run.pollUnsafe() !== undefined
+            yield* release.open
+            const refused = yield* Fiber.join(run)
+            yield* Fiber.join(agent)
+            yield* engine.closeSession({ session })
+            return { whileRendering, refused }
+          }),
+        { answer: slowUntil(release), runbook: [SHARED, OTHER_FORM].join("\n\n"), settings },
+      )
+    }
+    expect(await refusedWhileRendering({})).toMatchObject({
+      whileRendering: true,
+      refused: { _tag: "Forbidden", reason: "agentAccessOff" },
+    })
+    expect(await refusedWhileRendering({ agentAccess: true })).toMatchObject({
+      whileRendering: true,
+      refused: { _tag: "Forbidden", reason: "deletesFolder" },
     })
   }, 20_000)
 })
