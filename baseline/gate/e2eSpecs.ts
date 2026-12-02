@@ -67,6 +67,8 @@ export const ROWS = {
   commandScript:
     "Command draws no command, script metadata or environment variables with their chips",
   authHelp: "The auth blocks' placeholders and help text need a protocol addition",
+  cloneOverDialog: "GitClone's clone into a folder that is already there",
+  installReason: "The welcome screen's Install command line tool says why it can't install",
 } as const
 
 /**
@@ -110,6 +112,10 @@ const AGENT_RUN =
   "an agent fills in a form and asks to run a block, which runs once the person approves it in the block"
 const PICKER =
   "picker: the page gets the values, a secret redacted, and sets the outputs, which come once it set each; a frame inside it sets none, and Reload withdraws them"
+const LOCAL_GUEST =
+  "a local page's guest gets its relay and nothing else: no bridge and no Node, and a window.open opens nothing, in the app or the browser"
+const LOCAL_STORAGE =
+  "each runbook's local pages keep their storage apart from another runbook's, and across a relaunch"
 const COMMAND_END_TO_END =
   "runs end-to-end's blocks in order: each one's status, its log and outputs, and the file setup makes"
 const TEMPLATE_INLINE_GENERATE =
@@ -467,6 +473,26 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/embeds.spec.ts",
+        test: LOCAL_GUEST,
+        asserts: "expect(await inGuest(app, relay, globals)).toEqual([",
+      },
+      {
+        file: "e2e/embeds.spec.ts",
+        test: LOCAL_GUEST,
+        asserts: "expect(await opened()).toEqual([])",
+      },
+      {
+        file: "e2e/embeds.spec.ts",
+        test: LOCAL_STORAGE,
+        asserts: 'expect(await seen("other")).toBe("nothing")',
+      },
+      {
+        file: "e2e/embeds.spec.ts",
+        test: LOCAL_STORAGE,
+        asserts: 'expect(await seen("runbook")).toBe("saved by runbook")',
+      },
+      {
+        file: "e2e/embeds.spec.ts",
         test: "the window's field gets what the person types while a guest tries to take the focus",
         asserts: 'await expect(field).toHaveValue("hunter2")',
       },
@@ -512,14 +538,6 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "a click on a guest moves the keyboard focus out of the window and into it",
         asserts:
           'await expect.poll(focus, { timeout: 1_000 }).toEqual({ focused: "A site", inWindow: false })',
-      },
-    ],
-    uncovered: [
-      {
-        left: "a local page's guest having no require, process or window.api, and shell.openExternal not called (:198): the rebuilt local page has a relay preload",
-      },
-      {
-        left: "each runbook's pages getting storage of their own (:350): a rebuilt page's origin is its session's id (packages/app-main/src/runbookAssets.ts:6), where the old app's was the runbook's, and no test reads a page's storage",
       },
     ],
   },
@@ -791,13 +809,20 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         change: "localCheckout",
       },
       {
-        left: "after a relaunch, the submitted form offering no Submit (:370-372): the rebuilt form shows Undo Submit, and keeps Submit beside it (the form ruling of 2026-11-28, (g)), a behaviour change CHANGES doesn't name",
+        what: "after a relaunch, the submitted form offering no Submit (:370-372): the rebuilt form shows Undo Submit, and keeps Submit beside it",
+        change: "submitStays",
         cites: [
           {
             file: "e2e/sessions.spec.ts",
             test: SESSION_HISTORY,
             asserts:
               'await expect(config.getByRole("button", { name: "Undo Submit" })).toBeVisible()',
+          },
+          {
+            file: "e2e/sessions.spec.ts",
+            test: SESSION_HISTORY,
+            asserts:
+              'await expect(config.getByRole("button", { name: "Submit", exact: true })).toBeVisible()',
           },
         ],
       },
@@ -818,7 +843,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
     ],
     uncovered: [
       {
-        left: "where the choice is kept, which the old spec reads from localStorage's runbooks-theme and main's theme.json (:65, :76, :97-98): the rebuild keeps it in settings.json, a behaviour change CHANGES doesn't name",
+        what: "where the choice is kept, which the old spec reads from localStorage's runbooks-theme and main's theme.json (:65, :76, :97-98): the rebuild keeps it in settings.json",
+        change: "themeInSettings",
         cites: [
           {
             file: "e2e/theme.spec.ts",
@@ -1087,7 +1113,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         left: "the files each generates, in the files panel: demo2's large form, demo3's template, my-first-runbook, next-app's welcome-card (:144, :276, :434, :618)",
       },
       {
-        left: "dual-clone's overwrite dialog, Delete & Clone and Cancel (:686): the rebuilt GitClone refuses and offers Replace Existing",
+        what: "dual-clone's overwrite dialog, Delete & Clone and Cancel (:686): the rebuilt GitClone refuses and offers Replace Existing",
+        row: ROWS.cloneOverDialog,
         cites: [
           {
             file: "e2e/git-clone.spec.ts",
@@ -1194,7 +1221,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
     ],
     uncovered: [
       {
-        left: "the welcome button's reason in the window, as an alert (:231): the rebuilt button says it in main's error box, a behaviour change CHANGES doesn't name",
+        what: "the welcome button's reason in the window, as an alert (:231): the rebuilt button says it in main's error box",
+        row: ROWS.installReason,
         cites: [
           {
             file: "e2e/system.spec.ts",

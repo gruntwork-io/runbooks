@@ -23,7 +23,7 @@ Choose **File > Open Runbook…** (**Cmd/Ctrl+O**) to open another runbook, a `r
 :::
 
 :::tip[Light and dark]
-Runbooks draws in light or dark colors as your OS does. The window has no switch for its theme yet. To choose one, quit the app, add `"theme": "dark"` (or `"light"`, or `"system"` to follow the OS) under `settings` in its [settings file](/commands/mcp/), and start the app again.
+Runbooks draws in light or dark colors as your OS does. To choose one, pick **Light** or **Dark** under **Theme** in the **Menu** at the top right of the window, or **System** to follow the OS again. The app keeps the choice in its [settings file](/commands/mcp/).
 :::
 
 :::tip[Find in page]
