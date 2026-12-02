@@ -232,7 +232,10 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   /**
    * The plan's Settings, one store with a schema and a version, and "The
    * window persists nothing", with the choices page's "Settings are
-   * imported once" (page 78), which the human accepted 2026-11-28.
+   * imported once" (page 78), which the human accepted 2026-11-28. Ruled
+   * 2026-12-02 by the human, asked to "confirm the theme chosen here
+   * doesn't reach an earlier version, or accept it as a consequence of the
+   * plan": "accept".
    */
   themeInSettings: {
     before: "The theme is kept in the window's localStorage (runbooks-theme) and main's theme.json",

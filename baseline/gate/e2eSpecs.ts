@@ -958,6 +958,17 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
             test: THEME_DARK,
             asserts: 'await expect.poll(() => savedTheme(userDataDir)).toBe("dark")',
           },
+          {
+            file: "e2e/theme.spec.ts",
+            test: THEME_DARK,
+            asserts: 'expect(fs.existsSync(path.join(userDataDir, "theme.json"))).toBe(false)',
+          },
+          {
+            file: "e2e/theme.spec.ts",
+            test: THEME_DARK,
+            asserts:
+              'expect(await page.evaluate(() => localStorage.getItem("runbooks-theme"))).toBeNull()',
+          },
         ],
       },
     ],
