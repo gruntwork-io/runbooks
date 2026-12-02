@@ -21,7 +21,7 @@
  * injectable `CaSources`, which keeps it pure, Bun-test-safe (Bun 1.3.x has
  * no tls.setDefaultCACertificates), and trivially fakeable.
  */
-import { Effect } from "effect"
+import { Effect, Predicate } from "effect"
 import type { Cause } from "effect"
 import { Environment } from "../../services/Environment.ts"
 import { ProcessSpawner, collectOutput } from "../../services/ProcessSpawner.ts"
@@ -255,4 +255,31 @@ export const classifyTlsError = (err: unknown): VcsTransportErrorKind | undefine
   if (codes.some((code) => SERVER_CERT_CODES.has(code))) return "server-cert"
   if (codes.some((code) => NETWORK_CODES.has(code))) return "network"
   return undefined
+}
+
+/** The error under `err`: its cause, else an AggregateError's first error. */
+const underneath = (err: unknown): unknown => {
+  if (Predicate.hasProperty(err, "cause") && Predicate.isObject(err.cause)) return err.cause
+  if (Predicate.hasProperty(err, "errors") && Array.isArray(err.errors)) return err.errors[0]
+  return undefined
+}
+
+/**
+ * Why a request got no answer, in the words of the innermost error under
+ * `err`, with its code when they don't hold it, such as "unable to verify
+ * the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)". Node's fetch
+ * fails with TypeError("fetch failed"), which says nothing: the TLS or
+ * socket error is its cause, sometimes inside an AggregateError.
+ */
+export const transportReason = (err: unknown): string => {
+  const seen = new Set<unknown>([err])
+  let innermost = err
+  for (let next = underneath(err); Predicate.isObject(next) && !seen.has(next);) {
+    seen.add(next)
+    innermost = next
+    next = underneath(next)
+  }
+  const words = errorMessage(innermost)
+  const code = Predicate.hasProperty(innermost, "code") ? innermost.code : undefined
+  return typeof code === "string" && !words.includes(code) ? `${words} (${code})` : words
 }

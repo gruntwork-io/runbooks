@@ -12,8 +12,6 @@
 import { DateTime, Effect, Layer, Option, Redacted } from "effect"
 import { CredentialError } from "@runbooks/blocks-core/contract"
 import type { InProcessProvider } from "../../credential/inProcess.ts"
-import { cutText } from "../../cut-text.ts"
-import { INVISIBLE_CHARACTER } from "../../document/invisible.ts"
 import { Environment } from "../../services/Environment.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import type { ForgeApiError, ForgeClientShape } from "../../services/ForgeClient.ts"
@@ -26,70 +24,9 @@ import {
   detectConfigHosts,
   mayAutoSendGlabToken,
 } from "../gitlab/auth.ts"
-import { redactSecrets } from "../vcs/redact.ts"
+import { certificateFailureText, quoted } from "../vcs/forge-failure.ts"
 import { type GitAuthServices, makeGitProvider, type TokenCheck } from "./provider.ts"
 import { cutHost, type GitProvider, PROVIDER_LABELS } from "./request.ts"
-
-/** The most of an error's own words a message quotes: a host's answer can be a whole page. */
-const MAX_QUOTED = 200
-
-/**
- * Whether `char` is a control character a terminal acts on: C0 (ESC
- * starts an escape sequence, and BEL ends OSC 52, which sets the
- * clipboard), DEL, or C1 (0x9b is an 8-bit CSI). By character code: a
- * regex that matches them trips no-control-regex.
- */
-const isControl = (char: string): boolean => {
-  const code = char.charCodeAt(0)
-  return code < 0x20 || (code >= 0x7f && code <= 0x9f)
-}
-
-/**
- * Whether `char` is invisible (`INVISIBLE_CHARACTER`: a zero-width space, a
- * bidi override that reorders a line, the combining grapheme joiner
- * U+034F, the Hangul filler U+3164), or U+FE0F, which the rule passes for
- * an emoji's sake. A secret check compares words with every one of them
- * gone (`bare`), U+FE0F too: a host may put one inside a token it echoes.
- */
-const isFormat = (char: string): boolean => INVISIBLE_CHARACTER.test(char) || char === "\uFE0F"
-
-/**
- * Whether `char` shows as a blank: whitespace, or U+2800, the blank Braille
- * pattern, which is neither whitespace nor default-ignorable.
- */
-const isBlank = (char: string): boolean => /[\s\u2800]/u.test(char)
-
-/** `text` with each blank a space, and every control or format character gone. */
-const withoutControls = (text: string): string =>
-  Array.from(text, (char) =>
-    isBlank(char) ? " " : isControl(char) || isFormat(char) ? "" : char,
-  ).join("")
-
-/** `text` with no blank, control or format character: what a secret check compares. */
-const bare = (text: string): string =>
-  Array.from(text)
-    .filter((char) => !isBlank(char) && !isControl(char) && !isFormat(char))
-    .join("")
-
-/**
- * An error's own words, fit to show the person. A client's error carries
- * the host's answer as it came, and `runbooks test` prints it to a
- * terminal, so its control and format characters go (`withoutControls`).
- * A host can echo the token it was sent (fetch, too, quotes a header it
- * refuses), so words that hold `secret` are not shown at all, both
- * compared `bare`: a blank, control or format character the host put
- * inside the token, or one the token held, hides nothing.
- * Other tokens' shapes are redacted, and the rest is put on one line and
- * cut to MAX_QUOTED, after the whole was scanned.
- */
-const quoted = (message: string, secret: string | undefined): string => {
-  const shown = withoutControls(message)
-  const hidden = secret === undefined ? "" : bare(secret)
-  if (hidden !== "" && bare(message).includes(hidden))
-    return "(what it said held a secret the app sent it, so the app does not show it)"
-  const line = redactSecrets(shown).replace(/\s+/g, " ").trim()
-  return line.length > MAX_QUOTED ? `${cutText(line, MAX_QUOTED)}…` : line
-}
 
 /**
  * What a host's refusal means for the block: a kind it branches on, and
@@ -101,9 +38,10 @@ const refusalOf =
   (provider: GitProvider, host: string, secret?: string) =>
   (error: ForgeApiError): CredentialError => {
     const at = `${PROVIDER_LABELS[provider]} at ${cutHost(host)}`
+    const certificate = certificateFailureText(error, at, "Check again or sign in again", secret)
+    if (certificate !== undefined)
+      return new CredentialError({ kind: "tlsError", message: certificate })
     const said = quoted(error.message, secret)
-    if (error.kind === "tls" || error.kind === "server-cert")
-      return new CredentialError({ kind: "tlsError", message: `${at}: ${said}` })
     if (error.kind === "network" || error.status === 0 || error.status >= 500)
       return new CredentialError({ kind: "network", message: `${at} did not answer: ${said}` })
     if (error.status === 401 || error.status === 403)

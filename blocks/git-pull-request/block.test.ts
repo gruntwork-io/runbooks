@@ -936,6 +936,40 @@ describe("GitPullRequest's run", () => {
     expect(result.failure).toBe("Resource not accessible")
   })
 
+  it("says how to fix a certificate failure, and to run again with the branch it pushed", async () => {
+    const failingWith = async (kind: "tls" | "server-cert", message: string) =>
+      (
+        await run(
+          {},
+          {
+            repo: github(),
+            github: () => Effect.fail(new GitHubApiError({ status: 0, message, kind })),
+          },
+        )
+      ).failure ?? ""
+    const untrusted = await failingWith(
+      "tls",
+      `unable to get local issuer certificate (UNABLE_TO_GET_ISSUER_CERT_LOCALLY) ${GITHUB}`,
+    )
+    expect(untrusted).toStartWith(
+      "GitHub at github.com: its certificate isn't signed by an authority Runbooks trusts.",
+    )
+    expect(untrusted).toContain(
+      "Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux,",
+    )
+    expect(untrusted).toMatch(/then run this block again with Branch Name runbook\/\d+\./)
+    // Never the token the request sent.
+    expect(untrusted).toEndWith(
+      "Error: (what it said held a secret the app sent it, so the app does not show it)",
+    )
+    const wrong = await failingWith("server-cert", "certificate has expired (CERT_HAS_EXPIRED)")
+    expect(wrong).toStartWith("GitHub at github.com: its certificate is invalid:")
+    expect(wrong).toContain("Adding a CA certificate won't fix it")
+    expect(wrong).toContain("ask the host's administrator")
+    expect(wrong).not.toContain("Custom CA Certificate")
+    expect(wrong).toEndWith("Error: certificate has expired (CERT_HAS_EXPIRED)")
+  })
+
   it("says how to go on when the branch is there and not checked out, and replaces it when asked", async () => {
     const repo = (): Repo => ({ ...github(), branches: new Set(["main", "add-vpc"]) })
     const there = await run({}, { repo: repo() }, { values: { branchName: "add-vpc" } })

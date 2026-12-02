@@ -41,6 +41,7 @@ import {
 } from "@runbooks/core/domain/git/operations"
 import { gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
 import { isPlainHttpRemoteUrl } from "@runbooks/core/domain/git/url"
+import { certificateFailureText } from "@runbooks/core/domain/vcs/forge-failure"
 import { GitError, GitHubApiError, GitLabApiError, SpawnError } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { GitClient, type StatusEntry } from "@runbooks/core/services/GitClient"
@@ -397,6 +398,17 @@ const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: strin
           return Effect.succeed<ReadonlyArray<Event>>([
             { _tag: "Warning", message: reasonOf(error) },
           ])
+        // The branch is pushed by then: git trusts by its own rules.
+        const certificate =
+          error._tag === "GitHubApiError" || error._tag === "GitLabApiError"
+            ? certificateFailureText(
+                error,
+                `${TOKEN_VARIABLES[provider].name} at ${credential.host}`,
+                `run this block again with Branch Name ${branch}`,
+                credential.token,
+              )
+            : undefined
+        if (certificate !== undefined) return Effect.fail(failed(certificate))
         const reason = reasonOf(error)
         return Effect.fail(
           failed(

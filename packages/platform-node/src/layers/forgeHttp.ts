@@ -9,9 +9,8 @@
  */
 import { Effect, Schema } from "effect"
 import type { VcsTransportErrorKind } from "@runbooks/core/errors"
-import { errorMessage } from "@runbooks/core/errors/message"
 import { quoteLines } from "@runbooks/core/services/ProcessSpawner"
-import { classifyTlsError } from "@runbooks/core/domain/tls/system-ca"
+import { classifyTlsError, transportReason } from "@runbooks/core/domain/tls/system-ca"
 
 /** How far one request to a forge's REST API may go. */
 export const FORGE_HTTP = {
@@ -175,7 +174,7 @@ export const makeForgeHttp = <E>(
                 status: 0,
                 message: `${forge} answered with more than ${mebibytes(FORGE_HTTP.maxBodyBytes)} MiB.`,
               })
-            : error({ status: 0, message: errorMessage(cause), kind: classifyTlsError(cause) }),
+            : error({ status: 0, message: transportReason(cause), kind: classifyTlsError(cause) }),
       }).pipe(
         Effect.timeoutOrElse({
           duration: FORGE_HTTP.requestMillis,
