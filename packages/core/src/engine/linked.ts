@@ -47,8 +47,14 @@ export type Linked<A> =
   | { readonly _tag: "Ready"; readonly value: A }
   /** It reads an output of each of these blocks, which have not run, by the key it reads first. */
   | { readonly _tag: "Waiting"; readonly outputs: ReadonlyMap<BlockId, string> }
-  /** It never can as things stand: a reference names nothing, or an output its block did not give. */
-  | { readonly _tag: "Failed"; readonly error: string }
+  /**
+   * It never can as things stand: a reference names nothing, or an output
+   * its block did not give. `unrendered`: the renderer could not render a
+   * part, so the string that holds it is kept as written (`combine`), a
+   * default's as a typed value's, as today's app keeps one; its `error`
+   * reaches nobody.
+   */
+  | { readonly _tag: "Failed"; readonly error: string; readonly unrendered?: true }
   /** The boilerplate renderer renders a part of it, and has not answered yet. */
   | { readonly _tag: "Rendering" }
 
@@ -561,9 +567,9 @@ interface ReadOptions {
  * if the field is or any value it read is. It waits while a part reads an
  * output of a block that has not run, or a field it reads waits, and while
  * the renderer renders a part; it fails while a reference names nothing,
- * an output its block did not give, or a part does not render, and when
- * it would come to more than `LIMITS.maxValuesChars` characters, its
- * strings together. Each value it reads is read once, however often it
+ * or an output its block did not give, and when it would come to more
+ * than `LIMITS.maxValuesChars` characters, its strings together. A string
+ * with a part the renderer can't render is kept as written (`combine`). Each value it reads is read once, however often it
  * names it, and it stops at that bound, so neither ever holds more.
  */
 export function readTemplate(
@@ -574,20 +580,14 @@ export function readTemplate(
 ): TemplateRead {
   const shape = shapeOf(value)
   const many = tooManyParts(value)
-  if (many !== undefined) {
+  if (many !== undefined)
     // Not one read: a typed value is as typed, a default fails (`linkProblems` refuses it first).
-    const all = new Set(templatesIn(shape).map((template) => template.index))
-    return {
-      value:
-        options.typed === true
-          ? { _tag: "Ready", value: hold(field.sensitive, shapeText(shape)) }
-          : failed(many.replace(/\.$/, "")),
-      kept: all,
-      rendered: false,
-      shape,
-      parts: [],
-    }
-  }
+    return unread(
+      value,
+      options.typed === true
+        ? { _tag: "Ready", value: hold(field.sensitive, shapeText(shape)) }
+        : failed(many.replace(/\.$/, "")),
+    )
   const reads = makeReads(lookup)
   let left = LIMITS.maxValuesChars
   let over = false
@@ -607,6 +607,13 @@ export function readTemplate(
   const combined = combine(field, shape, stands, over, options.typed === true)
   const rendered = templatesIn(shape).length > combined.kept.size
   return { ...combined, rendered, shape, parts }
+}
+
+/** `value`, a template, read as nothing: it comes to `comesTo`, each string of it as written. */
+export function unread(value: FieldValue, comesTo: Linked<Held<FieldValue>>): TemplateRead {
+  const shape = shapeOf(value)
+  const all = new Set(templatesIn(shape).map((template) => template.index))
+  return { value: comesTo, kept: all, rendered: false, shape, parts: [] }
 }
 
 /**
@@ -685,6 +692,12 @@ const failed = (why: string): Extract<Linked<never>, { _tag: "Failed" }> => ({
   _tag: "Failed",
   error: `The default ${why}.`,
 })
+
+/** What a part the renderer could not render comes to: nothing of the renderer's words, which may quote a secret. */
+const UNRENDERED: Extract<Linked<never>, { _tag: "Failed" }> = {
+  ...failed("could not be rendered"),
+  unrendered: true,
+}
 
 /** What a template that would come to more than the most a form's values may hold comes to. */
 const TOO_LONG = failed(
@@ -779,9 +792,7 @@ function partComesTo(
     ),
   })
   if (rendered === undefined) return { _tag: "Rendering" }
-  if (rendered._tag === "Failed")
-    // A value it read may be a secret, and the renderer's words may quote it.
-    return failed(sensitive ? "could not be rendered" : `could not be rendered: ${rendered.error}`)
+  if (rendered._tag === "Failed") return UNRENDERED
   if (rendered.text.length > left) return TOO_LONG
   return { _tag: "Ready", value: hold(sensitive, rendered.text) }
 }
@@ -837,9 +848,11 @@ const written = (reference: Reference): string =>
  * The value `shape` makes with each part as it stands (`stands`): a
  * failure first, in order, then the blocks its parts wait for, then the
  * renderer, then the value, made the field's type, held sensitive if the
- * field is or any part is. For a `typed` value, a string with a part that
- * failed, or that comes to text still holding a `{{ }}`, is as typed
- * instead (`kept`), and fails nothing.
+ * field is or any part is. A string with a part the renderer could not
+ * render (`unrendered`) is as written instead (`kept`), a default's as a
+ * typed value's, as today's app keeps one. For a `typed` value, a string
+ * with a part that failed otherwise, or that comes to text still holding
+ * a `{{ }}`, is as typed too, and fails nothing.
  */
 function combine(
   field: Field,
@@ -855,9 +868,10 @@ function combine(
   let sensitive = field.sensitive
   for (const { index, pieces } of templatesIn(shape)) {
     const states = pieces.flatMap((piece) => (piece._tag === "Part" ? [stands.get(piece.at)!] : []))
-    const fails = states.find((state) => state._tag === "Failed")
-    if (fails !== undefined) {
-      if (!typed) return { value: fails, kept }
+    const fails = states.filter((state) => state._tag === "Failed")
+    if (fails.length > 0) {
+      const read = fails.find((state) => state.unrendered !== true)
+      if (!typed && read !== undefined) return { value: read, kept }
       kept.add(index)
       continue
     }

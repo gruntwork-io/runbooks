@@ -372,7 +372,10 @@ export type OutputView = typeof OutputView.Type
  *
  * - `Ready`: what it comes to, as its readers get it: `Hidden` when it
  *   reads a sensitive value.
- * - `Waiting`: it reads output `key` of `block`, which has not run.
+ * - `Waiting`: it reads output `key` of `block`, which has not run. A
+ *   part that reads outputs of more blocks, a function's, names the
+ *   first in the order written, and the next once that one runs: a chip
+ *   links to one block, and the field's `unresolved` names each.
  * - `Rendering`: the boilerplate renderer has not answered yet.
  * - `Failed`: it never can as things stand (the field's `error` says why).
  * - `Entered`: a person or agent entered `value` in its place, which it,
@@ -502,6 +505,15 @@ export const FieldView = Schema.Struct({
    * rejected. Absent when an agent may set it, or the field is read-only.
    */
   setBy: Schema.optionalKey(Schema.Literal("person")),
+  /**
+   * Why the form can't take what the field gives: it is required and
+   * empty, not of its type, or fails a validation; its linked default
+   * can't be read; or its typed value reads itself, directly or through
+   * fields whose templates read it, which is an error on that value and on
+   * each default that reads it, whichever field is read first. A typed
+   * value that reads a field with an error stays as typed, as one that
+   * can't render does.
+   */
   error: Schema.optionalKey(Schema.String),
   validations: Schema.Array(Validation),
   /** An agent set or confirmed it. A default nobody looked at is unreviewed. */

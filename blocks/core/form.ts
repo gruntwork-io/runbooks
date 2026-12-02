@@ -110,10 +110,14 @@ export const Field = Schema.Struct({
    * holds `{{ }}` is linked: it reads the form's other fields by name
    * (`{{ .Name }}`, or `{{ .inputs.Name }}`), those of the forms the block
    * reads (`inputsId`), and other blocks' outputs
-   * (`{{ .outputs.<block>.<key> }}`), with today's conditionals (`if`,
-   * `else if`, `else` and `end`, with `eq` and `ne`). A list's items, and a
-   * map's keys and values, may each be linked. While the field holds its
-   * default as written, it gives what the default comes to now.
+   * (`{{ .outputs.<block>.<key> }}`), as a value typed with `{{ }}` does:
+   * boilerplate's functions and pipes (`{{ .Name | upper }}`), loops and
+   * conditionals all render, with `shell` off, before the runbook is
+   * trusted, a form's renders within a preview's 2 seconds between them
+   * until a value moves. A list's items, and
+   * a map's keys and values, may each be linked. While the field holds its
+   * default as written, it gives what the default comes to now; a string
+   * the renderer can't render stays as written, as a typed one does.
    */
   default: Schema.optionalKey(FieldValue),
   required: Schema.Boolean,

@@ -2896,6 +2896,17 @@ describe("Engine values", () => {
         })
         const result = yield* rb.set("broken", { region: "eu-west-1" })
         expect(result.rejected.region).toContain("There is no boilerplate.yml at ./gone.")
+        // Each field its parts name is rejected too, for the same reason.
+        const engine = yield* Engine
+        const { session } = yield* rb.view
+        const parts = yield* engine.setValues({
+          session,
+          block: blockId("broken"),
+          values: { region: "eu-west-1" },
+          parts: { bucket: [{ key: "inputs.region", value: "eu" }] },
+        })
+        expect(Object.keys(parts.rejected)).toEqual(["region", "bucket"])
+        expect(parts.rejected.bucket).toBe(result.rejected.region)
         expect(yield* rb.confirm("broken")).toEqual([])
         expect(yield* rb.status("deploy")).toEqual({
           _tag: "Blocked",
