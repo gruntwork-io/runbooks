@@ -41,6 +41,7 @@ The block's form has these fields. The `prefilled*` props set their starting val
   - **Ref**: the branch or tag to clone. Empty: the repository's default branch.
   - **Repo Path**: one folder of the repository to check out, such as `modules/vpc`. Empty: all of it. See [Cloning one folder](#cloning-one-folder).
   - **Local Path**: where the clone goes, in the session's working folder, such as `infra-live`. Empty: a folder named for the repository.
+  - **Adopt Checkout**: a checkout of the repository elsewhere on this machine, by its full path, to clone instead of **Git URL**, with no network. Only the user sets it, in the window. Empty: the block clones **Git URL**. See [Adopting a checkout](#adopting-a-checkout).
 
 The URL must be HTTPS (or HTTP), such as `https://github.com/acme/infra`, or SSH in git's short form, such as `git@github.com:acme/infra.git` or `gitlab@gitlab.example.com:group/sub/infra.git`, and must name an owner and a repository. Any other URL, such as a `file://` URL or a path, fails the run before any git runs.
 
@@ -116,7 +117,7 @@ A user may already have the repository: a long-lived `infrastructure-live` check
 />
 ```
 
-- The checkout goes in the session's working folder, as a clone does. **Local Checkout** (and `prefilledRepoDir`) is its folder there, relative to the working folder. An absolute path, or one that leads out of the working folder, is refused: as a prop, it is a configuration error; typed in the form, it fails the run before any git runs.
+- The checkout goes in the session's working folder, as a clone does. **Local Checkout** (and `prefilledRepoDir`) is its folder there, relative to the working folder. An absolute path, or one that leads out of the working folder, is refused: as a prop, it is a configuration error; typed in the form, it fails the run before any git runs. A checkout elsewhere is [adopted](#adopting-a-checkout) instead.
 - It must be the checkout's top folder, the one that holds `.git`. A folder inside a checkout fails the run, and the message names the top folder.
 - It needs Git 2.38 or later, checked before any git looks at the folder. An older Git doesn't honour `safe.bareRepository` (see [Git and a folder's own config](#git-and-a-folders-own-config)), so the run fails and names the version it found.
 
@@ -133,6 +134,18 @@ Setting `prefilledRepoDir` starts the block on the local source. `source` choose
   prefilledUrl="https://github.com/acme/infra"
 />
 ```
+
+## Adopting a checkout
+
+A user may have the repository checked out somewhere else on their machine, such as `~/src/infrastructure-live`. With **Adopt Checkout**, in a clone's **Additional Settings**, the block clones that checkout instead of **Git URL**: a local clone into the clone's folder in the session's working folder, with no network. Where the file system allows, git shares the checkout's objects with the clone through hard links, so a large repository clones in moments.
+
+- **Adopt Checkout** is the checkout's full path, such as `/Users/you/src/infrastructure-live`. Only the user sets it, in the window: the block has no prop for it, and an [AI agent](/commands/mcp/)'s `set_inputs` doesn't enter it. Empty, the block clones **Git URL**.
+- The checkout must be one of the repository **Git URL** names: its top folder, with commits, and with a remote that names that repository, as its own config stores it, as for [**Use existing**](#where-the-clone-goes). A partial clone, such as a sparse clone, lacks files its commits name, so it fails the run.
+- The clone checks out **Ref**, or else the branch the checkout has, and only **Repo Path** when it is set. Its `origin` is the checkout's `origin`, or the remote that names the repository when it has no `origin`, without a password it holds: pushes from the clone go where the checkout's go. The outputs are a clone's, from **Git URL**.
+- Changes the checkout has that aren't committed aren't cloned. The log says how many files there changed or aren't tracked: they stay there.
+- The block writes nothing in the checkout and never deletes it. A checkout that is the clone's folder, is in it or holds it, every link followed, fails the run before anything is deleted. With the clone's folder already there, **Delete & Clone** checks the checkout first, then deletes the folder and adopts; **Use existing** uses the folder and adopts nothing.
+- No git the block runs in the checkout runs a command the checkout's config names (see [Git and a folder's own config](#git-and-a-folders-own-config)).
+- It needs Git 2.45.1 or later, or 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4 or 2.44.1: an older Git's local clone of a checkout made to do so can link other files the user can read into the clone, or run a command. An older Git fails the run, naming the version it found. A Linux distribution's Git that has the fix under an older version, such as Ubuntu 24.04's 2.43.0, fails it too.
 
 ## A repository with no commits
 
@@ -173,6 +186,8 @@ A repository's own config can name commands that git runs: `core.fsmonitor` is r
 They are passed through the environment, after any git config the block's variables pass, so they win over the folder's config and over the block's own variables.
 
 For a local checkout, the block first reads the config git finds in the folder, and turns off each command the checkout's own config names: its hooks (`core.hooksPath` is your own, or none), a filter's `clean`, `smudge` and `process` (the filter is then required, so git refuses a file that needs it rather than reading it without), a signing program, and a credential helper (yours stay). Your own global and system config still applies. If git can't read the checkout's config, the run fails before any other git runs there.
+
+For an [adopted checkout](#adopting-a-checkout), the block does the same in the checkout, and the clone, the one git that reads the checkout, runs with those commands turned off too. The checkout's config isn't cloned, so git runs in the clone as in any clone.
 
 ## Props
 
@@ -223,6 +238,8 @@ In a [runbook test](/authoring/testing/), a `<GitClone>` runs as in the app, wit
 
 A clone into a folder that is already there, such as one an earlier step made, fails its step unless the step says what to do with the folder: `existing_folder: delete` to delete it and clone, or `existing_folder: use` to use it as it is (see [Where the clone goes](#where-the-clone-goes)).
 
+A test runs as the user, so it may [adopt a checkout](#adopting-a-checkout): the test's `inputs` give its full path, as `<id>.adoptCheckout`. A test file can't name a folder its run makes, so the checkout is one made before the test runs.
+
 ## What changed
 
 - The block needs a `title`. Before, it defaulted to "Clone Repository".
@@ -230,7 +247,7 @@ A clone into a folder that is already there, such as one an earlier step made, f
 - The clone's settings are a form: the user edits **Ref**, **Repo Path** and **Local Path** in **Additional Settings** and clicks **Clone**. On the local source the same button says **Use This Repo**, as before.
 - A clone into a folder that is already there asks to **Delete & Clone**, **Use existing** or **Cancel**. Before, it offered **Delete & Clone** and **Cancel**. **Use existing** is new: it uses a checkout of the same repository as the clone's result. Ruled on 2026-12-02: "Now that we have session folders we should give the option to delete+clone to force a start over/ use existing / cancel if we try to clone an existing repo."
 - After a run, the block offers **Clone** (or **Use This Repo**) and **Reset**. **Clone** runs it again at once, so a clone into the folder it made asks what to do with the folder. **Reset** starts the block over: the blocks that read its outputs or its repository wait for it again, and the folder stays. Before, the block offered one button, **Clone again**, or **Stop using this repo** on the local source, which started it over as **Reset** does.
-- A local checkout must be in the session's working folder, named relative to it. Before, `prefilledRepoDir` and the folder picker took any folder, an absolute path included.
+- A local checkout must be in the session's working folder, named relative to it. Before, `prefilledRepoDir` and the folder picker took any folder, an absolute path included. A checkout anywhere else is adopted instead: **Adopt Checkout** clones it into the working folder, with no network (see [Adopting a checkout](#adopting-a-checkout)). Ruled on 2026-12-02: "GitClone: adopt an existing checkout from any path: B: adopt by a fast local clone into the session folder".
 - A local checkout must be its top folder. Before, any folder inside a checkout worked.
 - A local checkout needs Git 2.38 or later. Before, Git 2.31 to 2.37 worked too, with a check of their own for folders of repository files.
 - `prefilledLocalPath` and `prefilledRepoDir` that leave the working folder, and a `prefilledRepoPath` that leaves the repository, are configuration errors. Before, they failed when the user clicked.

@@ -5,7 +5,7 @@ import { buildCloneSteps, normalizeRepoPath } from "./cloneSteps.ts"
 const URL = "https://github.com/acme/mono.git"
 const DEST = "/work/mono"
 
-const steps = (options?: { ref?: string; repoPath?: string }) =>
+const steps = (options?: { ref?: string; repoPath?: string; local?: boolean }) =>
   Result.getOrThrow(buildCloneSteps(URL, DEST, options))
 
 describe("buildCloneSteps", () => {
@@ -40,6 +40,49 @@ describe("buildCloneSteps", () => {
       "--",
       URL,
       DEST,
+    ])
+  })
+
+  it("clones a checkout on disk with no checkout, then checks out in the clone, so only the clone reads the checkout", () => {
+    const SOURCE = "/home/me/mono"
+    const local = (options: { ref?: string; repoPath?: string }) =>
+      Result.getOrThrow(buildCloneSteps(SOURCE, DEST, { ...options, local: true }))
+    expect(local({ ref: "v1" })).toEqual([
+      {
+        args: [
+          "clone",
+          "--progress",
+          "--local",
+          "--origin",
+          "origin",
+          "--no-checkout",
+          "--branch",
+          "v1",
+          "--",
+          SOURCE,
+          DEST,
+        ],
+      },
+      { args: ["-C", DEST, "checkout"], skipIfNoCommits: true },
+    ])
+    // Sparse, but not blobless: a local clone takes every object, and git ignores --filter there.
+    expect(local({ repoPath: "modules/vpc" })).toEqual([
+      {
+        args: [
+          "clone",
+          "--progress",
+          "--local",
+          "--origin",
+          "origin",
+          "--no-checkout",
+          "--",
+          SOURCE,
+          DEST,
+        ],
+      },
+      { args: ["-C", DEST, "sparse-checkout", "init", "--cone"] },
+      { args: ["-C", DEST, "sparse-checkout", "set", "--", "modules/vpc"] },
+      { args: ["-C", DEST, "checkout"], skipIfNoCommits: true },
     ])
   })
 

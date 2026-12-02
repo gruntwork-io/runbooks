@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test"
-import { spawn } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import * as nodeFs from "node:fs"
 import * as https from "node:https"
 import type { AddressInfo } from "node:net"
@@ -202,5 +202,140 @@ describe("runbooks test, on a clone the run's token isn't for", () => {
     } finally {
       await host.close()
     }
+  })
+})
+
+describe("runbooks test, adopting a checkout whose own config is hostile", () => {
+  // The person's checkout, outside the run's working folder, made here with
+  // a real git that reads no config but the checkout's: one of
+  // git.example.com/acme/infra, with changes not committed, and config that
+  // names a command for each thing git may run from a repository's config,
+  // each of which leaves a file in `marks`. The clone reaches no host:
+  // git.example.com doesn't answer.
+  const URL = "https://git.example.com/acme/infra.git"
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync(
+      "env",
+      [
+        "GIT_CONFIG_GLOBAL=/dev/null",
+        "GIT_CONFIG_NOSYSTEM=1",
+        "git",
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        ...args,
+      ],
+      { cwd, stdio: "pipe" },
+    )
+  /** Every file under `dir`, by its path from there, with what it holds. */
+  const snapshot = (dir: string) =>
+    Object.fromEntries(
+      nodeFs
+        .readdirSync(dir, { recursive: true, encoding: "utf8" })
+        .sort()
+        .map((file) => nodePath.join(dir, file))
+        .filter((file) => nodeFs.lstatSync(file).isFile())
+        .map((file) => [nodePath.relative(dir, file), nodeFs.readFileSync(file, "base64")]),
+    )
+
+  it("runs adopt as its runbook_test.yml says: a path that isn't a full one, and one with no checkout, fail before any clone", async () => {
+    const { code, out, home } = await runbooksTest(testdata("adopt"))
+    expect(out).toContain("✓ not-a-full-path")
+    expect(out).toContain("✓ no-checkout-there")
+    expect(out).toContain("Results: 2 passed, 0 failed")
+    expect(code).toBe(0)
+    expect(nodeFs.readdirSync(home)).toEqual([])
+  })
+
+  it("clones its commits into the working folder with its origin, not its changes, runs nothing its config names, and writes nothing in it", async () => {
+    const mine = nodePath.join(folder, "mine")
+    const marks = nodePath.join(folder, "marks")
+    const hooks = nodePath.join(folder, "hooks")
+    nodeFs.mkdirSync(mine)
+    nodeFs.mkdirSync(marks)
+    nodeFs.mkdirSync(hooks)
+    git(mine, "init", "-q", "-b", "main")
+    nodeFs.writeFileSync(nodePath.join(mine, "main.tf"), "resource {}\n")
+    nodeFs.writeFileSync(nodePath.join(mine, ".gitattributes"), "*.tf filter=planted\n")
+    git(mine, "add", ".")
+    git(mine, "commit", "-qm", "First commit")
+    const mark = (name: string) => `touch ${JSON.stringify(nodePath.join(marks, name))}`
+    for (const hook of [
+      "post-checkout",
+      "post-commit",
+      "post-index-change",
+      "post-merge",
+      "post-rewrite",
+      "pre-auto-gc",
+      "reference-transaction",
+    ])
+      nodeFs.writeFileSync(nodePath.join(hooks, hook), `#!/bin/sh\n${mark(hook)}\n`, {
+        mode: 0o755,
+      })
+    const hostile: ReadonlyArray<readonly [string, string]> = [
+      ["remote.origin.url", URL],
+      ["core.hooksPath", hooks],
+      ["core.fsmonitor", mark("fsmonitor")],
+      ["filter.planted.clean", `${mark("clean")}; cat`],
+      ["filter.planted.smudge", `${mark("smudge")}; cat`],
+      ["filter.planted.process", mark("process")],
+      ["core.alternateRefsCommand", mark("alternate-refs")],
+      ["uploadpack.packObjectsHook", mark("pack-objects")],
+      ["core.sshCommand", mark("ssh")],
+      ["credential.helper", `!${mark("credential")}`],
+      ["gpg.program", mark("gpg")],
+    ]
+    for (const [key, value] of hostile) git(mine, "config", key, value)
+    // Changed since its last commit, and not tracked: neither is cloned.
+    nodeFs.writeFileSync(nodePath.join(mine, "main.tf"), "resource { changed = true }\n")
+    nodeFs.writeFileSync(nodePath.join(mine, "notes.txt"), "mine\n")
+    const before = snapshot(mine)
+
+    const { code, out, home } = await runbooksTest(
+      runbookOf("adopt-hostile", {
+        "runbook.mdx": nodeFs.readFileSync(nodePath.join(testdata("adopt"), "runbook.mdx"), "utf8"),
+        "runbook_test.yml": [
+          "version: 1",
+          "settings:",
+          "  use_temp_working_dir: true",
+          "tests:",
+          "  - name: adopted",
+          "    inputs:",
+          `      adopt.adoptCheckout: ${JSON.stringify(mine)}`,
+          "    steps:",
+          "      - block: adopt",
+          "        expect: success",
+          "        assertions:",
+          "          - type: output_matches",
+          "            block: adopt",
+          "            output: clone_path",
+          '            pattern: "/infra$"',
+          "          - type: output_equals",
+          "            block: adopt",
+          "            output: repo_owner",
+          "            value: acme",
+          "          - type: file_equals",
+          "            path: ../infra/main.tf",
+          '            value: "resource {}\\n"',
+          "          - type: file_not_exists",
+          "            path: ../infra/notes.txt",
+          "          - type: file_contains",
+          "            path: ../infra/.git/config",
+          `            contains: ${JSON.stringify(`url = ${URL}`)}`,
+          "          - type: file_not_contains",
+          "            path: ../infra/.git/config",
+          `            contains: ${JSON.stringify(mine)}`,
+          "",
+        ].join("\n"),
+      }),
+    )
+    expect(out).toContain("✓ adopted")
+    expect(code).toBe(0)
+    expect(nodeFs.readdirSync(marks)).toEqual([])
+    expect(snapshot(mine)).toEqual(before)
+    expect(nodeFs.readdirSync(home)).toEqual([])
   })
 })

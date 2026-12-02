@@ -103,7 +103,7 @@ The tools are the same in the app, through `runbooks mcp --app`, and without the
 | `get_document` | The runbook as written: its markdown as a tree, and each block in document order. |
 | `get_block` | One block: its status, the approval it awaits, a page of its latest run's log, its outputs, a form's fields with their values, defaults, validations and whether the agent reviewed them, a sign-in block's state, and the files its run touched. |
 | `get_script_files` | The text of the files a block runs as scripts, as a run would run them. |
-| `set_inputs` | Enters values in a form by field name, as if typed. Each value entered counts as reviewed. |
+| `set_inputs` | Enters values in a form by field name, as if typed. Each value entered counts as reviewed. A field `get_block` shows with `setBy: "person"`, such as [GitClone's **Adopt Checkout**](/authoring/blocks/gitclone/#adopting-a-checkout), is the person's to set, in the window: an agent's value isn't entered. |
 | `confirm_inputs` | Accepts a form's values as shown, defaults included, as reviewed. |
 | `run_block` | Runs a block, or submits a form: the block's main button. It answers `Started`, `Submitted`, `AwaitingApproval`, `Refused` with the reason, or `ExistingFolder` (see [A folder that is already there](#a-folder-that-is-already-there)). |
 | `cancel_block` | Stops a block's run, and answers once it has ended, or withdraws a run that awaits approval, or the block's question about a folder that is already there. |

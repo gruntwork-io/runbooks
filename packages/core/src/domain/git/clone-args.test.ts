@@ -45,6 +45,23 @@ describe("gitCloneArgs", () => {
   })
 })
 
+describe("gitCloneArgs for a checkout on disk", () => {
+  it("clones locally, its remote named origin, with no checkout, and not blobless when sparse", () => {
+    for (const sparse of [false, true])
+      expect(gitCloneArgs("/home/me/r", "/work/r", { local: true, sparse })).toEqual([
+        "clone",
+        "--progress",
+        "--local",
+        "--origin",
+        "origin",
+        "--no-checkout",
+        "--",
+        "/home/me/r",
+        "/work/r",
+      ])
+  })
+})
+
 // Real git: an option-like URL or ref must never run the command it smuggles.
 describe("gitCloneArgs (real git)", () => {
   let tmp: string

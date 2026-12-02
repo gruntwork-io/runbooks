@@ -56,6 +56,7 @@ import {
   compareVersions,
   extractVersion,
   parseVersion,
+  type Version,
 } from "@runbooks/core/domain/prerequisites/version"
 import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
 import { deleteInside } from "@runbooks/core/domain/files/deleteInside"
@@ -386,13 +387,19 @@ const clone = (
         )
       const folder = input.paths.clone
       const fs = yield* FileSystem
-      if (yield* fs.exists(folder)) {
+      const there = yield* fs.exists(folder)
+      if (there) {
         const choice = Option.getOrUndefined(input.existingFolder)
         if (choice === undefined)
           return yield* failed(
             `${folder} is already there. Run the block again and choose Delete & Clone, to delete it and clone in its place, or Use existing, to use it as it is; or set Local Path to another folder.`,
           )
         if (choice === "use") return useExisting(input, folder, url)
+      }
+      // The checkout it adopts passes its checks before anything is deleted.
+      const adopting = textOf(input.values, FIELD.adoptCheckout)
+      const adopted = adopting === "" ? undefined : yield* adoptable(input, adopting, folder, url)
+      if (there) {
         // Checked again here, at the delete, not only as the run started.
         yield* deleteInside(folder, input.roots.working).pipe(
           Effect.catchTags({
@@ -406,29 +413,52 @@ const clone = (
           }),
         )
       }
-      const steps = buildCloneSteps(url, folder, {
+      const steps = buildCloneSteps(adopted === undefined ? url : adopting, folder, {
         ...(ref ? { ref } : {}),
         ...(repoPath.success !== undefined ? { repoPath: repoPath.success } : {}),
+        ...(adopted === undefined ? {} : { local: true }),
       })
       if (steps._tag === "Failure") return yield* failed(steps.failure.stderr)
 
       const inherited = gitVariables(input.env)
-      const sshCommand = yield* resolveSshCommand(inherited, input.roots.working)
+      // A clone from Git URL sends the user's ssh command, and the token for its host only. An
+      // adopted checkout's clone reaches no host: it needs neither.
       const auth = tokenFor(url, input)
-      const env = withGitHttpAuth(
-        gitSpawnEnv(inherited, sshCommand),
-        url,
-        auth?.token,
-        auth?.username,
-      )
+      const env =
+        adopted === undefined
+          ? withGitHttpAuth(
+              gitSpawnEnv(inherited, yield* resolveSshCommand(inherited, input.roots.working)),
+              url,
+              auth?.token,
+              auth?.username,
+            )
+          : gitSpawnEnv(inherited)
+      // An adopted checkout's clone is the one git that reads the checkout (its upload-pack
+      // runs there), so it runs with the checkout's config read. The rest run in the clone, as
+      // a clone from Git URL's do, not with the filters that config names turned off, which
+      // would fail a file one of them filters.
+      const envOf = (args: ReadonlyArray<string>) =>
+        adopted !== undefined && args[0] === "clone" ? adopted.env : env
       const kept = yield* Ref.make(false)
       yield* removeUnlessKept(folder, kept)
 
       const cloned = Stream.concat(
         Stream.make(
-          log(
-            `Cloning ${shown} into ${folder}${auth ? `, with the token for ${parseGitRemoteUrl(url)?.host}` : ""}`,
-          ),
+          adopted === undefined
+            ? log(
+                `Cloning ${shown} into ${folder}${auth ? `, with the token for ${parseGitRemoteUrl(url)?.host}` : ""}`,
+              )
+            : log(
+                `Adopting the checkout at ${adopting}, a checkout of ${shown}: cloning its commits into ${folder}, with no network. ${
+                  adopted.changes === undefined
+                    ? "Changes not committed there, if any, aren't cloned: they stay there."
+                    : adopted.changes === 0
+                      ? "Nothing in it changed since its last commit."
+                      : adopted.changes === 1
+                        ? "1 file changed or not tracked there isn't cloned: it stays there."
+                        : `${adopted.changes} files changed or not tracked there aren't cloned: they stay there.`
+                }`,
+              ),
         ),
         Stream.flatMap(
           Stream.fromIterable(steps.success),
@@ -439,10 +469,29 @@ const clone = (
                     has ? gitStep(step.args, env, "check out the repository") : Stream.empty,
                   ),
                 )
-              : gitStep(step.args, env, `clone ${shown}`, hostKeyHint(url)),
+              : gitStep(
+                  step.args,
+                  envOf(step.args),
+                  adopted === undefined ? `clone ${shown}` : `clone ${adopting}`,
+                  hostKeyHint(url),
+                ),
           { concurrency: 1 },
         ),
       )
+      // Pushes and pull requests go where the adopted checkout's go, not to the checkout on disk.
+      const pointed =
+        adopted === undefined
+          ? Stream.empty
+          : Stream.concat(
+              Stream.make(
+                log(`Pointing the clone's origin at ${adopted.origin}, as the checkout's.`),
+              ),
+              gitStep(
+                ["-C", folder, "remote", "set-url", "--", "origin", adopted.origin],
+                env,
+                "point the clone's origin",
+              ),
+            )
       const done = Stream.unwrap(
         Effect.gen(function* () {
           if (!(yield* hasCommits(folder, env))) return yield* yield* noCommits(folder, env)
@@ -454,17 +503,191 @@ const clone = (
           ])
         }),
       )
-      return Stream.concat(cloned, done)
+      return Stream.concat(Stream.concat(cloned, pointed), done)
     }),
   )
 
 /**
- * The installed git, if it honours `safe.bareRepository`; else the failure
- * that says why not, saying `using` needs it.
+ * The checkout a clone adopts (`FIELD.adoptCheckout`), anywhere on the
+ * person's machine, checked before anything is deleted or cloned:
+ *
+ * - a full path, as only the person sets it, in the window;
+ * - not the clone's folder, inside it, or around it, either way once
+ *   links are followed: Delete & Clone deletes only the clone's folder,
+ *   so never the checkout, and the clone writes nothing in the checkout;
+ * - a local checkout's checks (`checkedOut`), its config read first, so
+ *   no git that runs there runs a hook, filter or other command it names;
+ * - a remote, as its own config stores it, that names Git URL's
+ *   repository (`sameRepository`), as Use existing asks.
+ *
+ * It gives the git environment for the checkout, the URL the clone's
+ * origin takes (the checkout's own origin, or else the remote that names
+ * the repository, credentials left out), and how many files `git status`
+ * lists there, which the clone leaves behind.
  */
-const requireSafeGit = (env: GitEnv, using = "Using a local checkout") =>
+const adoptable = (input: TaskInput<"clone">, source: string, folder: string, url: string) =>
   Effect.gen(function* () {
-    const needs = `${using} needs Git ${SAFE_BARE_REPOSITORY_GIT_VERSION} or later`
+    const shown = stripUrlCredentials(url)
+    if (!/^(?:[/\\]|[A-Za-z]:[/\\])/.test(source))
+      return yield* failed(
+        `Adopt Checkout takes a checkout's full path on this machine, such as /Users/you/src/infra, not ${source}.`,
+      )
+    const fs = yield* FileSystem
+    const [real, into] = yield* Effect.all([
+      fs.canonicalPath(source),
+      fs.canonicalPath(folder),
+    ]).pipe(
+      Effect.mapError((error) =>
+        failed(
+          `Runbooks can't follow the links in ${source} or ${folder}, so it can't tell that the clone stays out of the checkout: ${errorMessage(error.cause)}`,
+        ),
+      ),
+    )
+    if (overlaps(real, into))
+      return yield* failed(
+        `Runbooks can't adopt ${source} into ${folder}: one is in the other, and a clone never deletes or writes anything in the checkout it adopts. Set Local Path to another folder.`,
+      )
+    const env = yield* checkedOut(
+      source,
+      gitVariables(input.env),
+      {
+        written: source,
+        where: "",
+        using: "Adopting a checkout",
+        notCheckout: "",
+        notTop: "Set Adopt Checkout to its top folder.",
+      },
+      LOCAL_CLONE_GIT,
+    )
+    if (yield* isPartialClone(source, env))
+      return yield* failed(
+        `${source} is a partial clone, such as a sparse clone, that lacks files its commits name, and a clone of it would lack them too. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL.`,
+      )
+    const remotes = yield* storedRemotes(source, env)
+    const named = remotes.find((remote) => sameRepository(remote.url, url))
+    if (named === undefined) {
+      const urls = remotes.map((remote) => stripUrlCredentials(remote.url))
+      const found =
+        urls.length === 0
+          ? "it has no remote"
+          : `its ${urls.length === 1 ? "remote is" : "remotes are"} ${urls.join(", ")}`
+      return yield* failed(
+        `${source} isn't a checkout of ${shown}: ${found}. Adopt a checkout of the repository Git URL names, or empty Adopt Checkout to clone from Git URL.`,
+      )
+    }
+    const origin = remotes.find((remote) => remote.name === "origin") ?? named
+    return {
+      env,
+      origin: stripUrlCredentials(origin.url),
+      changes: yield* changedFiles(source, env),
+    }
+  })
+
+/**
+ * Whether either of two paths, each with its links followed, is the other
+ * or in it, with either separator, and case aside, as macOS's and Windows'
+ * file systems take it: on a file system that tells case apart, two
+ * folders that differ only in case read as one, which only refuses more.
+ */
+const overlaps = (a: string, b: string): boolean => {
+  const [x = "", y = ""] = [a, b].map((path) => path.replace(/[/\\]+$/, "").toLowerCase())
+  const inside = (inner: string, outer: string) =>
+    inner === outer || inner.startsWith(`${outer}/`) || inner.startsWith(`${outer}\\`)
+  return inside(x, y) || inside(y, x)
+}
+
+/**
+ * Whether the checkout is a partial clone, its config naming a promisor
+ * remote (`remote.<name>.promisor`, or an older git's
+ * `extensions.partialClone`): it lacks objects it fetches when it needs
+ * them, and a local clone of it copies only the objects it has, then
+ * checks out without the files it lacks, and git exits 0.
+ */
+const isPartialClone = (folder: string, env: GitEnv) =>
+  gitQuery(
+    [
+      "-C",
+      folder,
+      "config",
+      "--local",
+      "--get-regexp",
+      "^(extensions\\.partialclone|remote\\..*\\.promisor)$",
+    ],
+    env,
+  ).pipe(
+    Effect.mapError(() => failed(`Runbooks could not ask git about the config of ${folder}.`)),
+    Effect.flatMap(({ exitCode, stdout }) => {
+      // git config exits 1 when no key matches.
+      if (exitCode === 1) return Effect.succeed(false)
+      if (exitCode !== 0)
+        return Effect.fail(failed(`git could not read the config of ${folder} (exit ${exitCode}).`))
+      return Effect.succeed(
+        stdout.some((line) => {
+          const at = line.indexOf(" ")
+          const key = at < 0 ? line : line.slice(0, at)
+          // A key with no value is true, as git reads a boolean.
+          const value = at < 0 ? "true" : line.slice(at + 1).toLowerCase()
+          return key === "extensions.partialclone" || ["true", "yes", "on", "1"].includes(value)
+        }),
+      )
+    }),
+  )
+
+/** The gits a use of a checkout already on disk takes, and why it takes no older one. */
+interface GitFloor {
+  /** Whether a git of this version will do. */
+  readonly meets: (version: Version) => boolean
+  /** The versions it takes, after "needs". */
+  readonly needs: string
+  /** What an older one does. */
+  readonly why: string
+}
+
+/** A git that honours `safe.bareRepository`. */
+const SAFE_GIT: GitFloor = {
+  meets: (version) =>
+    compareVersions(version, parseVersion(SAFE_BARE_REPOSITORY_GIT_VERSION) ?? []) >= 0,
+  needs: `Git ${SAFE_BARE_REPOSITORY_GIT_VERSION} or later`,
+  why: "older ones ignore the setting that keeps a folder's own config from running commands",
+}
+
+/**
+ * The first release of each series of git that clones a checkout on disk
+ * safely, the newest last: git 2.45.1, and the same fix in 2.39.4 to
+ * 2.44.1 (CVE-2024-32021, CVE-2024-32004). Before it, a local clone of a
+ * checkout made to may hardlink any file the person can read into the
+ * clone's objects, or run a command.
+ */
+const LOCAL_CLONE_FIXED: ReadonlyArray<Version> = [
+  [2, 39, 4],
+  [2, 40, 2],
+  [2, 41, 1],
+  [2, 42, 2],
+  [2, 43, 4],
+  [2, 44, 1],
+  [2, 45, 1],
+]
+
+/** A git that clones a checkout on disk safely, and so honours `safe.bareRepository` too. */
+const LOCAL_CLONE_GIT: GitFloor = {
+  meets: (version) =>
+    LOCAL_CLONE_FIXED.some(
+      (fixed, at) =>
+        compareVersions(version, fixed) >= 0 &&
+        (at === LOCAL_CLONE_FIXED.length - 1 ||
+          (version[0] === fixed[0] && version[1] === fixed[1])),
+    ),
+  needs: "Git 2.45.1 or later, or 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4 or 2.44.1 in its series",
+  why: "older ones may link a file you can read into the clone, or run a command, cloning a checkout made to",
+}
+
+/**
+ * The installed git, if it is one `floor` takes; else the failure that says
+ * why not, saying `using` needs it.
+ */
+const requireSafeGit = (env: GitEnv, using = "Using a local checkout", floor = SAFE_GIT) =>
+  Effect.gen(function* () {
+    const needs = `${using} needs ${floor.needs}`
     const { exitCode, stdout } = yield* gitQuery(["--version"], env).pipe(
       Effect.mapError(() =>
         failed(`${needs}, and Runbooks could not run git. Install Git and try again.`),
@@ -474,16 +697,16 @@ const requireSafeGit = (env: GitEnv, using = "Using a local checkout") =>
     const version = found === null ? null : parseVersion(found)
     if (found === null || version === null)
       return yield* failed(`${needs}, and Runbooks could not read the version of the git it found.`)
-    if (compareVersions(version, parseVersion(SAFE_BARE_REPOSITORY_GIT_VERSION) ?? []) < 0)
-      return yield* failed(
-        `${needs}: older ones ignore the setting that keeps a folder's own config from running commands. Found Git ${found}. Update Git and try again.`,
-      )
+    if (!floor.meets(version))
+      return yield* failed(`${needs}: ${floor.why}. Found Git ${found}. Update Git and try again.`)
   })
 
 /** How a checkout's checks (`checkedOut`) name what they check, and say what to do when it isn't one. */
 interface CheckoutWords {
   /** The folder, as the person wrote it. */
   readonly written: string
+  /** Where it is, after its name, such as " in the session's working folder (<path>)", or "". */
+  readonly where: string
   /** What needs a safe git: using what. */
   readonly using: string
   /** What to do when git finds no repository there, after the failure, or "". */
@@ -499,22 +722,20 @@ interface CheckoutWords {
  * readable, the checkout's top folder (so the repository the engine
  * registers is the checkout), and commits.
  */
-const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
+const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords, floor = SAFE_GIT) =>
   Effect.gen(function* () {
     const { written } = words
     // Before any git looks at the folder.
-    yield* requireSafeGit(gitSpawnEnv(inherited), words.using)
+    yield* requireSafeGit(gitSpawnEnv(inherited), words.using, floor)
     const fs = yield* FileSystem
     const cantRead = (cause: unknown) =>
-      failed(
-        `Runbooks can't read ${written} in the session's working folder (${folder}): ${errorMessage(cause)}`,
-      )
+      failed(`Runbooks can't read ${written}${words.where}: ${errorMessage(cause)}`)
     const stat = yield* fs
       .stat(folder)
       .pipe(
         Effect.mapError((error) =>
           error._tag === "FileNotFoundError"
-            ? failed(`There is no folder ${written} in the session's working folder (${folder}).`)
+            ? failed(`There is no folder ${written}${words.where}.`)
             : cantRead(error.cause),
         ),
       )
@@ -566,6 +787,7 @@ const checkout = (
       const folder = input.paths.clone
       const env = yield* checkedOut(folder, gitVariables(input.env), {
         written: textOf(input.values, FIELD.localCheckout),
+        where: ` in the session's working folder (${folder})`,
         using: "Using a local checkout",
         notCheckout: "",
         notTop: "Set Local Checkout to the checkout's top folder.",
@@ -613,9 +835,10 @@ const sameRepository = (a: string, b: string): boolean => {
 }
 
 /**
- * The remote URLs the checkout's own config stores, as written there:
- * `git remote get-url` gives a URL as an `insteadOf` rewrites it, which
- * may be a path on disk standing in for the repository the URL names.
+ * The remotes the checkout's own config stores, each name and URL as
+ * written there: `git remote get-url` gives a URL as an `insteadOf`
+ * rewrites it, which may be a path on disk standing in for the repository
+ * the URL names.
  */
 const storedRemotes = (folder: string, env: GitEnv) =>
   gitQuery(["-C", folder, "config", "--local", "--get-regexp", "^remote\\..*\\.url$"], env).pipe(
@@ -627,10 +850,13 @@ const storedRemotes = (folder: string, env: GitEnv) =>
         return Effect.fail(
           failed(`git could not read the remotes of ${folder} (exit ${exitCode}).`),
         )
+      // `remote.<name>.url <url>`: a name may hold dots.
       return Effect.succeed(
         stdout.flatMap((line) => {
           const at = line.indexOf(" ")
-          return at < 0 ? [] : [line.slice(at + 1)]
+          return at < 0
+            ? []
+            : [{ name: line.slice("remote.".length, at - ".url".length), url: line.slice(at + 1) }]
         }),
       )
     }),
@@ -655,11 +881,12 @@ const useExisting = (
         "Choose Delete & Clone to clone in its place, or set Local Path to another folder."
       const env = yield* checkedOut(folder, gitVariables(input.env), {
         written: folder,
+        where: ` in the session's working folder (${folder})`,
         using: "Using a folder already there",
         notCheckout: ` ${otherwise}`,
         notTop: otherwise,
       })
-      const remotes = yield* storedRemotes(folder, env)
+      const remotes = (yield* storedRemotes(folder, env)).map((remote) => remote.url)
       if (!remotes.some((remote) => sameRepository(remote, url))) {
         const found =
           remotes.length === 0
