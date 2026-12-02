@@ -29,7 +29,7 @@ import {
   fakeCredentialProviders,
 } from "@runbooks/core/credential/fake"
 import { CredentialProviders } from "@runbooks/core/credential/provider"
-import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { TOY_REGISTRY, toyFormSpec } from "@runbooks/core/test-utils/toyRegistry"
 import * as blocks from "@runbooks/blocks"
 import { TestReport } from "./contract.ts"
 import { runCliForTest, tempFolder } from "./test-utils/runCliForTest.ts"
@@ -1745,6 +1745,54 @@ tests:
       expect(test!.steps[1]!.message).toStartWith("Expected ready, got hidden: It shows only when ")
       expect(code).toBe(1)
       expect(seen.runs).toBe(1)
+    })
+
+    it("fails an external block's ready step while its own form needs input, which nothing else keeps it from", async () => {
+      runbook(
+        '# Publish\n\n<Push id="publish" />',
+        [
+          "version: 1",
+          "tests:",
+          "  - name: untitled",
+          "    steps:",
+          "      - block: publish",
+          "        expect: ready",
+          "  - name: titled",
+          "    inputs:",
+          "      publish.title: Add the VPC",
+          "    steps:",
+          "      - block: publish",
+          "        expect: ready",
+        ].join("\n"),
+      )
+      // As a pull request block's: a form of its own, whose title it needs.
+      const titled = toyFormSpec([{ name: "title", type: "string", required: true }])
+      const { code, stdout } = await runCliForTest(["test", "rb", "--output", "json"], {
+        registry: {
+          ...REGISTRY,
+          Push: {
+            ...script,
+            name: "Push",
+            effects: ["process", "push"],
+            fields: () => Effect.succeed(titled),
+          },
+        },
+        cwd: folder.path,
+      })
+      const tests = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+      expect(
+        tests.map((test) => [
+          test.name,
+          test.outcome,
+          test.steps[0]!.actual,
+          test.steps[0]!.message,
+        ]),
+      ).toEqual([
+        ["untitled", "failed", "fail", "Expected ready, got fail: Needs input: title"],
+        ["titled", "passed", "ready", undefined],
+      ])
+      expect(code).toBe(1)
+      expect(seen.runs).toBe(0)
     })
   })
 
