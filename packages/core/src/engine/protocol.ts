@@ -560,27 +560,46 @@ export const ExistingFolder = Schema.Struct({
 })
 export type ExistingFolder = typeof ExistingFolder.Type
 
+const choice = ExistingFolderChoice.annotate({
+  description:
+    "delete: delete the folder and run (the person's only: an agent's is Forbidden, deletesFolder). use: use the folder as it is, as the run's result.",
+})
+
+/**
+ * An answer to the question the block asks (`ExistingFolder.path`): `path`
+ * is the folder the question the client answers showed, as a run's
+ * `nextRunVersion` is the next run it showed. It holds only while the block
+ * asks about that folder, and the run would make it now.
+ */
+export const ExistingFolderReply = Schema.Struct({
+  choice,
+  path: AbsolutePath.annotate({
+    description:
+      "The folder the block asks about (get_block's existingFolder.path): the answer is to that question only. If the block no longer asks it, the block asks again about the folder in the run's way, or, with none in the way, the run is Refused ExistingFolderGone.",
+  }),
+})
+export type ExistingFolderReply = typeof ExistingFolderReply.Type
+
 /**
  * What a run says to do with the folder it makes, if it is already there
- * (`RunBlock`'s `existingFolder`). `path` is the folder the question the
- * client answers showed (`ExistingFolder.path`), as a run's
- * `nextRunVersion` is the next run it showed: the answer holds only while
- * the block asks about that folder, and the run would make it now.
- * Without `path`, the answer is sent ahead, for whatever folder the run
- * meets, as the test CLI's `existing_folder` is.
+ * (`RunBlock`'s `existingFolder`): a reply to the block's question
+ * (`ExistingFolderReply`), or an answer sent ahead, `ahead: true`, for
+ * whatever folder the run meets, as the test CLI sends its
+ * `existing_folder`. An ahead answer skips the question and every check a
+ * reply gets: it is the sender's own explicit answer, given before any
+ * folder was seen. So it is spelled out, never what a reply that left out
+ * its `path` means: one with neither fails to decode.
  */
-export const ExistingFolderAnswer = Schema.Struct({
-  choice: ExistingFolderChoice.annotate({
-    description:
-      "delete: delete the folder and run (the person's only: an agent's is Forbidden, deletesFolder). use: use the folder as it is, as the run's result.",
-  }),
-  path: Schema.optionalKey(
-    AbsolutePath.annotate({
+export const ExistingFolderAnswer = Schema.Union([
+  ExistingFolderReply,
+  Schema.Struct({
+    choice,
+    ahead: Schema.Literal(true).annotate({
       description:
-        "The folder the block asks about (get_block's existingFolder.path): the answer is to that question, and refused if the block no longer asks it. Leave it out to answer ahead, for whatever folder the run meets.",
+        "Answer ahead, with no question asked: for whatever folder the run meets, unseen. It skips the question and its checks, so send it only as your own explicit answer for any folder there; to answer the question the block asks, send its path instead.",
     }),
-  ),
-})
+  }),
+])
 export type ExistingFolderAnswer = typeof ExistingFolderAnswer.Type
 
 export const BlockSummary = Schema.Struct({
@@ -1663,6 +1682,13 @@ export const Refusal = Schema.Union([
    * any folder in its way then.
    */
   Schema.TaggedStruct("ExistingFolderGone", {}),
+  /**
+   * The run answered the question about a folder (`existingFolder.path`),
+   * and the file system didn't say in time whether that folder is still
+   * in the run's way. Nothing started, and the block's question stays:
+   * answer it again.
+   */
+  Schema.TaggedStruct("ExistingFolderUnchecked", {}),
 ])
 export type Refusal = typeof Refusal.Type
 
@@ -1769,7 +1795,14 @@ export const SetValuesResult = Schema.Struct({
 })
 export type SetValuesResult = typeof SetValuesResult.Type
 
-export const CancelResult = Schema.Literals(["cancelled", "notRunning"])
+/**
+ * What CancelBlock did: `cancelled` what it names, or, with nothing to
+ * cancel, `notRunning`; or, sent for a question about a folder
+ * (`CancelBlock.existingFolder`), `notAsked`: the block asks no question
+ * about that folder now, and nothing changed.
+ */
+export const CancelResult = Schema.Literals(["cancelled", "notRunning", "notAsked"])
+export type CancelResult = typeof CancelResult.Type
 
 /** A session the engine saved, as the Sessions dialog lists it. */
 export const SavedSessionSummary = Schema.Struct({
@@ -2095,7 +2128,7 @@ export const ForbiddenReason = Schema.Literals([
   "watchReloads",
   /** `CloseSession` of a session a person opened: an agent closes only one an agent opened. */
   "openedByPerson",
-  /** `RunBlock` with `existingFolder: "delete"`: only a person deletes a folder. */
+  /** `RunBlock` with `existingFolder.choice` `delete`: only a person deletes a folder. */
   "deletesFolder",
 ])
 export type ForbiddenReason = typeof ForbiddenReason.Type
@@ -2236,9 +2269,11 @@ export const EngineEvent = Schema.Union([
   Schema.TaggedStruct("ApprovalRequested", { approval: Approval }),
   Schema.TaggedStruct("ApprovalResolved", { approval: ApprovalId, approved: Schema.Boolean }),
   /**
-   * The block's `existingFolder` (`BlockSummary.existingFolder`) came, or,
-   * absent here, went: answered with a run, withdrawn with CancelBlock, or
-   * no longer holding.
+   * The block's `existingFolder` (`BlockSummary.existingFolder`) came,
+   * changed, or, absent here, went: answered with a run, withdrawn with
+   * CancelBlock, or no longer holding. It changes when a run meets another
+   * folder in its way, or the same folder for another asker (`origin`), as
+   * an agent's run meets the person's question.
    */
   Schema.TaggedStruct("ExistingFolderChanged", {
     block: BlockId,
@@ -3058,8 +3093,10 @@ export class RunBlock extends Rpc.make("RunBlock", {
      * the block's `existingFolder` about that folder, and only while the
      * block asks it and the run would make that folder now; otherwise the
      * block asks again (`RunResult.ExistingFolder`), or, with no folder in
-     * the way, the run is refused `ExistingFolderGone`. Without a `path`,
-     * it is sent ahead, and done only if the run finds a folder there.
+     * the way, the run is refused `ExistingFolderGone`. With `ahead: true`
+     * in place of a `path`, it is sent ahead, with no question and none of
+     * its checks, and done only if the run finds a folder there: the
+     * sender's own explicit answer, as the test CLI's `existing_folder` is.
      * Without `existingFolder`, a run that meets the folder starts nothing
      * (`RunResult.ExistingFolder`). An agent's `delete` is `Forbidden`
      * (`deletesFolder`), whatever the block: only a person deletes a folder.
@@ -3078,7 +3115,8 @@ export class RunBlock extends Rpc.make("RunBlock", {
 /**
  * Stops a task's run, and answers once what it started has ended or had its
  * grace. A run awaiting approval is withdrawn: `cancelled`. So is the
- * block's `existingFolder`, which leaves the block as it was: `cancelled`. A stopped run
+ * block's `existingFolder`, which leaves the block as it was: `cancelled`;
+ * with `existingFolder`, only that question goes. A stopped run
  * fails with `TaskCancelled`: the block is no longer done, whatever it was
  * before, and its view has the cancelled run's log, files and findings. A
  * run that replaced a done one keeps that run's outputs published
@@ -3087,7 +3125,25 @@ export class RunBlock extends Rpc.make("RunBlock", {
  * that ends well.
  */
 export class CancelBlock extends Rpc.make("CancelBlock", {
-  payload: block,
+  payload: {
+    ...block,
+    /**
+     * The folder of the question the client withdraws
+     * (`BlockSummary.existingFolder.path`), as a run's answer names it:
+     * then it withdraws that question only, and nothing else. When the
+     * block asks no question about that folder now, as once another
+     * client answered it and the run started, nothing changes:
+     * `notAsked`. A window's Cancel on the question sends it, so a Cancel
+     * pressed on a question that went never stops the run that took its
+     * place.
+     */
+    existingFolder: Schema.optionalKey(
+      AbsolutePath.annotate({
+        description:
+          "Withdraw only the block's question about this folder (get_block's existingFolder.path), and nothing else: notAsked if the block no longer asks it.",
+      }),
+    ),
+  },
   success: CancelResult,
   error: ClassError,
 }) {}

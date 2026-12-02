@@ -28,6 +28,7 @@ import {
   ApprovalId,
   BASELINE_MCP_TOOLS,
   BlockView,
+  CancelBlock,
   Caller,
   CallerMiddleware,
   ChangeSettings,
@@ -2863,18 +2864,40 @@ describe("a task's next run, which a window draws before Run", () => {
 
   it("asks what to do with a folder already there, and takes the answer on RunBlock, through JSON", () => {
     const payload = Schema.decodeUnknownSync(Schema.toCodecJson(RunBlock.payloadSchema))
-    // An answer to the question about a folder names it; one sent ahead names none.
+    // A reply to the question about a folder names it; one sent ahead says so.
     for (const choice of ["delete", "use"] as const)
-      for (const existingFolder of [{ choice }, { choice, path: "/work/s/infra" }])
+      for (const existingFolder of [
+        { choice, ahead: true } as const,
+        { choice, path: "/work/s/infra" },
+      ])
         expect(payload({ session: "s1", block: "greet", existingFolder })).toEqual({
           session,
           block: greet,
           existingFolder,
         })
-    for (const existingFolder of ["use", { choice: "keep" }, { choice: "use", path: "infra" }])
+    // A forgotten path is not an answer ahead: it fails to decode, as `ahead` other than true does.
+    for (const existingFolder of [
+      "use",
+      { choice: "use" },
+      { choice: "use", ahead: false },
+      { choice: "use", ahead: "true" },
+      { choice: "keep", ahead: true },
+      { choice: "use", path: "infra" },
+    ])
       expect(() => payload({ session: "s1", block: "greet", existingFolder })).toThrow(
         /at \["existingFolder"\]/,
       )
+
+    // A Cancel on the question names its folder, as a reply does: a full path.
+    const cancel = Schema.decodeUnknownSync(Schema.toCodecJson(CancelBlock.payloadSchema))
+    expect(cancel({ session: "s1", block: "greet", existingFolder: "/work/s/infra" })).toEqual({
+      session,
+      block: greet,
+      existingFolder: "/work/s/infra",
+    })
+    expect(() => cancel({ session: "s1", block: "greet", existingFolder: "infra" })).toThrow(
+      /at \["existingFolder"\]/,
+    )
 
     // The question says who asked for the run that met the folder.
     const question = Schema.toCodecJson(ExistingFolder)

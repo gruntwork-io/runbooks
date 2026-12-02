@@ -89,7 +89,7 @@ const AWAITING_APPROVAL =
 
 /** What a run that meets the folder it makes already there answers, and what an agent may do then. */
 const EXISTING_FOLDER =
-  "ExistingFolder means the folder the run makes is already there, and nothing ran: the block asks (get_block's `existingFolder`, its `path`) to delete it and run, use it, or cancel. Where the app shows the session, the person may answer in the window: follow with wait_for_block. With no window, as under `runbooks mcp` on its own, no one else answers: run it again with `existingFolder: { choice: \"use\", path }`, to use the folder as it is, or withdraw the question with cancel_block. An answer whose `path` is not the folder the block asks about now is not taken: the block asks again, or the run is Refused ExistingFolderGone. Only the person deletes a folder: an agent's `delete` is Forbidden."
+  "ExistingFolder means the folder the run makes is already there, and nothing ran: the block asks (get_block's `existingFolder`, its `path`) to delete it and run, use it, or cancel. Where the app shows the session, the person may answer in the window: follow with wait_for_block. With no window, as under `runbooks mcp` on its own, no one else answers: run it again with `existingFolder: { choice: \"use\", path }`, to use the folder as it is, or withdraw the question with cancel_block. An answer whose `path` is not the folder the block asks about now is not taken: the block asks again, or the run is Refused ExistingFolderGone. `ahead: true` in place of `path` answers ahead, for whatever folder the run meets, with no question: it skips the question and its checks, so send it only as your own explicit answer for any folder there. Only the person deletes a folder: an agent's `delete` is Forbidden."
 
 /** Every agent's tool. A command the protocol gains fails the build here until it has one. */
 export const TOOLS: { readonly [C in AgentCommand]: ToolDescriptor } = {
@@ -166,7 +166,7 @@ export const TOOLS: { readonly [C in AgentCommand]: ToolDescriptor } = {
     name: "cancel_block",
     title: "Stop a block",
     description:
-      "Stops a task's run, and answers once it has ended, or withdraws a run that awaits approval, or the block's question about an existing folder (`existingFolder`), leaving the block as it was.",
+      "Stops a task's run, and answers once it has ended, or withdraws a run that awaits approval, or the block's question about an existing folder (`existingFolder`), leaving the block as it was. With `existingFolder`, the folder that question names, it withdraws that question only, and nothing else: `notAsked` when the block no longer asks it, as once the person answered it.",
     hints: ENTER,
   },
   ResetBlock: {

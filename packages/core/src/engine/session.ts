@@ -3848,10 +3848,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     })
 
   /**
-   * Whether `answer` holds for the block's run now: one sent ahead (no
-   * `path`) always does; one with a `path` answers the question the block
-   * asks now, about that folder, which is the one in the run's way now
-   * (`inTheWay`). A stale answer, to a question about another folder or
+   * Whether `answer` holds for the block's run now: one its sender sent
+   * ahead (`ahead: true`) always does; a reply answers the question the
+   * block asks now, about its `path`, which is the folder in the run's way
+   * now (`inTheWay`). A stale reply, to a question about another folder or
    * one withdrawn (cancelled, reset, answered, or gone with a change),
    * never deletes or uses a folder nobody was asked about.
    */
@@ -3860,7 +3860,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     answer: ExistingFolderAnswer,
     inTheWay: Option.Option<string>,
   ): boolean =>
-    answer.path === undefined ||
+    "ahead" in answer ||
     (askings.get(slot.id)?.existingFolder.path === answer.path &&
       Option.contains(inTheWay, answer.path))
 
