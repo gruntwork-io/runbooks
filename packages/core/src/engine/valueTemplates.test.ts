@@ -662,4 +662,109 @@ describe("a field's renders", () => {
       })),
     )
   })
+
+  it("left queued for a value set again don't run, and the field's new value renders in its time", async () => {
+    const release = Latch.makeUnsafe(false)
+    const slow = Array.from({ length: 8 }, (_, n) => `{{ slow ${n} }}`)
+    const seen = await withRenderer(
+      ({ calls, open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          yield* let_
+          const events: EventEnvelope[] = []
+          yield* Effect.forkChild(
+            Stream.runForEach(engine.events({ session }), (envelope) =>
+              Effect.sync(() => events.push(envelope)),
+            ),
+          )
+          const set = (Agent: ReadonlyArray<string>) =>
+            Effect.forkChild(
+              asAgent(engine.setValues({ session, block: CONFIG, values: { Agent } })),
+            )
+          const first = yield* set(slow)
+          yield* until(() => calls.some(({ template }) => template === slow[0]))
+          // Set again while the first slow item renders and seven wait their turn.
+          const typed = "{{ .Name | repeat 2 }}-k"
+          const again = yield* set([typed])
+          yield* until(() =>
+            events.some(
+              ({ event }) =>
+                event._tag === "FieldsChanged" &&
+                JSON.stringify(event.fields.find((field) => field.name === "Agent")?.value) ===
+                  JSON.stringify({ _tag: "Shown", value: [typed] }),
+            ),
+          )
+          yield* release.open
+          yield* Fiber.join(first)
+          yield* Fiber.join(again)
+          const { fields } = yield* engine.getBlock({ session, block: CONFIG })
+          yield* engine.closeSession({ session })
+          return {
+            slowAsked: calls.flatMap(({ template }) => (slow.includes(template) ? [template] : [])),
+            agent: fields?.find((field) => field.name === "Agent")?.resolvedValue,
+          }
+        }),
+      { answer: slowUntil(release), runbook: SHARED },
+    )
+    expect(seen).toEqual({
+      slowAsked: ["{{ slow 0 }}"],
+      agent: { _tag: "Shown", value: ["R(.Name | repeat 2 -k)"] },
+    })
+  })
+
+  it("still held when another value moves keep their turn, and show in one step once they end", async () => {
+    const release = Latch.makeUnsafe(false)
+    const seen = await withRenderer(
+      ({ calls, open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          yield* let_
+          const events: EventEnvelope[] = []
+          yield* Effect.forkChild(
+            Stream.runForEach(engine.events({ session }), (envelope) =>
+              Effect.sync(() => events.push(envelope)),
+            ),
+          )
+          const agent = yield* Effect.forkChild(
+            asAgent(
+              engine.setValues({
+                session,
+                block: CONFIG,
+                values: { Agent: ["{{ slow 0 }}", "{{ took 4 1 }}"] },
+              }),
+            ),
+          )
+          yield* until(() => calls.some(({ template }) => template === "{{ slow 0 }}"))
+          // The person's value moves the form while the second item waits its turn.
+          const person = yield* Effect.forkChild(
+            engine.setValues({ session, block: CONFIG, values: { Person: "x" } }),
+          )
+          yield* until(() =>
+            events.some(
+              ({ event }) =>
+                event._tag === "FieldsChanged" &&
+                event.fields.some(
+                  (field) =>
+                    field.name === "Person" &&
+                    JSON.stringify(field.value) === JSON.stringify({ _tag: "Shown", value: "x" }),
+                ),
+            ),
+          )
+          // Each FieldsChanged of the form, from here on.
+          const before = resolvedSeen(events, CONFIG, "Agent").length
+          yield* release.open
+          yield* Fiber.join(agent)
+          yield* Fiber.join(person)
+          yield* engine.closeSession({ session })
+          return {
+            asked: calls.filter(({ template }) => template === "{{ took 4 1 }}").length,
+            steps: resolvedSeen(events, CONFIG, "Agent").length - before,
+          }
+        }),
+      { answer: slowUntil(release), runbook: SHARED },
+    )
+    expect(seen).toEqual({ asked: 1, steps: 1 })
+  })
 })

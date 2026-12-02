@@ -1944,18 +1944,27 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** Each value's render while it runs or waits its turn, by its key in `valueRenders`. The scope's close ends them. */
   const valueRendering = yield* Scope.provide(FiberMap.make<string, void, never>(), scope)
   const startValueRender = yield* FiberMap.runtime(valueRendering)()
-  /** The keys of the renders `valueRendering` runs or holds: one asked for again meanwhile is not started again. */
-  const valueRendersRunning = new Set<string>()
+  /** How many times a step has moved a value or an output (`movePlace`). */
+  let moves = 0
+  /**
+   * The keys of the renders `valueRendering` runs or holds, each with
+   * `moves` when a read last asked for it: one asked for again meanwhile
+   * is not started again.
+   */
+  const valueRendersRunning = new Map<string, number>()
   /**
    * Each field's renders, by its form's index and its name
-   * (`fieldRendersOf`): the time they have had the renderer since a step
-   * last moved a value or an output (`movePlace`), at most
-   * `LIMITS.previewTimeLimitMillis` between them, as one preview's render;
-   * how many it runs or holds; and their turns, one at a time (`lock`), so
-   * each starts with what the ones before it left. A field's renders wait
-   * for no other field's, nor spend their time. Between two moves, the
-   * session's renders take the renderer for at most that time for each
-   * field that holds a template: the runbook's author writes the fields,
+   * (`fieldRendersOf`): the time the renders it started since a step last
+   * moved a value or an output (`movePlace`) have had the renderer, at
+   * most `LIMITS.previewTimeLimitMillis` between them, as one preview's
+   * render; how many it runs or holds; and their turns, one at a time
+   * (`lock`), so each starts with what the ones before it left. A field's
+   * renders wait for no other field's, nor spend their time. A render
+   * spends the time of the moves it started between, never the next
+   * ones', and one asked for by no read since the last move is not
+   * started. So between two moves the session's renders take the renderer
+   * for at most that time for each field that holds a template, besides
+   * one already running for each: the runbook's author writes the fields,
    * and neither a person nor an agent adds one.
    */
   const fieldRenders = new Map<
@@ -1996,16 +2005,25 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       const queue = fieldRendersOf(index, field)
       if (queue.spentMillis >= LIMITS.previewTimeLimitMillis) return BUDGET_SPENT
       // Once the session is closing, its scope's close ends every render.
-      if (closing() || valueRendersRunning.has(key)) return undefined
-      valueRendersRunning.add(key)
+      if (closing()) return undefined
+      const asked = valueRendersRunning.has(key)
+      valueRendersRunning.set(key, moves)
+      if (asked) return undefined
       queue.held += 1
-      /** Its render, with the time the field's renders before it left, or none once that ran out. */
+      /**
+       * Its render, with the time the field's renders before it left, or
+       * none once that ran out; or nothing once no read asked for it since
+       * the last move, as no value holds it now. Were one to, the step once
+       * the field's renders end reads it, and asks for it again.
+       */
       const rendering = queue.lock.withPermits(1)(
-        Effect.suspend(() => {
+        Effect.suspend((): Effect.Effect<ValueRender | undefined> => {
+          if (valueRendersRunning.get(key) !== moves) return Effect.succeed(undefined)
           const left = LIMITS.previewTimeLimitMillis - queue.spentMillis
           if (left <= 0) return Effect.succeed(BUDGET_SPENT)
+          const startedAt = moves
           return Effect.map(options.renderValue(template, variables, left), (timed) => {
-            queue.spentMillis += timed.millis
+            if (moves === startedAt) queue.spentMillis += timed.millis
             if (!timed.tookTooLong) return timed.render
             // Stopped short of a render's own limit: the field's time ran out.
             return left < LIMITS.previewTimeLimitMillis
@@ -2017,9 +2035,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           })
         }),
       )
-      const keep = (rendered: ValueRender) => {
+      const keep = (rendered: ValueRender | undefined) => {
         // One the field's time ran out for is not kept: asked again, it fails at once.
-        if (rendered !== BUDGET_SPENT) {
+        if (rendered !== undefined && rendered !== BUDGET_SPENT) {
           valueRenders.set(key, rendered)
           const kept = valueRendersKept()
           for (const old of valueRenders.keys()) {
@@ -2974,6 +2992,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   const movePlace = (at: number) => {
     movedPlaces.add(at)
+    moves += 1
     for (const [field, queue] of fieldRenders)
       if (queue.held === 0) fieldRenders.delete(field)
       else queue.spentMillis = 0
@@ -4539,14 +4558,20 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ? `The block's configuration has errors, so it holds no values: ${slot.node.errors.map((e) => e.message).join(" ")}`
       : "The block has no form."
 
-  /** Replaces the block's form, and logs its fields if a client would see them change. */
+  /**
+   * Replaces the block's form, and logs its fields if a client would see
+   * them change from what was last logged. The form it replaces is read
+   * only when none was: a read asks for its renders (`renderOfValue`), and
+   * a value no longer held needs none.
+   */
   const changeForm = (slot: Slot, form: Form, emit: (event: EngineEvent) => void) => {
     const before = forms.get(slot.index)
     forms.set(slot.index, form)
     const sources = formSourcesOf(slot.index)
     const fields = fieldViews(form, sources)
-    if (before === undefined || !sameFields(fieldViews(before, sources), fields))
-      logFields(slot, fields, emit)
+    const shown =
+      fieldsLogged.get(slot.id) ?? (before === undefined ? undefined : fieldViews(before, sources))
+    if (shown === undefined || !sameFields(shown, fields)) logFields(slot, fields, emit)
   }
 
   /**
