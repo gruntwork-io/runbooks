@@ -164,7 +164,7 @@ export const formOf = (p: GitPullRequestProps): FormSpec => {
       }),
       field(
         names.baseBranch,
-        `The branch the ${noun.lower} asks to merge into. Empty: the repository's default branch.`,
+        `The branch the ${noun.lower} asks to merge into. Empty: the branch the repository's block checked out.`,
         { section: COMMIT_SECTION },
       ),
       field(

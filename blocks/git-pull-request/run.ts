@@ -11,8 +11,8 @@
  *   host of the repository's origin, and never over plain http;
  * - on GitHub, that origin names a GitHub owner and repository
  *   (githubRepoProblem);
- * - the branch names, and the base branch: the form's, else origin's
- *   default branch;
+ * - the branch names, and the base branch: the form's, else the branch
+ *   the block that made the repository checked out (`RepositoryRef.branch`);
  * - that no change it would commit is a symbolic link into a `.git`
  *   folder.
  *
@@ -23,6 +23,8 @@
  */
 import { Clock, Effect, Option, Queue, Redacted, Stream } from "effect"
 import {
+  type BlockId,
+  type CredentialErrorKind,
   type RunEnv,
   type TaskError,
   type TaskEvent,
@@ -91,6 +93,24 @@ const TOKEN_VARIABLES = {
 
 const failed = (message: string) => new TaskFailed({ message })
 
+/**
+ * A failure for the token `source` gave the run, `kind` saying why, which
+ * the window links to that block (`TaskFailed.credential`). The human's
+ * ruling 7c's note (2026-12-02): "clone/push blocks need the ability to
+ * click a link to go to the gitauth block that it relies on if it errors".
+ * A token no block gave, the base environment's or the block's own `env`,
+ * links to none.
+ */
+const credentialFailed = (
+  message: string,
+  source: BlockId | undefined,
+  kind: CredentialErrorKind,
+): TaskFailed =>
+  new TaskFailed({
+    message,
+    ...(source === undefined ? {} : { credential: { block: source, kind } }),
+  })
+
 const log = (line: string): Event => ({ _tag: "Log", stream: "stdout", line })
 
 /** A variable's value, trimmed; empty when the run has none. */
@@ -110,6 +130,8 @@ interface Credential {
   readonly from: string
   /** The block `gitAuthId` names, whose login it is; none: it is from the run's variables. */
   readonly block: string | undefined
+  /** The block that gave it: the one `gitAuthId` names, or the one that set the variable (`TaskInput.envSources`). */
+  readonly source: BlockId | undefined
 }
 
 /**
@@ -150,14 +172,17 @@ const credentialOf = (provider: Provider, input: TaskInput) =>
     if (named !== undefined) {
       const { name } = TOKEN_VARIABLES[provider]
       if (named.provider !== provider)
-        return yield* failed(
+        return yield* credentialFailed(
           `\`gitAuthId\` names ${named.block}, which signs in to ${providerName(named.provider)}, but this block opens a ${NOUN[provider].lower} on ${name}. Name a block that signs in to ${name} in \`gitAuthId\`.`,
+          named.block,
+          "pinMismatch",
         )
       const credential: Credential = {
         token: Redacted.value(named.token),
         host: hostFor(provider, named.host),
         from: `the credential of ${named.block}`,
         block: named.block,
+        source: named.block,
       }
       return credential
     }
@@ -175,6 +200,7 @@ const credentialOf = (provider: Provider, input: TaskInput) =>
           : hostFor(provider, bound),
       from: bound === "" ? token : `${token} (for ${host}=${bound})`,
       block: undefined,
+      source: input.envSources.get(token),
     }
     return credential
   })
@@ -209,11 +235,13 @@ const boundCredential = (provider: Provider, input: TaskInput, remoteUrl: string
         credential.block === undefined
           ? `Give this block a token for ${origin}, with ${host}=${origin}, then run it again.`
           : `Name a block that signs in to ${origin} in \`gitAuthId\`, then run this block again.`
-      return yield* failed(
+      return yield* credentialFailed(
         `The ${name} token (${credential.from}) is for ${credential.host ?? "a host Runbooks can't read"}, but this repository's origin is on ${origin}. ${fix}`,
+        credential.source,
+        "pinMismatch",
       )
     }
-    return { token: credential.token, host: origin }
+    return { token: credential.token, host: origin, source: credential.source }
   })
 
 /** A git query's failure as the run reports it. */
@@ -332,12 +360,12 @@ const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: strin
         `This repository's origin, ${remoteUrl}, names no repository on GitHub. ${notOnGitHub} Point origin at the repository on ${credential.host}, then run this block again.`,
       )
 
-    const base =
-      textOf(values, names.baseBranch) ||
-      (yield* gitClient.getOriginDefaultBranch(repo).pipe(Effect.mapError(queryFailed(repo))))
+    // The human's ruling 9 (2026-12-02): "GitPullRequest's base branch when
+    // Base Branch is empty: Today's: the checked-out branch".
+    const base = textOf(values, names.baseBranch) || Option.getOrUndefined(repository.branch)
     if (base === undefined)
       return yield* failed(
-        `Runbooks couldn't tell origin's default branch (origin/HEAD is not set in ${repo}). Set Base Branch to the branch the ${noun.lower} merges into.`,
+        `${repository.block} checked out a tag or a commit in ${repo}, not a branch, so the ${noun.lower} has no branch to merge into. Set Base Branch to the branch it merges into.`,
       )
     const baseWrong = branchProblem(base)
     if (baseWrong !== undefined)
@@ -414,6 +442,23 @@ const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: strin
             : undefined
         if (certificate !== undefined) return Effect.fail(failed(certificate))
         const reason = reasonOf(error)
+        // The host refused the token: a 401, one it doesn't take (expired,
+        // revoked), says so; a 403, one that may not do this, or not now,
+        // keeps the host's words. Either names the block that gave it. A 401
+        // to the check of who the token signs in as stops the run before
+        // anything is committed; one to the request comes after the push.
+        if (error._tag === "GitHubApiError" || error._tag === "GitLabApiError") {
+          if (error.status === 401)
+            return Effect.fail(
+              credentialFailed(
+                `${TOKEN_VARIABLES[provider].name} at ${credential.host} refused the token, so the ${noun.lower} was not opened: ${reason}${/[.!?]$/.test(reason) ? "" : "."} Sign in again, then run this block again with Branch Name ${branch}.`,
+                credential.source,
+                "accessDenied",
+              ),
+            )
+          if (error.status === 403)
+            return Effect.fail(credentialFailed(reason, credential.source, "accessDenied"))
+        }
         return Effect.fail(
           failed(
             BRANCH_EXISTS.test(reason)

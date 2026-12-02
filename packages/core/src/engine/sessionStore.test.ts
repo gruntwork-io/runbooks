@@ -104,7 +104,7 @@ const DONE: Saved = {
     outcome: "warning",
     outputs: [{ key: "secretUrl", value: "https://out-SECRET", sensitive: true }],
     env: { DEPLOY_TOKEN: "env-SECRET" },
-    repository: { path: "/work/repo", remoteUrl: null },
+    repository: { path: "/work/repo", remoteUrl: null, branch: "release/1.2" },
     log: { omitted: 3, lines: [{ stream: "stdout", text: "deployed" }] },
   },
 }

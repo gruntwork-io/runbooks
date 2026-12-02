@@ -249,6 +249,36 @@ describe("a clone's target", () => {
     )
   })
 
+  // The human's ruling 9 (2026-12-02): "GitPullRequest's base branch when
+  // Base Branch is empty: Today's: the checked-out branch".
+  it("gives a task that names it the branch its latest run said it checked out, and none when it said none", async () => {
+    const runbook = [
+      '<Clone id="clone" label="clone" localPath="infra" branch="release/1.2" />',
+      '<Clone id="detached" label="detached" localPath="other" />',
+      '<Touch id="read" label="read" root="repository" path="README.md" repository="clone" />',
+      '<Touch id="plain" label="plain" root="repository" path="README.md" repository="detached" />',
+    ].join("\n\n")
+    await withSession(runbook, (rb) =>
+      Effect.gen(function* () {
+        expect(yield* rb.run("clone")).toEqual(done)
+        expect(yield* rb.run("detached")).toEqual(done)
+        expect(yield* rb.run("read")).toEqual(done)
+        expect(yield* rb.run("plain")).toEqual(done)
+        expect(
+          Option.flatMap(rb.seen.get("read")?.repository ?? Option.none(), (r) => r.branch),
+        ).toEqual(Option.some("release/1.2"))
+        expect(rb.seen.get("plain")?.repository).toEqual(
+          Option.some({
+            block: blockId("detached"),
+            path: `${rb.working}/other`,
+            remoteUrl: Option.none(),
+            branch: Option.none(),
+          }),
+        )
+      }),
+    )
+  })
+
   it("is the session's repository once its run is done, and its changes are what git says of that folder, until it is reset", async () => {
     const asked: string[] = []
     await withRootsSession(

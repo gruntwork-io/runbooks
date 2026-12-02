@@ -193,6 +193,28 @@ const checked = defineTask({
     }),
 })
 
+/** The repository each `<Branched>` check was given, in order. */
+const branchesChecked: Array<Option.Option<string>> = []
+
+/**
+ * A `<Checked>` whose run says it checked out `release/1.2`, and whose
+ * check of a resumed run notes the branch it was given (`branchesChecked`).
+ */
+const branched = defineTask({
+  ...checked,
+  name: "Branched",
+  run: (p, input) =>
+    Stream.concat(
+      checked.run(p, input),
+      Stream.make({ _tag: "CheckedOut", branch: "release/1.2" } as const),
+    ),
+  checkResumed: (_p, { repository }) =>
+    Effect.sync(() => {
+      branchesChecked.push(Option.flatMap(repository, (ref) => ref.branch))
+      return Option.none()
+    }),
+})
+
 /**
  * The toy registry, `<Run>` running `SCRIPTS`, `<Wrap>`, a `<Run>` whose
  * run finishes the session (`TaskBlock.finishesSession`), `<Finds>`, a
@@ -203,6 +225,7 @@ const checked = defineTask({
 const REGISTRY = {
   ...TOY_REGISTRY,
   Checked: checked,
+  Branched: branched,
   Run: run,
   Wrap: defineTask({ ...run, name: "Wrap", finishesSession: true }),
   Finds: defineTask({
@@ -1064,6 +1087,32 @@ describe("resuming a session", () => {
     )
     expect(before).toEqual([{ block: blockId("repo"), folder: expect.stringMatching(/\/infra$/) }])
     expect(resumed).toEqual(before)
+  })
+
+  // The human's ruling 9 (2026-12-02): "GitPullRequest's base branch when
+  // Base Branch is empty: Today's: the checked-out branch", resumed too.
+  it("brings back the branch a done run said its repository is on", async () => {
+    const on = machine('<Branched id="repo" url="https://example.com/acme/infra.git" />')
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("repo")
+      }),
+    )
+    branchesChecked.length = 0
+    // The check runs in a fiber of its own once the session opens: polled each millisecond, for five seconds.
+    const checkedOut = await start(
+      on,
+      Effect.gen(function* () {
+        yield* open
+        for (let tries = 0; tries < 5000 && branchesChecked.length === 0; tries++)
+          yield* Effect.sleep("1 millis")
+        return [...branchesChecked]
+      }),
+    )
+    expect(checkedOut).toEqual([Option.some("release/1.2")])
   })
 
   it("saves a reset: the block comes back as it was before it ran", async () => {

@@ -67,6 +67,8 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
         label: Schema.String,
         localPath: Schema.optionalKey(Schema.String),
         fresh: Schema.optionalKey(Schema.Boolean),
+        /** The branch its run says it checked out (`CheckedOut`); none unless given. */
+        branch: Schema.optionalKey(Schema.String),
       }),
       children: { kind: "none" },
       references: {},
@@ -87,17 +89,22 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
       makesRepository: (p) => p.fresh === true,
       run: (p, input) =>
         Stream.concat(
-          Stream.fromEffectDrain(
-            Effect.gen(function* () {
-              const target = input.paths["target"]
-              if (target !== undefined && Option.contains(input.existingFolder, "delete"))
-                yield* (yield* FileSystem)
-                  .rm(target, { recursive: true, force: true })
-                  .pipe(Effect.orDie)
-              yield* cloning
-            }),
+          Stream.concat(
+            Stream.fromEffectDrain(
+              Effect.gen(function* () {
+                const target = input.paths["target"]
+                if (target !== undefined && Option.contains(input.existingFolder, "delete"))
+                  yield* (yield* FileSystem)
+                    .rm(target, { recursive: true, force: true })
+                    .pipe(Effect.orDie)
+                yield* cloning
+              }),
+            ),
+            note(p.label)(input),
           ),
-          note(p.label)(input),
+          p.branch === undefined
+            ? Stream.empty
+            : Stream.make({ _tag: "CheckedOut", branch: p.branch } as const),
         ),
       instruction: () => [],
       plugins: [],

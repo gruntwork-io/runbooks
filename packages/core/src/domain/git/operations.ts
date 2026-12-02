@@ -171,10 +171,14 @@ const toCommitIdentity = (user: {
 })
 
 /**
- * Best-effort lookup of the identity of the user a token signs in as, at
- * `host` on `forge`. Used only as a fallback for the commit step when the
- * machine has no git identity configured; never blocks PR creation. Any
- * failure (network, invalid token) resolves to undefined, and the commit
+ * The identity of the user a token signs in as, at `host` on `forge`: the
+ * commit step's fallback when the machine has no git identity configured.
+ * A token the forge refuses, an HTTP 401 (expired, revoked, never valid),
+ * fails the flow with the forge's error, before anything is committed or
+ * pushed: the request would be refused the same way, and on a machine with
+ * no git identity the commit would fail first, in git's words. Any other
+ * failure (no answer, a certificate, a 403, which may be a token that may
+ * not read its user, or a rate limit) resolves to undefined, and the commit
  * proceeds with whatever identity git already has. A GitLab token is checked
  * only at the instance origin names (gitlabInstanceForRepo). A check that
  * fails on an untrusted certificate is tried once more after the system's
@@ -183,8 +187,10 @@ const toCommitIdentity = (user: {
 const resolveAuthor = (forge: ForgeClientShape<ForgeApiError>, token: string, host?: string) =>
   Effect.flatMap(Effect.serviceOption(SystemTrust), (trust) =>
     withTrustReread(trust, forge.validateToken(token, host)).pipe(
-      Effect.map((validation) => toCommitIdentity(validation.user)),
-      Effect.orElseSucceed(() => undefined),
+      Effect.map((validation): GitIdentity | undefined => toCommitIdentity(validation.user)),
+      Effect.catch((error) =>
+        error.status === 401 ? Effect.fail(error) : Effect.succeed(undefined),
+      ),
     ),
   )
 
@@ -434,7 +440,8 @@ export const createPullRequest = (
 ) =>
   Effect.gen(function* () {
     // Resolve the authenticated user's identity up front so the commit can be
-    // attributed to them when the machine has no git identity configured.
+    // attributed to them when the machine has no git identity configured. A
+    // token GitHub refuses (401) stops here, before anything is committed.
     const ghClient = yield* GitHubClient
     const author = yield* resolveAuthor(ghClient, token, params.host)
     yield* runGitSteps(token, "github", params, author, onProgress)
@@ -497,7 +504,8 @@ export const createMergeRequest = (
     const baseUrl = yield* gitlabInstanceForRepo(params.repoPath, "creating a merge request")
 
     // Resolve the authenticated user's identity so the commit can be attributed
-    // to them when the machine has no git identity configured.
+    // to them when the machine has no git identity configured. A token GitLab
+    // refuses (401) stops here, before anything is committed.
     const author = yield* resolveAuthor(glClient, token, baseUrl)
     yield* runGitSteps(token, "gitlab", params, author, onProgress)
 
@@ -568,8 +576,9 @@ export const seedDefaultBranch = (
     }
 
     // Same fallback-author treatment as the PR/MR flows: only used when the
-    // machine has no git identity of its own configured. A GitLab token is
-    // validated only at the instance origin names; with none, nothing runs.
+    // machine has no git identity of its own configured, and a refused token
+    // (401) stops here. A GitLab token is validated only at the instance
+    // origin names; with none, nothing runs.
     const author =
       params.provider === "gitlab"
         ? yield* Effect.flatMap(

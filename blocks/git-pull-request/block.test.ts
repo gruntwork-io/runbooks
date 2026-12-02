@@ -351,10 +351,12 @@ interface Repo {
   current: string
   changes: ReadonlyArray<StatusEntry>
   branches: Set<string>
-  /** origin/HEAD's branch; none: not set. */
-  defaultBranch?: string
+  /** The branch the block that made the repository checked out (`RepositoryRef.branch`); none: a tag or a commit. */
+  checkedOut?: string
   /** git can't read the repository: a query fails as git's exit 128 does. */
   unreadable?: boolean
+  /** git has no identity of its own: a commit that names no author fails, as git's does. */
+  noIdentity?: boolean
 }
 
 interface World {
@@ -370,6 +372,11 @@ interface World {
   readonly user?: () => Effect.Effect<
     { readonly login: string; readonly name?: string },
     GitHubApiError
+  >
+  /** What GitLab answers to the token's check, as `user` is GitHub's. */
+  readonly gitlabUser?: () => Effect.Effect<
+    { readonly login: string; readonly name?: string },
+    GitLabApiError
   >
 }
 
@@ -397,6 +404,8 @@ const run = async (
     }
     /** What reads the system's trust store again, as the app's main gives it: none, unless given. */
     readonly trust?: SystemTrustShape
+    /** The block that gave each variable of `env`, by name (`TaskInput.envSources`): none unless given. */
+    readonly envSources?: Record<string, string>
   } = {},
 ) => {
   const { repo } = world
@@ -419,10 +428,6 @@ const run = async (
         : Effect.succeed(repo.remote),
     status: () => Effect.succeed([...repo.changes]),
     getCurrentBranch: () => Effect.succeed(repo.current),
-    getOriginDefaultBranch: () =>
-      repo.unreadable === true
-        ? Effect.fail(unreadable("git symbolic-ref --quiet --short refs/remotes/origin/HEAD"))
-        : Effect.succeed(repo.defaultBranch),
     hasLocalBranch: (_path, branch) =>
       repo.unreadable === true
         ? Effect.fail(unreadable(`git rev-parse --verify --quiet refs/heads/${branch}`))
@@ -448,10 +453,18 @@ const run = async (
             repo.current = branch
           }),
     commit: (_path, message, commit) =>
-      Effect.sync(() => {
-        steps.push(`commit ${message}`)
-        authors.push(commit?.author?.name)
-      }),
+      repo.noIdentity === true && commit?.author === undefined
+        ? Effect.fail(
+            new GitError({
+              command: "git commit",
+              stderr: "Author identity unknown\n\n*** Please tell me who you are.",
+              exitCode: 128,
+            }),
+          )
+        : Effect.sync(() => {
+            steps.push(`commit ${message}`)
+            authors.push(commit?.author?.name)
+          }),
     push: (_path, _remote, branch, push) =>
       Effect.sync(() => void pushes.push({ branch, token: push?.token, username: push?.username })),
     deleteBranch: (_path, branch) =>
@@ -480,7 +493,13 @@ const run = async (
         )
       }),
   })
+  const gitlabUser = world.gitlabUser
   const gitlab = makeTestGitLabClient({
+    ...(gitlabUser === undefined
+      ? {}
+      : {
+          validateToken: () => Effect.map(Effect.suspend(gitlabUser), (found) => ({ user: found })),
+        }),
     createPullRequest: (token, params, host) =>
       Effect.suspend(() => {
         opened.push({ token, params, ...(host === undefined ? {} : { host }) })
@@ -508,7 +527,7 @@ const run = async (
       block: blockId("infra"),
       path: REPO,
       remoteUrl: Option.none(),
-      branch: Option.none(),
+      branch: Option.fromUndefinedOr(repo.checkedOut),
     }),
     gitCredential:
       options.credential === undefined
@@ -527,7 +546,9 @@ const run = async (
     ),
     outputs: new Map(),
     files: new Map(),
-    envSources: new Map(),
+    envSources: new Map(
+      Object.entries(options.envSources ?? {}).map(([name, block]) => [name, blockId(block)]),
+    ),
     pathNotRead: Option.none(),
     existingFolder: Option.none(),
   }
@@ -547,13 +568,16 @@ const run = async (
     ),
   )
   const events = Exit.isSuccess(exit) ? [...exit.value] : []
-  const failure = Exit.isFailure(exit)
-    ? (Option.getOrUndefined(Exit.findErrorOption(exit)) as { message?: string } | undefined)
-        ?.message
+  const error = Exit.isFailure(exit)
+    ? (Option.getOrUndefined(Exit.findErrorOption(exit)) as
+        | { message?: string; credential?: unknown }
+        | undefined)
     : undefined
   return {
     events,
-    failure,
+    failure: error?.message,
+    /** The block and kind a failure for a credential names (`TaskFailed.credential`). */
+    failedFor: error?.credential,
     steps,
     pushes,
     opened,
@@ -572,7 +596,7 @@ const github = (): Repo => ({
   current: "main",
   changes: [{ path: "vpc.tf", status: "??" }],
   branches: new Set(["main"]),
-  defaultBranch: "main",
+  checkedOut: "main",
 })
 
 describe("GitPullRequest's run", () => {
@@ -667,6 +691,8 @@ describe("GitPullRequest's run", () => {
       expect(result.failure).toBe(
         "`gitAuthId` names signin, which signs in to GitLab, but this block opens a pull request on GitHub. Name a block that signs in to GitHub in `gitAuthId`.",
       )
+      // Ruling 7c's note (2026-12-02): the window links to the block it relies on.
+      expect(result.failedFor).toEqual({ block: "signin", kind: "pinMismatch" })
       expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
     })
 
@@ -684,7 +710,154 @@ describe("GitPullRequest's run", () => {
       expect(result.failure).toBe(
         "The GitHub token (the credential of signin) is for github.com, but this repository's origin is on ghe.acme.com. Name a block that signs in to ghe.acme.com in `gitAuthId`, then run this block again.",
       )
+      expect(result.failedFor).toEqual({ block: "signin", kind: "pinMismatch" })
       expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
+    })
+  })
+
+  // The human's ruling 7c's note (2026-12-02): "clone/push blocks need the
+  // ability to click a link to go to the gitauth block that it relies on if
+  // it errors".
+  describe("when the host refuses the token", () => {
+    const refusing = (status: number) => (): Effect.Effect<never, GitHubApiError> =>
+      Effect.fail(new GitHubApiError({ status, message: "Bad credentials" }))
+
+    it("says a 401 refused the token, and a 403 in the host's words, each naming the block gitAuthId names", async () => {
+      const refused = await Promise.all(
+        [401, 403].map((status) =>
+          run(
+            { provider: "github" },
+            { repo: github(), github: refusing(status) },
+            {
+              credential: {
+                provider: "github",
+                host: "github.com",
+                token: "fake-named-token-3c9a",
+              },
+              values: { branchName: "add-vpc" },
+            },
+          ),
+        ),
+      )
+      expect(refused.map((r) => r.failure)).toEqual([
+        "GitHub at github.com refused the token, so the pull request was not opened: Bad credentials. Sign in again, then run this block again with Branch Name add-vpc.",
+        "Bad credentials",
+      ])
+      expect(refused.map((r) => r.failedFor)).toEqual([
+        { block: "signin", kind: "accessDenied" },
+        { block: "signin", kind: "accessDenied" },
+      ])
+    })
+
+    it("names the block envFrom took the token's variable from", async () => {
+      const result = await run(
+        { provider: "github" },
+        { repo: github(), github: refusing(401) },
+        { envSources: { GITHUB_TOKEN: "github" }, values: { branchName: "add-vpc" } },
+      )
+      expect(result.failedFor).toEqual({ block: "github", kind: "accessDenied" })
+      // And a token for another host than origin's, from the same block.
+      const wrongHost = await run(
+        { provider: "github" },
+        { repo: { ...github(), remote: "https://ghe.acme.com/acme/infra.git" } },
+        { envSources: { GITHUB_TOKEN: "github" } },
+      )
+      expect(wrongHost.failedFor).toEqual({ block: "github", kind: "pinMismatch" })
+    })
+
+    // A token the host refuses is refused at the check of who it signs in
+    // as, before the request. On a machine with no git identity of its own,
+    // carrying on would fail the commit in git's words, with no link.
+    it("stops at the check of who the token signs in as when the host refuses it there, before anything is committed, on a machine with no git identity", async () => {
+      const onGitHub = await run(
+        { provider: "github" },
+        { repo: { ...github(), noIdentity: true }, user: refusing(401) },
+        {
+          credential: { provider: "github", host: "github.com", token: "fake-named-token-3c9a" },
+          values: { branchName: "add-vpc" },
+        },
+      )
+      const onGitLab = await run(
+        { provider: "gitlab" },
+        {
+          repo: {
+            ...github(),
+            remote: "git@gitlab.example.com:platform/infra.git",
+            noIdentity: true,
+          },
+          gitlabUser: () =>
+            Effect.fail(new GitLabApiError({ status: 401, message: "401 Unauthorized" })),
+        },
+        {
+          env: { GITHUB_TOKEN: "", GITLAB_TOKEN: GITLAB, GITLAB_HOST: "gitlab.example.com" },
+          envSources: { GITLAB_TOKEN: "gitlab" },
+          values: { MRTitle: "Add the VPC", branchName: "add-vpc" },
+        },
+      )
+      expect([onGitHub, onGitLab].map((r) => r.failure)).toEqual([
+        "GitHub at github.com refused the token, so the pull request was not opened: Bad credentials. Sign in again, then run this block again with Branch Name add-vpc.",
+        "GitLab at gitlab.example.com refused the token, so the merge request was not opened: 401 Unauthorized. Sign in again, then run this block again with Branch Name add-vpc.",
+      ])
+      expect([onGitHub, onGitLab].map((r) => r.failedFor)).toEqual([
+        { block: "signin", kind: "accessDenied" },
+        { block: "gitlab", kind: "accessDenied" },
+      ])
+      for (const refused of [onGitHub, onGitLab]) {
+        expect(refused.steps).toEqual([])
+        expect(refused.pushes).toEqual([])
+        expect(refused.opened).toEqual([])
+      }
+    })
+
+    it("commits as git's own identity when the check fails for any other reason, and opens the request", async () => {
+      const failures = [
+        new GitHubApiError({ status: 0, kind: "network", message: "connect ECONNREFUSED" }),
+        new GitHubApiError({ status: 500, message: "Server Error" }),
+        new GitHubApiError({ status: 403, message: "Resource not accessible by integration" }),
+      ]
+      const onGitHub = await Promise.all(
+        failures.map((failure) =>
+          run(
+            { provider: "github" },
+            { repo: github(), user: () => Effect.fail(failure) },
+            { envSources: { GITHUB_TOKEN: "github" }, values: { branchName: "add-vpc" } },
+          ),
+        ),
+      )
+      const onGitLab = await run(
+        { provider: "gitlab" },
+        {
+          repo: { ...github(), remote: "git@gitlab.example.com:platform/infra.git" },
+          gitlabUser: () =>
+            Effect.fail(new GitLabApiError({ status: 502, message: "Bad Gateway" })),
+        },
+        {
+          env: { GITHUB_TOKEN: "", GITLAB_TOKEN: GITLAB, GITLAB_HOST: "gitlab.example.com" },
+          values: { MRTitle: "Add the VPC", branchName: "add-vpc" },
+        },
+      )
+      for (const result of [...onGitHub, onGitLab]) {
+        expect(result.failure).toBeUndefined()
+        expect(result.authors).toEqual([undefined])
+        expect(result.opened).toHaveLength(1)
+      }
+    })
+
+    it("names no block for a token no block gave, nor for a failure that isn't the token's", async () => {
+      const ownToken = await run(
+        { provider: "github" },
+        { repo: github(), github: refusing(401) },
+        { values: { branchName: "add-vpc" } },
+      )
+      expect(ownToken.failure).toContain("GitHub at github.com refused the token")
+      expect(ownToken.failedFor).toBeUndefined()
+      const notFound = await run(
+        { provider: "github" },
+        { repo: github(), github: refusing(404) },
+        { envSources: { GITHUB_TOKEN: "github" }, values: { branchName: "add-vpc" } },
+      )
+      expect(notFound.failure).toBe("Bad credentials")
+      expect(notFound.failedFor).toBeUndefined()
     })
   })
 
@@ -832,15 +1005,44 @@ describe("GitPullRequest's run", () => {
     }
   })
 
-  it("asks for the base branch when the form leaves it empty and origin's default branch isn't known", async () => {
-    const repo: Repo = { ...github() }
-    delete repo.defaultBranch
-    const unknown = await run({}, { repo }, { values: { branchName: "b" } })
-    expect(unknown.failure).toContain("Set Base Branch to the branch the pull request merges into")
-    const typed = await run({}, { repo }, { values: { branchName: "b", baseBranch: "develop" } })
-    expect(typed.opened).toEqual([
+  // The human's ruling 9 (2026-12-02): "GitPullRequest's base branch when
+  // Base Branch is empty: Today's: the checked-out branch".
+  it("merges into the branch the clone checked out when Base Branch is empty: the default branch, or the branch its ref named", async () => {
+    for (const checkedOut of ["main", "release/1.2"]) {
+      const result = await run(
+        {},
+        { repo: { ...github(), checkedOut, branches: new Set([checkedOut]) } },
+        { values: { branchName: "b" } },
+      )
+      expect(result.failure, checkedOut).toBeUndefined()
+      expect(result.opened, checkedOut).toEqual([
+        expect.objectContaining({ params: expect.objectContaining({ baseBranch: checkedOut }) }),
+      ])
+      expect(result.logs, checkedOut).toContain(
+        `Opening a pull request on github.com for acme/infra, from b into ${checkedOut}`,
+      )
+    }
+  })
+
+  it("merges into the Base Branch typed, over the branch the clone checked out", async () => {
+    const result = await run(
+      {},
+      { repo: { ...github(), checkedOut: "release/1.2" } },
+      { values: { branchName: "b", baseBranch: "develop" } },
+    )
+    expect(result.opened).toEqual([
       expect.objectContaining({ params: expect.objectContaining({ baseBranch: "develop" }) }),
     ])
+  })
+
+  it("asks for the base branch when the form leaves it empty and the clone checked out a tag or a commit, before anything is staged", async () => {
+    const repo: Repo = { ...github() }
+    delete repo.checkedOut
+    const result = await run({}, { repo }, { values: { branchName: "b" } })
+    expect(result.failure).toBe(
+      `infra checked out a tag or a commit in ${REPO}, not a branch, so the pull request has no branch to merge into. Set Base Branch to the branch it merges into.`,
+    )
+    expect([...result.steps, ...result.pushes, ...result.spawns, ...result.opened]).toEqual([])
   })
 
   it("refuses to commit a symbolic link into a .git folder, its target there or not, or links it can't follow (row 4u)", async () => {
@@ -1182,8 +1384,7 @@ describe("GitPullRequest's run", () => {
   })
 
   it("asks git through GitClient alone, so no git it runs gets the run's GITHUB_TOKEN (#972)", async () => {
-    // Both queries: origin's default branch (Base Branch is empty) and whether
-    // the branch to replace is there.
+    // The query whether the branch to replace is there.
     const result = await run(
       {},
       { repo: { ...github(), branches: new Set(["main", "add-vpc"]) } },
@@ -1196,16 +1397,6 @@ describe("GitPullRequest's run", () => {
     expect(result.steps[0]).toBe("delete add-vpc")
     expect(result.spawns.filter((spawn) => spawn.env?.["GITHUB_TOKEN"] !== undefined)).toEqual([])
     expect(result.spawns).toEqual([])
-  })
-
-  it("says it could not ask git when a query fails", async () => {
-    const result = await run(
-      {},
-      { repo: { ...github(), unreadable: true } },
-      { values: { branchName: "b" } },
-    )
-    expect(result.failure).toBe(`Runbooks could not ask git about the repository at ${REPO}.`)
-    expect([...result.steps, ...result.pushes]).toEqual([])
   })
 
   it("says it could not ask git when asking for the branch to replace fails, and replaces nothing", async () => {
