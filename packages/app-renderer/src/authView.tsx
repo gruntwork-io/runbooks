@@ -31,7 +31,8 @@
  * It looks as today's AwsAuth does (AuthTabs.tsx, CredentialsForm.tsx,
  * DetectedCredentialsPrompt.tsx, AuthSuccess.tsx): amber tabs, today's
  * fields, an amber Sign in, a found login in a blue box to confirm with a
- * blue button, a signed-in card tinted green, warnings in amber, and
+ * blue button, "Confirming…" in that box while it is checked, a
+ * signed-in card tinted green, warnings in amber, and
  * today's small outline Buttons for the rest (`@runbooks/ui/button`).
  * Signed out, Check again is today's blue text button above the tabs
  * (DetectionHint.tsx), and a field the method doesn't need says
@@ -101,6 +102,14 @@ export function AuthView({
             send={send}
             lead={CONFIRM}
           />
+        </div>
+      )
+    case "Confirming":
+      return (
+        <div className="auth-found">
+          <p className="block-status">Confirming…</p>
+          <IdentityCard identity={state.identity} />
+          <Buttons buttons={[["Cancel", { _tag: "Cancel" }]]} send={send} />
         </div>
       )
     case "SignedOut":

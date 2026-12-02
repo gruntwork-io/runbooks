@@ -22,9 +22,10 @@
  *   Once the walk ends, a later run of a source's block changes nothing.
  * - Open decision 7: a login detected for a block that pins nothing waits
  *   in Found for the person; one detected for a block that pins its
- *   targets is used with no click if they match. Ready always means every
- *   pinned level's target is the pin: the engine checks, not only the
- *   provider.
+ *   targets is used with no click if they match. Confirmed, it is
+ *   Confirming while the provider checks it, and Cancel takes it back to
+ *   Found. Ready always means every pinned level's target is the pin: the
+ *   engine checks, not only the provider.
  * - Every move goes through `move`, which refuses one `TRANSITIONS` does
  *   not list and keeps the credential store to its rule: it holds a
  *   block's values exactly while the block is Ready.
@@ -421,7 +422,7 @@ const TAKEN_IN: {
   Confirm: ["Found"],
   Decline: ["Found"],
   SignIn: ["SignedOut", "RequirementNotMet", "Expired"],
-  Cancel: ["SigningIn", "ChoosingTarget"],
+  Cancel: ["Confirming", "SigningIn", "ChoosingTarget"],
   ChooseTarget: ["ChoosingTarget", "Ready"],
   CheckAgain: ["SignedOut", "RequirementNotMet", "Expired", "Unavailable"],
   SignOut: ["RequirementNotMet", "Ready", "Expired"],
@@ -1669,13 +1670,16 @@ export function makeCredentials(
           )
         const provider = opened.value
         switch (action._tag) {
-          case "Confirm":
+          case "Confirm": {
             if (state._tag !== "Found") break
+            const { identity, source } = state
             yield* stop(credential)
-            yield* start(credential, () =>
-              accept(credential, provider, state.identity, state.source),
+            yield* host.update((emit) =>
+              move(credential, { _tag: "Confirming", identity, source }, emit),
             )
+            yield* start(credential, () => accept(credential, provider, identity, source))
             return accepted
+          }
           case "Decline":
             yield* stop(credential)
             yield* host.update((emit) => move(credential, signedOut(credential, provider), emit))
@@ -1716,6 +1720,15 @@ export function makeCredentials(
               )
             break
           case "Cancel":
+            // The login confirmed is still there: the block asks about it again.
+            if (state._tag === "Confirming") {
+              const { identity, source } = state
+              yield* stop(credential)
+              yield* host.update((emit) =>
+                move(credential, { _tag: "Found", identity, source }, emit),
+              )
+              return accepted
+            }
             yield* signOut(
               credential,
               provider,
