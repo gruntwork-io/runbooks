@@ -24,9 +24,11 @@
  *   installed there since start is trusted by main, then handed on as the
  *   custom CA is. A read that fails keeps the trust from before.
  * - The credential plugins, which trust a `caBundleFile` beside their own
- *   roots, get the certificates a read found with the custom CA's, in a
- *   file of their own (`caBundleFile`): a new one for each new set, so the
- *   engine opens a plugin again. The files of an earlier run go at start.
+ *   roots, get the custom CA's certificates as main read them, and those
+ *   a read found, in a file of their own (`caBundleFile`): a new one for
+ *   each new set, so the engine opens a plugin again. Never the custom CA
+ *   setting's own file, which they refuse when it is DER, gone or holds
+ *   no certificate. The files of an earlier run go at start.
  *
  * Not Chromium's network stack (the window and embedded pages), which keeps
  * the OS trust store alone.
@@ -247,7 +249,7 @@ export function makeMainTrust({
   const atStart = new Set(launchSystem)
   const folder = path.dirname(bundle)
   removePluginBundles(folder)
-  /** The plugins' file now, and what it holds, once a read found more to trust. */
+  /** The plugins' file now, and what it holds, while main trusts more than the store at start. */
   let forPlugins: { readonly file: string; readonly text: string } | undefined
   let pluginFiles = 0
   let custom: TrustedCa = NOTHING_TRUSTED
@@ -319,15 +321,16 @@ export function makeMainTrust({
   }
 
   /**
-   * The plugins' file: the certificates the reads found that the store
-   * lacked at start, and the custom CA's, written to a new file when they
-   * change. None when the reads found nothing new: a plugin gets the custom
-   * CA setting's file. A set the plugins would refuse (MAX_CUSTOM_CA_BYTES,
-   * their cap) or that can't be written leaves them the file they have.
+   * The plugins' file: the custom CA's certificates, and those the reads
+   * found that the store lacked at start, written as PEM to a new file
+   * when they change. None while there are neither, so a custom CA main
+   * trusts nothing of gives a plugin no file. A set the plugins would
+   * refuse (MAX_CUSTOM_CA_BYTES, their cap) or that can't be written
+   * leaves them the file they have.
    */
   const handOnToPlugins = () => {
     const found = system.filter((pem) => !atStart.has(pem))
-    if (found.length === 0) {
+    if (custom.pems.length === 0 && found.length === 0) {
       forPlugins = undefined
       return
     }

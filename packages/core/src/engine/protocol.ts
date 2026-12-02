@@ -1828,8 +1828,9 @@ export const Settings = Schema.Struct({
   /** On opening a runbook, the window asks what to do with files it generated before. */
   askAboutGeneratedFiles: Schema.Boolean,
   /**
-   * A PEM file of certificates to trust beside the system's, for a network
-   * that inspects TLS. A credential provider gets it when it opens.
+   * A certificate file, PEM or DER, to trust beside the system's, for a
+   * network that inspects TLS. A credential provider gets its certificates
+   * as main read them (`SystemTrust.caBundleFile`) when it opens.
    */
   caBundleFile: Schema.NullOr(AbsolutePath.check(Schema.isMaxLength(4096))),
   /** The proxy a credential provider connects through. It gets it when it opens. */

@@ -51,6 +51,7 @@ import {
 } from "../test-utils/TestCredentialProviders.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
+import { unchangedSystemTrust } from "../test-utils/TestSystemTrust.ts"
 import { makeRecordingSpawner, type RecordedSpawn } from "../test-utils/TestSpawner.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
@@ -390,57 +391,84 @@ describe("detecting a credential", () => {
     ).toEqual({ PATH: "/usr/bin:/bin", HOME: "/home/someone", CLOUD_TOKEN: "tok-AMBIENT" })
   })
 
-  it("opens the block's provider with the CA bundle and proxy the settings hold", async () => {
+  it("opens the block's provider with the CA bundle main hands on and the proxy the settings hold, never the custom CA setting's own file", async () => {
+    // The setting names a DER file, which a plugin refuses: main hands on its certificates as PEM.
+    const settings = testSettingsStore({
+      caBundleFile: "/etc/corp/ca.cer",
+      proxy: "http://proxy.corp:3128",
+    })
+    const systemTrust: SystemTrustShape = {
+      reread: Effect.succeedNone,
+      caBundleFile: Effect.succeed(Option.some("/data/plugins-ca-bundle-1.pem")),
+    }
     await withCloud(
       '<CloudLogin id="cloud" />',
       { cloud: cloud() },
       (rb) => rb.until("cloud", "SignedOut"),
-      {
-        settings: testSettingsStore({
-          caBundleFile: "/etc/corp/ca.pem",
-          proxy: "http://proxy.corp:3128",
-        }),
-      },
+      { settings, systemTrust },
     )
     expect(networkOf("cloud")).toEqual([
-      { caBundleFile: "/etc/corp/ca.pem", proxy: "http://proxy.corp:3128" },
+      { caBundleFile: "/data/plugins-ca-bundle-1.pem", proxy: "http://proxy.corp:3128" },
     ])
   })
 
-  it("keeps an open provider's CA bundle and proxy when the settings change, until CheckAgain opens it with the new ones", async () => {
-    await withCloud('<CloudLogin id="cloud" />', { cloud: cloud() }, (rb) =>
-      Effect.gen(function* () {
-        yield* rb.until("cloud", "SignedOut")
-        const settings = yield* SettingsStore
-        yield* settings.change({
-          caBundleFile: "/etc/corp/ca.pem",
-          proxy: "http://proxy.corp:3128",
-        })
-        expect(callsOf("cloud")).toEqual(["open", "describe", "detect"])
+  it("opens the block's provider with no CA bundle where the entry point hands none on, whatever the setting names", async () => {
+    for (const systemTrust of [undefined, unchangedSystemTrust]) {
+      await withCloud(
+        '<CloudLogin id="cloud" />',
+        { cloud: cloud() },
+        (rb) => rb.until("cloud", "SignedOut"),
+        {
+          settings: testSettingsStore({ caBundleFile: "/etc/corp/ca.pem" }),
+          ...(systemTrust === undefined ? {} : { systemTrust }),
+        },
+      )
+      expect(networkOf("cloud")).toEqual([{ caBundleFile: null, proxy: null }])
+    }
+  })
 
-        expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual({ _tag: "Accepted" })
-        yield* rb.until("cloud", "Detecting")
-        yield* rb.until("cloud", "SignedOut")
-        expect(callsOf("cloud")).toEqual([
-          "open",
-          "describe",
-          "detect",
-          "open",
-          "describe",
-          "detect",
-        ])
+  it("keeps an open provider's CA bundle and proxy when they change, until CheckAgain opens it with the new ones", async () => {
+    let file: string | undefined
+    const systemTrust: SystemTrustShape = {
+      reread: Effect.succeedNone,
+      caBundleFile: Effect.sync(() => Option.fromUndefinedOr(file)),
+    }
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      { cloud: cloud() },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          const settings = yield* SettingsStore
+          // Main trusts a custom CA now.
+          file = "/data/plugins-ca-bundle-1.pem"
+          yield* settings.change({ proxy: "http://proxy.corp:3128" })
+          expect(callsOf("cloud")).toEqual(["open", "describe", "detect"])
 
-        // Back to what it opened with: CheckAgain opens it again for that too.
-        yield* settings.change({ proxy: null })
-        yield* rb.act("cloud", { _tag: "CheckAgain" })
-        yield* rb.until("cloud", "Detecting")
-        yield* rb.until("cloud", "SignedOut")
-      }),
+          expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual({ _tag: "Accepted" })
+          yield* rb.until("cloud", "Detecting")
+          yield* rb.until("cloud", "SignedOut")
+          expect(callsOf("cloud")).toEqual([
+            "open",
+            "describe",
+            "detect",
+            "open",
+            "describe",
+            "detect",
+          ])
+
+          // Back to what it opened with: CheckAgain opens it again for that too.
+          yield* settings.change({ proxy: null })
+          yield* rb.act("cloud", { _tag: "CheckAgain" })
+          yield* rb.until("cloud", "Detecting")
+          yield* rb.until("cloud", "SignedOut")
+        }),
+      { systemTrust },
     )
     expect(networkOf("cloud")).toEqual([
       { caBundleFile: null, proxy: null },
-      { caBundleFile: "/etc/corp/ca.pem", proxy: "http://proxy.corp:3128" },
-      { caBundleFile: "/etc/corp/ca.pem", proxy: null },
+      { caBundleFile: "/data/plugins-ca-bundle-1.pem", proxy: "http://proxy.corp:3128" },
+      { caBundleFile: "/data/plugins-ca-bundle-1.pem", proxy: null },
     ])
   })
 
@@ -494,8 +522,9 @@ describe("detecting a credential", () => {
         }),
       { systemTrust, settings: testSettingsStore({ caBundleFile: "/etc/corp/ca.pem" }) },
     )
+    // The setting's own file reaches no provider: main's, once it has one.
     expect(networkOf("cloud")).toEqual([
-      { caBundleFile: "/etc/corp/ca.pem", proxy: null },
+      { caBundleFile: null, proxy: null },
       { caBundleFile: "/data/plugins-ca-bundle-1.pem", proxy: null },
     ])
     expect(callsOf("cloud")).toEqual([

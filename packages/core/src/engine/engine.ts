@@ -284,8 +284,9 @@ export interface EngineOptions<R extends Registry> {
    * the engine starts, and its reads of PATH for the runs that ask for one
    * (`LiveEnvironment`). The names the base leaves out stay out. A
    * credential provider's environment does not read it: a provider gets
-   * the custom CA's file as `caBundleFile` when it opens. Absent: nothing,
-   * and a run that asks for PATH to be read again gets the PATH it has.
+   * main's file of the custom CA (`SystemTrust.caBundleFile`) when it
+   * opens. Absent: nothing, and a run that asks for PATH to be read again
+   * gets the PATH it has.
    */
   readonly liveEnvironment?: LiveEnvironment
   /**
@@ -394,16 +395,15 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           onNone: () => Effect.void,
           onSome: ({ reread }) => Effect.asVoid(reread),
         })
-        // A plugin gets main's file once a read found more to trust, else the setting's.
+        // A plugin gets main's file of what it trusts, never the custom CA setting's own.
         const network = Effect.gen(function* () {
           const {
-            settings: { caBundleFile, proxy },
+            settings: { proxy },
           } = yield* settings.get
-          const found = Option.isSome(systemTrust)
-            ? yield* systemTrust.value.caBundleFile
-            : Option.none<string>()
           return {
-            caBundleFile: Option.orElse(found, () => Option.fromNullOr(caBundleFile)),
+            caBundleFile: Option.isSome(systemTrust)
+              ? yield* systemTrust.value.caBundleFile
+              : Option.none<string>(),
             proxy: Option.fromNullOr(proxy),
           }
         })

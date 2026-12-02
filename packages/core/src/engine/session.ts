@@ -1731,7 +1731,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   readonly stateFolder: string
   /** What a credential block's provider runs with, from the names the block declares. */
   readonly providerEnvironment: (envNames: ReadonlyArray<string>) => BaseEnvironment
-  /** The CA bundle and proxy the settings hold now: a provider reads them when it opens. */
+  /** The CA bundle main hands on (`SystemTrust.caBundleFile`) and the settings' proxy, now: a provider reads them when it opens. */
   readonly network: Effect.Effect<ProviderNetwork>
   /** Reads the system's trust store again, on a credential block's CheckAgain (`CredentialHost.rereadTrust`). */
   readonly rereadTrust: Effect.Effect<void>

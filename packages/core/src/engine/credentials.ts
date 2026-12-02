@@ -53,10 +53,11 @@
  *   first detection, and only if its provider still finds a login in the
  *   values its `env` gave before (`resumed`). It is Ready with no click:
  *   the person signed in or confirmed it before.
- * - A provider opens with the CA bundle and proxy the settings hold then,
- *   and keeps them while it is open: a settings change reopens nothing.
- *   CheckAgain opens it again if they have changed, as it does from
- *   Unavailable.
+ * - A provider opens with the CA bundle main hands on
+ *   (`SystemTrust.caBundleFile`, none without it) and the proxy the
+ *   settings hold then, and keeps them while it is open: a change to
+ *   either reopens nothing. CheckAgain opens it again if they have
+ *   changed, as it does from Unavailable.
  * - CheckAgain reads the system's trust store again first, where the entry
  *   point reads it (`CredentialHost.rereadTrust`), in the call it starts,
  *   then compares the CA bundle: a CA certificate installed there since the
@@ -196,7 +197,7 @@ export interface CredentialHost {
   /** What a provider runs with, for a block that declares `envNames` (`providerEnvironment`). */
   readonly environment: (envNames: ReadonlyArray<string>) => ProviderConfig["environment"]
   readonly store: CredentialStore
-  /** The CA bundle and proxy a provider opens with now: the settings', or main's bundle after a read. */
+  /** The CA bundle and proxy a provider opens with now: main's file of what it trusts, and the settings' proxy. */
   readonly network: Effect.Effect<ProviderNetwork>
   /**
    * Reads the system's trust store again, on CheckAgain (`SystemTrust`):
