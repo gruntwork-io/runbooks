@@ -5344,15 +5344,18 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ),
 
     // A render takes a moment: a run asked for while a form its block reads renders waits for it, `LIMITS.maxRenderWaitMillis` at most, not refused at once.
+    // What refuses an agent whatever the session holds comes before the wait: agent access off, and a Delete & Clone, which is the person's.
     runBlock: (block, origin, nextRunVersion, existingFolder) =>
-      Effect.andThen(
-        rendersEnd(() => readsRendering(block)),
-        lock.withPermit(
+      Effect.gen(function* () {
+        yield* asksApproval(origin, "RunBlock")
+        if (origin === "agent" && existingFolder?.choice === "delete")
+          return yield* new Forbidden({ command: "RunBlock", origin, reason: "deletesFolder" })
+        yield* rendersEnd(() => readsRendering(block))
+        return yield* lock.withPermit(
           Effect.gen(function* () {
             yield* notClosing
+            // Read again: the settings may have changed during the wait.
             const asks = yield* asksApproval(origin, "RunBlock")
-            if (origin === "agent" && existingFolder?.choice === "delete")
-              return yield* new Forbidden({ command: "RunBlock", origin, reason: "deletesFolder" })
             const slot = yield* formOrTaskSlot(block)
             if (slot.node.class === "form") return yield* submit(slot, origin, nextRunVersion)
             if (Option.isNone(slot.runnable))
@@ -5393,8 +5396,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             if (asks) return yield* ask(slot, "run", asked)
             return yield* start(slot, runnable, existingFolder?.choice)
           }),
-        ),
-      ),
+        )
+      }),
 
     // It answers once the renders of the fields it entered, and their readers', have ended, with the errors of what they came to.
     setValues: (block, values, origin, parts = {}) =>

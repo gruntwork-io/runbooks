@@ -19,7 +19,13 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
-import { Caller, type EventEnvelope, LIMITS, type SessionId } from "./protocol.ts"
+import {
+  Caller,
+  type EventEnvelope,
+  LIMITS,
+  type SessionId,
+  type SettingsChange,
+} from "./protocol.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const CONFIG = Schema.decodeSync(BlockId)("config")
@@ -68,14 +74,18 @@ const UPPER_NAME: Answer = ({ variables }) => {
 /**
  * Runs `program` against an engine over `runbook`, `FORM` unless given,
  * whose renderer waits for `open` before it answers (`answer`, the Name
- * upper case unless given), each call noted in `calls`.
+ * upper case unless given), each call noted in `calls`, with `settings`.
  */
 const withRenderer = <A, E>(
   program: (tools: {
     readonly calls: ReadonlyArray<Call>
     readonly open: Effect.Effect<void>
   }) => Effect.Effect<A, E, Engine | Caller>,
-  { answer = UPPER_NAME, runbook = FORM }: { answer?: Answer; runbook?: string } = {},
+  {
+    answer = UPPER_NAME,
+    runbook = FORM,
+    settings = {},
+  }: { answer?: Answer; runbook?: string; settings?: SettingsChange } = {},
 ): Promise<A> =>
   Effect.runPromise(
     Effect.gen(function* () {
@@ -103,7 +113,7 @@ const withRenderer = <A, E>(
           }),
         ),
         Effect.provide(testCredentialProviders({}, [])),
-        Effect.provide(testSettingsStore({})),
+        Effect.provide(testSettingsStore(settings)),
         Effect.provide(testSessionStore({})),
         Effect.provide(makeTestGitClient()),
         Effect.provide(renderer),
@@ -1048,6 +1058,58 @@ describe("a call's wait for renders", () => {
           },
         },
       ],
+    })
+  }, 20_000)
+
+  it("of a run comes after what refuses an agent whatever the session holds: agent access off, and a Delete & Clone", async () => {
+    /** An agent's run of say_config, whose form renders the agent's slow value: its answer, and whether it came while that rendered. */
+    const refusedWhileRendering = (settings: SettingsChange) => {
+      const release = Latch.makeUnsafe(false)
+      return withRenderer(
+        ({ calls, open: let_ }) =>
+          Effect.gen(function* () {
+            const engine = yield* Engine
+            const session = yield* open
+            const opened = yield* engine.getSession({ session })
+            yield* engine.trustSession({ session, hash: opened.trust.hash })
+            yield* let_
+            yield* configRendered(session)
+            yield* engine.runBlock({ session, block: CONFIG })
+            const agent = yield* Effect.forkChild(
+              asAgent(
+                engine.setValues({ session, block: CONFIG, values: { Agent: ["{{ slow 0 }}"] } }),
+              ),
+            )
+            yield* until(() => calls.some(({ template }) => template === "{{ slow 0 }}"))
+            const run = yield* Effect.forkChild(
+              Effect.flip(
+                asAgent(
+                  engine.runBlock({
+                    session,
+                    block: Schema.decodeSync(BlockId)("say_config"),
+                    existingFolder: { choice: "delete", ahead: true },
+                  }),
+                ),
+              ),
+            )
+            yield* until(() => run.pollUnsafe() !== undefined)
+            const whileRendering = run.pollUnsafe() !== undefined
+            yield* release.open
+            const refused = yield* Fiber.join(run)
+            yield* Fiber.join(agent)
+            yield* engine.closeSession({ session })
+            return { whileRendering, refused }
+          }),
+        { answer: slowUntil(release), runbook: [SHARED, OTHER_FORM].join("\n\n"), settings },
+      )
+    }
+    expect(await refusedWhileRendering({})).toMatchObject({
+      whileRendering: true,
+      refused: { _tag: "Forbidden", reason: "agentAccessOff" },
+    })
+    expect(await refusedWhileRendering({ agentAccess: true })).toMatchObject({
+      whileRendering: true,
+      refused: { _tag: "Forbidden", reason: "deletesFolder" },
     })
   }, 20_000)
 })
