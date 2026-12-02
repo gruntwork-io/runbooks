@@ -40,6 +40,20 @@ The renderer runs with `sandbox: true`, `contextIsolation: true` and `nodeIntegr
 
 `webviewTag` is enabled so the [Iframe block](/authoring/blocks/iframe/) can embed pages in `<webview>` guests. Before a guest attaches, the main process removes its preload script and denies dialogs, downloads, `window.open` and permission requests from the embedded page.
 
+## Git commands
+
+Runbooks runs `git` itself to clone repositories and to look at a local checkout, including one a `<GitClone>` block names before you have chosen it. A repository's own config can name commands for git to run, and that config arrives with the directory, so Runbooks overrides two settings for every `git` it runs:
+
+- `core.fsmonitor` is off. It can name a command that `git status` and `git ls-files` run.
+- `safe.bareRepository` is `explicit`. A directory that only holds a repository's files (`HEAD`, `objects/`, `refs/`), which a clone can contain as ordinary committed files, is not opened as a repository. A `.git` directory, a linked worktree and a submodule work as usual.
+
+Git ignores settings it doesn't know without saying so. Runbooks checks the Git version before it looks at a local checkout:
+
+- Git older than 2.31 can't take either setting, so Runbooks refuses with a message.
+- Git 2.31 to 2.37 (for example Ubuntu 22.04's 2.34) doesn't know `safe.bareRepository`, so Runbooks makes the same check itself before running Git there. It walks up from the chosen directory as Git would, and refuses if it reaches a directory with `HEAD`, `objects/` and `refs/` before it reaches a `.git`.
+
+This covers the `git` commands Runbooks runs. A script that runs `git` gets your own git configuration.
+
 ## When the registry is built
 
 Every script Runbooks runs comes from the registry. The ways of opening a runbook differ in when the registry is rebuilt from the files on disk.
