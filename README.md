@@ -1,9 +1,9 @@
 <p align="center">
   <a href="https://runbooks.gruntwork.io">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="./web/public/runbooks-logo-light-color.svg" height="80">
-      <source media="(prefers-color-scheme: light)" srcset="./web/public/runbooks-logo-dark-color.svg" height="80">
-      <img alt="Gruntwork Runbooks" src="./web/public/runbooks-logo-dark-color.svg" height="80">
+      <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/runbooks-logo-light-color.svg" height="80">
+      <source media="(prefers-color-scheme: light)" srcset="./.github/assets/runbooks-logo-dark-color.svg" height="80">
+      <img alt="Gruntwork Runbooks" src="./.github/assets/runbooks-logo-dark-color.svg" height="80">
     </picture>
   </a>
 </p>
