@@ -501,6 +501,9 @@ function refused(reason: Refusal): string {
       return "It didn't run: the folder it asked about isn't in its way any more. Run it again."
     case "NextFilesChanged":
       return "It didn't write anything: a value it reads or a file it writes changed since the changes were shown. Check them as they are now, then update again."
+    // Only an agent's Update is refused so, and the window is a person.
+    case "OutputChanged":
+      return "It didn't write anything: a file it writes changed since it last wrote it."
     default: {
       const unhandled: never = reason
       throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)

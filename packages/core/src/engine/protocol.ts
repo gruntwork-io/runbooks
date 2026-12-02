@@ -553,16 +553,30 @@ export const Approval = Schema.Struct({
    * any other approval.
    */
   existingFolder: Schema.optionalKey(Schema.Literal("use")),
+  /**
+   * For an Update, a run of a task that renders its output once it ran
+   * (`ShownView.nextFiles`): the version of the next files the person
+   * approves, which a window draws with the approval, and the run writes.
+   * A change to them withdraws the approval, as a change to the next run
+   * does. Approving reads the output folder again first: a file there that
+   * changed since they were rendered withdraws the approval, and nothing
+   * is written; the next files then show the change, at a new version, and
+   * the agent asks again. Absent for any other approval.
+   */
+  nextFilesVersion: Schema.optionalKey(NextFilesVersion),
 }).check(
   Schema.makeFilter(
     (approval: {
       readonly action: string
       readonly nextRunVersion?: string
       readonly existingFolder?: string
+      readonly nextFilesVersion?: string
     }) =>
-      (approval.nextRunVersion !== undefined || approval.existingFolder !== undefined) &&
+      (approval.nextRunVersion !== undefined ||
+        approval.existingFolder !== undefined ||
+        approval.nextFilesVersion !== undefined) &&
       approval.action !== "run"
-        ? "Expected a next run's version, or what to do with an existing folder, on a run's approval only."
+        ? "Expected a next run's or next files' version, or what to do with an existing folder, on a run's approval only."
         : undefined,
   ),
 )
@@ -1734,9 +1748,25 @@ export const Refusal = Schema.Union([
    * reads again first, or the block has no next files. Nothing was written.
    * Its `nextFiles` shows the next files as they are now, a file a person
    * changed among them, as what the run would write over. Checked as
-   * `NextRunChanged` is.
+   * `NextRunChanged` is. An agent's Update that sends no version is
+   * checked against the version shown, and refused so while the block
+   * shows none rendered (`Rendering`, `Failed`): `WaitForBlock` waits out a
+   * render.
    */
   Schema.TaggedStruct("NextFilesChanged", {}),
+  /**
+   * An agent's Update, a run of a task that renders its output once it
+   * ran, while `Settings.confirmAgentRuns` is off: a file it would write
+   * over or remove in its output folder is not as the block's last run
+   * wrote it. A person changed it since, or that run didn't write it, or
+   * Runbooks can't tell, as after a run that was stopped. Nothing was
+   * written: only a person writes over a change, once their window shows
+   * it among the block's next files, and they can Update there. It names
+   * no file and holds nothing of one. With `confirmAgentRuns` on, the
+   * person approves the next files they see instead
+   * (`Approval.nextFilesVersion`).
+   */
+  Schema.TaggedStruct("OutputChanged", {}),
 ])
 export type Refusal = typeof Refusal.Type
 
@@ -3227,7 +3257,14 @@ export class ConfirmValues extends Rpc.make("ConfirmValues", {
  * still the ones the client showed (`NextFiles.version`), its output
  * folder read again and found as they have it, and then writes the render
  * they were diffed from; it is refused `NextFilesChanged` if not. Without
- * it, the run writes what the block renders as it starts.
+ * it, a person's run writes what the block renders as it starts.
+ *
+ * An agent's Update, a run of a task that renders its output once it ran,
+ * writes only next files a person could see. Without `nextFilesVersion`,
+ * it names the version shown. While `Settings.confirmAgentRuns` is on, the
+ * person approves them (`Approval.nextFilesVersion`). While it is off, it
+ * is refused `OutputChanged` unless every file it would write over or
+ * remove is as the block's last run wrote it.
  */
 export class RunBlock extends Rpc.make("RunBlock", {
   payload: {
@@ -3302,9 +3339,10 @@ export class ReloadFiles extends Rpc.make("ReloadFiles", {
 }) {}
 
 /**
- * Returns once the block is not running, awaiting approval or waiting for
+ * Returns once the block is not running, awaiting approval, waiting for
  * the person to say what to do with an existing folder
- * (`BlockSummary.existingFolder`), or after `timeoutMillis`.
+ * (`BlockSummary.existingFolder`) or rendering its next files
+ * (`ShownView.nextFiles`), or after `timeoutMillis`.
  */
 export class WaitForBlock extends Rpc.make("WaitForBlock", {
   payload: {
@@ -3340,7 +3378,10 @@ export class ActOnCredential extends Rpc.make("ActOnCredential", {
  * started then; denying starts nothing. Either way the session logs
  * `ApprovalResolved` and the block's `approval` goes. An approval the
  * session does not hold pending, resolved or never asked, is
- * `UnknownApproval`.
+ * `UnknownApproval`. Approving an Update (`Approval.nextFilesVersion`)
+ * whose output folder changed since its next files were rendered starts
+ * nothing: the approval is withdrawn, `ApprovalResolved { approved: false
+ * }`, as when anything else it was asked against changes.
  */
 export class ResolveApproval extends Rpc.make("ResolveApproval", {
   payload: { ...session, approval: ApprovalId, approve: Schema.Boolean },

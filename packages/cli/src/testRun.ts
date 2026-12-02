@@ -703,6 +703,9 @@ const runBlock = (
           // A test's answer names no folder, so the engine never refuses it as gone.
           case "ExistingFolderGone":
             return { actual: "fail", message: "The folder the run asked about is gone.", view }
+          // Only an agent's Update is refused so, and the test CLI runs as a person.
+          case "OutputChanged":
+            return { actual: "fail", message: "A file the block writes changed.", view }
         }
       }
       case "Started": {

@@ -3075,6 +3075,27 @@ describe("a task's next files, which a window draws before Update", () => {
     expect(Schema.decodeUnknownSync(result)(sent)).toEqual(refused)
   })
 
+  it("binds an agent's Update to the next files the person approves, on a run's approval only, and refuses one over a change, naming no file, through JSON", () => {
+    const json = Schema.toCodecJson(Approval)
+    const approval = Schema.decodeUnknownSync(ApprovalId)("a1")
+    const asked: Approval = { approval, block: greet, action: "run", nextFilesVersion: version }
+    const sent = JSON.parse(JSON.stringify(Schema.encodeSync(json)(asked)))
+    expect(sent).toEqual({ approval: "a1", block: "greet", action: "run", nextFilesVersion: drawn })
+    expect(Schema.decodeUnknownSync(json)(sent)).toEqual(asked)
+    expect(() => Schema.decodeUnknownSync(json)({ ...sent, action: "SignIn" })).toThrow(
+      /a run's approval only/,
+    )
+    expect(() => Schema.decodeUnknownSync(json)({ ...sent, nextFilesVersion: "v1" })).toThrow(
+      /at \["nextFilesVersion"\]/,
+    )
+
+    const result = Schema.toCodecJson(RunResult)
+    const refused: RunResult = { _tag: "Refused", reason: { _tag: "OutputChanged" } }
+    const out = JSON.parse(JSON.stringify(Schema.encodeSync(result)(refused)))
+    expect(out).toEqual({ _tag: "Refused", reason: { _tag: "OutputChanged" } })
+    expect(Schema.decodeUnknownSync(result)(out)).toEqual(refused)
+  })
+
   it("is the person's only to read: an agent's GetNextFiles is Forbidden, as the engine refuses it", () => {
     const payload = Schema.decodeUnknownSync(Schema.toCodecJson(GetNextFiles.payloadSchema))
     expect(payload({ session: "s1", block: "greet" })).toEqual({ session, block: greet })

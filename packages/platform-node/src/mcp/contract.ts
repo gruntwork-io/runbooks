@@ -91,6 +91,14 @@ const AWAITING_APPROVAL =
 const EXISTING_FOLDER =
   "ExistingFolder means the folder the run makes is already there, and nothing ran: the block asks (get_block's `existingFolder`, its `path`) to delete it and run, use it, or cancel. Where the app shows the session, the person may answer in the window: follow with wait_for_block. With no window, as under `runbooks mcp` on its own, no one else answers: run it again with `existingFolder: { choice: \"use\", path }`, to use the folder as it is, or withdraw the question with cancel_block. An answer whose `path` is not the folder the block asks about now is not taken: the block asks again, or the run is Refused ExistingFolderGone. Only the person deletes a folder: an agent's `delete` is Forbidden."
 
+/**
+ * What an Update, a run of a block that renders its files once it ran (a
+ * Template's), writes, and why one is refused. The person sees the files
+ * in the window; an agent sees only where the engine is with them.
+ */
+const UPDATE =
+  "A run of a block that renders files (`nextFiles` in get_session's `shown`) after its first is an Update: it writes the files rendered for the version shown. While `nextFiles` is `Rendering`, it is refused NextFilesChanged: wait_for_block, then run it again. OutputChanged means nothing was written: a file it would write over or remove changed since the block last wrote it, or the block didn't write it. Only the person writes over a change, once they see it, and they can Update in the window."
+
 /** Every agent's tool. A command the protocol gains fails the build here until it has one. */
 export const TOOLS: { readonly [C in AgentCommand]: ToolDescriptor } = {
   ListSessions: {
@@ -159,7 +167,7 @@ export const TOOLS: { readonly [C in AgentCommand]: ToolDescriptor } = {
   RunBlock: {
     name: "run_block",
     title: "Run a block",
-    description: `Runs a task, or submits a form: the block's main button. ${TAGGED_RESULT} A Refused result's \`reason\` says why, and what to do first. ${AWAITING_APPROVAL} ${EXISTING_FOLDER} ${RUNS_FOR_REAL}`,
+    description: `Runs a task, or submits a form: the block's main button. ${TAGGED_RESULT} A Refused result's \`reason\` says why, and what to do first. ${AWAITING_APPROVAL} ${EXISTING_FOLDER} ${UPDATE} ${RUNS_FOR_REAL}`,
     hints: RUNS,
   },
   CancelBlock: {
@@ -180,7 +188,7 @@ export const TOOLS: { readonly [C in AgentCommand]: ToolDescriptor } = {
     name: "wait_for_block",
     title: "Wait for a block",
     description:
-      "Waits until a block is neither running, awaiting approval, nor waiting for the person to say what to do with an existing folder, or `timeoutMillis` pass (at most 120000, 30000 if not given), then returns it as get_block does, with `timedOut`. Call it again while `timedOut` is true, with `logOffset` past the lines you have.",
+      "Waits until a block is neither running, awaiting approval, waiting for the person to say what to do with an existing folder, nor rendering its next files, or `timeoutMillis` pass (at most 120000, 30000 if not given), then returns it as get_block does, with `timedOut`. Call it again while `timedOut` is true, with `logOffset` past the lines you have.",
     hints: READ,
   },
   GetOutputs: {
