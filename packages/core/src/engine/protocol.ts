@@ -210,6 +210,14 @@ export const LIMITS = {
   maxPreviewChars: 262_144,
   /** How long one preview's render may take: one that takes longer is stopped. */
   previewTimeLimitMillis: 2_000,
+  /**
+   * The most a SetValues or a RunBlock waits for the renders of the
+   * fields it needs (`SetValuesResult.rendering`): twice
+   * `previewTimeLimitMillis`, a field's time between two moves and one
+   * render already running at the move. Renders another call starts
+   * meanwhile hold it no longer.
+   */
+  maxRenderWaitMillis: 4_000,
   /** The least time between two renders of one block's preview: four a second at most. */
   previewEveryMillis: 250,
   /**
@@ -1906,7 +1914,10 @@ export const ActResult = Schema.Union([
 export type ActResult = typeof ActResult.Type
 
 export const SetValuesResult = Schema.Struct({
-  /** Field errors after the values were entered, by field name. */
+  /**
+   * Field errors after the values were entered, by field name, once the
+   * renders it waited for ended: a field still `rendering` has none yet.
+   */
   errors: Schema.Record(Schema.String, Schema.String),
   /**
    * Values not entered, and why, by field name: an unknown or read-only
@@ -1915,6 +1926,13 @@ export const SetValuesResult = Schema.Struct({
   rejected: Schema.Record(Schema.String, Schema.String),
   /** Fields an agent has still not set or confirmed. */
   unreviewed: Schema.Array(Schema.String),
+  /**
+   * The form's fields the renderer still rendered when it answered:
+   * renders it did not wait for, and those past
+   * `LIMITS.maxRenderWaitMillis`. What each comes to, and any error, come
+   * in a later `FieldsChanged`. Absent when none renders.
+   */
+  rendering: Schema.optionalKey(Schema.Array(Schema.String)),
   /**
    * The last event the session had logged once the values were entered: the
    * last they logged, or, when they changed nothing, the last before them.
@@ -3214,9 +3232,11 @@ const PartValues = Schema.Record(
  * Enters values in a form, or a task's own form, as if typed. Counts as
  * reviewed for an agent. A value for a field takes out any value entered
  * in place of one of its parts; `parts` enters one there
- * (`FieldView.parts`), after `values`. It answers once the renders the
- * values need have ended (`FieldView.resolvedValue`), with the errors of
- * what they came to.
+ * (`FieldView.parts`), after `values`. It answers once the renders of the
+ * fields it entered, and of the form's fields that read them, have ended
+ * (`FieldView.resolvedValue`), with the errors of what they came to, or
+ * after `LIMITS.maxRenderWaitMillis`, whichever comes first: never later
+ * for renders another call starts.
  */
 export class SetValues extends Rpc.make("SetValues", {
   payload: { ...block, values: Values, parts: Schema.optionalKey(PartValues) },
@@ -3237,7 +3257,11 @@ export class ConfirmValues extends Rpc.make("ConfirmValues", {
  * the one the client showed (`NextRun.version`), and is refused
  * `NextRunChanged` if not. A window sends it for every block it draws a
  * next run for. Without it, as from the test CLI or an agent that sends
- * none, the run runs what the block's next run is when it starts.
+ * none, the run runs what the block's next run is when it starts. While a
+ * form it reads, or its own, has a field the renderer still renders, it
+ * waits for that to end, `LIMITS.maxRenderWaitMillis` at most. Past it, a
+ * task is refused as `Blocked` by a form it reads that still renders, and
+ * a form is submitted as it is: the blocks that read it wait for it.
  */
 export class RunBlock extends Rpc.make("RunBlock", {
   payload: {
