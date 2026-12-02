@@ -78,4 +78,16 @@ describe("where a text's invisible characters are", () => {
       [2, 2],
     ])
   })
+
+  // Review of #1731: the scan looked for the next line break from each
+  // character it found, so 1 MiB of them on one line took 16 s. A script
+  // file holds up to LIMITS.maxScriptChars.
+  it("reads a long line of them once, so the last of 1 MiB on one line is found within a test's time", () => {
+    const found = Array.from(invisibleCharactersIn("\u200B".repeat(1_048_576) + "\nx\u200B"))
+    expect(found.length).toBe(1_048_577)
+    expect(found.slice(-2)).toEqual([
+      { line: 1, column: 1_048_576, codePoint: 0x200b },
+      { line: 2, column: 2, codePoint: 0x200b },
+    ])
+  })
 })

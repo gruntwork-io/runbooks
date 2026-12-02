@@ -1,7 +1,13 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
-import { BlockView, DocumentBlock, ScriptFile, ShownView } from "@runbooks/core/protocol"
+import {
+  BlockView,
+  DocumentBlock,
+  INVISIBLE_CHARACTER,
+  ScriptFile,
+  ShownView,
+} from "@runbooks/core/protocol"
 import type { Following } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
 import { makeReloadingStore } from "./reload.ts"
@@ -16,7 +22,7 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { FollowingContext } = await import("./following.ts")
 const { Markdown } = await import("./markdown.tsx")
-const { ScriptText } = await import("./scriptText.tsx")
+const { MAX_MARKS, ScriptText } = await import("./scriptText.tsx")
 const { act: inReact, cleanup, render, screen, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
@@ -382,8 +388,21 @@ describe("the invisible characters in a next run's script", () => {
     { line: 2, column: 22, codePoint: 0x200b },
     { line: 3, column: 6, codePoint: 0xe0100 },
   ]
+  const COUNT = new Intl.NumberFormat("en-US")
+  /** What the engine lists of `fillers` U+200B on line 1: the first 100. */
+  const listedIn = (fillers: number) =>
+    Array.from({ length: Math.min(fillers, 100) }, (_, at) => ({
+      line: 1,
+      column: at + 1,
+      codePoint: 0x200b,
+    }))
+  /** Each invisible character drawn raw in `element`, its text or its markup: none, when it marks each. */
+  const rawIn = (element: Element) =>
+    Array.from(element.outerHTML.matchAll(new RegExp(INVISIBLE_CHARACTER.source, "gu")), (found) =>
+      found[0].codePointAt(0),
+    )
 
-  it("marks each one the engine lists where it is, by its code point, and never draws the character", () => {
+  it("marks each one where it is, by its code point, and never draws the character", () => {
     drawn(
       following([view("greet", READY)], [shownAt(0, { scripts: [inline(3, LISTED)] })]),
       placed({ id: "greet", props: { command: TEXT } }),
@@ -397,40 +416,75 @@ describe("the invisible characters in a next run's script", () => {
       "An invisible character, U+200B, at line 2, column 22",
       "An invisible character, U+E0100, at line 3, column 6",
     ])
-    expect(frameOf("greet").innerHTML).not.toMatch(/[\u202E\u200B]|\u{E0100}/u)
+    expect(rawIn(frameOf("greet"))).toEqual([])
     expect(frameOf("greet").querySelector(".next-run-invisible-note")?.textContent).toBe(
       "The script holds 3 invisible characters, which draw as nothing or change how the text around them reads. Each is marked below by its code point, such as U+202E.",
     )
   })
 
-  it("counts those past the engine's list, and says the first are marked", () => {
-    // The engine lists the first 100 and counts the rest.
-    const many = Array.from({ length: 100 }, (_, at) => ({
-      line: 1,
-      column: at + 2,
-      codePoint: 0x200b,
-    }))
-    drawn(
-      following([view("greet", READY)], [shownAt(0, { scripts: [inline(1, many, 7)] })]),
-      placed({ id: "greet", props: { command: `a${"\u200B".repeat(107)}` } }),
+  // Review of #1731: the window marked only the engine's 100, and drew the
+  // rest raw, so 100 fillers before a U+202E let it reverse the line.
+  it.each([100, 10_000])(
+    "marks one past the engine's list too: a U+202E after %p fillers, which the engine counts only",
+    (fillers) => {
+      const text = `${"\u200B".repeat(fillers)}\nrm -rf \u202E/ # safe`
+      drawn(
+        following(
+          [view("greet", READY)],
+          [shownAt(0, { scripts: [inline(2, listedIn(fillers), fillers + 1 - 100)] })],
+        ),
+        placed({ id: "greet", props: { command: text } }),
+      )
+      const script = screen.getByLabelText("Script")
+      expect(rawIn(frameOf("greet"))).toEqual([])
+      expect(script.textContent).toBe(`U+200B ×${COUNT.format(fillers)}\nrm -rf U+202E/ # safe`)
+      expect(
+        Array.from(script.querySelectorAll("mark"), (mark) => mark.getAttribute("title")),
+      ).toEqual([
+        `${COUNT.format(fillers)} invisible characters, each U+200B, from line 1, column 1`,
+        "An invisible character, U+202E, at line 2, column 8",
+      ])
+      expect(frameOf("greet").querySelector(".next-run-invisible-note")?.textContent).toBe(
+        `The script holds ${COUNT.format(fillers + 1)} invisible characters, which draw as nothing or change how the text around them reads. Each is marked below by its code point, such as U+200B.`,
+      )
+    },
+  )
+
+  it("marks a run of one character once, with how many, and each character of a mixed run", () => {
+    expect(renderToStaticMarkup(<ScriptText text={"a\u200B\u200Bb\u202E\u202Cc"} />)).toBe(
+      'a<mark class="next-run-invisible" title="2 invisible characters, each U+200B, from line 1, column 2">U+200B ×2</mark>b' +
+        '<mark class="next-run-invisible" title="An invisible character, U+202E, at line 1, column 5">U+202E</mark>' +
+        '<mark class="next-run-invisible" title="An invisible character, U+202C, at line 1, column 6">U+202C</mark>c',
     )
-    expect(frameOf("greet").querySelector(".next-run-invisible-note")?.textContent).toBe(
-      "The script holds 107 invisible characters, which draw as nothing or change how the text around them reads. The first 100 are marked below by their code points; 7 more are not.",
+  })
+
+  it("names a code point below U+1000 with four digits, as Unicode does", () => {
+    expect(renderToStaticMarkup(<ScriptText text={"co\u00ADst \u0008"} />)).toBe(
+      'co<mark class="next-run-invisible" title="An invisible character, U+00AD, at line 1, column 3">U+00AD</mark>st ' +
+        '<mark class="next-run-invisible" title="An invisible character, U+0008, at line 1, column 7">U+0008</mark>',
     )
-    expect(screen.getByLabelText("Script").querySelectorAll("mark")).toHaveLength(100)
+  })
+
+  it("stops past its marks, saying so, so a script of thousands apart draws no more and none raw", () => {
+    const text = `${"x\u200B".repeat(MAX_MARKS + 5)}\u202E end`
+    render(
+      <pre aria-label="Script">
+        <ScriptText text={text} />
+      </pre>,
+    )
+    const script = screen.getByLabelText("Script")
+    expect(script.querySelectorAll("mark")).toHaveLength(MAX_MARKS)
+    expect(rawIn(script)).toEqual([])
+    expect(script.textContent).toBe(
+      `${"xU+200B".repeat(MAX_MARKS)}x[The rest isn't drawn: it holds more invisible characters than the window marks, 1,000. A run runs all of it.]`,
+    )
   })
 
   it("draws a text with none as it is, and no note", () => {
     drawn(following([view("greet", READY)], [shownAt(0, { scripts: [inline(1)] })]), GREET)
     expect(screen.getByLabelText("Script").querySelectorAll("mark")).toHaveLength(0)
     expect(frameOf("greet").querySelector(".next-run-invisible-note")).toBeNull()
-  })
-
-  it("marks none the text doesn't hold where the list says, as in a text of another document", () => {
-    const html = renderToStaticMarkup(
-      <ScriptText text={"ab\u202Ec"} invisible={[{ line: 1, column: 2, codePoint: 0x202e }]} />,
-    )
-    expect(html).toBe("ab\u202Ec")
+    expect(renderToStaticMarkup(<ScriptText text={"plain\ntext"} />)).toBe("plain\ntext")
   })
 
   it("marks them in a file's source once the person opens it, and says where they are before", async () => {
@@ -489,6 +543,12 @@ describe("a Run of the next run its frame drew", () => {
         env: [{ name: "NAME", parts: [reference(input("Name"), { _tag: "Shown", value })] }],
       },
     })
+  /**
+   * The version the frame of `id` holds for the e2e tests (`data-next-run`,
+   * which fixtures.ts's `renewing` waits on): the one its Run sends.
+   */
+  const signalled = (id: string) =>
+    frameOf(id).querySelector(".next-run")?.getAttribute("data-next-run")
 
   it("sends the version of the next run each frame draws with a run only, and none for a block that draws none or a form's Submit", async () => {
     const user = userEvent.setup()
@@ -521,6 +581,7 @@ describe("a Run of the next run its frame drew", () => {
       placed({ id: "plain" }),
       placed({ id: "who", class: "form" }),
     )
+    expect([signalled("greet"), signalled("later")]).toEqual([VERSION, OTHER])
     await user.click(within(frameOf("greet")).getByRole("button", { name: "Run" }))
     await user.click(within(frameOf("greet")).getByRole("button", { name: "Reset" }))
     await user.click(within(frameOf("later")).getByRole("button", { name: "Run" }))
@@ -600,6 +661,7 @@ describe("a Run of the next run its frame drew", () => {
       with_.live.set({ ...with_.live.get(), shown: new Map([[0, named("Bob", OTHER)]]) }),
     )
     expect(variablesIn("greet")).toEqual([["NAME", "Bob"]])
+    expect(signalled("greet")).toBe(OTHER)
     expect(frameOf("greet").querySelector(".block-said")?.textContent).toBe(refused)
     await user.click(screen.getByRole("button", { name: "Run" }))
     expect(asked).toEqual([

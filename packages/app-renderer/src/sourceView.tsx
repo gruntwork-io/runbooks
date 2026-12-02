@@ -11,7 +11,7 @@
  * language and the lines show once it is open (`scriptFiles.ts`), but for
  * a file the block's next run runs (`nextRun.tsx`): its head says them
  * from the next run before the view is opened, as today's metadata line
- * does, and its text marks each invisible character the next run lists
+ * does. Its text marks each invisible character, a next run's file or not
  * (`scriptText.tsx`).
  */
 import { useContext, useEffect, useState } from "react"
@@ -29,21 +29,16 @@ export interface Facts {
   readonly lines: NextRunScript["lines"]
 }
 
-/** The invisible characters a next run lists in a file it runs, which the view marks. */
-type Invisible = NextRunScript["invisible"]
-
 /** The source view of the script file at `path` that `block` names. */
 export function SourceView({
   block,
   path,
   facts,
-  invisible = [],
 }: {
   readonly block: BlockView["block"]
   readonly path: RunbookPath
   /** For a file the block's next run runs: its language and lines, which the head shows. */
   readonly facts?: Facts
-  readonly invisible?: Invisible
 }) {
   const [open, setOpen] = useState(false)
   const { scriptFiles } = useContext(FollowingContext)
@@ -56,7 +51,6 @@ export function SourceView({
       shown={shown}
       onToggle={() => setOpen(!open)}
       {...(facts === undefined ? {} : { facts })}
-      invisible={invisible}
     />
   )
 }
@@ -68,7 +62,6 @@ export function SourceCode({
   shown,
   onToggle,
   facts,
-  invisible = [],
 }: {
   readonly path: RunbookPath
   readonly open: boolean
@@ -76,7 +69,6 @@ export function SourceCode({
   readonly shown: ScriptFilesShown | undefined
   readonly onToggle: () => void
   readonly facts?: Facts
-  readonly invisible?: Invisible
 }) {
   return (
     <section className="source-view" aria-label={`Source of ${path}`}>
@@ -98,9 +90,7 @@ export function SourceCode({
           </dl>
         )}
       </div>
-      {open ? (
-        <Source path={path} shown={shown} factsShown={facts !== undefined} invisible={invisible} />
-      ) : null}
+      {open ? <Source path={path} shown={shown} factsShown={facts !== undefined} /> : null}
     </section>
   )
 }
@@ -109,13 +99,11 @@ function Source({
   path,
   shown,
   factsShown,
-  invisible,
 }: {
   readonly path: RunbookPath
   readonly shown: ScriptFilesShown | undefined
   /** Whether the head says the language and the lines already, from the next run. */
   readonly factsShown: boolean
-  readonly invisible: Invisible
 }) {
   if (shown === undefined) return <p className="source-view-note">Reading the script.</p>
   switch (shown._tag) {
@@ -141,7 +129,7 @@ function Source({
           )}
           <pre className="source-view-code" aria-label="Source code">
             <code className={`language-${script.language}`}>
-              <ScriptText text={script.text} invisible={invisible} />
+              <ScriptText text={script.text} />
             </code>
           </pre>
         </>
