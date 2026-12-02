@@ -4,9 +4,10 @@ import type { ComponentProps, ReactNode } from "react"
 import { BoilerplateInputsForm } from "../BoilerplateInputsForm"
 import type { BoilerplateConfig } from "@/types/boilerplateConfig"
 import { BoilerplateValidationType, type BoilerplateVariable } from "@/types/boilerplateVariable"
-import { ApiProvider, type RunbooksAPI } from "@/contexts/ApiContext"
+import { ApiProvider } from "@/contexts/ApiContext"
 import type { RunbookContextType } from "@/contexts/RunbookContext"
 import { RunbookProgressProbe, RunbookStateStub } from "@/test/test-utils"
+import { makeTestApi, type Params } from "@/test/test-api"
 import { RunbookProgressProvider } from "@/contexts/RunbookProgressContext"
 import { ComponentIdRegistryProvider, useComponentIdRegistry } from "@/contexts/ComponentIdRegistry"
 import { ErrorReportingProvider } from "@/contexts/ErrorReportingContext"
@@ -15,6 +16,7 @@ import type { ReportedError } from "@/contexts/ErrorReportingContext.types"
 import { sensitiveOutput } from "@/lib/outputValues"
 import userEvent from "@testing-library/user-event"
 import { SessionHistoryContext, type SessionHistory } from "@/contexts/SessionHistoryContext.types"
+import { InstructionModeContext } from "@/contexts/InstructionModeContext.types"
 
 const config: BoilerplateConfig = {
   variables: [{ name: "region", type: "string", description: "", default: "us-east-1" }],
@@ -679,12 +681,10 @@ describe("BoilerplateInputsForm collapsed sections", () => {
 // this stand-in substitutes `{{ .Name }}` and `{{ .outputs.block.name }}`, and
 // leaves a value whose reference is missing as it was, as main does.
 describe("BoilerplateInputsForm resolved linked values", () => {
-  type ResolveRequest = {
-    inputs: Record<string, unknown>
-    outputs: Record<string, Record<string, string>>
-  }
-
-  function fakeResolve({ inputs, outputs }: ResolveRequest): Record<string, unknown> {
+  function fakeResolve({
+    inputs,
+    outputs = {},
+  }: Params<"boilerplate:resolve-inputs">): Record<string, unknown> {
     const resolveString = (text: string): string => {
       let missing = false
       const out = text.replace(/\{\{\s*\.([\w.]+)\s*\}\}/g, (_m, path: string) => {
@@ -721,13 +721,11 @@ describe("BoilerplateInputsForm resolved linked values", () => {
       importedValues?: Record<string, unknown>
     } = {},
   ) {
-    const invoke = vi.fn(async (channel: string, request: ResolveRequest) => {
-      if (channel !== "boilerplate:resolve-inputs") throw new Error(`unexpected ${channel}`)
-      return { inputs: fakeResolve(request) }
+    const testApi = makeTestApi({
+      "boilerplate:resolve-inputs": (request) => ({ inputs: fakeResolve(request) }),
     })
-    const api = { invoke, on: vi.fn(() => () => {}) } as unknown as RunbooksAPI
     const utils = render(
-      <ApiProvider api={api}>
+      <ApiProvider api={testApi.api}>
         <RunbookStateStub blockOutputs={blockOutputs} blockInputs={blockInputs}>
           <BoilerplateInputsForm
             id="tpl"
@@ -740,8 +738,8 @@ describe("BoilerplateInputsForm resolved linked values", () => {
         </RunbookStateStub>
       </ApiProvider>,
     )
-    const requests = () => invoke.mock.calls.map(([, request]) => request)
-    return { ...utils, invoke, requests }
+    const requests = () => testApi.callsTo("boilerplate:resolve-inputs")
+    return { ...utils, invoke: testApi.invoke, requests }
   }
 
   const linkedConfig: BoilerplateConfig = {
@@ -1091,5 +1089,412 @@ describe("BoilerplateInputsForm linked default using a block that isn't on the p
     expect(block().className).not.toContain("bg-destructive-muted")
     fireEvent.click(screen.getByRole("button", { name: "Generate" }))
     expect(onGenerate).toHaveBeenCalled()
+  })
+})
+
+// A dropdown's or multi-select's options can come from a block's output.
+describe("BoilerplateInputsForm options from a block's output", () => {
+  const optionsFrom = {
+    expression: "{{ fromJson .outputs.list_regions.regions }}",
+    blockId: "list_regions",
+    outputName: "regions",
+  }
+  const regionsConfig: BoilerplateConfig = {
+    variables: [
+      {
+        name: "Location",
+        type: "enum",
+        description: "",
+        default: "eastus",
+        optionsFrom,
+      },
+    ],
+  }
+
+  const regionOutputs = (regions: string): RunbookContextType["blockOutputs"] => ({
+    list_regions: { values: { regions }, timestamp: "" },
+  })
+
+  function renderRegions(
+    blockOutputs: RunbookContextType["blockOutputs"],
+    boilerplateConfig: BoilerplateConfig = regionsConfig,
+  ) {
+    const onGenerate = vi.fn()
+    const form = (outputs: RunbookContextType["blockOutputs"]) => (
+      <RunbookStateStub blockOutputs={outputs}>
+        <BoilerplateInputsForm
+          id="tpl"
+          blockType="Template"
+          boilerplateConfig={boilerplateConfig}
+          onGenerate={onGenerate}
+          enableAutoRender={false}
+          variant="standard"
+        />
+      </RunbookStateStub>
+    )
+    const utils = render(form(blockOutputs))
+    return { ...utils, onGenerate, rerunWith: (o: typeof blockOutputs) => utils.rerender(form(o)) }
+  }
+
+  it("waits for the block, with a link to it, and can't generate until it runs", () => {
+    const { onGenerate } = renderRegions({})
+
+    const waiting = screen.getByTestId("options-waiting-Location")
+    expect(waiting).toHaveTextContent(
+      "Waiting for list_regions to run. The options come from its output.",
+    )
+    expect(within(waiting).getByRole("button", { name: "list_regions" })).toBeInTheDocument()
+    expect(screen.queryByRole("combobox")).toBeNull()
+
+    const generate = screen.getByRole("button", { name: "Generate" })
+    expect(generate).toBeDisabled()
+    fireEvent.click(generate)
+    expect(onGenerate).not.toHaveBeenCalled()
+  })
+
+  it("shows the options once the block has run, and updates them when it runs again", () => {
+    const { rerunWith, onGenerate } = renderRegions(
+      regionOutputs('[{"value":"eastus","label":"East US"},{"value":"westus","label":"West US"}]'),
+    )
+
+    expect(screen.queryByTestId("options-waiting-Location")).toBeNull()
+    const select = screen.getByRole("combobox") as HTMLSelectElement
+    expect(select.value).toBe("eastus")
+    expect(screen.getByRole("option", { name: "East US" })).toHaveValue("eastus")
+
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }))
+    expect(onGenerate).toHaveBeenCalledWith({ Location: "eastus" })
+
+    rerunWith(regionOutputs('["eastus","centralus"]'))
+    expect(screen.getByRole("option", { name: "centralus" })).toBeInTheDocument()
+    expect(screen.queryByRole("option", { name: "West US" })).toBeNull()
+  })
+
+  it("shows a default that isn't one of the options as an error, until a valid value is picked", () => {
+    const { onGenerate } = renderRegions(regionOutputs('["westus","centralus"]'))
+
+    expect(screen.getByText(`"eastus" isn't one of the options.`)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }))
+    expect(onGenerate).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "westus" } })
+    expect(screen.queryByText(`"eastus" isn't one of the options.`)).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }))
+    expect(onGenerate).toHaveBeenCalledWith({ Location: "westus" })
+  })
+
+  it("shows an output that isn't a list of options as an error naming the block and output", () => {
+    const { onGenerate } = renderRegions(regionOutputs('{"eastus": "East US"}'))
+
+    expect(
+      screen.getByText(
+        'The options come from output "regions" of block "list_regions", which must be a JSON array of strings or { "value", "label" } objects, but it is an object without a string value.',
+      ),
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }))
+    expect(onGenerate).not.toHaveBeenCalled()
+  })
+
+  it("doesn't show a sensitive output as options", () => {
+    renderRegions({
+      list_regions: { values: { regions: sensitiveOutput('["eastus"]') }, timestamp: "" },
+    })
+    expect(
+      screen.getByText(/which is sensitive, so it can't be shown as options/),
+    ).toBeInTheDocument()
+    // Only the default, shown as a value that isn't one of the options
+    for (const option of screen.getAllByRole("option")) expect(option).toBeDisabled()
+  })
+
+  it("checks a multi-select's picks against the options", () => {
+    renderRegions(regionOutputs('["eastus","westus"]'), {
+      variables: [
+        {
+          name: "AllowedLocations",
+          type: "list",
+          description: "",
+          default: ["eastus", "northeurope"],
+          optionsFrom,
+        },
+      ],
+    })
+    expect(screen.getByText(`"northeurope" isn't one of the options.`)).toBeInTheDocument()
+    expect(screen.getByRole("combobox")).toHaveTextContent("2 selected")
+  })
+})
+
+// Descriptions are markdown wherever a field shows, read-only fields included
+describe("BoilerplateInputsForm field descriptions", () => {
+  it("renders each field's description as markdown, for editable and locked fields", () => {
+    renderForm({
+      boilerplateConfig: {
+        variables: [
+          {
+            name: "Layout",
+            type: "string",
+            description: "Pick **single** or see [the docs](https://example.com/docs).",
+            default: "single",
+          },
+          {
+            name: "Provider",
+            type: "string",
+            description: "Set by the runbook:\n- `github`",
+            default: "github",
+            locked: true,
+          },
+          { name: "Enabled", type: "bool", description: "Turn it *on*.", default: false },
+        ],
+      },
+    })
+
+    const layout = screen.getByTestId("field-Layout")
+    expect(within(layout).getByText("single", { selector: "strong" })).toBeInTheDocument()
+    expect(within(layout).getByRole("link", { name: "the docs" })).toHaveAttribute(
+      "href",
+      "https://example.com/docs",
+    )
+    const provider = screen.getByTestId("field-Provider")
+    expect(provider).toHaveTextContent("(locked)")
+    expect(within(provider).getByRole("listitem")).toHaveTextContent("github")
+    expect(
+      within(screen.getByTestId("field-Enabled")).getByText("on", { selector: "em" }),
+    ).toBeInTheDocument()
+  })
+})
+
+const INSTRUCTION_MODE_ON = { enabled: true, setEnabled: () => {} }
+
+// x-show-when shows a field only while other fields have certain values. A
+// hidden one isn't asked for: it isn't validated, and the form reports its
+// default (or an empty value), never what was entered before it hid.
+describe("BoilerplateInputsForm conditional fields", () => {
+  const required = [{ type: BoilerplateValidationType.Required }]
+  const layoutConfig: BoilerplateConfig = {
+    variables: [
+      {
+        name: "SubscriptionLayout",
+        type: "enum",
+        description: "",
+        options: ["single", "caf"],
+        default: "single",
+      },
+      {
+        name: "IdentitySubscriptionId",
+        type: "string",
+        description: "",
+        required: true,
+        validations: required,
+        sectionName: "CAF",
+        showWhen: { SubscriptionLayout: ["caf"] },
+      },
+      {
+        name: "FirewallSku",
+        type: "enum",
+        description: "",
+        options: ["Standard", "Premium"],
+        default: "Standard",
+        sectionName: "CAF",
+        showWhen: { SubscriptionLayout: ["caf"] },
+      },
+    ],
+    sections: [
+      { name: "", variables: ["SubscriptionLayout"] },
+      { name: "CAF", variables: ["IdentitySubscriptionId", "FirewallSku"] },
+    ],
+  }
+  const layout = () => screen.getByLabelText("Subscription Layout")
+
+  it("doesn't wait on the options of a hidden field", () => {
+    const hiddenOptionsConfig: BoilerplateConfig = {
+      variables: [
+        {
+          name: "SubscriptionLayout",
+          type: "enum",
+          description: "",
+          options: ["single", "caf"],
+          default: "single",
+        },
+        {
+          name: "IdentitySubscriptionId",
+          type: "enum",
+          description: "",
+          optionsFrom: {
+            expression: "{{ fromJson .outputs.list_subscriptions.subscriptions }}",
+            blockId: "list_subscriptions",
+            outputName: "subscriptions",
+          },
+          showWhen: { SubscriptionLayout: ["caf"] },
+        },
+      ],
+    }
+    render(
+      <RunbookStateStub blockOutputs={{}}>
+        <BoilerplateInputsForm
+          id="tpl"
+          blockType="Template"
+          boilerplateConfig={hiddenOptionsConfig}
+          onGenerate={vi.fn()}
+          enableAutoRender={false}
+          variant="standard"
+        />
+      </RunbookStateStub>,
+    )
+
+    // Hidden: its block hasn't run, but the form can still generate
+    expect(screen.getByRole("button", { name: "Generate" })).toBeEnabled()
+
+    // Shown: now it waits for the block
+    fireEvent.change(layout(), { target: { value: "caf" } })
+    expect(screen.getByTestId("options-waiting-IdentitySubscriptionId")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled()
+  })
+
+  it("shows a field only while its condition holds, and updates as the other field changes", () => {
+    renderForm({ boilerplateConfig: layoutConfig })
+
+    expect(screen.queryByTestId("field-IdentitySubscriptionId")).toBeNull()
+    // A section whose fields are all hidden doesn't appear
+    expect(screen.queryByText("CAF")).toBeNull()
+
+    fireEvent.change(layout(), { target: { value: "caf" } })
+    expect(screen.getByTestId("field-IdentitySubscriptionId")).toBeInTheDocument()
+    expect(screen.getByText("CAF")).toBeInTheDocument()
+
+    fireEvent.change(layout(), { target: { value: "single" } })
+    expect(screen.queryByTestId("field-IdentitySubscriptionId")).toBeNull()
+  })
+
+  it("doesn't validate a hidden field, so a required one doesn't block the form", () => {
+    const { onGenerate } = renderForm({ boilerplateConfig: layoutConfig })
+
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }))
+    expect(onGenerate).toHaveBeenCalledWith({
+      SubscriptionLayout: "single",
+      IdentitySubscriptionId: "",
+      FirewallSku: "Standard",
+    })
+
+    // Shown, the same field is required
+    onGenerate.mockClear()
+    fireEvent.change(layout(), { target: { value: "caf" } })
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }))
+    expect(onGenerate).not.toHaveBeenCalled()
+    expect(screen.getByTestId("field-IdentitySubscriptionId")).toHaveTextContent(
+      "Identity Subscription ID is required",
+    )
+
+    // Hiding it again drops its error
+    fireEvent.change(layout(), { target: { value: "single" } })
+    expect(screen.queryByText(/validation error/)).toBeNull()
+  })
+
+  it("reports a hidden field's default, not what was entered before it hid, and keeps the entry", () => {
+    const { onGenerate } = renderForm({ boilerplateConfig: layoutConfig })
+
+    fireEvent.change(layout(), { target: { value: "caf" } })
+    fireEvent.change(screen.getByLabelText(/^Identity Subscription ID/), {
+      target: { value: "sub-identity" },
+    })
+    fireEvent.change(screen.getByLabelText("Firewall Sku"), { target: { value: "Premium" } })
+
+    fireEvent.change(layout(), { target: { value: "single" } })
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }))
+    expect(onGenerate).toHaveBeenLastCalledWith({
+      SubscriptionLayout: "single",
+      IdentitySubscriptionId: "",
+      FirewallSku: "Standard",
+    })
+
+    // Shown again, the fields have what was entered
+    fireEvent.change(layout(), { target: { value: "caf" } })
+    expect(screen.getByLabelText(/^Identity Subscription ID/)).toHaveValue("sub-identity")
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }))
+    expect(onGenerate).toHaveBeenLastCalledWith({
+      SubscriptionLayout: "caf",
+      IdentitySubscriptionId: "sub-identity",
+      FirewallSku: "Premium",
+    })
+  })
+
+  it("reports the hidden field's value to auto-render too", async () => {
+    const onAutoRender = vi.fn()
+    renderForm({
+      boilerplateConfig: layoutConfig,
+      initialData: { SubscriptionLayout: "single", FirewallSku: "Premium" },
+      enableAutoRender: true,
+      onAutoRender,
+    })
+
+    await waitFor(() =>
+      expect(onAutoRender).toHaveBeenLastCalledWith({
+        SubscriptionLayout: "single",
+        IdentitySubscriptionId: "",
+        FirewallSku: "Standard",
+      }),
+    )
+  })
+
+  it("states the condition in instruction mode", () => {
+    render(
+      <InstructionModeContext.Provider value={INSTRUCTION_MODE_ON}>
+        <BoilerplateInputsForm
+          id="tpl"
+          blockType="Template"
+          boilerplateConfig={layoutConfig}
+          initialData={{ SubscriptionLayout: "caf" }}
+          enableAutoRender={false}
+          showSubmitButton={false}
+        />
+      </InstructionModeContext.Provider>,
+    )
+
+    expect(screen.getByTestId("field-IdentitySubscriptionId")).toHaveTextContent(
+      "Only when Subscription Layout is caf",
+    )
+    expect(screen.getByTestId("field-SubscriptionLayout")).not.toHaveTextContent("Only when")
+  })
+
+  it("doesn't state the condition outside instruction mode", () => {
+    renderForm({ boilerplateConfig: layoutConfig, initialData: { SubscriptionLayout: "caf" } })
+
+    expect(screen.getByTestId("field-IdentitySubscriptionId")).not.toHaveTextContent("Only when")
+  })
+
+  it("reports a condition on a variable the form doesn't have, or a value that isn't an option", async () => {
+    let reported: ReportedError[] = []
+    function ReportProbe() {
+      reported = useErrorReporting().errors
+      return null
+    }
+    render(
+      <ErrorReportingProvider>
+        <BoilerplateInputsForm
+          id="tpl"
+          blockType="Template"
+          boilerplateConfig={{
+            variables: [
+              ...layoutConfig.variables.slice(0, 1),
+              {
+                name: "Identity",
+                type: "string",
+                description: "",
+                showWhen: { SubscriptionLayout: ["custom"], Layout: ["caf"] },
+              },
+            ],
+          }}
+          enableAutoRender={false}
+        />
+        <ReportProbe />
+      </ErrorReportingProvider>,
+    )
+
+    await waitFor(() => expect(reported).toHaveLength(1))
+    expect(reported[0]).toMatchObject({ componentId: "tpl:show-when", severity: "error" })
+    expect(reported[0]!.message).toContain(
+      'Identity: x-show-when gives SubscriptionLayout the value "custom", which isn\'t one of its options (single, caf).',
+    )
+    expect(reported[0]!.message).toContain(
+      "Identity: x-show-when names Layout, which isn't a variable here.",
+    )
   })
 })

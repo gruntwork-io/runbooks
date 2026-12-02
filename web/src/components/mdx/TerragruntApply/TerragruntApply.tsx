@@ -1,6 +1,7 @@
 import { useMemo, useRef, type ReactNode } from "react"
 import { AlertTriangle, Check, CircleHelp, ExternalLink, Loader2, Play, X } from "lucide-react"
 import { useAllOutputs, useRunbookContext } from "@/contexts/useRunbook"
+import { useAgentBlock } from "@/contexts/useAgentBridge"
 import {
   useComponentIdRegistry,
   usePageBlocks,
@@ -354,6 +355,84 @@ function Runner({ id, header, worktreePath, path, auth }: RunnerProps) {
     const result = await run.apply()
     if (result) publish(result.outputs)
   }
+
+  // What an AI agent sees of the block and does to it, through the app's MCP
+  // server: the same plan, apply and stop as the block's buttons. An apply
+  // changes infrastructure, so the window asks the person before it runs.
+  const { phase } = run.state
+  const planned = "plan" in phase ? phase.plan : undefined
+  const busy = running(phase)
+  const canApply = phase.kind === "planned" && run.status === "ready"
+  useAgentBlock(id, {
+    type: "TerragruntApply",
+    status: () =>
+      busy
+        ? "running"
+        : run.status === "current"
+          ? "success"
+          : run.status === "failed" || phase.kind === "failed"
+            ? "fail"
+            : "pending",
+    blockedBy: () =>
+      signedOut.length > 0
+        ? [`Not signed in to ${signedOut.map((block) => `block "${block.id}"`).join(", ")}`]
+        : [],
+    detail: () => ({
+      state: {
+        unit: path,
+        phase: phase.kind,
+        stale: run.status === "stale" || undefined,
+        changes: planned?.resources.map((resource) => ({
+          address: resource.address,
+          action: resource.action,
+        })),
+        error: phase.kind === "failed" ? phase.error : undefined,
+      },
+    }),
+    actions: () => [
+      {
+        name: "plan",
+        description: "Plan the unit, as the block's Plan button does, and show what would change.",
+        changes: false,
+        ...(signedOut.length > 0
+          ? { unavailable: "Sign in with the block's auth blocks first." }
+          : busy
+            ? { unavailable: "A plan or apply is running." }
+            : {}),
+      },
+      {
+        name: "apply",
+        description:
+          "Apply the plan in state.changes, as the block's Apply button does. It changes real infrastructure.",
+        changes: true,
+        ...(canApply ? {} : { unavailable: "There is no current plan with changes to apply." }),
+      },
+      {
+        name: "stop",
+        description: "Stop the plan or apply that is running.",
+        changes: false,
+        ...(busy ? {} : { unavailable: "Nothing is running." }),
+      },
+    ],
+    act: (action) => {
+      switch (action) {
+        case "plan":
+          if (signedOut.length > 0 || busy) return { ok: false, reason: "The block can't plan now" }
+          void plan()
+          return { ok: true, note: "Planning; get_block shows the changes when it finishes." }
+        case "apply":
+          if (!canApply) return { ok: false, reason: "There is no current plan to apply" }
+          void apply()
+          return { ok: true, note: "Applying; get_block shows the result." }
+        case "stop":
+          if (!busy) return { ok: false, reason: "Nothing is running" }
+          run.cancel()
+          return { ok: true }
+        default:
+          return { ok: false, reason: `Unknown action "${action}"` }
+      }
+    },
+  })
 
   return (
     <div className={BLOCK_CLASS}>

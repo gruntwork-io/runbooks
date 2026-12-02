@@ -112,6 +112,19 @@ export interface AdcInfo {
   quotaProjectId?: string
 }
 
+export interface SignedInAdcPrincipal {
+  status: "signed-in"
+  principal: string
+  credentialType?: GoogleCredentialType
+}
+
+export type AdcPrincipalLookup =
+  | { status: "checking" }
+  | { status: "missing" }
+  | { status: "unusable"; reason: string }
+  | { status: "missing-scopes"; principal: string; missingScopes: string[] }
+  | SignedInAdcPrincipal
+
 /** <- AccountInfo. What the success card renders. */
 export interface GoogleAccountInfo {
   projectId?: string
@@ -175,6 +188,12 @@ export interface GoogleAuthProps {
    * Default: 'service_account'. An unrecognized value falls back to the default.
    */
   defaultTab?: GoogleAuthMethod
+  /**
+   * The sign-in methods the block offers, in tab order. The first one opens
+   * unless `defaultTab` names another. Default: all three. Leaving `gcloud`
+   * out also drops `'adc'` from the default `detectCredentials`.
+   */
+  methods?: GoogleAuthMethod[]
   /**
    * Credential detection configuration.
    * - `false`: disable auto-detection, show manual auth only
