@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { INVISIBLE_CHARACTER as PROTOCOL_INVISIBLE_CHARACTER } from "../engine/protocol.ts"
 import { INVISIBLE_CHARACTER, invisibleCharactersIn } from "./invisible.ts"
 
 const invisible = (codePoint: number): boolean =>
@@ -25,7 +26,17 @@ describe("which characters are invisible", () => {
     ["the variation selectors a CJK ideograph's variant is picked with", [0xfe00, 0xfe0e], true],
     ["the supplementary variation selectors", [0xe0100, 0xe01ef], true],
     ["the Mongolian free variation selectors", [0x180b, 0x180f], true],
+    [
+      "the control characters, C0, DEL and C1, which Chromium draws as nothing or a blank",
+      [0x00, 0x08, 0x0b, 0x0c, 0x1b, 0x1f, 0x7f, 0x80, 0x85, 0x9f],
+      true,
+    ],
     ["U+FE0F, which asks for an emoji's colour form", [0xfe0f], false],
+    [
+      "the tab, the line feed and the carriage return, which lay a text out",
+      [0x09, 0x0a, 0x0d],
+      false,
+    ],
     [
       "visible characters and blanks that show as space",
       [0x41, 0xe9, 0x20, 0x200a, 0x2029, 0x2800, 0x2764, 0xfefe],
@@ -35,6 +46,10 @@ describe("which characters are invisible", () => {
     expect(codePoints.map((codePoint) => [codePoint, invisible(codePoint)])).toEqual(
       codePoints.map((codePoint) => [codePoint, expected]),
     )
+  })
+
+  it("is the rule the protocol gives a window, which marks a script's with it", () => {
+    expect(PROTOCOL_INVISIBLE_CHARACTER).toBe(INVISIBLE_CHARACTER)
   })
 
   it("keeps no state between calls, so a scan makes its own global copy", () => {
