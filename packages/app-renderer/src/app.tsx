@@ -14,7 +14,9 @@
  * asks main to close it (the `closeRunbook` app command,
  * sessions/windowCommands.ts), as File > Close Runbook does, and main
  * reloads the page, which shows what is open then. The Open from URL dialog (`system/openFromUrl.tsx`) shows over it while
- * `WindowCommands.openFromUrl` says so.
+ * `WindowCommands.openFromUrl` says so. While main can't read PATH again
+ * from the login shell, a notice at the top of the pane says so
+ * (`system/pathNotice.tsx`), on the welcome screen too.
  */
 import { Effect } from "effect"
 import { type ReactNode, useEffect, useState } from "react"
@@ -45,6 +47,7 @@ import { SessionBar } from "./sessions/sessionBar.tsx"
 import type { SessionRequests } from "./sessions/requests.ts"
 import { Sessions } from "./sessions/sessionsDialog.tsx"
 import { OpenFromUrlDialog } from "./system/openFromUrl.tsx"
+import { PathNotice, pathNoticeOf } from "./system/pathNotice.tsx"
 import { followWindowCommands } from "./system/windowCommands.ts"
 import { Welcome } from "./welcome.tsx"
 
@@ -98,6 +101,8 @@ export function App({
   // Each switch or reset asks again what is shown.
   const [asks, setAsks] = useState(0)
   const requests = commands.sessions
+  // The page's, so a notice dismissed stays so while the pane changes.
+  const [pathNotice] = useState(() => pathNoticeOf(engine))
   useEffect(() => {
     const fiber = Effect.runFork(
       Effect.flatMap(ask(engine), (next) => Effect.sync(() => setShown(next))),
@@ -123,6 +128,7 @@ export function App({
       requests={requests}
     />
   )
+  const notice = <PathNotice control={pathNotice} />
   return (
     <WindowCommandsContext value={commands}>
       <div className="app">
@@ -136,16 +142,19 @@ export function App({
             engine={engine}
             shown={shown}
             sessions={sessions}
+            notice={notice}
             requests={requests}
             openFromUrl={openFromUrl}
           />
         ) : (
           <main className="app-main">
             {sessions}
+            {notice}
             <Content
               engine={engine}
               shown={shown}
               sessions={sessions}
+              notice={notice}
               requests={requests}
               openFromUrl={openFromUrl}
             />
@@ -163,6 +172,7 @@ function Content({
   engine,
   shown,
   sessions,
+  notice,
   requests,
   openFromUrl,
 }: {
@@ -170,6 +180,8 @@ function Content({
   readonly shown: Shown
   /** The Sessions dialog and its alert, which the runbook's pane draws at its top. */
   readonly sessions: ReactNode
+  /** The notice that main can't read PATH again, which the runbook's pane draws under its session bar. */
+  readonly notice: ReactNode
   readonly requests: SessionRequests
   /** Opens the Open from URL dialog, which the welcome screen offers. */
   readonly openFromUrl: () => void
@@ -188,6 +200,7 @@ function Content({
           document={shown.document}
           settings={shown.settings}
           sessions={sessions}
+          notice={notice}
           requests={requests}
         />
       )
@@ -207,6 +220,7 @@ function Followed({
   document,
   settings,
   sessions,
+  notice,
   requests,
 }: {
   readonly engine: EngineClient
@@ -215,6 +229,7 @@ function Followed({
   readonly document: DocumentView
   readonly settings: Settings
   readonly sessions: ReactNode
+  readonly notice: ReactNode
   /** The window's: what its menus ask of the sessions. */
   readonly requests: SessionRequests
 }) {
@@ -230,6 +245,7 @@ function Followed({
           <main className="app-main">
             {sessions}
             <SessionBar engine={engine} session={session} requests={requests} />
+            {notice}
             <Runbook session={session} document={document} />
           </main>
         </FilesSplit>

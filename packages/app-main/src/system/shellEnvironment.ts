@@ -20,7 +20,8 @@
  * - One read runs at a time, and one more waits for it, whoever asked. A
  *   read the shell doesn't finish within READ_PATH_TIMEOUT_MS is stopped.
  *   A read stopped or failed leaves PATH as it was: main's log says why,
- *   and so does the block whose run waited for it.
+ *   and so does the block whose run waited for it, and the window's notice
+ *   (`LivePath.reads`), once for each failure, until a read ends well.
  *
  * Nothing on Windows, whose PATH is in the registry.
  */
@@ -31,9 +32,10 @@ import {
   type SpawnSyncOptionsWithStringEncoding,
 } from "node:child_process"
 import nodePath from "node:path"
-import { Effect, Option } from "effect"
+import { Effect, Option, type Stream, SubscriptionRef } from "effect"
 import type { PathNotRead } from "@runbooks/blocks-core/contract"
 import { errorMessage } from "@runbooks/core/errors/message"
+import type { LoginPathState } from "@runbooks/core/protocol"
 import { oneReadAtATime } from "./oneReadAtATime.ts"
 
 /** Names never overwritten: the Electron and Node runtime keep them. */
@@ -390,6 +392,20 @@ export interface LivePath {
   readonly freshPath: Effect.Effect<Option.Option<PathNotRead>>
   /** PATH as a run's environment gets it now: given once a read has added to it. */
   readonly runEnvironment: Effect.Effect<Readonly<Record<string, string | undefined>>>
+  /**
+   * Whether the reads fail, now and then at each change: the engine's
+   * `LiveEnvironment.reads`, which the window's notice shows.
+   *
+   * - `Read` until a read fails, and again once one ends well.
+   * - A read that fails after one that ended well, or as the first, starts
+   *   a failure, numbered from 1. Each read that fails after it is the same
+   *   failure: it says nothing new, unless its why differs, which it says
+   *   under the same number. So the window shows one notice for each
+   *   failure, not one for each switch back to the app while it lasts.
+   *
+   * On Windows, `Read` only.
+   */
+  readonly reads: Stream.Stream<LoginPathState>
 }
 
 /**
@@ -404,6 +420,21 @@ export function makeLivePath({
 }: ShellHost & { readonly read?: typeof readLoginShellPath }): LivePath {
   const log = (line: string) => write(`shell-env: ${line}`)
   let added = false
+  const reads = Effect.runSync(SubscriptionRef.make<LoginPathState>({ _tag: "Read" }))
+  let latest: LoginPathState = { _tag: "Read" }
+  let failures = 0
+  /** Says `next`, unless it is what the reads said last. */
+  const say = (next: LoginPathState) => {
+    const same =
+      next._tag === "Read"
+        ? latest._tag === "Read"
+        : latest._tag === "NotRead" &&
+          latest.failure === next.failure &&
+          latest.message === next.message
+    if (same) return
+    latest = next
+    Effect.runSync(SubscriptionRef.set(reads, next))
+  }
 
   /** One read: adds the folders it found to the end of `env`'s PATH, or keeps PATH and says why. */
   const readOnce = (): Promise<Option.Option<PathNotRead>> =>
@@ -419,13 +450,19 @@ export function makeLivePath({
           added = true
           log(`Added to PATH from ${login.shell}: ${appended.added.join(", ")}`)
         }
+        say({ _tag: "Read" })
         return Option.none()
       },
       (error: unknown) => {
         log(`PATH was not read again: ${errorMessage(error)}`)
-        return Option.some({
-          message: `Runbooks couldn't read PATH again from your login shell: ${errorMessage(error)}`,
+        const message = `Runbooks couldn't read PATH again from your login shell: ${errorMessage(error)}`
+        // A read that fails while the reads fail is the same failure.
+        say({
+          _tag: "NotRead",
+          failure: latest._tag === "NotRead" ? latest.failure : ++failures,
+          message,
         })
+        return Option.some({ message })
       },
     )
 
@@ -438,5 +475,6 @@ export function makeLivePath({
     },
     freshPath: platform === "win32" ? Effect.succeedNone : Effect.suspend(ask),
     runEnvironment: Effect.sync(() => (added ? { PATH: env.PATH } : {})),
+    reads: SubscriptionRef.changes(reads),
   }
 }

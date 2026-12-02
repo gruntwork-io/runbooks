@@ -1481,6 +1481,16 @@
   .session-notice > svg {
     @apply mt-0.5 size-4 shrink-0 text-info;
   }
+  /* The notice that main can't read PATH again (system/pathNotice.tsx): a warning's colors. */
+  .session-notice[data-tone="warning"] {
+    @apply border-warning/40 bg-warning-muted;
+  }
+  .session-notice[data-tone="warning"] > svg {
+    @apply text-warning;
+  }
+  .session-notice[data-tone="warning"] .session-notice-text > p + p + p {
+    @apply mt-1;
+  }
   .session-notice-text {
     @apply min-w-0 flex-1 text-muted-foreground;
   }

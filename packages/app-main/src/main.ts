@@ -506,6 +506,8 @@ if (firstInstance)
                       ([caBundle, loginPath]) => ({ ...caBundle, ...loginPath }),
                     ),
                     freshPath: livePath.freshPath,
+                    // What the window's notice says of them.
+                    reads: livePath.reads,
                   },
                   // What the Custom CA Certificate dialog shows: what main trusts.
                   customCa: trust.changes,

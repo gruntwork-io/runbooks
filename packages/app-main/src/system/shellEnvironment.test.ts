@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as nodePath from "node:path"
-import { Effect, Option } from "effect"
+import { Effect, Fiber, Option, Stream } from "effect"
+import type { LoginPathState } from "@runbooks/core/protocol"
 import {
   appendPathEntries,
   isTerminalLaunch,
@@ -493,6 +494,76 @@ describe("the live PATH", () => {
     expect(reads).toBe(4)
   })
 
+  /** What `live.reads` says, each in turn, from now: until `stop` is called. */
+  function following(live: ReturnType<typeof makeLivePath>) {
+    const said: LoginPathState[] = []
+    const fiber = Effect.runFork(
+      Stream.runForEach(live.reads, (state) => Effect.sync(() => said.push(state))),
+    )
+    return { said, stop: () => Effect.runPromise(Fiber.interrupt(fiber)) }
+  }
+
+  it("says the reads fail once for each failure: from a read that fails until one ends well, whoever asked", async () => {
+    const held = heldReads()
+    const env: NodeJS.ProcessEnv = { PATH: "/usr/bin", SHELL: "/bin/zsh" }
+    const live = makeLivePath({ platform: "linux", env, log: () => {}, read: held.read })
+    const reads = following(live)
+    await until(() => reads.said.length === 1)
+    const noPath =
+      "Runbooks couldn't read PATH again from your login shell: /bin/zsh printed no PATH."
+    const slow =
+      "Runbooks couldn't read PATH again from your login shell: /bin/zsh didn't finish within 10 seconds."
+    const failure = (n: number, message: string): LoginPathState => ({
+      _tag: "NotRead",
+      failure: n,
+      message,
+    })
+    /** Asks for the `n`th read, from 0, as a switch does, or a check when `checked`, and ends it with `end`. */
+    const read = async (
+      n: number,
+      end: (pending: ReturnType<typeof held.nth>) => void,
+      checked = false,
+    ) => {
+      const asked = checked ? check(live) : undefined
+      if (!checked) live.refresh()
+      await until(() => held.reads.length === n + 1)
+      end(held.nth(n))
+      if (asked !== undefined) await until(() => asked.done)
+      await Bun.sleep(10)
+    }
+
+    // A read that ends well, before any fails, says nothing new.
+    await read(0, (r) => r.finish("/usr/bin"))
+    expect(reads.said).toEqual([{ _tag: "Read" }])
+    // The first that fails starts failure 1.
+    await read(1, (r) => r.fail("/bin/zsh printed no PATH."))
+    expect(reads.said).toEqual([{ _tag: "Read" }, failure(1, noPath)])
+    // Failing again the same way, at a switch or a check, says nothing new.
+    await read(2, (r) => r.fail("/bin/zsh printed no PATH."))
+    await read(3, (r) => r.fail("/bin/zsh printed no PATH."), true)
+    expect(reads.said).toEqual([{ _tag: "Read" }, failure(1, noPath)])
+    // Failing another way is the same failure, with its why.
+    await read(4, (r) => r.fail("/bin/zsh didn't finish within 10 seconds."))
+    expect(reads.said).toEqual([{ _tag: "Read" }, failure(1, noPath), failure(1, slow)])
+    // A read that ends well ends it, and the next that fails starts failure 2.
+    await read(5, (r) => r.finish("/usr/bin"), true)
+    await read(6, (r) => r.finish("/usr/bin"))
+    await read(7, (r) => r.fail("/bin/zsh printed no PATH."), true)
+    expect(reads.said).toEqual([
+      { _tag: "Read" },
+      failure(1, noPath),
+      failure(1, slow),
+      { _tag: "Read" },
+      failure(2, noPath),
+    ])
+    // A watch that starts now hears the failure at once.
+    const later = following(live)
+    await until(() => later.said.length === 1)
+    expect(later.said).toEqual([failure(2, noPath)])
+    await reads.stop()
+    await later.stop()
+  })
+
   it("reads nothing on Windows, and gives a check none at once", async () => {
     let reads = 0
     const windows = makeLivePath({
@@ -504,9 +575,13 @@ describe("the live PATH", () => {
         return Promise.resolve({ shell: "cmd", path: "C:\\x" })
       },
     })
+    const said = following(windows)
     windows.refresh()
     expect(await Effect.runPromise(windows.freshPath)).toEqual(Option.none())
     expect(reads).toBe(0)
+    await Bun.sleep(10)
+    expect(said.said).toEqual([{ _tag: "Read" }])
+    await said.stop()
   })
 })
 
