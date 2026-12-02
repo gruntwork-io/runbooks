@@ -35,7 +35,9 @@ const placed = (kind: "task" | "credential", fields: Record<string, unknown> = {
 
 /** The block's view as the engine sends it, awaiting the approval `asked` names, if it names one. */
 const viewOf = (
-  asked: { readonly approval: string; readonly action: string } | undefined,
+  asked:
+    | { readonly approval: string; readonly action: string; readonly existingFolder?: string }
+    | undefined,
   rest: Record<string, unknown> = {},
 ) =>
   Schema.decodeUnknownSync(BlockView)({
@@ -127,6 +129,16 @@ describe("an agent's request in its block's frame", () => {
     act(() => live.set({ blocks: new Map([["deploy", viewOf({ ...RUN, approval: "a-2" })]]) }))
     await user.click(screen.getByRole("button", { name: "Deny" }))
     expect(answered.at(-1)).toEqual({ block: "deploy", approval: "a-2", approve: false })
+  })
+
+  it("says when an agent's run would use a folder already there as it is", () => {
+    page(viewOf({ ...RUN, existingFolder: "use" }))
+    expect(request()?.textContent).toContain(
+      "If the folder it makes is already there, it uses that folder as it is, and doesn't make it again.",
+    )
+    cleanup()
+    page(viewOf(RUN))
+    expect(request()?.textContent).not.toContain("already there")
   })
 
   it.each([

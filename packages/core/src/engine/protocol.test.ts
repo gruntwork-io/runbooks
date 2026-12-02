@@ -811,7 +811,7 @@ describe("engine protocol", () => {
     const { reason: _, ...unexplained } = refused
     expect(() => Schema.decodeUnknownSync(errors)(unexplained)).toThrow(/at \["reason"\]/)
     expectTypeOf<ForbiddenReason>().toEqualTypeOf<
-      "agentAccessOff" | "personOnly" | "watchReloads" | "openedByPerson"
+      "agentAccessOff" | "personOnly" | "watchReloads" | "openedByPerson" | "deletesFolder"
     >()
   })
 
@@ -2856,6 +2856,35 @@ describe("a task's next run, which a window draws before Run", () => {
     expect(sent).toEqual({ approval: "a1", block: "greet", action: "run", nextRunVersion: drawn })
     expect(Schema.decodeUnknownSync(json)(sent)).toEqual(asked)
     expect(() => Schema.decodeUnknownSync(json)({ ...sent, action: "SignIn" })).toThrow(
+      /a run's approval only/,
+    )
+  })
+
+  it("asks what to do with a folder already there, and takes the answer on RunBlock, through JSON", () => {
+    const payload = Schema.decodeUnknownSync(Schema.toCodecJson(RunBlock.payloadSchema))
+    for (const existingFolder of ["delete", "use"] as const)
+      expect(payload({ session: "s1", block: "greet", existingFolder })).toEqual({
+        session,
+        block: greet,
+        existingFolder,
+      })
+    expect(() => payload({ session: "s1", block: "greet", existingFolder: "keep" })).toThrow(
+      /at \["existingFolder"\]/,
+    )
+
+    const result = Schema.toCodecJson(RunResult)
+    const asked: RunResult = { _tag: "ExistingFolder", path: "/work/s/infra" }
+    const sent = JSON.parse(JSON.stringify(Schema.encodeSync(result)(asked)))
+    expect(sent).toEqual({ _tag: "ExistingFolder", path: "/work/s/infra" })
+    expect(Schema.decodeUnknownSync(result)(sent)).toEqual(asked)
+    expect(() => Schema.decodeUnknownSync(result)({ ...sent, path: "infra" })).toThrow(/path/)
+
+    const json = Schema.toCodecJson(Approval)
+    const approval = Schema.decodeUnknownSync(ApprovalId)("a1")
+    const use: Approval = { approval, block: greet, action: "run", existingFolder: "use" }
+    const approved = JSON.parse(JSON.stringify(Schema.encodeSync(json)(use)))
+    expect(Schema.decodeUnknownSync(json)(approved)).toEqual(use)
+    expect(() => Schema.decodeUnknownSync(json)({ ...approved, action: "SignIn" })).toThrow(
       /a run's approval only/,
     )
   })

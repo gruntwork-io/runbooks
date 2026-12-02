@@ -320,6 +320,26 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("refuses an agent's delete of an existing folder as Forbidden, whatever the block", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person(openTrusted)
+      const run = await call(mcp, "run_block", {
+        session,
+        block: "greet",
+        existingFolder: "delete",
+      })
+      expect(run).toMatchObject({
+        isError: true,
+        structured: {
+          error: { _tag: "Forbidden", command: "RunBlock", reason: "deletesFolder" },
+        },
+      })
+      const view = await call(mcp, "get_block", { session, block: "greet" })
+      expect(view.structured?.result.approval).toBeUndefined()
+      expect(view.structured?.result.log).toBeUndefined()
+    })
+  })
+
   it("refuses arguments that do not decode before the engine sees them, naming each path and quoting no value", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const session = await person(openTrusted)

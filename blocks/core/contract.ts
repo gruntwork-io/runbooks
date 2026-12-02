@@ -565,6 +565,15 @@ export interface PathNotRead {
   readonly message: string
 }
 
+/**
+ * What the person chose to do with the folder a run makes when it is
+ * already there (`TaskBlock.makesRepository`): `delete` it, then run as if
+ * it never was; or `use` it as it is, as the run's result. Cancel starts no
+ * run, so no run is told it.
+ */
+export const ExistingFolderChoice = Schema.Literals(["delete", "use"])
+export type ExistingFolderChoice = typeof ExistingFolderChoice.Type
+
 /** What the engine resolves before a task runs. `N` names the task's `paths`. */
 export interface TaskInput<N extends string = never> extends TaskReads {
   readonly env: RunEnv
@@ -582,6 +591,15 @@ export interface TaskInput<N extends string = never> extends TaskReads {
    * reads no PATH again, and for a block that doesn't ask.
    */
   readonly pathNotRead: Option.Option<PathNotRead>
+  /**
+   * For a task that makes its repository's folder (`TaskBlock.makesRepository`):
+   * what to do with that folder if it is there as the run starts, as the
+   * person or the run's request chose it. None when nobody chose: the
+   * folder was not there when the run was asked for. The run does it only
+   * if the folder is there; one that is there with None fails the run, as
+   * it came after the engine looked.
+   */
+  readonly existingFolder: Option.Option<ExistingFolderChoice>
 }
 
 /**
@@ -1009,6 +1027,18 @@ export interface TaskBlock<
    * not the working folder itself, since the task may delete what is there.
    */
   readonly repository?: N
+  /**
+   * For a task that names a `repository` path: whether a run with these
+   * values makes that folder anew, as GitClone's clone does, rather than
+   * take a folder already there, as its local checkout does. When such a
+   * run is asked for and the folder is there, the engine starts nothing and
+   * the block asks the person what to do with it (the protocol's
+   * `BlockSummary.existingFolder`): delete it and run, use it as the run's
+   * result, or cancel. The run is told what they chose
+   * (`TaskInput.existingFolder`), and does it. Pure, as `paths` is, and
+   * called before trust. Absent: a run takes what is there.
+   */
+  readonly makesRepository?: (p: P, values: TaskValues) => boolean
   /** Its scripts, which run as written (`ScriptSource`). Each `File` source is one of its `runbookFiles`. */
   readonly scripts?: (p: P) => ReadonlyArray<ScriptSource<P>>
   /**
@@ -1392,6 +1422,7 @@ export const BEFORE_TRUST = {
   outputs: true,
   fields: true,
   paths: true,
+  makesRepository: true,
   scripts: true,
   scriptLanguage: true,
   timeLimit: true,

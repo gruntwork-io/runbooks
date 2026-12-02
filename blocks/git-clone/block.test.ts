@@ -1168,6 +1168,7 @@ describe("the token a clone sends", () => {
       outputs: new Map(),
       files: new Map(),
       pathNotRead: Option.none(),
+      existingFolder: Option.none(),
     }
     return Effect.runPromise(
       Stream.runCollect(runGitClone(input)).pipe(

@@ -87,6 +87,10 @@ const TAGGED_RESULT = "The result's `_tag` says what happened; the output schema
 const AWAITING_APPROVAL =
   "AwaitingApproval means the person approves or denies it in the window: follow with wait_for_block, or read_events for its ApprovalResolved."
 
+/** What a run that meets the folder it makes already there answers, and what an agent may do then. */
+const EXISTING_FOLDER =
+  'ExistingFolder means the folder the run makes is already there, and nothing ran: the block asks the person (get_block\'s `existingFolder`) to delete it and run, use it, or cancel, in the window: follow with wait_for_block. An agent may instead run it again with `existingFolder: "use"`, to use the folder as it is, or withdraw the question with cancel_block. Only the person deletes a folder: an agent\'s `existingFolder: "delete"` is Forbidden.'
+
 /** Every agent's tool. A command the protocol gains fails the build here until it has one. */
 export const TOOLS: { readonly [C in AgentCommand]: ToolDescriptor } = {
   ListSessions: {
@@ -155,28 +159,28 @@ export const TOOLS: { readonly [C in AgentCommand]: ToolDescriptor } = {
   RunBlock: {
     name: "run_block",
     title: "Run a block",
-    description: `Runs a task, or submits a form: the block's main button. ${TAGGED_RESULT} A Refused result's \`reason\` says why, and what to do first. ${AWAITING_APPROVAL} ${RUNS_FOR_REAL}`,
+    description: `Runs a task, or submits a form: the block's main button. ${TAGGED_RESULT} A Refused result's \`reason\` says why, and what to do first. ${AWAITING_APPROVAL} ${EXISTING_FOLDER} ${RUNS_FOR_REAL}`,
     hints: RUNS,
   },
   CancelBlock: {
     name: "cancel_block",
     title: "Stop a block",
     description:
-      "Stops a task's run, and answers once it has ended, or withdraws a run that awaits approval.",
+      "Stops a task's run, and answers once it has ended, or withdraws a run that awaits approval, or the block's question about an existing folder (`existingFolder`), leaving the block as it was.",
     hints: ENTER,
   },
   ResetBlock: {
     name: "reset_block",
     title: "Reset a block",
     description:
-      "Puts a block back to idle: withdraws its outputs, and a run that awaits approval.",
+      "Puts a block back to idle: withdraws its outputs, a run that awaits approval, and its question about an existing folder.",
     hints: ENTER,
   },
   WaitForBlock: {
     name: "wait_for_block",
     title: "Wait for a block",
     description:
-      "Waits until a block is neither running nor awaiting approval, or `timeoutMillis` pass (at most 120000, 30000 if not given), then returns it as get_block does, with `timedOut`. Call it again while `timedOut` is true, with `logOffset` past the lines you have.",
+      "Waits until a block is neither running, awaiting approval, nor waiting for the person to say what to do with an existing folder, or `timeoutMillis` pass (at most 120000, 30000 if not given), then returns it as get_block does, with `timedOut`. Call it again while `timedOut` is true, with `logOffset` past the lines you have.",
     hints: READ,
   },
   GetOutputs: {

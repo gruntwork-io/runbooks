@@ -637,6 +637,13 @@ const runBlock = (
         return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors, s.secrets)
       case "AwaitingApproval":
         return { actual: "fail", message: "The run waits for an approval no one can give." }
+      // The block asks what to do with its folder, and only the person running the test can say.
+      case "ExistingFolder":
+        return {
+          actual: "fail",
+          message: `${result.path} is already there, and the step doesn't say what to do with it.`,
+          view: yield* s.client.GetBlock({ session: s.session, block }),
+        }
       case "Refused": {
         const view = yield* s.client.GetBlock({ session: s.session, block })
         const { reason } = result

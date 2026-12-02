@@ -51,6 +51,12 @@ export function ApprovalRequest({
         <strong>{asked(approval.action)}</strong>
       </p>
       <p>{consequence(approval.action)}</p>
+      {approval.existingFolder === "use" ? (
+        <p>
+          If the folder it makes is already there, it uses that folder as it is, and doesn't make it
+          again.
+        </p>
+      ) : null}
       <div className="block-approval-actions">
         {instructionMode ? (
           <p>Turn off instruction mode to approve it.</p>

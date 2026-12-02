@@ -22,6 +22,7 @@ import { Rpc, type RpcClient, type RpcClientError, RpcGroup, RpcMiddleware } fro
 import {
   BlockClass,
   BlockId,
+  ExistingFolderChoice,
   Gone,
   MachineEffect,
   RunbookPath,
@@ -501,11 +502,24 @@ export const Approval = Schema.Struct({
    * version, and the agent asks again. Absent for any other approval.
    */
   nextRunVersion: Schema.optionalKey(NextRunVersion),
+  /**
+   * For a run the agent said what to do with its folder for, if it is
+   * already there (`RunBlock`'s `existingFolder`): what it said, so the
+   * person approves that. An agent only ever says `use`. Absent for any
+   * other approval.
+   */
+  existingFolder: Schema.optionalKey(ExistingFolderChoice),
 }).check(
-  Schema.makeFilter((approval: { readonly action: string; readonly nextRunVersion?: string }) =>
-    approval.nextRunVersion !== undefined && approval.action !== "run"
-      ? "Expected a next run's version on a run's approval only."
-      : undefined,
+  Schema.makeFilter(
+    (approval: {
+      readonly action: string
+      readonly nextRunVersion?: string
+      readonly existingFolder?: string
+    }) =>
+      (approval.nextRunVersion !== undefined || approval.existingFolder !== undefined) &&
+      approval.action !== "run"
+        ? "Expected a next run's version, or what to do with an existing folder, on a run's approval only."
+        : undefined,
   ),
 )
 export type Approval = typeof Approval.Type
@@ -521,6 +535,14 @@ export const BlockAction = Schema.Literals([
 ])
 export type BlockAction = typeof BlockAction.Type
 
+/**
+ * The folder a task's run would make that is already there
+ * (`TaskBlock.makesRepository` in the block contract), as the block asks
+ * the person what to do with it (`BlockSummary.existingFolder`).
+ */
+export const ExistingFolder = Schema.Struct({ path: AbsolutePath })
+export type ExistingFolder = typeof ExistingFolder.Type
+
 export const BlockSummary = Schema.Struct({
   /** Normalized: hyphens become underscores. */
   block: BlockId,
@@ -532,6 +554,17 @@ export const BlockSummary = Schema.Struct({
   /** Absent for a display block, which has no lifecycle. */
   status: Schema.optionalKey(BlockStatus),
   approval: Schema.optionalKey(Approval),
+  /**
+   * Present while a task waits for the person to say what to do with the
+   * folder its run makes, which is already there. A RunBlock that says
+   * `existingFolder` answers it: `delete` (a person's only) or `use`.
+   * CancelBlock withdraws it, and the block is as it was before. It goes
+   * too, as an approval does, once the block would no longer start as it
+   * was asked: it ran, was reset or reloaded, a value or an output it
+   * reads changed, or it is blocked or hidden. While it is here, the
+   * block's actions hold `cancel`. A session saves none.
+   */
+  existingFolder: Schema.optionalKey(ExistingFolder),
   actions: Schema.Array(BlockAction),
   /**
    * Present while the block is hidden: its `ShownView.hidden`, by its id,
@@ -1595,6 +1628,13 @@ export const RunResult = Schema.Union([
    */
   Schema.TaggedStruct("AwaitingApproval", { approval: ApprovalId }),
   Schema.TaggedStruct("Refused", { reason: Refusal }),
+  /**
+   * Nothing started: the folder the run makes is already there, and the
+   * RunBlock didn't say what to do with it (`existingFolder`). The block
+   * asks the person (`BlockSummary.existingFolder`). Answered only once
+   * nothing refuses the run, and before an agent's run is asked approval.
+   */
+  Schema.TaggedStruct("ExistingFolder", { path: AbsolutePath }),
 ])
 export type RunResult = typeof RunResult.Type
 
@@ -2003,6 +2043,8 @@ export const ForbiddenReason = Schema.Literals([
   "watchReloads",
   /** `CloseSession` of a session a person opened: an agent closes only one an agent opened. */
   "openedByPerson",
+  /** `RunBlock` with `existingFolder: "delete"`: only a person deletes a folder. */
+  "deletesFolder",
 ])
 export type ForbiddenReason = typeof ForbiddenReason.Type
 
@@ -2084,7 +2126,8 @@ export const EngineEvent = Schema.Union([
    * what the session takes. A done or failed task can't run while a block
    * it waits for runs, or an `exclusive` block, and can again once that
    * block ends; a task hidden or shown again loses or gains `run`, and one
-   * an agent's run awaits approval for gains `cancel`. A change that moves
+   * an agent's run awaits approval for, or that asks what to do with an
+   * existing folder (`existingFolder`), gains `cancel`. A change that moves
    * the status too comes as that `BlockStatusChanged` alone, after which
    * the view has the actions.
    */
@@ -2140,6 +2183,15 @@ export const EngineEvent = Schema.Union([
   Schema.TaggedStruct("CredentialStartedOver", { block: BlockId }),
   Schema.TaggedStruct("ApprovalRequested", { approval: Approval }),
   Schema.TaggedStruct("ApprovalResolved", { approval: ApprovalId, approved: Schema.Boolean }),
+  /**
+   * The block's `existingFolder` (`BlockSummary.existingFolder`) came, or,
+   * absent here, went: answered with a run, withdrawn with CancelBlock, or
+   * no longer holding.
+   */
+  Schema.TaggedStruct("ExistingFolderChanged", {
+    block: BlockId,
+    existingFolder: Schema.optionalKey(ExistingFolder),
+  }),
   Schema.TaggedStruct("Warning", { warning: ConfigWarning }),
   /**
    * A run of `block` finished the session (`Finished`), in the step that
@@ -2944,14 +2996,28 @@ export class ConfirmValues extends Rpc.make("ConfirmValues", {
  * none, the run runs what the block's next run is when it starts.
  */
 export class RunBlock extends Rpc.make("RunBlock", {
-  payload: { ...block, nextRunVersion: Schema.optionalKey(NextRunVersion) },
+  payload: {
+    ...block,
+    nextRunVersion: Schema.optionalKey(NextRunVersion),
+    /**
+     * For a task that makes its repository's folder: what to do with that
+     * folder if it is already there, `delete` it and run, or `use` it as
+     * the run's result. It answers the block's `existingFolder`, and may be
+     * sent before there is one: it is done only if the folder is there.
+     * Without it, a run that meets the folder starts nothing
+     * (`RunResult.ExistingFolder`). An agent's `delete` is `Forbidden`
+     * (`deletesFolder`), whatever the block: only a person deletes a folder.
+     */
+    existingFolder: Schema.optionalKey(ExistingFolderChoice),
+  },
   success: RunResult,
   error: StartError,
 }) {}
 
 /**
  * Stops a task's run, and answers once what it started has ended or had its
- * grace. A run awaiting approval is withdrawn: `cancelled`. A stopped run
+ * grace. A run awaiting approval is withdrawn: `cancelled`. So is the
+ * block's `existingFolder`, which leaves the block as it was: `cancelled`. A stopped run
  * fails with `TaskCancelled`: the block is no longer done, whatever it was
  * before, and its view has the cancelled run's log, files and findings. A
  * run that replaced a done one keeps that run's outputs published
@@ -2965,7 +3031,10 @@ export class CancelBlock extends Rpc.make("CancelBlock", {
   error: ClassError,
 }) {}
 
-/** Back to idle: start over, create another. Withdraws the block's outputs, and a run awaiting approval. */
+/**
+ * Back to idle: start over, create another. Withdraws the block's outputs,
+ * a run awaiting approval, and its `existingFolder`.
+ */
 export class ResetBlock extends Rpc.make("ResetBlock", {
   payload: block,
   error: ClassError,
@@ -2988,7 +3057,11 @@ export class ReloadFiles extends Rpc.make("ReloadFiles", {
   error: Schema.Union([UnknownSession, UnknownBlock, Forbidden]),
 }) {}
 
-/** Returns once the block is not running or awaiting approval, or after `timeoutMillis`. */
+/**
+ * Returns once the block is not running, awaiting approval or waiting for
+ * the person to say what to do with an existing folder
+ * (`BlockSummary.existingFolder`), or after `timeoutMillis`.
+ */
 export class WaitForBlock extends Rpc.make("WaitForBlock", {
   payload: {
     ...block,
