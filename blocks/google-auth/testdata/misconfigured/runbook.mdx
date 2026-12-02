@@ -14,6 +14,16 @@ Each of these is a configuration error, which shows in the block's place.
 
 <GoogleAuth id="bad_prefix" title="A lower-case prefix" detectCredentials={[{ env: { prefix: "prod_" } }]} />
 
+`no_methods` lists no sign-in method, `unknown_method` names one GoogleAuth doesn't have, `tab_left_out` opens on a tab its `methods` leaves out, and `adc_left_out` looks in the Application Default Credentials, gcloud's own login, though it doesn't offer gcloud Config.
+
+<GoogleAuth id="no_methods" title="No method" methods={[]} />
+
+<GoogleAuth id="unknown_method" title="An unknown method" methods={["oauth", "adc"]} />
+
+<GoogleAuth id="tab_left_out" title="A tab left out" methods={["oauth"]} defaultTab="gcloud" />
+
+<GoogleAuth id="adc_left_out" title="gcloud's login left out" methods={["oauth"]} detectCredentials={["env", "adc"]} />
+
 <GoogleAuth id="half_a_client" title="An OAuth client ID alone" oauthClientId="fake-client.apps.example" />
 
 <GoogleAuth id="two_clients" title="An OAuth client two ways" oauthClientId="fake-client.apps.example" oauthClientSecret="fake-not-a-secret" oauthClientFile="~/client_secret.json" />

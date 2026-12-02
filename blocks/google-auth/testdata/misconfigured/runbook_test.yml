@@ -20,6 +20,18 @@ tests:
       - block: no_detection
         expect: config_error
         error_contains: "detectCredentials"
+      - block: no_methods
+        expect: config_error
+        error_contains: "it lists no method"
+      - block: unknown_method
+        expect: config_error
+        error_contains: 'it names "adc", which the block has no method for'
+      - block: tab_left_out
+        expect: config_error
+        error_contains: 'it is "gcloud", which methods leaves out'
+      - block: adc_left_out
+        expect: config_error
+        error_contains: '"adc" finds a gcloud Config login, which methods leaves out'
       - block: bad_prefix
         expect: config_error
         error_contains: "a prefix is upper-case letters, digits and `_`"

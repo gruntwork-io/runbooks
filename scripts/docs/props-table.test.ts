@@ -538,6 +538,21 @@ describe("the registry's tables", () => {
     })
   })
 
+  it("lists GoogleAuth's methods after defaultTab, naming each, and says the adc and gcloud sources need gcloud Config", () => {
+    const rows = rowsOf(registry, "GoogleAuth")
+    const names = rows.map((r) => r.name)
+    expect(names.indexOf("methods")).toBe(names.indexOf("defaultTab") + 1)
+    expect(row(rows, "methods")).toMatchObject({
+      type: "string[]",
+      default: undefined,
+      description:
+        'The sign-in methods the block offers, in the order its tabs show them: "service_account" (Service Account Key), "oauth" (Google Sign-In) or "gcloud" (gcloud Config). Without it, every one.',
+    })
+    expect(row(rows, "detectCredentials")?.description).toContain(
+      '`"adc"` and `"gcloud"` need `methods` to offer gcloud Config, and a block whose `methods` leaves it out looks in `["env"]` by default.',
+    )
+  })
+
   it("gives GitAuth's defaultTab no one default: the tab it opens on hangs on the provider and the host", () => {
     const tab = row(rowsOf(registry, "GitAuth"), "defaultTab")
     expect(tab).toMatchObject({ default: undefined })

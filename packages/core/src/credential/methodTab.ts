@@ -91,10 +91,17 @@ export const methodsIssues = (
             issue: `it is "${tab}", which methods leaves out: it is ${listed}, or methods names "${tab}" too`,
           },
         ]),
-    ...tied.map(({ source, method }) => ({
-      path: ["detectCredentials"],
-      issue: `"${source}" finds a ${methods[method] ?? method} login, which methods leaves out: take "${source}" out, or add "${method}" to methods`,
-    })),
+    ...[...new Set(tied.map(({ method }) => method))].map((method) => {
+      const sources = [
+        ...new Set(tied.flatMap((tie) => (tie.method === method ? [tie.source] : []))),
+      ]
+      const named = sources.map((source) => `"${source}"`)
+      const one = named.length === 1
+      return {
+        path: ["detectCredentials"],
+        issue: `${one ? named[0] : `${named.slice(0, -1).join(", ")} and ${named.at(-1)}`} ${one ? "finds" : "find"} a ${methods[method] ?? method} login, which methods leaves out: take ${one ? "it" : "them"} out, or add "${method}" to methods`,
+      }
+    }),
   ]
 }
 
