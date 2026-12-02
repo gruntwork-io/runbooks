@@ -264,9 +264,13 @@ describe("usage", () => {
   it("says what is wrong with a lock as each entry and what it should be, without the usage", async () => {
     writeLock({ ...lockOf(), cli: { ...lockOf().cli, "darwin-arm64": "zz" } })
     expect(await run(["pins"])).toBe(EXIT.usage)
-    expect(err).toEqual([
-      'resources/boilerplate.lock is not a lock:\n  Expected a string matching the RegExp ^[0-9a-f]{64}$\n    at ["cli"]["darwin-arm64"]',
-    ])
+    expect(err).toHaveLength(1)
+    const [said = ""] = err
+    expect(said.startsWith("resources/boilerplate.lock is not a lock:\n  ")).toBe(true)
+    expect(said).toContain("^[0-9a-f]{64}$")
+    expect(said).toContain('at ["cli"]["darwin-arm64"]')
+    expect(said).not.toContain("usage:")
+    expect(requests).toEqual([])
   })
 
   it("refuses a lock whose version is not one, such as a path", async () => {
@@ -362,19 +366,56 @@ describe("bump", () => {
 
   it("refuses to change a pin of the version the lock names, naming each one's old and new hash, and leaves the lock", async () => {
     const before = readFileSync(lockFile(), "utf8")
+    const swapped = new Set(["boilerplate_linux_amd64", "wasm_exec.js"])
     serveRelease("0.17.1", (asset) =>
-      asset === "boilerplate_linux_amd64"
-        ? `sha256:${sha256("a swapped linux CLI")}`
+      swapped.has(asset)
+        ? `sha256:${sha256(`swapped ${asset}`)}`
         : `sha256:${sha256(bytes(asset))}`,
     )
     expect(await run(["bump", "0.17.1"])).toBe(EXIT.mismatch)
-    expect(err[0]).toBe(
-      `boilerplate_linux_amd64: the API's digest is not the one resources/boilerplate.lock pins for gruntwork-io/boilerplate v0.17.1\n  pinned ${sha256(bytes("boilerplate_linux_amd64"))}\n  API    ${sha256("a swapped linux CLI")}`,
+    expect(err.slice(0, 2)).toEqual(
+      [...swapped].map(
+        (asset) =>
+          `${asset}: the API's digest is not the one resources/boilerplate.lock pins for gruntwork-io/boilerplate v0.17.1\n  pinned ${sha256(bytes(asset))}\n  API    ${sha256(`swapped ${asset}`)}`,
+      ),
     )
+    expect(err).toHaveLength(4)
     expect(stderr()).toContain(
       "resources/boilerplate.lock already pins gruntwork-io/boilerplate v0.17.1",
     )
     expect(err.at(-1)).toBe("resources/boilerplate.lock is unchanged.")
+    expect(readFileSync(lockFile(), "utf8")).toBe(before)
+  })
+
+  it.each([
+    ["0.10.0", "0.9.0", ": a downgrade"],
+    ["0.9.0", "0.10.0", ""],
+    ["0.17.1", "0.17.0", ": a downgrade"],
+    ["1.0.0", "0.17.1", ": a downgrade"],
+    ["0.17.1", "0.17.1-rc.1", ": a downgrade"],
+    ["0.17.1-rc.1", "0.17.1", ""],
+    ["0.17.1-rc.10", "0.17.1-rc.2", ""],
+    ["0.17.1-rc.2", "0.17.1-rc.10", ""],
+  ])(
+    "from %s to %s ends its first line with %p: by number, then a pre-release before its release",
+    async (from, to, note) => {
+      writeLock({ ...lockOf(), version: from })
+      serveRelease(to)
+      expect(await run(["bump", to])).toBe(EXIT.ok)
+      expect(err[0]).toBe(
+        `wrote resources/boilerplate.lock: gruntwork-io/boilerplate v${to}, from ${from}${note}`,
+      )
+    },
+  )
+
+  it("refuses a lock that is not one before it asks the API, and leaves it", async () => {
+    writeLock({ ...lockOf(), version: "not a version" })
+    const before = readFileSync(lockFile(), "utf8")
+    serveRelease("0.18.0")
+    expect(await run(["bump", "0.18.0"])).toBe(EXIT.usage)
+    expect(stderr()).toContain("resources/boilerplate.lock is not a lock:")
+    expect(stderr()).toContain('at ["version"]')
+    expect(requests).toEqual([])
     expect(readFileSync(lockFile(), "utf8")).toBe(before)
   })
 

@@ -25,7 +25,7 @@
  *   pin is checked against.
  * - bump: rewrites the lock with a release's digests, from the API, and
  *   prints each pin it changes, the old hash and the new, and says when the
- *   release is older than the lock's. The API is the only source of a
+ *   release is older than the lock's (`isOlder`). The API is the only source of a
  *   digest, with no checksums file to agree with it, so bump refuses to
  *   change a pin of the release the lock already names: a digest that
  *   changed under the same version is an asset swapped since the pin, which
@@ -439,7 +439,7 @@ async function bump(context: Context, version: string): Promise<number> {
   const from =
     version === before.version
       ? ", which it pinned already"
-      : `, from ${before.version}${compareVersions(version, before.version) < 0 ? ": a downgrade" : ""}`
+      : `, from ${before.version}${isOlder(version, before.version) ? ": a downgrade" : ""}`
   context.err(`wrote ${LOCK_FILE}: ${release}${from}`)
   for (const { asset, old, sha256 } of changed)
     context.err(`${asset}\n  was ${old}\n  now ${sha256}`)
@@ -447,8 +447,13 @@ async function bump(context: Context, version: string): Promise<number> {
   return EXIT.ok
 }
 
-/** Orders two versions as releases are: by number, then a pre-release before its release. */
-function compareVersions(a: string, b: string): number {
+/**
+ * Whether release `a` is older than `b`: by number, as 0.9.0 is older than
+ * 0.10.0, then a pre-release older than its release. Of two pre-releases of
+ * one version, neither is: their order takes semver's rules for each part,
+ * which the note isn't worth.
+ */
+function isOlder(a: string, b: string): boolean {
   const parse = (version: string) => {
     const [core = "", pre] = version.split(/-(.*)/s)
     return { numbers: core.split(".").map(Number), pre }
@@ -457,12 +462,9 @@ function compareVersions(a: string, b: string): number {
   const y = parse(b)
   for (let i = 0; i < 3; i++) {
     const difference = (x.numbers[i] ?? 0) - (y.numbers[i] ?? 0)
-    if (difference !== 0) return Math.sign(difference)
+    if (difference !== 0) return difference < 0
   }
-  if (x.pre === y.pre) return 0
-  if (x.pre === undefined) return 1
-  if (y.pre === undefined) return -1
-  return x.pre < y.pre ? -1 : 1
+  return x.pre !== undefined && y.pre === undefined
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
