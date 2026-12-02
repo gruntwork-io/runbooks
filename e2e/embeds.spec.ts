@@ -5,10 +5,11 @@
  * piece of the hardening goes:
  *
  * - a site's page loads in the web partition, sandboxed, with no Node and
- *   no preload, and runs its script;
+ *   no preload, and runs its script; one on localhost loads there too;
  * - a page in the runbook's assets/ folder loads in the local partition,
  *   its stylesheet and script with it, while the window's own session
- *   serves the same page only as bytes;
+ *   serves the same page only as bytes, and a site's page can't load its
+ *   stylesheet;
  * - its relay passes the page's embed messages to the window and the
  *   window's to the page, none from a frame inside it, and none back; a
  *   site's page reaches the window with none;
@@ -22,9 +23,10 @@
  *   take the keyboard focus.
  *
  * The site is a server of the test's own on 127.0.0.1, which records each
- * path it is asked for. The local page is the runbook's own Iframe of a page
- * in its assets/ folder. The window's page makes the vetting's other
- * attaches itself, as a page with a bug, or one a script took over, could.
+ * path it is asked for, and which a frame also reaches as localhost. The
+ * local page is the runbook's own Iframe of a page in its assets/ folder.
+ * The window's page makes the vetting's other attaches itself, as a page
+ * with a bug, or one a script took over, could.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
@@ -90,7 +92,10 @@ async function startSite(): Promise<{ origin: string; asked: string[]; close: ()
   return { origin: `http://127.0.0.1:${port}`, asked, close: () => server.close() }
 }
 
-/** A runbook in the test's output folder, with a form, a picture and a frame of `origin`'s page. */
+/** The site's origin, `http://127.0.0.1:<port>`, by the name localhost. */
+const onLocalhost = (origin: string) => origin.replace("127.0.0.1", "localhost")
+
+/** A runbook in the test's output folder, with a form, a picture and frames of `origin`'s pages. */
 function embedsRunbook(testInfo: TestInfo, origin: string): string {
   const runbook = testInfo.outputPath("embeds")
   fs.mkdirSync(path.join(runbook, "assets"), { recursive: true })
@@ -115,6 +120,8 @@ function embedsRunbook(testInfo: TestInfo, origin: string): string {
       "</Inputs>",
       "",
       `<Iframe id="site" src="${origin}/page" title="A site" />`,
+      "",
+      `<Iframe id="localhost" src="${onLocalhost(origin)}/on-localhost" title="A localhost page" />`,
       "",
       '<Iframe id="local" src="./assets/site/index.html" title="A local page" />',
       "",
@@ -163,6 +170,19 @@ const inGuest = (app: ElectronApplication, prefix: string, code: string): Promis
       return guest.executeJavaScript(script, true) as Promise<unknown>
     },
     [prefix, code] as const,
+  )
+
+/** Whether the guest whose URL starts with `prefix` loads the stylesheet at `href`, added to its page. */
+const stylesheetLoads = (app: ElectronApplication, prefix: string, href: string) =>
+  inGuest(
+    app,
+    prefix,
+    `new Promise((loaded) => {
+      const link = Object.assign(document.createElement("link"), { rel: "stylesheet", href: ${JSON.stringify(href)} })
+      link.onload = () => loaded(true)
+      link.onerror = () => loaded(false)
+      document.head.append(link)
+    })`,
   )
 
 /** Has the window's page add a `<webview>` with these attributes, as a page with a bug could. */
@@ -313,6 +333,31 @@ test.describe("embedded pages", () => {
         )
       expect(await typeOn("persist:embed-local")).toBe("text/html")
       expect(await typeOn(undefined)).toBe("application/octet-stream")
+    })
+  })
+
+  test("a page on localhost loads in the web partition, which can't load a stylesheet of the runbook's that the local partition loads", async ({
+    launch,
+  }, testInfo) => {
+    await withSite(launch, testInfo, async ({ app, page, origin }) => {
+      const localhost = onLocalhost(origin)
+      const block = page.locator("#runbook-block-localhost")
+      await expect(block.getByTestId("iframe-location")).toHaveText(new URL(localhost).host)
+      await block.getByRole("button", { name: "Load page" }).click()
+      await expect.poll(() => inGuest(app, localhost, "document.title").catch(() => "")).toBe("ran")
+      expect(await guestsOf(app)).toMatchObject([
+        { url: `${localhost}/on-localhost`, partition: "persist:embed-web" },
+      ])
+
+      // Only the local partition's session serves runbook-asset://.
+      const local = `runbook-asset://${await sessionHost(page)}/site/index.html`
+      await page.locator("#runbook-block-local").getByRole("button", { name: "Load page" }).click()
+      await expect
+        .poll(() => inGuest(app, local, "document.readyState").catch(() => ""))
+        .toBe("complete")
+      const stylesheet = new URL("style.css", local).href
+      expect(await stylesheetLoads(app, local, stylesheet)).toBe(true)
+      expect(await stylesheetLoads(app, localhost, stylesheet)).toBe(false)
     })
   })
 
