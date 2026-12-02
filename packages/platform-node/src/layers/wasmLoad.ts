@@ -67,25 +67,162 @@ interface GoCtor {
   }
 }
 
-/** Loads the WASM in `wasm.folder` into this thread. A failure says the folder and what to do. */
-export async function loadWasm({
-  folder,
-  whenMissing,
-}: Pick<BoilerplateWasm, "folder" | "whenMissing">): Promise<BoilerplateExports> {
+/** A call Go's `syscall` makes that its file system does not do, as wasm_exec.js fails one. */
+const notImplemented = (...args: ReadonlyArray<unknown>): void => {
+  const callback = args.at(-1)
+  if (typeof callback === "function")
+    callback(Object.assign(new Error("not implemented"), { code: "ENOSYS" }))
+}
+
+/**
+ * The file system Go's `syscall` package reads in the WASM
+ * (`globalThis.fs`), set before wasm_exec.js, which makes its own only when
+ * none is set. Its own prints what Go writes, to stdout or stderr alike,
+ * with console.log, and a worker's console.log is this process's stdout:
+ * a render that ran Go out of memory wrote "runtime: out of memory" there,
+ * among the JSON-RPC `runbooks mcp` speaks. Here a write goes nowhere and
+ * says it was written; every other call fails as not implemented (ENOSYS),
+ * as wasm_exec.js's do, so a template opens no file.
+ */
+export const GO_FS = {
+  // Go's `syscall` reads these when it starts, as numbers; no call takes them.
+  constants: {
+    O_WRONLY: -1,
+    O_RDWR: -1,
+    O_CREAT: -1,
+    O_TRUNC: -1,
+    O_APPEND: -1,
+    O_EXCL: -1,
+    O_DIRECTORY: -1,
+  },
+  writeSync: (_fd: number, buffer: Uint8Array): number => buffer.length,
+  write: (
+    _fd: number,
+    _buffer: Uint8Array,
+    _offset: number,
+    length: number,
+    _position: number | null,
+    callback: (error: Error | null, written: number) => void,
+  ): void => callback(null, length),
+  fsync: (_fd: number, callback: (error: Error | null) => void): void => callback(null),
+  ...Object.fromEntries(
+    [
+      "chmod",
+      "chown",
+      "close",
+      "fchmod",
+      "fchown",
+      "fstat",
+      "ftruncate",
+      "lchown",
+      "link",
+      "lstat",
+      "mkdir",
+      "open",
+      "read",
+      "readdir",
+      "readlink",
+      "rename",
+      "rmdir",
+      "stat",
+      "symlink",
+      "truncate",
+      "unlink",
+      "utimes",
+    ].map((name) => [name, notImplemented]),
+  ),
+}
+
+/** A WASM page's bytes: memory grows a page at a time. */
+const PAGE_BYTES = 65_536
+
+/** The unsigned LEB128 number at `at` in `bytes`, and where the next byte starts. */
+function readU32(bytes: Uint8Array, at: number): readonly [number, number] {
+  let value = 0
+  for (let next = at, shift = 0; ; shift += 7) {
+    const byte = bytes[next++]
+    if (byte === undefined || shift > 28) throw new Error("The boilerplate WASM is cut short.")
+    value += (byte & 0x7f) * 2 ** shift
+    if ((byte & 0x80) === 0) return [value, next]
+  }
+}
+
+/** `value` as unsigned LEB128. */
+function u32(value: number): number[] {
+  const out: number[] = []
+  for (let left = value; ;) {
+    const low = left % 128
+    left = Math.floor(left / 128)
+    if (left === 0) return [...out, low]
+    out.push(low | 0x80)
+  }
+}
+
+/**
+ * The WASM module `bytes` with the most its memory may grow to at most
+ * `maxBytes`, rounded down to whole pages: the memory section's limits
+ * given a maximum, or a lower one. Past it, Go's allocator gets no more
+ * memory and its program stops, as it does at the 4 GiB a module without
+ * one may take. A module whose memory is not its own one, or starts past
+ * `maxBytes`, is refused.
+ */
+export function withMemoryCap(bytes: Uint8Array, maxBytes: number): Uint8Array {
+  const capPages = Math.floor(maxBytes / PAGE_BYTES)
+  for (let at = 8; at < bytes.length;) {
+    const id = bytes[at]
+    const [size, content] = readU32(bytes, at + 1)
+    const end = content + size
+    if (id === 5) {
+      const [count, flagsAt] = readU32(bytes, content)
+      const flags = bytes[flagsAt]
+      if (count !== 1 || (flags !== 0 && flags !== 1))
+        throw new Error("The boilerplate WASM's memory is not one Runbooks can bound.")
+      const [min, maxAt] = readU32(bytes, flagsAt + 1)
+      const max = flags === 1 ? readU32(bytes, maxAt)[0] : undefined
+      if (min > capPages)
+        throw new Error(
+          `The boilerplate WASM starts with ${min * PAGE_BYTES} bytes of memory, more than the ${maxBytes} it may use.`,
+        )
+      // One memory (1), with a maximum (1), its minimum, its maximum.
+      const section = [1, 1, ...u32(min), ...u32(Math.min(max ?? capPages, capPages))]
+      const head = [5, ...u32(section.length), ...section]
+      const capped = new Uint8Array(at + head.length + bytes.length - end)
+      capped.set(bytes.subarray(0, at))
+      capped.set(head, at)
+      capped.set(bytes.subarray(end), at + head.length)
+      return capped
+    }
+    at = end
+  }
+  throw new Error("The boilerplate WASM has no memory of its own for Runbooks to bound.")
+}
+
+/**
+ * Loads the WASM in `wasm.folder` into this thread, its memory bounded by
+ * `maxMemoryBytes` when given (`withMemoryCap`). A failure says the folder
+ * and what to do.
+ */
+export async function loadWasm(
+  { folder, whenMissing }: Pick<BoilerplateWasm, "folder" | "whenMissing">,
+  maxMemoryBytes?: number,
+): Promise<BoilerplateExports> {
   const wasmExecPath = path.join(folder, "wasm_exec.js")
   const wasmPath = path.join(folder, "boilerplate-full.wasm.br")
 
   const read = async () => {
+    Object.assign(globalThis, { fs: GO_FS })
     // Importing wasm_exec.js sets globalThis.Go as a side effect.
     await import(wasmExecPath)
     return decompress(await fs.readFile(wasmPath))
   }
-  const wasmBytes = await read().catch((err: unknown) => {
+  const decompressed = await read().catch((err: unknown) => {
     throw new Error(
       `Runbooks could not load the boilerplate WASM in "${folder}": ${errorMessage(err)}. ${whenMissing}`,
       { cause: err },
     )
   })
+  const wasmBytes =
+    maxMemoryBytes === undefined ? decompressed : withMemoryCap(decompressed, maxMemoryBytes)
 
   const GoConstructor = (globalThis as { Go?: GoCtor }).Go
   if (!GoConstructor) {

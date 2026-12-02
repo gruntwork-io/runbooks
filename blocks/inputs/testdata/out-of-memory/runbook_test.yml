@@ -1,0 +1,11 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: keeps-the-default
+    steps:
+      - block: config
+        expect: success
+      - block: use
+        expect: success

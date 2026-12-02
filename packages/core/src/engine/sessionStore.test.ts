@@ -18,7 +18,7 @@ import {
 } from "../test-utils/TestSessionDatabase.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
-import { GeneratedHash, SessionId, SessionsUnreadable } from "./protocol.ts"
+import { GeneratedHash, LIMITS, SessionId, SessionsUnreadable } from "./protocol.ts"
 import {
   MAX_EXPIRED_PER_START,
   MAX_KEPT_SESSIONS,
@@ -274,6 +274,24 @@ describe("saving a session", () => {
     expect(warnings).toEqual([
       "This system offers no encryption now, so sessions are saved without their values, runs or credentials.",
     ])
+  })
+
+  it("saves a form's values at the most a form may hold (`LIMITS.maxValuesChars`)", async () => {
+    const database = memorySessionDatabase()
+    const most = values({ a: "" })
+    const payload = {
+      values: { a: "x".repeat(LIMITS.maxValuesChars - JSON.stringify(most.payload).length) },
+    }
+    expect(JSON.stringify(payload).length).toBe(LIMITS.maxValuesChars)
+    const { warnings } = await withStore(
+      Effect.gen(function* () {
+        const saver = yield* keep()
+        yield* saver.put(blockId("form"), { kind: "values", payload }, {})
+      }),
+      { database },
+    )
+    expect(warnings).toEqual([])
+    expect(database.events()).toHaveLength(1)
   })
 
   it(`does not save a state over ${MAX_SAVED_PAYLOAD_CHARS} characters, and drops the one it replaced`, async () => {

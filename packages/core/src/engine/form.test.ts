@@ -282,6 +282,9 @@ describe("a form's problems", () => {
       field("bucket", { default: "{{ .Project | upper }}-state" }),
       field("hosts", { default: "{{ range .Envs }}{{ . }},{{ else }}none{{ end }}" }),
       field("owner", { default: '{{ with .Team }}{{ . }}{{ end }}{{/* end */}}{{ "end" }}' }),
+      // A `define` and a `block` each take an `end` too.
+      field("named", { default: '{{ define "x" }}a{{ end }}{{ template "x" }}' }),
+      field("kept", { default: '{{ block "y" . }}b{{ end }}' }),
       field("tags", { type: "list", default: ["fixed", "{{ .Env }}-{{ .Env"] }),
       // No `}}` at all: a plain default, as today's app reads one.
       field("note", { default: "{{ .Env" }),
@@ -301,6 +304,44 @@ describe("a form's problems", () => {
       unpaired("extra"),
       unpaired("stray"),
     ])
+  })
+
+  it("are a linked default of more parts than a value may hold, and a typed one is refused, or kept as typed when a saved session holds it", () => {
+    const most = Array.from({ length: LIMITS.maxValues }, (_, n) => `{{ .Region }}-${n}`)
+    const many = [...most, "{{ .Region }}-last"]
+    const too = `holds ${LIMITS.maxValues + 1} parts in {{ }}, more than the ${LIMITS.maxValues} a value may hold.`
+    expect(
+      problemsOf(
+        toyFormSpec([
+          field("Region", { default: "us" }),
+          field("Most", { type: "list", default: most }),
+          field("Many", { type: "list", default: many }),
+        ]),
+      ),
+    ).toEqual([`The default of the field "Many" ${too}`])
+    const form = formOf(
+      toyFormSpec([field("Region", { default: "us" }), field("Tags", { type: "list" })]),
+    )
+    const asked: string[] = []
+    const sources: FormSources = {
+      ...NONE,
+      render: (template, variables) => {
+        asked.push(template)
+        return toyRender(template, variables)
+      },
+    }
+    const typed = enter(form, { Tags: many }, "agent", sources)
+    expect(typed.rejected).toEqual({ Tags: `"Tags" ${too}` })
+    expect(viewOf(typed.form, "Tags")?.value).toBeUndefined()
+    const fits = enter(form, { Tags: most }, "agent", sources).form
+    expect(viewOf(fits, "Tags")?.parts).toHaveLength(LIMITS.maxValues)
+    // A session saved before the limit: as typed, no part read.
+    const restored = restoreValues(form, { values: { Region: "us", Tags: many } })
+    const view = viewOf(restored, "Tags", sources)
+    expect(view?.value).toEqual({ _tag: "Shown", value: many })
+    expect([view?.resolvedValue, view?.parts]).toEqual([undefined, undefined])
+    expect(given(restored, sources)).toMatchObject({ Tags: many })
+    expect(asked).toEqual([])
   })
 
   it("are a linked default that reads itself, by name or through the fields it reads, a function's too", () => {
@@ -624,8 +665,10 @@ describe("a linked default", () => {
   it("reads each value once, however often it names it, and stops at the most it may hold", () => {
     const [many] = formOf(toyFormSpec([field("many")]))
     let reads = 0
-    const big = hold(false, ["z".repeat(100_000)])
-    const linked = linkedValue(many!.field, "{{ .big }}".repeat(20_000), {
+    // As many parts as a value may hold, each over its share of the characters.
+    const share = Math.ceil(LIMITS.maxValuesChars / LIMITS.maxValues) + 1
+    const big = hold(false, "z".repeat(share))
+    const linked = linkedValue(many!.field, "{{ .big }}".repeat(LIMITS.maxValues), {
       field: () => {
         reads++
         return { _tag: "Ready", value: big }
@@ -637,14 +680,18 @@ describe("a linked default", () => {
     expect(linked).toEqual({ _tag: "Failed", error: tooLong })
     expect(reads).toBe(1)
     let outputReads = 0
-    const fromOutputs = linkedValue(many!.field, "{{ .outputs.list.big }}".repeat(20_000), {
-      field: () => undefined,
-      output: () => {
-        outputReads++
-        return hold(false, "z".repeat(100_000))
+    const fromOutputs = linkedValue(
+      many!.field,
+      "{{ .outputs.list.big }}".repeat(LIMITS.maxValues),
+      {
+        field: () => undefined,
+        output: () => {
+          outputReads++
+          return hold(false, "z".repeat(share))
+        },
+        render: toyRender,
       },
-      render: toyRender,
-    })
+    )
     expect(fromOutputs).toEqual({ _tag: "Failed", error: tooLong })
     expect(outputReads).toBe(1)
   })
@@ -743,13 +790,53 @@ describe("a function in a default", () => {
     expect(given(reset)).toMatchObject({ Shout: "WORLD!" })
   })
 
-  it("is the field's error when it can't render, as any default is", () => {
-    expect(fieldErrors(formOf(spec), NONE)).toEqual([
+  it("is kept as written when it can't render, as a typed value is, with no error, and none of the renderer's words", () => {
+    const form = formOf(spec)
+    expect(fieldErrors(form, NONE)).toEqual([])
+    expect(given(form)).toMatchObject({ Broken: "{{ .Name | lower }}" })
+    expect(viewOf(form, "Broken")).toMatchObject({
+      value: { _tag: "Shown", value: "{{ .Name | lower }}" },
+      linkedDefault: true,
+    })
+    expect([viewOf(form, "Broken")?.resolvedValue, viewOf(form, "Broken")?.parts]).toEqual([
+      undefined,
+      undefined,
+    ])
+    // Only the string with the part kept: the rest renders, and a read that fails is still an error.
+    const mixed = formOf(
+      toyFormSpec([
+        field("Name", { default: "world" }),
+        field("Hosts", { type: "list", default: ["{{ .Name | lower }}", "{{ .Name }}.example"] }),
+        field("Gone", { default: "{{ .Name | lower }}-{{ .outputs.make.id }}" }),
+        field("Missing", { type: "list", default: ["{{ .Name | lower }}", "{{ .Nope }}"] }),
+      ]),
+    )
+    const ran = { ...NONE, output: () => undefined }
+    expect(given(mixed, ran)).toMatchObject({ Hosts: ["{{ .Name | lower }}", "world.example"] })
+    expect(fieldErrors(mixed, ran)).toEqual([
+      ["Gone", "The default reads .outputs.make.id, which make did not give."],
       [
-        "Broken",
-        "The default could not be rendered: template: value:1: can't render 19 characters.",
+        "Missing",
+        'The default reads .Nope, but no field of this form, or of the forms it reads, is named "Nope".',
       ],
     ])
+    // The renderer's words may quote a secret a part read: nothing shows them.
+    const secret = formOf(
+      toyFormSpec([
+        field("Token", { sensitive: true, default: "tok-SECRET-1234" }),
+        field("Url", { default: "{{ .Token | lower }}" }),
+      ]),
+    )
+    const quoting: FormSources = {
+      ...NONE,
+      render: (_template, variables) => ({
+        _tag: "Failed",
+        error: `template: can't lower ${String(variables.Token)}`,
+      }),
+    }
+    expect(fieldErrors(secret, quoting)).toEqual([])
+    expect(JSON.stringify(fieldViews(secret, quoting))).not.toContain("SECRET-1234")
+    expect(given(secret, quoting)).toMatchObject({ Url: "{{ .Token | lower }}" })
   })
 })
 
@@ -795,7 +882,6 @@ describe("a value typed with `{{ }}` in it", () => {
       '{{ env "HOME" }}',
       "{{ .Name | lower }}",
       '{{ "{{ .Name }}" }}',
-      "{{ .Greeting }}-again",
     ]) {
       const form = typed({ Greeting: value })
       expect(given(form)).toMatchObject({ Greeting: value })
@@ -803,6 +889,66 @@ describe("a value typed with `{{ }}` in it", () => {
       expect(fieldErrors(form, NONE)).toEqual([])
       expect(isReadable(form, NONE)).toBe(true)
     }
+  })
+
+  it("that reads itself, or a field whose template reads it, is an error, and so is each that reads one, whichever is read first", () => {
+    const specs = {
+      Typed: field("Typed"),
+      Dflt: field("Dflt", { default: "{{ .Typed }}-d" }),
+      Reader: field("Reader", { default: "{{ .Dflt }}+" }),
+      One: field("One"),
+      Two: field("Two"),
+      Self: field("Self"),
+      Kept: field("Kept"),
+      Fine: field("Fine", { default: "fine" }),
+    }
+    const loop = `: a value can't read itself, or a field whose template reads it.`
+    const hasError = (name: string) => `The default reads "${name}", which has an error.`
+    for (const order of [
+      ["Typed", "Dflt", "Reader", "One", "Two", "Self", "Kept", "Fine"],
+      ["Reader", "Kept", "Dflt", "Typed", "Self", "Two", "One", "Fine"],
+      ["Dflt", "Two", "Reader", "Fine", "Kept", "Self", "One", "Typed"],
+    ] as const) {
+      const form = enter(
+        formOf(toyFormSpec(order.map((name) => specs[name]))),
+        {
+          Typed: "{{ .Dflt }}!",
+          // Two typed values that read each other: both are on the loop.
+          One: "{{ .Two }}",
+          Two: "{{ .One }}",
+          Self: "{{ .Self }}-again",
+          // A typed value that reads one with an error stays as typed, as one that can't render does.
+          Kept: "{{ .Typed }}",
+        },
+        "person",
+        NONE,
+      ).form
+      const errors = Object.fromEntries(fieldErrors(form, NONE))
+      expect(errors).toEqual({
+        Typed: `The value reads "Dflt", which reads "Typed"${loop}`,
+        Dflt: hasError("Typed"),
+        Reader: hasError("Dflt"),
+        One: `The value reads "Two", which reads "One"${loop}`,
+        Two: `The value reads "One", which reads "Two"${loop}`,
+        Self: `The value reads "Self"${loop}`,
+      })
+      expect(given(form)).toMatchObject({ Kept: "{{ .Typed }}", Fine: "fine" })
+      expect(viewOf(form, "Typed")?.parts).toBeUndefined()
+    }
+  })
+
+  it("stays as typed when an output it reads holds a `{{ }}`, as today's does, where a default takes the output as data", () => {
+    const form = formOf(
+      toyFormSpec([field("Greeting"), field("Linked", { default: "{{ .outputs.make.text }}!" })]),
+    )
+    const braces: FormSources = { ...NONE, output: () => hold(false, "a{{ .x }}c") }
+    const held = enter(form, { Greeting: "{{ .outputs.make.text }}!" }, "person", braces).form
+    expect(given(held, braces)).toEqual({
+      Greeting: "{{ .outputs.make.text }}!",
+      Linked: "a{{ .x }}c!",
+    })
+    expect(viewOf(held, "Greeting", braces)?.resolvedValue).toBeUndefined()
+    expect(fieldErrors(held, braces)).toEqual([])
   })
 
   it("is text when its `{{` is not a template's, and a sensitive field's is taken as typed", () => {
@@ -931,6 +1077,43 @@ describe("a field's template in parts", () => {
     expect(given(braces)).toMatchObject({ bucket: "{{ .Region }}-eu-state" })
   })
 
+  it("refuses an entry that takes the form's values, parts and all, past the most a saved session holds, whole, naming the limit", () => {
+    const form = formOf(spec)
+    const savedChars = (held: Form) => JSON.stringify(savedValuesOf(held)).length
+    // Room for a third of the limit's characters, three times over: parts entered one at a time.
+    const third = "x".repeat(Math.floor(LIMITS.maxValuesChars / 3) - 100)
+    const one = enterParts(form, { bucket: [{ key: "inputs.Project", value: third }] })
+    const two = enterParts(one.form, { bucket: [{ key: "inputs.Region", value: third }] })
+    const three = enter(two.form, { Project: third }, "agent", NONE)
+    expect([one.rejected, two.rejected, three.rejected]).toEqual([{}, {}, {}])
+    expect(savedChars(three.form)).toBeLessThanOrEqual(LIMITS.maxValuesChars)
+    const room = LIMITS.maxValuesChars - savedChars(three.form)
+    // Exactly at the limit: entered.
+    const full = enter(three.form, { Region: "y".repeat(room + 2) }, "person", NONE)
+    expect(full.rejected).toEqual({})
+    expect(savedChars(full.form)).toBe(LIMITS.maxValuesChars)
+    // One character past it, a value and a part sent together: neither entered.
+    const past = enter(full.form, { Region: "y".repeat(room + 3) }, "person", NONE, {
+      bucket: [{ key: "inputs.Region", value: `${third}z` }],
+    })
+    const tooMuch = (over: number) =>
+      `Not entered: the form's values would come to ${LIMITS.maxValuesChars + over} characters as JSON, more than the ${LIMITS.maxValuesChars} a form's values may hold.`
+    expect(past.rejected).toEqual({ Region: tooMuch(2), bucket: tooMuch(2) })
+    expect(past.form).toBe(full.form)
+    // A field's own refusal stays its own.
+    const own = enter(
+      full.form,
+      { Nope: "y".repeat(room + 3), Region: "y".repeat(room + 3) },
+      "person",
+      NONE,
+    )
+    expect(own.rejected).toEqual({ Nope: 'The form has no field "Nope".', Region: tooMuch(1) })
+    // Less is entered: a part taken out, a shorter value.
+    const less = enterParts(full.form, { bucket: [{ key: "inputs.Region", value: null }] })
+    expect(less.rejected).toEqual({})
+    expect(savedChars(less.form)).toBeLessThan(LIMITS.maxValuesChars)
+  })
+
   it("shares a value entered for a part with each part that reads the same, as today's chips do", () => {
     const form = formOf(
       toyFormSpec([
@@ -1002,13 +1185,50 @@ describe("a field's template in parts", () => {
         ],
       },
     ])
-    expect(piece(form, "Fixed", 0)).toMatchObject({ label: "Set automatically" })
+    const fixed: FormSources = {
+      ...NONE,
+      render: (template, variables) =>
+        template === '{{ "x" | upper }}'
+          ? { _tag: "Rendered", text: "X" }
+          : toyRender(template, variables),
+    }
+    expect(viewOf(form, "Fixed", fixed)?.parts?.[0]?.value[0]).toMatchObject({
+      label: "Set automatically",
+    })
     const key = "={{ .Name | upper }}!"
     const typed = enterParts(form, { Shout: [{ key, value: "hey" }] }).form
     expect(given(typed)).toMatchObject({ Shout: "hey" })
     expect(given(enterParts(typed, { Shout: [{ key, value: null }] }).form)).toMatchObject({
       Shout: "WORLD!",
     })
+  })
+
+  it("names the first block a part that reads more waits for, in the order written, then the next, and the field each", () => {
+    const form = formOf(
+      toyFormSpec([
+        field("pair", { default: '{{ printf "%s-%s" .outputs.zeta.a .outputs.alpha.b }}' }),
+      ]),
+    )
+    const waiting = (block: string, key: string) => ({ _tag: "Waiting", block, key })
+    const ran = new Map<string, string>()
+    const sources: FormSources = {
+      ...NONE,
+      output: (block, key) => {
+        const value = ran.get(`${block}.${key}`)
+        return value === undefined ? "notRun" : hold(false, value)
+      },
+    }
+    const state = (): unknown => {
+      const first = viewOf(form, "pair", sources)?.parts?.[0]?.value[0]
+      return first?._tag === "Part" ? first.state : first
+    }
+    expect(state()).toEqual(waiting("zeta", "a"))
+    expect(viewOf(form, "pair", sources)?.unresolved).toEqual([
+      "Waits for zeta to run: the default reads its output a.",
+      "Waits for alpha to run: the default reads its output b.",
+    ])
+    ran.set("zeta.a", "z")
+    expect(state()).toEqual(waiting("alpha", "b"))
   })
 
   it("names the block and output a part waits for, and one entered in its place waits for nothing", () => {
@@ -1224,6 +1444,7 @@ describe("a field's template in parts", () => {
         field("plain"),
         field("token", { sensitive: true, default: "{{ .Project }}" }),
         field("fixed", { locked: true, default: "{{ .Project }}" }),
+        field("tucked", { hidden: true, default: "{{ .Project }}" }),
       ]),
     )
     const project = { key: "inputs.Project", value: "x" }
@@ -1231,6 +1452,7 @@ describe("a field's template in parts", () => {
       plain: [project],
       token: [project],
       fixed: [project],
+      tucked: [project],
       bucket: [project, { key: "inputs.Nope", value: "y" }],
       bukcet: [project],
     })
@@ -1238,11 +1460,13 @@ describe("a field's template in parts", () => {
       plain: '"plain" holds no template to enter a part of.',
       token: '"token" is sensitive: its parts are not shown, nor entered.',
       fixed: '"fixed" is read-only.',
+      // An x-hidden field is none a person or agent sees, as for its value.
+      tucked: 'The form has no field "tucked". Did you mean "bucket"?',
       bucket:
         'The template "bucket" holds has no part "inputs.Nope": it has "inputs.Project", "inputs.Region".',
       bukcet: 'The form has no field "bukcet". Did you mean "bucket"?',
     })
-    expect(given(after)).toMatchObject({ bucket: "acme-us-state" })
+    expect(given(after)).toMatchObject({ bucket: "acme-us-state", tucked: "acme" })
   })
 
   it("counts an agent's part as reviewed, and a person's change to one, or Reset of the field, as not", () => {
@@ -1276,6 +1500,17 @@ describe("a field's template in parts", () => {
     expect(given(moved)).toMatchObject({ bucket: "web-state" })
     expect(savedValuesOf(moved).parts).toEqual({ bucket: { "inputs.Project": "web" } })
     expect(savedValuesOf(formOf(spec))).not.toHaveProperty("parts")
+    // A sensitive field's parts are none to put back: no view shows them, nor enters one.
+    const secret = toyFormSpec([
+      field("Project", { default: "acme" }),
+      field("token", { sensitive: true, default: "{{ .Project }}-t" }),
+    ])
+    const kept = restoreValues(formOf(secret), {
+      values: { token: secret.fields[1]!.default! },
+      parts: { token: { "inputs.Project": "web" } },
+    })
+    expect(given(kept)).toMatchObject({ token: "acme-t" })
+    expect(savedValuesOf(kept)).not.toHaveProperty("parts")
   })
 
   it("gives the default for a field its showWhen hides, not the part entered in it, and the part again once shown", () => {

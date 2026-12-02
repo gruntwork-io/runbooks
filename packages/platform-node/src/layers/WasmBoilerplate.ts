@@ -278,6 +278,7 @@ export const wasmBoilerplate = (cli: BoilerplateCli) =>
                   message: err.message,
                   cause: err,
                   ...(err.kind === "tookTooLong" ? { tookTooLong: true as const } : {}),
+                  ...(err.millis === undefined ? {} : { millis: err.millis }),
                 }),
             ),
           ),

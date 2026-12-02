@@ -124,6 +124,8 @@ export class RenderError extends Data.TaggedError("RenderError")<{
    * (`BoilerplateRenderer.renderPreview`), and was stopped.
    */
   readonly tookTooLong?: true
+  /** How long it had the renderer to itself before it failed, in milliseconds, where the renderer times it. */
+  readonly millis?: number
 }> {}
 
 /**
@@ -159,6 +161,8 @@ export class WasmError extends Data.TaggedError("WasmError")<{
    */
   readonly kind: "structural" | "load" | "internal" | "tookTooLong"
   readonly cause?: unknown
+  /** How long a bounded render (`WasmRuntime.renderPreview`) had the runtime to itself before it failed, in milliseconds. */
+  readonly millis?: number
 }> {}
 
 // Session

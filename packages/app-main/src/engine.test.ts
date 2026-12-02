@@ -13,7 +13,7 @@ import {
 import { createServer } from "node:net"
 import os from "node:os"
 import path from "node:path"
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import type { CliInstaller } from "@runbooks/core/domain/system/cliInstaller"
@@ -161,6 +161,16 @@ const VENDORED_WASM = path.resolve(import.meta.dirname, "../../../resources/wasm
 const TYPED_FIXTURE = path.resolve(
   import.meta.dirname,
   "../../../blocks/inputs/testdata/typed-values",
+)
+
+/**
+ * Inputs' testdata: `derived`'s fields read its sensitive Token directly,
+ * through a function, as one part of several, or `mint`'s sensitive
+ * output, and `use` gets each in its env.
+ */
+const DERIVED_FIXTURE = path.resolve(
+  import.meta.dirname,
+  "../../../blocks/inputs/testdata/derived-secrets",
 )
 
 /** AwsAuth's testdata: `aws` looks in the environment for the fake's secret key. */
@@ -330,6 +340,55 @@ describe("the app's engine", () => {
       })),
     ])
   })
+
+  it("holds what a template comes to a secret wherever it reads one: a field directly, through a function, one part of several, entered over, or an output", async () => {
+    const SECRETS = ["tok-SECRET-1", "TYPED-SECRET-2", "out-SECRET-3"] as const
+    const derived = ["Direct", "Fn", "Printf", "Several", "Over", "Out", "OutFn"] as const
+    const seen = await withClient(
+      (client) =>
+        Effect.gen(function* () {
+          const session = yield* openTrusted(client, DERIVED_FIXTURE)
+          const recording = yield* Effect.forkChild(Stream.runCollect(client.Events({ session })))
+          const block = (id: string) => ({ session, block: Schema.decodeSync(BlockId)(id) })
+          yield* client.RunBlock(block("mint"))
+          yield* client.WaitForBlock({ ...block("mint"), timeoutMillis: 10_000 })
+          const set = yield* client.SetValues({
+            ...block("derived"),
+            values: {},
+            parts: { Over: [{ key: "inputs.Token", value: SECRETS[1] }] },
+          })
+          // Submitted, so a run reads it.
+          yield* client.RunBlock(block("derived"))
+          const form = yield* client.GetBlock(block("derived"))
+          const { shown } = yield* client.GetSession({ session })
+          // The third block.
+          const use = shown.find((view) => view.index === 2)
+          yield* client.CloseSession({ session })
+          return { set, form, use, events: yield* Fiber.join(recording) }
+        }),
+      { vendoredWasm: true },
+    )
+    expect(seen.set.rejected).toEqual({})
+    const hidden = { _tag: "Hidden" } as const
+    expect(
+      Object.fromEntries(
+        derived.map((name) => [
+          name,
+          seen.form.fields?.find((field) => field.name === name)?.resolvedValue,
+        ]),
+      ),
+    ).toEqual(Object.fromEntries(derived.map((name) => [name, hidden])))
+    expect(
+      seen.use?.nextRun?.env.map(({ name, parts }) => [
+        name,
+        parts.map((part) => (part._tag === "Reference" ? part.state : part)),
+      ]),
+    ).toEqual(derived.map((name) => [name.toUpperCase(), [hidden]]))
+    expect(seen.events.some(({ event }) => event._tag === "FieldsChanged")).toBe(true)
+    const told = JSON.stringify([seen.form, seen.use, seen.events])
+    for (const secret of [...SECRETS, "TOK-SECRET-1", "OUT-SECRET-3"])
+      expect(told).not.toContain(secret)
+  }, 30_000)
 
   it("opens a runbook from a URL with the RemoteRunbooks it is given, and none without", async () => {
     const asked: Array<string> = []

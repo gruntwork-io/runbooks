@@ -39,10 +39,17 @@ export type { BoilerplateWasm } from "./wasmLoad.ts"
 /**
  * The JS heap a render's worker may hold, in MB: past it, the thread ends,
  * and the render fails. The WASM's own memory, which Go's heap lives in, is
- * not the JS heap, and no limit bounds it while it renders: the engine's
- * time limit does, as far as two seconds of rendering can grow it.
+ * not the JS heap: `WORKER_WASM_BYTES` bounds it.
  */
 const WORKER_HEAP_MB = 256
+
+/**
+ * The most a worker's WASM memory may grow to, in bytes, which Go's heap
+ * lives in: past it, Go's program stops as it does when it runs out of
+ * memory, and the render fails. Without it a template could take the 4 GiB
+ * a WASM module may, and a default renders before trust.
+ */
+const WORKER_WASM_BYTES = 1024 * 1024 * 1024
 
 /**
  * The WASM memory, in bytes, past which a worker is ended once it renders:
@@ -89,7 +96,11 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
   }
   const start = (): Running => {
     const worker = new Worker(wasm.worker, {
-      workerData: { folder: wasm.folder, whenMissing: wasm.whenMissing },
+      workerData: {
+        folder: wasm.folder,
+        whenMissing: wasm.whenMissing,
+        maxMemoryBytes: WORKER_WASM_BYTES,
+      },
       resourceLimits: { maxOldGenerationSizeMb: WORKER_HEAP_MB },
     })
     // A thread that idles holds no process open; one a render waits on, by
@@ -129,6 +140,9 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
         worker.off("error", onError)
         worker.off("exit", onExit)
       }
+      // Timed from when the worker, loaded, takes it, as its time limit is.
+      const began = performance.now()
+      const millis = () => Math.round(performance.now() - began)
       // One render at a time, and a worker whose render was given up is
       // ended: any answer is this render's.
       const onMessage = (message: unknown) => {
@@ -139,10 +153,16 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
           case "Rendered":
             done()
             if (reply.memoryBytes > WORKER_RETIRE_BYTES) retire(running)
-            return resume(Effect.succeed({ text: reply.text, length: reply.length }))
+            return resume(
+              Effect.succeed({ text: reply.text, length: reply.length, millis: millis() }),
+            )
           case "Failed":
             done()
-            return resume(Effect.fail(new WasmError({ message: reply.message, kind: "internal" })))
+            return resume(
+              Effect.fail(
+                new WasmError({ message: reply.message, kind: "internal", millis: millis() }),
+              ),
+            )
           case "Stopped":
             return ended(reply.message)
           default: {
@@ -154,7 +174,7 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
       const ended = (message: string) => {
         done()
         retire(running)
-        resume(Effect.fail(new WasmError({ message, kind: "internal" })))
+        resume(Effect.fail(new WasmError({ message, kind: "internal", millis: millis() })))
       }
       const onError = (error: Error) => ended(failedWorker(error))
       const onExit = (code: number) => ended(endedWorker(code))
@@ -184,6 +204,7 @@ const workerRenderer = (wasm: BoilerplateWasm, lock: Semaphore.Semaphore) => {
                   new WasmError({
                     message: `The template took over ${millis} ms to render, and was stopped.`,
                     kind: "tookTooLong",
+                    millis,
                   }),
                 ),
               onSome: (text) => Effect.succeed(text),

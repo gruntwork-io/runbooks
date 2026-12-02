@@ -42,9 +42,11 @@ import {
   readTemplate,
   shapeOf,
   type TemplateRead,
+  tooManyParts,
+  unread,
   waitMessages,
 } from "./linked.ts"
-import type { FieldView, Origin } from "./protocol.ts"
+import { type FieldView, LIMITS, type Origin } from "./protocol.ts"
 import type { SavedValues } from "./sessionStore.ts"
 
 /** What a form reads beyond its own fields, for its templates and its options from outputs. */
@@ -215,8 +217,9 @@ function problemsOf(field: Field, description: TreeNode | undefined): ReadonlyAr
  * in the order the window draws them, or why it cannot be made: for each
  * field in `spec`'s order, a description nested too deep for the window to
  * draw (`markdownTree`), or a multiline field that is not a string; then
- * each linked default that can't be filled in, or reads itself
- * (`linkProblems`).
+ * each linked default that never renders as written (a `{{` left open,
+ * control actions that don't pair, more parts than a value may hold), or
+ * reads itself (`linkProblems`).
  */
 export function makeForm(spec: FormSpec): Result.Result<Form, ReadonlyArray<string>> {
   const parsed = spec.fields.map((field) => ({
@@ -387,24 +390,44 @@ function holdsOf(entry: Entry): Holds | undefined {
 }
 
 /**
+ * The typed values that read themselves, each with the fields it reads on
+ * the way back to itself, in order (`templatesOf`).
+ */
+type SelfReads = Map<string, ReadonlyArray<string>>
+
+/**
  * What a field's template comes to in `form`, with `sources`
  * (`readTemplate`): its linked default, or the value typed in it. A field
  * it reads by name is the form's own, as `readOwn` reads it, else one of
  * the forms its block reads. `linkProblems` refused a default that reads
- * itself, so a field met again on the way is one whose typed value reads
- * itself, or a default through it: it fails, and the typed value stays as
- * typed.
+ * itself, so a field met again on the way closes a loop through a typed
+ * value: each typed value on it is put in `found`, with the fields it
+ * reads back to itself, and one in `selfReads` fails as reading itself
+ * without reading a thing (`check`).
  */
 function templatesOf(
   form: Form,
   sources: FormSources,
   readOwn: (entry: Entry) => Linked<Held<FieldValue>>,
+  selfReads: SelfReads,
+  found: SelfReads,
 ): (entry: Entry, holds: Holds, asked: boolean) => TemplateRead {
   const done = new Map<string, TemplateRead>()
-  const linking = new Set<string>()
+  const linking: Array<{ readonly name: string; readonly holds: Holds }> = []
   const lookup: LinkLookup = {
     field: (name) => {
-      if (linking.has(name)) return { _tag: "Failed", error: "The default reads itself." }
+      const at = linking.findIndex((reading) => reading.name === name)
+      if (at !== -1) {
+        const loop = linking.slice(at)
+        loop.forEach((reading, from) => {
+          if (reading.holds !== "typed" || found.has(reading.name)) return
+          found.set(
+            reading.name,
+            [...loop.slice(from + 1), ...loop.slice(0, from + 1)].map((next) => next.name),
+          )
+        })
+        return { _tag: "Failed", error: "The value reads itself." }
+      }
       const own = form.find((entry) => entry.field.name === name)
       if (own === undefined) return sources.field(name)
       return readOwn(own)
@@ -427,12 +450,20 @@ function templatesOf(
     const entered = asked ? entry.entered : NONE_ENTERED
     const known = done.get(key)
     if (known !== undefined) return known
-    linking.add(field.name)
+    const loop = holds === "typed" ? selfReads.get(field.name) : undefined
+    if (loop !== undefined) {
+      const path = loop.map((name, at) => (at === 0 ? `"${name}"` : `which reads "${name}"`))
+      return unread(reveal(entry.value!), {
+        _tag: "Failed",
+        error: `The value reads ${path.join(", ")}: a value can't read itself, or a field whose template reads it.`,
+      })
+    }
+    linking.push({ name: field.name, holds })
     const read =
       holds === "default"
         ? readTemplate(field, field.default!, lookup, { entered })
         : readTemplate(field, reveal(entry.value!), lookup, { entered, typed: true })
-    linking.delete(field.name)
+    linking.pop()
     done.set(key, read)
     return read
   }
@@ -444,12 +475,39 @@ function templatesOf(
  * (`givenWhen`), for the `showWhen` of another field and for a linked
  * default that reads it (`readBy`) as for its readers. `linkProblems`
  * refused a loop through defaults and `showWhen`, so each field is
- * checked once, the first time it is read.
+ * checked once, the first time it is read. A typed value can read a field
+ * whose template reads it: each typed value on such a loop fails as
+ * reading itself, and its readers as reading a field with an error,
+ * whichever field is checked first, so the form is checked again with
+ * each one found failing until none is (`templatesOf`).
  */
 function check(form: Form, sources: FormSources): ReadonlyArray<Checked> {
+  const selfReads: SelfReads = new Map()
+  // Each pass but the last finds a typed value more: there are no more than the fields.
+  for (let pass = 0; ; pass++) {
+    const found: SelfReads = new Map()
+    const checked = checkOnce(form, sources, selfReads, found)
+    if (found.size === 0 || pass === form.length) return checked
+    for (const [name, loop] of found) selfReads.set(name, loop)
+  }
+}
+
+/** `check`, with the typed values known to read themselves failing (`selfReads`), and those it meets put in `found`. */
+function checkOnce(
+  form: Form,
+  sources: FormSources,
+  selfReads: SelfReads,
+  found: SelfReads,
+): ReadonlyArray<Checked> {
   const entries = new Map(form.map((entry) => [entry.field.name, entry]))
   const checked = new Map<string, Checked>()
-  const templates = templatesOf(form, sources, (entry) => readBy(checkedOf(entry)))
+  const templates = templatesOf(
+    form,
+    sources,
+    (entry) => readBy(checkedOf(entry)),
+    selfReads,
+    found,
+  )
   /**
    * What `entry` gives while it is asked for: what it holds, or what the
    * template it holds comes to (`holdsOf`); and while it is not: its
@@ -561,7 +619,10 @@ export type PartValues = Readonly<
  * A value that is a field's linked default as written puts the link back,
  * as a Reset does; any other is the value, `{{ }}` and all. Either takes
  * out each value entered in place of one of its parts. Then `parts` puts
- * each in place of its part (`enterParts`).
+ * each in place of its part (`enterParts`). What a person or agent
+ * entered, values and parts, comes to at most `LIMITS.maxValuesChars`
+ * characters as a saved session keeps it (`savedValuesOf`), so one always
+ * fits there: an entry past it is refused whole, naming the limit.
  */
 export function enter(
   form: Form,
@@ -589,12 +650,16 @@ export function enter(
       const hint = near === undefined ? "" : ` Did you mean "${near}"?`
       return [[name, `The form has no field "${name}".${hint}`]]
     }
-    const refusal = refusalOf(field, origin)
+    const refusal = refusalOf(field, origin) ?? tooManyFor(field, sent.get(name)!)
     return refusal === undefined ? [] : [[name, refusal]]
   })
   const valued = form.map((entry) => {
     const sentValue = sent.get(entry.field.name)
-    if (sentValue === undefined || refusalOf(entry.field, origin) !== undefined) return entry
+    if (
+      sentValue === undefined ||
+      (refusalOf(entry.field, origin) ?? tooManyFor(entry.field, sentValue)) !== undefined
+    )
+      return entry
     const value = fill(entry.field, sentValue)
     const changed =
       !sameValue(revealed(entry), value === undefined ? undefined : reveal(value)) ||
@@ -610,7 +675,21 @@ export function enter(
   const refused = new Map(rejected)
   for (const [name, reason] of withParts.rejected)
     refused.set(name, refused.has(name) ? `${refused.get(name)} ${reason}` : reason)
+  const chars = JSON.stringify(savedValuesOf(withParts.form)).length
+  if (chars > LIMITS.maxValuesChars) {
+    const tooMuch = `Not entered: the form's values would come to ${chars} characters as JSON, more than the ${LIMITS.maxValuesChars} a form's values may hold.`
+    for (const name of [...sent.keys(), ...Object.keys(parts)])
+      if (!refused.has(name)) refused.set(name, tooMuch)
+    return { form, rejected: Object.fromEntries(refused) }
+  }
   return { form: withParts.form, rejected: Object.fromEntries(refused) }
+}
+
+/** Why `field` may not hold `value`, a template with more parts than a value may hold (`tooManyParts`), if it is one. */
+function tooManyFor(field: Field, value: FieldValue): string | undefined {
+  if (field.sensitive || !isLinked(value)) return undefined
+  const many = tooManyParts(value)
+  return many === undefined ? undefined : `"${field.name}" ${many}`
 }
 
 /**

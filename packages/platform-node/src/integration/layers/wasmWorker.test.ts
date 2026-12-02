@@ -182,7 +182,7 @@ describe("a template's render, in a worker thread of its own", () => {
   // The whole text stays in the worker: only what a preview keeps crosses to this thread.
   it("posts back at most the characters asked for, with the whole text's length", async () => {
     const worker = new threads.Worker(WORKER, {
-      workerData: { folder: VENDORED, whenMissing: FETCH },
+      workerData: { folder: VENDORED, whenMissing: FETCH, maxMemoryBytes: 1024 * 1024 * 1024 },
     })
     try {
       const next = () =>
@@ -213,6 +213,36 @@ describe("a template's render, in a worker thread of its own", () => {
     }
   }, 20_000)
 
+  it("says how long each bounded render had the worker: not its wait behind another, and its limit for one stopped there", async () => {
+    const bounds = { timeLimitMillis: 400, maxChars: 10 }
+    const [stopped, queued, working] = await shared.runPromise(
+      Effect.gen(function* () {
+        const renderer = yield* BoilerplateRenderer
+        const [cut, waited] = yield* Effect.all(
+          [
+            Effect.flip(renderer.renderPreview(ENDLESS, {}, bounds)),
+            renderer.renderPreview('{{ "quick" }}', {}, bounds),
+          ],
+          { concurrency: "unbounded" },
+        )
+        const started = performance.now()
+        const long = yield* renderer.renderPreview(
+          "{{ range until 300000 }}x{{ end }}",
+          {},
+          { ...bounds, timeLimitMillis: LIMITS.previewTimeLimitMillis },
+        )
+        return [cut, waited, { ...long, wall: performance.now() - started }] as const
+      }),
+    )
+    expect(stopped).toMatchObject({ tookTooLong: true, millis: 400 })
+    expect(queued.text).toBe("quick")
+    // It waited 400 ms behind the endless one, and a fresh worker's load: none of it counted.
+    expect(queued.millis).toBeLessThan(200)
+    // One that renders for a while says so, within the time it took.
+    expect(working.millis).toBeGreaterThan(0)
+    expect(working.millis).toBeLessThanOrEqual(Math.ceil(working.wall))
+  }, 20_000)
+
   it("gives a preview its text cut at the engine's bound, and how much of the whole text it left out", async () => {
     const [bounded, view] = await shared.runPromise(
       Effect.gen(function* () {
@@ -234,7 +264,7 @@ describe("a template's render, in a worker thread of its own", () => {
         ] as const
       }),
     )
-    expect(bounded).toEqual({ text: "x".repeat(10), length: 1_000_000 })
+    expect(bounded).toEqual({ text: "x".repeat(10), length: 1_000_000, millis: expect.any(Number) })
     expect(view).toEqual({
       _tag: "Rendered",
       file: "million.txt",
@@ -272,6 +302,15 @@ describe("a template's render, in a worker thread of its own", () => {
     expect(workers.at(-1)?.ended).toBe(true)
     expect(await shared.runPromise(renderWith("{{ .a }}", { a: "next" }))).toBe("next")
     expect(workers.length).toBe(before + 1)
+  }, 20_000)
+
+  it("stops a render that would grow the WASM's memory past a worker's 1 GiB, as Go does out of memory", async () => {
+    // 1.5 GB of text: under the 4 GiB a WASM module may take, past a worker's bound.
+    const failed = await shared.runPromise(
+      Effect.flip(renderWith('{{ len (repeat 1500000000 "x") }}')),
+    )
+    expect(failed.message).toContain("as Go does when it runs out of memory")
+    expect(await shared.runPromise(renderWith("{{ .a }}", { a: "next" }))).toBe("next")
   }, 20_000)
 
   // A worker that answers a render as one that stopped did before this
