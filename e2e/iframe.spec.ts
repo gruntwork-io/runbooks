@@ -22,10 +22,10 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import type { ElectronApplication, Locator, Page } from "@playwright/test"
-import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
+import type { Locator, Page } from "@playwright/test"
+import { readFromMain } from "../electron/e2e/main-process.ts"
 import { inGuest } from "../electron/e2e/webview-guests.ts"
-import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
+import { expect, expectCleanRunbook, recordBrowserOpens, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
   fs.realpathSync(path.join(import.meta.dirname, "..", "blocks", "iframe", "testdata", name))
@@ -38,20 +38,6 @@ const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
  * when it is laid out inline, where the height doesn't apply.
  */
 const laidOutHeight = async (frame: Locator) => (await frame.boundingBox())?.height
-
-/** Has the app record each URL it would open in the browser, and returns a reader of that list. */
-async function recordBrowserOpens(app: ElectronApplication): Promise<() => Promise<unknown>> {
-  await runInMain(
-    app,
-    ({ shell }) => {
-      const opened: string[] = []
-      Object.assign(globalThis, { opened })
-      shell.openExternal = async (url) => void opened.push(url)
-    },
-    undefined,
-  )
-  return () => readFromMain(app, () => Reflect.get(globalThis, "opened"), undefined)
-}
 
 const GATE = "This page runs its own scripts. Load it only if you trust this runbook."
 

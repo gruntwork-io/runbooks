@@ -469,6 +469,16 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/embeds.spec.ts",
         test: LOCAL_GUEST,
+        asserts: 'expect(await inGuest(app, relay, added)).toEqual(["got", "post"])',
+      },
+      {
+        file: "e2e/embeds.spec.ts",
+        test: LOCAL_GUEST,
+        asserts: "expect(await guestsOf(app)).toMatchObject([localGuest, localGuest])",
+      },
+      {
+        file: "e2e/embeds.spec.ts",
+        test: LOCAL_GUEST,
         asserts: "expect(await opened()).toEqual([])",
       },
       {

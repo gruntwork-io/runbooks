@@ -549,3 +549,19 @@ export function patchedTestdata(
   }
   return copy
 }
+
+/** Has main record each URL it would open in the browser, and returns a reader of that list. */
+export async function recordBrowserOpens(
+  app: ElectronApplication,
+): Promise<() => Promise<unknown>> {
+  await runInMain(
+    app,
+    ({ shell }) => {
+      const opened: string[] = []
+      Object.assign(globalThis, { opened })
+      shell.openExternal = async (url) => void opened.push(url)
+    },
+    undefined,
+  )
+  return () => readFromMain(app, () => Reflect.get(globalThis, "opened"), undefined)
+}

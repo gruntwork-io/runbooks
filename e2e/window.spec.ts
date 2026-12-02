@@ -11,22 +11,8 @@ import fs from "node:fs"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import type { ElectronApplication } from "@playwright/test"
-import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
-import { expect, PAGE, runAsPage, test } from "./fixtures.ts"
-
-/** Has the app record each URL it would open in the browser, and returns a reader of that list. */
-async function recordBrowserOpens(app: ElectronApplication): Promise<() => Promise<unknown>> {
-  await runInMain(
-    app,
-    ({ shell }) => {
-      const opened: string[] = []
-      Object.assign(globalThis, { opened })
-      shell.openExternal = async (url) => void opened.push(url)
-    },
-    undefined,
-  )
-  return () => readFromMain(app, () => Reflect.get(globalThis, "opened"), undefined)
-}
+import { readFromMain } from "../electron/e2e/main-process.ts"
+import { expect, PAGE, recordBrowserOpens, runAsPage, test } from "./fixtures.ts"
 
 /**
  * How the OS confines the window's renderer process. macOS and Windows say

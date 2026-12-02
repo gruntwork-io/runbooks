@@ -5,6 +5,14 @@
  */
 import type { Page } from "@playwright/test"
 
+/**
+ * The bridge's name on the page's window: BRIDGE in
+ * packages/app-main/src/bridge.ts. The specs import nothing of the
+ * packages' (no-relative-import-across-packages), so this is a copy; `call`
+ * reads the bridge by it, so the specs that call fail if the two differ.
+ */
+export const BRIDGE = "engine"
+
 /** The preload's bridge, as the page holds it. */
 export interface Bridge {
   readonly send: (message: string) => void
@@ -28,9 +36,9 @@ export function call(
   payload: unknown = null,
 ): Promise<unknown> {
   return page.evaluate(
-    (sent) =>
+    ({ name, sent }) =>
       new Promise((resolve) => {
-        const bridge = Reflect.get(window, "engine") as Bridge
+        const bridge = Reflect.get(window, name) as Bridge
         const stop = bridge.onMessage((text) => {
           const message = JSON.parse(text)
           if (message._tag !== "Exit" || message.requestId !== sent.id) return
@@ -39,6 +47,6 @@ export function call(
         })
         bridge.send(JSON.stringify(sent))
       }),
-    request(id, tag, payload),
+    { name: BRIDGE, sent: request(id, tag, payload) },
   )
 }
