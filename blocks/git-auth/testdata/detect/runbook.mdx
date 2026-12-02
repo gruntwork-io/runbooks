@@ -33,6 +33,17 @@ Each script spells the token it makes or checks in two pieces, such as `"fake-gi
   detectCredentials={[{ block: "mint_token" }]}
 />
 
+`lab` waits for `mint_lab`, whose outputs hold a GitLab token and the instance it is for, `LAB_HOST` when the environment sets it. `lab` pins no instance, so one over plain `http://` gives it no token: only a block that pins that instance with `instanceUrl` and sets `allowPlainHttp` sends a token over http.
+
+<Command
+  id="mint_lab"
+  outputs={["GITLAB_TOKEN", "GITLAB_HOST"]}
+  command={`echo "sensitive:GITLAB_TOKEN=fake-gitlab-""token-0001" >> "$RUNBOOK_OUTPUT"
+echo "GITLAB_HOST=\${LAB_HOST:-gitlab.lab.example}" >> "$RUNBOOK_OUTPUT"`}
+/>
+
+<GitLabAuth id="lab" title="Sign in to the lab's GitLab" detectCredentials={[{ block: "mint_lab" }]} />
+
 `deploy` gets `github`'s token and host through `envFrom`, and only through it.
 
 <Command

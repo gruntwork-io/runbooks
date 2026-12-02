@@ -709,6 +709,67 @@ describe("the git provider's detection", () => {
     })
   })
 
+  // The human's ruling 10 (2026-12-02): "Plain-http GitLab instances:
+  // Refuse http:// unless the runbook explicitly opts in".
+  it("takes no token from a block's values for a GitLab instance over http://, in any case of the scheme, but at the instance the block pins", async () => {
+    const token = "fake-gitlab-token-0001"
+    for (const host of [
+      "http://gitlab.lab.example",
+      "HTTP://gitlab.lab.example",
+      "hTtP://gitlab.lab.example:8080",
+    ]) {
+      const { provider, seen } = await open({ settings: { providers: "gitlab" } })
+      expect(
+        await found(provider, [values("mint", { GITLAB_TOKEN: token, GITLAB_HOST: host })]),
+      ).toBe("none")
+      expect(seen.checks).toEqual([])
+    }
+    // The block pins it, which it can over http:// only with allowPlainHttp.
+    const lab = "http://gitlab.lab.example"
+    const pinned = await open({ settings: { providers: "gitlab", host: lab } })
+    expect(
+      await found(
+        pinned.provider,
+        [values("mint", { GITLAB_TOKEN: token, GITLAB_HOST: "HTTP://gitlab.lab.example" })],
+        pins({ provider: "gitlab", host: lab }),
+      ),
+    ).toMatchObject({ source: "mint", host: lab })
+    expect(pinned.seen.checks).toEqual([["gitlab", lab, token]])
+    // Over https, the values' instance is where the token goes.
+    const secure = await open({ settings: { providers: "gitlab" } })
+    expect(
+      await found(secure.provider, [
+        values("mint", { GITLAB_TOKEN: token, GITLAB_HOST: "gitlab.lab.example" }),
+      ]),
+    ).toMatchObject({ source: "mint", host: "https://gitlab.lab.example" })
+    expect(secure.seen.checks).toEqual([["gitlab", "https://gitlab.lab.example", token]])
+  })
+
+  it("takes no environment token whose host variable names a GitLab instance over http://, in any case, nor sends it to https:// there", async () => {
+    const token = "fake-gitlab-token-0001"
+    for (const GITLAB_HOST of ["http://gitlab.lab.example", "HTTP://gitlab.lab.example"]) {
+      const { provider, seen } = await open({
+        settings: { providers: "gitlab" },
+        environment: { GITLAB_TOKEN: token, GITLAB_HOST },
+      })
+      expect(await found(provider, [ENV])).toBe("none")
+      expect(
+        await found(
+          provider,
+          [ENV],
+          pins({ provider: "gitlab", host: "https://gitlab.lab.example" }),
+        ),
+      ).toBe("none")
+      expect(seen.checks).toEqual([])
+    }
+    const ci = await open({
+      settings: { providers: "gitlab" },
+      environment: { CI_GITLAB_TOKEN: token, CI_GITLAB_HOST: "http://gitlab.lab.example" },
+    })
+    expect(await found(ci.provider, [prefixed("CI_")])).toBe("none")
+    expect(ci.seen.checks).toEqual([])
+  })
+
   it("refuses a source, a pin or a requirement it doesn't have, before reading anything", async () => {
     const { provider, seen } = await open({
       environment: { GITHUB_TOKEN: "fake-github-token-0001" },

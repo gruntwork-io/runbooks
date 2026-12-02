@@ -172,7 +172,7 @@ A token from the environment belongs to one host, and the block never sends it t
 
 - `GITHUB_TOKEN` and `GH_TOKEN` belong to the host `GH_HOST` names when that is `github.com` or a GHE.com tenant, and to `github.com` otherwise.
 - `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN` belong only to the Enterprise Server host `GH_HOST` names.
-- `GITLAB_TOKEN` and `GITLAB_ACCESS_TOKEN` (and, unprefixed, `OAUTH_TOKEN`) belong to the instance `GITLAB_HOST`, `GITLAB_URI` or `GL_HOST` names, checked in that order, or `gitlab.com` when none is set. To have a token found for a self-managed instance, set `GITLAB_HOST` too.
+- `GITLAB_TOKEN` and `GITLAB_ACCESS_TOKEN` (and, unprefixed, `OAUTH_TOKEN`) belong to the instance `GITLAB_HOST`, `GITLAB_URI` or `GL_HOST` names, checked in that order, or `gitlab.com` when none is set. To have a token found for a self-managed instance, set `GITLAB_HOST` too. One that names an instance over plain `http://` binds the token to no host: it goes neither there nor to `https://` there.
 
 Of two variables for the same host, the block takes the first one set, in the order it checks them, and doesn't try the other if its host refuses that token: `GITHUB_TOKEN` hides `GH_TOKEN` (gh itself prefers `GH_TOKEN`), `GH_ENTERPRISE_TOKEN` hides `GITHUB_ENTERPRISE_TOKEN`, and `GITLAB_TOKEN` hides `GITLAB_ACCESS_TOKEN`, which hides `OAUTH_TOKEN`.
 
@@ -210,7 +210,7 @@ By default, the block looks for a token in the environment Runbooks started in, 
 | `'env'` | The token variables under [Hosts](#hosts), for the host each belongs to |
 | `{ env: { prefix: 'CI_' } }` | The same variables under a prefix: `CI_GITHUB_TOKEN`, `CI_GITLAB_TOKEN`, and so on, bound by the prefixed host variables. `OAUTH_TOKEN` isn't read with a prefix |
 | `'cli'` | The token gh (`gh auth token --hostname <host>`) or glab (`glab config get token --host <host>`) holds. A block that pins a host with `host` or `instanceUrl` asks for that host only: `instanceUrl="https://gitlab.example.com"` runs `glab config get token --host gitlab.example.com`. A block that pins none asks for `github.com` or `gitlab.com`, then for each host gh or glab is logged into |
-| `{ block: 'block-id' }` | The outputs of a block that runs, such as a Command that creates a token: `GITHUB_TOKEN` or `GH_TOKEN`, with `GITHUB_HOST`, or `GITLAB_TOKEN`, with `GITLAB_HOST`. Not an Inputs form or a sign-in block: see [A source must run](#a-source-must-run). One per GitAuth block |
+| `{ block: 'block-id' }` | The outputs of a block that runs, such as a Command that creates a token: `GITHUB_TOKEN` or `GH_TOKEN`, with `GITHUB_HOST`, or `GITLAB_TOKEN`, with `GITLAB_HOST`. A `GITLAB_HOST` over plain `http://` gives no token unless the block pins that instance with `instanceUrl` and `allowPlainHttp`. Not an Inputs form or a sign-in block: see [A source must run](#a-source-must-run). One per GitAuth block |
 
 `detectCredentials={false}` turns detection off: the user always signs in.
 
@@ -327,6 +327,7 @@ A test step's `env_prefix` has the block look in the environment under that pref
 - A request to GitHub or GitLab follows a redirect only within its own `https://` origin, at most 5 times, and a request to an `http://` instance follows none, so a token goes nowhere else. A `host` or `instanceUrl` that redirected to another host, or from `http://` to `https://`, now fails naming both: set the host it redirects to.
 - A GitLab `host` or `instanceUrl` that isn't one is a configuration error. It was `gitlab.com`, with no error.
 - A GitLab `instanceUrl` or `host` over `http://` is a configuration error unless the block sets `allowPlainHttp`. The token went to it unencrypted with no opt-in. See [Hosts](#hosts). {/* The human's ruling 10 (2026-12-02): "Plain-http GitLab instances: Refuse http:// unless the runbook explicitly opts in". */}
+- A `{ block }` source whose `GITLAB_HOST` names an instance over `http://` gives no token, unless the block pins that instance with `instanceUrl` and `allowPlainHttp`, and an environment `GITLAB_HOST` over `http://` binds its token to no host. The source's token went to the instance unencrypted, and the environment's to `https://` there. See [Credential detection](#credential-detection). {/* The human's ruling 10 (2026-12-02): "Plain-http GitLab instances: Refuse http:// unless the runbook explicitly opts in". */}
 - A `host` or `instanceUrl` the URL parser reads as another host, such as a number, or over DNS's length limits, is a configuration error. See [Hosts](#hosts).
 - The `'cli'` source runs gh or glab, and finds nothing when neither is installed. It no longer reads their configuration files for a token. A token glab renews isn't followed: when it expires, the user signs in again.
 - The CA file glab's configuration names in a host's `ca_cert` is no longer trusted. Add the CA with **Custom CA Certificate…**. See [Custom CA certificates](/security/custom-ca-certificates/).

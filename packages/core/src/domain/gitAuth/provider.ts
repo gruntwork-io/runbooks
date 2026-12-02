@@ -52,7 +52,12 @@ import {
   oauthUnavailableMessage,
   resolveOAuthClientId,
 } from "../github/auth.ts"
-import { GITLAB_TOKEN_ENV_VARS, mayAutoSendEnvToken, envTokenHost } from "../gitlab/auth.ts"
+import {
+  configuredEnvHost,
+  envTokenHost,
+  GITLAB_TOKEN_ENV_VARS,
+  mayAutoSendEnvToken,
+} from "../gitlab/auth.ts"
 import { redactSecrets } from "../vcs/redact.ts"
 import {
   CLI_SOURCE,
@@ -331,6 +336,18 @@ const providerTarget = (provider: GitProvider): Target => ({
 const hostTarget = (host: string): Target => ({ id: host, name: shownHost(host) })
 
 /**
+ * Whether a source's GitLab host is an instance over plain http://, in any
+ * case of the scheme. The human's ruling 10 (2026-12-02): "Plain-http
+ * GitLab instances: Refuse http:// unless the runbook explicitly opts in".
+ * A source gives no token for one: a block's values only at the instance
+ * the block pins, which it can over http:// only with `allowPlainHttp`; the
+ * environment's never, as it goes only over https. Neither is upgraded to
+ * https://: that reaches a server the source didn't name.
+ */
+const overPlainHttp = (host: string | undefined): boolean =>
+  host !== undefined && normalizeHost("gitlab", host)?.startsWith("http://") === true
+
+/**
  * The host the person typed at the host level, normalized as a `host` pin
  * is, or why it is no host to send their token to: it must be no token
  * (`redactSecrets` leaves it as it is), have a dot in its name unless it
@@ -577,6 +594,10 @@ export const makeGitProvider =
         const name = names.find((each) => given(environment[each]) !== undefined)
         const bound = envTokenHost(environment, prefix)
         if (name === undefined || bound === undefined) return []
+        // A host variable that names an instance over http:// gives no
+        // token: the environment's goes only over https, and is not sent to
+        // an https:// the variable didn't name. See `overPlainHttp`.
+        if (overPlainHttp(configuredEnvHost(environment, prefix))) return []
         const target = host ?? hostToBaseUrl(bound)
         if (!mayAutoSendEnvToken(target, environment, prefix)) return []
         return [
@@ -618,7 +639,11 @@ export const makeGitProvider =
           }))
         })
 
-      /** A block's values: GitHub's token and host, or GitLab's; refused at a host the pin doesn't name. */
+      /**
+       * A block's values: GitHub's token and host, or GitLab's; refused at a
+       * host the pin doesn't name, and at a GitLab instance over http://
+       * unless it is the one the block pins (`overPlainHttp`).
+       */
       const fromValues = (
         provider: GitProvider,
         values: { readonly [name: string]: { readonly value: Redacted.Redacted<string> } },
@@ -639,6 +664,7 @@ export const makeGitProvider =
         const target = host ?? valuesHost ?? DEFAULT_HOSTS[provider]
         if (host !== undefined && valuesHost !== undefined && valuesHost !== host)
           return Option.none()
+        if (host === undefined && overPlainHttp(valuesHost)) return Option.none()
         return Option.some({
           provider,
           host: target,
