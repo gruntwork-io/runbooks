@@ -4,6 +4,7 @@
     { "path": "./tsconfig.main.json" },
     { "path": "./tsconfig.preload.json" },
     { "path": "./tsconfig.src.json" },
+    { "path": "./scripts" },
     { "path": "./baseline" },
     { "path": "./scripts/plugins" },
     { "path": "./scripts/boilerplate" },
