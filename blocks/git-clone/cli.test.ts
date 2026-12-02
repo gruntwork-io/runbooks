@@ -237,7 +237,7 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
       ],
       { cwd, stdio: "pipe" },
     )
-  /** Every file under `dir`, by its path from there, with what it holds. */
+  /** Every file under `dir`, by its path from there, with its mode and what it holds. */
   const snapshot = (dir: string) =>
     Object.fromEntries(
       nodeFs
@@ -245,7 +245,10 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
         .sort()
         .map((file) => nodePath.join(dir, file))
         .filter((file) => nodeFs.lstatSync(file).isFile())
-        .map((file) => [nodePath.relative(dir, file), nodeFs.readFileSync(file, "base64")]),
+        .map((file) => [
+          nodePath.relative(dir, file),
+          `${nodeFs.lstatSync(file).mode.toString(8)} ${nodeFs.readFileSync(file, "base64")}`,
+        ]),
     )
 
   it("runs adopt as its runbook_test.yml says: a path that isn't a full one, and one with no checkout, fail before any clone", async () => {
@@ -354,7 +357,7 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
     expect(nodeFs.readdirSync(home)).toEqual([])
   })
 
-  it("clones its commits into the working folder with its origin, not its changes, runs nothing its config names, and writes nothing in it", async () => {
+  it("clones its commits into the working folder with its origin, not its changes, runs nothing its config names, and writes nothing in it, nor does a script in the clone", async () => {
     const mine = nodePath.join(folder, "mine")
     const marks = nodePath.join(folder, "marks")
     const hooks = nodePath.join(folder, "hooks")
@@ -400,6 +403,8 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
 
     const { code, out, home } = await runbooksTest(
       runbookOf("adopt-hostile", {
+        // Its `writable` makes the clone's files writable: had the clone hard-linked the
+        // checkout's objects, it would change their modes in the checkout too.
         "runbook.mdx": nodeFs.readFileSync(nodePath.join(testdata("adopt"), "runbook.mdx"), "utf8"),
         "runbook_test.yml": [
           "version: 1",
@@ -432,6 +437,7 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
           "          - type: file_not_contains",
           "            path: ../infra/.git/config",
           `            contains: ${JSON.stringify(mine)}`,
+          "      - block: writable",
           "",
         ].join("\n"),
       }),

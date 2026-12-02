@@ -203,7 +203,9 @@ const gitQuery = (args: ReadonlyArray<string>, env: GitEnv) =>
 
 /**
  * How many lines git lists on standard output for `args`, counted as they
- * come, none held; undefined when git fails or can't be started.
+ * come, none held; undefined when git fails, can't be started, or doesn't
+ * end in QUERY_TIMEOUT_MS, as a `git status` doesn't while it reads a FIFO
+ * a checkout's `core.excludesFile` names. That git is then stopped.
  */
 const listed = (args: ReadonlyArray<string>, env: GitEnv) =>
   Effect.gen(function* () {
@@ -216,6 +218,7 @@ const listed = (args: ReadonlyArray<string>, env: GitEnv) =>
     )
     return (yield* proc.exitCode) === 0 ? count : undefined
   }).pipe(
+    Effect.timeout(QUERY_TIMEOUT_MS),
     Effect.scoped,
     Effect.orElseSucceed(() => undefined),
   )
@@ -442,6 +445,7 @@ const clone = (
           "The Repo Path must be a folder inside the repository, relative to its root, such as modules/vpc: not an absolute path, and with no .. part.",
         )
       const folder = input.paths.clone
+      const adopting = textOf(input.values, FIELD.adoptCheckout)
       const fs = yield* FileSystem
       const there = yield* fs.exists(folder)
       if (there) {
@@ -450,10 +454,19 @@ const clone = (
           return yield* failed(
             `${folder} is already there. Run the block again and choose Delete & Clone, to delete it and clone in its place, or Use existing, to use it as it is; or set Local Path to another folder.`,
           )
-        if (choice === "use") return useExisting(input, folder, url)
+        if (choice === "use")
+          return adopting === ""
+            ? useExisting(input, folder, url)
+            : Stream.concat(
+                Stream.make(
+                  log(
+                    `Adopt Checkout (${adopting}) is left aside: Use existing uses the folder already there, as it is, and adopts nothing.`,
+                  ),
+                ),
+                useExisting(input, folder, url),
+              )
       }
       // The checkout it adopts passes its checks before anything is deleted.
-      const adopting = textOf(input.values, FIELD.adoptCheckout)
       const adopted = adopting === "" ? undefined : yield* adoptable(input, adopting, folder, url)
       // Checked again here, at the delete, not only as the run started.
       if (there) yield* deleteCheckout(folder, input.roots.working)
@@ -764,10 +777,10 @@ const SAFE_GIT: GitFloor = {
  * The first release of each series of git that clones a checkout on disk
  * safely, the newest last: git 2.45.1, and the same fix in 2.39.4 to
  * 2.44.1 (CVE-2024-32021, CVE-2024-32004). Before it, a local clone of a
- * checkout made to may hardlink any file the person can read into the
- * clone's objects, or run a command. A distribution may backport the fix
- * to a release before these, as Ubuntu's 2.43.0 has; Runbooks can tell
- * only the version, so it refuses one all the same.
+ * checkout made to do so may hardlink any file the person can read into
+ * the clone's objects, or run a command. A distribution may backport the fix
+ * to a release before these, such as Ubuntu 24.04's 2.43.0; Runbooks can
+ * tell only the version, so it refuses one all the same.
  */
 const LOCAL_CLONE_FIXED: ReadonlyArray<Version> = [
   [2, 39, 4],

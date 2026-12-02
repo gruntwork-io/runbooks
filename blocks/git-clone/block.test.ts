@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Deferred, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { TestClock } from "effect/testing"
 import { BlockId, type TaskInput, TaskFailed } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { registryProblems } from "@runbooks/blocks-core/registry"
@@ -57,8 +58,12 @@ interface Checkout {
   readonly files?: ReadonlyArray<string>
   /** The branch checked out, `""` for a detached HEAD; main when not given. */
   readonly branch?: string
-  /** What `git status --porcelain` lists, a line each; "fails" for a status git can't give. */
-  readonly changes?: ReadonlyArray<string> | "fails"
+  /**
+   * What `git status --porcelain` lists, a line each; "fails" for a status
+   * git can't give; "hangs" for one that never ends, as a status reading a
+   * FIFO `core.excludesFile` names doesn't.
+   */
+  readonly changes?: ReadonlyArray<string> | "fails" | "hangs"
   /** The partial clone's keys and values the config git reads there holds, as `git config --get-regexp` lists them. */
   readonly promisor?: ReadonlyArray<string>
   /** Its remotes, by name. */
@@ -122,7 +127,13 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
     stdout: ReadonlyArray<string>,
     exitCode = 0,
     stderr: ReadonlyArray<string> = [],
-  ) => ({ stdout, stderr, exitCode }) as const
+  ): {
+    readonly stdout: ReadonlyArray<string>
+    readonly stderr: ReadonlyArray<string>
+    readonly exitCode: number
+    /** It says nothing and never ends, until it is stopped. */
+    readonly silent?: true
+  } => ({ stdout, stderr, exitCode })
   const respond = (args: ReadonlyArray<string>, cwd: string | undefined) =>
     Effect.gen(function* () {
       if (world.onSpawn !== undefined) yield* world.onSpawn(args, fs)
@@ -190,7 +201,9 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
       if (rest === "--no-optional-locks status --porcelain=v1 --untracked-files=normal")
         return repo.changes === "fails"
           ? answer([], 128, ["fatal: git-crypt: not found"])
-          : answer(repo.changes ?? [])
+          : repo.changes === "hangs"
+            ? { ...answer([]), silent: true as const }
+            : answer(repo.changes ?? [])
       if (rest === "ls-files") return answer(repo.files ?? [])
       // git config exits 1 when no key matches.
       if (rest === "config --get-regexp ^(extensions\\.partialclone|remote\\..*\\.promisor)$")
@@ -219,15 +232,15 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
       Effect.gen(function* () {
         if (command !== "git") return yield* Effect.die(new Error(`spawned ${command}, not git`))
         spawns.push({ args, env: options?.env ?? {}, cwd: options?.cwd })
-        const { stdout, stderr, exitCode } = yield* respond(args, options?.cwd)
+        const { stdout, stderr, exitCode, silent } = yield* respond(args, options?.cwd)
         const stopped = yield* Deferred.make<number>()
         const lines: OutputLine[] = [
           ...stdout.map((line) => ({ line, source: "stdout" as const })),
           ...stderr.map((line) => ({ line, source: "stderr" as const })),
         ]
-        const hangs = world.hangs === true && args[0] === "clone"
+        const hangs = (world.hangs === true && args[0] === "clone") || silent === true
         return {
-          output: Stream.fromIterable(lines),
+          output: silent === true ? Stream.never : Stream.fromIterable(lines),
           exitCode: hangs ? Deferred.await(stopped) : Effect.succeed(exitCode),
           kill: Effect.suspend(() => {
             killed.push(args)
@@ -295,6 +308,8 @@ const withSession = <A>(
     readonly unreadable?: { readonly call: "stat" | "realpath"; readonly name: string }
     /** Calls of the engine's file system that answer otherwise, given the in-memory one. */
     readonly served?: (fs: FileSystemShape) => Partial<FileSystemShape>
+    /** Time moves only as the test moves it (`TestClock.adjust`). */
+    readonly testClock?: true
   } = {},
 ): Promise<A> => {
   const fs = testFileSystem({ [RUNBOOK]: runbook }, ["/rb"])
@@ -379,6 +394,7 @@ const withSession = <A>(
         Effect.provide(makeTestGitClient()),
         Effect.provide(testSessionStore()),
         Effect.provide(Layer.merge(Layer.succeed(FileSystem, served), git.spawner)),
+        options.testClock === undefined ? (run) => run : Effect.provide(TestClock.layer()),
       ),
     ),
   )
@@ -455,6 +471,11 @@ describe("GitClone's props", () => {
         expect(errors, `${prop}=${value}`).toHaveLength(1)
         expect(errors[0], `${prop}=${value}`).toContain(prop)
         expect(errors[0], `${prop}=${value}`).toContain(why)
+        // A checkout's full path is told to adopt it; nothing else is.
+        const adopt = "A checkout anywhere else on this machine is adopted"
+        if (prop === "prefilledRepoDir" && why === "it is an absolute path")
+          expect(errors[0], `${prop}=${value}`).toContain(adopt)
+        else expect(errors[0], `${prop}=${value}`).not.toContain(adopt)
       }
       for (const value of [
         "infra-live",
@@ -1754,15 +1775,45 @@ describe("a local checkout", () => {
     expect(there).toBe(true)
   })
 
-  it("fails a checkout a person names outside the working folder, with no git run", async () => {
+  it("fails a checkout a person names outside the working folder, with no git run, and points a full path at Adopt Checkout", async () => {
     const [ended, spawns] = await withSession(LOCAL, (s) =>
       Effect.gen(function* () {
-        yield* s.set("c", { localCheckout: "/Users/you/dev/infra-live" })
+        yield* s.set("c", { localCheckout: "../infra-live" })
         return [yield* s.run("c"), s.spawns.length] as const
       }),
     )
     expect(ended).toMatchObject({ _tag: "Failed", error: { _tag: "PathOutsideRoot" } })
     expect(spawns).toBe(0)
+    // A full path, on Unix or Windows, is the field's own error, in GitClone's words, and the
+    // block waits for another: nothing runs.
+    for (const written of [
+      "/Users/you/dev/infra-live",
+      "\\\\server\\share\\infra",
+      "C:\\dev\\infra",
+    ]) {
+      const [asked, view, ran] = await withSession(LOCAL, (s) =>
+        Effect.gen(function* () {
+          yield* s.set("c", { localCheckout: written })
+          return [yield* s.ask("c"), yield* s.view("c"), s.spawns.length] as const
+        }),
+      )
+      expect(asked, written).toMatchObject({ _tag: "Refused", reason: { _tag: "NeedsInput" } })
+      const error = view.fields?.find((f) => f.name === "localCheckout")?.error ?? ""
+      for (const part of [
+        "Local Checkout is a folder in the session's working folder, relative to it",
+        "choose Clone, and set Adopt Checkout, in Additional Settings, to its full path.",
+      ])
+        expect(error, written).toContain(part)
+      expect(ran, written).toBe(0)
+    }
+    // A path in the working folder has no such error.
+    const fine = await withSession(LOCAL, (s) =>
+      Effect.gen(function* () {
+        yield* s.set("c", { localCheckout: "infra-live" })
+        return (yield* s.view("c")).fields?.find((f) => f.name === "localCheckout")?.error
+      }),
+    )
+    expect(fine).toBeUndefined()
   })
 })
 
@@ -1810,6 +1861,7 @@ describe("adopting a checkout", () => {
       "clone",
       "--progress",
       "--local",
+      "--no-hardlinks",
       "--origin",
       "origin",
       "--no-checkout",
@@ -1871,7 +1923,7 @@ describe("adopting a checkout", () => {
         lastValue(g.env, "filter.planted.required") ?? "",
       ]),
     ).toEqual([
-      ["clone --progress --local --origin", "true"],
+      ["clone --progress --local --no-hardlinks", "true"],
       [`-C ${folder} sparse-checkout init`, ""],
       [`-C ${folder} sparse-checkout set`, ""],
       [`-C ${folder} rev-parse --verify`, ""],
@@ -1898,6 +1950,37 @@ describe("adopting a checkout", () => {
       "Nothing in it changed since its last commit.",
       "Changes not committed there, if any, aren't cloned: they stay there.",
     ])
+  })
+
+  it("stops a status of the checkout that doesn't end in 30 seconds, as one reading a FIFO doesn't, and adopts all the same", async () => {
+    const status = (args: ReadonlyArray<string>) => args[1] === MINE && args.includes("status")
+    const [[end, log], killed] = await withSession(
+      ADOPT,
+      (s) =>
+        Effect.gen(function* () {
+          yield* madeMine(s)
+          yield* s.set("c", { adoptCheckout: MINE })
+          expect((yield* s.ask("c"))._tag).toBe("Started")
+          // Until the status has started, then a second short of its 30 seconds: it still runs.
+          for (let turn = 0; turn < 500 && !s.spawns.some((g) => status(g.args)); turn++)
+            yield* Effect.yieldNow
+          yield* TestClock.adjust(29_000)
+          expect(s.killed().some(status)).toBe(false)
+          yield* TestClock.adjust(1_000)
+          const ended = yield* s.wait("c")
+          return [
+            [ended, (yield* s.view("c")).log?.lines.map((l) => l.text) ?? []] as const,
+            s.killed(),
+          ] as const
+        }),
+      adoptable({ changes: "hangs" }),
+      { testClock: true },
+    )
+    expect(end).toEqual({ _tag: "Done", outcome: "success" })
+    expect(killed.some(status)).toBe(true)
+    expect(log.find((line) => line.startsWith("Adopting"))).toContain(
+      "Changes not committed there, if any, aren't cloned: they stay there.",
+    )
   })
 
   it("points the clone's origin at the checkout's origin, wherever it leads, or else at the remote that names Git URL's repository", async () => {
@@ -1930,9 +2013,8 @@ describe("adopting a checkout", () => {
         }),
       },
     )
-    expect(messageOf(end)).toMatch(
-      /^Runbooks can't follow the links in \/home\/me\/src\/infra or \/work\/[^/]+\/infra, so it can't tell that the clone stays out of the checkout: /,
-    )
+    expect(messageOf(end)).toContain(`Runbooks can't follow the links in ${MINE}`)
+    expect(messageOf(end)).toContain("so it can't tell that the clone stays out of the checkout")
     expect(spawns).toBe(0)
   })
 
@@ -2042,41 +2124,39 @@ describe("adopting a checkout", () => {
   })
 
   it("refuses a checkout that isn't one of Git URL's repository, a partial clone, a path that isn't a full one, and one that isn't a checkout, and clones nothing", async () => {
-    const cases: ReadonlyArray<readonly [string, World, string]> = [
+    // The parts that matter of each message: what was wrong, and what to do.
+    const cases: ReadonlyArray<readonly [string, World, ReadonlyArray<string>]> = [
       [
         MINE,
         adoptable({ remotes: { origin: "https://github.com/acme/other.git" } }),
-        `${MINE} isn't a checkout of ${REPO_URL}: its remote is https://github.com/acme/other.git. Adopt a checkout of the repository Git URL names, or empty Adopt Checkout to clone from Git URL.`,
+        [
+          `${MINE} isn't a checkout of ${REPO_URL}`,
+          "its remote is https://github.com/acme/other.git.",
+          "or empty Adopt Checkout to clone from Git URL.",
+        ],
       ],
       [
         MINE,
         adoptable({ remotes: {} }),
-        `${MINE} isn't a checkout of ${REPO_URL}: it has no remote. Adopt a checkout of the repository Git URL names, or empty Adopt Checkout to clone from Git URL.`,
+        [`${MINE} isn't a checkout of ${REPO_URL}`, "it has no remote."],
       ],
       [
         MINE,
         adoptable({ promisor: ["remote.origin.promisor true"] }),
-        `${MINE} is a partial clone, such as a sparse clone, that lacks files its commits name, and a clone of it would lack them too. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL.`,
+        [`${MINE} is a partial clone`, "or empty Adopt Checkout to clone from Git URL."],
       ],
-      [
-        "src/infra",
-        adoptable(),
-        "Adopt Checkout takes a checkout's full path on this machine, such as /Users/you/src/infra, not src/infra.",
-      ],
-      [
-        MINE,
-        adoptable({ repository: false }),
-        `${MINE} is not a git checkout: git finds no repository there.`,
-      ],
-      ["/home/me/gone", adoptable(), "There is no folder /home/me/gone."],
+      ["src/infra", adoptable(), ["Adopt Checkout takes a checkout's full path", "not src/infra."]],
+      [MINE, adoptable({ repository: false }), [`${MINE} is not a git checkout`]],
+      ["/home/me/gone", adoptable(), ["There is no folder /home/me/gone."]],
     ]
-    for (const [source, world, message] of cases) {
+    for (const [source, world, parts] of cases) {
       const [[end], spawns] = await withSession(
         ADOPT,
         (s) => Effect.all([adopt(s, source), Effect.sync(() => s.spawns.map((g) => g.args[0]))]),
         world,
       )
-      expect(messageOf(end), source).toBe(message)
+      expect(end?._tag, source).toBe("Failed")
+      for (const part of parts) expect(messageOf(end), source).toContain(part)
       expect(spawns, source).not.toContain("clone")
     }
   })
@@ -2230,9 +2310,11 @@ describe("adopting a checkout", () => {
         adoptable(),
       )
       const path = source === "" ? working : `${working}/${source}`
-      expect(messageOf(end), source).toBe(
-        `Runbooks can't adopt ${path} into ${working}/infra: one is in the other, and a clone never deletes or writes anything in the checkout it adopts. Set Local Path to another folder.`,
-      )
+      for (const part of [
+        `Runbooks can't adopt ${path} into ${working}/infra: one is in the other`,
+        "Set Local Path to another folder.",
+      ])
+        expect(messageOf(end), source).toContain(part)
       if (there) expect(kept, source).toBe("old")
     }
   })
@@ -2253,7 +2335,7 @@ describe("adopting a checkout", () => {
     expect(kept).toBe("old")
   })
 
-  it("with Delete & Clone deletes the folder, then adopts; with Use existing uses the folder and adopts nothing", async () => {
+  it("with Delete & Clone deletes the folder, then adopts; with Use existing uses the folder, adopts nothing, and says so", async () => {
     const [deleted, used] = await Promise.all(
       (["delete", "use"] as const).map((choice) =>
         withSession(
@@ -2271,6 +2353,7 @@ describe("adopting a checkout", () => {
                 s.spawns
                   .map((g) => g.args)
                   .filter((args) => args[0] === "clone" || args[1] === MINE),
+                (yield* s.view("c")).log?.lines.map((l) => l.text) ?? [],
               ] as const
             }),
           adoptable(
@@ -2291,6 +2374,11 @@ describe("adopting a checkout", () => {
     expect(used?.[0]).toEqual({ _tag: "Done", outcome: "success" })
     expect(used?.[1]).toBe(true)
     expect(used?.[2]).toEqual([])
+    // Use existing says it leaves the checkout aside, first; Delete & Clone doesn't.
+    expect(used?.[3][0]).toBe(
+      `Adopt Checkout (${MINE}) is left aside: Use existing uses the folder already there, as it is, and adopts nothing.`,
+    )
+    expect(deleted?.[3].join("\n")).not.toContain("is left aside")
   })
 
   it("is the person's to set: an agent's value is refused, and no prop sets it", async () => {
