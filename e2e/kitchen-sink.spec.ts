@@ -13,7 +13,11 @@
  * a script one run (where the old app said "Executable not found" or that
  * a path was outside the folders it allowed), check-with-inputs checks
  * with its own form's value, and users-list and teams-list render
- * list-complex-data's JSON outputs.
+ * list-complex-data's JSON outputs. The halves of section 10 that the patch
+ * rewrites run as it writes them: verify-env gets the variables set-env
+ * writes to $RUNBOOK_ENV, as it names set-env in `envFrom`, and
+ * verify-workdir starts in the session's working folder after change-dir's
+ * `cd /tmp` (baseline/behaviour-changes.ts, runbookEnv and cd).
  *
  * The auth blocks, GitClone, GitHubPullRequest and the Commands that use
  * them need a cloud or a forge, so here they are only counted among the
@@ -233,5 +237,35 @@ test.describe("kitchen-sink in the window", () => {
       "      - eve",
       "",
     ])
+  })
+
+  test("trusted: verify-env gets the variables set-env writes through envFrom, and verify-workdir starts in the working folder after change-dir's cd", async ({
+    launch,
+  }, testInfo) => {
+    const { page } = await launch({ args: [kitchenSink(testInfo)], env: DEV_MODE })
+    await trust(page)
+    /** Presses the block's button and waits for its run to succeed. */
+    const succeeds = async (id: string, button: "Run" | "Check") => {
+      const frame = block(page, id)
+      await frame.getByRole("button", { name: button, exact: true }).click()
+      await expect(frame).toHaveAttribute("data-status", "Done")
+      await expect(frame).toHaveAttribute("data-outcome", "success")
+      return frame
+    }
+
+    await succeeds("set-env", "Run")
+    const verifyEnv = await succeeds("verify-env", "Check")
+    await expect(verifyEnv.locator(".block-status")).toHaveText("Environment variables passed!")
+    await expect(verifyEnv.getByLabel("Log")).toContainText("OK: KS_ENV_VAR=kitchen-sink-value")
+    await expect(verifyEnv.getByLabel("Log")).toContainText("OK: KS_COUNTER=42")
+
+    // macOS's /tmp is a link to /private/tmp.
+    const changeDir = await succeeds("change-dir", "Run")
+    await expect(changeDir.getByLabel("Log")).toContainText(/Changed to: (\/private)?\/tmp/)
+    const verifyWorkdir = await succeeds("verify-workdir", "Check")
+    await expect(verifyWorkdir.locator(".block-status")).toHaveText(
+      "Started in the working directory.",
+    )
+    await expect(verifyWorkdir.getByLabel("Log")).toContainText("OK: Working directory is /")
   })
 })
