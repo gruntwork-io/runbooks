@@ -43,11 +43,11 @@ export const WEBVIEW_STYLE = ":host { display: flex; }"
 
 /**
  * The Electron whose web-view-impl.ts `WEBVIEW_STYLE` was read from.
- * package.json takes any Electron 45 from 45.2.3 on (`^45.2.3`), so
+ * package.json takes any Electron 45 from 45.4.1 on (`^45.4.1`), so
  * contentSecurityPolicy.test.ts fails on any other installed version until
  * the style is rechecked there.
  */
-export const WEBVIEW_STYLE_CHECKED_ON = "45.2.3"
+export const WEBVIEW_STYLE_CHECKED_ON = "45.4.1"
 
 /** `WEBVIEW_STYLE`'s hash source, the base64 of its SHA-256 (contentSecurityPolicy.test.ts computes it). */
 export const WEBVIEW_STYLE_HASH = "'sha256-XNfYdUW7S7AWSxlvq47SGsGIxvvzKwvUGdsFQQ/zXf4='"
