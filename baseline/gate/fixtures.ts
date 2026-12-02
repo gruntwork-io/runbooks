@@ -64,10 +64,7 @@ export const FIXTURE_FOLDERS: ReadonlyArray<string> = FIXTURES.map((file) => pat
  * logins, by folder as FIXTURES names it, and why. The gate runs them on
  * the fakes, and leaves them out of the real pass.
  */
-export const SIGNS_IN_WITH_FAKES: Readonly<Record<string, string>> = {
-  "testdata/sample-runbooks/lambda":
-    "its signed-in case's AwsAuth block signs in with the fake AWS provider's secret key, so its plan, apply and invoke run",
-}
+export const SIGNS_IN_WITH_FAKES: Readonly<Record<string, string>> = {}
 
 /**
  * The selected fixture folders in their passes: those `onFakes` names run
