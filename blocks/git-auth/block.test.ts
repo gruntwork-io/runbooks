@@ -58,6 +58,7 @@ describe("GitAuth's request", () => {
       pins: {},
       requirements: [],
       settings: { providers: "github,gitlab" },
+      methods: Option.none(),
       defaultMethod: Option.some("oauth"),
       methodDefaults: {},
     })

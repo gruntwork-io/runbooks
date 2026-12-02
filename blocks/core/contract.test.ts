@@ -255,6 +255,7 @@ describe("block definitions", () => {
         pins: {},
         requirements: [],
         settings: {},
+        methods: Option.none(),
         defaultMethod: Option.none(),
         methodDefaults: {},
       }),

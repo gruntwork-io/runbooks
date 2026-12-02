@@ -1274,6 +1274,18 @@ export interface CredentialRequest {
   readonly requirements: ReadonlyArray<Requirement>
   /** Neither secret nor identity: region, zone. */
   readonly settings: { readonly [name: string]: string }
+  /**
+   * The sign-in methods the block offers, by name, in the order its tabs
+   * show them, each once however often it is named. None offers every one
+   * its provider describes, in the provider's order. The engine offers
+   * only these: the view lists no other, a SignIn with another is
+   * NotOffered, and a login it held is taken back only by a way it still
+   * takes (a method it offers, or a source it detects from). A name the
+   * provider does not describe leaves the block Unavailable: the block was
+   * written for another version of the provider.
+   */
+  readonly methods: Option.Option<Arr.NonEmptyReadonlyArray<string>>
+  /** The method the view opens on, when the block offers it and it is available. */
   readonly defaultMethod: Option.Option<string>
   /** Field defaults per sign-in method: sso: { startUrl, region }. */
   readonly methodDefaults: { readonly [method: string]: { readonly [field: string]: string } }

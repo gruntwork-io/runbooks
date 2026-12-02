@@ -223,6 +223,7 @@ export const request = (p: AzureAuthProps): CredentialRequest => {
     },
     requirements: roles.length === 0 ? [] : [{ kind: "roles", roles }],
     settings: {},
+    methods: Option.none(),
     defaultMethod: Option.some(METHODS.find((method) => method === p.defaultTab) ?? DEFAULT_TAB),
     methodDefaults: Object.fromEntries(METHODS.map((method) => [method, tenantField] as const)),
   }
