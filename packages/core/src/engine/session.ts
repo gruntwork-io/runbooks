@@ -1947,39 +1947,45 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** The keys of the renders `valueRendering` runs or holds: one asked for again meanwhile is not started again. */
   const valueRendersRunning = new Set<string>()
   /**
-   * The time each form's renders have had the renderer since a step last
-   * moved a value or an output (`movedPlaces`), by the form's index: at
-   * most `LIMITS.previewTimeLimitMillis` between them, as one preview's
-   * render. Each form's renders take their turns one at a time (`lock`),
-   * so each starts with what the ones before left.
+   * Each field's renders, by its form's index and its name
+   * (`fieldRendersOf`): the time they have had the renderer since a step
+   * last moved a value or an output (`movePlace`), at most
+   * `LIMITS.previewTimeLimitMillis` between them, as one preview's render;
+   * how many it runs or holds; and their turns, one at a time (`lock`), so
+   * each starts with what the ones before it left. A field's renders wait
+   * for no other field's, nor spend their time. Between two moves, the
+   * session's renders take the renderer for at most that time for each
+   * field that holds a template: the runbook's author writes the fields,
+   * and neither a person nor an agent adds one.
    */
-  const valueRenderBudgets = new Map<
-    number,
-    { spentMillis: number; readonly lock: Semaphore.Semaphore }
+  const fieldRenders = new Map<
+    string,
+    { spentMillis: number; held: number; readonly lock: Semaphore.Semaphore }
   >()
-  const budgetOf = (index: number) => {
-    const known = valueRenderBudgets.get(index)
+  const fieldRendersOf = (index: number, field: string) => {
+    const at = JSON.stringify([index, field])
+    const known = fieldRenders.get(at)
     if (known !== undefined) return known
-    const made = { spentMillis: 0, lock: Semaphore.makeUnsafe(1) }
-    valueRenderBudgets.set(index, made)
+    const made = { spentMillis: 0, held: 0, lock: Semaphore.makeUnsafe(1) }
+    fieldRenders.set(at, made)
     return made
   }
   const BUDGET_SPENT: ValueRender = {
     _tag: "Failed",
-    error: `it and the form's other templates took over ${LIMITS.previewTimeLimitMillis} ms to render together`,
+    error: `it and the field's other templates took over ${LIMITS.previewTimeLimitMillis} ms to render together`,
   }
   /**
-   * What the renderer made of `template` with `variables` for the form at
-   * `index` (`FormSources.render`), or undefined while it renders: one
-   * asked for the first time starts, within what the form's time left
-   * (`valueRenderBudgets`), and fails at once when none is left. Its
-   * text is kept once it ends; when the last render that runs ends, one
-   * step moves each form that reads them, so a value of many parts is
+   * What the renderer made of `template` with `variables` for `field` of
+   * the form at `index` (`FormSources.render`), or undefined while it
+   * renders: one asked for the first time starts, within what the field's
+   * time left (`fieldRenders`), and fails at once when none is left. Its
+   * text is kept once it ends; when the last render the field holds ends,
+   * one step moves each form that reads them, so a value of many parts is
    * read again once, not once for each.
    */
   const renderOfValue =
     (index: number): LinkLookup["render"] =>
-    (template, variables) => {
+    (template, variables, field) => {
       const key = JSON.stringify([template, variables])
       const known = valueRenders.get(key)
       if (known !== undefined) {
@@ -1987,20 +1993,21 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         valueRenders.set(key, known)
         return known
       }
-      const budget = budgetOf(index)
-      if (budget.spentMillis >= LIMITS.previewTimeLimitMillis) return BUDGET_SPENT
+      const queue = fieldRendersOf(index, field)
+      if (queue.spentMillis >= LIMITS.previewTimeLimitMillis) return BUDGET_SPENT
       // Once the session is closing, its scope's close ends every render.
       if (closing() || valueRendersRunning.has(key)) return undefined
       valueRendersRunning.add(key)
-      /** Its render, with the time the form's renders before it left, or none once that ran out. */
-      const rendering = budget.lock.withPermits(1)(
+      queue.held += 1
+      /** Its render, with the time the field's renders before it left, or none once that ran out. */
+      const rendering = queue.lock.withPermits(1)(
         Effect.suspend(() => {
-          const left = LIMITS.previewTimeLimitMillis - budget.spentMillis
+          const left = LIMITS.previewTimeLimitMillis - queue.spentMillis
           if (left <= 0) return Effect.succeed(BUDGET_SPENT)
           return Effect.map(options.renderValue(template, variables, left), (timed) => {
-            budget.spentMillis += timed.millis
+            queue.spentMillis += timed.millis
             if (!timed.tookTooLong) return timed.render
-            // Stopped short of a render's own limit: the form's time ran out.
+            // Stopped short of a render's own limit: the field's time ran out.
             return left < LIMITS.previewTimeLimitMillis
               ? BUDGET_SPENT
               : {
@@ -2011,7 +2018,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         }),
       )
       const keep = (rendered: ValueRender) => {
-        // One the form's time ran out for is not kept: asked again, it fails at once.
+        // One the field's time ran out for is not kept: asked again, it fails at once.
         if (rendered !== BUDGET_SPENT) {
           valueRenders.set(key, rendered)
           const kept = valueRendersKept()
@@ -2021,7 +2028,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           }
         }
         valueRendersRunning.delete(key)
-        return valueRendersRunning.size === 0 ? update(() => {}) : Effect.void
+        queue.held -= 1
+        return queue.held === 0 ? update(() => {}) : Effect.void
       }
       // Never within the read that asked for it: a renderer that answers at
       // once would end it, and move the forms, while that read still runs.
@@ -2031,10 +2039,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * Waits until no value's render runs, as each form's fields need them
-   * now. The last of the renders that run moves the forms before it ends
-   * (`renderOfValue`), so one that reads what it made starts while it
-   * still runs, and is waited for too. A form's renders have its time
-   * between them (`valueRenderBudgets`), so they end.
+   * now. The last of a field's renders that run moves the forms before it
+   * ends (`renderOfValue`), so one that reads what it made starts while it
+   * still runs, and is waited for too. A field's renders have its time
+   * between them (`fieldRenders`), so they end.
    */
   const valueRendersSettled: Effect.Effect<void> = Effect.gen(function* () {
     // Reading each form asks for the renders its fields need now.
@@ -2959,10 +2967,16 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * outputs were published or withdrawn, whatever their values.
    */
   const movedPlaces = new Set<number>()
-  /** Notes that the step moved the place `at`: each form's renders have their time again (`valueRenderBudgets`). */
+  /**
+   * Notes that the step moved the place `at`: each field's renders have
+   * their time again (`fieldRenders`). A field none runs or holds is
+   * forgotten, so the session holds the time of no field read no more.
+   */
   const movePlace = (at: number) => {
     movedPlaces.add(at)
-    for (const budget of valueRenderBudgets.values()) budget.spentMillis = 0
+    for (const [field, queue] of fieldRenders)
+      if (queue.held === 0) fieldRenders.delete(field)
+      else queue.spentMillis = 0
   }
 
   /** Notes the place of the block whose outputs `event` publishes or withdraws, if it does. */

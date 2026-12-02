@@ -78,10 +78,13 @@ export interface LinkLookup {
   /**
    * What the boilerplate renderer made of `template` with `variables`, or
    * undefined while it renders: asking for one it has not rendered starts it.
+   * `field` names the field whose value or default holds it, whose renders
+   * share a preview's time between them.
    */
   readonly render: (
     template: string,
     variables: Readonly<Record<string, unknown>>,
+    field: string,
   ) => ValueRender | undefined
 }
 
@@ -598,7 +601,7 @@ export function readTemplate(
     // What is typed in place of a secret is one too, from a person, an agent or a saved session.
     if (own !== undefined)
       return { at, key, written, source, sensitive, entered: hold(sensitive, reveal(own)) }
-    const comesTo = over ? TOO_LONG : partComesTo(part, reads, left)
+    const comesTo = over ? TOO_LONG : partComesTo(field.name, part, reads, left)
     if (comesTo._tag === "Ready") left -= reveal(comesTo.value).length
     if (comesTo === TOO_LONG) over = true
     return { at, key, written, source, sensitive, comesTo }
@@ -705,10 +708,12 @@ const TOO_LONG = failed(
 )
 
 /**
- * What one part comes to, from `reads`, at most `left` characters: each
- * value it reads first, then the fill's text of it, or the renderer's.
+ * What one part of `field`'s template comes to, from `reads`, at most
+ * `left` characters: each value it reads first, then the fill's text of
+ * it, or the renderer's.
  */
 function partComesTo(
+  field: string,
   part: Extract<NumberedPiece, { _tag: "Part" }>,
   reads: Reads,
   left: number,
@@ -784,13 +789,17 @@ function partComesTo(
     return { _tag: "Ready", value: hold(sensitive, filled.value) }
   }
   const named = Object.fromEntries(variables)
-  const rendered = reads.lookup.render(code, {
-    ...named,
-    inputs: named,
-    outputs: Object.fromEntries(
-      Array.from(given, ([block, keys]) => [block, Object.fromEntries(keys)]),
-    ),
-  })
+  const rendered = reads.lookup.render(
+    code,
+    {
+      ...named,
+      inputs: named,
+      outputs: Object.fromEntries(
+        Array.from(given, ([block, keys]) => [block, Object.fromEntries(keys)]),
+      ),
+    },
+    field,
+  )
   if (rendered === undefined) return { _tag: "Rendering" }
   if (rendered._tag === "Failed") return UNRENDERED
   if (rendered.text.length > left) return TOO_LONG

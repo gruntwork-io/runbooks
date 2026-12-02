@@ -6,7 +6,7 @@
  * by the test; the app's engine tests render with the real one.
  */
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { Deferred, Effect, Fiber, Latch, Layer, Schema, Stream } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import { RenderError } from "../errors/index.ts"
@@ -19,7 +19,7 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
-import { Caller, LIMITS } from "./protocol.ts"
+import { Caller, type EventEnvelope, LIMITS } from "./protocol.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const CONFIG = Schema.decodeSync(BlockId)("config")
@@ -470,5 +470,196 @@ describe("a form's renders", () => {
     // The SetValues, then the step once the Items' renders end: not one for each of the twenty.
     expect(await changesOf(false)).toBe(2)
     expect(await changesOf(true)).toBe(2)
+  })
+})
+
+/** A form of a Name, "web", a list an agent writes, and a value a person types after it. */
+const SHARED = [
+  '<Form id="config">',
+  "```yaml",
+  "- name: Name",
+  "  type: string",
+  "  default: web",
+  "- name: Agent",
+  "  type: list",
+  "- name: Person",
+  "  type: string",
+  "```",
+  "</Form>",
+].join("\n")
+
+/** Sends `command` as an agent, whoever the test runs as. */
+const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
+  Effect.provideService(command, Caller, { origin: "agent" })
+
+/** Waits until `done` holds, a second at most. */
+const until = (done: () => boolean) =>
+  Effect.gen(function* () {
+    for (let tries = 0; tries < 200 && !done(); tries++) yield* Effect.sleep("5 millis")
+  })
+
+/**
+ * `{{ slow ... }}` takes all its time once `release` opens, and is stopped
+ * there; `{{ took <millis> ... }}` takes that long, at once; anything else
+ * takes 4 ms.
+ */
+const slowUntil =
+  (release: Latch.Latch): Answer =>
+  (call) => {
+    if (call.template.startsWith("{{ slow"))
+      return Effect.andThen(release.await, timed(Number.POSITIVE_INFINITY)(call))
+    const took = /^\{\{ took (\d+) /.exec(call.template)?.[1]
+    return timed(took === undefined ? 4 : Number(took))(call)
+  }
+
+/** What `name` of `block` came to in each `FieldsChanged` the window got, in order. */
+const resolvedSeen = (events: ReadonlyArray<EventEnvelope>, block: BlockId, name: string) =>
+  events.flatMap(({ event }) =>
+    event._tag === "FieldsChanged" && event.block === block
+      ? [event.fields.find((field) => field.name === name)?.resolvedValue]
+      : [],
+  )
+
+/** Where the person types, in rounds 1, 2 and 3, and what it shows once rendered. */
+interface Typing {
+  readonly block: BlockId
+  readonly field: string
+  readonly typed: (round: number) => string
+  readonly shown: (round: number) => string
+}
+
+/**
+ * In each of three rounds, an agent sets `CONFIG`'s Agent to two slow
+ * templates; while the first renders, the person types `typing`'s value.
+ * Gives what the window showed of it then, before the slow templates
+ * end, and what it came to once both SetValues answered.
+ */
+const whileAgentRenders = (typing: Typing, runbook: string) => {
+  const release = Latch.makeUnsafe(false)
+  return withRenderer(
+    ({ calls, open: let_ }) =>
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const session = yield* open
+        yield* let_
+        const events: EventEnvelope[] = []
+        yield* Effect.forkChild(
+          Stream.runForEach(engine.events({ session }), (envelope) =>
+            Effect.sync(() => events.push(envelope)),
+          ),
+        )
+        const rounds = []
+        for (const round of [1, 2, 3]) {
+          const agent = yield* Effect.forkChild(
+            asAgent(
+              engine.setValues({
+                session,
+                block: CONFIG,
+                values: { Agent: [`{{ slow ${round} 1 }}`, `{{ slow ${round} 2 }}`] },
+              }),
+            ),
+          )
+          yield* until(() => calls.some(({ template }) => template === `{{ slow ${round} 1 }}`))
+          const person = yield* Effect.forkChild(
+            engine.setValues({
+              session,
+              block: typing.block,
+              values: { [typing.field]: typing.typed(round) },
+            }),
+          )
+          const seen = () => resolvedSeen(events, typing.block, typing.field)
+          const shows = JSON.stringify({ _tag: "Shown", value: typing.shown(round) })
+          yield* until(() => seen().some((value) => JSON.stringify(value) === shows))
+          const whileSlow = seen().at(-1)
+          yield* release.open
+          yield* Fiber.join(agent)
+          yield* Fiber.join(person)
+          yield* release.close
+          const { fields } = yield* engine.getBlock({ session, block: typing.block })
+          rounds.push({
+            whileSlow,
+            after: fields?.find((field) => field.name === typing.field)?.resolvedValue,
+          })
+        }
+        yield* engine.closeSession({ session })
+        return rounds
+      }),
+    { answer: slowUntil(release), runbook },
+  )
+}
+
+/** Each round's value, shown before and after the agent's slow templates end. */
+const shownEachRound = (shown: (round: number) => string) =>
+  [1, 2, 3].map((round) => {
+    const value = { _tag: "Shown" as const, value: shown(round) }
+    return { whileSlow: value, after: value }
+  })
+
+describe("a field's renders", () => {
+  it("of a value a person types show while an agent keeps writing slow templates into another field of the form", async () => {
+    const typing: Typing = {
+      block: CONFIG,
+      field: "Person",
+      typed: (round) => `{{ .Name | repeat ${round} }}-k`,
+      shown: (round) => `R(.Name | repeat ${round} -k)`,
+    }
+    expect(await whileAgentRenders(typing, SHARED)).toEqual(shownEachRound(typing.shown))
+  })
+
+  it("wait for no other form's, nor spend their time, a field of the same name too", async () => {
+    // Another form, whose field has the name of the one the agent writes.
+    const runbook = [
+      SHARED,
+      '<Form id="other">',
+      "```yaml",
+      "- name: Agent",
+      "  type: string",
+      "```",
+      "</Form>",
+    ].join("\n")
+    const typing: Typing = {
+      block: Schema.decodeSync(BlockId)("other"),
+      field: "Agent",
+      typed: (round) => `{{ took 4 ${round} }}`,
+      shown: (round) => `R(took 4 ${round})`,
+    }
+    expect(await whileAgentRenders(typing, runbook)).toEqual(shownEachRound(typing.shown))
+  })
+
+  it("of a value a person types render each time, however many slow items an agent set in a field before it", async () => {
+    const seen = await withRenderer(
+      ({ open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          yield* let_
+          // Twelve 700 ms items: three a field's time at most.
+          yield* asAgent(
+            engine.setValues({
+              session,
+              block: CONFIG,
+              values: { Agent: Array.from({ length: 12 }, (_, n) => `{{ took 700 ${n} }}`) },
+            }),
+          )
+          const resolved = []
+          for (const round of [1, 2, 3, 4, 5, 6]) {
+            yield* engine.setValues({
+              session,
+              block: CONFIG,
+              values: { Person: `{{ .Name | repeat ${round} }}-k` },
+            })
+            const { fields } = yield* engine.getBlock({ session, block: CONFIG })
+            resolved.push(fields?.find((field) => field.name === "Person")?.resolvedValue)
+          }
+          return resolved
+        }),
+      { answer: slowUntil(Latch.makeUnsafe(true)), runbook: SHARED },
+    )
+    expect(seen).toEqual(
+      [1, 2, 3, 4, 5, 6].map((round) => ({
+        _tag: "Shown",
+        value: `R(.Name | repeat ${round} -k)`,
+      })),
+    )
   })
 })
