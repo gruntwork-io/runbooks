@@ -201,7 +201,11 @@ function PartChip({
         focus
         // No underline on hover, as the runbook's prose gives a link (github-markdown.css).
         className={onPage.has(part.state.block) ? `${chip} ${PRESSED} hover:no-underline` : chip}
-        title={`${part.label}: ${description} Click to go to it.`}
+        title={
+          onPage.has(part.state.block)
+            ? `${part.label}: ${description} Click to go to it.`
+            : `${part.label}: ${description} Its block is hidden.`
+        }
         label={`${part.label}: ${description}`}
       >
         {content}

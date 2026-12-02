@@ -1068,6 +1068,7 @@ describe("FormView's templates as today's chips", () => {
     lateEngine([alias(WAITING), alias(WAITING, { readOnly: "locked" }, "LockedAlias")]).page()
     const chip = group("Account Alias").querySelector("code")
     expect(chip?.textContent).toBe("make_id.account_id")
+    expect(chip?.title).toBe("make_id.account_id: Waiting for make_id to run. Its block is hidden.")
     expect(chip?.className).toContain("bg-warning-muted")
     expect(chip?.className).not.toContain("cursor-pointer")
     expect(inside(group("Account Alias")).queryByRole("link")).toBeNull()
