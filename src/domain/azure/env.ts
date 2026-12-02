@@ -1,5 +1,6 @@
 import type { AZURE_AUTH_ENV_VARS } from "../exec/authEnv.ts"
 import type { AzurePrincipal } from "./claims.ts"
+import type { AzureCloud } from "./cloud.ts"
 
 export type AzureAuthType = "cli" | "device_code" | "service_principal"
 
@@ -10,6 +11,7 @@ export const AZURE_CREDENTIAL_ENV_VARS = [
   "AZURE_SUBSCRIPTION_ID",
   "ARM_SUBSCRIPTION_ID",
   "ARM_USE_CLI",
+  "ARM_ENVIRONMENT",
   "ARM_CLIENT_ID",
   "ARM_CLIENT_SECRET",
   "ARM_CLIENT_CERTIFICATE_PATH",
@@ -22,6 +24,7 @@ export const AZURE_SECRET_ENV_VARS = ["ARM_CLIENT_SECRET", "AZURE_CLIENT_SECRET"
 
 export function azureSessionEnv(input: {
   readonly authType: AzureAuthType
+  readonly cloud?: AzureCloud | undefined
   readonly configDir: string
   readonly extensionDir?: string | undefined
   readonly principal: AzurePrincipal
@@ -40,6 +43,7 @@ export function azureSessionEnv(input: {
     AZURE_PRINCIPAL_OBJECT_ID: input.principal.objectId,
     AZURE_PRINCIPAL_TYPE: input.principal.type,
   }
+  if (input.cloud) set.ARM_ENVIRONMENT = input.cloud
   if (input.subscriptionId) {
     set.AZURE_SUBSCRIPTION_ID = input.subscriptionId
     set.ARM_SUBSCRIPTION_ID = input.subscriptionId

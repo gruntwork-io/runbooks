@@ -3,10 +3,12 @@ import { Instruction } from "@/components/mdx/_shared"
 import { useTemplateContext } from "@/contexts/useRunbook"
 import { resolveTemplateReferences } from "@/lib/templateUtils"
 import type { AzureAuthProps } from "./types"
+import { AZ_CLOUD_NAMES, isAzureCloud } from "../../../../../src/domain/azure/cloud.ts"
 
 export function AzureAuthInstruction({
   id,
   description,
+  cloud,
   tenantId,
   subscriptionId,
   requiredRoles,
@@ -17,9 +19,13 @@ export function AzureAuthInstruction({
   const resolve = (value: string | undefined) =>
     value ? resolveTemplateReferences(value, templateCtx) : undefined
 
+  const resolvedCloud = resolve(cloud)?.trim()
   const tenant = resolve(tenantId)
   const subscription = resolve(subscriptionId)
   const hints: { label: string; value: string }[] = []
+  if (isAzureCloud(resolvedCloud) && resolvedCloud !== "public") {
+    hints.push({ label: "Cloud", value: `az cloud set --name ${AZ_CLOUD_NAMES[resolvedCloud]}` })
+  }
   if (tenant) hints.push({ label: "Tenant", value: tenant })
   if (subscription) hints.push({ label: "Subscription", value: subscription })
   for (const role of requiredRoles ?? []) {

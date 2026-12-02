@@ -41,7 +41,9 @@ export type { AgentRequestEvent, AgentResponse, AgentServerStatus }
 import type { AzurePrincipal } from "../../src/domain/azure/claims.ts"
 import type { AzureSubscription, AzureTenant, RequiredRole } from "../../src/domain/azure/auth.ts"
 import type { AzureAuthType } from "../../src/domain/azure/env.ts"
+import type { AzureCloud } from "../../src/domain/azure/cloud.ts"
 export type {
+  AzureCloud as AzureCloudIpc,
   AzurePrincipal as AzurePrincipalIpc,
   AzureSubscription as AzureSubscriptionIpc,
   AzureTenant as AzureTenantIpc,
@@ -690,7 +692,7 @@ export interface IpcChannelMap {
   }
 
   "azure:detect": {
-    params: { prefix?: string; sources: AzureDetectionSourceIpc[] }
+    params: { prefix?: string; sources: AzureDetectionSourceIpc[]; cloud?: AzureCloud }
     result: {
       found: boolean
       source?: AzureDetectionSourceIpc
@@ -708,11 +710,12 @@ export interface IpcChannelMap {
       blockId: string
       source: AzureDetectionSourceIpc
       prefix?: string
+      cloud?: AzureCloud
     }
     result: AzureSignInResultIpc
   }
   "azure:login-start": {
-    params: { blockId: string; deviceCode: boolean; tenantId?: string }
+    params: { blockId: string; deviceCode: boolean; tenantId?: string; cloud?: AzureCloud }
     result: { flowId?: string; error?: string; cliMissing?: boolean }
   }
   "azure:login-poll": {
@@ -729,6 +732,7 @@ export interface IpcChannelMap {
       tenantId: string
       clientSecret?: string
       certificatePath?: string
+      cloud?: AzureCloud
     }
     result: AzureSignInResultIpc
   }
