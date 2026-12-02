@@ -422,6 +422,8 @@ function ran(result: RunResult): string | undefined {
       return "It runs once you approve it."
     case "Refused":
       return refused(result.reason)
+    case "ExistingFolder":
+      return `It didn't run: ${result.path} is already there.`
     default: {
       const unhandled: never = result
       throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)

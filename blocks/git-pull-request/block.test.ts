@@ -527,6 +527,7 @@ const run = async (
     outputs: new Map(),
     files: new Map(),
     pathNotRead: Option.none(),
+    existingFolder: Option.none(),
   }
   const p = decodeProps({ title: "Open", repository: "infra", ...props })
   const exit = await Effect.runPromiseExit(

@@ -46,6 +46,12 @@ With `confirmAgentRuns` off, an agent's runs start at once.
 
 An agent can't run a block that reads a form nobody has submitted yet. `run_block` answers `Refused`, naming the form, and asks for no approval. Submit the form first, or have the agent set its values and submit it.
 
+## A folder that is already there
+
+A block that makes a folder, such as a [GitClone](/authoring/blocks/gitclone/) that clones into one, asks before it touches a folder that is already there. `run_block` answers `ExistingFolder` with the folder's path, nothing runs, and the block asks you, in the window, to delete the folder and run, use it as it is, or cancel. `get_block` shows the question as `existingFolder` until it is answered. The agent follows with `wait_for_block`, which waits for your answer and then for the run.
+
+An agent can answer for itself only without deleting: `run_block` with `existingFolder: "use"` uses the folder, and `cancel_block` withdraws the question. With `confirmAgentRuns` on, that run waits for your approval as any other does, and the request says it uses the folder as it is. Only you delete a folder: an agent's `existingFolder: "delete"` is the error `Forbidden`, with the reason `deletesFolder`. Without the app, no one can delete it through the agent, so the agent uses it, cancels, or changes the folder the block clones into.
+
 ## Connect Claude Code
 
 ### Over stdio
@@ -97,10 +103,10 @@ The tools are the same in the app, through `runbooks mcp --app`, and without the
 | `get_script_files` | The text of the files a block runs as scripts, as a run would run them. |
 | `set_inputs` | Enters values in a form by field name, as if typed. Each value entered counts as reviewed. |
 | `confirm_inputs` | Accepts a form's values as shown, defaults included, as reviewed. |
-| `run_block` | Runs a block, or submits a form: the block's main button. It answers `Started`, `Submitted`, `AwaitingApproval`, or `Refused` with the reason. |
-| `cancel_block` | Stops a block's run, and answers once it has ended, or withdraws a run that awaits approval. |
-| `reset_block` | Puts a block back to idle, withdrawing its outputs and a run that awaits approval. |
-| `wait_for_block` | Waits up to 120 seconds, 30 unless told, for a block to be neither running nor awaiting approval, then returns it as `get_block` does, with `timedOut`. |
+| `run_block` | Runs a block, or submits a form: the block's main button. It answers `Started`, `Submitted`, `AwaitingApproval`, `Refused` with the reason, or `ExistingFolder` (see [A folder that is already there](#a-folder-that-is-already-there)). |
+| `cancel_block` | Stops a block's run, and answers once it has ended, or withdraws a run that awaits approval, or the block's question about a folder that is already there. |
+| `reset_block` | Puts a block back to idle, withdrawing its outputs, a run that awaits approval, and its question about a folder that is already there. |
+| `wait_for_block` | Waits up to 120 seconds, 30 unless told, for a block to be neither running, awaiting approval, nor waiting for your answer about a folder that is already there, then returns it as `get_block` does, with `timedOut`. |
 | `get_outputs` | Every block's outputs so far. |
 | `act_on_block` | Takes an action on a sign-in block, such as `SignIn` or `ChooseTarget`. At a level where the user can type a target, such as [GitAuth](/authoring/blocks/gitauth/)'s host, an agent's `ChooseTarget` takes only one the level lists. |
 | `read_events` | The session's events after a sequence, a page at a time. With none yet, it waits for the next. |

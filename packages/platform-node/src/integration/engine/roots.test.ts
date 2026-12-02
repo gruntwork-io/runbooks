@@ -85,6 +85,27 @@ describe("the engine's roots, on the real filesystem", () => {
     )
   })
 
+  it("never asks to delete a folder a symlink leads outside to, and a delete sent ahead fails the run before it deletes", async () => {
+    const file = nodePath.join(root, "rb", "runbook.mdx")
+    nodeFs.writeFileSync(file, '<Clone id="clone" label="clone" localPath="link" fresh />')
+    await withRootsSession(
+      { file, workingFolders: nodePath.join(root, "work"), fileSystem: NodeFileSystemLive },
+      (rb) =>
+        Effect.gen(function* () {
+          nodeFs.mkdirSync(rb.working, { recursive: true })
+          nodeFs.symlinkSync(outside, nodePath.join(rb.working, "link"))
+          for (const choice of [undefined, "delete"] as const) {
+            expect((yield* rb.ask("clone", choice))._tag).toBe("Started")
+            const ended = yield* rb.wait("clone")
+            expect(ended.block.status).toEqual(outsideWorking(rb.working, "link"))
+            expect(ended.block.existingFolder).toBeUndefined()
+          }
+          expect(rb.seen.size).toBe(0)
+          expect(nodeFs.readFileSync(nodePath.join(outside, "secret.txt"), "utf8")).toBe("secret")
+        }),
+    )
+  })
+
   // Row 4u (runbooks-reviewer on #831): a link a cloned repository holds
   // can lead a path a block names into the repository's `.git`, where a file
   // written becomes config, or a hook git runs at the next commit.

@@ -167,6 +167,7 @@ function mark(
     case "FoldersChanged":
     case "CredentialChanged":
     case "CredentialStartedOver":
+    case "ExistingFolderChanged":
       stale.blocks.add(event.block)
       return
     case "OutputsPublished":

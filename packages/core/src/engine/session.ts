@@ -62,6 +62,7 @@ import type {
   BlockId,
   BlockOutputs,
   CredentialRequest,
+  ExistingFolderChoice,
   FormOutputDecls,
   GitCredentialRef,
   Gone,
@@ -145,6 +146,7 @@ import {
   type EngineEvent,
   EventEnvelope,
   type EventPage,
+  type ExistingFolder,
   FieldView,
   type FilesOnDisk,
   type FolderLevel,
@@ -332,6 +334,12 @@ export interface Runner {
     named: Readonly<Record<string, RootedPath>>,
     repository: string | undefined,
   ) => Effect.Effect<Record<string, string>, PathOutsideRoot | TaskFailed>
+  /**
+   * Whether anything is at `path`, a folder a run would make
+   * (`TaskBlock.makesRepository`): false when it can't tell, and the run
+   * looks again.
+   */
+  readonly exists: (path: string) => Effect.Effect<boolean>
   /** Makes the files a process task's script writes to, in a folder that goes when the scope closes. */
   readonly makeRunFiles: Effect.Effect<RunFiles, TaskFailed, Scope.Scope>
   /** Reads, within bounds, what the script wrote to them. */
@@ -589,8 +597,9 @@ const repoFiles = (at: RunRoots): { readonly REPO_FILES?: string } =>
 /**
  * What a task reads when it runs: what it reads from the session (`reads`);
  * its environment; the session's roots and the repository it names, and
- * each path it names, resolved; and the git credential its `git-credential`
- * prop names (`gitCredentialFor`). It starts in the repository, or else the
+ * each path it names, resolved; the git credential its `git-credential`
+ * prop names (`gitCredentialFor`); and what to do with its folder if it is
+ * there (`existingFolder`). It starts in the repository, or else the
  * working folder.
  */
 const taskInput = (
@@ -599,6 +608,7 @@ const taskInput = (
   { env, pathNotRead }: RunEnvBuilt,
   paths: Readonly<Record<string, string>>,
   gitCredential: Option.Option<GitCredentialRef>,
+  existingFolder: ExistingFolderChoice | undefined,
 ): TaskInput<string> => ({
   ...reads,
   env,
@@ -608,6 +618,7 @@ const taskInput = (
   repository: at.repository,
   gitCredential,
   pathNotRead,
+  existingFolder: Option.fromUndefinedOr(existingFolder),
 })
 
 /** A run's environment, and why its PATH is the one from before, if it is. */
@@ -1479,27 +1490,44 @@ function keepKeyOf(node: BlockNode, registry: Registry): string | undefined {
 // The session
 // ---------------------------------------------------------------------------
 
+/** A task's run as it was asked for, with what it was asked against. */
+interface RunAsked {
+  readonly _tag: "run"
+  readonly runnable: Runnable
+  /** The block's run then, if it had one. */
+  readonly run: Run | undefined
+  /** Each form the run reads, as the run would read it then. */
+  readonly reads: ReadonlyArray<Form | undefined>
+  /** Each other block the run takes env or outputs from, as it was then. */
+  readonly upstream: ReadonlyArray<Upstream>
+  /** What the run was asked to do with its folder if it is there (`RunBlock.existingFolder`). */
+  readonly existingFolder: ExistingFolderChoice | undefined
+}
+
 /** What an agent asked for that waits for the person (`Approval`), with what it was asked against. */
 interface Pending {
   readonly approval: Approval
   /** The block as it was asked about: a reload makes every slot anew. */
   readonly slot: Slot
   readonly asked:
-    | {
-        readonly _tag: "run"
-        readonly runnable: Runnable
-        /** The block's run then, if it had one. */
-        readonly run: Run | undefined
-        /** Each form the run reads, as the run would read it then. */
-        readonly reads: ReadonlyArray<Form | undefined>
-        /** Each other block the run takes env or outputs from, as it was then. */
-        readonly upstream: ReadonlyArray<Upstream>
-      }
+    | RunAsked
     | {
         readonly _tag: "act"
         readonly action: CredentialAction
         readonly state: CredentialState | undefined
       }
+}
+
+/**
+ * A run that found the folder it makes already there, which waits for the
+ * person to say what to do with it (`BlockSummary.existingFolder`), with
+ * what it was asked against, as an approval's run is.
+ */
+interface Asking {
+  readonly existingFolder: ExistingFolder
+  /** The block as it was asked about: a reload makes every slot anew. */
+  readonly slot: Slot
+  readonly asked: RunAsked
 }
 
 /**
@@ -1592,6 +1620,7 @@ export interface Session {
     block: BlockId,
     origin: Origin,
     nextRunVersion?: NextRunVersion,
+    existingFolder?: ExistingFolderChoice,
   ) => Effect.Effect<RunResult, UnknownSession | UnknownBlock | WrongClass | Forbidden>
   /** Enters values in a form, or a task's own form, as if typed. */
   readonly setValues: (
@@ -1863,6 +1892,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const unchecked: Run[] = []
   /** Each block's pending approval, by block id: at most one. */
   const approvals = new Map<BlockId, Pending>()
+  /** Each task that asks what to do with its existing folder, by block id (`Asking`). */
+  const askings = new Map<BlockId, Asking>()
   /** Each block's form, by block index: a form block's, or a task's own. */
   const forms = new Map(opening.forms)
   /** Each form as it starts, from its defaults: what its readers get until its first Submit. */
@@ -3499,6 +3530,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         events.push(
           ...inOnePass(() => [
             ...approvalChanges(),
+            ...askingChanges(),
             ...derivedOutputChanges(),
             ...shownChanges(),
             ...renewedApprovals(),
@@ -3692,24 +3724,112 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const holds = ({ slot, asked }: Pending): boolean => {
     if (slotAt.get(slot.index) !== slot) return false
     switch (asked._tag) {
-      case "run": {
-        const reads = formsReadBy(slot)
-        return (
-          runs.get(slot.index) === asked.run &&
-          reads.every((form, i) => form === asked.reads[i]) &&
-          upstreamOf(slot).every(
-            (now, i) =>
-              now.credential === asked.upstream[i]?.credential &&
-              now.form === asked.upstream[i]?.form,
-          ) &&
-          notReady(slot) === undefined &&
-          !hiddenAt(slot.index)
-        )
-      }
+      case "run":
+        return runHolds(slot, asked)
       case "act":
         return credentials.stateOf(slot.index) === asked.state
     }
   }
+
+  /**
+   * Whether a run asked for still holds: the same run, the same values
+   * read, the same env and outputs from the blocks it takes them from, and
+   * nothing keeping it from starting.
+   */
+  const runHolds = (slot: Slot, asked: RunAsked): boolean => {
+    const reads = formsReadBy(slot)
+    return (
+      runs.get(slot.index) === asked.run &&
+      reads.every((form, i) => form === asked.reads[i]) &&
+      upstreamOf(slot).every(
+        (now, i) =>
+          now.credential === asked.upstream[i]?.credential && now.form === asked.upstream[i]?.form,
+      ) &&
+      notReady(slot) === undefined &&
+      !hiddenAt(slot.index)
+    )
+  }
+
+  /** The run `slot`'s RunBlock asks for now, with what it is asked against. */
+  const runAsked = (
+    slot: Slot,
+    runnable: Runnable,
+    existingFolder: ExistingFolderChoice | undefined,
+  ): RunAsked => ({
+    _tag: "run",
+    runnable,
+    run: runs.get(slot.index),
+    reads: formsReadBy(slot),
+    upstream: upstreamOf(slot),
+    existingFolder,
+  })
+
+  /** Withdraws the block's `existingFolder`, in the caller's step. */
+  const unasked = (block: BlockId): EngineEvent => {
+    askings.delete(block)
+    return { _tag: "ExistingFolderChanged", block }
+  }
+
+  /**
+   * `ExistingFolderChanged`, gone, for each block whose run, asking what to
+   * do with its folder, no longer holds: the block is not as it was asked
+   * about, or would not start now (`runHolds`).
+   */
+  const askingChanges = (): ReadonlyArray<EngineEvent> =>
+    Array.from(askings.values()).flatMap((held) =>
+      slotAt.get(held.slot.index) === held.slot && runHolds(held.slot, held.asked)
+        ? []
+        : [unasked(held.slot.id)],
+    )
+
+  /** Withdraws the block's `existingFolder`, if it has one: whether it had. */
+  const withdrawAsking = (slot: Slot): Effect.Effect<boolean> =>
+    update((emit) => {
+      const had = askings.has(slot.id)
+      if (had) emit(unasked(slot.id))
+      return had
+    })
+
+  /**
+   * The folder a run of `slot` would make, if it is already there: for a
+   * task that makes its repository's folder with these values
+   * (`TaskBlock.makesRepository`), that path, resolved as the run resolves
+   * it. None when it isn't there, or doesn't resolve: the run then fails
+   * as it would have, before it deletes anything.
+   */
+  const folderInTheWay = (slot: Slot, runnable: Runnable, runner: Runner) =>
+    Effect.gen(function* () {
+      const { block } = runnable
+      const props = slot.node.props
+      const values = readsFor(slot).values
+      const name = block.repository
+      if (name === undefined || block.makesRepository?.(props, values) !== true)
+        return Option.none<ExistingFolder>()
+      const named = block.paths?.(props, values)[name]
+      if (named === undefined) return Option.none<ExistingFolder>()
+      const resolved = yield* Effect.option(
+        runner.resolve({ roots, repository: repositoryFor(slot) }, { [name]: named }, name),
+      )
+      const path = Option.getOrUndefined(resolved)?.[name]
+      if (path === undefined || !(yield* runner.exists(path))) return Option.none<ExistingFolder>()
+      return Option.some<ExistingFolder>({ path })
+    })
+
+  /**
+   * Asks the person what to do with `existingFolder` for the block's run
+   * (`asked`): the run starts nothing until they answer.
+   */
+  const askExistingFolder = (slot: Slot, existingFolder: ExistingFolder, asked: RunAsked) =>
+    update((emit): RunResult => {
+      // One request waits for the person at a time: this one, in place of an approval.
+      const approval = approvals.get(slot.id)
+      if (approval !== undefined) emit(withdrawn(approval))
+      const held = askings.get(slot.id)
+      askings.set(slot.id, { existingFolder, slot, asked })
+      if (held?.existingFolder.path !== existingFolder.path)
+        emit({ _tag: "ExistingFolderChanged", block: slot.id, existingFolder })
+      return { _tag: "ExistingFolder", path: existingFolder.path }
+    })
 
   /** Withdraws `held`, as the person denying it would, in the caller's step. */
   const withdrawn = (held: Pending): EngineEvent => {
@@ -3760,17 +3880,21 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const same =
           held !== undefined &&
           (held.asked._tag === "run"
-            ? asked._tag === "run"
+            ? asked._tag === "run" && asked.existingFolder === held.asked.existingFolder
             : asked._tag === "act" && sameAction(held.asked.action, asked.action))
         if (same) return held.approval.approval
         if (held !== undefined) emit(withdrawn(held))
+        // One request waits for the person at a time: this one, in place of a question about a folder.
+        if (askings.has(slot.id)) emit(unasked(slot.id))
         // A run's names the version of its block's next run it was asked against.
         const nextRunVersion = asked._tag === "run" ? nextRuns.get(slot.index)?.version : undefined
+        const existingFolder = asked._tag === "run" ? asked.existingFolder : undefined
         const approval: Approval = {
           approval: decodeApprovalId(crypto.randomUUID()),
           block: slot.id,
           action,
           ...(nextRunVersion === undefined ? {} : { nextRunVersion }),
+          ...(existingFolder === undefined ? {} : { existingFolder }),
         }
         approvals.set(slot.id, { approval, slot, asked })
         emit({ _tag: "ApprovalRequested", approval })
@@ -4090,6 +4214,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     sensitive: ReadonlySet<string>,
     sources: ReadonlyArray<EnvSource>,
     runner: Runner,
+    existingFolder: ExistingFolderChoice | undefined,
   ) => {
     const flushEvery = Effect.forever(
       Effect.andThen(
@@ -4121,6 +4246,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             : { ...built, env: withReserved(built.env, { ...files, ...repoFiles(at) }) },
           paths,
           gitCredential,
+          existingFolder,
         )
         yield* Stream.runForEachArray(runner.start(block, props, input, held), (batch) =>
           record(run, runnable, batch),
@@ -4186,8 +4312,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       logFields(slot, fields, emit)
   }
 
-  /** Starts the task's run, which nothing refuses now, or nothing changes. */
-  const start = (slot: Slot, runnable: Runnable) =>
+  /**
+   * Starts the task's run, which nothing refuses now, or nothing changes.
+   * `existingFolder` is what to do with its folder if it is there.
+   */
+  const start = (
+    slot: Slot,
+    runnable: Runnable,
+    existingFolder: ExistingFolderChoice | undefined,
+  ) =>
     Effect.gen(function* () {
       // `notReady` refuses an untrusted session's block, so this holds the runner.
       if (trust._tag === "Untrusted")
@@ -4231,7 +4364,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           })
           // Started at once, so a cancel that comes before the run's first step still ends it.
           yield* Effect.forkIn(
-            task(run, runnable, runScope, at, reads, sensitive, sources, runner),
+            task(run, runnable, runScope, at, reads, sensitive, sources, runner, existingFolder),
             runScope,
             {
               startImmediately: true,
@@ -4301,14 +4434,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         return slot.node.nestedIn === undefined
           ? [...runActionsOf(slot, status), ...values]
           : values
-      // A run awaiting approval is withdrawn as a run is stopped (`CancelBlock`).
+      // A run awaiting approval, or asking about its folder, is withdrawn as a run is stopped (`CancelBlock`).
       // A hidden task can't start (`Refusal`'s `Hidden`): it keeps cancel and reset.
       case "task":
         return [
           ...runActionsOf(slot, status).filter(
             (action) => action !== "run" || !hiddenAt(slot.index),
           ),
-          ...(approvals.has(slot.id) ? (["cancel"] as const) : []),
+          ...(approvals.has(slot.id) || askings.has(slot.id) ? (["cancel"] as const) : []),
           ...values,
         ]
     }
@@ -4346,6 +4479,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const status = statusOf(slot)
     const title = shownLogged.get(slot.index)?.title ?? slot.node.shared.title
     const awaiting = approvals.get(slot.id)
+    const asking = askings.get(slot.id)
     return {
       block: slot.id,
       tag: slot.node.tag,
@@ -4353,6 +4487,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ...(title === undefined ? {} : { title }),
       ...(status === undefined ? {} : { status }),
       ...(awaiting === undefined ? {} : { approval: awaiting.approval }),
+      ...(asking === undefined ? {} : { existingFolder: asking.existingFolder }),
       actions: actionsOf(slot, status),
       ...(mayHide(slot.node) && hiddenAt(slot.index) ? { hidden: true } : {}),
     }
@@ -4902,11 +5037,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         }),
       ),
 
-    runBlock: (block, origin, nextRunVersion) =>
+    runBlock: (block, origin, nextRunVersion, existingFolder) =>
       lock.withPermit(
         Effect.gen(function* () {
           yield* notClosing
           const asks = yield* asksApproval(origin, "RunBlock")
+          if (origin === "agent" && existingFolder === "delete")
+            return yield* new Forbidden({ command: "RunBlock", origin, reason: "deletesFolder" })
           const slot = yield* formOrTaskSlot(block)
           if (slot.node.class === "form") return yield* submit(slot, origin, nextRunVersion)
           if (Option.isNone(slot.runnable))
@@ -4926,15 +5063,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             reviewFor(slot, origin) ??
             nextRunChanged(slot, nextRunVersion)
           if (reason !== undefined) return { _tag: "Refused", reason } as const
-          if (asks)
-            return yield* ask(slot, "run", {
-              _tag: "run",
-              runnable,
-              run: previous,
-              reads: formsReadBy(slot),
-              upstream: upstreamOf(slot),
-            })
-          return yield* start(slot, runnable)
+          const asked = runAsked(slot, runnable, existingFolder)
+          // `notReady` refuses an untrusted session's block, so this holds the runner.
+          if (existingFolder === undefined && trust._tag === "Trusted") {
+            const inTheWay = yield* folderInTheWay(slot, runnable, trust.runner)
+            if (Option.isSome(inTheWay))
+              return yield* askExistingFolder(slot, inTheWay.value, asked)
+          }
+          if (asks) return yield* ask(slot, "run", asked)
+          return yield* start(slot, runnable, existingFolder)
         }),
       ),
 
@@ -4985,8 +5122,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         Effect.gen(function* () {
           yield* notClosing
           const slot = yield* taskSlot(block)
-          // A run awaiting approval is not running, so the two never meet.
+          // A run awaiting approval, or asking about its folder, is not running, so neither meets a run.
           if (yield* withdraw(slot)) return "cancelled"
+          if (yield* withdrawAsking(slot)) return "cancelled"
           return (yield* stop(slot, "keep")) ? "cancelled" : "notRunning"
         }),
       ),
@@ -4998,6 +5136,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           yield* notClosing
           const slot = yield* formOrTaskSlot(block)
           yield* withdraw(slot)
+          yield* withdrawAsking(slot)
           yield* stop(slot, "drop")
           yield* update((emit) => {
             if (submits.has(slot.index)) submits.set(slot.index, "reset")
@@ -5016,7 +5155,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const settled = Effect.scoped(
           Effect.gen(function* () {
             const wake = yield* PubSub.subscribe(changed)
-            while (statusOf(slot)?._tag === "Running" || approvals.has(slot.id))
+            while (
+              statusOf(slot)?._tag === "Running" ||
+              approvals.has(slot.id) ||
+              askings.has(slot.id)
+            )
               yield* PubSub.take(wake)
           }),
         )
@@ -5079,7 +5222,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               // The approval held, so the block starts now as it would have then (`holds`).
               switch (asked._tag) {
                 case "run":
-                  yield* start(slot, asked.runnable)
+                  yield* start(slot, asked.runnable, asked.existingFolder)
                   return
                 case "act":
                   if (trust._tag === "Untrusted")

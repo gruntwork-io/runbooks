@@ -467,6 +467,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           },
           resolve: (at, named, repository) =>
             resolvePaths(at, named, repository).pipe(Effect.provideContext(fileSystem)),
+          exists: (at) => files.exists(at),
           makeRunFiles: Effect.provideContext(makeRunFiles, fileSystem),
           readRunFiles: (written) => Effect.provideContext(readRunFiles(written), fileSystem),
           copyGenerated: (from, to) => Effect.provideContext(copyGenerated(from, to), fileSystem),
@@ -1192,9 +1193,19 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             return yield* (yield* lookup(session)).confirmValues(block, origin)
           }),
 
-          runBlock: Effect.fn("Engine.runBlock")(function* ({ session, block, nextRunVersion }) {
+          runBlock: Effect.fn("Engine.runBlock")(function* ({
+            session,
+            block,
+            nextRunVersion,
+            existingFolder,
+          }) {
             const { origin } = yield* Caller
-            return yield* (yield* lookup(session)).runBlock(block, origin, nextRunVersion)
+            return yield* (yield* lookup(session)).runBlock(
+              block,
+              origin,
+              nextRunVersion,
+              existingFolder,
+            )
           }),
 
           cancelBlock: Effect.fn("Engine.cancelBlock")(function* ({ session, block }) {

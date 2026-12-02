@@ -2,15 +2,22 @@
  * For the tests of the roots the engine sets, in the core and against the
  * real filesystem: two toy tasks, and a trusted session to run them in.
  * `Touch` names one path, in the root its props say. `Clone` makes a
- * repository where its `localPath` field says, as GitClone does. Each notes
- * its latest run's input, by its `label` prop.
+ * repository where its `localPath` field says, as GitClone does, and with
+ * `fresh` makes that folder anew (`makesRepository`), as GitClone's clone
+ * does. Each notes its latest run's input, by its `label` prop.
  */
 import path from "node:path"
 import { Effect, type Layer, Redacted, Schema, Stream } from "effect"
-import { BlockId, defineTask, Root, type TaskInput } from "@runbooks/blocks-core/contract"
+import {
+  BlockId,
+  defineTask,
+  type ExistingFolderChoice,
+  Root,
+  type TaskInput,
+} from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { Engine } from "../engine/engine.ts"
-import { Caller, type SessionId } from "../engine/protocol.ts"
+import { type ApprovalId, Caller, type SessionId, type SettingsChange } from "../engine/protocol.ts"
 import type { FileSystem } from "../services/FileSystem.ts"
 import type { GitClientShape } from "../services/GitClient.ts"
 import { testCredentialProviders } from "./TestCredentialProviders.ts"
@@ -54,7 +61,11 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
       name: "Clone",
       since: "0.1.0",
       class: "task",
-      props: Schema.Struct({ label: Schema.String, localPath: Schema.optionalKey(Schema.String) }),
+      props: Schema.Struct({
+        label: Schema.String,
+        localPath: Schema.optionalKey(Schema.String),
+        fresh: Schema.optionalKey(Schema.Boolean),
+      }),
       children: { kind: "none" },
       references: {},
       runbookFiles: () => [],
@@ -71,6 +82,7 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
         return { target: { root: "working", path: typeof localPath === "string" ? localPath : "" } }
       },
       repository: "target",
+      makesRepository: (p) => p.fresh === true,
       run: (p, input) => Stream.concat(Stream.fromEffectDrain(cloning), note(p.label)(input)),
       instruction: () => [],
       plugins: [],
@@ -92,6 +104,26 @@ const commandsFor = (engine: Engine["Service"], session: SessionId) => {
         const done = yield* engine.waitForBlock({ ...target(block), timeoutMillis: 5000 })
         return done.block.status
       }),
+    /** What RunBlock answers, saying what to do with an existing folder if `existingFolder` is given. */
+    ask: (block: string, existingFolder?: ExistingFolderChoice) =>
+      engine.runBlock({
+        ...target(block),
+        ...(existingFolder === undefined ? {} : { existingFolder }),
+      }),
+    /** The block as it is now. */
+    view: (block: string) => engine.getBlock(target(block)),
+    /** The block once it is not running or waiting, or after `timeoutMillis`. */
+    wait: (block: string, timeoutMillis = 5000) =>
+      engine.waitForBlock({ ...target(block), timeoutMillis }),
+    cancel: (block: string) => engine.cancelBlock(target(block)),
+    /** Answers an approval, as the person. */
+    resolve: (approval: ApprovalId, approve: boolean) =>
+      engine.resolveApproval({ session, approval, approve }),
+    /** Accepts the block's form as shown, as an agent's review does. */
+    confirm: (block: string) => engine.confirmValues(target(block)),
+    reset: (block: string) => engine.resetBlock(target(block)),
+    /** The session's events so far. */
+    events: Effect.map(engine.readEvents({ session, timeoutMillis: 0 }), (page) => page.events),
   }
 }
 
@@ -114,6 +146,8 @@ export const withRootsSession = <A, E>(
     readonly git?: Partial<GitClientShape>
     /** What each `Clone` run does before it ends, to hold it running: nothing unless given. */
     readonly cloning?: Effect.Effect<void>
+    /** The settings the engine starts with: agent access, for one. */
+    readonly settings?: SettingsChange
   },
   use: UseRootsSession<A, E>,
 ): Promise<A> => {
@@ -141,7 +175,7 @@ export const withRootsSession = <A, E>(
         }),
       ),
       Effect.provide(testCredentialProviders({}, [])),
-      Effect.provide(testSettingsStore()),
+      Effect.provide(testSettingsStore(setup.settings)),
       Effect.provide(makeTestBoilerplate()),
       Effect.provide(makeTestGitClient(setup.git)),
       Effect.provide(testSessionStore()),

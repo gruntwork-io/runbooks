@@ -223,6 +223,8 @@ function blockProblems(tag: string, block: AnyBlock): ReadonlyArray<string> {
       problems.push(`${tag}: provides repository, so it names the path it makes it in`)
     if (!provides && block.repository !== undefined)
       problems.push(`${tag}: names a repository path, but does not provide repository`)
+    if (block.makesRepository !== undefined && block.repository === undefined)
+      problems.push(`${tag}: says when it makes its repository, but names no repository path`)
   } else if (block.class === "credential") {
     const provides = block.provides.includes("git-credential")
     if (provides && block.gitCredential === undefined)
