@@ -67,7 +67,6 @@ export const ROWS = {
   commandScript:
     "Command draws no command, script metadata or environment variables with their chips",
   authHelp: "The auth blocks' placeholders and help text need a protocol addition",
-  cloneOverDialog: "GitClone's clone into a folder that is already there",
   prerequisitesLog: "Every task's log opens on a run; today's Prerequisites keeps its log closed",
 } as const
 
@@ -127,7 +126,9 @@ const AWS_SIGN_IN =
 const GOOGLE_SIGN_IN =
   "sign-in: a wrong key is refused and the right one signs the block in, in its project, and reaches the run; neither is in a message the window gets, main's output or the user data folder"
 const GIT_CLONE_END_TO_END =
-  "runs end-to-end's clones with Clone, and its local checkout with Use This Repo: a clone, a block in it, Replace Existing, a sparse clone, a local checkout and a failed clone"
+  "runs end-to-end's clones with Clone, and its local checkout with Use This Repo: a clone, a block in it, a sparse clone, a local checkout and a failed clone"
+const GIT_CLONE_EXISTING_FOLDER =
+  "runs existing-folder: a clone into its folder already there asks first; Cancel leaves the folder, Use existing keeps its marker file and gives the outputs, and Delete & Clone clones fresh"
 const SESSION_HISTORY =
   "shows the blocks as they were left on the next launch, and starts them over after a reset"
 const THEME_DARK =
@@ -1362,25 +1363,33 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
           ').toHaveText(["src", "components", "WelcomeCard.tsx"])',
         ].join("\n"),
       },
-    ],
-    uncovered: [
+      // dual-clone's overwrite dialog (:686): a second clone into the folder asks first, its
+      // heading today's "Local path already exists", with Delete & Clone and Cancel.
       {
-        what: "dual-clone's overwrite dialog, Delete & Clone and Cancel (:686): the rebuilt GitClone refuses and offers Replace Existing. Ruled 2026-12-02 to ask, with delete and clone, use existing and cancel, which a PR on top of this stack builds",
-        row: ROWS.cloneOverDialog,
-        cites: [
-          {
-            file: "e2e/git-clone.spec.ts",
-            test: GIT_CLONE_END_TO_END,
-            asserts: [
-              'await expect(clone.locator(".block-status")).toContainText(',
-              '"is already there. Set Replace Existing to delete it and clone in its place, or set Local Path to another folder.",',
-              ")",
-            ].join("\n"),
-          },
-        ],
+        file: "e2e/git-clone.spec.ts",
+        test: GIT_CLONE_EXISTING_FOLDER,
+        asserts:
+          'await expect(question.locator("strong")).toHaveText("The folder is already there")',
       },
-      { what: "dual-clone's cd-subdir no longer moving verify-cwd", change: "cd" },
+      {
+        file: "e2e/git-clone.spec.ts",
+        test: GIT_CLONE_EXISTING_FOLDER,
+        asserts: [
+          'await expect(question.getByRole("button")).toHaveText([',
+          '"Delete & Clone",',
+          '"Use existing",',
+          '"Cancel",',
+          "])",
+        ].join("\n"),
+      },
+      // Its Cancel dismisses the dialog.
+      {
+        file: "e2e/git-clone.spec.ts",
+        test: GIT_CLONE_EXISTING_FOLDER,
+        asserts: "await expect(question).toHaveCount(0)",
+      },
     ],
+    uncovered: [{ what: "dual-clone's cd-subdir no longer moving verify-cwd", change: "cd" }],
   },
   "electron/e2e/files-panel.spec.ts": {
     covers: [

@@ -5,8 +5,8 @@
  * `$REPO_FILES`, as a Command does.
  *
  * - Its parameters are its own form (`fields`): the source, and the URL,
- *   ref, repo path, local path and Replace Existing of a clone, or the
- *   folder of a local checkout. The `prefilled*` props, `source` and
+ *   ref, repo path and local path of a clone, or the folder of a local
+ *   checkout. The `prefilled*` props, `source` and
  *   `hideSourceSelect` are that form's defaults and locks, so a person or
  *   an agent changes a value as in any form, before the click.
  * - It runs nothing before the session is trusted and its Clone is
@@ -16,6 +16,10 @@
  *   folder itself (`repository`), and a `prefilledLocalPath` or
  *   `prefilledRepoDir` that does is a configuration error, found when the
  *   runbook opens.
+ * - A clone makes its folder anew (`makesRepository`): when the folder is
+ *   already there, the engine asks the person to delete it and clone, use
+ *   it as it is, or cancel, before the run starts. A local checkout takes
+ *   the folder that is there, and asks nothing.
  * - It names a git credential with `gitAuthId`; the token goes only to
  *   that credential's host, over https. With none, a `GITHUB_TOKEN` or
  *   `GITLAB_TOKEN` its `envFrom` sources give goes only to its own host
@@ -230,18 +234,6 @@ const formOf = (p: GitCloneProps): FormSpec => ({
       p.prefilledLocalPath,
       { section: SETTINGS, ...onlyFor("clone") },
     ),
-    {
-      name: FIELD.replaceExisting,
-      type: "bool",
-      description: "Delete the folder at Local Path, if one is there, and clone in its place.",
-      required: false,
-      validations: [],
-      sensitive: false,
-      locked: false,
-      hidden: false,
-      section: SETTINGS,
-      ...onlyFor("clone"),
-    },
     textField(
       FIELD.localCheckout,
       "The checkout's top folder, in the session's working folder, such as `infra-live`.",
@@ -324,6 +316,7 @@ export const gitClone = defineTask({
   fields: (p) => Effect.succeed(formOf(p)),
   paths: (_p, values) => ({ clone: folderOf(values) }),
   repository: "clone",
+  makesRepository: (_p, values) => sourceOf(values) === "clone",
   run: (_p, input) => runGitClone(input),
   // A resumed session's: is its repository still there, as today's checks a restored one.
   checkResumed: (_p, resumed) => checkResumed(resumed),

@@ -49,6 +49,7 @@ import {
   type BlockView,
   type EngineClient,
   type EngineCommand,
+  Forbidden,
   LIMITS,
   type OutputView,
   type SessionId,
@@ -113,6 +114,9 @@ type CommandOf<Tag extends CaseCommand> = Rpc.ExtractTag<EngineCommand, Tag>
 interface Undelivered {
   readonly _tag: string
 }
+
+/** The engine's refusal of a command to the caller's origin, as against a transport's failure. */
+const isForbidden = Schema.is(Forbidden)
 
 /** How a test case sends each of its commands, and gets the engine's answer. */
 export type CaseClient = {
@@ -631,12 +635,23 @@ const runBlock = (
       const shows = yield* showing(s, node, block, expect)
       if (shows !== undefined) return shows
     }
-    const result = yield* s.client.RunBlock({
-      session: s.session,
-      block,
-      ...(step.existing_folder === undefined ? {} : { existingFolder: step.existing_folder }),
-    })
+    const result = yield* s.client
+      .RunBlock({
+        session: s.session,
+        block,
+        ...(step.existing_folder === undefined ? {} : { existingFolder: step.existing_folder }),
+      })
+      // An agent driving the test case over MCP may be refused a run a person may make.
+      .pipe(Effect.catchIf(isForbidden, (forbidden) => Effect.succeed(forbidden)))
     switch (result._tag) {
+      case "Forbidden":
+        return {
+          actual: "fail",
+          message:
+            result.reason === "deletesFolder"
+              ? "Only a person deletes a folder: an agent's existing_folder: delete is refused."
+              : `The ${result.origin} may not run it: ${result.reason}.`,
+        }
       case "Submitted":
         return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors, s.secrets)
       case "AwaitingApproval":

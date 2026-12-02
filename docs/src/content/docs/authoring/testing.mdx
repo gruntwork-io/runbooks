@@ -488,6 +488,15 @@ tests:
 
 git takes the longest URL that matches, so `https://github.com/acme/infra` and `https://github.com/acme/infra-live` can each have a bundle of their own.
 
+A clone into a folder that is already there, such as one an earlier step cloned, fails its step unless the step says what to do with the folder, as the person chooses in the app: `existing_folder: delete` deletes it and clones, and `existing_folder: use` uses it as it is, when it is a checkout of the same repository. See [Where the clone goes](/authoring/blocks/gitclone/#where-the-clone-goes).
+
+```yaml
+steps:
+  - block: clone-infra
+  - block: clone-infra-again    # the same Local Path
+    existing_folder: use
+```
+
 A clone sends a token only when it has one: from the sign-in block its `gitAuthId` or `envFrom` names. Without one it clones anonymously, whatever token the environment holds. See [Private repositories](/authoring/blocks/gitclone/#private-repositories).
 
 ## Testing pull request blocks

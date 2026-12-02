@@ -1,14 +1,16 @@
 /**
- * GitClone in the window, end to end: its end-to-end and untrusted-folders
- * test runbooks (blocks/git-clone/testdata) opened in place and trusted through the trust
- * prompt, then run in the window as their runbook_test.yml runs them, with
- * a real git and no network: each repository is made in the session's
- * working folder by the runbook's own Commands. The trust prompt's words
- * for a GitClone; the form, its folded settings and Replace Existing; the
- * run button's words for each source, and the buttons after a run; each
- * block's status, log and outputs as the window shows them; a block that
- * names the clone in `repository`; a local checkout; and the two folders
- * whose own config no git the block runs may obey.
+ * GitClone in the window, end to end: its end-to-end, existing-folder and
+ * untrusted-folders test runbooks (blocks/git-clone/testdata) opened in
+ * place and trusted through the trust prompt, then run in the window as
+ * their runbook_test.yml runs them, with a real git and no network: each
+ * repository is made in the session's working folder by the runbook's own
+ * Commands. The trust prompt's words for a GitClone; the form and its
+ * folded settings; the run button's words for each source, and the
+ * buttons after a run; each block's status, log and outputs as the window
+ * shows them; a block that names the clone in `repository`; a local
+ * checkout; what a clone into a folder already there asks, and each
+ * answer; and the two folders whose own config no git the block runs may
+ * obey.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
@@ -23,7 +25,7 @@ const testdata = (name: string) =>
 const OUTPUT_NAMES = ["clone_path", "repo_owner", "repo_name", "org_id", "repo_id"]
 
 test.describe("GitClone in the window", () => {
-  test("runs end-to-end's clones with Clone, and its local checkout with Use This Repo: a clone, a block in it, Replace Existing, a sparse clone, a local checkout and a failed clone", async ({
+  test("runs end-to-end's clones with Clone, and its local checkout with Use This Repo: a clone, a block in it, a sparse clone, a local checkout and a failed clone", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("end-to-end")] })
@@ -88,11 +90,7 @@ test.describe("GitClone in the window", () => {
     await expect(after).toHaveAttribute("data-status", "Done")
     await expect(after).toHaveAttribute("data-outcome", "success")
 
-    // A second clone into the same folder: refused, then Replace Existing clones in its place.
-    await clone.getByRole("button", { name: "Clone", exact: true }).click()
-    await expect(clone.locator(".block-status")).toContainText(
-      "is already there. Set Replace Existing to delete it and clone in its place, or set Local Path to another folder.",
-    )
+    // The folded settings, opened.
     await clone.getByRole("button", { name: "Additional Settings" }).click()
     await expect(clone.locator(".form-label")).toHaveText([
       "Source*",
@@ -100,12 +98,7 @@ test.describe("GitClone in the window", () => {
       "Ref",
       "Repo Path",
       "Local Path",
-      "Replace Existing",
     ])
-    await clone.getByRole("checkbox", { name: "Replace Existing" }).check()
-    await clone.getByRole("button", { name: "Clone", exact: true }).click()
-    await expect(clone).toHaveAttribute("data-status", "Done")
-    await expect(clone).toHaveAttribute("data-outcome", "success")
 
     await vpc.getByRole("button", { name: "Additional Settings" }).click()
     await expect(vpc.getByRole("textbox", { name: "Repo Path" })).toHaveValue("modules/vpc")
@@ -141,6 +134,77 @@ test.describe("GitClone in the window", () => {
       "Failed: git could not clone https://git.example.com/acme/missing.git (exit 128)",
     )
     await expect(missing.getByLabel("Outputs")).toHaveCount(0)
+  })
+
+  test("runs existing-folder: a clone into its folder already there asks first; Cancel leaves the folder, Use existing keeps its marker file and gives the outputs, and Delete & Clone clones fresh", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("existing-folder")] })
+    await expectCleanRunbook(page)
+    const origin = page.locator("#runbook-block-origin")
+    const clone = page.locator("#runbook-block-clone")
+    const mark = page.locator("#runbook-block-mark")
+    const again = page.locator("#runbook-block-again")
+    await trust(page)
+
+    for (const [block, run] of [
+      [origin, "Run"],
+      [clone, "Clone"],
+      [mark, "Run"],
+    ] as const) {
+      await block.getByRole("button", { name: run, exact: true }).click()
+      await expect(block).toHaveAttribute("data-status", "Done")
+      await expect(block).toHaveAttribute("data-outcome", "success")
+    }
+    const folder = (await clone.getByLabel("Outputs").locator("dd").first().textContent()) ?? ""
+    expect(folder).toMatch(/\/infra$/)
+    const marker = path.join(folder, "marker.txt")
+    expect(fs.readFileSync(marker, "utf8")).toBe("kept\n")
+
+    // A second clone into the same folder: the block asks first, and runs nothing.
+    await again.getByRole("button", { name: "Clone", exact: true }).click()
+    const question = again.getByRole("region", { name: "A folder already there" })
+    await expect(question.locator("strong")).toHaveText("The folder is already there")
+    await expect(question.locator("code")).toHaveText(folder)
+    await expect(question.getByRole("button")).toHaveText([
+      "Delete & Clone",
+      "Use existing",
+      "Cancel",
+    ])
+    await expect(again).toHaveAttribute("data-status", "Idle")
+
+    // Cancel: the folder, and the block, as they were.
+    await question.getByRole("button", { name: "Cancel", exact: true }).click()
+    await expect(question).toHaveCount(0)
+    await expect(again).toHaveAttribute("data-status", "Idle")
+    await expect(again.getByRole("button", { name: "Clone", exact: true })).toBeVisible()
+    expect(fs.readFileSync(marker, "utf8")).toBe("kept\n")
+
+    // Use existing: the folder as it is, marker and all, with a clone's outputs.
+    await again.getByRole("button", { name: "Clone", exact: true }).click()
+    await question.getByRole("button", { name: "Use existing", exact: true }).click()
+    await expect(again).toHaveAttribute("data-status", "Done")
+    await expect(again).toHaveAttribute("data-outcome", "success")
+    await expect(again.getByLabel("Log")).toContainText(
+      "from https://git.example.com/acme/infra.git, as it is: nothing is fetched or checked out.",
+    )
+    await expect(again.getByLabel("Outputs").locator("dd")).toHaveText([
+      folder,
+      "acme",
+      "infra",
+      "",
+      "",
+    ])
+    expect(fs.readFileSync(marker, "utf8")).toBe("kept\n")
+
+    // Delete & Clone: asked again, as the folder is still there, then a fresh clone, with no marker.
+    await again.getByRole("button", { name: "Clone", exact: true }).click()
+    await question.getByRole("button", { name: "Delete & Clone", exact: true }).click()
+    await expect(again.getByLabel("Log")).toContainText("Clone complete: 1 file.")
+    await expect(again).toHaveAttribute("data-status", "Done")
+    await expect(again).toHaveAttribute("data-outcome", "success")
+    expect(fs.existsSync(marker)).toBe(false)
+    expect(fs.readFileSync(path.join(folder, "main.tf"), "utf8")).toBe("root\n")
   })
 
   test("runs untrusted-folders: a checkout's own fsmonitor command doesn't run, and a folder of repository files isn't taken for a checkout", async ({

@@ -73,6 +73,46 @@ describe("runbooks test, on a runbook of clones", () => {
     expect(nodeFs.readdirSync(home)).toEqual([])
   })
 
+  it("runs existing-folder as its runbook_test.yml says: a clone into a folder already there uses it, deletes it, or fails with no choice or another repository's URL", async () => {
+    const { code, out, home } = await runbooksTest(testdata("existing-folder"))
+    expect(out).toContain("✓ use-existing")
+    expect(out).toContain("✓ delete-and-clone")
+    expect(out).toContain("✓ no-choice")
+    expect(out).toContain("✓ another-repository")
+    expect(out).toContain("Results: 4 passed, 0 failed")
+    expect(code).toBe(0)
+    expect(nodeFs.readdirSync(home)).toEqual([])
+  })
+
+  it("fails a step whose clone meets its folder already there and says nothing, naming existing_folder, and deletes nothing", async () => {
+    const { code, out } = await runbooksTest(
+      runbookOf("unsaid", {
+        "runbook.mdx": nodeFs.readFileSync(
+          nodePath.join(testdata("existing-folder"), "runbook.mdx"),
+          "utf8",
+        ),
+        "runbook_test.yml": [
+          "version: 1",
+          "settings:",
+          "  use_temp_working_dir: true",
+          "tests:",
+          "  - name: unsaid",
+          "    steps:",
+          "      - block: origin",
+          "      - block: clone",
+          "      - block: mark",
+          "      - block: again",
+          "",
+        ].join("\n"),
+      }),
+    )
+    expect(out).toContain("Results: 0 passed, 1 failed")
+    expect(out).toMatch(
+      /\/infra is already there, and the step doesn't say what to do with it: give it existing_folder: delete, to delete the folder and run, or existing_folder: use, to use it as it is\./,
+    )
+    expect(code).toBe(1)
+  })
+
   it("refuses a GitClone that names a checkout outside the working folder, as a configuration error", async () => {
     const { code, out } = await runbooksTest(
       runbookOf("outside", {
