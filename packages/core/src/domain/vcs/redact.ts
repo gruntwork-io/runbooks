@@ -7,7 +7,7 @@
  *  1. Exact-match removal of registered token VALUES (session-env tokens and
  *     the ambient token env vars) — the only safe way to catch GitLab's
  *     unprefixed 64-hex OAuth tokens. The values a caller passes go too,
- *     longest first.
+ *     longest first: `secretValues` picks an environment's.
  *  2. The git URL credential scrubber ((x-access-token|oauth2):<secret>@).
  *  3. Token shape regexes (the gh_, github_pat_, and glpat- prefix families).
  */
@@ -75,4 +75,55 @@ export function redactSecrets(input: string, values: Iterable<string> = []): str
     output = output.replace(pattern, "[REDACTED]")
   }
   return output
+}
+
+/**
+ * The words that make a variable's name a secret's. A word matches only
+ * whole: PATH starts with PAT, KEYCHAIN with KEY and AUTHOR (as in
+ * GIT_AUTHOR_NAME) with AUTH. So each word's plural and spelled-out forms
+ * are words of their own.
+ */
+const SECRET_WORDS: ReadonlySet<string> = new Set([
+  "TOKEN",
+  "TOKENS",
+  "SECRET",
+  "SECRETS",
+  "KEY",
+  "KEYS",
+  "PASS",
+  "PASSWORD",
+  "PASSWORDS",
+  "PASSWD",
+  "PASSPHRASE",
+  "PWD",
+  "CRED",
+  "CREDS",
+  "CREDENTIAL",
+  "CREDENTIALS",
+  "AUTH",
+  "SESSION",
+  "PAT",
+])
+
+/**
+ * Whether one of `name`'s words, its runs of letters in any case, is a
+ * secret word. `PWD` alone is the shell's working folder, and `OLDPWD` is
+ * one word, so neither is a secret's name.
+ */
+const isSecretName = (name: string): boolean =>
+  name !== "PWD" &&
+  (name.toUpperCase().match(/[A-Z]+/g) ?? []).some((word) => SECRET_WORDS.has(word))
+
+/**
+ * The values of `environment` that are secrets, for `redactSecrets`: each
+ * whose name has a secret word, and each named in `declared`, whatever it
+ * is called.
+ */
+export function secretValues(
+  environment: Readonly<Record<string, string>>,
+  declared: ReadonlySet<string>,
+): ReadonlyArray<string> {
+  return Object.entries(environment).flatMap(([name, value]) =>
+    declared.has(name) || isSecretName(name) ? [value] : [],
+  )
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "bun:test"
-import { clearRegisteredSecrets, redactSecrets, registerSecret } from "./redact.ts"
+import { clearRegisteredSecrets, redactSecrets, registerSecret, secretValues } from "./redact.ts"
 
 afterEach(() => {
   clearRegisteredSecrets()
@@ -90,5 +90,84 @@ describe("redactSecrets: the values a caller passes", () => {
   it("replaces a passed value that holds a registered one whole", () => {
     registerSecret("secret-0")
     expect(redactSecrets("token fake-secret-0042", ["fake-secret-0042"])).toBe("token [REDACTED]")
+  })
+})
+
+describe("secretValues: which of an environment's values are secrets", () => {
+  const VALUE = "fake-value-0042"
+  /** "refused VALUE", less the values of `{ [name]: VALUE }` that are secrets. */
+  const quoted = (name: string, declared: ReadonlyArray<string> = []) =>
+    redactSecrets(`refused ${VALUE}`, secretValues({ [name]: VALUE }, new Set(declared)))
+
+  it.each([
+    "GITHUB_TOKEN",
+    "OAUTH_TOKENS",
+    "SECRETS",
+    "CLIENT_SECRET",
+    "API_KEYS",
+    "DB_PASS",
+    "DB_PASSWORD",
+    "DB_PASSWORDS",
+    "SMTP_PASSWD",
+    "GPG_PASSPHRASE",
+    "MYSQL_PWD",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "NPM_CRED",
+    "NPM_CREDS",
+    "GIT_CREDENTIAL",
+    "HTTP_AUTH",
+    "BROWSER_SESSION",
+    "GL_PAT",
+    "db_password",
+    "Deploy-Key",
+    "github-token",
+    "TOKEN2",
+  ])("redacts the value of %s, a name with a secret word", (name) => {
+    expect(quoted(name)).toBe("refused [REDACTED]")
+  })
+
+  it("redacts the value of a name the runbook's credential blocks declare, whatever it is called", () => {
+    expect(quoted("AZURE_TENANT_ID", ["AZURE_TENANT_ID", "AZURE_CLIENT_ID"])).toBe(
+      "refused [REDACTED]",
+    )
+    expect(quoted("AZURE_TENANT_ID")).toBe(`refused ${VALUE}`)
+  })
+
+  // A word counts only whole: PATH starts with PAT, KEYCHAIN with KEY,
+  // AUTHOR with AUTH, and OLDPWD is one word.
+  it.each([
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "AWS_REGION",
+    "PWD",
+    "OLDPWD",
+    "MANPATH",
+    "KEYCHAIN_DIR",
+    "GIT_AUTHOR_NAME",
+    "PASSENGER_ROOT",
+  ])("prints the value of %s, a name with no secret word", (name) => {
+    expect(quoted(name)).toBe(`refused ${VALUE}`)
+  })
+
+  it("prints a secret's value of 7 characters, and redacts one of 8", () => {
+    const environment = { GITHUB_TOKEN: "fake-07", GITLAB_TOKEN: "fake-008" }
+    expect(redactSecrets("tokens fake-07 and fake-008", secretValues(environment, new Set()))).toBe(
+      "tokens fake-07 and [REDACTED]",
+    )
+  })
+
+  it("prints a region and a folder beside a secret it redacts", () => {
+    const environment = {
+      HOME: "/home/runner",
+      AWS_REGION: "us-east-1",
+      AWS_SECRET_ACCESS_KEY: VALUE,
+    }
+    expect(
+      redactSecrets(
+        `${VALUE} was refused in us-east-1, read from /home/runner/.aws`,
+        secretValues(environment, new Set()),
+      ),
+    ).toBe("[REDACTED] was refused in us-east-1, read from /home/runner/.aws")
   })
 })
