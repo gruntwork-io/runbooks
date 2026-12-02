@@ -191,7 +191,7 @@ export const ToyField = Schema.Struct({
   sensitive: Schema.optionalKey(Schema.Boolean),
   locked: Schema.optionalKey(Schema.Boolean),
   hidden: Schema.optionalKey(Schema.Boolean),
-  setBy: Schema.optionalKey(Schema.Literal("view")),
+  setBy: Schema.optionalKey(Schema.Literals(["view", "person"])),
   showWhen: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
 })
 

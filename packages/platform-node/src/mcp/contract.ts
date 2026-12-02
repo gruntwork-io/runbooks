@@ -146,7 +146,7 @@ export const TOOLS: { readonly [C in AgentCommand]: ToolDescriptor } = {
     name: "set_inputs",
     title: "Fill in a form",
     description:
-      "Enters `values` in a form, or a task's own form, by field name, as if typed. Each value you enter counts as reviewed. Returns each field's error, the values not entered and why, and the fields you have still not reviewed. Runs nothing: a form's values reach the blocks that read it once you run_block it, as its Submit button does.",
+      "Enters `values` in a form, or a task's own form, by field name, as if typed. Each value you enter counts as reviewed. A field get_block shows with `setBy: \"person\"` is the person's to set, in the window: yours is not entered. Returns each field's error, the values not entered and why, and the fields you have still not reviewed. Runs nothing: a form's values reach the blocks that read it once you run_block it, as its Submit button does.",
     hints: ENTER,
   },
   ConfirmValues: {

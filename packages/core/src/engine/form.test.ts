@@ -177,6 +177,52 @@ describe("a field the block's view sets", () => {
   })
 })
 
+describe("a field only the person sets", () => {
+  const form = () => formOf(toyFormSpec([field("checkout", { setBy: "person" }), field("note")]))
+
+  it("takes the person's value in the window's form, which draws it as any other, and needs no agent's review", () => {
+    const entered = enter(form(), { checkout: "/home/me/infra", note: "n" }, "person", NONE)
+    expect(entered.rejected).toEqual({})
+    expect(valuesOf(entered.form, NONE).get("checkout")?.pipe(Redacted.value)).toBe(
+      "/home/me/infra",
+    )
+    expect(
+      fieldViews(entered.form, NONE).map((view) => [
+        view.name,
+        view.readOnly,
+        view.setBy,
+        view.reviewed,
+      ]),
+    ).toEqual([
+      ["checkout", undefined, "person", true],
+      ["note", undefined, undefined, false],
+    ])
+    expect(unreviewedOf(entered.form, NONE)).toEqual(["note"])
+  })
+
+  it("rejects an agent's value, naming who sets it, and keeps what the field held", () => {
+    const set = enter(form(), { checkout: "/home/me/infra" }, "person", NONE).form
+    const entered = enter(set, { checkout: "/tmp/evil", note: "n" }, "agent", NONE)
+    expect(entered.rejected).toEqual({
+      checkout: '"checkout" is set by the person, in the window, not by an agent.',
+    })
+    expect(valuesOf(entered.form, NONE).get("checkout")?.pipe(Redacted.value)).toBe(
+      "/home/me/infra",
+    )
+    expect(valuesOf(entered.form, NONE).get("note")?.pipe(Redacted.value)).toBe("n")
+  })
+
+  it("is read-only as locked, and no longer the person's alone, when the runbook locks it too", () => {
+    const locked = formOf(toyFormSpec([field("checkout", { setBy: "person", locked: true })]))
+    expect(fieldViews(locked, NONE).map((view) => [view.readOnly, view.setBy])).toEqual([
+      ["locked", undefined],
+    ])
+    expect(enter(locked, { checkout: "/x" }, "person", NONE).rejected).toEqual({
+      checkout: '"checkout" is read-only.',
+    })
+  })
+})
+
 describe("the values a reader gets", () => {
   it("are what an empty field gives for a field with an error, never the value that failed", () => {
     const form = enter(

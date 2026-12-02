@@ -74,14 +74,17 @@ const isLocked = (field: Field): boolean => field.locked || field.hidden
 /** A field only the block's own view sets, in the window (`Field.setBy`). */
 const isSetByView = (field: Field): boolean => field.setBy === "view"
 
-/** A field with nothing for an agent to review: one nobody may change, or one the view sets. */
-const needsNoReview = (field: Field): boolean => isLocked(field) || isSetByView(field)
+/** A field with nothing for an agent to review: one nobody may change, or one an agent may not set. */
+const needsNoReview = (field: Field): boolean => isLocked(field) || field.setBy !== undefined
 
 /** Why `origin` may not put a value in `field`, or undefined when it may. */
 function refusalOf(field: Field, origin: Origin): string | undefined {
   if (isLocked(field)) return `"${field.name}" is read-only.`
-  if (isSetByView(field) && origin === "agent")
+  if (origin !== "agent") return undefined
+  if (isSetByView(field))
     return `"${field.name}" is set by the block's view in the window, not by an agent.`
+  if (field.setBy === "person")
+    return `"${field.name}" is set by the person, in the window, not by an agent.`
   return undefined
 }
 
@@ -708,7 +711,9 @@ export const fieldViews = (form: Form, sources: FormSources): ReadonlyArray<Fiel
         ? { readOnly: "locked" as const }
         : isSetByView(field)
           ? { readOnly: "view" as const }
-          : {}),
+          : field.setBy === "person"
+            ? { setBy: "person" as const }
+            : {}),
       ...(error === undefined ? {} : { error }),
       validations: field.validations,
       reviewed: reviewed || needsNoReview(field),
