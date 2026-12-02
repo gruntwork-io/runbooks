@@ -91,13 +91,14 @@ export interface Ended {
 const ENDED_WITHIN = 30_000
 
 /**
- * The wait for a page's first draw after it loads: its title bar, which it
- * draws once the engine answers its first request, and the runbook under
- * it. On a cold start under CI's Xvfb that can pass expect's 5 seconds,
- * with the page still saying "Asking the engine.". The old kitchen-sink
- * spec gave its first heading 60 (electron/e2e/kitchen-sink.spec.ts:75),
- * which here is the whole test's (e2e/playwright.config.ts); half leaves
- * the rest of the test its time, and a page that never draws still fails.
+ * The wait for a page's first draw after it loads. Its first render, which
+ * draws the title bar, waits for the settings' theme or 2 seconds
+ * (FIRST_THEME_WAIT_MILLIS, packages/app-renderer/src/main.tsx), and the
+ * runbook follows the engine's answer; on a cold start under CI's Xvfb that
+ * render can come past expect's 5 seconds. The old kitchen-sink spec gave
+ * its first heading 60 (electron/e2e/kitchen-sink.spec.ts:75), which here
+ * is the whole test's (e2e/playwright.config.ts); half leaves the rest of
+ * the test its time, and a page that never draws still fails.
  */
 export const FIRST_DRAW = { timeout: 30_000 }
 
@@ -326,7 +327,10 @@ export const runbookHeading = (page: Page, name: string): Locator =>
 
 /** Waits for `page`'s first draw after it loads: the window launched or reloaded, or another opened. */
 export async function expectFirstDraw(page: Page): Promise<void> {
-  await expect(page.getByRole("banner").locator(".app-title")).toHaveText("Runbooks", FIRST_DRAW)
+  await expect(
+    page.getByRole("banner").locator(".app-title"),
+    "the window drew its title bar",
+  ).toHaveText("Runbooks", FIRST_DRAW)
 }
 
 /** Trusts the runbook through the trust prompt. */

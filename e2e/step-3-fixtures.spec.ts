@@ -33,7 +33,7 @@ import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
 import YAML from "yaml"
 import { STEP_3_FIXTURES } from "../baseline/step3.ts"
-import { expect, test, trust } from "./fixtures.ts"
+import { expect, FIRST_DRAW, test, trust } from "./fixtures.ts"
 
 const ROOT = path.join(import.meta.dirname, "..")
 
@@ -552,7 +552,7 @@ for (const fixture of DRIVEN) {
           env: { RUNBOOKS_FAKE_CREDENTIALS: "1", ...testCase.env },
         })
         // It opened: its document is drawn, each block's frame with it.
-        await expect(page.locator(".runbook-body")).toBeVisible()
+        await expect(page.locator(".runbook-body")).toBeVisible(FIRST_DRAW)
         if ((await waitingForTrust(page).count()) > 0) await trust(page)
         for (const [block, field, value] of testCase.inputs) await enter(page, block, field, value)
         const steps =

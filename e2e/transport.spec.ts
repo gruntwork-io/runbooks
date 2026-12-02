@@ -13,6 +13,7 @@ import { type Bridge, request } from "./bridge.ts"
 import {
   expect,
   expectFirstDraw,
+  FIRST_DRAW,
   PAGE,
   recordReceivedByPage,
   recordSentToPage,
@@ -153,7 +154,7 @@ test.describe("the engine over IPC", () => {
       },
       PAGE,
     )
-    await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
+    await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible(FIRST_DRAW)
     const answered = await exchange(page, [request("back", "GetSettings")], {
       waitMillis: 10_000,
       until: ["back"],
@@ -211,7 +212,7 @@ test.describe("the engine over IPC", () => {
 
     await page.reload()
     const afterReload = (await sentToPage()).length
-    await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible()
+    await expect(page.getByRole("heading", { name: "Open a runbook" })).toBeVisible(FIRST_DRAW)
     const changed = await exchange(
       page,
       [request("change", "ChangeSettings", { changes: { theme: "dark" } })],
