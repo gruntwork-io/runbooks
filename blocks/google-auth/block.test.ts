@@ -977,7 +977,36 @@ describe("GoogleAuth against the fake", () => {
       requirements: [{ kind: "scopes", scopes: [ADMIN_SCOPE] }],
     })
   })
+
+  it("signs in with gcloud Config with no configuration named, giving the provider none, so the plugin chooses: gcloud's active one, or the ADC alone", async () => {
+    const signedIn = await trusted(
+      `<GoogleAuth id="google" title="Sign in to Google Cloud" defaultTab="gcloud" detectCredentials={false} />`,
+      (s) =>
+        Effect.gen(function* () {
+          const signedOut = yield* once(s, "google", "SignedOut")
+          yield* act(s, "google", { _tag: "SignIn", method: "gcloud", fields: {} })
+          const ready = yield* once(s, "google", "Ready")
+          const signIn = s.calls().find((call) => call.method === "signIn")
+          return { signedOut, ready, signIn }
+        }),
+    )
+    expect(offeredMethods(signedIn.signedOut).find((method) => method.name === "gcloud")).toEqual(
+      expect.objectContaining({
+        defaults: {},
+        fields: [expect.objectContaining({ required: false })],
+      }),
+    )
+    expect(signedIn.signIn?.params).toMatchObject({ method: "gcloud" })
+    expect(signedIn.signIn?.params["fields"]).toEqual({})
+    expect(signedIn.ready.credential).toMatchObject({
+      identity: { principal: "fake-gcloud@example.com" },
+    })
+  })
 })
+
+/** The sign-in methods a SignedOut view offers. */
+const offeredMethods = (view: BlockView) =>
+  view.credential?._tag === "SignedOut" ? view.credential.methods : []
 
 describe("GoogleAuth's title", () => {
   it("heads the block filled, as a shared title does, and what it reads neither holds up a sign-in nor starts one over", async () => {
