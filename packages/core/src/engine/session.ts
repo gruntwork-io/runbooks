@@ -225,6 +225,7 @@ import { makeCredentialStore } from "./credentialStore.ts"
 import {
   type BaseEnvironment,
   buildRunEnv,
+  credentialFailed,
   credentialSource,
   type EnvConflict,
   type EnvSource,
@@ -4185,12 +4186,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       return Effect.succeed(Option.none())
     const block = credential.id
     return credentials.handle(wait.target).env.pipe(
-      Effect.mapError(
-        (error) =>
-          new TaskFailed({
-            message: `${block} could not give the run its git credential: ${error.message}`,
-          }),
-      ),
+      Effect.mapError((error) => credentialFailed(block, error, "its git credential")),
       Effect.map(({ values }) => {
         const given = values.filter(({ to }) => to.includes("env"))
         return Option.map(map(new Map(given.map(({ name, value }) => [name, value]))), (ref) => ({

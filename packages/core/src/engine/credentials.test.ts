@@ -3609,6 +3609,7 @@ describe("a run that names the block in envFrom", () => {
             error: {
               message:
                 "cloud could not give the run its credentials: cloud is no longer signed in.",
+              credential: { block: "cloud", kind: "notSignedIn" },
             },
           })
           expect(rb.inputOf("deploy")).toBeUndefined()
@@ -3730,7 +3731,10 @@ describe("a run that names the block in envFrom", () => {
             yield* rb.start("deploy")
             expect(yield* rb.wait("deploy")).toMatchObject({
               _tag: "Failed",
-              error: { message: "cloud could not give the run its credentials: Sign in first." },
+              error: {
+                message: "cloud could not give the run its credentials: Sign in first.",
+                credential: { block: "cloud", kind: "notSignedIn" },
+              },
             })
             expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({
               lastError: { kind: "notSignedIn", message: "Sign in first." },
@@ -3828,10 +3832,13 @@ describe("a run that names the block in envFrom", () => {
           Effect.gen(function* () {
             yield* rb.until("cloud", "Ready")
             yield* rb.start("deploy")
+            // Ruling 7c's note (2026-12-02): an expired sign-in says so, and where.
             expect(yield* rb.wait("deploy")).toMatchObject({
               _tag: "Failed",
               error: {
-                message: "cloud could not give the run its credentials: The session expired.",
+                message:
+                  "The sign-in at cloud expired. Sign in again at cloud, then run this block again.",
+                credential: { block: "cloud", kind: "expired" },
               },
             })
             yield* rb.until("cloud", "Expired")
@@ -4007,10 +4014,41 @@ describe("a task that names the block for its git credential", () => {
         yield* rb.act("git", SSO)
         yield* rb.until("git", "Ready")
         const status = yield* rb.run("clone")
-        expect(status?._tag === "Failed" ? status.error.message : status?._tag).toBe(
-          "git could not give the run its git credential: the provider is unreachable",
-        )
+        expect(status).toMatchObject({
+          _tag: "Failed",
+          error: {
+            message: "git could not give the run its git credential: the provider is unreachable",
+            credential: { block: "git", kind: "network" },
+          },
+        })
         expect(rb.inputOf(URL)).toBeUndefined()
+      }),
+    )
+  })
+
+  // Ruling 7c's note (2026-12-02): a clone that fails for its GitAuth's
+  // expired sign-in says so, and names the block to sign in again at.
+  it("fails the run for an expired sign-in in plain words, naming the block, which is Expired", async () => {
+    let envCalls = 0
+    const expiring = Effect.suspend(() =>
+      ++envCalls === 1
+        ? Effect.succeed(gitEnv("ghp-SECRET"))
+        : Effect.fail(credentialError("expired", "The GitHub token has expired.")),
+    )
+    await withCloud(RUNBOOK_TEXT, { git: git(expiring) }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("git", "SignedOut")
+        yield* rb.act("git", SSO)
+        yield* rb.until("git", "Ready")
+        expect(yield* rb.run("clone")).toMatchObject({
+          _tag: "Failed",
+          error: {
+            message: "The sign-in at git expired. Sign in again at git, then run this block again.",
+            credential: { block: "git", kind: "expired" },
+          },
+        })
+        expect(rb.inputOf(URL)).toBeUndefined()
+        yield* rb.until("git", "Expired")
       }),
     )
   })
@@ -4142,7 +4180,8 @@ describe("a credential that expires", () => {
             _tag: "Failed",
             error: {
               message:
-                "cloud could not give the run its credentials: cloud's credential expires within 5 minutes, so it was not used.",
+                "The sign-in at cloud expired. Sign in again at cloud, then run this block again.",
+              credential: { block: "cloud", kind: "expired" },
             },
           })
           expect(rb.inputOf("deploy")).toBeUndefined()
