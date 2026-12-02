@@ -349,6 +349,44 @@ describe("GitAuth's props, as the parser reports them", () => {
     expect(errors[2]?.message).toContain('set provider="gitlab"')
   })
 
+  // The human's ruling 10 (2026-12-02): "Plain-http GitLab instances:
+  // Refuse http:// unless the runbook explicitly opts in".
+  it("refuses a GitLab instance over http:// at its prop, naming allowPlainHttp, unless the block sets it", () => {
+    const errors = errorsIn(
+      '<GitLabAuth id="a" title="t" instanceUrl="http://gitlab.corp.example" />',
+      '<GitAuth id="b" title="t" provider="gitlab" host="http://gitlab.corp.example:8080" />',
+      '<GitLabAuth id="c" title="t" instanceUrl="http://gitlab.corp.example" allowPlainHttp={true} />',
+      '<GitAuth id="d" title="t" provider="gitlab" host="http://gitlab.corp.example" allowPlainHttp />',
+      '<GitLabAuth id="e" title="t" instanceUrl="https://gitlab.corp.example" />',
+      // A GitHub host is reached over https whatever its scheme.
+      '<GitHubAuth id="f" title="t" host="http://ghes.corp.example" />',
+      '<GitLabAuth id="g" title="t" instanceUrl="http://gitlab.corp.example" allowPlainHttp={false} />',
+    )
+    expect(errors.map(({ code, line, prop }) => [code, line, prop])).toEqual([
+      ["badProp", 1, "instanceUrl"],
+      ["badProp", 3, "host"],
+      ["badProp", 13, "instanceUrl"],
+    ])
+    for (const { message } of errors) {
+      expect(message).toContain("plain http://")
+      expect(message).toContain("allowPlainHttp={true}")
+    }
+  })
+
+  it("pins an http:// GitLab instance the block allows, as written, and refuses one filled in without allowPlainHttp", () => {
+    const allowed = request(
+      props({ instanceUrl: "http://gitlab.corp.example/", allowPlainHttp: true }),
+    )
+    expect(allowed.pins).toEqual({ provider: "gitlab", host: "http://gitlab.corp.example" })
+    // A prop that reads a value is decoded again once filled: this is that decode.
+    const filled = Schema.decodeUnknownExit(gitAuth.props)({
+      ...TITLE,
+      instanceUrl: "http://gitlab.corp.example",
+    })
+    expect(filled._tag).toBe("Failure")
+    expect(String(filled)).toContain("allowPlainHttp={true}")
+  })
+
   it("checks a host or instance URL that reads a value once it is filled, not as written", () => {
     expect(
       errorsIn(

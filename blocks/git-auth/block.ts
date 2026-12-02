@@ -132,6 +132,29 @@ const pinnedHost = (p: Written): string | undefined => {
   return host === undefined ? undefined : normalizeHost(startOf(p), host)
 }
 
+/**
+ * The human's ruling 10 (2026-12-02): "Plain-http GitLab instances: Refuse
+ * http:// unless the runbook explicitly opts in". A GitLab instance the
+ * block pins over http:// gets the token unencrypted, so it needs
+ * `allowPlainHttp`. A GitHub host is reached over https whatever its
+ * scheme, and one that reads a value is checked once filled.
+ */
+const plainHttpIssues = (
+  p: Written & { readonly allowPlainHttp?: boolean },
+): ReadonlyArray<{ readonly path: ReadonlyArray<string>; readonly issue: string }> => {
+  const written = writtenHost(p)
+  if (p.allowPlainHttp === true || written === undefined || startOf(p) !== "gitlab") return []
+  if (isTemplateString(written)) return []
+  if (normalizeHost("gitlab", written)?.startsWith("http://") !== true) return []
+  return [
+    {
+      path: [given(p.instanceUrl) === undefined ? "host" : "instanceUrl"],
+      issue:
+        "it names a GitLab instance over plain http://, which gets the token unencrypted: use https://, or set allowPlainHttp={true} to send it over http:// anyway",
+    },
+  ]
+}
+
 const GitAuthProps = Schema.Struct({
   title: requiredTitle('name it, such as title="Sign in to GitHub"'),
   provider: Schema.optionalKey(
@@ -158,6 +181,13 @@ const GitAuthProps = Schema.Struct({
     Schema.String.annotate({
       description:
         "The GitLab instance the block signs in to, such as `https://gitlab.example.com`, and so its provider, GitLab. It wins over `host`.",
+    }),
+  ),
+  allowPlainHttp: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "Whether the block may sign in to a GitLab instance reached over plain `http://`, named in `instanceUrl` or `host`: the token then goes to it unencrypted. Without it, an `http://` instance is a configuration error.",
+      default: false,
     }),
   ),
   oauthClientId: Schema.optionalKey(
@@ -238,6 +268,7 @@ const GitAuthProps = Schema.Struct({
             },
           ]
         : []),
+      ...plainHttpIssues(p),
       ...clientHosts.flatMap((name) =>
         tryNormalizeGitHubHost(name) === undefined
           ? [

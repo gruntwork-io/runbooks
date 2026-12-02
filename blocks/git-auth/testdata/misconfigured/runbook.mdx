@@ -12,6 +12,12 @@ Each of these is a configuration error, which shows in the block's place.
 
 <GitLabAuth id="bad_instance" title="An instance URL that isn't one" instanceUrl="ftp://gitlab.corp.example" />
 
+<GitLabAuth id="plain_http" title="A GitLab instance over plain http" instanceUrl="http://gitlab.corp.example" />
+
+`plain_http_allowed` sets `allowPlainHttp`, so its instance over plain http is no error: the token would go to it unencrypted.
+
+<GitLabAuth id="plain_http_allowed" title="Sign in to the lab's GitLab" instanceUrl="http://gitlab.corp.example" allowPlainHttp={true} detectCredentials={false} />
+
 <GitHubAuth id="locked" title="A locked provider set" provider="gitlab" />
 
 <GitAuth id="two_blocks" title="Two block sources" detectCredentials={[{ block: "tokens" }, { block: "other_tokens" }]} />
