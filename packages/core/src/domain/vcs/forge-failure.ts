@@ -146,6 +146,31 @@ export const certificateFailureText = (
   }
 }
 
+/**
+ * What a forge's rate limit means (`rateLimited`: its answer that it takes
+ * no more requests for now), wherever a forge call's failure is shown:
+ * GitAuth's check of a token, and the pull request block's request. It is
+ * no fault of the token's, so the words say to wait, never to sign in
+ * again. `at` names the forge and host, as "GitHub at github.com";
+ * `outcome`, when given, what didn't happen, as "the pull request was not
+ * opened"; `again`, the step after the wait. The error's own words follow,
+ * `quoted` with `secret`, what the call sent. Undefined for any other
+ * failure.
+ */
+export const rateLimitText = (
+  error: ForgeApiError,
+  at: string,
+  again: string,
+  {
+    outcome,
+    secret,
+  }: { readonly outcome?: string | undefined; readonly secret?: string | undefined } = {},
+): string | undefined => {
+  if (error.rateLimited !== true) return undefined
+  const said = quoted(error.message, secret)
+  return `${at} takes no more requests for now${outcome === undefined ? "" : `, so ${outcome}`}: ${said}${/[.!?]$/.test(said) ? "" : "."} Wait, then ${again}.`
+}
+
 /** `error`, saying why the trust store was not read again before it was given. */
 const notReread = (error: ForgeApiError, trustNotRead: string): ForgeApiError => {
   const fields = { status: error.status, message: error.message, kind: error.kind, trustNotRead }

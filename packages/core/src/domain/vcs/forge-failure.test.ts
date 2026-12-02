@@ -3,7 +3,7 @@ import { Effect, Option } from "effect"
 import { GitHubApiError, GitLabApiError } from "../../errors/index.ts"
 import type { ForgeApiError } from "../../services/ForgeClient.ts"
 import type { SystemTrustShape } from "../../services/SystemTrust.ts"
-import { certificateFailureText, withTrustReread } from "./forge-failure.ts"
+import { certificateFailureText, rateLimitText, withTrustReread } from "./forge-failure.ts"
 
 /** A call that fails with `error` each time, counted. */
 const failing = (error: ForgeApiError) => {
@@ -91,6 +91,51 @@ describe("withTrustReread", () => {
     const { calls, call } = failing(error)
     expect(await failureOf(withTrustReread(Option.none(), call))).toBe(error)
     expect(calls.count).toBe(1)
+  })
+})
+
+// Review of #1727: a rate limit read as a bad token wherever GitAuth's
+// check met one. These are the words both its check and the pull request
+// block's request give.
+describe("rateLimitText", () => {
+  const TOKEN = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB"
+
+  it("says to wait for a rate limit, with what didn't happen, never to sign in again, and is undefined for any other failure", () => {
+    const limited = new GitHubApiError({
+      status: 403,
+      message: '{"message":"API rate limit exceeded for user ID 1."}',
+      rateLimited: true,
+    })
+    expect(rateLimitText(limited, "GitHub at github.com", "Check again")).toBe(
+      'GitHub at github.com takes no more requests for now: {"message":"API rate limit exceeded for user ID 1."}. Wait, then Check again.',
+    )
+    expect(
+      rateLimitText(
+        new GitLabApiError({ status: 429, message: "Retry later.", rateLimited: true }),
+        "GitLab at gitlab.example.com",
+        "run this block again",
+        { outcome: "the merge request was not opened" },
+      ),
+    ).toBe(
+      "GitLab at gitlab.example.com takes no more requests for now, so the merge request was not opened: Retry later. Wait, then run this block again.",
+    )
+    for (const other of [
+      new GitHubApiError({ status: 403, message: "Resource not accessible by integration" }),
+      new GitHubApiError({ status: 429, message: "Too Many Requests" }),
+      new GitHubApiError({ status: 401, message: "Bad credentials", rateLimited: false }),
+    ])
+      expect(rateLimitText(other, "GitHub at github.com", "Check again")).toBeUndefined()
+  })
+
+  it("never shows the token the call sent", () => {
+    const echoed = new GitHubApiError({
+      status: 429,
+      message: `slow down, ${TOKEN}`,
+      rateLimited: true,
+    })
+    const text = rateLimitText(echoed, "GitHub at github.com", "Check again", { secret: TOKEN })
+    expect(text).toContain("takes no more requests for now")
+    expect(text).not.toContain(TOKEN)
   })
 })
 

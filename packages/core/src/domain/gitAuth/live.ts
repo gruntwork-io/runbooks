@@ -25,29 +25,35 @@ import {
   detectConfigHosts,
   mayAutoSendGlabToken,
 } from "../gitlab/auth.ts"
-import { certificateFailureText, quoted, withTrustReread } from "../vcs/forge-failure.ts"
+import {
+  certificateFailureText,
+  quoted,
+  rateLimitText,
+  withTrustReread,
+} from "../vcs/forge-failure.ts"
 import { type GitAuthServices, makeGitProvider, type TokenCheck } from "./provider.ts"
 import { cutHost, type GitProvider, PROVIDER_LABELS } from "./request.ts"
+
+/** The block's steps that try again, after a failure it can't fix itself. */
+const RETRY = "Check again or sign in again"
 
 /**
  * What a host's refusal means for the block: a kind it branches on, and
  * words for the person, quoting the error only as `quoted` lets it.
  * `secret` is what the call sent the host: the token checked, or the
- * device code polled with.
+ * device code polled with. A rate limit is `network`, as a host that
+ * didn't answer is, with words that say to wait (`rateLimitText`): the
+ * host refused the request for now, not the token.
  */
 const refusalOf =
   (provider: GitProvider, host: string, trust: Option.Option<SystemTrustShape>, secret?: string) =>
   (error: ForgeApiError): CredentialError => {
     const at = `${PROVIDER_LABELS[provider]} at ${cutHost(host)}`
-    const certificate = certificateFailureText(
-      error,
-      at,
-      "Check again or sign in again",
-      trust,
-      secret,
-    )
+    const certificate = certificateFailureText(error, at, RETRY, trust, secret)
     if (certificate !== undefined)
       return new CredentialError({ kind: "tlsError", message: certificate })
+    const limited = rateLimitText(error, at, RETRY, { secret })
+    if (limited !== undefined) return new CredentialError({ kind: "network", message: limited })
     const said = quoted(error.message, secret)
     if (error.kind === "network" || error.status === 0 || error.status >= 500)
       return new CredentialError({ kind: "network", message: `${at} did not answer: ${said}` })

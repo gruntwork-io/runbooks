@@ -223,6 +223,8 @@ The block looks once the runbook is trusted, at each source in order, for the pr
 | `{['env', { block: 'mint-token' }]}` | Checks the environment first, and waits for `mint-token` only if the environment has no token |
 | `{[{ env: { prefix: 'CI_' } }]}` | Reads only the `CI_` variables: no token of the machine's own, and not gh's or glab's |
 
+A host that takes no more requests for now, a rate limit (an HTTP 429, or GitHub's 403 with its rate-limit headers), hasn't refused the token: the block says the host takes no more requests for now, and to wait, then **Check again** or sign in again.
+
 If no source has a token that works, the user signs in, and the block says why the first token it found didn't work, then names every other host whose token at the same source didn't work either, in the order it checked them. It names at most ten hosts in each list, those refused and those left unchecked, and counts the rest. Once the block has found a token, or asks the user to sign in, a later run of the source's block changes nothing. **Check again** looks at every source again, from the first.
 
 Each of these is a configuration error, which shows in the block's place:

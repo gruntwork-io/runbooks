@@ -129,6 +129,50 @@ describe("the app's git provider", () => {
     expect(await signInKind(gitlabRefused, "gitlab")).toBe("accessDenied")
   })
 
+  // Review of #1727: a rate limit read as "refused the token", the
+  // sibling of the pull request block's 403. GitHub gives one as a 403
+  // with its rate-limit headers, both forges as a 429 (forgeHttp.ts).
+  it("answers a rate limit as network, saying to wait, never that the host refused the token", async () => {
+    const onGitHub = Option.getOrThrow(
+      await signInError(
+        await opened({
+          github: github(
+            Effect.fail(
+              new GitHubApiError({
+                status: 403,
+                message: '{"message":"API rate limit exceeded for user ID 1."}',
+                rateLimited: true,
+              }),
+            ),
+          ),
+        }),
+        "github",
+      ),
+    )
+    const onGitLab = Option.getOrThrow(
+      await signInError(
+        await opened({
+          gitlab: gitlab(
+            Effect.fail(
+              new GitLabApiError({ status: 429, message: "Retry later", rateLimited: true }),
+            ),
+          ),
+        }),
+        "gitlab",
+      ),
+    )
+    expect([onGitHub, onGitLab].map(({ kind, message }) => [kind, message])).toEqual([
+      [
+        "network",
+        'GitHub at github.com takes no more requests for now: {"message":"API rate limit exceeded for user ID 1."}. Wait, then Check again or sign in again.',
+      ],
+      [
+        "network",
+        "GitLab at https://gitlab.com takes no more requests for now: Retry later. Wait, then Check again or sign in again.",
+      ],
+    ])
+  })
+
   /** The app's trust, whose reads of the store find nothing new. */
   const APP_TRUST: SystemTrustShape = {
     reread: Effect.succeedNone,
