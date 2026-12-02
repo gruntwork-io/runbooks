@@ -200,9 +200,9 @@ export const PORTED_AS: Readonly<Record<string, Port>> = {
     why: "The new tree has no session:set-env: no window writes a credential block's variables. They come only from the block's provider, and the credential client (packages/core/src/credential/plugin.ts) fails the provider's whole env when it returns a name the plugin did not declare, so nothing is set. The old test's PATH and BASH_ENV from a source are refused, nothing run, by env.test.ts's \"refuses names no auth block passes, before creating or spawning anything\", which already stands for executor.test.ts's test of that name.",
   },
   "strips inherited AWS credentials for a runbook with <AwsAuth>, and only for it": {
-    file: "packages/core/src/engine/env.test.ts",
-    name: "strips inherited credentials for every runbook, with a credential block or without one",
-    why: 'Ambient credentials are stripped for every runbook now (ruled 2026-11-23, as the test\'s comment says), so "and only for it" no longer holds. The test strips a credential block\'s declared names with the block in the runbook and without it; AwsAuth declares the AWS names (blocks/aws-auth/block.test.ts, "declares every AWS name for a run, and publishes the region and expiry, no key").',
+    file: "blocks/aws-auth/block.test.ts",
+    name: "declares every AWS name for a run, and publishes the region and expiry, no key",
+    why: "The engine strips every credential block's declared names from each run's inherited environment, for every runbook now (ruled 2026-11-23, so \"and only for it\" no longer holds): packages/core/src/engine/env.test.ts, \"strips inherited credentials for every runbook, with a credential block or without one\", shows it with a toy registry's GITHUB_TOKEN and GITLAB_TOKEN. Which AWS names are stripped is AwsAuth's envNames, and this test pins them: with AWS_SESSION_TOKEN dropped from blocks/aws-auth/block.ts it fails, and env.test.ts passes.",
   },
   "detects Windows-style backslash traversal": {
     file: "packages/core/src/relative-path.test.ts",
