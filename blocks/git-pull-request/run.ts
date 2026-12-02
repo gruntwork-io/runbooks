@@ -442,22 +442,50 @@ const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: strin
             : undefined
         if (certificate !== undefined) return Effect.fail(failed(certificate))
         const reason = reasonOf(error)
-        // The host refused the token: a 401, one it doesn't take (expired,
-        // revoked), says so; a 403, one that may not do this, or not now,
-        // keeps the host's words. Either names the block that gave it. A 401
-        // to the check of who the token signs in as stops the run before
-        // anything is committed; one to the request comes after the push.
         if (error._tag === "GitHubApiError" || error._tag === "GitLabApiError") {
+          const { name, token } = TOKEN_VARIABLES[provider]
+          const said = `${reason}${/[.!?]$/.test(reason) ? "" : "."}`
+          const again = `run this block again with Branch Name ${branch}`
+          // A rate limit is no fault of the token's: no block is named.
+          if (error.rateLimited === true)
+            return Effect.fail(
+              failed(
+                `${name} at ${credential.host} takes no more requests for now, so the ${noun.lower} was not opened: ${said} Wait, then ${again}.`,
+              ),
+            )
+          // The host refused the token: a 401, one it doesn't take (expired,
+          // revoked); a 403, one that may not do this. Either names the block
+          // that gave it, where it can get another; a token no block gave is
+          // the block's own (its `env`), which only the author changes. A 401
+          // to the check of who the token signs in as stops the run before
+          // anything is committed; a refusal of the request comes after the
+          // push, so the run again is with the same branch.
+          const fix =
+            credential.source === undefined
+              ? {
+                  refused: `Give this block a new ${token}, then run it again with Branch Name ${branch}.`,
+                  forbidden: `Give this block a ${token} that may, then run it again with Branch Name ${branch}.`,
+                }
+              : {
+                  refused: `Sign in again, then ${again}.`,
+                  forbidden: `Sign in with a token that may, then ${again}.`,
+                }
           if (error.status === 401)
             return Effect.fail(
               credentialFailed(
-                `${TOKEN_VARIABLES[provider].name} at ${credential.host} refused the token, so the ${noun.lower} was not opened: ${reason}${/[.!?]$/.test(reason) ? "" : "."} Sign in again, then run this block again with Branch Name ${branch}.`,
+                `${name} at ${credential.host} refused the token, so the ${noun.lower} was not opened: ${said} ${fix.refused}`,
                 credential.source,
                 "accessDenied",
               ),
             )
           if (error.status === 403)
-            return Effect.fail(credentialFailed(reason, credential.source, "accessDenied"))
+            return Effect.fail(
+              credentialFailed(
+                `${name} at ${credential.host} refused the request, so the ${noun.lower} was not opened: the token may not open one in ${ownerRepo.owner}/${ownerRepo.repo}, or lacks a permission or scope it needs. ${name} said: ${said} ${fix.forbidden}`,
+                credential.source,
+                "accessDenied",
+              ),
+            )
         }
         return Effect.fail(
           failed(
