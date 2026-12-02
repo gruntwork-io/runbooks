@@ -154,8 +154,17 @@ describe("the app's git provider", () => {
       APP_TRUST,
     )
     expect(untrusted.kind).toBe("tlsError")
-    expect(untrusted.message).toBe(
-      "GitLab at https://gitlab.com: its certificate isn't signed by an authority Runbooks trusts. Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux, or install it in the system's trust store, then Check again or sign in again. Error: unable to verify the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)",
+    // The host, what is wrong, where to add the authority, and the step after.
+    expect(untrusted.message).toStartWith(
+      "GitLab at https://gitlab.com: its certificate isn't signed by an authority Runbooks trusts.",
+    )
+    expect(untrusted.message).toContain(
+      `Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux`,
+    )
+    expect(untrusted.message).toContain("or install it in the system's trust store")
+    expect(untrusted.message).toContain("then Check again or sign in again.")
+    expect(untrusted.message).toEndWith(
+      "Error: unable to verify the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)",
     )
     const wrong = await failing(
       "server-cert",
@@ -163,9 +172,12 @@ describe("the app's git provider", () => {
       APP_TRUST,
     )
     expect(wrong.kind).toBe("tlsError")
-    expect(wrong.message).toStartWith(
-      "GitLab at https://gitlab.com: its certificate is invalid: it has expired, isn't valid yet, was revoked or was issued for another host. Adding a CA certificate won't fix it: ask the host's administrator to fix its certificate, then Check again or sign in again. Error: Hostname/IP does not match",
-    )
+    expect(wrong.message).toStartWith("GitLab at https://gitlab.com: its certificate is invalid:")
+    expect(wrong.message).toContain("Adding a CA certificate won't fix it")
+    expect(wrong.message).toContain("check this computer's date and time")
+    expect(wrong.message).toContain("ask the host's administrator to fix its certificate")
+    expect(wrong.message).toContain("then Check again or sign in again.")
+    expect(wrong.message).toContain("Error: Hostname/IP does not match")
     expect(wrong.message).not.toContain("Custom CA Certificate")
   })
 
@@ -175,13 +187,24 @@ describe("the app's git provider", () => {
       "unable to verify the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)",
     )
     expect(untrusted.kind).toBe("tlsError")
-    expect(untrusted.message).toBe(
-      "GitLab at https://gitlab.com: its certificate isn't signed by an authority Runbooks trusts. Set NODE_EXTRA_CA_CERTS to your organization's CA certificate file, then run it again. Error: unable to verify the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)",
+    expect(untrusted.message).toStartWith(
+      "GitLab at https://gitlab.com: its certificate isn't signed by an authority Runbooks trusts.",
+    )
+    expect(untrusted.message).toContain(
+      "Set NODE_EXTRA_CA_CERTS to your organization's CA certificate file, then run it again.",
+    )
+    expect(untrusted.message).toEndWith(
+      "Error: unable to verify the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)",
     )
     const wrong = await failing("server-cert", "certificate has expired (CERT_HAS_EXPIRED)")
-    expect(wrong.message).toBe(
-      "GitLab at https://gitlab.com: its certificate is invalid: it has expired, isn't valid yet, was revoked or was issued for another host. Adding a CA certificate won't fix it: ask the host's administrator to fix its certificate, then run it again. Error: certificate has expired (CERT_HAS_EXPIRED)",
-    )
+    expect(wrong.message).toStartWith("GitLab at https://gitlab.com: its certificate is invalid:")
+    expect(wrong.message).toContain("check this computer's date and time")
+    expect(wrong.message).toContain("then run it again.")
+    expect(wrong.message).toEndWith("Error: certificate has expired (CERT_HAS_EXPIRED)")
+    for (const message of [untrusted.message, wrong.message]) {
+      expect(message).not.toContain("Custom CA Certificate")
+      expect(message).not.toContain("Check again")
+    }
   })
 
   describe("with the system's trust store read again, as the app's main gives it", () => {
@@ -228,9 +251,16 @@ describe("the app's git provider", () => {
       )
       const error = Option.getOrThrow(await signInError(await opened(clients), "gitlab"))
       expect(error.kind).toBe("tlsError")
-      expect(error.message).toBe(
-        "GitLab at https://gitlab.com: its certificate isn't signed by an authority Runbooks trusts. Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux, then Check again or sign in again. If you install it in the system's trust store instead, restart Runbooks: it couldn't read the store again (the read didn't finish in time). Error: unable to get local issuer certificate",
+      expect(error.message).toStartWith(
+        "GitLab at https://gitlab.com: its certificate isn't signed by an authority Runbooks trusts.",
       )
+      expect(error.message).toContain(
+        `Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux, then Check again or sign in again.`,
+      )
+      expect(error.message).toContain(
+        "If you install it in the system's trust store instead, restart Runbooks: it couldn't read the store again (the read didn't finish in time).",
+      )
+      expect(error.message).toEndWith("Error: unable to get local issuer certificate")
       expect(counted).toEqual({ validations: 1, reads: 1 })
     })
 

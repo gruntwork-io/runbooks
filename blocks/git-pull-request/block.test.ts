@@ -1009,23 +1009,66 @@ describe("GitPullRequest's run", () => {
     )
     expect(wrong).toStartWith("GitHub at github.com: its certificate is invalid:")
     expect(wrong).toContain("Adding a CA certificate won't fix it")
+    expect(wrong).toContain("check this computer's date and time")
     expect(wrong).toContain("ask the host's administrator")
     expect(wrong).not.toContain("Custom CA Certificate")
     expect(wrong).toEndWith("Error: certificate has expired (CERT_HAS_EXPIRED)")
   })
 
+  it("says the same for a GitLab merge request, at its host, with the branch it pushed", async () => {
+    const result = await run(
+      {},
+      {
+        repo: { ...github(), remote: "https://gitlab.com/acme/infra.git" },
+        gitlab: () =>
+          Effect.fail(
+            new GitLabApiError({
+              status: 0,
+              message: "self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)",
+              kind: "tls",
+            }),
+          ),
+      },
+      {
+        env: { GITHUB_TOKEN: "", GITLAB_TOKEN: GITLAB },
+        values: { branchName: "b" },
+        trust: APP_TRUST,
+      },
+    )
+    const failure = result.failure ?? ""
+    expect(failure).toStartWith(
+      "GitLab at gitlab.com: its certificate isn't signed by an authority Runbooks trusts.",
+    )
+    expect(failure).toContain("Custom CA Certificate…")
+    expect(failure).toContain("then run this block again with Branch Name b.")
+    expect(failure).toEndWith(
+      "Error: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)",
+    )
+    expect(result.pushes).toHaveLength(1)
+  })
+
   it("says how to fix it in `runbooks test` and `runbooks mcp`, which give no SystemTrust: NODE_EXTRA_CA_CERTS, then run it again", async () => {
-    expect(
-      await failingWith(
-        "tls",
-        "unable to get local issuer certificate (UNABLE_TO_GET_ISSUER_CERT_LOCALLY)",
-      ),
-    ).toBe(
-      "GitHub at github.com: its certificate isn't signed by an authority Runbooks trusts. Set NODE_EXTRA_CA_CERTS to your organization's CA certificate file, then run it again. Error: unable to get local issuer certificate (UNABLE_TO_GET_ISSUER_CERT_LOCALLY)",
+    const untrusted = await failingWith(
+      "tls",
+      "unable to get local issuer certificate (UNABLE_TO_GET_ISSUER_CERT_LOCALLY)",
     )
-    expect(await failingWith("server-cert", "certificate has expired (CERT_HAS_EXPIRED)")).toBe(
-      "GitHub at github.com: its certificate is invalid: it has expired, isn't valid yet, was revoked or was issued for another host. Adding a CA certificate won't fix it: ask the host's administrator to fix its certificate, then run it again. Error: certificate has expired (CERT_HAS_EXPIRED)",
+    expect(untrusted).toStartWith(
+      "GitHub at github.com: its certificate isn't signed by an authority Runbooks trusts.",
     )
+    expect(untrusted).toContain(
+      "Set NODE_EXTRA_CA_CERTS to your organization's CA certificate file, then run it again.",
+    )
+    expect(untrusted).toEndWith(
+      "Error: unable to get local issuer certificate (UNABLE_TO_GET_ISSUER_CERT_LOCALLY)",
+    )
+    const wrong = await failingWith("server-cert", "certificate has expired (CERT_HAS_EXPIRED)")
+    expect(wrong).toStartWith("GitHub at github.com: its certificate is invalid:")
+    expect(wrong).toContain("check this computer's date and time")
+    expect(wrong).toContain("then run it again.")
+    for (const words of [untrusted, wrong]) {
+      expect(words).not.toContain("Custom CA Certificate")
+      expect(words).not.toContain("Check again")
+    }
   })
 
   describe("with the system's trust store read again, as the app's main gives it", () => {

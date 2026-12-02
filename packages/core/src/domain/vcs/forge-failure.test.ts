@@ -3,7 +3,7 @@ import { Effect, Option } from "effect"
 import { GitHubApiError, GitLabApiError } from "../../errors/index.ts"
 import type { ForgeApiError } from "../../services/ForgeClient.ts"
 import type { SystemTrustShape } from "../../services/SystemTrust.ts"
-import { withTrustReread } from "./forge-failure.ts"
+import { certificateFailureText, withTrustReread } from "./forge-failure.ts"
 
 /** A call that fails with `error` each time, counted. */
 const failing = (error: ForgeApiError) => {
@@ -78,5 +78,45 @@ describe("withTrustReread", () => {
     const { calls, call } = failing(error)
     expect(await failureOf(withTrustReread(Option.none(), call))).toBe(error)
     expect(calls.count).toBe(1)
+  })
+})
+
+describe("certificateFailureText", () => {
+  const TOKEN = "glpat-FAKEfake0000000000001"
+  const APP: SystemTrustShape = { reread: Effect.succeedNone, caBundleFile: Effect.succeedNone }
+
+  it("never shows the token the call sent, for a certificate that is itself wrong as for an untrusted chain", () => {
+    for (const kind of ["server-cert", "tls"] as const) {
+      const echoed = new GitLabApiError({
+        status: 0,
+        message: `certificate has expired (CERT_HAS_EXPIRED) sending Bearer ${TOKEN}`,
+        kind,
+      })
+      const words = certificateFailureText(
+        echoed,
+        "GitLab at gitlab.com",
+        "Check again",
+        Option.some(APP),
+        TOKEN,
+      )
+      expect(words).not.toContain(TOKEN)
+      expect(words).toEndWith(
+        "Error: (what it said held a secret the app sent it, so the app does not show it)",
+      )
+    }
+  })
+
+  it("says to check this computer's date and time for a certificate that is itself wrong, which is often its clock", () => {
+    const expired = new GitLabApiError({
+      status: 0,
+      message: "certificate has expired (CERT_HAS_EXPIRED)",
+      kind: "server-cert",
+    })
+    for (const trust of [Option.some(APP), Option.none()]) {
+      const words = certificateFailureText(expired, "GitLab at gitlab.com", "Check again", trust)
+      expect(words).toContain("Adding a CA certificate won't fix it")
+      expect(words).toContain("check this computer's date and time")
+      expect(words).toContain("ask the host's administrator")
+    }
   })
 })
