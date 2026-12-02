@@ -420,7 +420,7 @@ export const FieldView = Schema.Struct({
    * holds it as written: `resolvedValue` is what it comes to.
    */
   value: Schema.optionalKey(Visible(FieldValue)),
-  /** The runbook's default. Left out for a sensitive field. */
+  /** The runbook's default. Left out for a sensitive field, and an `inherited` one. */
   default: Schema.optionalKey(FieldValue),
   /**
    * `default` uses other values, with `{{ }}`: while the field holds it as
@@ -431,11 +431,13 @@ export const FieldView = Schema.Struct({
   /**
    * Why the form takes no value typed in it, when it takes none. `locked`:
    * nobody may change it, as the runbook locks it (`x-locked`), or hides it
-   * (`x-hidden`) and it shows only for its error. `inherited`: its value
-   * comes from a form its block reads (`inputsId`), which shows the field's
-   * error; no block in the registry inherits a field yet, so the engine
-   * never sends it. `view`: the block's own view sets it, in the window
-   * (`Field.setBy`), and an agent's `SetValues` on it is rejected. Absent
+   * (`x-hidden`) and it shows only for its error. `inherited`: a task's own
+   * field that a form its block reads (`inputsId`) has too, where the task
+   * inherits them (`TaskBlock.inheritsFields`, Template's): `value` is that
+   * form's, which shows the field's error, and the field has no `default`
+   * of its own (the human's ruling of 2026-12-02, 2d: "the other block's
+   * value wins, read-only"). `view`: the block's own view sets it, in the
+   * window (`Field.setBy`), and an agent's `SetValues` on it is rejected. Absent
    * when a person may change it, and an agent too unless `setBy` says
    * otherwise.
    */
@@ -449,7 +451,10 @@ export const FieldView = Schema.Struct({
   setBy: Schema.optionalKey(Schema.Literal("person")),
   error: Schema.optionalKey(Schema.String),
   validations: Schema.Array(Validation),
-  /** An agent set or confirmed it. A default nobody looked at is unreviewed. */
+  /**
+   * An agent set or confirmed it, or it is `inherited`, reviewed in the
+   * form it comes from. A default nobody looked at is unreviewed.
+   */
   reviewed: Schema.Boolean,
   /**
    * What a field that holds its linked default comes to now, as the form's

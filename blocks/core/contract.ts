@@ -518,7 +518,9 @@ export type BlockOutputs = ReadonlyMap<BlockId, ReadonlyMap<string, Redacted.Red
 
 /**
  * The form values a task reads (`{{ .inputs.<name> }}`), by field name: its
- * `inputsId` forms' in order, then its own form's, a later one winning.
+ * `inputsId` forms' in order, then its own form's, a later one winning, but
+ * for a field its own form inherits (`TaskBlock.inheritsFields`), which is
+ * the `inputsId` form's.
  * Every value is redacted, a sensitive one or not, so a block that prints
  * what it got shows none of them, and no block needs to know which fields
  * are sensitive. A block unwraps the one it needs with `Redacted.value`.
@@ -720,9 +722,10 @@ export const endWithExitCode = (exitCode: number): Stream.Stream<TaskEvent<never
 // the block's `inputsId` names, in order, then a task's own form (a
 // form's starting values until its first Submit, then each change, but a
 // credential block's props each form as of its latest Submit:
-// CredentialBlock), and each output the text names, as its block last
-// published it. It evaluates what today's app evaluates in the text a
-// block shows (web/src/lib/templateUtils.ts,
+// CredentialBlock), a field the task inherits being the `inputsId` form's
+// (`TaskBlock.inheritsFields`), and each output the text names, as its
+// block last published it. It evaluates what today's app evaluates in the
+// text a block shows (web/src/lib/templateUtils.ts,
 // `resolveTemplateReferences`):
 //
 // - `{{ .inputs.<path> }}` and `{{ .outputs.<id>.<key> }}`: the value. A
@@ -1039,6 +1042,18 @@ export interface TaskBlock<
   readonly outputs: (p: P) => OutputDecls<K>
   /** As a form block's: read when the runbook opens, before trust. */
   readonly fields?: (p: P, files: RunbookTexts) => Effect.Effect<FormSpec, PropErrors>
+  /**
+   * Each field of its own form (`fields`) that a form its `inputsId` names
+   * has too is inherited: it takes that form's value, the last such form's,
+   * read-only (the protocol's `FieldView.readOnly` `inherited`), that form
+   * shows its error and what it waits for, and neither a person nor an
+   * agent may set it here.
+   * Template's, as today's app has its variables: "the other block's value
+   * wins, read-only", which lets a runbook's author fix a value the person
+   * can't change (the human's ruling of 2026-12-02, 2d). Absent: its own
+   * form's value wins, as `TaskValues` merges them.
+   */
+  readonly inheritsFields?: true
   /**
    * Each path the task reads or writes, by name, inside a root. Before a run
    * the engine resolves each one and fails the run with `PathOutsideRoot` if
