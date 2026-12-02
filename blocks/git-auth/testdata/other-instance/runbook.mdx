@@ -1,0 +1,13 @@
+# GitAuth, at another instance
+
+`git` pins no host. Its host list ends with **Other instance…**, where the person types one, such as an Enterprise Server's. Detection is off, so it waits for the person, and `runbooks test`, which signs no one in, skips it.
+
+<GitHubAuth id="git" title="Sign in to your GitHub instance" detectCredentials={false} />
+
+`deploy` gets `git`'s token and the host typed. The window's test names that host in `FORGE`.
+
+<Command
+  id="deploy"
+  envFrom={["git"]}
+  command={`test -n "$GH_ENTERPRISE_TOKEN" && test "$GH_ENTERPRISE_TOKEN" = "$GITHUB_TOKEN" && test "$GITHUB_HOST" = "$FORGE" && test "$GH_HOST" = "$FORGE" || exit 7`}
+/>
