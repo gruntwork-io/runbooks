@@ -157,12 +157,39 @@ describe("a task's next files", () => {
     expect(next.files[0]).toMatchObject({ additions: 0, deletions: 0 })
   })
 
-  it("lists a binary file, one with a NUL in it, with no lines, the same one not at all", async () => {
+  // The human's ruling of 2026-12-02 (2e): "Keep the executable bit and copy
+  // binary files as they are."
+  it("lists a binary file, one with a NUL in it or bytes that are not UTF-8, with no lines, the same one not at all", async () => {
     const next = await read({
-      rendered: { "logo.png": new Uint8Array([0x89, 0, 1]), "same.bin": new Uint8Array([0, 2]) },
-      output: { "logo.png": new Uint8Array([0x89, 0, 2]), "same.bin": new Uint8Array([0, 2]) },
+      rendered: {
+        "logo.png": new Uint8Array([0x89, 0, 1]),
+        "same.bin": new Uint8Array([0, 2]),
+        "latin.txt": new Uint8Array([0x41, 0xe9, 0x0a]),
+        "new.txt": new Uint8Array([0x41, 0xff, 0x0a]),
+        "same.txt": new Uint8Array([0x41, 0xff, 0x0a]),
+      },
+      output: {
+        "logo.png": new Uint8Array([0x89, 0, 2]),
+        "same.bin": new Uint8Array([0, 2]),
+        "latin.txt": new TextEncoder().encode("A\n"),
+        "same.txt": new Uint8Array([0x41, 0xff, 0x0a]),
+      },
     })
-    expect(listed(next)).toEqual([["logo.png", "modified", "Binary"]])
+    expect(listed(next)).toEqual([
+      ["latin.txt", "modified", "Binary"],
+      ["logo.png", "modified", "Binary"],
+      ["new.txt", "created", "Binary"],
+    ])
+    expect(next.files.map(({ additions, deletions }) => [additions, deletions])).toEqual([
+      [0, 0],
+      [0, 0],
+      [0, 0],
+    ])
+  })
+
+  it("shows a byte order mark as part of its line, as UTF-8 text", async () => {
+    const next = await read({ rendered: { "a.txt": "\ufeffA\n" }, output: { "a.txt": "A\n" } })
+    expect(lines(next.files[0])).toEqual(["deletion A", "addition \ufeffA"])
   })
 
   it("never reads past the output folder through a link, nor anything but a file there: it lists it as one it can't read", async () => {

@@ -117,13 +117,25 @@ const count = (lines: ReadonlyArray<DiffLine>, kind: DiffLine["kind"]): number =
 const linesChars = (lines: ReadonlyArray<DiffLine>): number =>
   lines.reduce((chars, line) => chars + line.text.length + 1, 0)
 
-/** The text of a side whose lines can be diffed, or the diff that says why not. */
+// `ignoreBOM` keeps a byte order mark in the text, as a line the diff shows.
+const strictDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+
+/**
+ * The text of a side whose lines can be diffed, or the diff that says why
+ * not: a NUL in its bytes, or bytes that are not UTF-8, make it binary, as
+ * a runbook's file that is not text is (`FileText.notText`), so no line is
+ * shown with a character the file doesn't hold.
+ */
 const textOf = (side: Side): string | NextFileDiff => {
   if (side._tag === "Absent") return ""
   if (side._tag === "Unreadable") return { _tag: "Unreadable", reason: side.reason }
   if (side.bytes === undefined) return { _tag: "TooLarge" }
   if (side.bytes.includes(0)) return { _tag: "Binary" }
-  return side.bytes.toString("utf8")
+  try {
+    return strictDecoder.decode(side.bytes)
+  } catch {
+    return { _tag: "Binary" }
+  }
 }
 
 /** A changed file's diff and counts, its lines if they fit `room`. */

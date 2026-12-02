@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
-import { Effect, Layer, Redacted, Schema, Stream } from "effect"
+import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
@@ -99,6 +99,8 @@ interface Rendered {
   readonly variables: Record<string, unknown>
   /** The template's files, by their path in its folder, as the renderer found them. */
   readonly files: Record<string, string>
+  /** The same files' bytes, in hex, and whether their owner may run them. */
+  readonly copied: Record<string, { readonly hex: string; readonly executable: boolean }>
   /** The folder the render may read, which holds the template's. */
   readonly readRoot: string | undefined
   /** The files in `readRoot`, by their path in it. */
@@ -146,7 +148,17 @@ const renderer = (
           })
         const files = yield* filesIn(templateDir)
         const read = readRoot === undefined ? files : yield* filesIn(readRoot)
-        calls.push({ templateDir, outputDir, variables, files, readRoot, read })
+        const copied: Rendered["copied"] = {}
+        for (const entry of yield* Stream.runCollect(fs.walk(templateDir)).pipe(Effect.orDie))
+          if (entry.isFile) {
+            const bytes = yield* Effect.orDie(fs.readFileBuffer(entry.path))
+            const { mode } = yield* Effect.orDie(fs.stat(entry.path))
+            copied[entry.relativePath] = {
+              hex: Buffer.from(bytes).toString("hex"),
+              executable: Option.exists(mode, (bits) => (bits & 0o100) !== 0),
+            }
+          }
+        calls.push({ templateDir, outputDir, variables, files, copied, readRoot, read })
         if (fails !== undefined) return yield* new RenderError({ message: fails })
         const fill = (text: string) =>
           text.replaceAll(
@@ -760,6 +772,33 @@ describe("Template's Generate", () => {
     })
   })
 
+  it("gives a boilerplate.yaml whose options have labels to the CLI as a boilerplate.yml with their values", async () => {
+    const labelled = [
+      "variables:",
+      "  - name: Size",
+      "    type: enum",
+      "    options:",
+      "      - value: s",
+      "        label: Small",
+      "      - value: l",
+      "        label: Large",
+      "    default: s",
+    ].join("\n")
+    const files = await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) => Effect.map(s.run("vpc"), () => s.renders[0]?.files),
+      {
+        files: {
+          "templates/vpc/boilerplate.yaml": labelled,
+          "templates/vpc/size.txt": "{{ .Size }}",
+        },
+      },
+    )
+    expect(Object.keys(files ?? {}).sort()).toEqual(["boilerplate.yml", "size.txt"])
+    expect(files?.["boilerplate.yml"]).toContain("- s\n")
+    expect(files?.["boilerplate.yml"]).not.toContain("label")
+  })
+
   it("gives the renderer the folders its dependencies render from, beside its own too, each at its path in the runbook's folder", async () => {
     const render = await withSession(
       '<Template id="unit" path="templates/unit" />',
@@ -879,6 +918,36 @@ describe("Template's Generate", () => {
         '"Environment" is read-only: its value comes from a form the block reads (`inputsId`).',
     })
     expect(after?.value).toEqual({ _tag: "Shown", value: "dev" })
+  })
+
+  // The human's ruling of 2026-12-02 (2e): "Keep the executable bit and copy
+  // binary files as they are."
+  it("gives the renderer each file of its template byte for byte, with its executable bit", async () => {
+    const fs = fileSystemOf('<Template id="t" path="templates/t" />', {
+      "templates/t/boilerplate.yml": "variables: []\n",
+      "templates/t/logo.png": "",
+    })
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* fs.rm("/rb/templates/t/logo.png")
+        yield* fs.writeFile("/rb/templates/t/logo.png", Buffer.from([0x89, 0x00, 0xff, 0x0a]))
+        yield* fs.writeFile("/rb/templates/t/run.sh", "echo hi\n", { mode: 0o755 })
+      }),
+    )
+    const copied = await withSession(
+      '<Template id="t" path="templates/t" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("t")
+          return s.renders[0]?.copied
+        }),
+      { fs },
+    )
+    expect(copied).toEqual({
+      "boilerplate.yml": { hex: Buffer.from("variables: []\n").toString("hex"), executable: false },
+      "logo.png": { hex: "8900ff0a", executable: false },
+      "run.sh": { hex: Buffer.from("echo hi\n").toString("hex"), executable: true },
+    })
   })
 
   it("fails with the renderer's reason, writing nothing, when the template cannot be rendered", async () => {

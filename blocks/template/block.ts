@@ -10,9 +10,12 @@
  *   (`formSpec.ts`), as an Inputs block's `path` is. A folder with neither,
  *   or a malformed config, is a configuration error at `path`.
  * - Its form is its own (`TaskBlock.fields`), and it provides `values`, so
- *   another block's `inputsId` may name it and read its fields.
- * - It renders (`renderOutput`) those texts, the ones the person trusted,
- *   never the folder on disk, with the values it reads (each form its
+ *   another block's `inputsId` may name it and read its fields. A variable
+ *   a form its `inputsId` names has too is that form's, read-only
+ *   (`TaskBlock.inheritsFields`).
+ * - It renders (`renderOutput`) those files, the bytes the person trusted
+ *   with each one's executable bit (`TaskReads.fileBytes`), never the
+ *   folder on disk, with the values it reads (each form its
  *   `inputsId` names, then its own) and the outputs its files read
  *   (`{{ .outputs.<id>.<key> }}`, which the engine waits for), into a
  *   folder the engine gives it, never its output folder.
@@ -35,6 +38,8 @@ import {
   type Instruction,
   PropError,
   type PropErrors,
+  type RunbookFile,
+  type RunbookFiles,
   RunbookPath,
   type RunbookTexts,
   type TaskError,
@@ -101,29 +106,41 @@ const TemplateProps = Schema.Struct({
 )
 export type TemplateProps = typeof TemplateProps.Type
 
+const encoder = new TextEncoder()
+
 /**
  * Each file of the template's folder and of each dependency's
  * (`dependencyFolders`), by its path in the runbook's folder, so a
- * dependency's template-url leads where it does there. The CLI reads only a
- * boilerplate.yml, so a template whose config is a boilerplate.yaml gives it
- * under that name. The CLI takes only a list of strings as an enum's
- * options, and the form has checked each value against the options already,
- * so a config with options from an output or with labels is given with
- * options it takes (`boilerplateOptionsConfig`).
+ * dependency's template-url leads where it does there: its bytes as read,
+ * a binary file's whole, with its executable bit (`TaskReads.fileBytes`).
+ * The CLI reads only a boilerplate.yml, so a template whose config is a
+ * boilerplate.yaml gives it under that name. The CLI takes only a list of
+ * strings as an enum's options, and the form has checked each value
+ * against the options already, so a config with options from an output or
+ * with labels is given with options it takes (`boilerplateOptionsConfig`).
  */
-function templateFiles(p: TemplateProps, files: RunbookTexts): ReadonlyMap<string, string> {
+function templateFiles(
+  p: TemplateProps,
+  texts: RunbookTexts,
+  files: RunbookFiles,
+): ReadonlyMap<string, RunbookFile> {
   const all = new Map(files)
   const yml = joinedPath(p.path, "boilerplate.yml")
-  const yaml = all.get(joinedPath(p.path, "boilerplate.yaml"))
-  if (yaml !== undefined && !all.has(yml)) {
-    all.delete(joinedPath(p.path, "boilerplate.yaml"))
+  const yamlAt = joinedPath(p.path, "boilerplate.yaml")
+  const yaml = all.get(yamlAt)
+  const renamed = yaml !== undefined && !all.has(yml)
+  if (renamed) {
+    all.delete(yamlAt)
     all.set(yml, yaml)
   }
-  const config = all.get(yml)
+  const config = texts.get(renamed ? yamlAt : yml)
   const taken = config === undefined ? undefined : boilerplateOptionsConfig(config)
-  if (taken !== undefined) all.set(yml, taken)
+  if (taken !== undefined) all.set(yml, { bytes: encoder.encode(taken), executable: false })
   return all
 }
+
+/** The mode a copied file is made with: the umask decides the rest, as for any file a run makes. */
+const modeOf = (file: RunbookFile): number => (file.executable ? 0o755 : 0o644)
 
 /** The form the template's config gives, or why there is none. */
 function templateForm(p: TemplateProps, files: RunbookTexts): Effect.Effect<FormSpec, PropErrors> {
@@ -183,13 +200,15 @@ const renderTemplate = (
     Effect.gen(function* () {
       const fs = yield* FileSystem
       const renderer = yield* BoilerplateRenderer
-      // The runbook's files the block named, each at its path there: its template's and its dependencies'.
+      // The runbook's files the block named, each at its path there: its template's and its
+      // dependencies', byte for byte with its executable bit (the human's ruling of 2026-12-02,
+      // 2e: "Keep the executable bit and copy binary files as they are").
       const copy = yield* runFolder(fs, "runbooks-template-")
-      for (const [file, text] of templateFiles(p, reads.files)) {
+      for (const [file, read] of templateFiles(p, reads.files, reads.fileBytes)) {
         const at = joinedPath(copy, file)
         yield* Effect.andThen(
           fs.mkdir(parentOf(at), { recursive: true }),
-          fs.writeFile(at, text),
+          fs.writeFile(at, Buffer.from(read.bytes), { mode: modeOf(read) }),
         ).pipe(Effect.mapError(() => failed(`Runbooks could not copy the template's ${file}.`)))
       }
       yield* renderer

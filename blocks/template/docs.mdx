@@ -82,6 +82,10 @@ Every value is text. A value, or an output, that holds `{{ }}` is rendered as wr
 
 Nothing writes a file until someone clicks **Generate**, or an agent runs the block. Opening the runbook, coming back to a session that generated before, or changing a value writes nothing.
 
+{/* The human's ruling of 2026-12-02 (2e): "Keep the executable bit and copy binary files as they are." */}
+
+Each file comes out as the `boilerplate` CLI renders the template's file: a script the template folder holds as executable stays executable, and a binary file, such as an image, is copied byte for byte.
+
 Once the block has generated, its button reads **Update**, and above it the block shows what Update would change in the output folder against what is there now. It checks again each time a value, or an output its files read, changes:
 
 - Each file Update would add, change or remove, with the lines it adds and removes, as the Files panel shows a repository's changes. Update removes a file the block's last run wrote that the template no longer renders, such as one whose name a value fills, once that value changes.
@@ -90,7 +94,7 @@ Once the block has generated, its button reads **Update**, and above it the bloc
 
 While it checks, the block says so and **Update** waits. **Update** writes exactly what the block shows. If a file there changed since the block showed it, such as one you edited, Update writes nothing: the block says so and shows the changes again, your edit among what Update would overwrite. Click **Update** again to write them. Coming back to a session that generated before shows what Update would change, your edits since among them.
 
-The block lists at most 500 files, and says how many more Update would change. A file over 512 KB, or a binary one, is listed with no lines, and once the lines listed come to 4 MB, the files after them are listed with none.
+The block lists at most 500 files, and says how many more Update would change. A file over 512 KB, or a binary one (one holding a NUL, or bytes that aren't UTF-8), is listed with no lines, and once the lines listed come to 4 MB, the files after them are listed with none.
 
 The block renders the files as Runbooks read them when the runbook opened, the ones you trusted, not the folder as it is when you click. It renders what Update would write into a folder of the session's own, never the output folder, and removes it once the block no longer shows it.
 
@@ -130,5 +134,4 @@ The block shows the `boilerplate` command that renders the same files, with a `-
 - **`target="worktree"` names its repository** with `repository`, rather than writing into the repository the page was showing.
 - **The template reads the outputs its files name**, and waits for them, rather than every output on the page.
 - **A `boilerplate.yaml` works** as well as a `boilerplate.yml`.
-- **Files are text.** Runbooks reads a template's files as UTF-8 text, so a file's executable bit is lost, and a binary file doesn't come out as it went in.
 - **Update shows the files it removes.** Earlier versions removed a file an earlier Generate wrote that the next one didn't, without saying so. Now the block lists it as removed before Update removes it, and removes only a file its last run wrote.

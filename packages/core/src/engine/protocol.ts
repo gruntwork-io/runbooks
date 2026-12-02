@@ -3021,7 +3021,10 @@ export const NextFileDiff = Schema.Union([
    * `context` when only line endings or a final newline differ.
    */
   Schema.TaggedStruct("Lines", { lines: Schema.Array(DiffLine) }),
-  /** A NUL character in either. */
+  /**
+   * A NUL character in either, or bytes that are not UTF-8: compared by its
+   * hash, it differs, and Update writes it byte for byte.
+   */
   Schema.TaggedStruct("Binary", {}),
   /** Either is over `LIMITS.maxNextFileBytes`: compared by its hash, it differs. */
   Schema.TaggedStruct("TooLarge", {}),

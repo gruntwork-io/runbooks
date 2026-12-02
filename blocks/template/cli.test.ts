@@ -13,6 +13,7 @@ import * as nodePath from "node:path"
 const MAIN = nodePath.resolve(import.meta.dirname, "../../packages/cli/src/main.ts")
 const GENERATE = nodePath.resolve(import.meta.dirname, "testdata/generate")
 const LINKED_DEFAULTS = nodePath.resolve(import.meta.dirname, "testdata/linked-defaults")
+const BITS = nodePath.resolve(import.meta.dirname, "testdata/bits")
 const folder = nodeFs.realpathSync(
   nodeFs.mkdtempSync(nodeFs.realpathSync(os.tmpdir()) + "/runbooks-template-cli-"),
 )
@@ -92,6 +93,16 @@ describe("runbooks test, on a runbook with a template", () => {
     expect(out).toContain("Results: 1 passed, 0 failed")
     expect(code).toBe(0)
     expect(nodeFs.readdirSync(home)).toEqual([])
+  })
+
+  // The human's ruling of 2026-12-02 (2e): "Keep the executable bit and copy
+  // binary files as they are." The testdata's check script compares what
+  // Generate wrote, in the session's generated folder, byte for byte.
+  it("generates the testdata's script with its executable bit, and its binary files byte for byte", () => {
+    const { code, out } = runbooksTest(BITS)
+    expect(out).toContain("✓ bits")
+    expect(out).toContain("Results: 1 passed, 0 failed")
+    expect(code).toBe(0)
   })
 
   // Audit 2026-11-19, finding "a dependency's `output-folder: ../x` escapes
