@@ -1495,9 +1495,13 @@
   .session-notice[data-tone="warning"] .session-notice-text {
     @apply text-warning-foreground;
   }
-  /* break-words: a long SHELL path in a reason wraps rather than overflow. */
+  /*
+   * break-words: a long SHELL path in a reason wraps rather than overflow.
+   * text-info, as an info Admonition's text on the same surface: 4.51:1 on
+   * bg-info-muted (light), where text-muted-foreground was 4.33, under AA's 4.5.
+   */
   .session-notice-text {
-    @apply min-w-0 flex-1 break-words text-muted-foreground;
+    @apply min-w-0 flex-1 break-words text-info;
   }
   .session-notice-title {
     @apply font-medium text-foreground;
