@@ -64,6 +64,8 @@ interface GoCtor {
   new (): {
     importObject: WasmImports
     run(instance: WebAssembly.Instance): Promise<void>
+    /** Called with Go's exit code once its program stops: wasm_exec.js's own warns "exit code: <n>" for one not 0. */
+    exit: (code: number) => void
   }
 }
 
@@ -231,6 +233,10 @@ export async function loadWasm(
     )
   }
   const go = new GoConstructor()
+  // Not Go's writes, which `GO_FS` takes: wasm_exec.js's own warning, on
+  // the process's stderr, when Go's program stops, as it does out of
+  // memory. The render's failure says that already.
+  go.exit = () => {}
   const { instance } = await WebAssembly.instantiate(wasmBytes, go.importObject)
 
   // Don't await: Go's main() ends with `select {}` and blocks forever to keep
