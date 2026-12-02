@@ -196,6 +196,7 @@ import {
   fieldViews,
   type Form,
   type FormSources,
+  type PartValues,
   heldValuesOf,
   fieldOutputsOf,
   linkedFieldsOf,
@@ -1651,11 +1652,15 @@ export interface Session {
     nextRunVersion?: NextRunVersion,
     existingFolder?: ExistingFolderAnswer,
   ) => Effect.Effect<RunResult, UnknownSession | UnknownBlock | WrongClass | Forbidden>
-  /** Enters values in a form, or a task's own form, as if typed. */
+  /**
+   * Enters values in a form, or a task's own form, as if typed, then
+   * `parts` in place of parts of its fields' templates (`SetValues.parts`).
+   */
   readonly setValues: (
     block: BlockId,
     values: Readonly<Record<string, FieldValue>>,
     origin: Origin,
+    parts?: PartValues,
   ) => Effect.Effect<SetValuesResult, UnknownSession | UnknownBlock | WrongClass>
   /** An agent's counts every field the form shows as reviewed; a person's changes nothing. */
   readonly confirmValues: (
@@ -2033,7 +2038,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const values = resume?.values.get(slot.id)
     const form = forms.get(slot.index)
     if (values !== undefined && form !== undefined)
-      forms.set(slot.index, restoreValues(form, values.values))
+      forms.set(slot.index, restoreValues(form, values))
     const saved = resume?.runs.get(slot.id)
     if (saved === undefined) continue
     if (slot.node.class === "form" && slot.node.errors.length === 0)
@@ -2163,13 +2168,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           const form = forms.get(slot.index)
           const formChanged = form !== undefined && form !== last.form
           if (formChanged)
-            writes.push(
-              saver.put(
-                slot.id,
-                { kind: "values", payload: { values: savedValuesOf(form) } },
-                files,
-              ),
-            )
+            writes.push(saver.put(slot.id, { kind: "values", payload: savedValuesOf(form) }, files))
           const submitState = submitStateOf(slot.index)
           const submitChanged = slot.node.class === "form" && submitState !== last.submitted
           if (submitChanged)
@@ -5230,7 +5229,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ),
 
     // It answers once the values' renders have ended, with the errors of what they came to.
-    setValues: (block, values, origin) =>
+    setValues: (block, values, origin, parts = {}) =>
       lock
         .withPermit(
           Effect.gen(function* () {
@@ -5240,11 +5239,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               const form = forms.get(slot.index)
               if (form === undefined) {
                 const reason = noForm(slot)
-                const rejected = Object.fromEntries(Object.keys(values).map((key) => [key, reason]))
+                const rejected = Object.fromEntries(
+                  [...Object.keys(values), ...Object.keys(parts)].map((key) => [key, reason]),
+                )
                 return { errors: {}, rejected, unreviewed: [] }
               }
               const sources = formSourcesOf(slot.index)
-              const entered = enter(form, values, origin, sources)
+              const entered = enter(form, values, origin, sources, parts)
               // Equal values or not: a next run that reads the form renews its version.
               movedPlaces.add(slot.index)
               changeForm(slot, entered.form, emit)

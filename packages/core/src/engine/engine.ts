@@ -1219,9 +1219,9 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             )
           }),
 
-          setValues: Effect.fn("Engine.setValues")(function* ({ session, block, values }) {
+          setValues: Effect.fn("Engine.setValues")(function* ({ session, block, values, parts }) {
             const { origin } = yield* Caller
-            return yield* (yield* lookup(session)).setValues(block, values, origin)
+            return yield* (yield* lookup(session)).setValues(block, values, origin, parts)
           }),
 
           confirmValues: Effect.fn("Engine.confirmValues")(function* ({ session, block }) {

@@ -457,6 +457,59 @@ describe("resuming a session", () => {
     expect(saved.some((payload) => payload.includes("https://app/x"))).toBe(false)
   })
 
+  it("brings back a value entered in place of a part of a field's template, and what the field comes to with it", async () => {
+    const on = machine(
+      [
+        '<Form id="form">',
+        "```yaml",
+        "- name: region",
+        "  type: string",
+        "  default: us",
+        "- name: bucket",
+        "  type: string",
+        '  default: "{{ .region }}-{{ .outputs.deploy.url }}-state"',
+        "```",
+        "</Form>",
+        "",
+        DEPLOY,
+      ].join("\n"),
+    )
+    const first = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const engine = yield* Engine
+        const set = yield* engine.setValues({
+          session: rb.view.session,
+          block: blockId("form"),
+          values: {},
+          parts: { bucket: [{ key: "outputs.deploy.url", value: "logs" }] },
+        })
+        return { set, form: yield* rb.block("form") }
+      }),
+    )
+    expect(first.set.rejected).toEqual({})
+    const resumed = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        return yield* rb.block("form")
+      }),
+    )
+    for (const form of [first.form, resumed]) {
+      const bucket = form.fields?.find((field) => field.name === "bucket")
+      expect(bucket?.resolvedValue).toEqual({ _tag: "Shown", value: "us-logs-state" })
+      expect(bucket?.unresolved).toEqual([])
+      expect(bucket?.parts?.[0]?.value[2]).toEqual({
+        _tag: "Part",
+        key: "outputs.deploy.url",
+        label: "deploy.url",
+        written: "{{ .outputs.deploy.url }}",
+        state: { _tag: "Entered", value: { _tag: "Shown", value: "logs" } },
+      })
+    }
+  })
+
   it("brings a session never trusted back untrusted, with its values", async () => {
     const on = machine(FORM_AND_DEPLOY)
     await start(

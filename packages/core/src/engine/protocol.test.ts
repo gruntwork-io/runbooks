@@ -312,6 +312,32 @@ describe("engine protocol", () => {
     expect(over).not.toContain(secret)
   })
 
+  it("refuses a SetValues of more parts, or more characters of them, than LIMITS says", () => {
+    const set = Schema.decodeUnknownExit(Schema.toCodecJson(SetValues.payloadSchema))
+    const message = (parts: Record<string, unknown>) => {
+      const exit = set({ session: "s1", block: "config", values: {}, parts })
+      return Exit.isFailure(exit) ? String(Cause.squash(exit.cause)) : "decoded"
+    }
+    const many = (count: number) => ({
+      bucket: Array.from({ length: count }, (_, place) => ({
+        key: `inputs.f${place}`,
+        value: place % 2 === 0 ? "x" : null,
+      })),
+    })
+    expect(message(many(LIMITS.maxValues))).toBe("decoded")
+    expect(message(many(LIMITS.maxValues + 1))).toContain(
+      `Expected at most ${LIMITS.maxValues} parts, got ${LIMITS.maxValues + 1}.`,
+    )
+    const secret = "s3cr3t-part-never-shown"
+    const fill = (chars: number) => secret + "x".repeat(chars - secret.length)
+    // `{"b":[{"key":"k","value":"…"}]}` is 30 characters around the value.
+    expect(message({ b: [{ key: "k", value: fill(LIMITS.maxValuesChars - 30) }] })).toBe("decoded")
+    const over = message({ b: [{ key: "k", value: fill(LIMITS.maxValuesChars - 29) }] })
+    expect(over).toContain(`Expected parts of at most ${LIMITS.maxValuesChars} characters`)
+    expect(over).toContain('at ["parts"]')
+    expect(over).not.toContain(secret)
+  })
+
   it("reads a page of events no larger than LIMITS says, waiting no longer than WaitForBlock may", () => {
     const read = Schema.decodeUnknownSync(Schema.toCodecJson(ReadEvents.payloadSchema))
     expect(read({ session: "s1" })).toEqual({ session })
