@@ -1029,7 +1029,8 @@ describe("a credential source", () => {
     })
     expect(Result.isFailure(result) && result.failure).toMatchObject({
       _tag: "TaskFailed",
-      message: "The sign-in at git expired. Sign in again at git, then run this block again.",
+      message:
+        "The login at git has expired or is about to. Sign in again there, then run this block again.",
       credential: { block: "git", kind: "expired" },
     })
   })

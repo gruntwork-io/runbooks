@@ -162,7 +162,7 @@ When the block finds credentials and pins no account and role, it shows who they
 
 ## Expiring credentials
 
-The card shows when the credentials expire. Five minutes before then, the block gets fresh ones where it can, and the card shows the new expiry: an AWS SSO role's, while the SSO sign-in lasts; a profile's, by signing in with it again; and a web identity's, by assuming its role again with the token its file holds then. Keys typed in **Static Credentials**, or found as keys in a source, aren't renewed. If the block gets no fresh credentials, it treats them as expired: it says "The sign-in expired", the blocks that name it no longer get them and wait for it again, and it asks the user to sign out and sign in again. A run that asks for them then fails, saying the sign-in expired, with a link to this block.
+The card shows when the credentials expire. Five minutes before then, the block gets fresh ones where it can, and the card shows the new expiry: an AWS SSO role's, while the SSO sign-in lasts; a profile's, by signing in with it again; and a web identity's, by assuming its role again with the token its file holds then. Keys typed in **Static Credentials**, or found as keys in a source, aren't renewed. If the block gets no fresh credentials, it treats them as expired: it says "The login has expired or is about to", the blocks that name it no longer get them and wait for it again, and it asks the user to sign out and sign in again. A run fails for them only when it starts before the block has moved, such as one started just as the computer wakes from sleep: it fails, saying the login has expired or is about to, with a link to this block.
 
 ## Instruction mode
 

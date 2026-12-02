@@ -392,7 +392,7 @@ async function enter(page: Page, block: string, field: string, value: Given) {
  * Failed (authView.tsx): RequirementNotMet, Expired, Unavailable.
  */
 const SIGN_IN_FAILED =
-  /^(The login lacks what the block requires: .+\.|The sign-in expired\. Sign out, then sign in again\.|Can't sign in: .+)$/
+  /^(The login lacks what the block requires: .+\.|The login has expired or is about to\. Sign out, then sign in again\.|Can't sign in: .+)$/
 
 /** Takes the step in the window, and sees the block end as it expects. */
 async function take(page: Page, step: Step) {

@@ -910,14 +910,15 @@ describe("a block's frame, as the engine has the block", () => {
 
   // The human's ruling 7c's note (2026-12-02): a run that failed for its
   // sign-in says what happened, and links to the block it relies on.
-  it("says a run failed for an expired sign-in in plain words, and links to the block to sign in again at", () => {
+  it("says a run failed for an expired login in the engine's words, and links to the block to sign in again at", () => {
     const shown = page(
       followingViews(
         view("clone", {
           _tag: "Failed",
           error: {
             _tag: "TaskFailed",
-            message: "The sign-in at git expired. Sign in again at git, then run this block again.",
+            message:
+              "The login at git has expired or is about to. Sign in again there, then run this block again.",
             credential: { block: "git", kind: "expired" },
           },
         }),
@@ -926,7 +927,7 @@ describe("a block's frame, as the engine has the block", () => {
       placed({ id: "git", class: "credential" }),
     )
     expect(shown).toContain(
-      '<p class="block-status">Failed: The sign-in expired. Sign in again at <a href="#runbook-block-git" class="block-link">git</a>, then run this block again.</p>',
+      '<p class="block-status">Failed: The login at git has expired or is about to. Sign in again there, then run this block again. It relies on <a href="#runbook-block-git" class="block-link">git</a>.</p>',
     )
   })
 

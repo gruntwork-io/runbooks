@@ -753,25 +753,19 @@ function failure(error: Failure, kept: boolean, onPage: ReadonlySet<string>): Re
  * block. The human's ruling 7c's note (2026-12-02): "we need a special error
  * or similar when a git auth expires to tell the user what just happened.
  * Also, clone/push blocks need the ability to click a link to go to the
- * gitauth block that it relies on if it errors". An expired sign-in says so
- * in the frame's words; any other kind says the run's, then the link.
+ * gitauth block that it relies on if it errors". The run's words, which
+ * say what happened for every kind (an expired login's are the engine's,
+ * `credentialFailed`), then the link.
  */
 function credentialFailure(
   message: string,
   credential: NonNullable<Extract<Failure, { readonly _tag: "TaskFailed" }>["credential"]>,
   onPage: ReadonlySet<string>,
 ): ReactNode {
-  const link = <BlockLink block={credential.block} onPage={onPage} />
-  return credential.kind === "expired" ? (
-    <>
-      {"Failed: The sign-in expired. Sign in again at "}
-      {link}
-      {", then run this block again."}
-    </>
-  ) : (
+  return (
     <>
       {`Failed: ${message} It relies on `}
-      {link}.
+      <BlockLink block={credential.block} onPage={onPage} />.
     </>
   )
 }
