@@ -22,10 +22,10 @@ index 000000000..954343ff4
 +}
 diff --git a/blocks/toy/block.ts b/blocks/toy/block.ts
 new file mode 100644
-index 000000000..f3daaca7b
+index 000000000..c643af61a
 --- /dev/null
 +++ b/blocks/toy/block.ts
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,37 @@
 +/**
 + * Toy: the baseline gate's block (baseline/gate/toyBlock.ts), added in
 + * this folder and the registry's lines, then taken out again, to show that
@@ -37,8 +37,9 @@ index 000000000..f3daaca7b
 +import { defineTask, inlineCode } from "@runbooks/blocks-core/contract"
 +
 +const ToyProps = Schema.Struct({
-+  /** What the run says and publishes. */
-+  greeting: Schema.NonEmptyString,
++  greeting: Schema.NonEmptyString.annotate({
++    description: "What the run says in its log and publishes as the output `said`.",
++  }),
 +})
 +export type ToyProps = typeof ToyProps.Type
 +
@@ -64,10 +65,10 @@ index 000000000..f3daaca7b
 +})
 diff --git a/blocks/toy/docs.mdx b/blocks/toy/docs.mdx
 new file mode 100644
-index 000000000..cc7d39211
+index 000000000..8925d4c7f
 --- /dev/null
 +++ b/blocks/toy/docs.mdx
-@@ -0,0 +1,11 @@
+@@ -0,0 +1,30 @@
 +---
 +title: <Toy>
 +---
@@ -79,6 +80,25 @@ index 000000000..cc7d39211
 +```
 +
 +When you click **Run**, it says its `greeting` in its log and publishes it as the output `said`.
++
++## Props
++
++{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
++
++| Prop | Type | Required | Default | Shown | Description |
++| --- | --- | --- | --- | --- | --- |
++| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
++| `greeting` | `string` | Yes |  | Yes | What the run says in its log and publishes as the output `said`. |
++| `title` | `string` | No |  | Yes | The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`. |
++| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
++| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
++| `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
++| `dependsOn` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, that must be done before this block can run. A block that ended with a warning counts. |
++| `showWhenBlock` | `{ id: string, status: "success" \| "warn" \| "fail" \| ("success" \| "warn" \| "fail")[] }` | No |  | No | Show this block only while the block `id` names last ran to `status`, one result or a list of them, such as `showWhenBlock={{ id: "check-plan", status: "fail" }}`. Nothing waits for it. While hidden, the block isn't a step of the runbook's progress, and no one can run it. |
++
++**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
++
++{/* End of the props table. */}
 diff --git a/blocks/toy/testdata/says/runbook.mdx b/blocks/toy/testdata/says/runbook.mdx
 new file mode 100644
 index 000000000..93b7d773e
