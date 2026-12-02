@@ -14,7 +14,8 @@ const ST = `${ESC}\\`
  * ANSI_REGEX as main's draft #1748 has it (web/src/lib/logs.ts at a7dd3230,
  * from `gh pr diff 1748 -R gruntwork-io/runbooks`), built around its control
  * characters: an OSC ends at its first BEL or ST. A test's reference only;
- * the app strips with ansi.ts.
+ * the app strips with ansi.ts. #1748 is a draft, in no release: if its
+ * regex changes before it merges, this copy and the parity target move.
  */
 const PR_1748 = new RegExp(
   String.raw`${ESC}(?:\[[0-9;?]*[a-zA-Z]|\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\)|\][^${ESC}]*|[()*/+-].|[a-zA-Z])`,
@@ -84,6 +85,15 @@ describe("stripAnsi", () => {
         "see \x1b]8;;http://a\x1b\\docs\x1b]8;;\x1b\\ and \x1b]8;;http://b\x1b\\more\x1b]8;;\x1b\\ end",
       ),
     ).toBe("see docs and more end")
+  })
+
+  it("keeps the text of a link whose URI runs as long as a log line may", () => {
+    // A log line holds up to 16,384 units (protocol.ts); this one is longer.
+    const uri = `https://example.com/${"a".repeat(100_000)}`
+    const params = "0;".repeat(10_000)
+    expect(stripAnsi(`see \x1b]8;;${uri}\x1b\\docs\x1b]8;;\x1b\\ end`)).toBe("see docs end")
+    expect(stripAnsi(`see \x1b]8;;${uri}\x07docs\x1b]8;;\x07 end`)).toBe("see docs end")
+    expect(stripAnsi(`a \x1b[${params}31mred\x1b[0m b`)).toBe("a red b")
   })
 
   it("leaves other text as it is, emoji and all", () => {
