@@ -9,6 +9,7 @@ import {
   TriangleAlert,
 } from "lucide-react"
 import { useRunbookContext } from "@/contexts/useRunbook"
+import { useAgentBlock } from "@/contexts/useAgentBridge"
 import { useApi } from "@/contexts/ApiContext"
 import { cleanIpcErrorMessage } from "@/lib/ipcError"
 import { Button } from "@/components/ui/button"
@@ -341,6 +342,68 @@ function TfModuleForm({
   const started = generation.kind !== "idle"
   const current =
     generation.kind === "generated" && generation.inputs === inputsKey(published) && isValid
+
+  // What an AI agent sees of the form and does to it, through the app's MCP
+  // server: the same fields as the form, and Generate.
+  useAgentBlock(id, {
+    type: "TfModule",
+    title: spec.title,
+    status: () =>
+      generation.kind === "generating"
+        ? "running"
+        : generation.kind === "failed"
+          ? "fail"
+          : current
+            ? "generated"
+            : "pending",
+    blockedBy: () => [],
+    detail: () => ({
+      inputs: spec.variables.map((variable) => {
+        const value = values[variable.name]
+        return {
+          name: variable.name,
+          type: variable.tfType,
+          description: variable.description || undefined,
+          required: !variable.hasDefault || undefined,
+          sensitive: variable.sensitive || undefined,
+          options: variable.options?.map((option) => option.value),
+          value: variable.sensitive && !isEmptyValue(value) ? "<redacted>" : value,
+          default: variable.sensitive || !variable.hasDefault ? undefined : variable.default,
+          error: errors[variable.name],
+        }
+      }),
+      state: {
+        module: source,
+        path: repoPath,
+        written: generation.kind === "generated" ? generation.result.written : undefined,
+        error: generation.kind === "failed" ? generation.error : undefined,
+        stale: (started && !current) || undefined,
+      },
+    }),
+    setInputs: (entered) => {
+      const accepted: FormValues = {}
+      const rejected: Record<string, string> = {}
+      for (const [name, value] of Object.entries(entered)) {
+        if (spec.variables.some((v) => v.name === name)) accepted[name] = value
+        else rejected[name] = "The module has no such input"
+      }
+      update(accepted)
+      setTouched((t) => new Set([...t, ...Object.keys(accepted)]))
+      return { errors: formErrors(spec, latest.current), rejected }
+    },
+    runIsAction: true,
+    run: () => {
+      if (generation.kind === "generating") return { started: false, reason: "Already generating" }
+      const problems = Object.entries(errors).map(([name, error]) => `${name}: ${error}`)
+      if (problems.length > 0) {
+        setSubmitAttempted(true)
+        return { started: false, reason: problems.join("; ") }
+      }
+      setFollowing(true)
+      void onSubmit(published).then(() => generate(request))
+      return { started: true }
+    },
+  })
 
   return (
     <LookupEngineContext.Provider value={engine}>
