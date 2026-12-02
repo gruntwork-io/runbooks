@@ -614,6 +614,94 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         asserts:
           'await expect(vpc.getByRole("textbox", { name: "Cidr Block" })).toHaveValue("10.0.0.0/16")',
       },
+      {
+        file: "e2e/kitchen-sink.spec.ts",
+        test: "opens clean but for its three *AuthId warnings, with its emphasis, strikethrough and table, and all 39 block ids at once",
+        asserts: "await expectCleanRunbook(page, { warnings: AUTH_ID_WARNINGS })",
+      },
+      {
+        file: "e2e/kitchen-sink.spec.ts",
+        test: "opens clean but for its three *AuthId warnings, with its emphasis, strikethrough and table, and all 39 block ids at once",
+        asserts:
+          'await expect(formatting.locator("em")).toHaveText(["italic text", "bold italic"])',
+      },
+      {
+        file: "e2e/kitchen-sink.spec.ts",
+        test: "opens clean but for its three *AuthId warnings, with its emphasis, strikethrough and table, and all 39 block ids at once",
+        asserts: 'await expect(formatting.locator("del")).toHaveText(["strikethrough"])',
+      },
+      {
+        file: "e2e/kitchen-sink.spec.ts",
+        test: "opens clean but for its three *AuthId warnings, with its emphasis, strikethrough and table, and all 39 block ids at once",
+        asserts:
+          'await expect(table.getByRole("columnheader")).toHaveText(["Feature", "Status", "Notes"])',
+      },
+      {
+        file: "e2e/kitchen-sink.spec.ts",
+        test: "opens clean but for its three *AuthId warnings, with its emphasis, strikethrough and table, and all 39 block ids at once",
+        asserts: [
+          "await expect",
+          ".poll(() =>",
+          "page",
+          ".locator(\"section[id^='runbook-block-']\")",
+          ".evaluateAll((frames) => frames.map((frame) => frame.id)),",
+          ")",
+          ".toEqual(BLOCK_IDS.map((id) => `runbook-block-${blockId(id)}`))",
+        ].join("\n"),
+      },
+      CHECKS_CONSOLE,
+      {
+        file: "e2e/kitchen-sink.spec.ts",
+        test: "trusted: expr-test's and expr-check's titles follow all-types' Submit, an inline and a script Command run, check-with-inputs checks its form's value, and users-list and teams-list render list-complex-data's JSON",
+        asserts: 'await expect(exprTest.locator(".block-title")).toHaveText("Deploy to prod")',
+      },
+      {
+        file: "e2e/kitchen-sink.spec.ts",
+        test: "trusted: expr-test's and expr-check's titles follow all-types' Submit, an inline and a script Command run, check-with-inputs checks its form's value, and users-list and teams-list render list-complex-data's JSON",
+        asserts:
+          'await expect(exprCheck.locator(".block-title")).toHaveText("Validate prod environment")',
+      },
+      {
+        file: "e2e/kitchen-sink.spec.ts",
+        test: "trusted: expr-test's and expr-check's titles follow all-types' Submit, an inline and a script Command run, check-with-inputs checks its form's value, and users-list and teams-list render list-complex-data's JSON",
+        asserts:
+          'await expect(inline.locator(".block-status")).toHaveText("Inline command succeeded!")',
+      },
+      {
+        file: "e2e/kitchen-sink.spec.ts",
+        test: "trusted: expr-test's and expr-check's titles follow all-types' Submit, an inline and a script Command run, check-with-inputs checks its form's value, and users-list and teams-list render list-complex-data's JSON",
+        asserts: [
+          'await expect(setup.getByLabel("Outputs").locator("dd")).toHaveText([',
+          '"123456789012",',
+          '"us-west-2",',
+          '"kitchen-sink",',
+          "])",
+        ].join("\n"),
+      },
+      {
+        file: "e2e/kitchen-sink.spec.ts",
+        test: "trusted: expr-test's and expr-check's titles follow all-types' Submit, an inline and a script Command run, check-with-inputs checks its form's value, and users-list and teams-list render list-complex-data's JSON",
+        asserts:
+          'await expect(check.locator(".block-status")).toHaveText("Version 1.0.0 looks good!")',
+      },
+      {
+        file: "e2e/kitchen-sink.spec.ts",
+        test: "trusted: expr-test's and expr-check's titles follow all-types' Submit, an inline and a script Command run, check-with-inputs checks its form's value, and users-list and teams-list render list-complex-data's JSON",
+        asserts: [
+          "await expect(lines(users)).toHaveText([",
+          '"=== Organization Users ===",',
+          '"- alice",',
+          '"- bob",',
+          '"- charlie",',
+          '"",',
+          "])",
+        ].join("\n"),
+      },
+      {
+        file: "e2e/kitchen-sink.spec.ts",
+        test: "trusted: expr-test's and expr-check's titles follow all-types' Submit, an inline and a script Command run, check-with-inputs checks its form's value, and users-list and teams-list render list-complex-data's JSON",
+        asserts: 'await expect(teams.locator(".truncate")).toHaveText("teams.yaml")',
+      },
     ],
     uncovered: [
       {
@@ -631,13 +719,6 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
             asserts: 'expect(fs.readFileSync(path.join(userDataDir, written[0]!), "utf8")).toBe(',
           },
         ],
-      },
-      { left: "markdown's em, del and tables" },
-      {
-        left: 'expr-test and expr-check\'s templated titles, the "Executable not found" and path-error texts, check-with-inputs, and TemplateInline over JSON outputs (list-complex-data, users-list, teams-list)',
-      },
-      {
-        left: "all 39 block ids present at once, and no console or MDX errors: no spec in e2e/ opens testdata/kitchen-sink",
       },
     ],
   },
@@ -1127,15 +1208,122 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       DRAWS_CLEAN,
       CHECKS_CONSOLE,
+      {
+        file: "e2e/sample-runbooks.spec.ts",
+        test: "demo1: opens clean, with its title, its sections and its architecture image loaded",
+        asserts: "await expectCleanRunbook(page)",
+      },
+      {
+        file: "e2e/sample-runbooks.spec.ts",
+        test: "demo1: opens clean, with its title, its sections and its architecture image loaded",
+        asserts: "await expect.poll(() => loadedWidth(image)).toBeGreaterThan(0)",
+      },
+      {
+        file: "e2e/sample-runbooks.spec.ts",
+        test: "demo2: opens clean, with its tools before they are checked, and its forms; Generate on mise-config-inputs shows .mise.toml in the Files panel",
+        asserts: "await expectCleanRunbook(page)",
+      },
+      {
+        file: "e2e/sample-runbooks.spec.ts",
+        test: "demo2: opens clean, with its tools before they are checked, and its forms; Generate on mise-config-inputs shows .mise.toml in the Files panel",
+        asserts:
+          'await expect(generatedFile(page, ".mise.toml")).toContainText(\'opentofu = "1"\')',
+      },
+      {
+        file: "e2e/sample-runbooks.spec.ts",
+        test: "demo2: the large form takes each type of value, and Generate shows its files in the Files panel",
+        asserts: [
+          "await expect",
+          '.poll(() => shownIn(page, "Generated files"))',
+          ".toEqual([",
+          '"subfolder",',
+          '".gitignore",',
+          '"accounts.yml",',
+          '"common.hcl",',
+          '"multi_region_common.hcl",',
+          '"README.md",',
+          '"tags.yml",',
+          '"terragrunt2.hcl",',
+          "])",
+        ].join("\n"),
+      },
+      {
+        file: "e2e/sample-runbooks.spec.ts",
+        test: "demo2: the large form takes each type of value, and Generate shows its files in the Files panel",
+        asserts:
+          'await expect(generatedFile(page, "common.hcl")).toContainText(\'name_prefix    = "acme"\')',
+      },
+      {
+        file: "e2e/sample-runbooks.spec.ts",
+        test: "demo3: opens clean, with test2's defaults, the TemplateInlines rendered, and test6's own form, which test6 runs with",
+        asserts: "await expectCleanRunbook(page)",
+      },
+      {
+        file: "e2e/sample-runbooks.spec.ts",
+        test: "demo3: opens clean, with test2's defaults, the TemplateInlines rendered, and test6's own form, which test6 runs with",
+        asserts:
+          'await expect(test6.getByLabel("Log")).toContainText("Project: my-awesome-project by Developer")',
+      },
+      {
+        file: "e2e/sample-runbooks.spec.ts",
+        test: "demo3: Generate on test1 shows its template's files, with the form's values, in the Files panel",
+        asserts:
+          'await expect(generatedFile(page, "common.hcl")).toContainText(\'name_prefix    = "demo3_prefix"\')',
+      },
+      {
+        file: "e2e/sample-runbooks.spec.ts",
+        test: "markdown-only-full: opens clean and draws each markdown element",
+        asserts: "await expectCleanRunbook(page)",
+      },
+      {
+        file: "e2e/sample-runbooks.spec.ts",
+        test: "markdown-only-full: opens clean and draws each markdown element",
+        asserts: 'await expect(body.locator("del")).toHaveText(["Strikethrough text"])',
+      },
+      {
+        file: "e2e/sample-runbooks.spec.ts",
+        test: "my-first-runbook: opens clean, with its title, sections, table and blocks, and check-git runs",
+        asserts: 'await expect(page.locator(".runbook-body h1")).toHaveText("My First Runbook")',
+      },
+      {
+        file: "e2e/sample-runbooks.spec.ts",
+        test: "my-first-runbook: opens clean, with its title, sections, table and blocks, and check-git runs",
+        asserts:
+          'await expect(project.getByRole("combobox", { name: "Language" })).toHaveValue("Go")',
+      },
+      {
+        file: "e2e/sample-runbooks.spec.ts",
+        test: "my-first-runbook: Generate on project shows its README.md, with the form's values, and its .gitignore in the Files panel",
+        asserts:
+          'await expect(generatedFile(page, "README.md")).toContainText("Created by **Alice**")',
+      },
+      {
+        file: "e2e/sample-runbooks.spec.ts",
+        test: "homepage-demo: opens clean, with its tools, its form's defaults and deploy; Check the tools finds git, and deploy runs with the Environment submitted",
+        asserts: "await expectCleanRunbook(page)",
+      },
+      {
+        file: "e2e/sample-runbooks.spec.ts",
+        test: "homepage-demo: opens clean, with its tools, its form's defaults and deploy; Check the tools finds git, and deploy runs with the Environment submitted",
+        asserts:
+          'await expect(deploy.getByLabel("Log")).toContainText("Deploying my-service to staging...")',
+      },
+      {
+        file: "e2e/sample-runbooks.spec.ts",
+        test: "next-app: opens clean but for gitAuthId's warning, with its title, sections, blocks and each form's defaults",
+        asserts: "await expectCleanRunbook(page, { warnings: [GIT_AUTH_ID_WARNING] })",
+      },
+      {
+        file: "e2e/sample-runbooks.spec.ts",
+        test: "next-app: signed in by GITHUB_TOKEN, it clones the prefilled URL from a local repository, and welcome-card's Generate shows WelcomeCard.tsx, with its Title, in the repository's Changed files",
+        asserts: [
+          "await expect(",
+          'page.getByRole("tree", { name: "Changed files", exact: true }).getByRole("treeitem"),',
+          ').toHaveText(["src", "components", "WelcomeCard.tsx"])',
+        ].join("\n"),
+      },
     ],
     uncovered: [
-      {
-        left: "opening demo1, demo2, demo3, markdown-only-full, homepage-demo and next-app with no errors (:55, :89, :213, :307, :468, :545): no spec in e2e/ opens them; resize-runbook.spec.ts opens my-first-runbook and finds it drawn clean, with no console error, but checks none of its title or blocks (:378)",
-        cites: [DRAWS_CLEAN, CHECKS_CONSOLE],
-      },
-      {
-        left: "the files each generates, in the files panel: demo2's large form, demo3's template, my-first-runbook, next-app's welcome-card (:144, :276, :434, :618)",
-      },
       {
         what: "dual-clone's overwrite dialog, Delete & Clone and Cancel (:686): the rebuilt GitClone refuses and offers Replace Existing",
         row: ROWS.cloneOverDialog,
