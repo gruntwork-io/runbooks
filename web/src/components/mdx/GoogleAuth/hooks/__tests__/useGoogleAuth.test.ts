@@ -571,11 +571,13 @@ describe("useGoogleAuth — detection", () => {
 
 describe("useGoogleAuth — the hint after a failed sign-in", () => {
   it("asks to fix the credentials rather than saying none were found", async () => {
-    installApi((channel) =>
-      channel === "google:validate-credentials"
-        ? { valid: false, error: "These credentials are missing required OAuth scopes: x." }
-        : { found: false },
-    )
+    installApi({
+      "google:env-credentials": () => ({ found: false }),
+      "google:validate-credentials": () => ({
+        valid: false,
+        error: "These credentials are missing required OAuth scopes: x.",
+      }),
+    })
 
     const { result } = renderGoogleAuth({ id: "gcp", detectCredentials: ["env"] })
     await waitFor(() => expect(result.current.detectionStatus).toBe("done"))
