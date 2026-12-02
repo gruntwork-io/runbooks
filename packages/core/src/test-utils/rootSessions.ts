@@ -4,10 +4,11 @@
  * `Touch` names one path, in the root its props say. `Clone` makes a
  * repository where its `localPath` field says, as GitClone does, and with
  * `fresh` makes that folder anew (`makesRepository`), as GitClone's clone
- * does. Each notes its latest run's input, by its `label` prop.
+ * does: a run told to delete the folder deletes it, as GitClone's Delete &
+ * Clone does. Each notes its latest run's input, by its `label` prop.
  */
 import path from "node:path"
-import { Effect, type Layer, Redacted, Schema, Stream } from "effect"
+import { Effect, type Layer, Option, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
   defineTask,
@@ -18,7 +19,8 @@ import {
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { Engine } from "../engine/engine.ts"
 import { type ApprovalId, Caller, type SessionId, type SettingsChange } from "../engine/protocol.ts"
-import type { FileSystem } from "../services/FileSystem.ts"
+import { SettingsStore } from "../engine/settings.ts"
+import { FileSystem } from "../services/FileSystem.ts"
 import type { GitClientShape } from "../services/GitClient.ts"
 import { testCredentialProviders } from "./TestCredentialProviders.ts"
 import { testSettingsStore } from "./TestSettingsFile.ts"
@@ -83,7 +85,20 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
       },
       repository: "target",
       makesRepository: (p) => p.fresh === true,
-      run: (p, input) => Stream.concat(Stream.fromEffectDrain(cloning), note(p.label)(input)),
+      run: (p, input) =>
+        Stream.concat(
+          Stream.fromEffectDrain(
+            Effect.gen(function* () {
+              const target = input.paths["target"]
+              if (target !== undefined && Option.contains(input.existingFolder, "delete"))
+                yield* (yield* FileSystem)
+                  .rm(target, { recursive: true, force: true })
+                  .pipe(Effect.orDie)
+              yield* cloning
+            }),
+          ),
+          note(p.label)(input),
+        ),
       instruction: () => [],
       plugins: [],
     }),
@@ -104,11 +119,17 @@ const commandsFor = (engine: Engine["Service"], session: SessionId) => {
         const done = yield* engine.waitForBlock({ ...target(block), timeoutMillis: 5000 })
         return done.block.status
       }),
-    /** What RunBlock answers, saying what to do with an existing folder if `existingFolder` is given. */
-    ask: (block: string, existingFolder?: ExistingFolderChoice) =>
+    /**
+     * What RunBlock answers, saying what to do with an existing folder if
+     * `choice` is given: about the folder at `folder`, as a window answers
+     * the question it shows, or else ahead, as the test CLI does.
+     */
+    ask: (block: string, choice?: ExistingFolderChoice, folder?: string) =>
       engine.runBlock({
         ...target(block),
-        ...(existingFolder === undefined ? {} : { existingFolder }),
+        ...(choice === undefined
+          ? {}
+          : { existingFolder: { choice, ...(folder === undefined ? {} : { path: folder }) } }),
       }),
     /** The block as it is now. */
     view: (block: string) => engine.getBlock(target(block)),
@@ -122,6 +143,13 @@ const commandsFor = (engine: Engine["Service"], session: SessionId) => {
     /** Accepts the block's form as shown, as an agent's review does. */
     confirm: (block: string) => engine.confirmValues(target(block)),
     reset: (block: string) => engine.resetBlock(target(block)),
+    /** Reads the runbook again from its file, as a watch mode that reloads does. */
+    reload: engine.reloadRunbook(session, "read"),
+    /** Changes the settings, as the person does in the app. */
+    changeSettings: (changes: SettingsChange) =>
+      Effect.gen(function* () {
+        return yield* (yield* SettingsStore).change(changes)
+      }),
     /** The session's events so far. */
     events: Effect.map(engine.readEvents({ session, timeoutMillis: 0 }), (page) => page.events),
   }
@@ -134,7 +162,9 @@ export type RootsSession = ReturnType<typeof commandsFor> & {
 }
 
 /** What a test does with its session. */
-export type UseRootsSession<A, E> = (rb: RootsSession) => Effect.Effect<A, E, Engine | Caller>
+export type UseRootsSession<A, E> = (
+  rb: RootsSession,
+) => Effect.Effect<A, E, Engine | Caller | SettingsStore>
 
 /** Opens the runbook at `file`, trusts it, and gives `use` its commands. */
 export const withRootsSession = <A, E>(

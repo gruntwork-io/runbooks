@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Deferred, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
-import { BlockId, type TaskInput } from "@runbooks/blocks-core/contract"
+import { BlockId, type TaskInput, TaskFailed } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { registryProblems } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
@@ -9,7 +9,7 @@ import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { BlockView, EngineClient, RunResult, SessionId } from "@runbooks/core/protocol"
-import { FileReadError } from "@runbooks/core/errors"
+import { FileReadError, FileWriteError } from "@runbooks/core/errors"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
 import {
   ProcessSpawner,
@@ -50,6 +50,10 @@ interface Remote {
 interface Checkout {
   readonly commits?: boolean
   readonly files?: ReadonlyArray<string>
+  /** The branch checked out, `""` for a detached HEAD; main when not given. */
+  readonly branch?: string
+  /** What `git status --porcelain` lists, a line each; "fails" for a status git can't give. */
+  readonly changes?: ReadonlyArray<string> | "fails"
   /** Its remotes, by name. */
   readonly remotes?: Readonly<Record<string, string>>
   /**
@@ -153,7 +157,12 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         ])
       if (rest === "rev-parse --verify --quiet HEAD^{commit}")
         return answer([], repo.commits === false ? 1 : 0)
-      if (rest === "branch --show-current") return answer(["main"])
+      if (rest === "branch --show-current")
+        return answer(repo.branch === "" ? [] : [repo.branch ?? "main"])
+      if (rest === "--no-optional-locks status --porcelain=v1 --untracked-files=normal")
+        return repo.changes === "fails"
+          ? answer([], 128, ["fatal: git-crypt: not found"])
+          : answer(repo.changes ?? [])
       if (rest === "ls-files") return answer(repo.files ?? [])
       if (rest === "remote") return answer(Object.keys(repo.remotes ?? {}))
       // The URLs as the checkout's config stores them: git exits 1 when there are none.
@@ -212,10 +221,15 @@ interface Session {
   readonly trust: Effect.Effect<unknown, unknown>
   readonly run: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   readonly start: (block: string) => Effect.Effect<unknown, unknown>
-  /** What RunBlock answers, told what to do with a folder already there when `existingFolder` says. */
+  /**
+   * What RunBlock answers, told what to do with a folder already there when
+   * `choice` says: about the folder at `path`, as the window answers, or
+   * else ahead, as the test CLI does.
+   */
   readonly ask: (
     block: string,
-    existingFolder?: "delete" | "use",
+    choice?: "delete" | "use",
+    path?: string,
   ) => Effect.Effect<RunResult, unknown>
   /** The block once it has ended, or waits for nothing. */
   readonly wait: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
@@ -243,6 +257,8 @@ const withSession = <A>(
     readonly untrusted?: true
     readonly env?: Record<string, string>
     readonly unreadable?: { readonly call: "stat" | "realpath"; readonly name: string }
+    /** Calls of the engine's file system that answer otherwise, given the in-memory one. */
+    readonly served?: (fs: FileSystemShape) => Partial<FileSystemShape>
   } = {},
 ): Promise<A> => {
   const fs = testFileSystem({ [RUNBOOK]: runbook }, ["/rb"])
@@ -256,6 +272,7 @@ const withSession = <A>(
     realpath: (at) =>
       unreadable?.call === "realpath" && refuses(at) ? refused(at) : fs.realpath(at),
   }
+  Object.assign(served, options.served?.(fs))
   const git = fakeGit(fs, world)
   return Effect.runPromise(
     Effect.scoped(
@@ -286,10 +303,12 @@ const withSession = <A>(
           trust: trustIt,
           run: (block) => Effect.andThen(start(block), wait(block)),
           start,
-          ask: (block, existingFolder) =>
+          ask: (block, choice, path) =>
             client.RunBlock({
               ...target(block),
-              ...(existingFolder === undefined ? {} : { existingFolder }),
+              ...(choice === undefined
+                ? {}
+                : { existingFolder: { choice, ...(path === undefined ? {} : { path }) } }),
             }),
           wait,
           view: (block) => client.GetBlock(target(block)),
@@ -847,7 +866,7 @@ describe("a clone", () => {
     )
     expect(asked.answer).toEqual({ _tag: "ExistingFolder", path: asked.path })
     expect(question).toEqual({
-      existingFolder: { path: asked.path },
+      existingFolder: { path: asked.path, origin: "person" },
       status: { _tag: "Idle" },
       actions: ["run", "cancel", "setValues", "confirmValues"],
     })
@@ -858,6 +877,122 @@ describe("a clone", () => {
     expect(after.actions).toEqual(["run", "setValues", "confirmValues"])
   })
 
+  it("never deletes on a late Delete & Clone: after a Cancel, a Reset, a change of Local Path or Git URL, or a first Delete & Clone that finished, it asks again", async () => {
+    for (const late of ["cancel", "reset", "localPath", "gitUrl", "again"] as const) {
+      const [answer, kept] = await withSession(
+        `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+        (s) =>
+          Effect.gen(function* () {
+            const infra = `${s.working}/infra`
+            for (const folder of [infra, `${s.working}/keep`, `${s.working}/keepme`]) {
+              yield* s.fs.mkdir(folder, { recursive: true })
+              yield* s.fs.writeFile(`${folder}/precious.txt`, "precious")
+            }
+            expect(yield* s.ask("c")).toEqual({ _tag: "ExistingFolder", path: infra })
+            const target = { session: s.session, block: blockId("c") }
+            switch (late) {
+              case "cancel":
+                yield* s.client.CancelBlock(target)
+                break
+              case "reset":
+                yield* s.client.ResetBlock(target)
+                break
+              case "localPath":
+                yield* s.set("c", { localPath: "keep" })
+                break
+              // The folder named for the repository becomes keepme.
+              case "gitUrl":
+                yield* s.set("c", { gitUrl: "https://github.com/acme/keepme.git" })
+                break
+              case "again":
+                expect((yield* s.ask("c", "delete", infra))._tag).toBe("Started")
+                expect(yield* s.wait("c")).toEqual({ _tag: "Done", outcome: "success" })
+                yield* s.fs.writeFile(`${infra}/precious.txt`, "made after the fresh clone")
+                break
+            }
+            const asked = yield* s.ask("c", "delete", infra)
+            const there: Array<string> = []
+            for (const folder of ["infra", "keep", "keepme"])
+              if (yield* s.fs.exists(`${s.working}/${folder}/precious.txt`)) there.push(folder)
+            return [
+              { ...asked, path: "path" in asked ? asked.path.slice(s.working.length) : "" },
+              there,
+            ] as const
+          }),
+        REMOTE,
+      )
+      const asks = { localPath: "/keep", gitUrl: "/keepme" }[late as string] ?? "/infra"
+      expect({ late, answer }).toEqual({ late, answer: { _tag: "ExistingFolder", path: asks } })
+      expect({ late, kept }).toEqual({ late, kept: ["infra", "keep", "keepme"] })
+    }
+  })
+
+  it("deletes nothing, and clones nothing, when by the delete a folder on the way leads out of the working folder", async () => {
+    // A link put in place of `a` after the run resolved its paths: only the delete's own check sees it.
+    let swapped = false
+    const [ended, kept, working] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledLocalPath="a/infra" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.fs.mkdir(`${s.working}/a/infra`, { recursive: true })
+          yield* s.fs.writeFile(`${s.working}/a/infra/old.txt`, "old")
+          expect((yield* s.ask("c"))._tag).toBe("ExistingFolder")
+          swapped = true
+          expect((yield* s.ask("c", "delete", `${s.working}/a/infra`))._tag).toBe("Started")
+          return [yield* s.wait("c"), yield* s.fs.exists(`${s.working}/a/infra/old.txt`), s.working]
+        }),
+      REMOTE,
+      {
+        served: (fs) => ({
+          isContainedInReal: (at, container) =>
+            swapped && at.endsWith("/a")
+              ? Effect.succeed(false)
+              : fs.isContainedInReal(at, container),
+        }),
+      },
+    )
+    expect(ended).toEqual({
+      _tag: "Failed",
+      error: new TaskFailed({
+        message: `Runbooks deleted nothing: ${working}/a/infra now leads out of ${working} through a symbolic link, or the links on its way can't be followed.`,
+      }),
+    })
+    expect(kept).toBe(true)
+  })
+
+  it("says what stopped a delete part of the way, and that part of the folder may be gone", async () => {
+    const [ended, working] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.fs.mkdir(`${s.working}/infra`, { recursive: true })
+          expect((yield* s.ask("c"))._tag).toBe("ExistingFolder")
+          expect((yield* s.ask("c", "delete", `${s.working}/infra`))._tag).toBe("Started")
+          return [yield* s.wait("c"), s.working] as const
+        }),
+      REMOTE,
+      {
+        served: (fs) => ({
+          rm: (at, options) =>
+            at.endsWith("/infra")
+              ? Effect.fail(
+                  new FileWriteError({
+                    path: at,
+                    cause: new Error(`EACCES: permission denied, unlink '${at}/ro/x.txt'`),
+                  }),
+                )
+              : fs.rm(at, options),
+        }),
+      },
+    )
+    expect(ended).toEqual({
+      _tag: "Failed",
+      error: new TaskFailed({
+        message: `Runbooks could not delete all of ${working}/infra to clone in its place: EACCES: permission denied, unlink '${working}/infra/ro/x.txt'. Part of it may be deleted already, so it may not be the folder it was, and Use existing would take it as it is now. Delete what is left, or choose Delete & Clone again once it can be deleted.`,
+      }),
+    })
+  })
+
   it("with Delete & Clone deletes the folder and clones in its place", async () => {
     const [ended, old, fresh, outputs, working] = await withSession(
       `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
@@ -866,7 +1001,7 @@ describe("a clone", () => {
           yield* s.fs.mkdir(`${s.working}/infra`, { recursive: true })
           yield* s.fs.writeFile(`${s.working}/infra/old.txt`, "old")
           expect((yield* s.ask("c"))._tag).toBe("ExistingFolder")
-          expect((yield* s.ask("c", "delete"))._tag).toBe("Started")
+          expect((yield* s.ask("c", "delete", `${s.working}/infra`))._tag).toBe("Started")
           return [
             yield* s.wait("c"),
             yield* s.fs.exists(`${s.working}/infra/old.txt`),
@@ -948,6 +1083,37 @@ describe("a clone", () => {
     expect(log).toContain(
       `Using the checkout already at ${working}/infra: 2 files, from ${REPO_URL}, as it is: nothing is fetched or checked out.`,
     )
+    expect(log).toContain("On branch main. Nothing in it changed since its last commit.")
+  })
+
+  it("with Use existing says which branch the checkout has, and whether files in it changed, as git status sees them", async () => {
+    const logs = []
+    for (const checkout of [
+      { branch: "feature", changes: [" M main.tf", "?? notes.txt"] },
+      { branch: "", changes: [" D README.md"] },
+      { changes: "fails" as const },
+    ]) {
+      const [ended, log] = await withSession(
+        `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+        (s) =>
+          Effect.gen(function* () {
+            yield* s.fs.mkdir(`${s.working}/infra`, { recursive: true })
+            expect((yield* s.ask("c", "use"))._tag).toBe("Started")
+            return [yield* s.wait("c"), (yield* s.view("c")).log?.lines.at(-1)?.text] as const
+          }),
+        {
+          ...REMOTE,
+          checkouts: { infra: { files: ["main.tf"], remotes: { origin: REPO_URL }, ...checkout } },
+        },
+      )
+      expect(ended).toEqual({ _tag: "Done", outcome: "success" })
+      logs.push(log)
+    }
+    expect(logs).toEqual([
+      "On branch feature. 2 files changed or not tracked stay as they are.",
+      "No branch is checked out: HEAD is detached. 1 file changed or not tracked stays as it is.",
+      "On branch main. Runbooks couldn't tell whether anything in it changed since its last commit.",
+    ])
   })
 
   it("refuses to use a folder that isn't a checkout of Git URL's repository, saying what it found, and keeps it", async () => {

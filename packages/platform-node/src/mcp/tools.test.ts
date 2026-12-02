@@ -320,13 +320,31 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("describes what to do with an existing folder, saying an agent's delete is Forbidden, and the folder an answer names", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const run = tools.find((tool) => tool.name === "run_block")
+      const answer = run?.inputSchema.properties?.["existingFolder"] as
+        | {
+            readonly description?: string
+            readonly properties?: Record<string, { readonly description?: string }>
+          }
+        | undefined
+      expect(answer?.description).toContain("an agent's delete is Forbidden")
+      expect(answer?.properties?.["choice"]?.description).toContain(
+        "an agent's is Forbidden, deletesFolder",
+      )
+      expect(answer?.properties?.["path"]?.description).toContain("existingFolder.path")
+    })
+  })
+
   it("refuses an agent's delete of an existing folder as Forbidden, whatever the block", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const session = await person(openTrusted)
       const run = await call(mcp, "run_block", {
         session,
         block: "greet",
-        existingFolder: "delete",
+        existingFolder: { choice: "delete" },
       })
       expect(run).toMatchObject({
         isError: true,

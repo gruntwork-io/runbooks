@@ -58,6 +58,7 @@ import {
   parseVersion,
 } from "@runbooks/core/domain/prerequisites/version"
 import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
+import { deleteInside } from "@runbooks/core/domain/files/deleteInside"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { LIMITS } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
@@ -225,15 +226,46 @@ const hasCommits = (folder: string, env: GitEnv) =>
     Effect.mapError(() => failed(`Runbooks could not ask git about ${folder}.`)),
   )
 
+/** The branch HEAD names: `""` when it is detached, undefined when git can't say. */
+const branchOf = (folder: string, env: GitEnv) =>
+  gitQuery(["-C", folder, "branch", "--show-current"], env).pipe(
+    Effect.map(({ exitCode, stdout }) =>
+      exitCode === 0 ? (stdout.find((l) => l !== "") ?? "") : undefined,
+    ),
+    Effect.orElseSucceed(() => undefined),
+  )
+
+/**
+ * How many entries `git status` lists in the checkout, each a file changed,
+ * staged or not tracked; undefined when git can't say, as when a filter
+ * the checkout's config names would have to run. It runs with the env the
+ * run's other git there runs with, as the app's status of a repository
+ * does, and with no optional locks, so git doesn't write the checkout's
+ * index as it looks.
+ */
+const changedFiles = (folder: string, env: GitEnv) =>
+  Effect.gen(function* () {
+    const spawner = yield* ProcessSpawner
+    const proc = yield* spawner.spawn(
+      "git",
+      ["-C", folder, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=normal"],
+      { env },
+    )
+    const listed = yield* Stream.runFold(
+      wholeLines(proc.output),
+      () => 0,
+      (count, line) => (line.source === "stdout" && line.line !== "" ? count + 1 : count),
+    )
+    return (yield* proc.exitCode) === 0 ? listed : undefined
+  }).pipe(
+    Effect.scoped,
+    Effect.orElseSucceed(() => undefined),
+  )
+
 /** The failure for a repository with no commits, naming the branch its HEAD waits for. */
 const noCommits = (folder: string, env: GitEnv) =>
   Effect.gen(function* () {
-    const branch = yield* gitQuery(["-C", folder, "branch", "--show-current"], env).pipe(
-      Effect.map(({ exitCode, stdout }) =>
-        exitCode === 0 ? stdout.find((l) => l !== "") : undefined,
-      ),
-      Effect.orElseSucceed(() => undefined),
-    )
+    const branch = yield* branchOf(folder, env)
     return failed(
       `The repository has no commits yet. Push a first commit to its default branch${branch ? ` (${branch})` : ""}, then run this block again.`,
     )
@@ -361,13 +393,18 @@ const clone = (
             `${folder} is already there. Run the block again and choose Delete & Clone, to delete it and clone in its place, or Use existing, to use it as it is; or set Local Path to another folder.`,
           )
         if (choice === "use") return useExisting(input, folder, url)
-        yield* fs
-          .rm(folder, { recursive: true, force: true })
-          .pipe(
-            Effect.mapError(() =>
-              failed(`Runbooks could not delete ${folder} to clone in its place.`),
-            ),
-          )
+        // Checked again here, at the delete, not only as the run started.
+        yield* deleteInside(folder, input.roots.working).pipe(
+          Effect.catchTags({
+            PathTraversalError: (refused) => Effect.fail(failed(refused.message)),
+            FileWriteError: ({ cause }) =>
+              Effect.fail(
+                failed(
+                  `Runbooks could not delete all of ${folder} to clone in its place: ${errorMessage(cause)}. Part of it may be deleted already, so it may not be the folder it was, and Use existing would take it as it is now. Delete what is left, or choose Delete & Clone again once it can be deleted.`,
+                ),
+              ),
+          }),
+        )
       }
       const steps = buildCloneSteps(url, folder, {
         ...(ref ? { ref } : {}),
@@ -633,9 +670,28 @@ const useExisting = (
         )
       }
       const files = yield* trackedFiles(folder, env)
+      const branch = yield* branchOf(folder, env)
+      const changes = yield* changedFiles(folder, env)
+      const on =
+        branch === undefined
+          ? ""
+          : branch === ""
+            ? "No branch is checked out: HEAD is detached. "
+            : `On branch ${branch}. `
       return Stream.fromIterable([
         log(
           `Using the checkout already at ${folder}${counted(files)}, from ${shown}, as it is: nothing is fetched or checked out.`,
+        ),
+        log(
+          `${on}${
+            changes === undefined
+              ? "Runbooks couldn't tell whether anything in it changed since its last commit."
+              : changes === 0
+                ? "Nothing in it changed since its last commit."
+                : changes === 1
+                  ? "1 file changed or not tracked stays as it is."
+                  : `${changes} files changed or not tracked stay as they are.`
+          }`,
         ),
         ...outputEvents({ clone_path: folder, ...ownerAndName(url), org_id: "", repo_id: "" }),
       ])

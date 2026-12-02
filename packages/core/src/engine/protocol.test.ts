@@ -41,6 +41,7 @@ import {
   EnvVariable,
   EventPage,
   Events,
+  ExistingFolder,
   FieldView,
   GeneratedFiles,
   GeneratedFolderUnreadable,
@@ -2862,15 +2863,27 @@ describe("a task's next run, which a window draws before Run", () => {
 
   it("asks what to do with a folder already there, and takes the answer on RunBlock, through JSON", () => {
     const payload = Schema.decodeUnknownSync(Schema.toCodecJson(RunBlock.payloadSchema))
-    for (const existingFolder of ["delete", "use"] as const)
-      expect(payload({ session: "s1", block: "greet", existingFolder })).toEqual({
-        session,
-        block: greet,
-        existingFolder,
+    // An answer to the question about a folder names it; one sent ahead names none.
+    for (const choice of ["delete", "use"] as const)
+      for (const existingFolder of [{ choice }, { choice, path: "/work/s/infra" }])
+        expect(payload({ session: "s1", block: "greet", existingFolder })).toEqual({
+          session,
+          block: greet,
+          existingFolder,
+        })
+    for (const existingFolder of ["use", { choice: "keep" }, { choice: "use", path: "infra" }])
+      expect(() => payload({ session: "s1", block: "greet", existingFolder })).toThrow(
+        /at \["existingFolder"\]/,
+      )
+
+    // The question says who asked for the run that met the folder.
+    const question = Schema.toCodecJson(ExistingFolder)
+    for (const origin of ["person", "agent"] as const)
+      expect(Schema.decodeUnknownSync(question)({ path: "/work/s/infra", origin })).toEqual({
+        path: "/work/s/infra",
+        origin,
       })
-    expect(() => payload({ session: "s1", block: "greet", existingFolder: "keep" })).toThrow(
-      /at \["existingFolder"\]/,
-    )
+    expect(() => Schema.decodeUnknownSync(question)({ path: "/work/s/infra" })).toThrow(/origin/)
 
     const result = Schema.toCodecJson(RunResult)
     const asked: RunResult = { _tag: "ExistingFolder", path: "/work/s/infra" }
@@ -2886,6 +2899,10 @@ describe("a task's next run, which a window draws before Run", () => {
     expect(Schema.decodeUnknownSync(json)(approved)).toEqual(use)
     expect(() => Schema.decodeUnknownSync(json)({ ...approved, action: "SignIn" })).toThrow(
       /a run's approval only/,
+    )
+    // An agent's delete is Forbidden, so no approval says it.
+    expect(() => Schema.decodeUnknownSync(json)({ ...approved, existingFolder: "delete" })).toThrow(
+      /existingFolder/,
     )
   })
 })

@@ -17,7 +17,7 @@
  */
 import { Effect, Result, Schema, SchemaGetter, SchemaIssue } from "effect"
 import { nodeAt, parseYaml, yamlData } from "@runbooks/core/document/yamlData"
-import type { LineCounter, Node } from "yaml"
+import { isMap, isScalar, isSeq, type LineCounter, type Node } from "yaml"
 import { ExistingFolderChoice, isIdWord, type MachineEffect } from "@runbooks/blocks-core/contract"
 import { FieldValue } from "@runbooks/blocks-core/form"
 import type { AnyBlock, Registry } from "@runbooks/blocks-core/registry"
@@ -616,6 +616,18 @@ export function pathText(keys: ReadonlyArray<PropertyKey>): string {
  * inside it: `fuzz` is not a key of a map value, but it is the fuzz
  * configuration's.
  */
+/** The value written at `keys` in `root`, when it is a scalar: what a choice's issue names. */
+function writtenAt(root: Node | null, keys: ReadonlyArray<PropertyKey>): unknown {
+  let node: unknown = root
+  for (const key of keys) {
+    if (isMap(node))
+      node = node.items.find((p) => isScalar(p.key) && String(p.key.value) === String(key))?.value
+    else if (isSeq(node) && typeof key === "number") node = node.items[key]
+    else return undefined
+  }
+  return isScalar(node) ? node.value : undefined
+}
+
 function located(
   file: string,
   issue: SchemaIssue.Issue,
@@ -638,6 +650,10 @@ function located(
       const { line, col } = lines.linePos(offset)
       const where = keys.length === 0 ? "" : `${pathText(keys)}: `
       const key = keys.at(-1)
+      // A value that is none of a choice's words is named, as `existing_folder: keep` is.
+      const written = writtenAt(root, keys)
+      if (message.startsWith('Expected "') && typeof written === "string")
+        return `${file}:${line}:${col}: ${where}${message}, not ${JSON.stringify(written)}`
       if (message !== EXCESS || typeof key !== "string")
         return `${file}:${line}:${col}: ${where}${message}`
       if (keys.at(-2) === "inputs")

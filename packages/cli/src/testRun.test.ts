@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Clock, Deferred, Effect, Result, Schema } from "effect"
 import { parseRunbook } from "@runbooks/core/document/parse"
-import { BlockView, DocumentView, RunResult, SessionId } from "@runbooks/core/protocol"
+import { BlockView, DocumentView, Forbidden, RunResult, SessionId } from "@runbooks/core/protocol"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { boundTestFile, parseTestFile, targetsOf } from "./testFile.ts"
@@ -137,6 +137,61 @@ describe("a test case's step, as the engine answers", () => {
     )
     expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
       ["fix", "fail", "Expected success, got fail: The block's next run changed."],
+    ])
+  })
+
+  it("fails, saying why, when an agent driving it is refused the run: in words of its own for an agent's delete", async () => {
+    const forbidden = (reason: "deletesFolder" | "agentAccessOff") =>
+      caseReport('<Run id="fix" command="fix" />', "fix", {
+        GetBlock: () =>
+          Effect.succeed(
+            Schema.decodeUnknownSync(BlockView)({
+              block: "fix",
+              tag: "Run",
+              class: "task",
+              status: { _tag: "Idle" },
+              actions: ["run"],
+              outputs: {},
+            }),
+          ),
+        RunBlock: () =>
+          Effect.fail(new Forbidden({ command: "RunBlock", origin: "agent", reason })),
+        SetValues: unsent("SetValues"),
+        WaitForBlock: unsent("WaitForBlock"),
+        CancelBlock: unsent("CancelBlock"),
+        GetOutputs: unsent("GetOutputs"),
+        ActOnCredential: unsent("ActOnCredential"),
+        GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
+      })
+    const messages = []
+    for (const reason of ["deletesFolder", "agentAccessOff"] as const)
+      messages.push((await forbidden(reason)).steps.map((step) => [step.actual, step.message]))
+    expect(messages).toEqual([
+      [
+        [
+          "fail",
+          "Expected success, got fail: Only a person deletes a folder: an agent's existing_folder: delete is refused.",
+        ],
+      ],
+      [["fail", "Expected success, got fail: The agent may not run it: agentAccessOff."]],
+    ])
+  })
+
+  it("fails, saying so, if the engine refuses its answer about a folder as gone, which a test, naming no folder, never meets", async () => {
+    const report = await reportOf(
+      "clone",
+      {
+        block: "clone",
+        tag: "Clone",
+        class: "task",
+        status: { _tag: "Idle" },
+        actions: ["run"],
+        outputs: {},
+      },
+      { _tag: "ExistingFolderGone" },
+    )
+    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
+      ["clone", "fail", "Expected success, got fail: The folder the run asked about is gone."],
     ])
   })
 })
