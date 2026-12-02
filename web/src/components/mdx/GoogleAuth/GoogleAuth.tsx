@@ -3,7 +3,9 @@ import { XCircle, AlertTriangle, Loader2 } from "lucide-react"
 import { InlineMarkdown } from "@/components/mdx/_shared/components/InlineMarkdown"
 import { BlockIdLabel } from "@/components/mdx/_shared"
 import { useComponentIdRegistry } from "@/contexts/ComponentIdRegistry"
+import { stringParam, useAgentBlock, useAgentDeferred, useLatest } from "@/contexts/useAgentBridge"
 import { useErrorReporting } from "@/contexts/useErrorReporting"
+import { issueAnchor } from "@/contexts/ErrorReportingContext.types"
 import { useTemplateContext } from "@/contexts/useRunbook"
 import { useInstructionMode } from "@/contexts/useInstructionMode"
 import { resolveTemplateReferences } from "@/lib/templateUtils"
@@ -23,6 +25,7 @@ import { useGoogleAuth } from "./hooks/useGoogleAuth"
 import { getStatusClasses, StatusIcon, getStatusIconClasses } from "./utils"
 import { GoogleCloudLogo } from "./components/GoogleCloudLogo"
 import { AuthTabs } from "./components/AuthTabs"
+import { planSignIn } from "./signInPlan"
 import { AuthSuccess } from "./components/AuthSuccess"
 import { ServiceAccountKeyForm } from "./components/ServiceAccountKeyForm"
 import { OAuthFlow } from "./components/OAuthFlow"
@@ -43,8 +46,9 @@ function GoogleAuthInteractive({
   defaultRegion,
   defaultZone,
   gcloudConfiguration,
-  detectCredentials = ["env", "adc"], // Default: env vars, then the well-known ADC file
+  detectCredentials,
   defaultTab,
+  methods,
   inputsId,
   autoCollapse,
 }: GoogleAuthProps) {
@@ -97,6 +101,11 @@ function GoogleAuthInteractive({
     blockRef,
   )
 
+  const plan = planSignIn({ methods, defaultTab, detectCredentials })
+  const hasOtherMethods = plan.methods.length > 1
+  const offersGcloud = plan.methods.includes("gcloud")
+  const offersOAuth = plan.methods.includes("oauth")
+
   // Validate detectCredentials configuration: only one { block: string } source allowed.
   // The confirm path finds its source with a `find`, which is only unambiguous
   // because of this constraint.
@@ -120,8 +129,8 @@ function GoogleAuthInteractive({
     ...(defaultRegion ? { defaultRegion } : {}),
     ...(defaultZone ? { defaultZone } : {}),
     ...(resolvedConfiguration ? { gcloudConfiguration: resolvedConfiguration } : {}),
-    detectCredentials,
-    defaultTab,
+    detectCredentials: plan.detectCredentials,
+    defaultTab: plan.openingMethod,
   })
 
   const expiresAt = auth.authStatus === "authenticated" ? auth.accountInfo?.expiresAt : undefined
@@ -159,6 +168,13 @@ function GoogleAuthInteractive({
         severity: "error",
         message: "Supply either oauthClientId/oauthClientSecret or oauthClientFile, not both.",
       })
+    } else if (plan.configurationError) {
+      reportError({
+        componentId: id,
+        componentType: "GoogleAuth",
+        severity: "error",
+        message: plan.configurationError,
+      })
     } else {
       clearError(id)
     }
@@ -167,9 +183,201 @@ function GoogleAuthInteractive({
     isDuplicate,
     hasMultipleBlockSources,
     hasOauthClientFileConflict,
+    plan.configurationError,
     reportError,
     clearError,
   ])
+
+  // What an AI agent sees of this block and does to it, through the app's MCP
+  // server: the same handlers as the block's detection prompt, gcloud tab,
+  // browser sign-in and project picker.
+  const latestAuth = useLatest(auth)
+  const defer = useAgentDeferred()
+  const signInWithGcloud = async (configurationName: string | undefined) => {
+    if (latestAuth.current.gcloudConfigs.length === 0) await latestAuth.current.loadGcloudConfigs()
+    defer(() => {
+      const configuration = configurationName
+        ? latestAuth.current.gcloudConfigs.find((listed) => listed.name === configurationName)
+        : null
+      if (configuration === undefined) return
+      latestAuth.current.setSelectedConfig(configuration)
+      defer(() => void latestAuth.current.handleGcloudAuth())
+    })
+  }
+  const signedIn = auth.authStatus === "authenticated"
+  const signingIn = auth.authStatus === "authenticating"
+  const busyReason = signedIn || signingIn ? "Already signed in or signing in." : undefined
+  const signInRefusal = busyReason ?? plan.configurationError
+  const detectedPending = auth.detectionStatus === "detected" && auth.detectedCredentials !== null
+  useAgentBlock(id, {
+    type: "GoogleAuth",
+    title: resolvedTitle,
+    status: () =>
+      signedIn
+        ? "success"
+        : signingIn
+          ? "running"
+          : auth.authStatus === "failed"
+            ? "fail"
+            : "pending",
+    blockedBy: () => [
+      ...(validationError ? [validationError.message] : []),
+      ...(isDuplicate ? [`Duplicate block id "${id}"`] : []),
+      ...(hasMultipleBlockSources || hasOauthClientFileConflict || plan.configurationError
+        ? ["The block's configuration is invalid"]
+        : []),
+      ...(auth.waitingForBlockId
+        ? [`Waiting for block "${auth.waitingForBlockId}", whose credentials it uses`]
+        : []),
+    ],
+    needsHuman: () =>
+      signingIn && auth.oauthAuthUrl
+        ? `The person at the window must finish the Google sign-in in the browser (${auth.oauthAuthUrl}).`
+        : undefined,
+    detail: () => ({
+      state: {
+        signedInAs: signedIn ? auth.accountInfo?.principal : undefined,
+        projectId: auth.accountInfo?.projectId,
+        projectName: auth.accountInfo?.projectName,
+        region: auth.selectedRegion || undefined,
+        detected: detectedPending ? auth.detectedCredentials : undefined,
+        gcloudConfigs: auth.gcloudConfigs.map((c) => ({
+          name: c.name,
+          account: c.account,
+          active: c.isActive,
+        })),
+        projects:
+          auth.authStatus === "select_project"
+            ? auth.projects.map((p) => ({ id: p.projectId, name: p.displayName }))
+            : undefined,
+        error: auth.errorMessage ?? undefined,
+        warning: auth.warningMessage ?? undefined,
+      },
+    }),
+    actions: () => [
+      {
+        name: "confirm_detected",
+        description:
+          "Use the Google credentials the block detected (state.detected), as the block's Use these credentials does.",
+        changes: true,
+        ...(detectedPending
+          ? {}
+          : { unavailable: "No detected credential is waiting to be confirmed." }),
+      },
+      {
+        name: "reject_detected",
+        description: "Don't use the detected credentials; sign in another way.",
+        changes: false,
+        ...(detectedPending ? {} : { unavailable: "No detected credential is waiting." }),
+      },
+      {
+        name: "retry_detection",
+        description:
+          "Look again for Google credentials in the environment and gcloud's application default credentials.",
+        changes: false,
+        ...(signedIn ? { unavailable: "Already signed in." } : {}),
+      },
+      {
+        name: "sign_in_with_gcloud",
+        description:
+          "Sign in with the gcloud login, as the block's gcloud tab does. Pass config to take the project, region and zone from a gcloud configuration.",
+        params: {
+          config: {
+            type: "string",
+            description:
+              "A configuration name (state.gcloudConfigs; loaded on first use). Leave it out to sign in without a configuration.",
+          },
+        },
+        changes: true,
+        ...unavailableWhen(signInRefusal ?? (offersGcloud ? undefined : METHOD_NOT_OFFERED)),
+      },
+      {
+        name: "start_browser_sign_in",
+        description:
+          "Start the block's Google sign-in in the browser. The person at the window has to finish it (see needsHuman).",
+        changes: true,
+        ...unavailableWhen(
+          signInRefusal ??
+            (auth.oauthUnavailable || !offersOAuth ? BROWSER_SIGN_IN_UNAVAILABLE : undefined),
+        ),
+      },
+      {
+        name: "cancel_sign_in",
+        description: "Stop a browser sign-in that is waiting.",
+        changes: false,
+        ...(signingIn ? {} : { unavailable: "No sign-in is in progress." }),
+      },
+      {
+        name: "select_project",
+        description:
+          "Pick the Google Cloud project to use, from state.projects, as the block's project picker does.",
+        params: { project_id: { type: "string", description: "A project id", required: true } },
+        changes: true,
+        ...(auth.authStatus === "select_project"
+          ? {}
+          : { unavailable: "There is no project to pick now." }),
+      },
+      {
+        name: "change_project",
+        description: "Choose another project for the signed-in account.",
+        changes: false,
+        ...(signedIn ? {} : { unavailable: "Not signed in." }),
+      },
+      {
+        name: "sign_out",
+        description:
+          "Forget this block's credentials and start over, as the block's Sign in another way does.",
+        changes: true,
+        ...(signedIn ? {} : { unavailable: "Not signed in." }),
+      },
+    ],
+    act: async (action, params) => {
+      switch (action) {
+        case "confirm_detected":
+          void auth.handleConfirmDetected()
+          return { ok: true }
+        case "reject_detected":
+          auth.handleRejectDetected()
+          return { ok: true }
+        case "retry_detection":
+          auth.handleRetryDetection()
+          return { ok: true }
+        case "sign_in_with_gcloud": {
+          if (!offersGcloud) return { ok: false, reason: METHOD_NOT_OFFERED }
+          auth.setAuthMethod("gcloud")
+          defer(() => void signInWithGcloud(stringParam(params, "config")))
+          return {
+            ok: true,
+            note: "Signing in; get_block shows the result, or state.error if there is no such configuration.",
+          }
+        }
+        case "start_browser_sign_in":
+          if (!offersOAuth) return { ok: false, reason: METHOD_NOT_OFFERED }
+          auth.setAuthMethod("oauth")
+          void auth.handleOAuthLogin()
+          return { ok: true, note: "Waiting for the person at the window; see needsHuman." }
+        case "cancel_sign_in":
+          auth.handleCancelOAuth()
+          return { ok: true }
+        case "select_project": {
+          const picked = auth.projects.find(
+            (p) => p.projectId === stringParam(params, "project_id"),
+          )
+          if (!picked) return { ok: false, reason: "project_id must be one of state.projects" }
+          void auth.handleProjectSelect(picked)
+          return { ok: true }
+        }
+        case "change_project":
+          void auth.handleChangeProject()
+          return { ok: true }
+        case "sign_out":
+          auth.handleManualAuth()
+          return { ok: true }
+        default:
+          return { ok: false, reason: `Unknown action "${action}"` }
+      }
+    },
+  })
 
   if (validationError) {
     return <ErrorDisplay error={validationError} />
@@ -189,7 +397,10 @@ function GoogleAuthInteractive({
 
   if (hasMultipleBlockSources) {
     return (
-      <div className="runbook-block relative rounded-sm border bg-destructive-muted border-destructive/30 mb-5 p-4">
+      <div
+        {...issueAnchor(id)}
+        className="runbook-block relative rounded-sm border bg-destructive-muted border-destructive/30 mb-5 p-4"
+      >
         <div className="flex items-center text-destructive">
           <XCircle className="size-6 mr-4 flex-shrink-0" />
           <div className="text-md">
@@ -207,7 +418,10 @@ function GoogleAuthInteractive({
 
   if (hasOauthClientFileConflict) {
     return (
-      <div className="runbook-block relative rounded-sm border bg-destructive-muted border-destructive/30 mb-5 p-4">
+      <div
+        {...issueAnchor(id)}
+        className="runbook-block relative rounded-sm border bg-destructive-muted border-destructive/30 mb-5 p-4"
+      >
         <div className="flex items-center text-destructive">
           <XCircle className="size-6 mr-4 flex-shrink-0" />
           <div className="text-md">
@@ -220,6 +434,10 @@ function GoogleAuthInteractive({
         </div>
       </div>
     )
+  }
+
+  if (plan.configurationError) {
+    return <InvalidConfiguration id={id} message={plan.configurationError} />
   }
 
   // An access token that has expired, or is about to, shows as a failed sign-in.
@@ -302,7 +520,8 @@ function GoogleAuthInteractive({
                 <InsufficientScopesPrompt
                   credentials={auth.detectedCredentials}
                   requiredScopes={scopes}
-                  oauthUnavailable={auth.oauthUnavailable}
+                  oauthUnavailable={auth.oauthUnavailable || !offersOAuth}
+                  offersGcloud={offersGcloud}
                   recovering={auth.authStatus === "authenticating"}
                   onSignIn={() => {
                     void auth.handleSignInWithRequiredScopes()
@@ -372,6 +591,7 @@ function GoogleAuthInteractive({
                 {/* Method tabs (hide during project selection) */}
                 {showTabs && (
                   <AuthTabs
+                    methods={plan.methods}
                     authMethod={auth.authMethod}
                     setAuthMethod={auth.setAuthMethod}
                     oauthUnavailable={auth.oauthUnavailable}
@@ -393,6 +613,7 @@ function GoogleAuthInteractive({
                     setProjectIdInput={auth.setProjectIdInput}
                     selectedRegion={auth.selectedRegion}
                     setSelectedRegion={auth.setSelectedRegion}
+                    hasOtherMethods={hasOtherMethods}
                     onSubmit={auth.handleServiceAccountSubmit}
                   />
                 )}
@@ -429,7 +650,12 @@ function GoogleAuthInteractive({
                     configSearch={auth.configSearch}
                     setConfigSearch={auth.setConfigSearch}
                     adcInfo={auth.adcInfo}
-                    configRoot={auth.gcloudConfigRoot}
+                    adcPrincipal={auth.adcPrincipal}
+                    requiredScopes={scopes ?? []}
+                    hasOtherMethods={hasOtherMethods}
+                    pinnedProject={resolvedProject}
+                    defaultRegion={defaultRegion}
+                    defaultZone={defaultZone}
                     selectedRegion={auth.selectedRegion}
                     setSelectedRegion={auth.setSelectedRegion}
                     onGcloudAuth={auth.handleGcloudAuth}
@@ -459,6 +685,31 @@ function GoogleAuthInteractive({
   )
 }
 
+const METHOD_NOT_OFFERED = "This block does not offer that sign-in method."
+const BROWSER_SIGN_IN_UNAVAILABLE = "Browser sign-in isn't available for this block."
+
+function unavailableWhen(reason: string | undefined): { unavailable?: string } {
+  return reason ? { unavailable: reason } : {}
+}
+
+function InvalidConfiguration({ id, message }: { id: string; message: string }) {
+  return (
+    <div
+      {...issueAnchor(id)}
+      className="runbook-block relative rounded-sm border bg-destructive-muted border-destructive/30 mb-5 p-4"
+    >
+      <div className="flex items-center text-destructive">
+        <XCircle className="size-6 mr-4 flex-shrink-0" />
+        <div className="text-md">
+          <strong>Invalid Configuration:</strong>
+          <br />
+          {message}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 /**
  * GoogleAuth entry point. A thin wrapper that branches on instruction mode
  * before any auth hooks run: in instruction mode it renders a plain "Log into
@@ -470,6 +721,9 @@ function GoogleAuthInteractive({
 function GoogleAuth(props: GoogleAuthProps) {
   const { enabled: instructionMode } = useInstructionMode()
   if (instructionMode) {
+    const { configurationError } = planSignIn(props)
+    if (configurationError)
+      return <InvalidConfiguration id={props.id} message={configurationError} />
     return <GoogleAuthInstruction {...props} />
   }
   return <GoogleAuthInteractive {...props} />

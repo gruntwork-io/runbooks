@@ -127,7 +127,7 @@ tests:
 
 #### Test case environment
 
-Each test case starts from the environment the `test` command was started with. Within a test case, a bash block that succeeds or warns passes the variables it exports and the directory it `cd`s into on to the blocks after it, as in the app, and an auth block adds its credentials. The test case's `env` is applied on top of all of that. Blocks, `script` assertions, and cleanup actions all see this environment.
+Each test case starts from the environment the `test` command was started with. Within a test case, a bash block that succeeds or warns passes the variables it exports and the directory it `cd`s into on to the blocks after it, as in the app, and an auth block adds its credentials. The test case's `env` is applied on top of all of that. Blocks, `script` assertions, and cleanup actions all see this environment. A block that names auth blocks with `awsAuthId`, `githubAuthId`, `gitAuthId`, `googleAuthId` or `azureAuthId` also gets the credentials of each one on top, as in the app. Where two set the same variable, the `gitAuthId` block's wins over the `githubAuthId` block's.
 
 None of it carries over into the next test case. With `use_temp_working_dir`, each test case also gets its own empty working directory.
 
@@ -163,9 +163,12 @@ steps:
 | `warn` | Block completed with warning (exit code 2). |
 | `blocked` | Block is blocked: an auth block it depends on hasn't run or was skipped, a block its `dependsOn` names hasn't finished with a success or a warning, or the outputs listed in `missing_outputs` don't exist yet. The block doesn't run. |
 | `skip` | Don't run this block, for example an `<AwsAuth>` in a test that has no AWS credentials. [Pull request blocks](#testing-pull-request-blocks) can only be tested with `skip` or `blocked`. |
+| `hidden` | Block is hidden by its [`showWhenBlock`](/authoring/blocks/command/#showing-a-block-after-another-one-fails): the block it names hasn't run, or its latest run didn't end with the status the prop gives. Or it is inside a [`<ShowWhen>`](/authoring/blocks/showwhen/) whose condition doesn't hold for the outputs so far. The block doesn't run. |
 | `config_error` | Block has a configuration error, such as a missing prop. |
 
-A script that runs past the `timeout` setting gets the status `timeout`. No `expect` value matches it, so the step fails.
+A script that runs past the `timeout` setting gets the status `timeout`. No `expect` value matches it, so the step fails. For `dependsOn` and `showWhenBlock`, it counts as `fail`.
+
+A block with `showWhenBlock`, or inside a `<ShowWhen>`, runs only while its condition holds, as it only shows then in the app. While it's hidden, a step that expects anything but `hidden` or `skip` fails, and a step that expects `hidden` fails once the block shows. In a test without `steps`, a hidden block passes as `hidden`. The [show-when-block demo runbook](https://github.com/gruntwork-io/runbooks/tree/main/testdata/feature-demos/show-when-block) tests both.
 
 #### Block IDs
 
@@ -565,6 +568,19 @@ If no prefixed credential is found, it falls back to the unprefixed variables, a
     RUNBOOKS_TEST_CLOUDSDK_CORE_PROJECT: my-project
     RUNBOOKS_TEST_CLOUDSDK_COMPUTE_REGION: us-central1
 ```
+
+## Testing AzureAuth blocks
+
+For an `<AzureAuth>` block, the test runner looks for a service principal in environment variables, then for an Azure CLI sign-in, and adds what it finds to the test case environment under the names the app writes. It never contacts Azure, so a test shows that the block is wired up and says nothing about whether the sign-in works.
+
+- **Service principal:** `ARM_CLIENT_ID`, `ARM_TENANT_ID` and `ARM_CLIENT_SECRET` (or `ARM_CLIENT_CERTIFICATE_PATH`, a PEM file), then the same `AZURE_*` names. With the step's `env_prefix`, the prefixed names are tried first, then the unprefixed ones.
+- **Azure CLI:** a sign-in in `AZURE_CONFIG_DIR`, or in `~/.azure` when that's unset. It sets `AZURE_CONFIG_DIR` and `ARM_USE_CLI=true`. Set `AZURE_CONFIG_DIR` to an empty value to skip it.
+
+The tenant and subscription come from the service principal's variables, then the block's `tenantId` and `subscriptionId` props, then `ARM_TENANT_ID` / `AZURE_TENANT_ID` and `ARM_SUBSCRIPTION_ID` / `AZURE_SUBSCRIPTION_ID`, then the Azure CLI's default account. `requiredRoles` isn't checked.
+
+If neither is found, the step is skipped and every block that references it with `azureAuthId` is blocked.
+
+Unlike the app, the runner doesn't run `az login`: it uses an Azure CLI sign-in in place, sets no `AZURE_CONFIG_DIR` for a service principal, and doesn't set the `AZURE_PRINCIPAL_*` variables for a CLI sign-in.
 
 ## Testing GitHubAuth blocks
 

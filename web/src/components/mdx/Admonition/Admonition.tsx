@@ -1,10 +1,12 @@
 import { useState, useEffect, useId, useMemo, useRef, type RefObject } from "react"
+import { useAgentBlock, useAgentPresence } from "@/contexts/useAgentBridge"
 import { X, Info, AlertTriangle, AlertCircle, CheckCircle, Check } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { InlineMarkdown } from "@/components/mdx/_shared/components/InlineMarkdown"
 import { MarkdownChildren } from "@/components/mdx/_shared/components/MarkdownChildren"
 import { shouldShowAlert, setDontShowAgain as saveHidePreference } from "@/lib/localStorage"
 import { useErrorReporting } from "@/contexts/useErrorReporting"
+import { issueAnchor } from "@/contexts/ErrorReportingContext.types"
 import { useRunbookContext, useTemplateContext } from "@/contexts/useRunbook"
 import { useComponentIdRegistry } from "@/contexts/ComponentIdRegistry"
 import { useSessionHistory } from "@/contexts/useSessionHistory"
@@ -242,6 +244,54 @@ function Callout({
     }, 250)
   }
 
+  // What an AI agent sees of this note, through the app's MCP server. It has
+  // no id of its own, so it goes by one made from React's. The trust banner
+  // asks the person, never the agent.
+  // A gated note's element is also its id's registration, so both use the gate's ref.
+  const ownRef = useRef<HTMLDivElement>(null)
+  const rootRef = gate?.blockRef ?? ownRef
+  const done = gate ? gate.confirmed : isConfirmed || !isVisible
+  const agentId = id ?? `admonition-${componentId.replace(/[^a-zA-Z0-9]/g, "")}`
+  const isTrustBanner = storageKey?.startsWith("security-banner") === true
+  useAgentPresence(agentId, "Admonition", rootRef)
+  useAgentBlock(agentId, {
+    type: "Admonition",
+    title: resolvedTitle,
+    status: () => (resolvedConfirmationText ? (done ? "success" : "pending") : "info"),
+    blockedBy: () => [],
+    needsHuman: () =>
+      isTrustBanner && !isConfirmed && isVisible
+        ? "The person at the window must confirm they trust this runbook (the banner at the top)."
+        : undefined,
+    detail: () => ({
+      state: {
+        kind: type,
+        text: resolvedDescription,
+        confirmation: resolvedConfirmationText,
+        confirmed: (gate ? gate.confirmed : isConfirmed) || undefined,
+        shown: isVisible,
+      },
+    }),
+    actions: () =>
+      resolvedConfirmationText && !isTrustBanner
+        ? [
+            {
+              name: "confirm",
+              description: `Press the note's "${resolvedConfirmationText}" button.`,
+              changes: false,
+              ...(done ? { unavailable: "Already confirmed." } : {}),
+            },
+          ]
+        : [],
+    act: (action) => {
+      if (action !== "confirm" || !resolvedConfirmationText || isTrustBanner) {
+        return { ok: false, reason: `Unknown action "${action}"` }
+      }
+      handleConfirm()
+      return { ok: true }
+    },
+  })
+
   if (!isVisible) return null
 
   const config = admonitionConfig[type]
@@ -250,6 +300,7 @@ function Callout({
     const validTypes = VALID_ADMONITION_TYPES.map((t) => `"${t}"`).join(", ")
     return (
       <div
+        {...issueAnchor(componentId)}
         className={cn(
           "runbook-block rounded-md border p-3 text-sm flex items-start gap-2 mb-5",
           "bg-destructive-muted border-destructive/30 text-destructive",
@@ -275,7 +326,7 @@ function Callout({
 
   return (
     <div
-      ref={gate?.blockRef}
+      ref={rootRef}
       data-testid={id}
       className={cn(
         "runbook-block rounded-md border p-3 text-sm flex items-start gap-2 transition-opacity duration-1000 mb-5",
