@@ -69,7 +69,7 @@ Runbooks runs `git` itself to clone repositories and to look at a checkout alrea
 Both are passed through the environment, after any git config the block's variables pass, so they win over the folder's config. Git ignores settings it doesn't know without saying so, so Runbooks checks the Git version before any `git` looks at a checkout on disk:
 
 - A local checkout, or a folder **Use existing** takes, needs Git 2.38 or later, the first that honours `safe.bareRepository`. An older Git is refused, with a message that names its version.
-- Adopting a checkout needs Git 2.45.1 or later, or 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4 or 2.44.1 in its series. Before them, a local clone of a checkout made to do so could link other files you can read into the clone, or run a command (CVE-2024-32021, CVE-2024-32004). Runbooks can tell only the version, so a Linux distribution's Git that may have the fix backported under an older version, such as Ubuntu 24.04's 2.43.0, is refused too.
+- Adopting a checkout takes the same Git 2.38 or later. Its clone runs through git's `upload-pack` (`git clone --no-local`), so no file of the checkout's is copied or linked into it. A partial clone is refused before anything is cloned, as a clone of it would fetch what it lacks with the command the checkout's own config names for the fetch, and so is a checkout another user owns, as git refuses it. That is what keeps a checkout made to turn a clone against its user (CVE-2024-32021, CVE-2024-32004) from getting anything from a Git without their fixes, such as Ubuntu 24.04's first 2.43.0.
 
 This covers the `git` commands Runbooks runs. A script that runs `git` gets your own git configuration.
 

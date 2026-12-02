@@ -46,13 +46,12 @@ describe("gitCloneArgs", () => {
 })
 
 describe("gitCloneArgs for a checkout on disk", () => {
-  it("clones locally, its remote named origin, with no checkout, and not blobless when sparse", () => {
+  it("clones through upload-pack (--no-local), its remote named origin, with no checkout, and not blobless when sparse", () => {
     for (const sparse of [false, true])
       expect(gitCloneArgs("/home/me/r", "/work/r", { local: true, sparse })).toEqual([
         "clone",
         "--progress",
-        "--local",
-        "--no-hardlinks",
+        "--no-local",
         "--origin",
         "origin",
         "--no-checkout",

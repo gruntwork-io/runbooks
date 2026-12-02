@@ -347,7 +347,7 @@ test.describe("GitClone in the window", () => {
         ""
       expect(path.relative(made, clone).startsWith("..")).toBe(true)
 
-      // The checkout's last commit, its origin, its objects copied, not linked, and not its changes.
+      // The checkout's last commit, its origin, its objects packed by git (--no-local), none linked, and not its changes.
       expect(fs.readFileSync(path.join(clone, "main.tf"), "utf8")).toBe("resource {}\n")
       expect(fs.existsSync(path.join(clone, "notes.txt"))).toBe(false)
       expect(fs.readFileSync(path.join(clone, ".git", "config"), "utf8")).toContain(

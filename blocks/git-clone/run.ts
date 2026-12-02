@@ -59,7 +59,6 @@ import {
   compareVersions,
   extractVersion,
   parseVersion,
-  type Version,
 } from "@runbooks/core/domain/prerequisites/version"
 import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
 import { deleteCheckoutInside, parentOf } from "@runbooks/core/domain/files/deleteInside"
@@ -204,6 +203,7 @@ const gitQuery = (args: ReadonlyArray<string>, env: GitEnv) =>
     return {
       exitCode,
       stdout: lines.filter((l) => l.source === "stdout").map((l) => l.line.trim()),
+      stderr: lines.filter((l) => l.source === "stderr").map((l) => l.line.trim()),
     }
   }).pipe(Effect.scoped)
 
@@ -359,6 +359,16 @@ const shellWord = (word: string): string =>
  * says how to trust the host, as today's app does. The URL's host is
  * whatever was typed, so the command quotes it.
  */
+/**
+ * What to do when the clone of an adopted checkout fails as git packs its
+ * objects: the checkout's upload-pack couldn't read one its commits name,
+ * which the log names, as in a partial clone with no sign of one.
+ */
+const lackingHint = (stderr: string) =>
+  /index-pack|early EOF|repository corruption/i.test(stderr)
+    ? " The checkout lacks an object its commits name, as a partial clone does, or can't read it: the log names it. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL."
+    : ""
+
 const hostKeyHint = (url: string) => (stderr: string) => {
   if (!/host key verification failed/i.test(stderr)) return ""
   const remote = parseGitRemoteUrl(url)
@@ -557,7 +567,7 @@ const clone = (
                   envOf(step.args),
                   adopted === undefined ? `clone ${shown}` : `clone ${adopting}`,
                   unsecret,
-                  hostKeyHint(url),
+                  adopted === undefined ? hostKeyHint(url) : lackingHint,
                 ),
           { concurrency: 1 },
         ),
@@ -645,18 +655,13 @@ const adoptable = (input: TaskInput<"clone">, source: string, folder: string, ur
       return yield* failed(
         `Runbooks can't adopt ${source} into ${folder}: one is in the other, and a clone never deletes or writes anything in the checkout it adopts. Set Local Path to another folder.`,
       )
-    const env = yield* checkedOut(
-      source,
-      gitVariables(input.env),
-      {
-        written: source,
-        where: "",
-        using: "Adopting a checkout",
-        notCheckout: "",
-        notTop: "Set Adopt Checkout to its top folder.",
-      },
-      LOCAL_CLONE_GIT,
-    )
+    const env = yield* checkedOut(source, gitVariables(input.env), {
+      written: source,
+      where: "",
+      using: "Adopting a checkout",
+      notCheckout: "",
+      notTop: "Set Adopt Checkout to its top folder.",
+    })
     if (yield* isPartialClone(source, env))
       return yield* failed(
         `${source} is a partial clone, such as a sparse clone, that lacks files its commits name, and a clone of it would lack them too. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL.`,
@@ -696,9 +701,15 @@ const overlaps = (a: string, b: string): boolean => {
 
 /**
  * Whether the checkout is a partial clone: it lacks objects it fetches
- * when it needs them, and a local clone of it copies only the objects it
- * has, then checks out without the files it lacks, and git exits 0. Either
- * of two says so:
+ * when it needs them. The upload-pack a `--no-local` clone runs there
+ * would fetch them from its promisor remote, with the checkout's own
+ * config, its `remote.<name>.uploadpack` command among it, which git
+ * runs, and command-scope config can't override (`repoCommandOverrides`):
+ * a git without CVE-2024-32004's fix (2.45.1, and the same fix in 2.39.4
+ * to 2.44.1, or a distribution's backport) does, `GIT_NO_LAZY_FETCH` or
+ * not; a git with it fetches nothing, and the clone fails. So this
+ * refusal, before any clone, is what keeps an older git from running it.
+ * Either of two says so:
  *
  * - the config git reads there, every file of it, as git reads it: the
  *   checkout's own, the files it includes (`include.path`), its worktree's
@@ -707,8 +718,9 @@ const overlaps = (a: string, b: string): boolean => {
  * - a pack fetched from a promisor remote, which git marks with a
  *   `.promisor` file beside it, in `objects/pack`, whatever the config says.
  *
- * A clone that lacks objects all the same fails once it checks out
- * (`unwritten`).
+ * A clone of a checkout that lacks objects with no sign of it fails as
+ * git packs them (`lackingHint`), or, should one get through, once it
+ * checks out (`unwritten`).
  */
 const isPartialClone = (folder: string, env: GitEnv) =>
   Effect.gen(function* () {
@@ -781,68 +793,18 @@ const promisorPacks = (folder: string, env: GitEnv) =>
 const unwritten = (folder: string, env: GitEnv) =>
   listed(["-C", folder, "ls-files", "--deleted"], env)
 
-/** The gits a use of a checkout already on disk takes, and why it takes no older one. */
-interface GitFloor {
-  /** Whether a git of this version will do. */
-  readonly meets: (version: Version) => boolean
-  /** The versions it takes, after "needs". */
-  readonly needs: string
-  /** What an older one does. */
-  readonly why: string
-  /** What to do, said after the version found. */
-  readonly afterFound: string
-}
-
-/** A git that honours `safe.bareRepository`. */
-const SAFE_GIT: GitFloor = {
-  meets: (version) =>
-    compareVersions(version, parseVersion(SAFE_BARE_REPOSITORY_GIT_VERSION) ?? []) >= 0,
-  needs: `Git ${SAFE_BARE_REPOSITORY_GIT_VERSION} or later`,
-  why: "older ones ignore the setting that keeps a folder's own config from running commands",
-  afterFound: "Update Git and try again.",
-}
-
 /**
- * The first release of each series of git that clones a checkout on disk
- * safely, the newest last: git 2.45.1, and the same fix in 2.39.4 to
- * 2.44.1 (CVE-2024-32021, CVE-2024-32004). Before it, a local clone of a
- * checkout made to do so may hardlink any file the person can read into
- * the clone's objects, or run a command. A distribution may backport the fix
- * to a release before these, such as Ubuntu 24.04's 2.43.0; Runbooks can
- * tell only the version, so it refuses one all the same.
+ * The installed git, if it honours `safe.bareRepository` (Git 2.38 or
+ * later); else the failure that says why not, saying `using` needs it.
+ * Every use of a checkout already on disk takes the same git, adopting
+ * one too, which needs no newer one: its clone is `--no-local`, which
+ * copies and links no file of the checkout's (CVE-2024-32021), and it
+ * refuses a partial clone (`isPartialClone`, CVE-2024-32004) and a
+ * checkout another user owns (`checkedOut`) itself.
  */
-const LOCAL_CLONE_FIXED: ReadonlyArray<Version> = [
-  [2, 39, 4],
-  [2, 40, 2],
-  [2, 41, 1],
-  [2, 42, 2],
-  [2, 43, 4],
-  [2, 44, 1],
-  [2, 45, 1],
-]
-
-/** A git that clones a checkout on disk safely, and so honours `safe.bareRepository` too. */
-const LOCAL_CLONE_GIT: GitFloor = {
-  meets: (version) =>
-    LOCAL_CLONE_FIXED.some(
-      (fixed, at) =>
-        compareVersions(version, fixed) >= 0 &&
-        (at === LOCAL_CLONE_FIXED.length - 1 ||
-          (version[0] === fixed[0] && version[1] === fixed[1])),
-    ),
-  needs: "Git 2.45.1 or later, or 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4 or 2.44.1 in its series",
-  why: "older ones, cloning a checkout made to do so, may link any file you can read into the clone, or run a command",
-  afterFound:
-    "It may have the fix backported, as a Linux distribution's Git can, but Runbooks can tell only its version. Update Git, or empty Adopt Checkout to clone from Git URL.",
-}
-
-/**
- * The installed git, if it is one `floor` takes; else the failure that says
- * why not, saying `using` needs it.
- */
-const requireSafeGit = (env: GitEnv, using = "Using a local checkout", floor = SAFE_GIT) =>
+const requireSafeGit = (env: GitEnv, using = "Using a local checkout") =>
   Effect.gen(function* () {
-    const needs = `${using} needs ${floor.needs}`
+    const needs = `${using} needs Git ${SAFE_BARE_REPOSITORY_GIT_VERSION} or later`
     const { exitCode, stdout } = yield* gitQuery(["--version"], env).pipe(
       Effect.mapError(() =>
         failed(`${needs}, and Runbooks could not run git. Install Git and try again.`),
@@ -852,8 +814,10 @@ const requireSafeGit = (env: GitEnv, using = "Using a local checkout", floor = S
     const version = found === null ? null : parseVersion(found)
     if (found === null || version === null)
       return yield* failed(`${needs}, and Runbooks could not read the version of the git it found.`)
-    if (!floor.meets(version))
-      return yield* failed(`${needs}: ${floor.why}. Found Git ${found}. ${floor.afterFound}`)
+    if (compareVersions(version, parseVersion(SAFE_BARE_REPOSITORY_GIT_VERSION) ?? []) < 0)
+      return yield* failed(
+        `${needs}: older ones ignore the setting that keeps a folder's own config from running commands. Found Git ${found}. Update Git and try again.`,
+      )
   })
 
 /** How a checkout's checks (`checkedOut`) name what they check, and say what to do when it isn't one. */
@@ -877,11 +841,11 @@ interface CheckoutWords {
  * readable, the checkout's top folder (so the repository the engine
  * registers is the checkout), and commits.
  */
-const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords, floor = SAFE_GIT) =>
+const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
   Effect.gen(function* () {
     const { written } = words
     // Before any git looks at the folder.
-    yield* requireSafeGit(gitSpawnEnv(inherited), words.using, floor)
+    yield* requireSafeGit(gitSpawnEnv(inherited), words.using)
     const fs = yield* FileSystem
     const cantRead = (cause: unknown) =>
       failed(`Runbooks can't read ${written}${words.where}: ${errorMessage(cause)}`)
@@ -913,12 +877,15 @@ const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords, flo
         }),
       )
     const real = yield* resolve(folder, cantRead)
-    const top = yield* gitQuery(["-C", folder, "rev-parse", "--show-toplevel"], env).pipe(
-      Effect.map(({ exitCode, stdout }) =>
-        exitCode === 0 ? stdout.find((l) => l !== "") : undefined,
-      ),
+    const asked = yield* gitQuery(["-C", folder, "rev-parse", "--show-toplevel"], env).pipe(
       Effect.orElseSucceed(() => undefined),
     )
+    const top = asked?.exitCode === 0 ? asked.stdout.find((l) => l !== "") : undefined
+    // git won't open a repository another user owns (safe.directory), nor does Runbooks.
+    if (top === undefined && asked?.stderr.some((l) => /dubious ownership/i.test(l)))
+      return yield* failed(
+        `${written} belongs to another user, and git won't run in it: it says "detected dubious ownership". Use a checkout you own.`,
+      )
     if (top === undefined)
       return yield* failed(
         `${written} is not a git checkout: git finds no repository there.${words.notCheckout}`,

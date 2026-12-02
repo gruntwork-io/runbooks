@@ -31,7 +31,13 @@ setDefaultTimeout(60_000)
  */
 const runbooksTest = (
   runbook: string,
-  options: { home?: string; forge?: string; flags?: ReadonlyArray<string> } = {},
+  options: {
+    home?: string
+    forge?: string
+    flags?: ReadonlyArray<string>
+    /** Variables added to its environment, each as NAME=value. */
+    env?: ReadonlyArray<string>
+  } = {},
 ) => {
   const home = options.home ?? nodeFs.mkdtempSync(nodePath.join(folder, "home-"))
   const tmp = nodeFs.mkdtempSync(nodePath.join(folder, "tmp-"))
@@ -39,13 +45,14 @@ const runbooksTest = (
     "/bin/bash",
     [
       "-c",
-      'exec env -i PATH="$PATH" HOME="$1" TMPDIR="$4" FORGE="$5" GIT_CONFIG_NOSYSTEM=1 BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 bun "$2" test "$3" "${@:6}"',
+      'exec env -i PATH="$PATH" HOME="$1" TMPDIR="$4" FORGE="$5" GIT_CONFIG_NOSYSTEM=1 BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 $6 bun "$2" test "$3" "${@:7}"',
       "-",
       home,
       MAIN,
       runbook,
       tmp,
       options.forge ?? "",
+      (options.env ?? []).join(" "),
       ...(options.flags ?? []),
     ],
     { timeout: 60_000 },
@@ -260,9 +267,11 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
     expect(nodeFs.readdirSync(home)).toEqual([])
   })
 
-  it("refuses a partial clone however it says so, and fails a clone that lacks objects with no sign of one, cloning nothing that stays", async () => {
+  it("refuses a partial clone however it says so, and fails a clone that lacks objects with no sign of one, cloning nothing that stays, and running no command its config names to fetch what it lacks", async () => {
     // A repository on disk that serves partial clones, and a sparse partial clone of it, which
     // lacks mod/m.txt's object: checking it out would fetch it from its promisor remote.
+    const marks = nodePath.join(folder, "partial-marks")
+    nodeFs.mkdirSync(marks)
     const served = nodePath.join(folder, "served")
     nodeFs.mkdirSync(nodePath.join(served, "mod"), { recursive: true })
     git(served, "init", "-q", "-b", "main")
@@ -287,6 +296,13 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
       git(at, "config", "--unset", "remote.origin.promisor")
       git(at, "config", "--unset", "remote.origin.partialclonefilter")
       git(at, "remote", "set-url", "origin", URL)
+      // The command a fetch of what it lacks would run: CVE-2024-32004's way in.
+      git(
+        at,
+        "config",
+        "remote.origin.uploadpack",
+        `touch ${JSON.stringify(nodePath.join(marks, name))}; git-upload-pack`,
+      )
       say(at)
       return at
     }
@@ -351,9 +367,12 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
     expect(report.outcome).toBe("passed")
     for (const name of ["included", "worktree", "packs"] as const)
       expect(said[name], name).toContain(`${checkouts[name]} is a partial clone`)
+    // Cloned through upload-pack, which can't pack the object the checkout lacks.
+    expect(said.lacking).toContain(`git could not clone ${checkouts.lacking} (exit 128)`)
     expect(said.lacking).toContain(
-      `The clone of ${checkouts.lacking} lacks 1 file its commits name`,
+      "The checkout lacks an object its commits name, as a partial clone does, or can't read it: the log names it. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL.",
     )
+    expect(nodeFs.readdirSync(marks)).toEqual([])
     expect(nodeFs.readdirSync(home)).toEqual([])
   })
 
@@ -447,5 +466,104 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
     expect(nodeFs.readdirSync(marks)).toEqual([])
     expect(snapshot(mine)).toEqual(before)
     expect(nodeFs.readdirSync(home)).toEqual([])
+  })
+
+  // The human's ruling 11 (2026-12-02): "Adopt Checkout refuses Ubuntu 24.04's git B. Clone with
+  // --no-local and drop the version check". A local clone copies objects/ as it finds it; one
+  // through upload-pack reads objects the refs reach, and writes a pack of its own.
+  it("clones a checkout that borrows its objects from another repository and holds a symbolic link among them: the clone borrows nothing, and the link's folder never reaches it", async () => {
+    // A checkout whose objects are another repository's (`objects/info/alternates`).
+    const lender = nodePath.join(folder, "lender")
+    nodeFs.mkdirSync(lender)
+    git(lender, "init", "-q", "-b", "main")
+    nodeFs.writeFileSync(nodePath.join(lender, "main.tf"), "resource {}\n")
+    git(lender, "add", ".")
+    git(lender, "commit", "-qm", "First commit")
+    const mine = nodePath.join(folder, "linked")
+    git(folder, "clone", "-q", "--shared", lender, mine)
+    git(mine, "remote", "set-url", "origin", URL)
+    expect(nodeFs.existsSync(nodePath.join(mine, ".git", "objects", "info", "alternates"))).toBe(
+      true,
+    )
+    const secret = nodePath.join(folder, "secret.txt")
+    nodeFs.writeFileSync(secret, "SECRET-THE-CLONE-NEVER-HOLDS-7c1e\n")
+    // A loose object no ref reaches, a link to the file: `git clone --local` refuses the checkout.
+    nodeFs.mkdirSync(nodePath.join(mine, ".git", "objects", "ab"), { recursive: true })
+    nodeFs.symlinkSync(
+      secret,
+      nodePath.join(mine, ".git", "objects", "ab", "cdef0123456789abcdef0123456789abcdef01"),
+    )
+    const { code, out } = await runbooksTest(
+      runbookOf("adopt-linked", {
+        "runbook.mdx": nodeFs.readFileSync(nodePath.join(testdata("adopt"), "runbook.mdx"), "utf8"),
+        // The link's folder isn't in the clone: its objects are packs git wrote, of what the refs reach.
+        "runbook_test.yml": [
+          "version: 1",
+          "settings:",
+          "  use_temp_working_dir: true",
+          "tests:",
+          "  - name: adopted",
+          "    inputs:",
+          `      adopt.adoptCheckout: ${JSON.stringify(mine)}`,
+          "    steps:",
+          "      - block: adopt",
+          "        expect: success",
+          "        assertions:",
+          "          - type: file_contains",
+          "            path: ../infra/main.tf",
+          '            contains: "resource {}"',
+          "          - type: dir_exists",
+          "            path: ../infra/.git/objects/pack",
+          "          - type: dir_not_exists",
+          "            path: ../infra/.git/objects/ab",
+          "          - type: file_not_exists",
+          "            path: ../infra/.git/objects/info/alternates",
+          "",
+        ].join("\n"),
+      }),
+    )
+    expect(out).toContain("✓ adopted")
+    expect(code).toBe(0)
+  })
+
+  it("refuses a checkout another user owns, before any clone, as git does", async () => {
+    const mine = nodePath.join(folder, "theirs")
+    nodeFs.mkdirSync(mine)
+    git(mine, "init", "-q", "-b", "main")
+    nodeFs.writeFileSync(nodePath.join(mine, "main.tf"), "resource {}\n")
+    git(mine, "add", ".")
+    git(mine, "commit", "-qm", "First commit")
+    git(mine, "remote", "add", "origin", URL)
+    const { out } = await runbooksTest(
+      runbookOf("adopt-theirs", {
+        "runbook.mdx": nodeFs.readFileSync(nodePath.join(testdata("adopt"), "runbook.mdx"), "utf8"),
+        "runbook_test.yml": [
+          "version: 1",
+          "settings:",
+          "  use_temp_working_dir: true",
+          "tests:",
+          "  - name: theirs",
+          "    inputs:",
+          `      adopt.adoptCheckout: ${JSON.stringify(mine)}`,
+          "    steps:",
+          "      - block: adopt",
+          "        expect: fail",
+          "        assertions:",
+          "          - type: dir_not_exists",
+          "            path: ../infra",
+          "",
+        ].join("\n"),
+      }),
+      // git's own switch: every repository reads as another user's.
+      { env: ["GIT_TEST_ASSUME_DIFFERENT_OWNER=1"], flags: ["--output", "json"] },
+    )
+    const report = JSON.parse(out) as {
+      outcome: string
+      runbooks: Array<{ tests: Array<{ steps: Array<{ message?: string }> }> }>
+    }
+    expect(report.outcome).toBe("passed")
+    expect(report.runbooks[0]?.tests[0]?.steps[0]?.message).toBe(
+      `${mine} belongs to another user, and git won't run in it: it says "detected dubious ownership". Use a checkout you own.`,
+    )
   })
 })

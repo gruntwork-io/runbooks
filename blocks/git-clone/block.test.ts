@@ -2029,8 +2029,7 @@ describe("adopting a checkout", () => {
     expect(spawns.find((g) => g.args[0] === "clone")?.args).toEqual([
       "clone",
       "--progress",
-      "--local",
-      "--no-hardlinks",
+      "--no-local",
       "--origin",
       "origin",
       "--no-checkout",
@@ -2092,7 +2091,7 @@ describe("adopting a checkout", () => {
         lastValue(g.env, "filter.planted.required") ?? "",
       ]),
     ).toEqual([
-      ["clone --progress --local --no-hardlinks", "true"],
+      ["clone --progress --no-local --origin", "true"],
       [`-C ${folder} sparse-checkout init`, ""],
       [`-C ${folder} sparse-checkout set`, ""],
       [`-C ${folder} rev-parse --verify`, ""],
@@ -2223,7 +2222,9 @@ describe("adopting a checkout", () => {
     }
   })
 
-  it("takes each series' first git with the fix for local clones, and refuses the release before it, before any git looks at the checkout", async () => {
+  // The human's ruling 11 (2026-12-02): "Adopt Checkout refuses Ubuntu
+  // 24.04's git B. Clone with --no-local and drop the version check".
+  it("takes any git that honours safe.bareRepository, Ubuntu 24.04's 2.43.0 among them, as every use of a checkout on disk does, and refuses an older one before any git looks at the checkout", async () => {
     /** Whether a run whose git says `said`, and exits `exit`, adopts: Done, or the failure's message. */
     const adoptsWith = async (said: string, exit = 0) => {
       const [[end], spawns] = await withSession(
@@ -2236,32 +2237,20 @@ describe("adopting a checkout", () => {
       expect(spawns, said).toEqual([["--version"]])
       return messageOf(end)
     }
-    // Each series' boundary, both sides of it; 2.43.0 is Ubuntu 24.04's, which may hold the fix
-    // backported, and is refused all the same.
+    // The releases the version floor refused before, Ubuntu 24.04's 2.43.0 first, and 2.38's edge.
     const table: ReadonlyArray<readonly [string, boolean]> = [
-      ["2.38.5", false],
-      ["2.39.3", false],
-      ["2.39.4", true],
-      ["2.40.1", false],
-      ["2.40.2", true],
-      ["2.41.0", false],
-      ["2.41.1", true],
-      ["2.42.1", false],
-      ["2.42.2", true],
-      ["2.43.0", false],
-      ["2.43.3", false],
-      ["2.43.4", true],
-      ["2.44.0", false],
-      ["2.44.1", true],
-      ["2.45.0", false],
-      ["2.45.1", true],
-      ["2.46.0", true],
+      ["2.37.9", false],
+      ["2.38.0", true],
+      ["2.39.3", true],
+      ["2.43.0", true],
+      ["2.44.0", true],
+      ["2.45.0", true],
       ["3.0.0", true],
       // Apple's and Windows' suffixes: the version before them is what counts.
-      ["2.39.3 (Apple Git-146)", false],
-      ["2.39.5 (Apple Git-154)", true],
-      ["2.44.0.windows.1", false],
-      ["2.45.1.windows.1", true],
+      ["2.37.1 (Apple Git-137.1)", false],
+      ["2.39.3 (Apple Git-146)", true],
+      ["2.37.3.windows.1", false],
+      ["2.44.0.windows.1", true],
     ]
     const ends: Array<readonly [string, string]> = []
     for (const [version] of table) ends.push([version, await adoptsWith(`git version ${version}`)])
@@ -2273,15 +2262,9 @@ describe("adopting a checkout", () => {
         end === "Done" ? end : end.includes(found(version)) ? "refused" : end,
       ]),
     ).toEqual(table.map(([version, takes]) => [version, takes ? "Done" : "refused"]))
-    const refused = ends.find(([version]) => version === "2.43.0")?.[1] ?? ""
-    for (const part of [
-      "Adopting a checkout needs Git 2.45.1 or later, or 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4 or 2.44.1 in its series",
-      "cloning a checkout made to do so, may link any file you can read into the clone, or run a command.",
-      "It may have the fix backported",
-      "Runbooks can tell only its version.",
-      "Update Git, or empty Adopt Checkout to clone from Git URL.",
-    ])
-      expect(refused).toContain(part)
+    expect(ends.find(([version]) => version === "2.37.9")?.[1]).toBe(
+      "Adopting a checkout needs Git 2.38 or later: older ones ignore the setting that keeps a folder's own config from running commands. Found Git 2.37.9. Update Git and try again.",
+    )
     // A version it can't read: words that aren't one, nothing at all, or a git that fails.
     for (const [said, exit] of [
       ["git version nonsense", 0],
