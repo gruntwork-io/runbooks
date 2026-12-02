@@ -15,6 +15,9 @@ tests:
       GITHUB_TOKEN: ""
       GH_TOKEN: ""
       RUNBOOKS_GITHUB_TOKEN: ""
+    # create-repo's form has its values, so it waits for gh-auth alone.
+    inputs:
+      repo-inputs.GithubOrgName: test-org
     steps:
       - block: check-bun
         expect: success
