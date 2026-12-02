@@ -186,7 +186,7 @@ export const mcp = <R extends Registry>(
       yield* Console.error(`Working folders, kept: ${path.join(folder, "working")}`)
       yield* Console.error("Serving the Runbooks MCP tools on stdio.")
       return yield* servedUntil(
-        serveOnStdio(agent, options.appVersion, options.stdio),
+        serveOnStdio(agent, options.appVersion, "headless", options.stdio),
         options.interrupted,
       )
     }).pipe(Effect.provide(engineFor(options, folder)))

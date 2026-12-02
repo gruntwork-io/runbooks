@@ -156,7 +156,9 @@ const serve = (options: ListenOptions) =>
       { readonly server: http.Server; readonly close: () => Promise<void> },
       ListenFailed
     >((resume) => {
-      const handler = createMcpHandler(() => makeMcpServer(options.client, options.version))
+      const handler = createMcpHandler(() =>
+        makeMcpServer(options.client, options.version, "window"),
+      )
       const server = http.createServer((request, response) => {
         const port = (server.address() as AddressInfo).port
         const refused = refusal(request, port, options.token)

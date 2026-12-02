@@ -153,6 +153,33 @@ describe("runbooks mcp, headless", () => {
     }
   })
 
+  // The human's ruling 13 (2026-12-02): "A. Keep: one answer approves | Note: If run in headless
+  // mode- there doesn't need to be a confirmation here." Headless asks none, and says so.
+  it("tells the agent no window is open: nothing awaits approval, and it answers a folder's question itself", async () => {
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [MAIN, "mcp", "headless"],
+      env: ENV(),
+      cwd: folder.path,
+      stderr: "pipe",
+    })
+    const mcp = new Client({ name: "test", version: "0.0.0" })
+    await mcp.connect(transport)
+    try {
+      const { tools } = await mcp.listTools()
+      const runBlock = tools.find((tool) => tool.name === "run_block")?.description
+      expect(runBlock).toContain(
+        'No window is open to answer; send `existingFolder: { choice: "use", ahead: true }` or choose another local path',
+      )
+      expect(runBlock).not.toContain("wait_for_block")
+      expect(mcp.getInstructions()).toContain(
+        "No window is open: nothing awaits the person's approval, and you answer a block's question yourself.",
+      )
+    } finally {
+      await mcp.close()
+    }
+  }, 30_000)
+
   it("holds no secret in any tool's result: a sensitive field's default and value, and a key typed into AwsAuth", async () => {
     const transport = new StdioClientTransport({
       command: process.execPath,
@@ -370,6 +397,11 @@ describe("runbooks mcp --app", () => {
     try {
       const { tools } = await agent.mcp.listTools()
       expect(tools.map((tool) => tool.name)).toContain("run_block")
+      // The app's tools: the person answers in its window.
+      expect(tools.find((tool) => tool.name === "run_block")?.description).toContain(
+        "The person may answer in the window: follow with wait_for_block.",
+      )
+      expect(agent.mcp.getInstructions()).toContain("then wait_for_block.")
       const settings = await agent.mcp.callTool({ name: "get_settings", arguments: {} })
       expect(settings.isError).toBe(true)
       expect(settings.structuredContent).toMatchObject({ error: { _tag: "AppUnavailable" } })
