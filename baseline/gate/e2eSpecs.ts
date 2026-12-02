@@ -700,13 +700,20 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: CHAPTERS,
         asserts: "expect(Math.abs(barBox.y - paneBox.y)).toBeLessThanOrEqual(1)",
       },
-    ],
-    uncovered: [
       {
-        left: "the scrollbar against the divider with the files shown, and the box dragged to its narrowest beside them (:211-254): runbook-scrollbar.spec.ts's runbook generates no files, so the Files panel stays hidden",
+        file: "e2e/runbook-scrollbar.spec.ts",
+        test: "sits against the divider with the files shown, in the theme picked from the Menu, and the box keeps its shape dragged to its narrowest",
+        asserts: "expect(Math.abs(m.scrollbarRight - divider), at).toBeLessThanOrEqual(1)",
       },
       {
-        left: "the theme picked from the header's menu (:196-202): runbook-scrollbar.spec.ts switches the system's with prefers-color-scheme emulation",
+        file: "e2e/runbook-scrollbar.spec.ts",
+        test: "sits against the divider with the files shown, in the theme picked from the Menu, and the box keeps its shape dragged to its narrowest",
+        asserts: 'expect(m.colorScheme, at).toBe(theme === "Dark" ? "dark" : "normal")',
+      },
+      {
+        file: "e2e/runbook-scrollbar.spec.ts",
+        test: "sits against the divider with the files shown, in the theme picked from the Menu, and the box keeps its shape dragged to its narrowest",
+        asserts: "await expect.poll(async () => (await pane.boundingBox())?.width).toBe(400)",
       },
     ],
   },

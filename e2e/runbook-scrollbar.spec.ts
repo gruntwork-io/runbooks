@@ -5,17 +5,19 @@
  * box, so the scrollbar sits at the pane's right edge, outside the box. The
  * box keeps the same border and padding on both sides, and the pane leaves
  * room beside and below it for its shadow. Measured at 1280 and 1920px, in
- * the light and dark themes, with content wider than the box.
+ * the light and dark themes, with content wider than the box: with the
+ * Files panel hidden, where the pane's right edge is the window's, and
+ * with it shown beside the runbook, where the pane ends at the divider,
+ * and then with the runbook dragged to its narrowest, 400px.
  *
  * What differs from the old spec:
  *
- * - The runbook here generates no files, so the Files panel stays hidden
- *   and the pane's right edge is the window's. The old spec's files-shown
- *   half, its divider and its drag to the 400px minimum are not here
- *   (baseline/gate/e2eSpecs.ts).
- * - The theme is the system's, switched by Chromium's
- *   `prefers-color-scheme` emulation, where the old spec picked it from the
- *   header's menu.
+ * - The runbook with the Files panel shown has a Command above its
+ *   chapters that generates a file, so the panel shows itself once it has
+ *   run, where the old spec clicked "Show generated files".
+ * - With the panel hidden, the theme is the system's, switched by
+ *   Chromium's `prefers-color-scheme` emulation; with it shown, it is
+ *   picked from the Header's Menu, as in the old spec.
  * - A window's size is its content's (`getContentSize`), so a title bar
  *   doesn't shorten the pane the test measures.
  *
@@ -30,7 +32,15 @@ import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
 import { readFromMain, resizeMainWindow } from "../electron/e2e/main-process.ts"
-import { expect, type Launched, type LaunchOptions, runbookHeading, test } from "./fixtures.ts"
+import {
+  dragBy,
+  expect,
+  type Launched,
+  type LaunchOptions,
+  runbookHeading,
+  test,
+  trust,
+} from "./fixtures.ts"
 
 const paragraphs = (chapter: string) =>
   Array.from({ length: 60 }, (_, i) => `${chapter} paragraph ${i + 1}.`).join("\n\n")
@@ -52,6 +62,12 @@ const LONG_RUNBOOK = [
   `<Chapter title="First">\n\n${WIDE_CONTENT}\n\n${paragraphs("First")}\n\n</Chapter>`,
   `<Chapter title="Second">\n\n${paragraphs("Second")}\n\n</Chapter>`,
 ].join("\n\n")
+
+/** LONG_RUNBOOK with a Command above its chapters that generates a file, so the Files panel shows itself once it has run. */
+const FILES_RUNBOOK = LONG_RUNBOOK.replace(
+  "# Scrollbar",
+  '# Scrollbar\n\n<Command id="generate" title="Generate a file" command={`echo hello > "$GENERATED_FILES/hello.txt"`} />',
+)
 
 /** Too short to scroll. */
 const SHORT_RUNBOOK = "# Scrollbar\n\nOne paragraph."
@@ -113,6 +129,11 @@ function measure(page: Page) {
       scrollbarRight,
       // With the Files panel hidden, the pane ends at the window's right edge.
       windowRight: document.documentElement.clientWidth,
+      // With it shown, at the divider's left edge: null while the divider isn't drawn.
+      dividerLeft: (() => {
+        const divider = document.querySelector(".files-divider")?.getBoundingClientRect()
+        return divider === undefined || divider.width === 0 ? null : divider.left
+      })(),
       boxRight: boxRect.right,
       boxScrollbarWidth: scrollbarWidth(box),
       border,
@@ -137,9 +158,10 @@ type Layout = Awaited<ReturnType<typeof measure>>
  * on both sides, and nothing scrolls inside it. The pane never scrolls
  * sideways, and leaves the same room on both sides of the box, and enough
  * beside and below it for its shadow. Nothing but that room lies between
- * the box and the pane's edge.
+ * the box and the pane's edge, at `edge`: the window's right edge unless
+ * given.
  */
-function expectSymmetricBox(m: Layout, label: string) {
+function expectSymmetricBox(m: Layout, label: string, edge: number = m.windowRight) {
   const at = `${label}: ${JSON.stringify(m)}`
   expect(m.scrollerIsMain, `the pane scrolls the runbook, ${at}`).toBe(true)
   expect(m.scrollWidth, `no sideways scroll, ${at}`).toBe(m.clientWidth)
@@ -155,12 +177,9 @@ function expectSymmetricBox(m: Layout, label: string) {
   expect(m.gapRight, `room for the shadow, ${at}`).toBeGreaterThanOrEqual(m.shadow.right)
   // The box's height can be fractional; the pane's scroll height is rounded.
   expect(m.gapBottom + 1, `room for the shadow, ${at}`).toBeGreaterThanOrEqual(m.shadow.bottom)
-  // At the window's edge, with only the room beside the box and the scrollbar before it.
-  expect(Math.abs(m.scrollbarRight - m.windowRight), at).toBeLessThanOrEqual(1)
-  expect(
-    Math.abs(m.boxRight + m.gapRight + m.scrollbarWidth - m.windowRight),
-    at,
-  ).toBeLessThanOrEqual(1)
+  // At the edge, with only the room beside the box and the scrollbar before it.
+  expect(Math.abs(m.scrollbarRight - edge), at).toBeLessThanOrEqual(1)
+  expect(Math.abs(m.boxRight + m.gapRight + m.scrollbarWidth - edge), at).toBeLessThanOrEqual(1)
 }
 
 /** Sizes the window, then waits until the page has its new content size. */
@@ -187,6 +206,17 @@ async function setTheme(page: Page, theme: "light" | "dark") {
   await expect
     .poll(() => page.evaluate(() => document.documentElement.classList.contains("dark")))
     .toBe(theme === "dark")
+}
+
+/** Picks `theme` from the Header's Menu, and waits for the window to draw it and the menu to close. */
+async function pickTheme(page: Page, theme: "Light" | "Dark") {
+  await page.getByRole("button", { name: "Menu" }).click()
+  await page.getByRole("menuitemradio", { name: theme }).click()
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.classList.contains("dark")))
+    .toBe(theme === "Dark")
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await page.waitForFunction(() => document.getAnimations().length === 0)
 }
 
 test.describe("runbook scrollbar", () => {
@@ -251,6 +281,55 @@ test.describe("runbook scrollbar", () => {
       .poll(() => pane.evaluate((el) => el.scrollTop + el.clientHeight - el.scrollHeight))
       .toBeGreaterThanOrEqual(-1)
     expectSymmetricBox(await measure(page), "scrolled to the end")
+  })
+
+  test("sits against the divider with the files shown, in the theme picked from the Menu, and the box keeps its shape dragged to its narrowest", async ({
+    launch,
+  }, testInfo) => {
+    const { app, page } = await launchOn(launch, testInfo, FILES_RUNBOOK)
+    // The system's colors light, so Dark from the Menu is the setting's own.
+    await page.emulateMedia({ colorScheme: "light" })
+    await trust(page)
+    const generate = page.locator("#runbook-block-generate")
+    await generate.getByRole("button", { name: "Run", exact: true }).click()
+    await expect(generate).toHaveAttribute("data-status", "Done")
+    // The panel shows itself once the session has generated a file.
+    await expect(page.locator(".files-split")).toHaveAttribute("data-files", "shown")
+    await page.getByRole("button", { name: "Load page" }).click()
+    await expect(page.locator("webview")).toHaveCount(1)
+
+    for (const [width, height] of [
+      [1280, 900],
+      [1920, 1080],
+    ] as const) {
+      await resize(app, page, width, height)
+      for (const theme of ["Light", "Dark"] as const) {
+        await pickTheme(page, theme)
+        const label = `${width}px, files shown, ${theme}`
+        const m = await measure(page)
+        const at = `${label}: ${JSON.stringify(m)}`
+        expect(m.scrolls, at).toBe(true)
+        expect(m.scrollbarWidth, at).toBeGreaterThan(0)
+        // Against the divider, which is where the pane ends.
+        expect(m.dividerLeft, at).not.toBeNull()
+        const divider = m.dividerLeft ?? Number.NaN
+        expect(Math.abs(m.scrollbarRight - divider), at).toBeLessThanOrEqual(1)
+        // Outside the box: the box ends where the scrollbar starts.
+        expect(m.boxRight, at).toBeLessThanOrEqual(m.scrollbarRight - m.scrollbarWidth + 1)
+        expectSymmetricBox(m, label, divider)
+        // The scrollbar is drawn in the colors of the theme the Menu picked.
+        expect(m.colorScheme, at).toBe(theme === "Dark" ? "dark" : "normal")
+      }
+    }
+
+    // Dragged to its narrowest beside the files, the box still fits the pane.
+    await resize(app, page, 1280, 900)
+    await dragBy(page, page.getByRole("separator", { name: "Resize the runbook" }), -1000)
+    const pane = page.getByRole("main")
+    await expect.poll(async () => (await pane.boundingBox())?.width).toBe(400)
+    const narrowest = await measure(page)
+    expect(narrowest.dividerLeft, JSON.stringify(narrowest)).not.toBeNull()
+    expectSymmetricBox(narrowest, "dragged to 400px", narrowest.dividerLeft ?? Number.NaN)
   })
 
   test("ends at the window's foot in a narrow window, so the window never scrolls", async ({
