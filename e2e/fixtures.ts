@@ -486,3 +486,21 @@ export async function recordReceivedByPage(
       (Reflect.get(window, "receivedByPage") as { read: () => ReceivedByPage }).read(),
     )
 }
+
+/**
+ * Drags `handle` `dx` pixels to the right, or to the left when negative,
+ * from its middle. It moves in steps of a quarter of the handle's width, so
+ * each move lands on the handle even once it has lost the pointer capture:
+ * on the Linux CI runner the X server can send a move with no button held
+ * mid-drag, which releases it.
+ */
+export async function dragBy(page: Page, handle: Locator, dx: number): Promise<void> {
+  const box = await handle.boundingBox()
+  if (!box) throw new Error("The handle isn't on screen")
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + dx, y, { steps: Math.ceil(Math.abs(dx) / (box.width / 4)) })
+  await page.mouse.up()
+}

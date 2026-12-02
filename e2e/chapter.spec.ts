@@ -82,14 +82,15 @@ test.describe("Chapter in the window", () => {
     await expect(bar).toContainText("Chapter 1 of 3 · Set up")
     await expect(frameOf(page, "prepare")).toBeInViewport()
 
-    // web/e2e/chapters.spec.ts: the table of contents counts each chapter's steps.
+    // web/e2e/chapters.spec.ts: the table of contents counts each chapter's
+    // steps, the Verify chapter's Finish among them.
     await frameOf(page, "app").getByRole("button", { name: "Submit" }).click()
     await run(page, "prepare")
     await expect(frameOf(page, "prepare").getByRole("img", { name: "Step: done" })).toBeVisible()
     await expect(await contents(page)).toHaveText([
       /Set up\s*2\/2/,
       /Deploy hello-world\s*0\/1/,
-      /Verify\s*0\/1/,
+      /Verify\s*0\/2/,
     ])
     await expect(
       page.getByRole("menuitem", { name: /Set up/ }).getByRole("img", { name: "Done" }),

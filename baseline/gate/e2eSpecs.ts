@@ -165,23 +165,13 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "the person turns agent access off and on with the dialog's switch, and an agent connects at the URL the dialog shows",
         asserts: 'await expect(indicator).toHaveText("AI agent access is on")',
       },
+      {
+        file: "e2e/agent-access.spec.ts",
+        test: AGENT_RUN,
+        asserts: "await expect(enabled).not.toBeChecked()",
+      },
     ],
     uncovered: [
-      {
-        left: "access off by default (:82-87): agent-access.spec.ts writes agentAccess before every launch, so no test finds it off with no setting; turning it on from the header menu is covered",
-        cites: [
-          {
-            file: "e2e/agent-access.spec.ts",
-            test: AGENT_RUN,
-            asserts: "await expect(enabled).not.toBeChecked()",
-          },
-          {
-            file: "e2e/agent-access.spec.ts",
-            test: AGENT_RUN,
-            asserts: "await expect(enabled).toBeChecked()",
-          },
-        ],
-      },
       {
         what: "get_session's open session with its block ids, and the trust banner read as a block (:129-137), now the engine's session view",
         change: "agentTools",
@@ -668,14 +658,27 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: GOOGLE_SIGN_IN,
         asserts: "expect(fits).toEqual({ inside: true, within: true })",
       },
+      {
+        file: "e2e/long-paths.spec.ts",
+        test: "stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways",
+        asserts: "expect(overflows).toEqual([])",
+      },
+      {
+        file: "e2e/long-paths.spec.ts",
+        test: "stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways",
+        asserts:
+          "expect(await code.evaluate((element) => element.getClientRects().length), id).toBe(1)",
+      },
+      {
+        file: "e2e/long-paths.spec.ts",
+        test: "stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways",
+        asserts: "expect(pane.scroll).toBe(pane.client)",
+      },
     ],
     uncovered: [
       {
         what: "the command box clear of the block id label (:295): Command draws no command",
         row: ROWS.commandScript,
-      },
-      {
-        left: "at a 900px window (:229), long text in Command and Check descriptions, GitAuth, GitHubAuth and GitLabAuth, GitClone's local checkout and the \"Can't use this directory\" panel, identifiers in tables on one line, and the pane never scrolling sideways",
       },
     ],
   },
@@ -710,13 +713,20 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: CHAPTERS,
         asserts: "expect(Math.abs(barBox.y - paneBox.y)).toBeLessThanOrEqual(1)",
       },
-    ],
-    uncovered: [
       {
-        left: "the scrollbar against the divider with the files shown, and the box dragged to its narrowest beside them (:211-254): runbook-scrollbar.spec.ts's runbook generates no files, so the Files panel stays hidden",
+        file: "e2e/runbook-scrollbar.spec.ts",
+        test: "sits against the divider with the files shown, in the theme picked from the Menu, and the box keeps its shape dragged to its narrowest",
+        asserts: "expect(Math.abs(m.scrollbarRight - divider), at).toBeLessThanOrEqual(1)",
       },
       {
-        left: "the theme picked from the header's menu (:196-202): runbook-scrollbar.spec.ts switches the system's with prefers-color-scheme emulation",
+        file: "e2e/runbook-scrollbar.spec.ts",
+        test: "sits against the divider with the files shown, in the theme picked from the Menu, and the box keeps its shape dragged to its narrowest",
+        asserts: 'expect(m.colorScheme, at).toBe(theme === "Dark" ? "dark" : "normal")',
+      },
+      {
+        file: "e2e/runbook-scrollbar.spec.ts",
+        test: "sits against the divider with the files shown, in the theme picked from the Menu, and the box keeps its shape dragged to its narrowest",
+        asserts: "await expect.poll(async () => (await pane.boundingBox())?.width).toBe(400)",
       },
     ],
   },
@@ -980,6 +990,17 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         asserts: 'await expect(page.getByRole("heading", { name: "Deploy the app" })).toBeHidden()',
       },
       { file: "e2e/chapter.spec.ts", test: CHAPTERS, asserts: "await expectCleanRunbook(page)" },
+      {
+        file: "e2e/chapter.spec.ts",
+        test: CHAPTERS,
+        asserts: [
+          "await expect(await contents(page)).toHaveText([",
+          "/Set up\\s*2\\/2/,",
+          "/Deploy hello-world\\s*0\\/1/,",
+          "/Verify\\s*0\\/2/,",
+          "])",
+        ].join("\n"),
+      },
       CHECKS_CONSOLE,
     ],
     uncovered: [
@@ -987,22 +1008,6 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         what: 'deploy-env\'s chip showing "/tmp/hello-world" before Run (:47)',
         row: ROWS.commandScript,
-      },
-      {
-        left: "a Finish counted as a chapter step: Verify was 0/2, and blocks/chapter/testdata/chapters swaps its Finish for an Admonition, 0/1",
-        cites: [
-          {
-            file: "e2e/chapter.spec.ts",
-            test: CHAPTERS,
-            asserts: [
-              "await expect(await contents(page)).toHaveText([",
-              "/Set up\\s*2\\/2/,",
-              "/Deploy hello-world\\s*0\\/1/,",
-              "/Verify\\s*0\\/1/,",
-              "])",
-            ].join("\n"),
-          },
-        ],
       },
     ],
   },
@@ -1023,26 +1028,23 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: COMMAND_END_TO_END,
         asserts: 'await expect(fails.getByRole("button", { name: "Run" })).toBeVisible()',
       },
-    ],
-    uncovered: [
-      { what: "Mark step as done, and data-completed (:38-41)", row: ROWS.markDone },
       {
-        left: "no banner while the mode is off, and the menu's Instruction mode toggle: block-frame.spec.ts launches with the setting on (`settings: { instructionMode: true }`) and finds the banner",
-        cites: [
-          {
-            file: "e2e/block-frame.spec.ts",
-            test: INSTRUCTION_MODE,
-            asserts: [
-              "await expect(",
-              "page.getByText(",
-              '"Instruction mode: nothing here runs automatically. Each step shows the exact command to copy and run yourself.",',
-              "),",
-              ").toBeVisible()",
-            ].join("\n"),
-          },
-        ],
+        file: "e2e/block-frame.spec.ts",
+        test: "turns instruction mode on from the Menu: no banner while it is off, then the banner and a Command's command to copy in place of its Run",
+        asserts: "await expect(banner).toHaveCount(0)",
+      },
+      {
+        file: "e2e/block-frame.spec.ts",
+        test: "turns instruction mode on from the Menu: no banner while it is off, then the banner and a Command's command to copy in place of its Run",
+        asserts: "await expect(banner).toBeVisible()",
+      },
+      {
+        file: "e2e/block-frame.spec.ts",
+        test: "turns instruction mode on from the Menu: no banner while it is off, then the banner and a Command's command to copy in place of its Run",
+        asserts: "await expect(run).toHaveCount(0)",
       },
     ],
+    uncovered: [{ what: "Mark step as done, and data-completed (:38-41)", row: ROWS.markDone }],
   },
   "web/e2e/prerequisites.spec.ts": {
     covers: [
@@ -1056,24 +1058,17 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: PREREQUISITES_END_TO_END,
         asserts: 'await expect(outputs.locator("dd").nth(4)).toHaveText("1.2.3")',
       },
-      CHECKS_CONSOLE,
-    ],
-    uncovered: [
       {
-        left: "one block going from fail through Check again to warn, its height and each tool's place kept on every change between (a MutationObserver, :20, :34-35, :57-80): prerequisites.spec.ts compares the Tools list's place before and after one failed run, and the block shows Outputs after a run, so its height is not kept",
-        cites: [
-          {
-            file: "e2e/prerequisites.spec.ts",
-            test: PREREQUISITES_END_TO_END,
-            asserts: "expect(await layout()).toEqual(listBefore)",
-          },
-          {
-            file: "e2e/prerequisites.spec.ts",
-            test: PREREQUISITES_END_TO_END,
-            asserts: 'await expect(outputs.locator("dd").nth(4)).toHaveText("1.2.3")',
-          },
-        ],
+        file: "e2e/prerequisites.spec.ts",
+        test: "keeps its view's height and each tool's place as one block fails, is checked again and warns",
+        asserts: 'await expect(block).toHaveAttribute("data-outcome", "warning")',
       },
+      {
+        file: "e2e/prerequisites.spec.ts",
+        test: "keeps its view's height and each tool's place as one block fails, is checked again and warns",
+        asserts: "expect(layouts).toEqual([layouts[0]])",
+      },
+      CHECKS_CONSOLE,
     ],
   },
   "web/e2e/resize-runbook.spec.ts": {
@@ -1096,7 +1091,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
     ],
     uncovered: [
       {
-        left: "a Check's chip naming the output it waits for (:21-23, :48-49), which the index holds for Command only (ROWS.commandScript); typing a value in its place, data-state entered, the run printing it, Reset, and the field for a long title scrolling inside the block (:26-58): the engine keeps no value entered for an output",
+        what: "a Check's chip naming the output it waits for (:21-23, :48-49); typing a value in its place, data-state entered, the run printing it, Reset, and the field for a long title scrolling inside the block (:26-58)",
+        row: "no chip names the output a Check's `env` waits for",
       },
     ],
   },

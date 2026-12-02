@@ -9,9 +9,17 @@
  * only for a tool with a problem, the log and the outputs, the tool list
  * where it was, and "Check again" once a check has ended.
  *
+ * As the old web/e2e/prerequisites.spec.ts, one block fails, is checked
+ * again and warns, against a stand-in tool on PATH whose version the test
+ * changes between the checks, and its view keeps its height and each
+ * tool's place at every change between. The view is what the block draws:
+ * the frame below it draws the log and the outputs, which grow.
+ *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
+import fs from "node:fs"
 import path from "node:path"
+import type { Locator } from "@playwright/test"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
@@ -19,6 +27,75 @@ const testdata = (name: string) =>
 
 const CHECK = { name: "Check the tools", exact: true } as const
 const AGAIN = { name: "Check again", exact: true } as const
+
+/** A tool at version 2 or later, and an optional tool nothing installs, so a check that finds the first warns. */
+const STEADY = `# Steady tools
+
+<Prerequisites id="tools" title="Tools this runbook needs">
+
+\`\`\`yaml
+tools:
+  - name: runbooks-e2e-stand-in
+    version: ">= 2"
+    install: Install version 2 or later.
+  - name: runbooks-e2e-optional-tool
+    optional: true
+    install: Nothing installs it, so the check warns.
+\`\`\`
+
+</Prerequisites>
+`
+
+/** What the view looks like at one moment: its height, each tool's offset from its top, and its message. */
+interface Layout {
+  readonly height: number
+  readonly tools: Readonly<Record<string, number>>
+}
+
+/**
+ * Records, from now on, each layout `view` takes that differs from the one
+ * before, on every change inside it and every change of its size, and each
+ * message its status line shows. Returns a reader of both.
+ */
+async function recordLayouts(
+  view: Locator,
+): Promise<() => Promise<{ layouts: Layout[]; messages: string[] }>> {
+  await view.evaluate((element) => {
+    const seen: { layouts: Layout[]; messages: string[] } = { layouts: [], messages: [] }
+    Object.assign(globalThis, { prerequisitesSeen: seen })
+    const record = () => {
+      const box = element.getBoundingClientRect()
+      const layout: Layout = {
+        height: box.height,
+        tools: Object.fromEntries(
+          Array.from(element.querySelectorAll<HTMLElement>('[data-testid^="tool-"]'), (tool) => [
+            tool.dataset["testid"] ?? "",
+            tool.getBoundingClientRect().top - box.top,
+          ]),
+        ),
+      }
+      if (JSON.stringify(layout) !== JSON.stringify(seen.layouts.at(-1))) seen.layouts.push(layout)
+      const message = element.querySelector('[aria-live="polite"]')?.textContent ?? ""
+      if (message !== seen.messages.at(-1)) seen.messages.push(message)
+    }
+    record()
+    new MutationObserver(record).observe(element, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      characterData: true,
+    })
+    new ResizeObserver(record).observe(element)
+  })
+  return () =>
+    view.evaluate(() => {
+      const seen = Reflect.get(globalThis, "prerequisitesSeen") as {
+        layouts: Layout[]
+        messages: string[]
+      }
+      return { layouts: [...seen.layouts], messages: [...seen.messages] }
+    })
+}
 
 test.describe("Prerequisites in the window", () => {
   test("shows what each check runs before it is trusted: the trust prompt names it, and its view lists its tools and their version commands", async ({
@@ -163,5 +240,72 @@ test.describe("Prerequisites in the window", () => {
     await expect(broken.getByLabel("Log")).toContainText(
       "runbooks-demo-tool: unknown flag --refused",
     )
+  })
+
+  test("keeps its view's height and each tool's place as one block fails, is checked again and warns", async ({
+    launch,
+  }, testInfo) => {
+    // The stand-in, on PATH from launch, answers 1.0.0 until the test changes it.
+    const bin = testInfo.outputPath("bin")
+    fs.mkdirSync(bin, { recursive: true })
+    const standIn = path.join(bin, "runbooks-e2e-stand-in")
+    const answer = (version: string) =>
+      fs.writeFileSync(standIn, `#!/bin/sh\necho "runbooks-e2e-stand-in ${version}"\n`, {
+        mode: 0o755,
+      })
+    answer("1.0.0")
+    const runbookDir = testInfo.outputPath("steady")
+    fs.mkdirSync(runbookDir, { recursive: true })
+    fs.writeFileSync(path.join(runbookDir, "runbook.mdx"), STEADY)
+    // Each check reads PATH again from the login shell first, which adds
+    // to PATH and keeps the stand-in's folder: a home of the test's own,
+    // whose profile is empty, so the read has nothing of the runner's.
+    const home = testInfo.outputPath("home")
+    fs.mkdirSync(home, { recursive: true })
+    fs.writeFileSync(path.join(home, ".bash_profile"), "")
+    const { page } = await launch({
+      args: [runbookDir],
+      env: {
+        PATH: `${bin}${path.delimiter}${process.env["PATH"] ?? ""}`,
+        HOME: home,
+        SHELL: "/bin/bash",
+        TERM: "xterm-256color",
+        TERM_PROGRAM: "runbooks-e2e",
+      },
+    })
+    await expectCleanRunbook(page)
+    await trust(page)
+    const block = page.locator("#runbook-block-tools")
+    const view = block.locator('div:has(> ul[aria-label="Tools"])')
+    const standInTool = view.locator('[data-testid="tool-runbooks-e2e-stand-in"]')
+    const optionalTool = view.locator('[data-testid="tool-runbooks-e2e-optional-tool"]')
+    const standInHint = view.locator('[data-testid="install-runbooks-e2e-stand-in"]')
+    const seen = await recordLayouts(view)
+
+    await block.getByRole("button", CHECK).click()
+    await expect(block).toHaveAttribute("data-status", "Failed")
+    await expect(standInTool).toHaveAttribute("data-status", "wrongVersion")
+    await expect(standInTool).toContainText("1.0.0 at ")
+    await expect(standInHint).toBeVisible()
+    await expect(optionalTool).toHaveAttribute("data-status", "missing")
+
+    answer("2.1.0")
+    await block.getByRole("button", AGAIN).click()
+    await expect(block).toHaveAttribute("data-status", "Done")
+    await expect(block).toHaveAttribute("data-outcome", "warning")
+    await expect(standInTool).toHaveAttribute("data-status", "found")
+    await expect(standInTool).toContainText("2.1.0 at ")
+    await expect(standInHint).toBeHidden()
+    await expect(optionalTool).toHaveAttribute("data-status", "missing")
+
+    // The view was watched through both checks, and kept one layout throughout.
+    const { layouts, messages } = await seen()
+    expect(messages).toEqual(
+      expect.arrayContaining([
+        "Install or update the tools marked below, then check again.",
+        "The required tools are installed. Some optional ones are missing or out of date.",
+      ]),
+    )
+    expect(layouts).toEqual([layouts[0]])
   })
 })
