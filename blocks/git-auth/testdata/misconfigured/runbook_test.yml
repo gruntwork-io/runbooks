@@ -28,6 +28,13 @@ tests:
       - block: plain_http_github
         expect: config_error
         error_contains: "it does nothing on GitHub"
+      - block: plain_http_https
+        expect: config_error
+        error_contains: "it allows plain http only for an http:// instance the block pins, and this block pins https://gitlab.corp.example: remove it"
+      - block: urls
+        expect: success
+      - block: url_from_form
+        expect: skip
       - block: locked
         expect: config_error
         error_contains: "provider"

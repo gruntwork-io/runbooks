@@ -203,6 +203,52 @@ const plainHttpIssues = (
   ]
 }
 
+/** A scheme of https, as written, in any case. */
+const HTTPS = /^https:\/\//i
+
+/**
+ * Whether `written`, a GitLab pin as the author wrote it, names an instance
+ * over https:// whatever fills it: a literal that parses as one, a bare
+ * host among them, or text that reads a value with https:// written before
+ * it. One that leaves the scheme to a value, such as `{{ .inputs.Url }}`
+ * or `http{{ .inputs.S }}://...`, may fill to http://; so may text before
+ * a value with no scheme, such as `gitlab.{{ .inputs.Domain }}`, which the
+ * check leaves alone rather than guess.
+ */
+const httpsWhateverFills = (written: string): boolean =>
+  isTemplateString(written)
+    ? HTTPS.test(written)
+    : normalizeHost("gitlab", written)?.startsWith("https://") === true
+
+/**
+ * `allowPlainHttp` beside a GitLab instance the block pins over https://
+ * whatever fills it, which it allows nothing for: a reader of the runbook
+ * can't tell, as with `allowPlainHttp` on a block that pins none
+ * (`plainHttpIssues`). Only the props as written show it, so it is one of
+ * the block's `writtenChecks`: beside `{{ .inputs.Url }}` the prop allows a
+ * value that fills to http://, and the fill must not refuse one that fills
+ * to https://.
+ */
+const httpsPinIssues = (
+  p: Written & { readonly allowPlainHttp?: boolean },
+): ReadonlyArray<{ readonly path: ReadonlyArray<string>; readonly issue: string }> => {
+  const written = writtenHost(p)
+  if (
+    p.allowPlainHttp !== true ||
+    written === undefined ||
+    startOf(p) !== "gitlab" ||
+    !httpsWhateverFills(written)
+  )
+    return []
+  const named = normalizeHost("gitlab", written) ?? schemeAndHost(written)
+  return [
+    {
+      path: ["allowPlainHttp"],
+      issue: `it allows plain http only for an http:// instance the block pins, and this block pins ${named ?? "one over https://"}: remove it`,
+    },
+  ]
+}
+
 const GitAuthProps = Schema.Struct({
   title: requiredTitle('name it, such as title="Sign in to GitHub"'),
   provider: Schema.optionalKey(
@@ -234,7 +280,7 @@ const GitAuthProps = Schema.Struct({
   allowPlainHttp: Schema.optionalKey(
     Schema.Boolean.annotate({
       description:
-        "Whether the block may sign in to a GitLab instance reached over plain `http://`, named in `instanceUrl` or `host`: the token then goes to it unencrypted. Without it, an `http://` instance is a configuration error, and so is `allowPlainHttp` on a block that pins no GitLab instance, such as GitHubAuth, where it would allow nothing.",
+        "Whether the block may sign in to a GitLab instance reached over plain `http://`, named in `instanceUrl` or `host`: the token then goes to it unencrypted. Without it, an `http://` instance is a configuration error, and so is `allowPlainHttp` where it would allow nothing: on a block that pins no GitLab instance, such as GitHubAuth, or beside one written over `https://`.",
       default: false,
     }),
   ),
@@ -512,6 +558,7 @@ export const gitAuth = defineCredential({
   since: "0.17.0",
   class: "credential",
   props: GitAuthProps,
+  writtenChecks: [Schema.makeFilter((p: GitAuthProps) => httpsPinIssues(p))],
   children: { kind: "none" },
   references: {
     // A source reads the block's outputs once it has run, as `{{ .outputs }}` does.
