@@ -265,10 +265,10 @@ Credentials that are only an access token expire, about an hour after Google iss
 In instruction mode, the block shows "Log into Google Cloud", with the project `project` names, and the region, gcloud configuration and scopes, so the reader can sign in by hand, with the command to do it:
 
 ```bash
-gcloud auth application-default login --client-id-file="$GOOGLE_OAUTH_CLIENT_CREDENTIALS"
+gcloud auth application-default login
 ```
 
-The command reads the Desktop OAuth client from `GOOGLE_OAUTH_CLIENT_CREDENTIALS`, which the reader sets to its JSON file first. With `scopes`, it adds `--scopes=...`. The block doesn't sign in.
+The command runs as copied. With `scopes`, it adds `--scopes=...`, and the block says the command asks Google for those scopes. With `oauthClientFile`, it adds `--client-id-file` and the file's path, so it signs in through that OAuth client. Without it, the command uses gcloud's own OAuth client, which Google refuses some scopes, such as Admin SDK scopes: Google then shows *"This app is blocked"*, and the block says to add `--client-id-file` with the path of your Desktop client's JSON file (see [Your own OAuth client](#your-own-oauth-client)). The block doesn't sign in.
 
 ## Testing
 
