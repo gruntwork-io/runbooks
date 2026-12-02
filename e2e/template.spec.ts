@@ -5,7 +5,8 @@
  * vendored boilerplate CLI rendering the files into the session's generated
  * folder. Nothing is written before the click, or when the session comes
  * back in a second start of the app. Once generated, a changed input shows
- * what Update would change, and only Update writes it.
+ * what Update would change, and only Update writes it. A variable the form
+ * it reads (`inputsId`) has is that form's, read-only.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
@@ -133,5 +134,73 @@ test.describe("Template in the window", () => {
       "success",
     )
     expect(fs.readFileSync(main, "utf8")).toBe("edited by hand\n")
+  })
+
+  // The human's ruling of 2026-12-02 (2d): "Today's: the other block's value
+  // wins, read-only. Note: This is specifically to give the author of the
+  // runbook an ability to hard-wire values without an ability to overload by
+  // the operator."
+  test("shows a variable the form it reads has as that form's, read-only, and generates with the form's submitted value", async ({
+    launch,
+    userDataDir,
+  }, testInfo) => {
+    const runbook = testInfo.outputPath("inherited", "runbook.mdx")
+    const template = path.join(path.dirname(runbook), "templates", "app")
+    fs.mkdirSync(template, { recursive: true })
+    fs.writeFileSync(
+      runbook,
+      [
+        "# Inherited",
+        "",
+        '<Inputs id="env">',
+        "```yaml",
+        "variables:",
+        "  - name: Environment",
+        "    type: string",
+        "    default: prod",
+        "```",
+        "</Inputs>",
+        "",
+        '<Template id="app" path="templates/app" inputsId="env" />',
+        "",
+      ].join("\n"),
+    )
+    fs.writeFileSync(
+      path.join(template, "boilerplate.yml"),
+      [
+        "variables:",
+        "  - name: Environment",
+        "    type: string",
+        "    default: dev",
+        "  - name: Name",
+        "    type: string",
+        "    default: app",
+        "",
+      ].join("\n"),
+    )
+    fs.writeFileSync(path.join(template, "app.txt"), "{{ .Name }} in {{ .Environment }}\n")
+
+    const { page } = await launch({ args: [runbook] })
+    await trust(page)
+    const app = page.locator("#runbook-block-app")
+    // The form's default, not the template's, and no typing in it.
+    const environment = app.getByRole("textbox", { name: "Environment (inherited)" })
+    await expect(environment).toHaveValue("prod")
+    await expect(environment).not.toBeEditable()
+    await expect(app.getByRole("textbox", { name: "Name", exact: true })).toBeEditable()
+
+    const env = page.locator("#runbook-block-env")
+    await env.getByRole("textbox", { name: "Environment" }).fill("staging")
+    await env.getByRole("button", { name: "Submit" }).click()
+    await expect(environment).toHaveValue("staging")
+
+    await app.getByRole("button", { name: "Generate" }).click()
+    await expect(app).toHaveAttribute("data-status", "Done")
+    await expect(app).toHaveAttribute("data-outcome", "success")
+    const written = writtenNamed(userDataDir, "app.txt")
+    expect(written).toEqual([
+      expect.stringMatching(/^v0\/sessions\/dirs\/[\w-]+\/generated\/app\.txt$/),
+    ])
+    expect(fs.readFileSync(path.join(userDataDir, written[0]!), "utf8")).toBe("app in staging\n")
   })
 })
