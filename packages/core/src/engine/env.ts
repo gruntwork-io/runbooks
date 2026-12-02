@@ -243,7 +243,11 @@ export const withReserved = (env: RunEnv, reserved: Readonly<Record<string, stri
   ),
 })
 
-/** Builds a run's environment from its layers, and says which variables two sources both set. */
+/**
+ * Builds a run's environment from its layers, says which variables two
+ * sources both set, and which block gave each variable a source gave
+ * (`TaskInput.envSources`).
+ */
 export const buildRunEnv = Effect.fnUntraced(function* ({
   base,
   sources,
@@ -278,7 +282,11 @@ export const buildRunEnv = Effect.fnUntraced(function* ({
     (name) => sensitive.has(name),
   )
   if (tooLarge !== undefined) return yield* Effect.fail(tooLarge)
-  return { env: built, conflicts }
+  // The block that gave each variable a source set, but one the block's own `env` set over.
+  const givenBy: ReadonlyMap<string, BlockId> = new Map(
+    [...setBy].filter(([name]) => !Object.hasOwn(own, name)),
+  )
+  return { env: built, conflicts, givenBy }
 })
 
 const BASE = { layer: "the base environment" } as const

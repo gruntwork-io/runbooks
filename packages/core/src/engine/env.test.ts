@@ -467,6 +467,27 @@ describe("a run's environment", () => {
     )
   })
 
+  // Ruling 7c's note (2026-12-02): a run that fails for a token it read
+  // from its environment names the block that gave it.
+  it("tells the run which block gave each variable a source gave, and no block for the base environment's or the block's own", async () => {
+    const runbook = [
+      '<Run id="first" command="first" args={["X=one", "Y=1", "OWN=first"]} />',
+      '<Run id="second" command="second" args={["X=two"]} />',
+      '<Run id="c" command="c" envFrom={["first", "second"]} env={{ OWN: "own" }} />',
+    ].join("\n\n")
+    await withSession(runbook, { BASE: "base" }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.run("first")
+        yield* rb.run("second")
+        yield* rb.run("c")
+        expect(Object.fromEntries(rb.inputOf("c")?.envSources ?? [])).toEqual({
+          X: blockId("second"),
+          Y: blockId("first"),
+        })
+      }),
+    )
+  })
+
   it("warns once per run for each variable two sources set, naming both and no value", async () => {
     const runbook = [
       '<Run id="first" command="first" args={["X=secret-one", "Y=1"]} />',

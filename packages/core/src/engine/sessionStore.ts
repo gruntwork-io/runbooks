@@ -223,7 +223,12 @@ export const SavedRun = Schema.Union([
     /** What the script wrote to `$RUNBOOK_ENV`. */
     env: Schema.Record(Schema.String, Schema.String),
     repository: Schema.NullOr(
-      Schema.Struct({ path: Schema.String, remoteUrl: Schema.NullOr(Schema.String) }),
+      Schema.Struct({
+        path: Schema.String,
+        remoteUrl: Schema.NullOr(Schema.String),
+        /** The branch the run said it is on (`RepositoryRef.branch`); absent: none. */
+        branch: Schema.optionalKey(Schema.String),
+      }),
     ),
     log: SavedLog,
     /** What the run found (`BlockView.findings`), which a resumed session's view shows again. */

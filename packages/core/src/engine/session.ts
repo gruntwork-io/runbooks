@@ -504,6 +504,8 @@ type RunState =
       warned: boolean
       /** The folder the task makes its repository in, once resolved. */
       repository: Option.Option<string>
+      /** The branch the run last said that repository is on (`CheckedOut`). */
+      branch: Option.Option<string>
       /**
        * The outputs the block published as this run started: its done run's,
        * or those a cancelled run kept. A cancel keeps them published
@@ -1354,7 +1356,11 @@ function savedRunOf(run: Run): SavedRun {
         ),
         repository: Option.match(state.repository, {
           onNone: () => null,
-          onSome: (ref) => ({ path: ref.path, remoteUrl: Option.getOrNull(ref.remoteUrl) }),
+          onSome: (ref) => ({
+            path: ref.path,
+            remoteUrl: Option.getOrNull(ref.remoteUrl),
+            ...Option.match(ref.branch, { onNone: () => ({}), onSome: (branch) => ({ branch }) }),
+          }),
         }),
         log: savedLogOf(log.slice(log.start()), log.end()),
         ...savedFindingsOf(run),
@@ -1430,11 +1436,11 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
           ),
           repository: Option.map(
             Option.fromNullOr(saved.repository),
-            ({ path: folder, remoteUrl }) => ({
+            ({ path: folder, remoteUrl, branch }) => ({
               block: slot.id,
               path: folder,
               remoteUrl: Option.fromNullOr(remoteUrl),
-              branch: Option.none(),
+              branch: Option.fromUndefinedOr(branch),
             }),
           ),
         },
@@ -4064,8 +4070,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             if (Result.isFailure(kept)) lines.push(logLine("stderr", kept.failure))
             break
           }
-          // The contract alone: the engine keeps the branch from the next commit on.
           case "CheckedOut":
+            state.branch = Option.some(event.branch)
             break
         }
       }
@@ -4135,7 +4141,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             block: run.slot.id,
             path: folder,
             remoteUrl: Option.none(),
-            branch: Option.none(),
+            branch: state.branch,
           })),
         }
         if (isCurrent(run))
@@ -4249,7 +4255,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                         emit({ _tag: "Warning", warning: conflictWarning(run.slot, conflict) })
                     }),
               ),
-              Effect.map(({ env }) => ({ env, envSources: new Map(), pathNotRead })),
+              Effect.map(({ env, givenBy }) => ({ env, envSources: givenBy, pathNotRead })),
             ),
         )
       : Effect.succeed<RunEnvBuilt>({ env: {}, envSources: new Map(), pathNotRead: Option.none() })
@@ -4410,6 +4416,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               env: new Map(),
               warned: false,
               repository: Option.none(),
+              branch: Option.none(),
               kept: Option.fromUndefinedOr(outputsOfRun(previous)),
             },
           }
