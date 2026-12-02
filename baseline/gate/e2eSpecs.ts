@@ -496,15 +496,23 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "a long host loses its start in the title bar, so its end, which names the site, stays in view",
         asserts: "expect(inView).toEqual({ first: false, last: true })",
       },
+      {
+        file: "e2e/embeds.spec.ts",
+        test: "a page on localhost loads in the web partition, which can't load a stylesheet of the runbook's that the local partition loads",
+        asserts:
+          'await expect.poll(() => inGuest(app, localhost, "document.title").catch(() => "")).toBe("ran")',
+      },
+      {
+        file: "e2e/embeds.spec.ts",
+        test: "a page on localhost loads in the web partition, which can't load a stylesheet of the runbook's that the local partition loads",
+        asserts: "expect(await stylesheetLoads(app, localhost, stylesheet)).toBe(false)",
+      },
     ],
     uncovered: [
       {
         left: "a local page's guest having no require, process or window.api, and shell.openExternal not called (:198): the rebuilt local page has a relay preload",
       },
       { left: "a click moving focus into the guest (:287-304)" },
-      {
-        left: "a localhost guest loading, and the web partition unable to load the runbook's stylesheets (:310)",
-      },
       {
         left: "each runbook's pages getting storage of their own (:350): a rebuilt page's origin is its session's id (packages/app-main/src/runbookAssets.ts:6), where the old app's was the runbook's, and no test reads a page's storage",
       },
