@@ -67,10 +67,15 @@ describe("CI Summary in test.yml", () => {
     expect(env.get("COVERED_BY")).toBe("${{ needs.stack-tip.outputs.covered-by }}")
   })
 
-  it("needs every job that tests on run=true, so a new one can't fail outside it", () => {
+  it("needs every job that needs the Stack tip, whatever its `if`, so a new one can't fail outside it", () => {
     const jobs = at(workflow, "jobs")
+    const needsStackTip = (job: unknown) => {
+      const of = at(job, "needs")
+      return of === "stack-tip" || (Array.isArray(of) && of.includes("stack-tip"))
+    }
+    // Cancel below tests nothing: it cancels the runs of the pull requests below the tip.
     const testing = Object.entries(isRecord(jobs) ? jobs : {})
-      .filter(([, job]) => at(job, "if") === "needs.stack-tip.outputs.run == 'true'")
+      .filter(([name, job]) => !["ci-summary", "cancel-below"].includes(name) && needsStackTip(job))
       .map(([name]) => name)
     expect(testing).toEqual(expect.arrayContaining(["test-unit", "baseline-gate"]))
     expect(testing.filter((name) => !needs.includes(name))).toEqual([])
