@@ -163,7 +163,7 @@ const GitAuthProps = Schema.Struct({
   oauthClientId: Schema.optionalKey(
     Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)]).annotate({
       description:
-        "The client ID of the GitHub OAuth app Sign in with GitHub uses: a string for every host, or a map from each GitHub host to its app's ID. Without one, it uses Gruntwork's app on `github.com`, and has none on an enterprise host.",
+        "The client ID of the GitHub OAuth app Sign in with GitHub uses: a string for the GitHub host `host` pins, or for `github.com` without one, or a map from each GitHub host to its app's ID. Without one, it uses Gruntwork's app on `github.com`, and has none on an enterprise host.",
     }),
   ),
   oauthScopes: Schema.optionalKey(
@@ -268,13 +268,23 @@ const providersOf = (p: GitAuthProps): ReadonlyArray<GitProvider> => {
   return [start, ...GIT_PROVIDERS.filter((provider) => provider !== start)]
 }
 
-/** The OAuth app settings: one for every host, or one per host, each by its normalized host. */
+/**
+ * The GitHub host a string `oauthClientId` is the app for, as today's block
+ * reads it: the host the block pins to GitHub, else github.com. A host
+ * chosen from the list or typed has an app only in the map.
+ */
+const stringAppHost = (p: GitAuthProps): string => {
+  const host = pinnedHost(p)
+  return host !== undefined && startOf(p) === "github" ? host : DEFAULT_GITHUB_HOST
+}
+
+/** The OAuth app settings, one per host, each by its normalized host. */
 const clientIdSettings = (p: GitAuthProps): Readonly<Record<string, string>> => {
   const ids = p.oauthClientId
   if (ids === undefined) return {}
   if (typeof ids === "string") {
     const id = given(ids)
-    return id === undefined ? {} : { [SETTINGS.oauthClientId]: id }
+    return id === undefined ? {} : { [oauthClientIdSetting(stringAppHost(p))]: id }
   }
   return Object.fromEntries(
     Object.entries(ids).flatMap(([host, id]) => {

@@ -119,10 +119,33 @@ describe("GitAuth's request", () => {
     expect(request(props({ oauthScopes: [] })).settings.oauthScopes).toBeUndefined()
   })
 
-  it("gives the provider the OAuth app for every host, or each host's, by its normalized host", () => {
-    expect(request(props({ oauthClientId: " Iv1.every " })).settings).toMatchObject({
-      oauthClientId: "Iv1.every",
-    })
+  // The human's ruling 8 (2026-12-02): "What a string oauthClientId means:
+  // Today's: for its host, or github.com".
+  it("gives the provider a string OAuth app for the host the block pins, normalized", () => {
+    const pinned = request(
+      props({ host: "https://GHES.example.com/", oauthClientId: " Iv1.ghes " }),
+    ).settings
+    expect(oauthClientIdFor(pinned, "ghes.example.com")).toBe("Iv1.ghes")
+    expect(oauthClientIdFor(pinned, "github.com")).toBeUndefined()
+    expect(
+      request(props({ host: "ghes.example.com", oauthClientId: "Iv1.ghes" })).defaultMethod,
+    ).toEqual(Option.some("oauth"))
+  })
+
+  it("gives the provider a string OAuth app for github.com when the block pins no host", () => {
+    const unpinned = request(props({ oauthClientId: "Iv1.dotcom" })).settings
+    expect(oauthClientIdFor(unpinned, "github.com")).toBe("Iv1.dotcom")
+    // A host chosen from the list or typed under Other instance… isn't the app's.
+    expect(oauthClientIdFor(unpinned, "ghes.example.com")).toBeUndefined()
+    expect(oauthClientIdFor(unpinned, "acme.ghe.com")).toBeUndefined()
+    // A GitLab pin offers no GitHub: the string stays github.com's.
+    const gitlab = request(
+      props({ instanceUrl: "https://gitlab.example.com", oauthClientId: "Iv1.dotcom" }),
+    ).settings
+    expect(oauthClientIdFor(gitlab, "github.com")).toBe("Iv1.dotcom")
+  })
+
+  it("gives the provider a map's OAuth apps, each by its normalized host", () => {
     const each = request(
       props({
         oauthClientId: { "https://GHES.example.com": "Iv1.ghes", "acme.ghe.com": "Iv1.ghec" },
