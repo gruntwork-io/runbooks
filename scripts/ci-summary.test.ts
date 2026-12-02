@@ -67,6 +67,15 @@ describe("CI Summary in test.yml", () => {
     expect(env.get("COVERED_BY")).toBe("${{ needs.stack-tip.outputs.covered-by }}")
   })
 
+  it("needs every job that tests on run=true, so a new one can't fail outside it", () => {
+    const jobs = at(workflow, "jobs")
+    const testing = Object.entries(isRecord(jobs) ? jobs : {})
+      .filter(([, job]) => at(job, "if") === "needs.stack-tip.outputs.run == 'true'")
+      .map(([name]) => name)
+    expect(testing).toEqual(expect.arrayContaining(["test-unit", "baseline-gate"]))
+    expect(testing.filter((name) => !needs.includes(name))).toEqual([])
+  })
+
   it("passes a covered pull request, saying which tip covers it", () => {
     const { code, out } = run({
       ...decided,
@@ -141,7 +150,7 @@ describe("CI Summary in test.yml", () => {
   })
 
   it("fails a tested run when any one job failed, was cancelled or was skipped", () => {
-    expect(RESULTS.length).toBe(8)
+    expect(RESULTS.length).toBe(9)
     for (const name of RESULTS)
       // Skipped too: each test job's only condition is run=true, so a tested run skips none.
       for (const result of ["failure", "cancelled", "skipped"])
