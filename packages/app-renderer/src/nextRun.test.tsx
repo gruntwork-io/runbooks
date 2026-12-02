@@ -1,0 +1,478 @@
+import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { Effect, Schema } from "effect"
+import { renderToStaticMarkup } from "react-dom/server"
+import { BlockView, DocumentBlock, ScriptFile, ShownView } from "@runbooks/core/protocol"
+import type { Following } from "./following.ts"
+import { makeLiveStore } from "./live.ts"
+import { makeReloadingStore } from "./reload.ts"
+import { NO_SCRIPT_FILES, type ScriptFilesShown, type ScriptFilesStore } from "./scriptFiles.ts"
+import { makeSettingsStore } from "./settings.ts"
+import { installDom } from "./testDom.ts"
+import { makeTrustingStore } from "./trust.ts"
+
+// A task's next run in its frame, above its Run, as the engine sends it
+// (`ShownView.nextRun`), in a jsdom page (testDom.ts).
+const uninstall = installDom()
+afterAll(uninstall)
+const { FollowingContext } = await import("./following.ts")
+const { Markdown } = await import("./markdown.tsx")
+const { ScriptText } = await import("./scriptText.tsx")
+const { cleanup, render, screen } = await import("@testing-library/react")
+const { userEvent } = await import("@testing-library/user-event")
+afterEach(cleanup)
+
+const RUNBOOK = "/work/demo/runbook.mdx"
+const SESSION = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
+const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
+const DOCUMENT = `sha256:${"a".repeat(64)}`
+const VERSION = "0123456789abcdef0123456789abcdef"
+
+const placed = (fields: Record<string, unknown>): DocumentBlock =>
+  Schema.decodeUnknownSync(DocumentBlock)({
+    _tag: "Configured",
+    index: 0,
+    tag: "Example",
+    block: "Example",
+    class: "task",
+    span: SPAN,
+    step: true,
+    effects: [],
+    ...fields,
+  })
+
+const view = (
+  block: string,
+  status: Record<string, unknown>,
+  fields: Record<string, unknown> = {},
+) =>
+  Schema.decodeUnknownSync(BlockView)({
+    block,
+    tag: "Example",
+    class: "task",
+    status,
+    actions: [],
+    outputs: {},
+    ...fields,
+  })
+
+/** An inline script of `lines` lines, as the engine lists it. */
+const inline = (lines: number, invisible: unknown[] = [], cut?: number) => ({
+  source: { _tag: "Prop", prop: "command" },
+  language: "bash",
+  lines,
+  invisible,
+  ...(cut === undefined ? {} : { invisibleCut: cut }),
+})
+
+/** What the block at `index` shows: its next run, of `scripts` and `env`. */
+const shownAt = (index: number, nextRun: Record<string, unknown>) =>
+  Schema.decodeUnknownSync(ShownView)({
+    index,
+    nextRun: { version: VERSION, document: DOCUMENT, env: [], ...nextRun },
+  })
+
+const reference = (source: Record<string, unknown>, state: Record<string, unknown>) => ({
+  _tag: "Reference",
+  source,
+  state,
+})
+const input = (...path: string[]) => ({ _tag: "Input", path })
+const output = (block: string, key: string) => ({ _tag: "Output", block, key })
+
+/** The window following a session with `views` and what each place shows. */
+const following = (
+  views: ReadonlyArray<BlockView>,
+  shown: ReadonlyArray<ShownView>,
+  rest: Partial<Following> = {},
+): Following => {
+  const live = makeLiveStore()
+  live.set({
+    blocks: new Map(views.map((one) => [one.block, one])),
+    shown: new Map(shown.map((one) => [one.index, one])),
+  })
+  return {
+    live,
+    settings: makeSettingsStore(undefined),
+    trusting: makeTrustingStore(),
+    reloading: makeReloadingStore(),
+    scriptFiles: NO_SCRIPT_FILES,
+    act: () => Effect.succeed(undefined),
+    enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
+    resolve: () => Effect.succeed(undefined),
+    trust: () => Effect.void,
+    reload: () => Effect.void,
+    hide: () => Effect.void,
+    ...rest,
+  }
+}
+
+/** The page with `blocks` in it, in order, the window following `with`. */
+const pageOf = (blocks: ReadonlyArray<DocumentBlock>) => (
+  <Markdown
+    document={{
+      tree: {
+        type: "root",
+        children: blocks.map((_, index) => ({ type: "block", index, children: [] })),
+      },
+      blocks: blocks.map((block, index) => ({ ...block, index })),
+    }}
+    runbook={RUNBOOK}
+    session={SESSION}
+  />
+)
+
+const drawn = (with_: Following, ...blocks: DocumentBlock[]) =>
+  render(<FollowingContext value={with_}>{pageOf(blocks)}</FollowingContext>)
+
+/** The frame of the block `id`. */
+const frameOf = (id: string): HTMLElement => {
+  const frame = document.getElementById(`runbook-block-${id}`)
+  if (frame === null) throw new Error(`The page drew no frame for ${id}.`)
+  return frame
+}
+
+/** Each variable the frame of `id` draws, by name, as the person reads it. */
+const variablesIn = (id: string) => {
+  const list = frameOf(id).querySelector(".next-run-vars")
+  return Array.from(list?.querySelectorAll("dt") ?? [], (name) => [
+    name.textContent,
+    name.nextElementSibling?.textContent,
+  ])
+}
+
+const READY = { _tag: "Idle" }
+const GREET = placed({ id: "greet", props: { command: 'echo "Hello, $NAME"' } })
+
+describe("a task's next run, in its frame", () => {
+  it("draws each variable of its env by name, the author's text as written and each value it reads as a run would get it, above Run", () => {
+    drawn(
+      following(
+        [view("greet", READY, { actions: ["run"] })],
+        [
+          shownAt(0, {
+            scripts: [inline(1)],
+            env: [
+              {
+                name: "NAME",
+                parts: [
+                  { _tag: "Text", text: "Dr. " },
+                  reference(input("Name"), { _tag: "Shown", value: "Ada" }),
+                ],
+              },
+              {
+                name: "REGION",
+                parts: [
+                  reference(output("setup", "region"), { _tag: "Shown", value: "us-east-1" }),
+                ],
+              },
+              { name: "NOTE", parts: [reference(input("Note"), { _tag: "Shown", value: "" })] },
+              { name: "BLANK", parts: [] },
+            ],
+          }),
+        ],
+      ),
+      GREET,
+    )
+    expect(screen.getByRole("region", { name: "Environment variables" })).toBeDefined()
+    expect(variablesIn("greet")).toEqual([
+      ["NAME", "Dr. Ada"],
+      ["REGION", "us-east-1"],
+      ["NOTE", "(empty)"],
+      ["BLANK", "(empty)"],
+    ])
+    // Each value it reads is a chip, named by what it reads.
+    const chips = Array.from(frameOf("greet").querySelectorAll(".next-run-ref"), (chip) => [
+      chip.getAttribute("data-state"),
+      chip.getAttribute("title"),
+    ])
+    expect(chips).toEqual([
+      ["Shown", "Name"],
+      ["Shown", "setup.region"],
+      ["Shown", "Note"],
+    ])
+    // Above Run: the person reads it before the button.
+    const run = screen.getByRole("button", { name: "Run" })
+    const env = screen.getByRole("region", { name: "Environment variables" })
+    expect(env.compareDocumentPosition(run) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it("says a sensitive value is hidden, by its name only", () => {
+    drawn(
+      following(
+        [view("greet", READY)],
+        [
+          shownAt(0, {
+            scripts: [inline(1)],
+            env: [
+              {
+                name: "AUTH",
+                parts: [
+                  { _tag: "Text", text: "Bearer " },
+                  reference(input("Token"), { _tag: "Hidden" }),
+                ],
+              },
+              { name: "KEY", parts: [reference(output("login", "secret"), { _tag: "Hidden" })] },
+            ],
+          }),
+        ],
+      ),
+      GREET,
+    )
+    expect(variablesIn("greet")).toEqual([
+      ["AUTH", "Bearer Token hidden: it is sensitive"],
+      ["KEY", "login.secret hidden: it is sensitive"],
+    ])
+  })
+
+  it("says what a value with none yet waits for: the block an output is of, or the form the status says holds an empty field, each a link to its frame", () => {
+    drawn(
+      following(
+        [
+          view("deploy", {
+            _tag: "Blocked",
+            by: [
+              { _tag: "WaitingFor", block: "build", capability: "run" },
+              { _tag: "EmptyInput", block: "config", input: "Region" },
+            ],
+          }),
+        ],
+        [
+          shownAt(0, {
+            scripts: [inline(1)],
+            env: [
+              { name: "IMAGE", parts: [reference(output("build", "image"), { _tag: "Waiting" })] },
+              { name: "REGION", parts: [reference(input("Region"), { _tag: "Waiting" })] },
+              { name: "ZONE", parts: [reference(input("Zone"), { _tag: "Waiting" })] },
+            ],
+          }),
+        ],
+      ),
+      placed({ id: "deploy", props: { command: "deploy" } }),
+      placed({ id: "build" }),
+      placed({ id: "config", class: "form" }),
+    )
+    expect(variablesIn("deploy")).toEqual([
+      ["IMAGE", "build.image waits for build"],
+      ["REGION", "Region waits for a value in config"],
+      // A field the status names no form for: no link.
+      ["ZONE", "Zone waits for a value"],
+    ])
+    const env = within(frameOf("deploy").querySelector(".next-run-vars"))
+    expect(env.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      ["build", "#runbook-block-build"],
+      ["config", "#runbook-block-config"],
+    ])
+  })
+
+  it("says a value with nothing there is missing, one too much to show is not shown, and a variable too large for a process", () => {
+    drawn(
+      following(
+        [view("greet", READY)],
+        [
+          shownAt(0, {
+            scripts: [inline(1)],
+            env: [
+              { name: "GONE", parts: [reference(output("setup", "nope"), { _tag: "Missing" })] },
+              { name: "LATER", parts: [reference(input("Notes"), { _tag: "Skipped" })] },
+              {
+                name: "HUGE",
+                parts: [reference(input("Blob"), { _tag: "Shown", value: "x" })],
+                tooLarge: 140_000,
+              },
+            ],
+          }),
+        ],
+      ),
+      GREET,
+    )
+    expect(variablesIn("greet")).toEqual([
+      ["GONE", "setup.nope missing: a run fails"],
+      ["LATER", "Notes not shown: too much to show before a run, but a run gets it"],
+      [
+        "HUGE",
+        "xToo large: HUGE and its value come to 140,000 bytes, more than a process takes for one variable, so a run fails before it starts.",
+      ],
+    ])
+  })
+
+  it("draws an inline script as the runbook has it, a {{ }} as text, with its language and lines, and no env list for a block with none", () => {
+    drawn(
+      following([view("greet", READY)], [shownAt(0, { scripts: [inline(2)] })]),
+      placed({ id: "greet", props: { command: 'echo "{{ .inputs.Name }}"\nexit 0' } }),
+    )
+    const script = screen.getByLabelText("Script")
+    expect(script.textContent).toBe('echo "{{ .inputs.Name }}"\nexit 0')
+    expect(script.querySelector("code")?.className).toBe("language-bash")
+    expect(frameOf("greet").querySelector(".next-run-facts")?.textContent).toBe(
+      "Language:bashLines:2",
+    )
+    expect(screen.queryByRole("region", { name: "Environment variables" })).toBeNull()
+  })
+
+  it("draws the script from the props as written, not the props the engine filled for the block's view", () => {
+    const shown = Schema.decodeUnknownSync(ShownView)({
+      index: 0,
+      props: { successMessage: "Greeted Ada" },
+      nextRun: { version: VERSION, document: DOCUMENT, scripts: [inline(1)], env: [] },
+    })
+    drawn(
+      following([view("greet", READY)], [shown]),
+      placed({
+        id: "greet",
+        props: { command: "echo hi", successMessage: "Greeted {{ .inputs.Name }}" },
+      }),
+    )
+    expect(screen.getByLabelText("Script").textContent).toBe("echo hi")
+  })
+
+  it("draws a file script's source view above Run, closed, its language and lines from the next run, and no second one under the body", () => {
+    drawn(
+      following(
+        [view("consume", READY, { actions: ["run"] })],
+        [
+          shownAt(0, {
+            scripts: [
+              {
+                source: { _tag: "File", path: "scripts/consume.sh" },
+                language: "bash",
+                lines: 6,
+                invisible: [],
+              },
+            ],
+          }),
+        ],
+      ),
+      placed({ id: "consume", scriptFiles: ["scripts/consume.sh", "scripts/lib.sh"] }),
+    )
+    const sources = Array.from(frameOf("consume").querySelectorAll(".source-view"), (one) =>
+      one.getAttribute("aria-label"),
+    )
+    // The file its next run runs above Run, and one it names but doesn't run under the body.
+    expect(sources).toEqual(["Source of scripts/consume.sh", "Source of scripts/lib.sh"])
+    const source = screen.getByRole("region", { name: "Source of scripts/consume.sh" })
+    const run = screen.getByRole("button", { name: "Run" })
+    expect(source.compareDocumentPosition(run) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(source.querySelector(".source-view-head")?.textContent).toBe(
+      "View Source CodePath: scripts/consume.shLanguage:bashLines:6",
+    )
+    expect(
+      screen.getAllByRole("button", { name: "View Source Code" })[0]?.getAttribute("aria-expanded"),
+    ).toBe("false")
+  })
+
+  it("draws no next run in instruction mode, whose instruction shows the script", () => {
+    const with_ = following([view("greet", READY)], [shownAt(0, { scripts: [inline(1)] })])
+    const live = makeLiveStore()
+    live.set({ ...with_.live.get(), instructionMode: true })
+    drawn({ ...with_, live }, GREET)
+    expect(screen.queryByLabelText("Script")).toBeNull()
+    expect(frameOf("greet").querySelector(".next-run")).toBeNull()
+  })
+})
+
+/** The links in `element`. */
+const within = (element: Element | null): ReadonlyArray<Element> =>
+  Array.from(element?.querySelectorAll("a") ?? [])
+
+describe("the invisible characters in a next run's script", () => {
+  // U+202E reorders what follows it; U+200B draws as nothing; U+E0100 takes two UTF-16 units.
+  const TEXT = `echo "safe"\nrm -rf /tmp/x # \u202Eevil\u200B\ncat a\u{E0100}b`
+  const LISTED = [
+    { line: 2, column: 17, codePoint: 0x202e },
+    { line: 2, column: 22, codePoint: 0x200b },
+    { line: 3, column: 6, codePoint: 0xe0100 },
+  ]
+
+  it("marks each one the engine lists where it is, by its code point, and never draws the character", () => {
+    drawn(
+      following([view("greet", READY)], [shownAt(0, { scripts: [inline(3, LISTED)] })]),
+      placed({ id: "greet", props: { command: TEXT } }),
+    )
+    const script = screen.getByLabelText("Script")
+    expect(script.textContent).toBe('echo "safe"\nrm -rf /tmp/x # U+202EevilU+200B\ncat aU+E0100b')
+    expect(
+      Array.from(script.querySelectorAll("mark"), (mark) => mark.getAttribute("title")),
+    ).toEqual([
+      "An invisible character, U+202E, at line 2, column 17",
+      "An invisible character, U+200B, at line 2, column 22",
+      "An invisible character, U+E0100, at line 3, column 6",
+    ])
+    expect(frameOf("greet").innerHTML).not.toMatch(/[\u202E\u200B]|\u{E0100}/u)
+    expect(frameOf("greet").querySelector(".next-run-invisible-note")?.textContent).toBe(
+      "The script holds 3 invisible characters, which draw as nothing or change how the text around them reads. Each is marked below by its code point, such as U+202E.",
+    )
+  })
+
+  it("counts those past the engine's list, and says the first are marked", () => {
+    // The engine lists the first 100 and counts the rest.
+    const many = Array.from({ length: 100 }, (_, at) => ({
+      line: 1,
+      column: at + 2,
+      codePoint: 0x200b,
+    }))
+    drawn(
+      following([view("greet", READY)], [shownAt(0, { scripts: [inline(1, many, 7)] })]),
+      placed({ id: "greet", props: { command: `a${"\u200B".repeat(107)}` } }),
+    )
+    expect(frameOf("greet").querySelector(".next-run-invisible-note")?.textContent).toBe(
+      "The script holds 107 invisible characters, which draw as nothing or change how the text around them reads. The first 100 are marked below by their code points; 7 more are not.",
+    )
+    expect(screen.getByLabelText("Script").querySelectorAll("mark")).toHaveLength(100)
+  })
+
+  it("draws a text with none as it is, and no note", () => {
+    drawn(following([view("greet", READY)], [shownAt(0, { scripts: [inline(1)] })]), GREET)
+    expect(screen.getByLabelText("Script").querySelectorAll("mark")).toHaveLength(0)
+    expect(frameOf("greet").querySelector(".next-run-invisible-note")).toBeNull()
+  })
+
+  it("marks none the text doesn't hold where the list says, as in a text of another document", () => {
+    const html = renderToStaticMarkup(
+      <ScriptText text={"ab\u202Ec"} invisible={[{ line: 1, column: 2, codePoint: 0x202e }]} />,
+    )
+    expect(html).toBe("ab\u202Ec")
+  })
+
+  it("marks them in a file's source once the person opens it, and says where they are before", async () => {
+    const user = userEvent.setup()
+    const read = Schema.decodeUnknownSync(ScriptFile)({
+      path: "scripts/x.sh",
+      language: "bash",
+      text: "echo \u202Ehi\n",
+    })
+    // One answer, as a store gives React the same object until it changes.
+    const answer: ScriptFilesShown = { _tag: "Read", files: [read] }
+    const files: ScriptFilesStore = {
+      get: () => answer,
+      subscribe: () => () => {},
+      open: () => () => {},
+    }
+    drawn(
+      following(
+        [view("x", READY)],
+        [
+          shownAt(0, {
+            scripts: [
+              {
+                source: { _tag: "File", path: "scripts/x.sh" },
+                language: "bash",
+                lines: 2,
+                invisible: [{ line: 1, column: 6, codePoint: 0x202e }],
+              },
+            ],
+          }),
+        ],
+        { scriptFiles: files },
+      ),
+      placed({ id: "x", scriptFiles: ["scripts/x.sh"] }),
+    )
+    expect(frameOf("x").querySelector(".next-run-invisible-note")?.textContent).toBe(
+      "The script holds 1 invisible character, which draws as nothing or changes how the text around it reads. It is marked in its source by its code point, U+202E.",
+    )
+    await user.click(screen.getByRole("button", { name: "View Source Code" }))
+    const code = screen.getByLabelText("Source code")
+    expect(code.textContent).toBe("echo U+202Ehi\n")
+    // The head says the language and the lines; the open view doesn't again.
+    expect(frameOf("x").querySelectorAll(".source-view-facts")).toHaveLength(1)
+  })
+})

@@ -78,7 +78,10 @@ test.describe("Chapter in the window", () => {
     await bar.getByRole("button", { name: "Next chapter: Deploy hello-world" }).click()
     await expect(bar).toContainText("Chapter 2 of 3 · Deploy hello-world")
     await expect(page.locator(".runbook-page:not([hidden])")).toBeFocused()
-    await frameOf(page, "deploy").getByRole("link", { name: "prepare" }).click()
+    await frameOf(page, "deploy")
+      .locator(".block-blockers")
+      .getByRole("link", { name: "prepare" })
+      .click()
     await expect(bar).toContainText("Chapter 1 of 3 · Set up")
     await expect(frameOf(page, "prepare")).toBeInViewport()
 

@@ -6,11 +6,11 @@
  * title as data, shell syntax and all, and nothing in it runs. The next
  * block doesn't see it.
  *
- * What differs from the old spec: the rebuilt frame draws no list of a
- * block's environment variables, so there is no chip for the output
- * print-title waits for, nothing to type in its place, and no Reset. The
- * frame says which block it waits for, and offers no Check until that
- * block has run, where the old frame showed Check disabled.
+ * What differs from the old spec: the rebuilt frame lists a block's
+ * environment variables with a chip for the output print-title waits for,
+ * but there is nothing to type in its place, and no Reset. The frame says
+ * which block it waits for, and offers no Check until that block has run,
+ * where the old frame showed Check disabled.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */

@@ -38,7 +38,10 @@ test.describe("a runbook given on the command line", () => {
       "Create the VPC",
       "Add the subnets",
     ])
-    await expect(page.locator("pre code")).toHaveText("tofu apply -auto-approve")
+    // The markdown's code block, not setup's script above its Run.
+    await expect(page.locator("pre:not([aria-label='Script']) code")).toHaveText(
+      "tofu apply -auto-approve",
+    )
     await expect(page.getByRole("link", { name: "the OpenTofu docs" })).toHaveAttribute(
       "href",
       "https://opentofu.org/docs/",
