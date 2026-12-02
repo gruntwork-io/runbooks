@@ -1,5 +1,14 @@
 import { describe, it, expect, afterEach } from "bun:test"
-import { clearRegisteredSecrets, redactSecrets, registerSecret, secretValues } from "./redact.ts"
+import { readFileSync } from "node:fs"
+import path from "node:path"
+import {
+  clearRegisteredSecrets,
+  redactSecrets,
+  registerSecret,
+  SECRET_ENDINGS,
+  SECRET_WORDS,
+  secretValues,
+} from "./redact.ts"
 
 afterEach(() => {
   clearRegisteredSecrets()
@@ -184,5 +193,34 @@ describe("secretValues: which of an environment's values are secrets", () => {
         secretValues(environment),
       ),
     ).toBe("[REDACTED] was refused in us-east-1, read from /home/runner/.aws")
+  })
+})
+
+/** The page that tells a runbook's author which variables a sign-in step's message redacts. */
+const TESTING_PAGE = path.resolve(
+  import.meta.dirname,
+  "../../../../../docs/src/content/docs/authoring/testing.mdx",
+)
+
+/** The words in backticks in the testing page, between `after` and the first `before` past it. */
+function listed(after: string, before: string): ReadonlyArray<string> {
+  const page = readFileSync(TESTING_PAGE, "utf8")
+  const start = page.indexOf(after)
+  const end = start === -1 ? -1 : page.indexOf(before, start + after.length)
+  if (end === -1) throw new Error(`testing.mdx has no "${after}" followed by "${before}".`)
+  return [...page.slice(start + after.length, end).matchAll(/`([A-Z]+)`/g)].flatMap((match) =>
+    match[1] === undefined ? [] : [match[1]],
+  )
+}
+
+describe("the testing page's list of what a sign-in step's message redacts", () => {
+  it("names SECRET_WORDS as the words", () => {
+    expect([...listed("words is one of these: ", ", or ends in one of these: ")].sort()).toEqual(
+      [...SECRET_WORDS].sort(),
+    )
+  })
+
+  it("names SECRET_ENDINGS as the endings", () => {
+    expect([...listed("ends in one of these: ", ".")].sort()).toEqual([...SECRET_ENDINGS].sort())
   })
 })

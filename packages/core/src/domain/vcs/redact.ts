@@ -84,7 +84,7 @@ export function redactSecrets(input: string, values: Iterable<string> = []): str
  * listed. CERT is not one: it names a CA bundle's path (SSL_CERT_FILE,
  * SSL_CERT_DIR), which a TLS error shows, and a certificate is public.
  */
-const SECRET_WORDS: ReadonlySet<string> = new Set([
+export const SECRET_WORDS: ReadonlySet<string> = new Set([
   "APIKEY",
   "AUTH",
   "BEARER",
@@ -115,7 +115,7 @@ const SECRET_WORDS: ReadonlySet<string> = new Set([
  * The endings that make a word a secret's, the word alone among them, so a
  * name that fuses one to another word is a secret's: PGPASSWORD, NPMTOKEN.
  */
-const SECRET_ENDINGS: ReadonlyArray<string> = ["PASSWORD", "SECRET", "TOKEN"]
+export const SECRET_ENDINGS: ReadonlyArray<string> = ["PASSWORD", "SECRET", "TOKEN"]
 
 /**
  * Whether a variable named `name` holds a secret: one of its words, its
