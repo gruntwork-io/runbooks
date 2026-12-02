@@ -1,9 +1,10 @@
 /**
- * The twenty-one behaviour changes the rulings make (nine on 2026-11-23,
+ * The twenty-two behaviour changes the rulings make (nine on 2026-11-23,
  * open decision 9's, the refused `<style>` of 2026-11-26, watch mode's
  * `--disable-live-file-reload` of 2026-11-27, decision 12's MCP tools,
- * ruling 4's agent run of an unsubmitted form's reader and the form
- * ruling's Submit kept after a submit, all of 2026-11-28, the required
+ * ruling 4's agent run of an unsubmitted form's reader, the form
+ * ruling's Submit kept after a submit and the choices page's settings
+ * imported once, all of 2026-11-28, the required
  * title of 2026-11-29, Template's Generate and GitClone's local checkout, which the ruling of 2026-11-29 that
  * every listed behaviour change stays keeps, and glab's ca_cert harvest,
  * the gh and glab degraded sign-in and the recent hosts, which the ruling
@@ -46,6 +47,7 @@ export type BehaviourChange =
   | "degradedSignIn"
   | "recentHosts"
   | "submitStays"
+  | "themeInSettings"
 
 interface Change {
   readonly before: string
@@ -224,6 +226,16 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   submitStays: {
     before: "A submitted form hides Submit",
     after: "It shows Submit, with Undo Submit beside it",
+  },
+  /**
+   * The plan's Settings, one store with a schema and a version, and "The
+   * window persists nothing", with the choices page's "Settings are
+   * imported once" (page 78), which the human accepted 2026-11-28.
+   */
+  themeInSettings: {
+    before: "The theme is kept in the window's localStorage (runbooks-theme) and main's theme.json",
+    after:
+      "It is kept in settings.json with the other settings. The first start takes theme.json's, and nothing writes theme.json",
   },
 }
 

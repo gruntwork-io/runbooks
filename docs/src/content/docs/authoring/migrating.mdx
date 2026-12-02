@@ -335,7 +335,7 @@ See [Testing sign-in blocks](/authoring/testing/#testing-sign-in-blocks).
 
 This version doesn't read the sessions an earlier version saved. The first time it opens a runbook, it starts a new session: you trust the runbook again and fill in its forms, its sign-in blocks start over, and its earlier runs aren't shown. The earlier version's sessions stay on disk as they were. See [Sessions](/commands/sessions/).
 
-On its first start, this version takes the theme, the custom CA certificate and the agent access settings from an earlier version's settings. Instruction mode, the width of the runbook pane and the generated-files prompt start from their defaults. The GitHub and GitLab hosts used before aren't kept: a sign-in block doesn't remember hosts. An admonition hidden with **Don't show me this again** shows again.
+On its first start, this version takes the theme, the custom CA certificate and the agent access settings from an earlier version's settings. It keeps them, and every other setting, in `settings.json` in its [user data folder](/commands/mcp/), and writes none of the earlier version's files: a theme chosen in this version doesn't reach an earlier version, which kept it in the window and in `theme.json`. Instruction mode, the width of the runbook pane and the generated-files prompt start from their defaults. The GitHub and GitLab hosts used before aren't kept: a sign-in block doesn't remember hosts. An admonition hidden with **Don't show me this again** shows again.
 
 ## Watch mode
 
