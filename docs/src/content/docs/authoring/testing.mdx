@@ -464,9 +464,7 @@ A `<Finish>` with a final check (`command` or `path`) runs it like a `<Check>`: 
 # runbook_test.yml
 tests:
   - name: final-check-fails-without-setup
-    steps:
-      - block: setup
-        expect: skip
+    steps:          # setup isn't listed, so it doesn't run
       - block: finish
         expect: fail
 ```

@@ -18,7 +18,5 @@ tests:
     env:
       DEMO_READY: ""
     steps:
-      - block: setup
-        expect: skip
       - block: finish
         expect: fail
