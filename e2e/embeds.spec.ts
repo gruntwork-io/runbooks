@@ -13,6 +13,9 @@
  * - its relay passes the page's embed messages to the window and the
  *   window's to the page, none from a frame inside it, and none back; a
  *   site's page reaches the window with none;
+ * - the relay is all a local page's guest gets: its page has neither the
+ *   window's bridge nor Node, and its window.open opens nothing, in the app
+ *   or the browser, even from a tag that allows popups;
  * - an attach whose src no guest may show makes no guest, and the tag
  *   can't choose its partition;
  * - a guest opens no window, and its main frame leaves its partition
@@ -36,7 +39,7 @@ import http from "node:http"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
-import { readFromMain } from "../electron/e2e/main-process.ts"
+import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
 import { expect, type LaunchOptions, type Launched, test, trust } from "./fixtures.ts"
 
 // A 1x1 PNG, whose URL in the window names the session's host.
@@ -261,6 +264,20 @@ const relayedFrom = (page: Page, block: string) =>
 /** How long a test waits for a request that must not come. */
 const NOT_ASKED_WITHIN = 1_000
 
+/** Has main record each URL it would open in the browser, and returns a reader of that list. */
+async function recordBrowserOpens(app: ElectronApplication): Promise<() => Promise<unknown>> {
+  await runInMain(
+    app,
+    ({ shell }) => {
+      const opened: string[] = []
+      Object.assign(globalThis, { opened })
+      shell.openExternal = async (url) => void opened.push(url)
+    },
+    undefined,
+  )
+  return () => readFromMain(app, () => Reflect.get(globalThis, "opened"), undefined)
+}
+
 test.describe("embedded pages", () => {
   test("a site's page loads in the web partition, sandboxed, with no Node or preload, and runs", async ({
     launch,
@@ -414,6 +431,52 @@ test.describe("embedded pages", () => {
       await inGuest(app, origin, 'parent.postMessage({ type: "runbooks:hello", n: 2 }, "*")')
       await page.waitForTimeout(NOT_ASKED_WITHIN)
       expect(await relayedFrom(page, "site")).toEqual([])
+    })
+  })
+
+  test("a local page's guest gets its relay and nothing else: no bridge and no Node, and a window.open opens nothing, in the app or the browser", async ({
+    launch,
+  }, testInfo) => {
+    await withSite(launch, testInfo, async ({ app, page, origin, asked }) => {
+      const host = await sessionHost(page)
+      const relay = `runbook-asset://${host}/relay/index.html`
+      await page.locator("#runbook-block-relay").getByRole("button", { name: "Load page" }).click()
+      await expect
+        .poll(() => inGuest(app, relay, 'typeof post === "function"').catch(() => false))
+        .toBe(true)
+      // The relay runs in this guest: its page's message reaches the window.
+      await recordRelayed(page, "relay")
+      await inGuest(app, relay, 'post({ type: "runbooks:hello" })')
+      await expect
+        .poll(() => relayedFrom(page, "relay"))
+        .toEqual([["embed:page-message", [{ type: "runbooks:hello" }]]])
+      // The page's own world has neither the window's bridge nor Node.
+      const globals = "[typeof window.engine, typeof window.api, typeof require, typeof process]"
+      expect(await inGuest(app, relay, globals)).toEqual([
+        "undefined",
+        "undefined",
+        "undefined",
+        "undefined",
+      ])
+
+      // A local guest whose tag allows popups, so main's handler is what refuses one.
+      const opened = await recordBrowserOpens(app)
+      const local = `runbook-asset://${host}/site/index.html`
+      await addWebview(page, { src: local, allowpopups: "on" })
+      await expect
+        .poll(() => inGuest(app, local, "document.readyState").catch(() => ""))
+        .toBe("complete")
+      expect(await inGuest(app, local, `String(window.open("${origin}/popup"))`)).toBe("null")
+      expect(await opened()).toEqual([])
+      expect(asked).toEqual([])
+      // Playwright counts each guest as a page too, so ask main for its windows.
+      expect(
+        await readFromMain(
+          app,
+          ({ BrowserWindow }) => BrowserWindow.getAllWindows().length,
+          undefined,
+        ),
+      ).toBe(1)
     })
   })
 
