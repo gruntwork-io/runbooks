@@ -320,7 +320,11 @@ In instruction mode, the block shows "Log into Google Cloud", with the project `
 gcloud auth application-default login
 ```
 
-The command runs as copied. With `scopes`, it adds `--scopes=...`, and the block says the command asks Google for those scopes. With `oauthClientFile`, it adds `--client-id-file` and the file's path, so it signs in through that OAuth client. Without it, the command uses gcloud's own OAuth client, which Google refuses some scopes, such as Admin SDK scopes: Google then shows *"This app is blocked"*, and the block says to add `--client-id-file` with the path of your Desktop client's JSON file (see [Your own OAuth client](#your-own-oauth-client)). The block doesn't sign in.
+The command runs as copied. With `oauthClientFile`, it adds `--client-id-file` and the file's path, so it signs in through that OAuth client. A path that starts with `~/` keeps `~/` as it is, so the shell expands it to your home folder. Without `oauthClientFile`, the command uses gcloud's own OAuth client.
+
+With `scopes`, it adds `--scopes=...`, and the block says the command asks Google for those scopes. Google refuses some scopes to gcloud's own OAuth client, such as Admin SDK scopes, and shows *"This app is blocked"*. So when the block has scopes and no `oauthClientFile`, it also says to add `--client-id-file` with the path of your Desktop client's JSON file (see [Your own OAuth client](#your-own-oauth-client)).
+
+A value that can't be pasted safely leaves its flag out of the command, and the block says why. That's a value with a control character, which a terminal can run as a key press, or a character the window doesn't show, such as U+202E, or one over 4,096 characters long. The block doesn't sign in.
 
 ## Testing
 
