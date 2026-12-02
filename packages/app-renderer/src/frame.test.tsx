@@ -1655,6 +1655,44 @@ describe("a task's default view", () => {
     expect(waiting).not.toContain("<button")
   })
 
+  it("links a form's waiting chip to the frame of the block it waits for, which the page draws", () => {
+    const written = "{{ .outputs.producer.id }}"
+    const waiting = {
+      ...REGION,
+      default: written,
+      linkedDefault: true,
+      value: { _tag: "Shown", value: written },
+      parts: [
+        {
+          value: [
+            {
+              _tag: "Part",
+              key: "outputs.producer.id",
+              label: "producer.id",
+              written,
+              state: { _tag: "Waiting", block: "producer", key: "id" },
+            },
+          ],
+        },
+      ],
+    }
+    const shown = page(
+      followingViews(
+        view(
+          "config",
+          { _tag: "Idle" },
+          { class: "form", actions: ["setValues"], fields: [waiting] },
+        ),
+        view("producer", { _tag: "Idle" }),
+      ),
+      placed({ id: "config", class: "form" }),
+      placed({ id: "producer" }),
+    )
+    expect(shown).toMatch(
+      /<a href="#runbook-block-producer" class="[^"]*bg-warning-muted[^"]*" title="producer\.id: Waiting for producer to run\. Click to go to it\." aria-label="producer\.id: Waiting for producer to run\.">/,
+    )
+  })
+
   it("draws a form's own view in place of its markdown, which it gets, above its fields and Submit, with its fields and folders", () => {
     const Picks: View<Schema.Json, Schema.Json> = ({ props, fields, folders, children }) => (
       <div className="picks">

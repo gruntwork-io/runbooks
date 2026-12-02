@@ -264,6 +264,7 @@ export function FormView({
   enter,
   runbook,
   session,
+  onPage,
 }: {
   readonly fields: ReadonlyArray<FieldView>
   readonly sections: ReadonlyArray<Section>
@@ -281,6 +282,8 @@ export function FormView({
   /** The runbook file and the session that has it open, which a description is walked with. */
   readonly runbook: string
   readonly session: string
+  /** The ids of the blocks the page draws a frame for, which a waiting chip links to. */
+  readonly onPage: ReadonlySet<string>
 }) {
   const [drafts, setDrafts] = useState<ReadonlyMap<string, Draft>>(new Map())
   const current = settled(drafts, fields, sequence)
@@ -362,6 +365,7 @@ export function FormView({
         value={value}
         onChange={(next) => change(field.name, next)}
         onPart={(key, next) => changePart(field.name, key, next)}
+        onPage={onPage}
         onReset={resettable(field, value) ? () => change(field.name, field.default) : undefined}
         runbook={runbook}
         session={session}
@@ -434,6 +438,8 @@ interface ControlProps {
   readonly onChange: (value: FieldValue) => void
   /** Types `value` over the parts with `key` of the template the field holds, or links them again (`null`). */
   readonly onPart: (key: string, value: string | null) => void
+  /** The ids of the blocks the page draws a frame for, which a waiting chip links to. */
+  readonly onPage: ReadonlySet<string>
 }
 
 /**
@@ -466,6 +472,7 @@ function FormField({
   value,
   onChange,
   onPart,
+  onPage,
   onReset,
   runbook,
   session,
@@ -497,6 +504,7 @@ function FormField({
       value={value}
       onChange={onChange}
       onPart={onPart}
+      onPage={onPage}
     />
   )
   const reset =
@@ -570,7 +578,7 @@ const drawsChips = (field: FieldView, value: FieldValue | undefined, typing: boo
       Equal.equals(value, shownBy(field))))
 
 function Control(props: ControlProps) {
-  const { id, field, value, onChange, onPart } = props
+  const { id, field, value, onChange, onPart, onPage } = props
   // A box stays one while the person types in it, `{{ }}` and all; leaving it draws the chips, as today's does.
   const [typing, setTyping] = useState(false)
   if (field.sensitive) return <SecretControl {...props} />
@@ -584,6 +592,7 @@ function Control(props: ControlProps) {
         lines={
           value !== undefined && Equal.equals(value, shownBy(field)) ? (field.parts ?? []) : []
         }
+        onPage={onPage}
         onClear={
           disabled
             ? undefined

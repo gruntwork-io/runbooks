@@ -15,14 +15,21 @@
  * links the part again. Each part of the field that reads the same shows
  * the one value entered for them (`ValuePart.key`).
  *
+ * A waiting chip is a link to the block it waits for, as ruling 2c asks
+ * (2026-12-02: "Make it so "waiting" chips link you to the block that it's
+ * waiting on"): clicked, or Enter, it scrolls to the block's frame and
+ * focuses it (`BlockLink`). A pencil beside it types over the part, as
+ * clicking today's waiting chip does.
+ *
  * Its look is Tailwind's classes here, with the theme's tokens, which dark
  * mode sets again (packages/ui/src/theme.css), not app.css's, as the
  * blocks' views draw theirs.
  */
 import { Equal } from "effect"
-import { Link2, RotateCcw, X } from "lucide-react"
+import { Link2, Pencil, RotateCcw, X } from "lucide-react"
 import { type ReactNode, useRef, useState } from "react"
 import type { FieldView, ValueLine, ValuePart } from "@runbooks/core/protocol"
+import { BlockLink } from "./blockLink.tsx"
 
 type FieldValue = NonNullable<FieldView["default"]>
 type Part = Extract<ValuePart, { readonly _tag: "Part" }>
@@ -141,16 +148,20 @@ function describe(part: Part): string {
 /**
  * One part as today's ValueChip: a chip that shows its value when that is
  * known and shown, else what it links to; pressed, a box in its place for
- * a value to use instead.
+ * a value to use instead. A waiting part's chip is a link to its block,
+ * and its pencil puts the box in its place.
  */
 function PartChip({
   part,
   disabled,
+  onPage,
   onEnter,
   onReset,
 }: {
   readonly part: Part
   readonly disabled: boolean
+  /** The ids of the blocks the page draws a frame for, which a waiting chip links to. */
+  readonly onPage: ReadonlySet<string>
   readonly onEnter: (value: string) => void
   readonly onReset: () => void
 }) {
@@ -174,6 +185,37 @@ function PartChip({
     </>
   )
   const chip = `${CHIP} ${CHIP_LOOK[look]}`
+  // A link to the block it waits for, a chip that reads as one where the page has its frame.
+  const link =
+    part.state._tag === "Waiting" && draft === null ? (
+      <BlockLink
+        block={part.state.block}
+        onPage={onPage}
+        className={onPage.has(part.state.block) ? `${chip} ${PRESSED}` : chip}
+        title={`${part.label}: ${description} Click to go to it.`}
+        label={`${part.label}: ${description}`}
+      >
+        {content}
+      </BlockLink>
+    ) : undefined
+  // The pencil types over the part, as clicking today's waiting chip does; a locked field has none.
+  if (link !== undefined)
+    return (
+      <span data-state={look} className="inline-flex max-w-full items-center align-middle">
+        {link}
+        {disabled ? null : (
+          <button
+            type="button"
+            onClick={() => setDraft(initial)}
+            aria-label={`Enter a value in place of ${part.label}`}
+            title={`Enter a value in place of ${part.label}`}
+            className={ICON_BUTTON}
+          >
+            <Pencil aria-hidden="true" className="size-3" />
+          </button>
+        )}
+      </span>
+    )
   if (disabled)
     return (
       <span data-state={look} title={`${part.label}: ${description}`} className={chip}>
@@ -274,12 +316,15 @@ export function TemplateValue({
   labelId,
   field,
   lines,
+  onPage,
   onClear,
   onPart,
 }: {
   /** The id of the field's label, which names the value. */
   readonly labelId: string
   readonly field: FieldView
+  /** The ids of the blocks the page draws a frame for, which a waiting chip links to. */
+  readonly onPage: ReadonlySet<string>
   /** The template's lines (`FieldView.parts`): none while the engine has not sent them. */
   readonly lines: ReadonlyArray<ValueLine>
   /** Empties the field for a value of the person's own; absent for one nobody may change. */
@@ -293,6 +338,7 @@ export function TemplateValue({
       key={`${index}-${part.key}`}
       part={part}
       disabled={disabled}
+      onPage={onPage}
       onEnter={(value) => onPart(part.key, value)}
       onReset={() => onPart(part.key, null)}
     />

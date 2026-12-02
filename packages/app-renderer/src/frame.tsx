@@ -421,6 +421,7 @@ export function BlockFrame({
         enter={enter}
         runbook={runbook}
         session={session}
+        onPage={onPage}
       />
     )
   // A task's next run, drawn from the document's props: `filled` keeps only the props a view shows.

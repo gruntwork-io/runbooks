@@ -54,8 +54,13 @@ const shown = (value: FieldValue) => ({ _tag: "Shown" as const, value })
  * test last published, as the window's store does. Each answer logs one
  * event, so the answers' sequences are 1, 2, 3 and on. A view is read at
  * the sequence the test gives it, or before any event when it gives none.
+ * The page draws a frame for the blocks `onPage` names, none unless given.
  */
-function lateEngine(first: ReadonlyArray<FieldView>, sections: ReadonlyArray<Section> = []) {
+function lateEngine(
+  first: ReadonlyArray<FieldView>,
+  sections: ReadonlyArray<Section> = [],
+  onPage: ReadonlySet<string> = new Set(),
+) {
   let view: { readonly fields: ReadonlyArray<FieldView>; readonly sequence: number | undefined } = {
     fields: first,
     sequence: undefined,
@@ -85,6 +90,7 @@ function lateEngine(first: ReadonlyArray<FieldView>, sections: ReadonlyArray<Sec
         enter={enter}
         runbook="/work/runbook.mdx"
         session="s-1"
+        onPage={onPage}
       />
     )
   }
@@ -957,28 +963,111 @@ describe("FormView's templates as today's chips", () => {
     expect(screen.queryByRole("button", { name: "Reset Bucket Name to its default" })).toBeNull()
   })
 
-  it("draws a part that waits as a yellow chip naming the output it reads, then grey with its value", async () => {
-    const written = "acme-{{ .outputs.make_id.account_id }}"
-    const alias = (state: unknown) =>
-      linked("AccountAlias", "string", written, {
-        parts: lines({
-          value: [
-            text("acme-"),
-            part("outputs.make_id.account_id", "make_id.account_id", written.slice(5), state),
-          ],
-        }),
-      })
-    const engine = lateEngine([alias({ _tag: "Waiting", block: "make_id", key: "account_id" })])
+  const ALIAS = "acme-{{ .outputs.make_id.account_id }}"
+  /** Account Alias, whose default reads make_id's output account_id. */
+  const alias = (
+    state: unknown,
+    rest: Partial<Omit<FieldView, "name" | "type">> = {},
+    name = "AccountAlias",
+  ) =>
+    linked(name, "string", ALIAS, {
+      parts: lines({
+        value: [
+          text("acme-"),
+          part("outputs.make_id.account_id", "make_id.account_id", ALIAS.slice(5), state),
+        ],
+      }),
+      ...rest,
+    })
+  const WAITING = { _tag: "Waiting", block: "make_id", key: "account_id" }
+  const goTo = () =>
+    inside(group("Account Alias")).getByRole("link", {
+      name: "make_id.account_id: Waiting for make_id to run.",
+    })
+
+  it("draws a part that waits as a yellow chip naming the output it reads, a link to its block, then grey with its value", async () => {
+    const engine = lateEngine([alias(WAITING)], [], new Set(["make_id"]))
     engine.page()
     expect(group("Account Alias").textContent).toBe("acme-make_id.account_id")
     expect(chips("Account Alias")).toEqual([["waiting", "make_id.account_id"]])
-    const waiting = group("Account Alias").querySelector("[data-state=waiting]")
-    expect(waiting?.className).toContain("bg-warning-muted")
-    expect(waiting?.getAttribute("title")).toBe(
-      "make_id.account_id: Waiting for make_id to run. Click to enter a value.",
-    )
+    const link = goTo()
+    expect(link.getAttribute("href")).toBe("#runbook-block-make_id")
+    expect(link.title).toBe("make_id.account_id: Waiting for make_id to run. Click to go to it.")
+    // Today's yellow chip, which reads as a link: a pointer, and a ring when it has focus.
+    expect(link.className).toContain("bg-warning-muted")
+    expect(link.className).toContain("font-mono")
+    expect(link.className).toContain("cursor-pointer")
+    expect(link.className).toContain("focus-visible:ring-2")
+    expect(link.querySelector("svg")).not.toBeNull()
     await engine.show([alias(ready("123456789012"))])
     expect(chips("Account Alias")).toEqual([["linked", "123456789012"]])
+    expect(inside(group("Account Alias")).queryByRole("link")).toBeNull()
+  })
+
+  it("goes to the block a waiting chip names, clicked or by Enter, and focuses it; its pencil types over the part", async () => {
+    const user = userEvent.setup()
+    const frame = globalThis.document.createElement("section")
+    frame.id = "runbook-block-make_id"
+    globalThis.document.body.append(frame)
+    const element = globalThis.window.Element.prototype
+    const ownScroll = element.scrollIntoView
+    const scrolled: Array<readonly [string, unknown]> = []
+    element.scrollIntoView = function (this: Element, options?: unknown) {
+      scrolled.push([this.id, options])
+    }
+    try {
+      const engine = lateEngine([alias(WAITING)], [], new Set(["make_id"]))
+      engine.page()
+      const toBlock: readonly [string, unknown] = [
+        "runbook-block-make_id",
+        { behavior: "smooth", block: "center" },
+      ]
+      await user.click(goTo())
+      expect(scrolled).toEqual([toBlock])
+      expect(globalThis.document.activeElement).toBe(frame)
+      goTo().focus()
+      await user.keyboard("{Enter}")
+      expect(scrolled).toEqual([toBlock, toBlock])
+      expect(globalThis.document.activeElement).toBe(frame)
+      // Following it types nothing.
+      expect(engine.partsSent).toEqual([])
+      // The pencil puts a box, empty, in the chip's place; Escape puts the link back.
+      await user.click(
+        screen.getByRole("button", { name: "Enter a value in place of make_id.account_id" }),
+      )
+      const typing = box("Value for make_id.account_id")
+      expect(globalThis.document.activeElement).toBe(typing)
+      expect(typing.value).toBe("")
+      await user.keyboard("{Escape}")
+      expect(engine.partsSent).toEqual([])
+      expect(goTo()).toBeDefined()
+      await user.click(
+        screen.getByRole("button", { name: "Enter a value in place of make_id.account_id" }),
+      )
+      await user.keyboard("111111111111{Enter}")
+      expect(engine.partsSent).toEqual([
+        { AccountAlias: [{ key: "outputs.make_id.account_id", value: "111111111111" }] },
+      ])
+      expect(chips("Account Alias")).toEqual([["entered", "111111111111"]])
+    } finally {
+      element.scrollIntoView = ownScroll
+      frame.remove()
+    }
+  })
+
+  it("draws a waiting chip as text where the page has no frame for its block, and a locked field's with no pencil", () => {
+    lateEngine([alias(WAITING), alias(WAITING, { readOnly: "locked" }, "LockedAlias")]).page()
+    const chip = group("Account Alias").querySelector("code")
+    expect(chip?.textContent).toBe("make_id.account_id")
+    expect(chip?.className).toContain("bg-warning-muted")
+    expect(chip?.className).not.toContain("cursor-pointer")
+    expect(inside(group("Account Alias")).queryByRole("link")).toBeNull()
+    expect(
+      inside(group("Account Alias")).getByRole("button", {
+        name: "Enter a value in place of make_id.account_id",
+      }),
+    ).toBeDefined()
+    expect(inside(group("Locked Alias (locked)")).queryByRole("button")).toBeNull()
   })
 
   it("types over one part, kept on Enter and shown at once, dropped on Escape; its reset links it again, and the field's Reset the whole value", async () => {

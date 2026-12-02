@@ -5,8 +5,9 @@
  * holds a default that uses other values draws it as today's chips: its
  * text, and a chip for each value it uses, which shows what that comes to
  * and follows it as it changes, or names the block output it waits for
- * until that block has run. A chip takes a value typed in its place, which
- * its own reset takes out. Clear linked value empties the field for a
+ * until that block has run, and links to that block. A chip takes a value
+ * typed in its place, a waiting one by its pencil, which its own reset
+ * takes out. Clear linked value empties the field for a
  * value of the person's own, and Reset links it again. A value typed with
  * `{{ }}` in it renders, and becomes a chip once the person leaves its box.
  * A default as written with no place to break wraps inside the form, and
@@ -39,7 +40,7 @@ const linkedValue = (block: Locator, label: string) =>
 const linesOf = (value: Locator) => value.locator(":scope > div > div")
 
 test.describe("Linked defaults in the window", () => {
-  test("show what each part comes to and what it waits for, follow the values they use, take a value typed in place of a part, and clear for a value of the person's own", async ({
+  test("show what each part comes to, and what it waits for with a link to that block, follow the values they use, take a value typed in place of a part, and clear for a value of the person's own", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [DEMO] })
@@ -87,13 +88,31 @@ test.describe("Linked defaults in the window", () => {
     await naming.getByRole("button", { name: "Submit" }).click()
     await expect(preview).toContainText("Service name: api-service")
 
-    // Waiting on a script's output: the chip is yellow and names the output
-    // it waits for. A value typed in its place stands for it until its reset.
+    // Waiting on a script's output: the chip is yellow, names the output it
+    // waits for, and goes to its block. A value typed in its place, by its
+    // pencil, stands for it until its reset.
     const alias = linkedValue(page.locator("#runbook-block-account"), "Account Alias")
     await expect(alias).toHaveText("acme-create_account.account_id")
-    const waiting = alias.getByRole("button", { name: /^create_account\.account_id: Waiting for/ })
-    await expect(waiting).toHaveAttribute("data-state", "waiting")
+    const waiting = alias.getByRole("link", {
+      name: "create_account.account_id: Waiting for create_account to run.",
+    })
+    const createAccount = page.locator("#runbook-block-create_account")
+    // The account block at the foot of the pane puts Create Account below it.
+    await page
+      .locator("#runbook-block-account")
+      .evaluate((frame) => frame.scrollIntoView({ block: "end" }))
+    await expect(createAccount).not.toBeInViewport()
     await waiting.click()
+    await expect(createAccount).toBeInViewport()
+    await expect(createAccount).toBeFocused()
+    // Enter on the chip goes there too.
+    await waiting.focus()
+    await expect(waiting).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(createAccount).toBeFocused()
+    await alias
+      .getByRole("button", { name: "Enter a value in place of create_account.account_id" })
+      .click()
     const accountId = alias.getByLabel("Value for create_account.account_id")
     await expect(accountId).toBeFocused()
     await accountId.fill("111111111111")
@@ -103,7 +122,6 @@ test.describe("Linked defaults in the window", () => {
     await alias.getByRole("button", { name: "Reset create_account.account_id" }).click()
     await expect(waiting).toBeVisible()
     // Then it shows the value once the block has run.
-    const createAccount = page.locator("#runbook-block-create_account")
     await createAccount.getByRole("button", { name: "Run" }).click()
     await expect(createAccount.locator(".block-status")).toHaveText("Done")
     await expect(alias).toHaveText("acme-123456789012")
