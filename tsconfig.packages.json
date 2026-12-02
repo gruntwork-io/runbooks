@@ -46,6 +46,7 @@
       "@runbooks/core/types": ["./packages/core/src/types.ts"],
 
       // cli: packages/cli
+      "@runbooks/cli/appVersion": ["./packages/cli/src/appVersion.ts"],
       "@runbooks/cli/contract": ["./packages/cli/src/contract.ts"],
       "@runbooks/cli/credentialProviders": ["./packages/cli/src/credentialProviders.ts"],
       "@runbooks/cli/testFile": ["./packages/cli/src/testFile.ts"],
