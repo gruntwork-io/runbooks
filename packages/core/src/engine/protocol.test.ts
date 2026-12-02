@@ -1645,6 +1645,9 @@ describe("engine protocol", () => {
       placeholder: "gitlab.example.com",
     })
     expect(Schema.decodeUnknownSync(json)(wire)).toEqual(envelope)
+    // A client draws the choice by its label, so a level whose typed has none is no level.
+    wire.event.state.level.typed = { placeholder: "gitlab.example.com" }
+    expect(() => Schema.decodeUnknownSync(json)(wire)).toThrow()
   })
 
   it("asks approval for a run and for a credential action that uses or forgets a login, and for nothing else, through JSON", () => {
