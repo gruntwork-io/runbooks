@@ -1336,6 +1336,23 @@ describe("GitHubHttpClient over a redirect, at a TLS stand-in", () => {
     expect([overHttp.got, otherHost.got]).toEqual([[], []])
   })
 
+  // Review of #1712, survivor r-3: the same host and port over http is
+  // another origin, though not another host.
+  it("follows no redirect to http:// at its own host and port", async () => {
+    globalThis.fetch = trustingTestCa(originalFetch)
+    const forge = started((_request, origin) =>
+      redirect(302, `${origin.replace(/^https:/, "http:")}/api/v3/user`),
+    )
+    const result = await Effect.runPromise(
+      Effect.result(makeGitHubHttpClient().validateToken(TOKEN, forge.host)),
+    )
+
+    expect(result._tag === "Failure" ? result.failure.message : "validated").toBe(
+      `GitHub at ${forge.origin} redirected a request to http://${forge.host}: Runbooks follows a redirect only within the same https:// origin, so a token goes nowhere else.`,
+    )
+    expect(forge.got.map(({ path }) => path)).toEqual(["/api/v3/user"])
+  })
+
   it("follows a redirect within its own https origin, the token with it", async () => {
     globalThis.fetch = trustingTestCa(originalFetch)
     const moved = started((request) =>

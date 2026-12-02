@@ -1131,6 +1131,22 @@ describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
     expect([overHttp.got, otherHost.got]).toEqual([[], []])
   })
 
+  // Review of #1712, survivor r-3: the same host and port over http is
+  // another origin, though not another host.
+  it("sends the PRIVATE-TOKEN retry nowhere it is redirected to http:// at its own host and port", async () => {
+    globalThis.fetch = trustingTestCa(originalFetch)
+    const forge = started((request, origin) =>
+      request.headers.get("private-token") === null
+        ? new Response("401 Unauthorized", { status: 401 })
+        : redirect(302, `${origin.replace(/^https:/, "http:")}/api/v4/user`),
+    )
+
+    expect(await failureOf(makeGitLabHttpClient().validateToken(TOKEN, forge.origin))).toBe(
+      `GitLab at ${forge.origin} redirected a request to http://${forge.host}: Runbooks follows a redirect only within the same https:// origin, so a token goes nowhere else.`,
+    )
+    expect(forge.got.map(({ privateToken }) => privateToken)).toEqual([null, TOKEN])
+  })
+
   it("follows a redirect within its own https origin, the token with it, at most 5 times", async () => {
     globalThis.fetch = trustingTestCa(originalFetch)
     const moved = started((request) =>
