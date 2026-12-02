@@ -30,8 +30,8 @@ tests:
   # Test 1: Skip when no credentials - validates the graceful skip path.
   # This is the only test that runs in CI.
   - name: skip-without-credentials
-    description: With no Google Cloud credentials in the env, google-auth skips
-      and the googleAuthId-dependent steps skip too.
+    description: With no Google Cloud credentials in the env, google-auth finds
+      none, and the googleAuthId-dependent steps are blocked.
 
     env:
       # Credential sources (standard names)
@@ -63,10 +63,10 @@ tests:
         expect: skip
 
       - block: verify-identity
-        expect: skip
+        expect: blocked
 
       - block: check-google-auth
-        expect: skip
+        expect: blocked
 
   # Test 2: Basic auth with env_prefix - validates the env_prefix feature.
   # Requires real Google Cloud credentials; not run in CI.

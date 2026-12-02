@@ -38,9 +38,9 @@ tests:
       - block: verify-identity
         expect: success
 
-  # Test 2: Skip auth when no credentials - validates graceful skip
+  # Test 2: No credentials - AwsAuth looks, finds none, and verify-identity waits for it
   - name: skip-without-credentials
-    description: Test that AwsAuth is skipped when no credentials are available
+    description: Test that AwsAuth finds no credentials when none are available, so the awsAuthId Check is blocked
     
     env:
       # Clear any credentials that might be in the environment
@@ -55,6 +55,9 @@ tests:
       - block: aws-auth
         env_prefix: RUNBOOKS_TEST_
         expect: skip
+
+      - block: verify-identity
+        expect: blocked
 
   # Test 3: AWS auth secondary test (single auth block with standard env vars)
   - name: test-aws-auth-secondary
