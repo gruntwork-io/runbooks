@@ -1,3 +1,4 @@
+import { useAgentPresence } from "./useAgentBridge"
 import {
   createContext,
   useContext,
@@ -10,7 +11,7 @@ import {
 } from "react"
 import type { ReactNode, RefObject } from "react"
 import { normalizeBlockId } from "../lib/utils"
-import { useShowChapterOf } from "./useRunbookChapters"
+import { useRevealElement } from "./useRunbookChapters"
 
 export type BlockComponentType =
   | "Command"
@@ -22,6 +23,7 @@ export type BlockComponentType =
   | "TemplateInline"
   | "AwsAuth"
   | "GoogleAuth"
+  | "AzureAuth"
   | "GitAuth"
   | "GitHubAuth"
   | "GitLabAuth"
@@ -209,12 +211,8 @@ export function usePageBlocks(): PageBlocks {
  */
 export function useRevealBlock(): (templateId: string) => void {
   const elementOf = useContext(ComponentIdRegistryContext)?.elementOf
-  const showChapterOf = useShowChapterOf()
-  return (templateId) => {
-    const element = elementOf?.(templateId)
-    showChapterOf(element)
-    element?.scrollIntoView({ behavior: "smooth", block: "center" })
-  }
+  const revealElement = useRevealElement()
+  return (templateId) => revealElement(elementOf?.(templateId))
 }
 
 /**
@@ -228,6 +226,8 @@ export function useComponentIdRegistry(
   element?: RefObject<HTMLElement | null>,
 ) {
   const context = useContext(ComponentIdRegistryContext)
+  // Every block an AI agent can see, controllable or not
+  useAgentPresence(id, componentType, element)
   const instanceIdRef = useRef<string | null>(null)
   const [duplicateInfo, setDuplicateInfo] = useState<DuplicateInfo>({
     isDuplicate: false,
