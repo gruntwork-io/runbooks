@@ -111,19 +111,19 @@ const namesRead = (value: FieldValue): ReadonlyArray<string> =>
 
 const WHY = {
   unclosed: "a `{{` with no `}}` after it",
-  action:
-    "a `{{ }}` Runbooks can't fill in: a default may name a value, `{{ .Name }}`, `{{ .inputs.Name }}` or `{{ .outputs.<block>.<key> }}`, and use `if`, `else if`, `else` and `end`, with `eq` and `ne`; no other function or pipe",
-  unpaired: "an `if`, `else` or `end` that doesn't pair",
+  unpaired: "an `if`, `range`, `with`, `else` or `end` that doesn't pair",
 } as const
 
 /**
  * Why the form cannot hold its fields' linked defaults: for each field in
- * order, one whose default the fill can't fill in, then each that reads
- * itself, by name or through the fields it reads, their defaults or their
- * `showWhen`: a field's readers get its default while its `showWhen` hides
- * it (form.ts), so a default that reads it reads what decides that too.
- * Nothing is quoted of a default, which may be a secret, but the character
- * it goes wrong at.
+ * order, one whose default never renders, as written: a `{{` left open,
+ * or Go's control actions that don't pair (`unwrittenPart`); then each
+ * that reads itself, by name or through the fields it reads, their
+ * defaults or their `showWhen`: a field's readers get its default while
+ * its `showWhen` hides it (form.ts), so a default that reads it reads what
+ * decides that too. A function or a pipe is no problem: the boilerplate
+ * renderer renders it, as it renders one typed. Nothing is quoted of a
+ * default, which may be a secret, but the character it goes wrong at.
  */
 export function linkProblems(fields: ReadonlyArray<Field>): ReadonlyArray<string> {
   const linked = new Map(
@@ -135,7 +135,7 @@ export function linkProblems(fields: ReadonlyArray<Field>): ReadonlyArray<string
   )
   const unfillable = Array.from(linked).flatMap(([name, value]) => {
     for (const text of stringsIn(value)) {
-      const part = unfilledPart(text, "boilerplate")
+      const part = unwrittenPart(text)
       if (part === undefined) continue
       const where = part.why === "unpaired" ? "" : ` at character ${part.at + 1}`
       return [`The default of the field "${name}" holds ${WHY[part.why]}${where}.`]
@@ -169,6 +169,32 @@ export function linkProblems(fields: ReadonlyArray<Field>): ReadonlyArray<string
     return [`The default of the field "${name}" reads ${path}: ${why}`]
   })
 }
+
+/**
+ * Why `text` never renders, whatever it reads, at the index of its `{{`:
+ * a `{{` with no `}}`, or, at 0, Go's control actions that don't pair:
+ * each `if`, `range`, `with`, `define` and `block` ended by its `end`,
+ * and each `else` inside an `if`, `range` or `with`.
+ */
+function unwrittenPart(
+  text: string,
+): { readonly at: number; readonly why: keyof typeof WHY } | undefined {
+  const open: string[] = []
+  let paired = true
+  for (const span of actionSpans(text)) {
+    if (span._tag !== "Action") continue
+    const word = CONTROL_WORD.exec(blankConstants(text.slice(span.codeStart, span.codeEnd)))?.[1]
+    if (word === "else") paired &&= ["if", "range", "with"].includes(open.at(-1) ?? "")
+    else if (word === "end") paired &&= open.pop() !== undefined
+    else if (word !== undefined) open.push(word)
+  }
+  for (const action of templateActions(text, "boilerplate"))
+    if (action._tag === "Unclosed") return { at: action.start, why: "unclosed" }
+  return paired && open.length === 0 ? undefined : { at: 0, why: "unpaired" }
+}
+
+/** The control word an action's code starts with, of those that open, go on or end a block. */
+const CONTROL_WORD = /^\s*(if|range|with|define|block|else|end)\b/
 
 /** A field a field reads: by its default, or by its `showWhen`. */
 interface Step {

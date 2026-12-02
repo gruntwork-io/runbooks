@@ -5176,53 +5176,57 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         }),
       ),
 
+    // A render takes a moment: a run asked for while one its block reads runs waits for it, not refused.
     runBlock: (block, origin, nextRunVersion, existingFolder) =>
-      lock.withPermit(
-        Effect.gen(function* () {
-          yield* notClosing
-          const asks = yield* asksApproval(origin, "RunBlock")
-          if (origin === "agent" && existingFolder?.choice === "delete")
-            return yield* new Forbidden({ command: "RunBlock", origin, reason: "deletesFolder" })
-          const slot = yield* formOrTaskSlot(block)
-          if (slot.node.class === "form") return yield* submit(slot, origin, nextRunVersion)
-          if (Option.isNone(slot.runnable))
-            return { _tag: "Refused", reason: { _tag: "Misconfigured" } } as const
-          const runnable = slot.runnable.value
-          const previous = runs.get(slot.index)
-          if (previous?.state._tag === "Running")
-            return { _tag: "Refused", reason: { _tag: "AlreadyRunning" } } as const
-          if (inOnePass(() => hiddenAt(slot.index)))
-            return { _tag: "Refused", reason: { _tag: "Hidden" } } as const
-          if (keptDone(slot, statusOf(slot)))
-            return { _tag: "Refused", reason: { _tag: "AlreadyDone" } } as const
-          // The version last: another refusal says what to do first.
-          const reason =
-            notReady(slot) ??
-            unsubmittedFor(slot, origin) ??
-            reviewFor(slot, origin) ??
-            nextRunChanged(slot, nextRunVersion)
-          if (reason !== undefined) return { _tag: "Refused", reason } as const
-          const asked = runAsked(slot, runnable, existingFolder)
-          // `notReady` refuses an untrusted session's block, so this holds the runner.
-          if (trust._tag === "Trusted") {
-            const looked = yield* folderInTheWay(slot, runnable, trust.runner)
-            const inTheWay = looked === "unchecked" ? Option.none<string>() : looked
-            if (existingFolder === undefined || !answers(slot, existingFolder, inTheWay)) {
-              if (Option.isSome(inTheWay))
-                return yield* askExistingFolder(slot, inTheWay.value, origin, asked)
-              // A reply the file system couldn't check: the folder may be there still, so may its question.
-              if (existingFolder !== undefined && looked === "unchecked")
-                return { _tag: "Refused", reason: { _tag: "ExistingFolderUnchecked" } } as const
-              // A stale answer, with no folder in the way: it ran against what changed.
-              if (existingFolder !== undefined) {
-                yield* withdrawAsking(slot)
-                return { _tag: "Refused", reason: { _tag: "ExistingFolderGone" } } as const
+      Effect.andThen(
+        valueRendersSettled,
+        lock.withPermit(
+          Effect.gen(function* () {
+            yield* notClosing
+            const asks = yield* asksApproval(origin, "RunBlock")
+            if (origin === "agent" && existingFolder?.choice === "delete")
+              return yield* new Forbidden({ command: "RunBlock", origin, reason: "deletesFolder" })
+            const slot = yield* formOrTaskSlot(block)
+            if (slot.node.class === "form") return yield* submit(slot, origin, nextRunVersion)
+            if (Option.isNone(slot.runnable))
+              return { _tag: "Refused", reason: { _tag: "Misconfigured" } } as const
+            const runnable = slot.runnable.value
+            const previous = runs.get(slot.index)
+            if (previous?.state._tag === "Running")
+              return { _tag: "Refused", reason: { _tag: "AlreadyRunning" } } as const
+            if (inOnePass(() => hiddenAt(slot.index)))
+              return { _tag: "Refused", reason: { _tag: "Hidden" } } as const
+            if (keptDone(slot, statusOf(slot)))
+              return { _tag: "Refused", reason: { _tag: "AlreadyDone" } } as const
+            // The version last: another refusal says what to do first.
+            const reason =
+              notReady(slot) ??
+              unsubmittedFor(slot, origin) ??
+              reviewFor(slot, origin) ??
+              nextRunChanged(slot, nextRunVersion)
+            if (reason !== undefined) return { _tag: "Refused", reason } as const
+            const asked = runAsked(slot, runnable, existingFolder)
+            // `notReady` refuses an untrusted session's block, so this holds the runner.
+            if (trust._tag === "Trusted") {
+              const looked = yield* folderInTheWay(slot, runnable, trust.runner)
+              const inTheWay = looked === "unchecked" ? Option.none<string>() : looked
+              if (existingFolder === undefined || !answers(slot, existingFolder, inTheWay)) {
+                if (Option.isSome(inTheWay))
+                  return yield* askExistingFolder(slot, inTheWay.value, origin, asked)
+                // A reply the file system couldn't check: the folder may be there still, so may its question.
+                if (existingFolder !== undefined && looked === "unchecked")
+                  return { _tag: "Refused", reason: { _tag: "ExistingFolderUnchecked" } } as const
+                // A stale answer, with no folder in the way: it ran against what changed.
+                if (existingFolder !== undefined) {
+                  yield* withdrawAsking(slot)
+                  return { _tag: "Refused", reason: { _tag: "ExistingFolderGone" } } as const
+                }
               }
             }
-          }
-          if (asks) return yield* ask(slot, "run", asked)
-          return yield* start(slot, runnable, existingFolder?.choice)
-        }),
+            if (asks) return yield* ask(slot, "run", asked)
+            return yield* start(slot, runnable, existingFolder?.choice)
+          }),
+        ),
       ),
 
     // It answers once the values' renders have ended, with the errors of what they came to.

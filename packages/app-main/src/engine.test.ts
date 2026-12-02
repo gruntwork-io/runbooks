@@ -154,8 +154,9 @@ const withClient = <A>(
 const VENDORED_WASM = path.resolve(import.meta.dirname, "../../../resources/wasm")
 
 /**
- * Inputs' testdata: `greet` has a Name, "world" by default, and a
- * Greeting, which `say` gives as its output `said` and `hello` previews.
+ * Inputs' testdata: `greet` has a Name, "world" by default, a Greeting,
+ * which `say` gives as its output `said` and `hello` previews, and a
+ * Shout, whose default calls a function, which `say` gives as `shouted`.
  */
 const TYPED_FIXTURE = path.resolve(
   import.meta.dirname,
@@ -250,6 +251,7 @@ const echoGreeting = (client: EngineClient, session: SessionId, value: string) =
     yield* client.RunBlock(say)
     const ended = yield* client.WaitForBlock({ ...say, timeoutMillis: 10_000 })
     const said = ended.block.outputs["said"]
+    const shouted = ended.block.outputs["shouted"]
     const { fields } = yield* client.GetBlock(greet)
     const view = fields?.find((field) => field.name === "Greeting")
     const expected = said?._tag === "Shown" ? `Hi ${said.value}` : undefined
@@ -264,6 +266,7 @@ const echoGreeting = (client: EngineClient, session: SessionId, value: string) =
     yield* client.ResetBlock(greet)
     return {
       said,
+      shouted,
       preview,
       value: view?.value,
       resolvedValue: view?.resolvedValue,
@@ -272,7 +275,7 @@ const echoGreeting = (client: EngineClient, session: SessionId, value: string) =
   })
 
 describe("the app's engine", () => {
-  it("renders a value typed with `{{ }}` with boilerplate's functions and `shell` off, as today's app does, and keeps one that can't render as typed", async () => {
+  it("renders a value typed with `{{ }}`, and a default's function, with boilerplate's functions and `shell` off, as today's app does, and keeps a typed one that can't render as typed", async () => {
     const typed = [
       "Hello {{ .Name | upper }}",
       '{{ env "HOME" "unset" }}',
@@ -293,6 +296,7 @@ describe("the app's engine", () => {
     expect(seen).toEqual([
       {
         said: shown("Hello WORLD"),
+        shouted: shown("WORLD!"),
         preview: "Hi Hello WORLD",
         value: shown("Hello {{ .Name | upper }}"),
         resolvedValue: shown("Hello WORLD"),
@@ -301,6 +305,7 @@ describe("the app's engine", () => {
       // The renderer reads no environment: today's has none either.
       {
         said: shown("unset"),
+        shouted: shown("WORLD!"),
         preview: "Hi unset",
         value: shown('{{ env "HOME" "unset" }}'),
         resolvedValue: shown("unset"),
@@ -309,6 +314,7 @@ describe("the app's engine", () => {
       // With `shell` off, boilerplate puts its placeholder in place of what a shell would give.
       {
         said: shown("replace-me"),
+        shouted: shown("WORLD!"),
         preview: "Hi replace-me",
         value: shown('{{ shell "echo" "hi" }}'),
         resolvedValue: shown("replace-me"),
@@ -316,6 +322,7 @@ describe("the app's engine", () => {
       },
       ...typed.slice(3).map((value) => ({
         said: shown(value),
+        shouted: shown("WORLD!"),
         preview: `Hi ${value}`,
         value: shown(value),
         resolvedValue: undefined,

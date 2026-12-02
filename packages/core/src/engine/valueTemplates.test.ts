@@ -23,7 +23,10 @@ import { Caller, LIMITS } from "./protocol.ts"
 const RUNBOOK = "/rb/runbook.mdx"
 const CONFIG = Schema.decodeSync(BlockId)("config")
 
-/** A form of a Name, "web" by default, and a Count, a whole number. */
+/**
+ * A form of a Name, "web" by default, a Count, a whole number, and a
+ * Label whose default calls a function; `say` reads the Label.
+ */
 const FORM = [
   '<Form id="config">',
   "```yaml",
@@ -32,9 +35,15 @@ const FORM = [
   "  default: web",
   "- name: Count",
   "  type: int",
+  "- name: Label",
+  "  type: string",
+  '  default: "{{ .Name | upper }}"',
   "```",
   "</Form>",
+  "",
+  '<Run id="say" inputsId="config" env={{ LABEL: "{{ .inputs.Label }}" }} />',
 ].join("\n")
+const SAY = Schema.decodeSync(BlockId)("say")
 
 /** Each render the session asked for: its template, variables and bounds. */
 interface Call {
@@ -115,6 +124,7 @@ describe("a value typed with a template only the renderer renders", () => {
       }),
     )
     expect(asked).toEqual([
+      // One render serves the Label's default and the Count typed with the same template.
       {
         template: "{{ .Name | upper }}",
         variables: { Name: "web", inputs: { Name: "web" }, outputs: {} },
@@ -168,5 +178,39 @@ describe("a value typed with a template only the renderer renders", () => {
       }),
     )
     expect(names).toEqual(["web", "api"])
+  })
+})
+
+describe("a function in a default", () => {
+  it("renders at open, and a run asked for meanwhile waits for it, not refused", async () => {
+    const seen = await withRenderer(({ open: let_ }) =>
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const session = yield* open
+        const opened = yield* engine.getSession({ session })
+        yield* engine.trustSession({ session, hash: opened.trust.hash })
+        const running = yield* Effect.forkChild(
+          Effect.andThen(
+            engine.runBlock({ session, block: CONFIG }),
+            engine.runBlock({ session, block: SAY }),
+          ),
+        )
+        yield* Effect.sleep("50 millis")
+        const answeredEarly = running.pollUnsafe() !== undefined
+        yield* let_
+        const ran = yield* Fiber.join(running)
+        const { fields } = yield* engine.getBlock({ session, block: CONFIG })
+        return {
+          answeredEarly,
+          ran: ran._tag,
+          label: fields?.find((field) => field.name === "Label")?.resolvedValue,
+        }
+      }),
+    )
+    expect(seen).toEqual({
+      answeredEarly: false,
+      ran: "Started",
+      label: { _tag: "Shown", value: "WEB" },
+    })
   })
 })
