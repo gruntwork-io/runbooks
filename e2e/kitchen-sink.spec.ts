@@ -13,7 +13,11 @@
  * a script one run (where the old app said "Executable not found" or that
  * a path was outside the folders it allowed), check-with-inputs checks
  * with its own form's value, and users-list and teams-list render
- * list-complex-data's JSON outputs.
+ * list-complex-data's JSON outputs. The halves of section 10 that the patch
+ * rewrites run as it writes them: verify-env gets the variables set-env
+ * writes to $RUNBOOK_ENV, as it names set-env in `envFrom`, and
+ * verify-workdir starts in the session's working folder after change-dir's
+ * `cd /tmp` (baseline/behaviour-changes.ts, runbookEnv and cd).
  *
  * The auth blocks, GitClone, GitHubPullRequest and the Commands that use
  * them need a cloud or a forge, so here they are only counted among the
@@ -100,6 +104,15 @@ const BLOCK_IDS = [
  */
 const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
 
+/**
+ * The wait for the window's first draw of the runbook and its 39 frames: on
+ * a cold start under CI's Xvfb it can pass expect's 5 seconds. The old spec
+ * gave its first heading 60 (electron/e2e/kitchen-sink.spec.ts:75), which
+ * here is the whole test's (e2e/playwright.config.ts); half leaves the rest
+ * of the test its time.
+ */
+const FIRST_DRAW = { timeout: 30_000 }
+
 /** What the window warns of the three Commands that name their credentials by *AuthId, in the runbook's order. */
 const AUTH_ID_WARNINGS = [
   /^Line \d+: `awsAuthId` still works, and `envFrom` replaces it: envFrom=\{\["aws-auth-test"\]\} passes the same variables\.$/,
@@ -112,7 +125,7 @@ test.describe("kitchen-sink in the window", () => {
     launch,
   }, testInfo) => {
     const { page } = await launch({ args: [kitchenSink(testInfo)] })
-    await expectCleanRunbook(page, { warnings: AUTH_ID_WARNINGS })
+    await expectCleanRunbook(page, { warnings: AUTH_ID_WARNINGS, ...FIRST_DRAW })
     await expect(runbookHeading(page, "Kitchen Sink Test Runbook")).toBeVisible()
 
     // **Bold text**, *italic text*, ***bold italic***, ~~strikethrough~~, and `inline code`.
@@ -135,10 +148,12 @@ test.describe("kitchen-sink in the window", () => {
 
     // Every block's frame, in the page at once, in the runbook's order.
     await expect
-      .poll(() =>
-        page
-          .locator("section[id^='runbook-block-']")
-          .evaluateAll((frames) => frames.map((frame) => frame.id)),
+      .poll(
+        () =>
+          page
+            .locator("section[id^='runbook-block-']")
+            .evaluateAll((frames) => frames.map((frame) => frame.id)),
+        FIRST_DRAW,
       )
       .toEqual(BLOCK_IDS.map((id) => `runbook-block-${blockId(id)}`))
   })
@@ -233,5 +248,35 @@ test.describe("kitchen-sink in the window", () => {
       "      - eve",
       "",
     ])
+  })
+
+  test("trusted: verify-env gets the variables set-env writes through envFrom, and verify-workdir starts in the working folder after change-dir's cd", async ({
+    launch,
+  }, testInfo) => {
+    const { page } = await launch({ args: [kitchenSink(testInfo)], env: DEV_MODE })
+    await trust(page)
+    /** Presses the block's button and waits for its run to succeed. */
+    const succeeds = async (id: string, button: "Run" | "Check") => {
+      const frame = block(page, id)
+      await frame.getByRole("button", { name: button, exact: true }).click()
+      await expect(frame).toHaveAttribute("data-status", "Done")
+      await expect(frame).toHaveAttribute("data-outcome", "success")
+      return frame
+    }
+
+    await succeeds("set-env", "Run")
+    const verifyEnv = await succeeds("verify-env", "Check")
+    await expect(verifyEnv.locator(".block-status")).toHaveText("Environment variables passed!")
+    await expect(verifyEnv.getByLabel("Log")).toContainText("OK: KS_ENV_VAR=kitchen-sink-value")
+    await expect(verifyEnv.getByLabel("Log")).toContainText("OK: KS_COUNTER=42")
+
+    // macOS's /tmp is a link to /private/tmp.
+    const changeDir = await succeeds("change-dir", "Run")
+    await expect(changeDir.getByLabel("Log")).toContainText(/Changed to: (\/private)?\/tmp/)
+    const verifyWorkdir = await succeeds("verify-workdir", "Check")
+    await expect(verifyWorkdir.locator(".block-status")).toHaveText(
+      "Started in the working directory.",
+    )
+    await expect(verifyWorkdir.getByLabel("Log")).toContainText("OK: Working directory is /")
   })
 })

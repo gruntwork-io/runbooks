@@ -116,10 +116,7 @@ describe("vetAttach", () => {
   })
 
   it("runs every guest sandboxed and isolated, with no Node, nested guest or dialog, and a site's with no preload, whatever the tag asks", () => {
-    const { prefs, params } = asked()
-    expect(vetAttach(prefs, { ...params, src: "https://example.com/" }, RELAY)).toBe(true)
-    expect(prefs).toEqual({
-      partition: WEB_EMBED_PARTITION,
+    const hardened = {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
@@ -133,14 +130,13 @@ describe("vetAttach", () => {
       webviewTag: false,
       navigateOnDragDrop: false,
       disableDialogs: true,
-    })
+    }
+    const { prefs, params } = asked()
+    expect(vetAttach(prefs, { ...params, src: "https://example.com/" }, RELAY)).toBe(true)
+    expect(prefs).toEqual({ ...hardened, partition: WEB_EMBED_PARTITION })
     const plain: WebPreferences = {}
     expect(vetAttach(plain, { src: LOCAL_PAGE }, RELAY)).toBe(true)
-    expect(plain).toMatchObject({
-      partition: LOCAL_EMBED_PARTITION,
-      sandbox: true,
-      nodeIntegration: false,
-    })
+    expect(plain).toEqual({ ...hardened, partition: LOCAL_EMBED_PARTITION, preload: RELAY })
   })
 
   it("gives a local guest the relay as its preload, in place of the one its tag asks for, and a site's none", () => {

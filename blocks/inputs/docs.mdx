@@ -204,7 +204,9 @@ Pre-populate form fields with specific values. These override any `default` valu
 
 Until the user first clicks **Submit**, other blocks get the values the form started with: each field's prefilled value or `default`, not what the user has typed. A block that reads a required field that starts empty waits for the form until that first Submit, even once the user has typed a value.
 
-Once the form has been submitted, other blocks get each change as the user makes it, without another Submit. They get only valid values: a field whose value fails one of its validations gives them no value, and a block that reads it waits until it's fixed. Resetting the form doesn't undo its first Submit, and neither does closing Runbooks: a resumed session's form gives its values as it did before.
+Once the form has been submitted, other blocks get each change as the user makes it, without another Submit. They get only valid values: a field whose value fails one of its validations gives them no value, and a block that reads it waits until it's fixed. That lasts for the session, and a resumed session's form gives its values as it did before.
+
+**Undo Submit**, beside Submit once the form is submitted, marks the form as not submitted, so it isn't done until the next Submit. It keeps the values, and other blocks still get each change as the user makes it.
 
 An Inputs block [embedded in a Command or Check](#embedded-in-command-or-check) has no Submit: its parent, and any other block that reads it, always gets the current values. In a [runbook test](/authoring/testing/), the test's `inputs` reach each block that reads them, with no Submit.
 

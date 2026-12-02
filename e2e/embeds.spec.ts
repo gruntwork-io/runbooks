@@ -43,10 +43,12 @@ import path from "node:path"
 import { pathToFileURL } from "node:url"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
 import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
+import { BRIDGE } from "./bridge.ts"
 import {
   expect,
   type LaunchOptions,
   type Launched,
+  recordBrowserOpens,
   runbookHeading,
   test,
   trust,
@@ -165,6 +167,17 @@ function embedsRunbook(testInfo: TestInfo, origin: string): string {
   )
   return runbook
 }
+
+/** What main has every guest run with, local or a site's, as getLastWebPreferences reads it. */
+const HARDENED = {
+  sandbox: true,
+  contextIsolation: true,
+  nodeIntegration: false,
+  nodeIntegrationInSubFrames: false,
+  webSecurity: true,
+  webviewTag: false,
+  disableDialogs: true,
+} as const
 
 interface Guest {
   readonly url: string
@@ -294,20 +307,6 @@ const relayedFrom = (page: Page, block: string) =>
 /** How long a test waits for a request that must not come. */
 const NOT_ASKED_WITHIN = 1_000
 
-/** Has main record each URL it would open in the browser, and returns a reader of that list. */
-async function recordBrowserOpens(app: ElectronApplication): Promise<() => Promise<unknown>> {
-  await runInMain(
-    app,
-    ({ shell }) => {
-      const opened: string[] = []
-      Object.assign(globalThis, { opened })
-      shell.openExternal = async (url) => void opened.push(url)
-    },
-    undefined,
-  )
-  return () => readFromMain(app, () => Reflect.get(globalThis, "opened"), undefined)
-}
-
 test.describe("embedded pages", () => {
   test("a site's page loads in the web partition, sandboxed, with no Node or preload, and runs", async ({
     launch,
@@ -317,15 +316,7 @@ test.describe("embedded pages", () => {
       const [guest, ...others] = await guestsOf(app)
       expect(others).toEqual([])
       expect(guest).toMatchObject({ url: `${origin}/page`, partition: "persist:embed-web" })
-      expect(guest?.preferences).toMatchObject({
-        sandbox: true,
-        contextIsolation: true,
-        nodeIntegration: false,
-        nodeIntegrationInSubFrames: false,
-        webSecurity: true,
-        webviewTag: false,
-        disableDialogs: true,
-      })
+      expect(guest?.preferences).toMatchObject(HARDENED)
       expect(guest?.preferences?.preload).toBeUndefined()
       expect(asked).toEqual(["/page"])
     })
@@ -467,7 +458,7 @@ test.describe("embedded pages", () => {
   test("a local page's guest gets its relay and nothing else: no bridge and no Node, and a window.open opens nothing, in the app or the browser", async ({
     launch,
   }, testInfo) => {
-    await withSite(launch, testInfo, async ({ app, page, origin, asked }) => {
+    await withSite(launch, testInfo, async ({ app, page, origin }) => {
       const host = await sessionHost(page)
       const relay = `runbook-asset://${host}/relay/index.html`
       await page.locator("#runbook-block-relay").getByRole("button", { name: "Load page" }).click()
@@ -481,13 +472,25 @@ test.describe("embedded pages", () => {
         .poll(() => relayedFrom(page, "relay"))
         .toEqual([["embed:page-message", [{ type: "runbooks:hello" }]]])
       // The page's own world has neither the window's bridge nor Node.
-      const globals = "[typeof window.engine, typeof window.api, typeof require, typeof process]"
+      const globals = `[typeof window[${JSON.stringify(BRIDGE)}], typeof window.api, typeof require, typeof process]`
       expect(await inGuest(app, relay, globals)).toEqual([
         "undefined",
         "undefined",
         "undefined",
         "undefined",
       ])
+      // Nor any other name: next to a frame of its own origin, where no
+      // preload runs, its window has only the names RELAY_PAGE's script
+      // sets. A frame's index names (its frames, "0" on) are left out.
+      const added = `(() => {
+        const frame = document.body.appendChild(document.createElement("iframe"))
+        const plain = new Set(Object.getOwnPropertyNames(frame.contentWindow))
+        frame.remove()
+        return Object.getOwnPropertyNames(window)
+          .filter((name) => !plain.has(name) && !/^\\d+$/.test(name))
+          .sort()
+      })()`
+      expect(await inGuest(app, relay, added)).toEqual(["got", "post"])
 
       // A local guest whose tag allows popups, so main's handler is what refuses one.
       const opened = await recordBrowserOpens(app)
@@ -496,9 +499,11 @@ test.describe("embedded pages", () => {
       await expect
         .poll(() => inGuest(app, local, "document.readyState").catch(() => ""))
         .toBe("complete")
+      // The relay's guest and this one, in either order.
+      const localGuest = { partition: "persist:embed-local", preferences: HARDENED }
+      expect(await guestsOf(app)).toMatchObject([localGuest, localGuest])
       expect(await inGuest(app, local, `String(window.open("${origin}/popup"))`)).toBe("null")
       expect(await opened()).toEqual([])
-      expect(asked).toEqual([])
       // Playwright counts each guest as a page too, so ask main for its windows.
       expect(
         await readFromMain(
@@ -531,6 +536,13 @@ test.describe("embedded pages", () => {
         )
       await expect.poll(found).not.toBe("")
       const text = await found()
+      // The next launch reads the storage on disk, where Chromium writes the
+      // page's on a schedule of its own.
+      await runInMain(
+        app,
+        ({ session }) => session.fromPartition("persist:embed-local").flushStorageData(),
+        undefined,
+      )
       await app.close()
       return text
     }

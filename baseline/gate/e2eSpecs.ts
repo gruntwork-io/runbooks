@@ -69,6 +69,7 @@ export const ROWS = {
   authHelp: "The auth blocks' placeholders and help text need a protocol addition",
   cloneOverDialog: "GitClone's clone into a folder that is already there",
   installReason: "The welcome screen's Install command line tool says why it can't install",
+  prerequisitesLog: "Every task's log opens on a run; today's Prerequisites keeps its log closed",
 } as const
 
 /**
@@ -469,6 +470,16 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/embeds.spec.ts",
         test: LOCAL_GUEST,
+        asserts: 'expect(await inGuest(app, relay, added)).toEqual(["got", "post"])',
+      },
+      {
+        file: "e2e/embeds.spec.ts",
+        test: LOCAL_GUEST,
+        asserts: "expect(await guestsOf(app)).toMatchObject([localGuest, localGuest])",
+      },
+      {
+        file: "e2e/embeds.spec.ts",
+        test: LOCAL_GUEST,
         asserts: "expect(await opened()).toEqual([])",
       },
       {
@@ -528,6 +539,12 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "a click on a guest moves the keyboard focus out of the window and into it",
         asserts:
           'await expect.poll(focus, { timeout: 1_000 }).toEqual({ focused: "A site", inWindow: false })',
+      },
+    ],
+    uncovered: [
+      {
+        what: "one storage for a runbook's local pages across its sessions (:350 checks a relaunch, which resumes the session): a new session of the rebuilt runbook starts them empty",
+        change: "pageStoragePerSession",
       },
     ],
   },
@@ -617,7 +634,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/kitchen-sink.spec.ts",
         test: "opens clean but for its three *AuthId warnings, with its emphasis, strikethrough and table, and all 39 block ids at once",
-        asserts: "await expectCleanRunbook(page, { warnings: AUTH_ID_WARNINGS })",
+        asserts: "await expectCleanRunbook(page, { warnings: AUTH_ID_WARNINGS, ...FIRST_DRAW })",
       },
       {
         file: "e2e/kitchen-sink.spec.ts",
@@ -641,10 +658,12 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "opens clean but for its three *AuthId warnings, with its emphasis, strikethrough and table, and all 39 block ids at once",
         asserts: [
           "await expect",
-          ".poll(() =>",
+          ".poll(",
+          "() =>",
           "page",
           ".locator(\"section[id^='runbook-block-']\")",
           ".evaluateAll((frames) => frames.map((frame) => frame.id)),",
+          "FIRST_DRAW,",
           ")",
           ".toEqual(BLOCK_IDS.map((id) => `runbook-block-${blockId(id)}`))",
         ].join("\n"),
@@ -738,6 +757,11 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         file: "e2e/google-auth.spec.ts",
         test: GOOGLE_SIGN_IN,
         asserts: "expect(fits).toEqual({ inside: true, within: true })",
+      },
+      {
+        file: "e2e/long-paths.spec.ts",
+        test: "stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways",
+        asserts: "expect(frames).toBeGreaterThanOrEqual(BLOCKS)",
       },
       {
         file: "e2e/long-paths.spec.ts",
@@ -942,6 +966,17 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
             test: THEME_DARK,
             asserts: 'await expect.poll(() => savedTheme(userDataDir)).toBe("dark")',
           },
+          {
+            file: "e2e/theme.spec.ts",
+            test: THEME_DARK,
+            asserts: 'expect(fs.existsSync(path.join(userDataDir, "theme.json"))).toBe(false)',
+          },
+          {
+            file: "e2e/theme.spec.ts",
+            test: THEME_DARK,
+            asserts:
+              'expect(await page.evaluate(() => localStorage.getItem("runbooks-theme"))).toBeNull()',
+          },
         ],
       },
     ],
@@ -990,7 +1025,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         file: "e2e/git-auth.spec.ts",
         test: "untrusted certificate: glab's GitLab, whose certificate no authority the app trusts signed, is refused with why and what to do, gets nothing, and is signed in to by Check again once the custom CA trusts it",
         asserts:
-          "await expect(refused).toContainText(\n`Not signed in: GitLab at ${forge.web}: its certificate isn't signed by an authority Runbooks trusts.`,\n{ timeout: 15_000 },\n)",
+          "await expect(refused).toContainText(\n`Not signed in: GitLab at ${forge.web}: its certificate isn't signed by an authority Runbooks trusts.`,\n{ timeout: AFTER_STORE_READ },\n)",
       },
       {
         file: "e2e/git-auth.spec.ts",
@@ -1150,6 +1185,12 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         asserts: "expect(layouts).toEqual([layouts[0]])",
       },
       CHECKS_CONSOLE,
+    ],
+    uncovered: [
+      {
+        what: "the whole block's size kept through fail, Check again and warn (:20 watches the block's test id, its log and outputs with it): the rebuilt frame opens the log and adds the outputs below the view after a run, so the test watches the view alone",
+        row: ROWS.prerequisitesLog,
+      },
     ],
   },
   "web/e2e/resize-runbook.spec.ts": {
@@ -1325,7 +1366,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
     ],
     uncovered: [
       {
-        what: "dual-clone's overwrite dialog, Delete & Clone and Cancel (:686): the rebuilt GitClone refuses and offers Replace Existing",
+        what: "dual-clone's overwrite dialog, Delete & Clone and Cancel (:686): the rebuilt GitClone refuses and offers Replace Existing. Ruled 2026-12-02 to ask, with delete and clone, use existing and cancel, which a PR on top of this stack builds",
         row: ROWS.cloneOverDialog,
         cites: [
           {
@@ -1433,7 +1474,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
     ],
     uncovered: [
       {
-        what: "the welcome button's reason in the window, as an alert (:231): the rebuilt button says it in main's error box",
+        what: "the welcome button's reason in the window, as an alert (:231): the rebuilt button says it in main's error box. Ruled 2026-12-02 to keep the alert, which a PR on top of this stack builds",
         row: ROWS.installReason,
         cites: [
           {

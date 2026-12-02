@@ -74,6 +74,16 @@ const DECOYS = {
 /** The fake credential providers, and git's at face value, for this launch only. */
 const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
 
+/**
+ * How long a step that waits on main's read of the OS trust store has:
+ * main reads it again on a refused certificate and on Check again, and
+ * gives the read's child 10 s for its output, 10 s more for its exit and
+ * 5 s to stop (COLD_READ_TIMEOUT_MS in packages/core/src/domain/tls/system-ca.ts,
+ * STOP_GRACE_MS in packages/platform-node/src/layers/ChildProcessSpawner.ts),
+ * and the step an expect's own 5 s for the rest.
+ */
+const AFTER_STORE_READ = 10_000 + 10_000 + 5_000 + 5_000
+
 /** The block with id `id`. */
 const blockOf = (page: Page, id: string) => page.locator(`#runbook-block-${id}`)
 
@@ -475,14 +485,16 @@ test.describe("GitAuth in the window", () => {
       await expectCleanRunbook(page)
       await trust(page)
 
-      // Refused, main reads the OS trust store again, which takes up to 10 seconds, and tries once more.
+      // Refused, main reads the OS trust store again and tries once more.
       const gitlab = blockOf(page, "gitlab")
       const refused = gitlab.getByRole("alert")
       await expect(refused).toContainText(
         `Not signed in: GitLab at ${forge.web}: its certificate isn't signed by an authority Runbooks trusts.`,
-        { timeout: 15_000 },
+        { timeout: AFTER_STORE_READ },
       )
-      // The store was read again, so a certificate installed there needs no restart.
+      // The words offer the system's store with no restart: no read of it failed or timed out
+      // (certificateFailureText, with no trustNotRead). gitCertificate.test.ts and
+      // forge-failure.test.ts check that the refusal reads it again.
       await expect(refused).toContainText(
         "Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux, or install it in the system's trust store, then Check again or sign in again.",
       )
@@ -505,9 +517,11 @@ test.describe("GitAuth in the window", () => {
       await customCa.getByRole("button", { name: "Done" }).click()
       await expect(customCa).toBeHidden()
 
-      // The setting moves no block: Check again finds glab's login, which the host now checks.
+      // The setting moves no block: Check again reads the store again, then finds glab's login, which the host now checks.
       await gitlab.getByRole("button", { name: "Check again" }).click()
-      await expect(gitlab.getByText("Found a login in the cli source. Use it?")).toBeVisible()
+      await expect(gitlab.getByText("Found a login in the cli source. Use it?")).toBeVisible({
+        timeout: AFTER_STORE_READ,
+      })
       await gitlab.getByRole("button", { name: "Use this login" }).click()
       await expect(gitlab.getByText("Signed in.")).toBeVisible()
       await expect(cardOf(page, "gitlab")).toHaveText([

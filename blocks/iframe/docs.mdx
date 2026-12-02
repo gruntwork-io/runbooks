@@ -204,6 +204,7 @@ If you wrote runbooks for an earlier version of Runbooks:
 - An output name written twice in `outputs` is a configuration error. Earlier versions took it once.
 - `inputsId` fills in the `title`, and an external site may have one, which gets no values. Earlier versions refused `inputsId` on an external site.
 - A loaded page asks again after the runbook closes. Earlier versions kept it loaded until Runbooks quit.
+- A local page's storage belongs to the session: a new session of the runbook, after **Reset Session** or the next time a finished runbook opens, starts with none. Earlier versions kept one storage for the runbook, across its sessions.
 </Aside>
 
 :::tip[See it in action]

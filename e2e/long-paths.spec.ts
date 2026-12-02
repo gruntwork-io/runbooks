@@ -5,12 +5,13 @@
  * long word, and a block that lets that word set its width overflows the
  * runbook's box, and the pane scrolls sideways.
  *
- * A runbook made at test time holds the long words in Command's and Check's
- * descriptions, in GitAuth's, GitHubAuth's and GitLabAuth's, signed out, in a
- * GitClone's local checkout of a repository in a long folder, its log and
- * its outputs, and in the failure of a GitClone whose checkout isn't there.
- * Each block's boxes and text stay inside it; identifiers in a table stay
- * whole on one line, the table scrolling; and the pane never scrolls
+ * A runbook made at test time holds the long words in an Admonition, in
+ * Command's and Check's descriptions, in AwsAuth's, GoogleAuth's, GitAuth's,
+ * GitHubAuth's and GitLabAuth's, signed out, in a GitClone's local checkout
+ * of a repository in a long folder, its log and its outputs, and in the
+ * failure of a GitClone whose checkout isn't there. Each block's boxes and
+ * text stay inside it, every block's frame measured; identifiers in a table
+ * stay whole on one line, the table scrolling; and the pane never scrolls
  * sideways.
  *
  * What differs from the old spec:
@@ -25,12 +26,16 @@
  *   names the folder and the session's working folder.
  * - The auth blocks look for no login (`detectCredentials={false}`), so they
  *   wait signed out wherever the test runs, where the old spec emptied the
- *   environment of tokens. Nothing contacts GitHub or GitLab.
- * - AwsAuth, GoogleAuth and Admonition are measured in aws-auth.spec.ts,
- *   google-auth.spec.ts and admonition.spec.ts. Here an Admonition only
- *   holds the table.
+ *   environment of tokens. The app runs in dev mode (RUNBOOKS_FAKE_CREDENTIALS=1,
+ *   packages/app-main/src/engine.ts), as aws-auth.spec.ts does: AwsAuth and
+ *   GoogleAuth sign in through the fake providers, not plugins the run may
+ *   not have. Nothing contacts AWS, Google, GitHub or GitLab.
  * - The command box clear of the block id label is not here: Command draws
  *   no command (the index's Follow-ups owed).
+ *
+ * git, in make_checkout's script and in GitClone, reads no config of the
+ * person's, as in the old spec: a global `url.<base>.insteadOf` would change
+ * what `git remote get-url origin` gives, and so the log.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
@@ -62,6 +67,12 @@ const WINDOW_WIDTH = 900
 
 const RUNBOOK = `# Long paths
 
+<Admonition id="note_long" type="info" title="Admonition with a long path">
+
+The plan is written to \`${LONG_PATH}\`. Read more at ${LONG_URL}.
+
+</Admonition>
+
 <Admonition type="note" title="Admonition with a table">
 
 | First | Second | Third |
@@ -85,6 +96,10 @@ git -C "${REPO}" remote add origin "${REMOTE_URL}"\`}
 
 <Check id="check_described" title="Check the plan" description="Reads \`${LONG_PATH}\` (docs: ${LONG_URL})" command="exit 0" />
 
+<AwsAuth id="aws_long" title="AWS" description="Profiles come from \`${LONG_PATH}\`. See ${LONG_URL}." detectCredentials={false} />
+
+<GoogleAuth id="gcp_long" title="Google Cloud" description="Keys come from \`${LONG_PATH}\`. See ${LONG_URL}." detectCredentials={false} />
+
 <GitAuth id="git_long" title="Git" description="Tokens come from \`${LONG_PATH}\`. See ${LONG_URL}." detectCredentials={false} />
 
 <GitHubAuth id="github_long" title="GitHub" description="Tokens come from \`${LONG_PATH}\`. See ${LONG_URL}." detectCredentials={false} />
@@ -96,6 +111,9 @@ git -C "${REPO}" remote add origin "${REMOTE_URL}"\`}
 <GitClone id="missing_long" title="Use a missing checkout" prefilledRepoDir="${REPO}/${SEGMENT}" />
 `
 
+/** The runbook's blocks: each tag that opens a line. */
+const BLOCKS = RUNBOOK.match(/^<[A-Z]/gm)?.length ?? 0
+
 interface Overflow {
   readonly block: string
   readonly node: string
@@ -104,11 +122,12 @@ interface Overflow {
 
 /**
  * Every in-flow element and text run inside a block's frame whose right
- * edge passes the frame's own. What sits in a box that scrolls or clips
- * inside the frame (a table, a log) is held by that box, which is measured
- * itself; a box positioned absolutely is out of the flow.
+ * edge passes the frame's own, and how many frames it measured. What sits
+ * in a box that scrolls or clips inside the frame (a table, a log) is held
+ * by that box, which is measured itself; a box positioned absolutely is out
+ * of the flow.
  */
-function findOverflows(): Overflow[] {
+function findOverflows(): { frames: number; overflows: Overflow[] } {
   const describe = (element: Element): string => {
     const text = (element.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 60)
     return `<${element.tagName.toLowerCase()} class="${element.getAttribute("class") ?? ""}"> ${text}`
@@ -122,7 +141,8 @@ function findOverflows(): Overflow[] {
     return true
   }
   const found: Overflow[] = []
-  for (const frame of Array.from(document.querySelectorAll("section.block, section.block-bare"))) {
+  const frames = Array.from(document.querySelectorAll("section.block, section.block-bare"))
+  for (const frame of frames) {
     const limit = frame.getBoundingClientRect().right + 1
     const block = frame.id === "" ? describe(frame) : frame.id
     for (const element of Array.from(frame.querySelectorAll("*"))) {
@@ -148,7 +168,7 @@ function findOverflows(): Overflow[] {
         })
     }
   }
-  return found
+  return { frames: frames.length, overflows: found }
 }
 
 test.describe("long paths", () => {
@@ -158,7 +178,19 @@ test.describe("long paths", () => {
     const runbookDir = testInfo.outputPath("long-paths")
     fs.mkdirSync(runbookDir, { recursive: true })
     fs.writeFileSync(path.join(runbookDir, "runbook.mdx"), RUNBOOK)
-    const { app, page } = await launch({ args: [runbookDir] })
+    const home = testInfo.outputPath("home")
+    fs.mkdirSync(home, { recursive: true })
+    const { app, page } = await launch({
+      args: [runbookDir],
+      env: {
+        HOME: home,
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_NOSYSTEM: "1",
+        // Skips the login shell's environment, which would set these again (shellEnvironment.ts).
+        TERM_PROGRAM: "runbooks-e2e",
+        RUNBOOKS_FAKE_CREDENTIALS: "1",
+      },
+    })
     await expectCleanRunbook(page)
     await resizeMainWindow(app, WINDOW_WIDTH, 900)
     // The viewport, which the layout uses (resizeMainWindow).
@@ -193,15 +225,31 @@ test.describe("long paths", () => {
       `Failed: There is no folder ${REPO}/${SEGMENT} in the session's working folder (`,
     )
 
-    for (const id of ["cmd_described", "check_described", "git_long", "github_long", "gitlab_long"])
+    await expect(blockOf("note_long").getByRole("note")).toContainText(LONG_PATH)
+    for (const id of [
+      "cmd_described",
+      "check_described",
+      "aws_long",
+      "gcp_long",
+      "git_long",
+      "github_long",
+      "gitlab_long",
+    ])
       await expect(blockOf(id).locator(".block-description")).toContainText(LONG_URL)
     // Each auth block waits signed out, its sign-in tabs drawn.
-    for (const id of ["git_long", "github_long", "gitlab_long"])
-      await expect(
-        blockOf(id).getByRole("tab", { name: "Personal Access Token", exact: true }),
-      ).toBeVisible()
+    const tabs = {
+      aws_long: "Static Credentials",
+      gcp_long: "Service Account Key",
+      git_long: "Personal Access Token",
+      github_long: "Personal Access Token",
+      gitlab_long: "Personal Access Token",
+    }
+    for (const [id, tab] of Object.entries(tabs))
+      await expect(blockOf(id).getByRole("tab", { name: tab, exact: true })).toBeVisible()
 
-    const overflows = await page.evaluate(findOverflows)
+    const { frames, overflows } = await page.evaluate(findOverflows)
+    // Every block's frame was measured: a selector that matched none would find nothing over.
+    expect(frames).toBeGreaterThanOrEqual(BLOCKS)
     expect(overflows).toEqual([])
 
     // The table is wider than its block, so it scrolls, and keeps each
