@@ -486,6 +486,11 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         asserts: 'await expect.poll(readClipboard).not.toBe("")',
       },
       DENIES_PERMISSIONS,
+      {
+        file: "e2e/window.spec.ts",
+        test: "denies the page every permission it asks for",
+        asserts: 'expect(devices).toEqual({ microphone: "denied", camera: "denied" })',
+      },
     ],
     uncovered: [
       {
@@ -499,10 +504,6 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         left: "each runbook's pages getting storage of their own (:350): a rebuilt page's origin is its session's id (packages/app-main/src/runbookAssets.ts:6), where the old app's was the runbook's, and no test reads a page's storage",
       },
       { left: "the end of a long host staying in view (:373)" },
-      {
-        left: "the app frame's microphone and camera queries answering denied (:467-468): window.spec.ts asks for Notification and geolocation only",
-        cites: [DENIES_PERMISSIONS],
-      },
     ],
   },
   "electron/e2e/kitchen-sink.spec.ts": {

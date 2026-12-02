@@ -299,6 +299,13 @@ test.describe("the rebuilt app's window", () => {
       check: (await navigator.permissions.query({ name: "geolocation" })).state,
     }))
     expect(answers).toEqual({ request: "denied", check: "denied" })
+    // The microphone's and the camera's checks reach the session's handler
+    // as "media", which Electron's default handler grants.
+    const devices = await page.evaluate(async () => ({
+      microphone: (await navigator.permissions.query({ name: "microphone" })).state,
+      camera: (await navigator.permissions.query({ name: "camera" })).state,
+    }))
+    expect(devices).toEqual({ microphone: "denied", camera: "denied" })
   })
 
   test("keeps nothing in localStorage across a restart", async ({ launch }) => {
