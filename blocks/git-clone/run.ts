@@ -203,7 +203,9 @@ const gitQuery = (args: ReadonlyArray<string>, env: GitEnv) =>
 
 /**
  * How many lines git lists on standard output for `args`, counted as they
- * come, none held; undefined when git fails or can't be started.
+ * come, none held; undefined when git fails, can't be started, or doesn't
+ * end in QUERY_TIMEOUT_MS, as a `git status` doesn't while it reads a FIFO
+ * a checkout's `core.excludesFile` names. That git is then stopped.
  */
 const listed = (args: ReadonlyArray<string>, env: GitEnv) =>
   Effect.gen(function* () {
@@ -216,6 +218,7 @@ const listed = (args: ReadonlyArray<string>, env: GitEnv) =>
     )
     return (yield* proc.exitCode) === 0 ? count : undefined
   }).pipe(
+    Effect.timeout(QUERY_TIMEOUT_MS),
     Effect.scoped,
     Effect.orElseSucceed(() => undefined),
   )
@@ -442,6 +445,7 @@ const clone = (
           "The Repo Path must be a folder inside the repository, relative to its root, such as modules/vpc: not an absolute path, and with no .. part.",
         )
       const folder = input.paths.clone
+      const adopting = textOf(input.values, FIELD.adoptCheckout)
       const fs = yield* FileSystem
       const there = yield* fs.exists(folder)
       if (there) {
@@ -450,10 +454,19 @@ const clone = (
           return yield* failed(
             `${folder} is already there. Run the block again and choose Delete & Clone, to delete it and clone in its place, or Use existing, to use it as it is; or set Local Path to another folder.`,
           )
-        if (choice === "use") return useExisting(input, folder, url)
+        if (choice === "use")
+          return adopting === ""
+            ? useExisting(input, folder, url)
+            : Stream.concat(
+                Stream.make(
+                  log(
+                    `Adopt Checkout (${adopting}) is left aside: Use existing uses the folder already there, as it is, and adopts nothing.`,
+                  ),
+                ),
+                useExisting(input, folder, url),
+              )
       }
       // The checkout it adopts passes its checks before anything is deleted.
-      const adopting = textOf(input.values, FIELD.adoptCheckout)
       const adopted = adopting === "" ? undefined : yield* adoptable(input, adopting, folder, url)
       // Checked again here, at the delete, not only as the run started.
       if (there) yield* deleteCheckout(folder, input.roots.working)
@@ -540,6 +553,17 @@ const clone = (
       const done = Stream.unwrap(
         Effect.gen(function* () {
           if (!(yield* hasCommits(folder, env))) return yield* yield* noCommits(folder, env)
+          if (adopted !== undefined) {
+            const lacking = yield* unwritten(folder, env)
+            if (lacking === undefined)
+              return yield* failed(
+                `Runbooks could not check that the clone of ${adopting} checked out every file: git could not list the files missing from ${folder}.`,
+              )
+            if (lacking > 0)
+              return yield* failed(
+                `The clone of ${adopting} lacks ${lacking === 1 ? "1 file" : `${lacking} files`} its commits name: the checkout lacks their objects, as a partial clone does, so its clone can't check them out. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL.`,
+              )
+          }
           const files = yield* trackedFiles(folder, env)
           yield* Ref.set(kept, true)
           return Stream.fromIterable([
@@ -642,19 +666,34 @@ const overlaps = (a: string, b: string): boolean => {
 }
 
 /**
- * Whether the checkout is a partial clone, its config naming a promisor
- * remote (`remote.<name>.promisor`, or an older git's
- * `extensions.partialClone`): it lacks objects it fetches when it needs
- * them, and a local clone of it copies only the objects it has, then
- * checks out without the files it lacks, and git exits 0.
+ * Whether the checkout is a partial clone: it lacks objects it fetches
+ * when it needs them, and a local clone of it copies only the objects it
+ * has, then checks out without the files it lacks, and git exits 0. Either
+ * of two says so:
+ *
+ * - the config git reads there, every file of it, as git reads it: the
+ *   checkout's own, the files it includes (`include.path`), its worktree's
+ *   (`config.worktree`) and the user's, naming a promisor remote
+ *   (`remote.<name>.promisor`, or an older git's `extensions.partialClone`);
+ * - a pack fetched from a promisor remote, which git marks with a
+ *   `.promisor` file beside it, in `objects/pack`, whatever the config says.
+ *
+ * A clone that lacks objects all the same fails once it checks out
+ * (`unwritten`).
  */
 const isPartialClone = (folder: string, env: GitEnv) =>
+  Effect.gen(function* () {
+    if (yield* promisorConfig(folder, env)) return true
+    return yield* promisorPacks(folder, env)
+  })
+
+/** Whether the config git reads in `folder` names a promisor remote. */
+const promisorConfig = (folder: string, env: GitEnv) =>
   gitQuery(
     [
       "-C",
       folder,
       "config",
-      "--local",
       "--get-regexp",
       "^(extensions\\.partialclone|remote\\..*\\.promisor)$",
     ],
@@ -678,6 +717,41 @@ const isPartialClone = (folder: string, env: GitEnv) =>
     }),
   )
 
+/** Whether the checkout's `objects/pack` holds a pack a promisor remote sent (`*.promisor`). */
+const promisorPacks = (folder: string, env: GitEnv) =>
+  Effect.gen(function* () {
+    const cant = `Runbooks could not look for a partial clone's packs in ${folder}`
+    const { exitCode, stdout } = yield* gitQuery(
+      ["-C", folder, "rev-parse", "--path-format=absolute", "--git-path", "objects/pack"],
+      env,
+    ).pipe(Effect.mapError(() => failed(`${cant}: git could not say where they are.`)))
+    const packs = stdout.find((line) => line !== "")
+    if (exitCode !== 0 || packs === undefined)
+      return yield* failed(`${cant}: git could not say where they are (exit ${exitCode}).`)
+    const fs = yield* FileSystem
+    const names = yield* fs
+      .readdir(packs)
+      .pipe(
+        Effect.catchTag("FileReadError", (error) =>
+          Effect.flatMap(fs.exists(packs), (there) =>
+            there
+              ? Effect.fail(failed(`${cant}: ${errorMessage(error.cause)}`))
+              : Effect.succeed<string[]>([]),
+          ),
+        ),
+      )
+    return names.some((name) => name.endsWith(".promisor"))
+  })
+
+/**
+ * How many files the index of the clone at `folder` names that its checkout
+ * didn't write: none, unless the clone lacks their objects, which git
+ * reports as an error and still exits 0 (`unable to read sha1 file`). A
+ * file Repo Path leaves out isn't listed. Undefined when git can't tell.
+ */
+const unwritten = (folder: string, env: GitEnv) =>
+  listed(["-C", folder, "ls-files", "--deleted"], env)
+
 /** The gits a use of a checkout already on disk takes, and why it takes no older one. */
 interface GitFloor {
   /** Whether a git of this version will do. */
@@ -686,6 +760,8 @@ interface GitFloor {
   readonly needs: string
   /** What an older one does. */
   readonly why: string
+  /** What to do, said after the version found. */
+  readonly afterFound: string
 }
 
 /** A git that honours `safe.bareRepository`. */
@@ -694,14 +770,17 @@ const SAFE_GIT: GitFloor = {
     compareVersions(version, parseVersion(SAFE_BARE_REPOSITORY_GIT_VERSION) ?? []) >= 0,
   needs: `Git ${SAFE_BARE_REPOSITORY_GIT_VERSION} or later`,
   why: "older ones ignore the setting that keeps a folder's own config from running commands",
+  afterFound: "Update Git and try again.",
 }
 
 /**
  * The first release of each series of git that clones a checkout on disk
  * safely, the newest last: git 2.45.1, and the same fix in 2.39.4 to
  * 2.44.1 (CVE-2024-32021, CVE-2024-32004). Before it, a local clone of a
- * checkout made to may hardlink any file the person can read into the
- * clone's objects, or run a command.
+ * checkout made to do so may hardlink any file the person can read into
+ * the clone's objects, or run a command. A distribution may backport the fix
+ * to a release before these, such as Ubuntu 24.04's 2.43.0; Runbooks can
+ * tell only the version, so it refuses one all the same.
  */
 const LOCAL_CLONE_FIXED: ReadonlyArray<Version> = [
   [2, 39, 4],
@@ -723,7 +802,9 @@ const LOCAL_CLONE_GIT: GitFloor = {
           (version[0] === fixed[0] && version[1] === fixed[1])),
     ),
   needs: "Git 2.45.1 or later, or 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4 or 2.44.1 in its series",
-  why: "older ones may link a file you can read into the clone, or run a command, cloning a checkout made to",
+  why: "older ones, cloning a checkout made to do so, may link any file you can read into the clone, or run a command",
+  afterFound:
+    "It may have the fix backported, as a Linux distribution's Git can, but Runbooks can tell only its version. Update Git, or empty Adopt Checkout to clone from Git URL.",
 }
 
 /**
@@ -743,7 +824,7 @@ const requireSafeGit = (env: GitEnv, using = "Using a local checkout", floor = S
     if (found === null || version === null)
       return yield* failed(`${needs}, and Runbooks could not read the version of the git it found.`)
     if (!floor.meets(version))
-      return yield* failed(`${needs}: ${floor.why}. Found Git ${found}. Update Git and try again.`)
+      return yield* failed(`${needs}: ${floor.why}. Found Git ${found}. ${floor.afterFound}`)
   })
 
 /** How a checkout's checks (`checkedOut`) name what they check, and say what to do when it isn't one. */

@@ -336,7 +336,7 @@ test.describe("GitClone in the window", () => {
       const clone = (await adopt.getByLabel("Outputs").locator("dd").first().textContent()) ?? ""
       expect(path.relative(made, clone).startsWith("..")).toBe(true)
 
-      // The checkout's last commit, its origin, its objects hard-linked, and not its changes.
+      // The checkout's last commit, its origin, its objects copied, not linked, and not its changes.
       expect(fs.readFileSync(path.join(clone, "main.tf"), "utf8")).toBe("resource {}\n")
       expect(fs.existsSync(path.join(clone, "notes.txt"))).toBe(false)
       expect(fs.readFileSync(path.join(clone, ".git", "config"), "utf8")).toContain(
@@ -346,7 +346,8 @@ test.describe("GitClone in the window", () => {
         .readdirSync(path.join(clone, ".git", "objects"), { recursive: true, encoding: "utf8" })
         .map((file) => path.join(clone, ".git", "objects", file))
         .filter((file) => fs.statSync(file).isFile())
-      expect(objects.filter((file) => fs.statSync(file).nlink > 1).length).toBeGreaterThan(0)
+      expect(objects.length).toBeGreaterThan(0)
+      expect(objects.filter((file) => fs.statSync(file).nlink > 1)).toEqual([])
 
       // Nothing the checkout's config names ran, and its changes are still there.
       expect(fs.readdirSync(marks)).toEqual([])

@@ -52,6 +52,7 @@ describe("gitCloneArgs for a checkout on disk", () => {
         "clone",
         "--progress",
         "--local",
+        "--no-hardlinks",
         "--origin",
         "origin",
         "--no-checkout",

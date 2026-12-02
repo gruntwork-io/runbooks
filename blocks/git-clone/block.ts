@@ -66,6 +66,10 @@ const partsOf = (written: string): ReadonlyArray<string> => written.split(/[/\\]
 /** Whether a part goes up a folder: `..`, or a part Windows reads as one, such as `.. `. */
 const goesUp = (part: string): boolean => /^[. ]*\.\.[. ]*$/.test(part)
 
+/** Whether `written` is an absolute path, on Unix or Windows. */
+const isAbsolute = (written: string): boolean =>
+  /^[/\\]/.test(written) || /^[A-Za-z]:/.test(written)
+
 /**
  * What is wrong with `written` as a folder in the working folder, or
  * nothing: relative, never above the working folder, not the working
@@ -76,7 +80,7 @@ const notInWorkingFolder = (written: string): string | undefined => {
   const gitFolder = gitFolderPart(written)
   if (gitFolder !== undefined)
     return `it names ${gitFolder}, which git reads as a repository's own folder (.git): name another folder, such as infra-live`
-  if (/^[/\\]/.test(written) || /^[A-Za-z]:/.test(written))
+  if (isAbsolute(written))
     return "it is an absolute path: name a folder in the session's working folder, relative to it, such as infra-live"
   let depth = 0
   for (const part of partsOf(written)) {
@@ -96,6 +100,26 @@ const WorkingFolderPath = Schema.String.check(
     written.trim() === "" ? undefined : notInWorkingFolder(written),
   ),
 )
+
+/** Where a checkout outside the working folder goes instead: it is adopted. */
+const ADOPT_INSTEAD =
+  "A checkout anywhere else on this machine is adopted: choose Clone, and set Adopt Checkout, in Additional Settings, to its full path."
+
+/** A local checkout's prop: a folder prop, and an absolute one is told to adopt the checkout. */
+const CheckoutFolderPath = Schema.String.check(
+  Schema.makeFilter((written: string) => {
+    if (written.trim() === "") return undefined
+    const wrong = notInWorkingFolder(written)
+    return wrong !== undefined && isAbsolute(written) ? `${wrong}. ${ADOPT_INSTEAD}` : wrong
+  }),
+)
+
+/**
+ * Local Checkout's own check, as the person types it: an absolute path
+ * fails here, in GitClone's words, which say to adopt the checkout, before
+ * a run would fail on a path outside the working folder.
+ */
+const NOT_ABSOLUTE = "^(?![/\\\\]|[A-Za-z]:)"
 
 const GitCloneProps = Schema.Struct({
   /** Today's default title, "Clone Repository", is gone: every GitClone names itself. */
@@ -143,9 +167,9 @@ const GitCloneProps = Schema.Struct({
   ),
   /** A checkout already in the working folder. It starts the block on the local source. */
   prefilledRepoDir: Schema.optionalKey(
-    WorkingFolderPath.annotate({
+    CheckoutFolderPath.annotate({
       description:
-        "The form's starting Local Checkout: the top folder of a checkout already in the session's working folder, relative to it, refused as `prefilledLocalPath` is. One that holds a folder starts the block on the local source.",
+        "The form's starting Local Checkout: the top folder of a checkout already in the session's working folder, relative to it, refused as `prefilledLocalPath` is. One that holds a folder starts the block on the local source. A checkout anywhere else is adopted: the person sets Adopt Checkout to its full path.",
     }),
   ),
   /** The source the block starts on. Absent: `local` with `prefilledRepoDir`, else `clone`. */
@@ -247,9 +271,19 @@ const formOf = (p: GitCloneProps): FormSpec => ({
     ),
     textField(
       FIELD.localCheckout,
-      "The checkout's top folder, in the session's working folder, such as `infra-live`.",
+      "The checkout's top folder, in the session's working folder, relative to it, such as `infra-live`. A checkout anywhere else: choose Clone, and set Adopt Checkout to its full path.",
       p.prefilledRepoDir,
-      { required: true, ...onlyFor("local") },
+      {
+        required: true,
+        validations: [
+          {
+            kind: "regex",
+            message: `Local Checkout is a folder in the session's working folder, relative to it, such as infra-live. ${ADOPT_INSTEAD}`,
+            args: [NOT_ABSOLUTE],
+          },
+        ],
+        ...onlyFor("local"),
+      },
     ),
   ],
   sections: [{ name: SETTINGS, collapsed: true }],

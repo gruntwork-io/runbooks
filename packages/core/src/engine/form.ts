@@ -10,7 +10,7 @@
  * too (linked.ts), from what the form reads beyond its own fields
  * (`FormSources`).
  */
-import { Redacted, Result, Schema } from "effect"
+import { Function, Redacted, Result, Schema } from "effect"
 import type { BlockId, FormOutputDecls, TaskValues } from "@runbooks/blocks-core/contract"
 import {
   type Field,
@@ -71,9 +71,6 @@ export type Form = ReadonlyArray<Entry>
 /** A field nobody may change: a locked one, or a hidden one, which is locked too. */
 const isLocked = (field: Field): boolean => field.locked || field.hidden
 
-/** A field only the block's own view sets, in the window (`Field.setBy`). */
-const isSetByView = (field: Field): boolean => field.setBy === "view"
-
 /** A field with nothing for an agent to review: one nobody may change, or one an agent may not set. */
 const needsNoReview = (field: Field): boolean => isLocked(field) || field.setBy !== undefined
 
@@ -81,11 +78,34 @@ const needsNoReview = (field: Field): boolean => isLocked(field) || field.setBy 
 function refusalOf(field: Field, origin: Origin): string | undefined {
   if (isLocked(field)) return `"${field.name}" is read-only.`
   if (origin !== "agent") return undefined
-  if (isSetByView(field))
-    return `"${field.name}" is set by the block's view in the window, not by an agent.`
-  if (field.setBy === "person")
-    return `"${field.name}" is set by the person, in the window, not by an agent.`
-  return undefined
+  switch (field.setBy) {
+    case undefined:
+      return undefined
+    case "view":
+      return `"${field.name}" is set by the block's view in the window, not by an agent.`
+    case "person":
+      return `"${field.name}" is set by the person, in the window, not by an agent.`
+    default:
+      return Function.absurd(field.setBy)
+  }
+}
+
+/** Who may change a field, as the view shows it: nobody, the block's view, the person, or anyone. */
+function accessOf(field: Field): {
+  readonly readOnly?: "locked" | "view"
+  readonly setBy?: "person"
+} {
+  if (isLocked(field)) return { readOnly: "locked" as const }
+  switch (field.setBy) {
+    case undefined:
+      return {}
+    case "view":
+      return { readOnly: "view" as const }
+    case "person":
+      return { setBy: "person" as const }
+    default:
+      return Function.absurd(field.setBy)
+  }
 }
 
 /**
@@ -707,13 +727,7 @@ export const fieldViews = (form: Form, sources: FormSources): ReadonlyArray<Fiel
       ...(value === undefined ? {} : { value: visible(value) }),
       ...(field.default === undefined || field.sensitive ? {} : { default: field.default }),
       linkedDefault: !field.sensitive && isLinkedDefault(field),
-      ...(isLocked(field)
-        ? { readOnly: "locked" as const }
-        : isSetByView(field)
-          ? { readOnly: "view" as const }
-          : field.setBy === "person"
-            ? { setBy: "person" as const }
-            : {}),
+      ...accessOf(field),
       ...(error === undefined ? {} : { error }),
       validations: field.validations,
       reviewed: reviewed || needsNoReview(field),

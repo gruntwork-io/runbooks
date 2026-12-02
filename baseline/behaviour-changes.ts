@@ -186,8 +186,9 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   /**
    * GitClone's "What changed" (blocks/git-clone/docs.mdx), under the same
    * ruling. A checkout at any other path is adopted, as the human ruled
-   * 2026-12-02: "1. GitClone: adopt an existing checkout from any path: B:
-   * adopt by a fast local clone into the session folder".
+   * 2026-12-02. The decision form's item was "1. GitClone: adopt an
+   * existing checkout from any path"; the human's answer was "B: adopt by
+   * a fast local clone into the session folder".
    */
   localCheckout: {
     before: "GitClone's local checkout takes any folder, an absolute path included",

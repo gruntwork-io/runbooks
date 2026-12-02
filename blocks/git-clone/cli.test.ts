@@ -26,23 +26,27 @@ setDefaultTimeout(60_000)
 
 /**
  * `runbooks test` on the runbook folder `runbook`, in `home` (a new one when
- * not given), with FORGE set to `forge`. It doesn't block this process, so
- * a host the test serves answers it.
+ * not given), with FORGE set to `forge`, and `flags` after the folder. It
+ * doesn't block this process, so a host the test serves answers it.
  */
-const runbooksTest = (runbook: string, options: { home?: string; forge?: string } = {}) => {
+const runbooksTest = (
+  runbook: string,
+  options: { home?: string; forge?: string; flags?: ReadonlyArray<string> } = {},
+) => {
   const home = options.home ?? nodeFs.mkdtempSync(nodePath.join(folder, "home-"))
   const tmp = nodeFs.mkdtempSync(nodePath.join(folder, "tmp-"))
   const child = spawn(
     "/bin/bash",
     [
       "-c",
-      'exec env -i PATH="$PATH" HOME="$1" TMPDIR="$4" FORGE="$5" GIT_CONFIG_NOSYSTEM=1 BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 bun "$2" test "$3"',
+      'exec env -i PATH="$PATH" HOME="$1" TMPDIR="$4" FORGE="$5" GIT_CONFIG_NOSYSTEM=1 BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 bun "$2" test "$3" "${@:6}"',
       "-",
       home,
       MAIN,
       runbook,
       tmp,
       options.forge ?? "",
+      ...(options.flags ?? []),
     ],
     { timeout: 60_000 },
   )
@@ -233,7 +237,7 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
       ],
       { cwd, stdio: "pipe" },
     )
-  /** Every file under `dir`, by its path from there, with what it holds. */
+  /** Every file under `dir`, by its path from there, with its mode and what it holds. */
   const snapshot = (dir: string) =>
     Object.fromEntries(
       nodeFs
@@ -241,7 +245,10 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
         .sort()
         .map((file) => nodePath.join(dir, file))
         .filter((file) => nodeFs.lstatSync(file).isFile())
-        .map((file) => [nodePath.relative(dir, file), nodeFs.readFileSync(file, "base64")]),
+        .map((file) => [
+          nodePath.relative(dir, file),
+          `${nodeFs.lstatSync(file).mode.toString(8)} ${nodeFs.readFileSync(file, "base64")}`,
+        ]),
     )
 
   it("runs adopt as its runbook_test.yml says: a path that isn't a full one, and one with no checkout, fail before any clone", async () => {
@@ -253,7 +260,104 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
     expect(nodeFs.readdirSync(home)).toEqual([])
   })
 
-  it("clones its commits into the working folder with its origin, not its changes, runs nothing its config names, and writes nothing in it", async () => {
+  it("refuses a partial clone however it says so, and fails a clone that lacks objects with no sign of one, cloning nothing that stays", async () => {
+    // A repository on disk that serves partial clones, and a sparse partial clone of it, which
+    // lacks mod/m.txt's object: checking it out would fetch it from its promisor remote.
+    const served = nodePath.join(folder, "served")
+    nodeFs.mkdirSync(nodePath.join(served, "mod"), { recursive: true })
+    git(served, "init", "-q", "-b", "main")
+    git(served, "config", "uploadpack.allowFilter", "true")
+    nodeFs.writeFileSync(nodePath.join(served, "a.txt"), "a\n")
+    nodeFs.writeFileSync(nodePath.join(served, "mod", "m.txt"), "m\n")
+    git(served, "add", ".")
+    git(served, "commit", "-qm", "First commit")
+    /** A sparse partial clone of `served` at `name`, its origin Git URL's, as `say` leaves its config. */
+    const partial = (name: string, say: (at: string) => void) => {
+      const at = nodePath.join(folder, name)
+      git(
+        folder,
+        "clone",
+        "-q",
+        "--no-local",
+        "--filter=blob:none",
+        "--sparse",
+        `file://${served}`,
+        at,
+      )
+      git(at, "config", "--unset", "remote.origin.promisor")
+      git(at, "config", "--unset", "remote.origin.partialclonefilter")
+      git(at, "remote", "set-url", "origin", URL)
+      say(at)
+      return at
+    }
+    const packsOf = (at: string) => nodePath.join(at, ".git", "objects", "pack")
+    /** Its packs unmarked: only its config, if anything, says it is a partial clone. */
+    const unmarked = (at: string) => {
+      for (const file of nodeFs.readdirSync(packsOf(at)))
+        if (file.endsWith(".promisor")) nodeFs.rmSync(nodePath.join(packsOf(at), file))
+    }
+    const checkouts = {
+      // The promisor in a file the checkout's config includes, which `config --local` skips.
+      included: partial("partial-included", (at) => {
+        nodeFs.writeFileSync(
+          nodePath.join(at, ".git", "promisor"),
+          '[remote "origin"]\n\tpromisor = true\n',
+        )
+        git(at, "config", "include.path", "promisor")
+        unmarked(at)
+      }),
+      // The promisor in its worktree's config.
+      worktree: partial("partial-worktree", (at) => {
+        git(at, "config", "extensions.worktreeConfig", "true")
+        git(at, "config", "--worktree", "remote.origin.promisor", "true")
+        unmarked(at)
+      }),
+      // No promisor in any config: only the packs it fetched say so.
+      packs: partial("partial-packs", () => {}),
+      // No sign at all: it lacks mod/m.txt's object all the same.
+      lacking: partial("partial-lacking", unmarked),
+    }
+    const { out, home } = await runbooksTest(
+      runbookOf("adopt-partial", {
+        "runbook.mdx": nodeFs.readFileSync(nodePath.join(testdata("adopt"), "runbook.mdx"), "utf8"),
+        "runbook_test.yml": [
+          "version: 1",
+          "settings:",
+          "  use_temp_working_dir: true",
+          "tests:",
+          ...Object.entries(checkouts).flatMap(([name, at]) => [
+            `  - name: ${name}`,
+            "    inputs:",
+            `      adopt.adoptCheckout: ${JSON.stringify(at)}`,
+            "    steps:",
+            "      - block: adopt",
+            "        expect: fail",
+            "        assertions:",
+            "          - type: dir_not_exists",
+            "            path: ../infra",
+          ]),
+          "",
+        ].join("\n"),
+      }),
+      { flags: ["--output", "json"] },
+    )
+    const report = JSON.parse(out) as {
+      outcome: string
+      runbooks: Array<{ tests: Array<{ name: string; steps: Array<{ message?: string }> }> }>
+    }
+    const said = Object.fromEntries(
+      (report.runbooks[0]?.tests ?? []).map((test) => [test.name, test.steps[0]?.message ?? ""]),
+    )
+    expect(report.outcome).toBe("passed")
+    for (const name of ["included", "worktree", "packs"] as const)
+      expect(said[name], name).toContain(`${checkouts[name]} is a partial clone`)
+    expect(said.lacking).toContain(
+      `The clone of ${checkouts.lacking} lacks 1 file its commits name`,
+    )
+    expect(nodeFs.readdirSync(home)).toEqual([])
+  })
+
+  it("clones its commits into the working folder with its origin, not its changes, runs nothing its config names, and writes nothing in it, nor does a script in the clone", async () => {
     const mine = nodePath.join(folder, "mine")
     const marks = nodePath.join(folder, "marks")
     const hooks = nodePath.join(folder, "hooks")
@@ -299,6 +403,8 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
 
     const { code, out, home } = await runbooksTest(
       runbookOf("adopt-hostile", {
+        // Its `writable` makes the clone's files writable: had the clone hard-linked the
+        // checkout's objects, it would change their modes in the checkout too.
         "runbook.mdx": nodeFs.readFileSync(nodePath.join(testdata("adopt"), "runbook.mdx"), "utf8"),
         "runbook_test.yml": [
           "version: 1",
@@ -331,6 +437,7 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
           "          - type: file_not_contains",
           "            path: ../infra/.git/config",
           `            contains: ${JSON.stringify(mine)}`,
+          "      - block: writable",
           "",
         ].join("\n"),
       }),
