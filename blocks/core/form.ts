@@ -136,11 +136,13 @@ export const Field = Schema.Struct({
   /**
    * Who sets it, when not whoever fills in the form. `view`: the block's
    * own view, in the window, as an Iframe's page sets its outputs. The
-   * window's form draws it read-only, an agent may not set it, and it needs
-   * no agent's review, as a locked field needs none. Absent: whoever
-   * `locked` and `hidden` allow.
+   * window's form draws it read-only. `person`: the person, in the
+   * window's form, as for a path on their machine an agent must not
+   * choose, such as the checkout GitClone adopts. Either way an agent may
+   * not set it, and it needs no agent's review, as a locked field needs
+   * none. Absent: whoever `locked` and `hidden` allow.
    */
-  setBy: Schema.optionalKey(Schema.Literal("view")),
+  setBy: Schema.optionalKey(Schema.Literals(["view", "person"])),
   /** Shown only while each named field holds one of the listed values. */
   showWhen: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
   /**

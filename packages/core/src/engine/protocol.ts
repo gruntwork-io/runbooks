@@ -400,9 +400,17 @@ export const FieldView = Schema.Struct({
    * error; no block in the registry inherits a field yet, so the engine
    * never sends it. `view`: the block's own view sets it, in the window
    * (`Field.setBy`), and an agent's `SetValues` on it is rejected. Absent
-   * when a person or an agent may change it.
+   * when a person may change it, and an agent too unless `setBy` says
+   * otherwise.
    */
   readOnly: Schema.optionalKey(Schema.Literals(["locked", "inherited", "view"])),
+  /**
+   * `person`: only the person sets it, in the window's form, which draws
+   * it as any other field, as for a path on their machine that an agent
+   * must not choose (`Field.setBy`). An agent's `SetValues` on it is
+   * rejected. Absent when an agent may set it, or the field is read-only.
+   */
+  setBy: Schema.optionalKey(Schema.Literal("person")),
   error: Schema.optionalKey(Schema.String),
   validations: Schema.Array(Validation),
   /** An agent set or confirmed it. A default nobody looked at is unreviewed. */
