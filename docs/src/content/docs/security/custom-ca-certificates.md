@@ -7,7 +7,7 @@ Some organizations sign their servers' certificates with a private certificate a
 
 Runbooks already trusts the CAs in your operating system's trust store. If your IT team installed the CA there, you don't need to do anything else. On macOS, the certificate must be set to **Always Trust** in Keychain Access. Add a custom CA certificate when you have the CA as a file instead.
 
-Runbooks reads the trust store when it starts, and again when you choose **Check again** on a sign-in block, or when a GitHub or GitLab sign-in, or a pull or merge request a block opens, fails on a certificate no authority it trusts signed, before it shows the error. So a CA installed there while Runbooks is running needs no restart. **Check again** on an AWS, Google Cloud or Azure sign-in block also reconnects the block with the CAs Runbooks found there. Until runbooks-plugins 0.3.2, the Azure CLI that the Azure block runs then trusts those CAs, and a custom CA, in place of its public ones, not beside them. If Runbooks can't read the store again, the error says so, and a restart picks the CA up.
+Runbooks reads the trust store when it starts, and again when you choose **Check again** on a sign-in block, or when a GitHub or GitLab sign-in, or a pull or merge request a block opens, fails on a certificate no authority it trusts signed, before it shows the error. So a CA installed there while Runbooks is running needs no restart. **Check again** on an AWS, Google Cloud or Azure sign-in block also reconnects the block with the CAs Runbooks found there. The Azure CLI that the Azure block runs trusts them, and a custom CA, beside the operating system's CAs. If Runbooks can't read the store again, the error says so, and a restart picks the CA up.
 
 ## Add a custom CA certificate
 
@@ -35,7 +35,7 @@ NODE_EXTRA_CA_CERTS=/path/to/corp-ca.pem runbooks mcp
 
 | Connection | Trusts the custom CA |
 |------------|----------------------|
-| Runbooks' own connections: the GitHub and GitLab APIs, signing in, AWS and Google Cloud | Yes |
+| Runbooks' own connections: the GitHub and GitLab APIs, signing in, AWS, Google Cloud and Azure | Yes |
 | git over HTTPS, in blocks and in scripts | Yes |
 | Scripts, and the tools they run that read one of the [variables below](#environment-variables-for-scripts) | Yes |
 | Go programs, such as OpenTofu, Terraform, Terragrunt, `gh` and `glab` | On Linux, yes. On macOS and Windows, only builds made with Go 1.27 or later, such as OpenTofu 1.13. [Older builds](#older-go-programs-on-macos-and-windows) use only the OS trust store. |
