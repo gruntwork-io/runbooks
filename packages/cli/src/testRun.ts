@@ -639,7 +639,10 @@ const runBlock = (
       .RunBlock({
         session: s.session,
         block,
-        ...(step.existing_folder === undefined ? {} : { existingFolder: step.existing_folder }),
+        // Sent ahead, with no folder's path: a test answers whatever folder the run meets.
+        ...(step.existing_folder === undefined
+          ? {}
+          : { existingFolder: { choice: step.existing_folder } }),
       })
       // An agent driving the test case over MCP may be refused a run a person may make.
       .pipe(Effect.catchIf(isForbidden, (forbidden) => Effect.succeed(forbidden)))
@@ -694,6 +697,9 @@ const runBlock = (
           // A test sends no next run's version, so the engine never refuses its run as changed.
           case "NextRunChanged":
             return { actual: "fail", message: "The block's next run changed.", view }
+          // A test's answer names no folder, so the engine never refuses it as gone.
+          case "ExistingFolderGone":
+            return { actual: "fail", message: "The folder the run asked about is gone.", view }
         }
       }
       case "Started": {

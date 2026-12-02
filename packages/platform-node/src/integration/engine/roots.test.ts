@@ -106,6 +106,51 @@ describe("the engine's roots, on the real filesystem", () => {
     )
   })
 
+  it("deletes, on disk, only the folder the person answered about: a stale answer asks again, and a second client's delete after a use deletes nothing", async () => {
+    const file = nodePath.join(root, "rb", "runbook.mdx")
+    nodeFs.writeFileSync(file, '<Clone id="clone" label="clone" fresh />')
+    await withRootsSession(
+      { file, workingFolders: nodePath.join(root, "work"), fileSystem: NodeFileSystemLive },
+      (rb) =>
+        Effect.gen(function* () {
+          const repo = nodePath.join(rb.working, "repo")
+          const repoB = nodePath.join(rb.working, "repo-b")
+          const marker = (folder: string) => nodePath.join(folder, "marker.txt")
+          for (const folder of [repo, repoB]) {
+            nodeFs.mkdirSync(folder, { recursive: true })
+            nodeFs.writeFileSync(marker(folder), "kept")
+          }
+          expect(yield* rb.ask("clone")).toEqual({ _tag: "ExistingFolder", path: repo })
+          // The folder changed after the question: its answer asks about the new one.
+          yield* rb.set("clone", { localPath: "repo-b" })
+          expect(yield* rb.ask("clone", "delete", repo)).toEqual({
+            _tag: "ExistingFolder",
+            path: repoB,
+          })
+          expect([marker(repo), marker(repoB)].map((at) => nodeFs.existsSync(at))).toEqual([
+            true,
+            true,
+          ])
+          // One client uses repo-b; another's delete, answering the same question after, asks again.
+          expect((yield* rb.ask("clone", "use", repoB))._tag).toBe("Started")
+          expect((yield* rb.wait("clone")).block.status).toEqual({
+            _tag: "Done",
+            outcome: "success",
+          })
+          expect(yield* rb.ask("clone", "delete", repoB)).toEqual({
+            _tag: "ExistingFolder",
+            path: repoB,
+          })
+          expect(nodeFs.existsSync(marker(repoB))).toBe(true)
+          // Answered, the delete deletes repo-b, and only repo-b.
+          expect((yield* rb.ask("clone", "delete", repoB))._tag).toBe("Started")
+          yield* rb.wait("clone")
+          expect(nodeFs.existsSync(repoB)).toBe(false)
+          expect(nodeFs.readFileSync(marker(repo), "utf8")).toBe("kept")
+        }),
+    )
+  })
+
   // Row 4u (runbooks-reviewer on #831): a link a cloned repository holds
   // can lead a path a block names into the repository's `.git`, where a file
   // written becomes config, or a hook git runs at the next commit.

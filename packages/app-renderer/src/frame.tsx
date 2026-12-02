@@ -112,6 +112,7 @@ import {
   type BlockAction,
   type BlockView,
   type DocumentBlock,
+  type ExistingFolder,
   fieldLabel,
   type Instruction,
   type OutputView,
@@ -1173,11 +1174,7 @@ function TaskView({
       {view?.existingFolder === undefined ? (
         <Actions buttons={buttonsFor(view?.actions ?? [], { ...LABELS.task, run })} act={act} />
       ) : (
-        <ExistingFolderQuestion
-          path={view.existingFolder.path}
-          run={runWords(view).run}
-          act={act}
-        />
+        <ExistingFolderQuestion folder={view.existingFolder} run={runWords(view).run} act={act} />
       )}
       {view === undefined ? null : (
         <LogView block={view.block} page={view.log} status={view.status} runbook={runbook} />
@@ -1196,11 +1193,11 @@ function TaskView({
  * were. Each is the engine's: a run with `existingFolder`, or CancelBlock.
  */
 function ExistingFolderQuestion({
-  path,
+  folder: { path, origin },
   run,
   act,
 }: {
-  readonly path: string
+  readonly folder: ExistingFolder
   /** The block's word for its run, after Delete &. */
   readonly run: string
   readonly act: (request: ViewRequest) => void
@@ -1210,17 +1207,24 @@ function ExistingFolderQuestion({
       <p>
         <strong>The folder is already there</strong>
       </p>
+      {origin === "agent" ? (
+        <p>
+          An AI agent asks to run this block. Your answer approves its run, which runs on this
+          machine with your credentials.
+        </p>
+      ) : null}
       <p>
         <code>{path}</code> is already there. Delete &amp; {run} deletes it, and any changes made to
         its files are lost. Use existing keeps it as it is, as the run's result. Cancel leaves the
         folder and the block as they are.
       </p>
       <div className="block-actions">
+        {/* Each answer names the folder it was given for: the engine asks again if that changed. */}
         <Button
           type="button"
           variant="destructive"
           size="sm"
-          onClick={() => act({ _tag: "RunBlock", existingFolder: "delete" })}
+          onClick={() => act({ _tag: "RunBlock", existingFolder: { choice: "delete", path } })}
         >
           Delete &amp; {run}
         </Button>
@@ -1228,7 +1232,7 @@ function ExistingFolderQuestion({
           type="button"
           variant="outline"
           size="sm"
-          onClick={() => act({ _tag: "RunBlock", existingFolder: "use" })}
+          onClick={() => act({ _tag: "RunBlock", existingFolder: { choice: "use", path } })}
         >
           Use existing
         </Button>

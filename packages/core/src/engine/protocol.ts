@@ -503,12 +503,12 @@ export const Approval = Schema.Struct({
    */
   nextRunVersion: Schema.optionalKey(NextRunVersion),
   /**
-   * For a run the agent said what to do with its folder for, if it is
-   * already there (`RunBlock`'s `existingFolder`): what it said, so the
-   * person approves that. An agent only ever says `use`. Absent for any
-   * other approval.
+   * For a run the agent said to `use` its folder for, if it is already
+   * there (`RunBlock`'s `existingFolder`), so the person approves that. An
+   * agent's `delete` is `Forbidden`, so no approval says it. Absent for
+   * any other approval.
    */
-  existingFolder: Schema.optionalKey(ExistingFolderChoice),
+  existingFolder: Schema.optionalKey(Schema.Literal("use")),
 }).check(
   Schema.makeFilter(
     (approval: {
@@ -540,8 +540,40 @@ export type BlockAction = typeof BlockAction.Type
  * (`TaskBlock.makesRepository` in the block contract), as the block asks
  * the person what to do with it (`BlockSummary.existingFolder`).
  */
-export const ExistingFolder = Schema.Struct({ path: AbsolutePath })
+export const ExistingFolder = Schema.Struct({
+  path: AbsolutePath,
+  /**
+   * Who asked for the run that met the folder. An agent's question is
+   * also its approval: the person's answer starts the run the agent asked
+   * for, so a window says an agent asked. It goes when agent access is
+   * turned off, as an approval does.
+   */
+  origin: Origin,
+})
 export type ExistingFolder = typeof ExistingFolder.Type
+
+/**
+ * What a run says to do with the folder it makes, if it is already there
+ * (`RunBlock`'s `existingFolder`). `path` is the folder the question the
+ * client answers showed (`ExistingFolder.path`), as a run's
+ * `nextRunVersion` is the next run it showed: the answer holds only while
+ * the block asks about that folder, and the run would make it now.
+ * Without `path`, the answer is sent ahead, for whatever folder the run
+ * meets, as the test CLI's `existing_folder` is.
+ */
+export const ExistingFolderAnswer = Schema.Struct({
+  choice: ExistingFolderChoice.annotate({
+    description:
+      "delete: delete the folder and run (the person's only: an agent's is Forbidden, deletesFolder). use: use the folder as it is, as the run's result.",
+  }),
+  path: Schema.optionalKey(
+    AbsolutePath.annotate({
+      description:
+        "The folder the block asks about (get_block's existingFolder.path): the answer is to that question, and refused if the block no longer asks it. Leave it out to answer ahead, for whatever folder the run meets.",
+    }),
+  ),
+})
+export type ExistingFolderAnswer = typeof ExistingFolderAnswer.Type
 
 export const BlockSummary = Schema.Struct({
   /** Normalized: hyphens become underscores. */
@@ -556,13 +588,14 @@ export const BlockSummary = Schema.Struct({
   approval: Schema.optionalKey(Approval),
   /**
    * Present while a task waits for the person to say what to do with the
-   * folder its run makes, which is already there. A RunBlock that says
-   * `existingFolder` answers it: `delete` (a person's only) or `use`.
-   * CancelBlock withdraws it, and the block is as it was before. It goes
-   * too, as an approval does, once the block would no longer start as it
-   * was asked: it ran, was reset or reloaded, a value or an output it
-   * reads changed, or it is blocked or hidden. While it is here, the
-   * block's actions hold `cancel`. A session saves none.
+   * folder its run makes, which is already there. A RunBlock whose
+   * `existingFolder` names this `path` answers it: `delete` (a person's
+   * only) or `use`. CancelBlock withdraws it, and the block is as it was
+   * before. It goes too, as an approval does, once the block would no
+   * longer start as it was asked: it ran, was reset or reloaded, a value
+   * or an output it reads changed, or it is blocked or hidden. An agent's
+   * goes when agent access is turned off. While it is here, the block's
+   * actions hold `cancel`. A session saves none.
    */
   existingFolder: Schema.optionalKey(ExistingFolder),
   actions: Schema.Array(BlockAction),
@@ -1614,6 +1647,14 @@ export const Refusal = Schema.Union([
    * is asked approval.
    */
   Schema.TaggedStruct("NextRunChanged", {}),
+  /**
+   * The run answered the question about a folder (`existingFolder.path`)
+   * when no folder is in its way now: that folder is gone, or the run now
+   * makes another folder, which isn't there. Nothing started, and the
+   * block's question, if it had one, goes. Run it again: it asks about
+   * any folder in its way then.
+   */
+  Schema.TaggedStruct("ExistingFolderGone", {}),
 ])
 export type Refusal = typeof Refusal.Type
 
@@ -1630,9 +1671,12 @@ export const RunResult = Schema.Union([
   Schema.TaggedStruct("Refused", { reason: Refusal }),
   /**
    * Nothing started: the folder the run makes is already there, and the
-   * RunBlock didn't say what to do with it (`existingFolder`). The block
-   * asks the person (`BlockSummary.existingFolder`). Answered only once
-   * nothing refuses the run, and before an agent's run is asked approval.
+   * RunBlock didn't say what to do with it (`existingFolder`), or answered
+   * a question the block no longer asks about it: one about another
+   * folder, or one cancelled, reset, or answered by another client. The
+   * block asks the person (`BlockSummary.existingFolder`). Answered only
+   * once nothing refuses the run, and before an agent's run is asked
+   * approval.
    */
   Schema.TaggedStruct("ExistingFolder", { path: AbsolutePath }),
 ])
@@ -3002,13 +3046,22 @@ export class RunBlock extends Rpc.make("RunBlock", {
     /**
      * For a task that makes its repository's folder: what to do with that
      * folder if it is already there, `delete` it and run, or `use` it as
-     * the run's result. It answers the block's `existingFolder`, and may be
-     * sent before there is one: it is done only if the folder is there.
-     * Without it, a run that meets the folder starts nothing
+     * the run's result (`ExistingFolderAnswer`). With a `path`, it answers
+     * the block's `existingFolder` about that folder, and only while the
+     * block asks it and the run would make that folder now; otherwise the
+     * block asks again (`RunResult.ExistingFolder`), or, with no folder in
+     * the way, the run is refused `ExistingFolderGone`. Without a `path`,
+     * it is sent ahead, and done only if the run finds a folder there.
+     * Without `existingFolder`, a run that meets the folder starts nothing
      * (`RunResult.ExistingFolder`). An agent's `delete` is `Forbidden`
      * (`deletesFolder`), whatever the block: only a person deletes a folder.
      */
-    existingFolder: Schema.optionalKey(ExistingFolderChoice),
+    existingFolder: Schema.optionalKey(
+      ExistingFolderAnswer.annotate({
+        description:
+          "What to do with the folder the run makes if it is already there. Only the person deletes a folder: an agent's delete is Forbidden.",
+      }),
+    ),
   },
   success: RunResult,
   error: StartError,

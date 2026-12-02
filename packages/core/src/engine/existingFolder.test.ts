@@ -3,10 +3,13 @@
  * that folder is already there: the engine starts nothing and the block
  * asks the person (`BlockSummary.existingFolder`) until a run answers,
  * CancelBlock withdraws it, or it no longer holds. The run is told the
- * answer (`TaskInput.existingFolder`). An agent never deletes.
+ * answer (`TaskInput.existingFolder`), and the toy Clone deletes the folder
+ * when told to, as GitClone does. An answer that names a folder holds only
+ * while the block asks about that folder. An agent never deletes, and a
+ * question its run met says so.
  */
 import { describe, expect, it } from "bun:test"
-import { Effect, Fiber, Layer, Option, Schema } from "effect"
+import { Clock, Effect, Fiber, Layer, Option, Schema } from "effect"
 import { BlockId, PathOutsideRoot } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
@@ -16,30 +19,35 @@ import {
   type UseRootsSession,
   withRootsSession,
 } from "../test-utils/rootSessions.ts"
-import { Caller, Forbidden } from "./protocol.ts"
+import { Caller, Forbidden, type RunResult } from "./protocol.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
 
 const done: BlockStatus = { _tag: "Done", outcome: "success" }
+const gone: RunResult = { _tag: "Refused", reason: { _tag: "ExistingFolderGone" } }
 
 /**
  * A trusted session of `runbook`, over an in-memory file system the test
- * reaches too, with agent access on, and an agent's runs approved first
- * only when `confirmAgentRuns` says so.
+ * reaches too (`reach` gives the engine another view of it), with agent
+ * access on, and an agent's runs approved first only when
+ * `confirmAgentRuns` says so.
  */
 const withSession = <A, E>(
   runbook: string,
   use: (rb: RootsSession, fs: FileSystemShape) => ReturnType<UseRootsSession<A, E>>,
-  confirmAgentRuns = false,
+  options: {
+    readonly confirmAgentRuns?: boolean
+    readonly reach?: (fs: FileSystemShape) => FileSystemShape
+  } = {},
 ) => {
   const fs = testFileSystem({ [RUNBOOK]: runbook })
   return withRootsSession(
     {
       file: RUNBOOK,
       workingFolders: "/work",
-      fileSystem: Layer.succeed(FileSystem, fs),
-      settings: { agentAccess: true, confirmAgentRuns },
+      fileSystem: Layer.succeed(FileSystem, options.reach?.(fs) ?? fs),
+      settings: { agentAccess: true, confirmAgentRuns: options.confirmAgentRuns ?? false },
     },
     (rb) => use(rb, fs),
   )
@@ -50,6 +58,24 @@ const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
   Effect.provideService(command, Caller, { origin: "agent" })
 
 const FRESH = '<Clone id="clone" label="clone" fresh />'
+
+/** Makes `folder` with a file in it that no run makes, and gives that file's path. */
+const marked = (fs: FileSystemShape, folder: string) =>
+  Effect.gen(function* () {
+    yield* fs.mkdir(folder, { recursive: true })
+    yield* fs.writeFile(`${folder}/marker.txt`, "kept")
+    return `${folder}/marker.txt`
+  }).pipe(Effect.orDie)
+
+/** The session's `ExistingFolderChanged` events, each the folder it says, or undefined once withdrawn. */
+const questionsOf = (rb: RootsSession, block = "clone") =>
+  Effect.map(rb.events, (events) =>
+    events.flatMap(({ event }) =>
+      event._tag === "ExistingFolderChanged" && event.block === blockId(block)
+        ? [event.existingFolder]
+        : [],
+    ),
+  )
 
 describe("a run whose folder is already there", () => {
   it("starts nothing, and the block asks what to do with the folder, keeping its status", async () => {
@@ -62,48 +88,35 @@ describe("a run whose folder is already there", () => {
 
         expect(yield* rb.ask("clone")).toEqual({ _tag: "ExistingFolder", path: folder })
         const view = yield* rb.view("clone")
-        expect(view.existingFolder).toEqual({ path: folder })
+        expect(view.existingFolder).toEqual({ path: folder, origin: "person" })
         expect(view.status).toEqual(done)
         expect(view.actions).toContain("cancel")
         expect(view.actions).toContain("run")
         expect(rb.seen.size).toBe(0)
-        const asked = (yield* rb.events).flatMap(({ event }) =>
-          event._tag === "ExistingFolderChanged" ? [event] : [],
-        )
-        expect(asked).toEqual([
-          {
-            _tag: "ExistingFolderChanged",
-            block: blockId("clone"),
-            existingFolder: { path: folder },
-          },
-        ])
+        expect(yield* questionsOf(rb)).toEqual([{ path: folder, origin: "person" }])
         // Asked again, the same: one question, logged once.
         expect(yield* rb.ask("clone")).toEqual({ _tag: "ExistingFolder", path: folder })
-        expect(
-          (yield* rb.events).filter(({ event }) => event._tag === "ExistingFolderChanged"),
-        ).toHaveLength(1)
+        expect(yield* questionsOf(rb)).toHaveLength(1)
       }),
     )
   })
 
-  it("runs with delete or use when the person says so, and the question goes", async () => {
+  it("runs with delete or use when the person answers the question about that folder, and the question goes; delete deletes it", async () => {
     for (const choice of ["delete", "use"] as const)
       await withSession(FRESH, (rb, fs) =>
         Effect.gen(function* () {
           const folder = `${rb.working}/repo`
-          yield* fs.mkdir(folder, { recursive: true }).pipe(Effect.orDie)
+          const marker = yield* marked(fs, folder)
           expect(yield* rb.ask("clone")).toEqual({ _tag: "ExistingFolder", path: folder })
 
-          expect((yield* rb.ask("clone", choice))._tag).toBe("Started")
+          expect((yield* rb.ask("clone", choice, folder))._tag).toBe("Started")
           const ended = yield* rb.wait("clone")
           expect(ended.block.status).toEqual(done)
           expect(ended.block.existingFolder).toBeUndefined()
           expect(ended.block.actions).not.toContain("cancel")
           expect(rb.seen.get("clone")?.existingFolder).toEqual(Option.some(choice))
-          const changes = (yield* rb.events).flatMap(({ event }) =>
-            event._tag === "ExistingFolderChanged" ? [event.existingFolder] : [],
-          )
-          expect(changes).toEqual([{ path: folder }, undefined])
+          expect(yield* fs.exists(marker)).toBe(choice === "use")
+          expect(yield* questionsOf(rb)).toEqual([{ path: folder, origin: "person" }, undefined])
         }),
       )
   })
@@ -146,6 +159,27 @@ describe("a run whose folder is already there", () => {
     )
   })
 
+  it("goes when the runbook is reloaded, even when only another block's label changed", async () => {
+    const other = (label: string) =>
+      `${FRESH}\n\n<Touch id="other" label="${label}" root="working" path="notes.txt" />`
+    await withSession(other("other"), (rb, fs) =>
+      Effect.gen(function* () {
+        const folder = `${rb.working}/repo`
+        yield* fs.mkdir(folder, { recursive: true }).pipe(Effect.orDie)
+        expect((yield* rb.ask("clone"))._tag).toBe("ExistingFolder")
+
+        yield* fs.writeFile(RUNBOOK, other("renamed")).pipe(Effect.orDie)
+        yield* rb.reload
+        expect((yield* rb.view("clone")).existingFolder).toBeUndefined()
+        expect(yield* questionsOf(rb)).toEqual([{ path: folder, origin: "person" }, undefined])
+        // Asked again, the block asks again, and the answer to that question holds.
+        expect(yield* rb.ask("clone")).toEqual({ _tag: "ExistingFolder", path: folder })
+        expect((yield* rb.ask("clone", "use", folder))._tag).toBe("Started")
+        expect((yield* rb.wait("clone")).block.status).toEqual(done)
+      }),
+    )
+  })
+
   it("runs at once, told nothing, when the folder isn't there; an answer sent ahead is passed on", async () => {
     await withSession(FRESH, (rb) =>
       Effect.gen(function* () {
@@ -169,12 +203,12 @@ describe("a run whose folder is already there", () => {
     )
   })
 
-  it("is not asked of a folder outside the working folder: the run fails as it would, before anything is deleted", async () => {
+  it("is not asked of a folder outside the working folder: the run fails as it would, before anything is deleted, and an answer naming it is refused", async () => {
     await withSession(
       '<Clone id="clone" label="clone" fresh localPath="../elsewhere" />',
       (rb, fs) =>
         Effect.gen(function* () {
-          yield* fs.mkdir("/work/elsewhere", { recursive: true }).pipe(Effect.orDie)
+          const marker = yield* marked(fs, "/work/elsewhere")
           for (const choice of [undefined, "delete"] as const) {
             expect((yield* rb.ask("clone", choice))._tag).toBe("Started")
             expect((yield* rb.wait("clone")).block.status).toEqual({
@@ -186,8 +220,9 @@ describe("a run whose folder is already there", () => {
               }),
             })
           }
+          expect(yield* rb.ask("clone", "delete", "/work/elsewhere")).toEqual(gone)
           expect(rb.seen.size).toBe(0)
-          expect(yield* fs.exists("/work/elsewhere")).toBe(true)
+          expect(yield* fs.exists(marker)).toBe(true)
         }),
     )
   })
@@ -195,49 +230,230 @@ describe("a run whose folder is already there", () => {
   it("waits, for wait_for_block, until the person answers", async () => {
     await withSession(FRESH, (rb, fs) =>
       Effect.gen(function* () {
-        yield* fs.mkdir(`${rb.working}/repo`, { recursive: true }).pipe(Effect.orDie)
+        const folder = `${rb.working}/repo`
+        yield* fs.mkdir(folder, { recursive: true }).pipe(Effect.orDie)
         expect((yield* rb.ask("clone"))._tag).toBe("ExistingFolder")
         expect((yield* rb.wait("clone", 50)).timedOut).toBe(true)
         const waiting = yield* Effect.forkChild(rb.wait("clone"))
-        expect((yield* rb.ask("clone", "use"))._tag).toBe("Started")
+        expect((yield* rb.ask("clone", "use", folder))._tag).toBe("Started")
         const ended = yield* Fiber.join(waiting)
         expect(ended.timedOut).toBe(false)
         expect(ended.block.status).toEqual(done)
       }),
     )
   })
+
+  it("starts the run when the file system doesn't say in time whether the folder is there: the run looks again", async () => {
+    await withSession(
+      FRESH,
+      (rb, fs) =>
+        Effect.gen(function* () {
+          yield* fs.mkdir(`${rb.working}/repo`, { recursive: true }).pipe(Effect.orDie)
+          const before = yield* Clock.currentTimeMillis
+          expect((yield* rb.ask("clone"))._tag).toBe("Started")
+          expect((yield* Clock.currentTimeMillis) - before).toBeLessThan(4000)
+          expect((yield* rb.wait("clone")).block.status).toEqual(done)
+          expect(rb.seen.get("clone")?.existingFolder).toEqual(Option.none())
+        }),
+      {
+        reach: (fs) => ({
+          ...fs,
+          exists: (at) => (at.endsWith("/repo") ? Effect.never : fs.exists(at)),
+        }),
+      },
+    )
+  }, 10_000)
 })
 
-describe("an agent and a folder already there", () => {
-  it("can't delete it: its delete is Forbidden, whether or not the folder is there", async () => {
+describe("an answer about a folder the block doesn't ask about now", () => {
+  it("asks about the folder the run makes now, and is refused when none is in the way: nothing is deleted", async () => {
     await withSession(FRESH, (rb, fs) =>
       Effect.gen(function* () {
-        const forbidden = new Forbidden({
-          command: "RunBlock",
-          origin: "agent",
-          reason: "deletesFolder",
+        const [repo, repoB] = [`${rb.working}/repo`, `${rb.working}/repo-b`]
+        const markers = [yield* marked(fs, repo), yield* marked(fs, repoB)]
+        expect(yield* rb.ask("clone")).toEqual({ _tag: "ExistingFolder", path: repo })
+
+        yield* rb.set("clone", { localPath: "repo-b" })
+        expect(yield* rb.ask("clone", "delete", repo)).toEqual({
+          _tag: "ExistingFolder",
+          path: repoB,
         })
-        expect(yield* Effect.flip(asAgent(rb.ask("clone", "delete")))).toEqual(forbidden)
-        yield* fs.mkdir(`${rb.working}/repo`, { recursive: true }).pipe(Effect.orDie)
-        expect(yield* Effect.flip(asAgent(rb.ask("clone", "delete")))).toEqual(forbidden)
-        expect(rb.seen.size).toBe(0)
+        expect((yield* rb.view("clone")).existingFolder).toEqual({ path: repoB, origin: "person" })
+
+        yield* rb.set("clone", { localPath: "repo-c" })
+        expect(yield* rb.ask("clone", "delete", repoB)).toEqual(gone)
         expect((yield* rb.view("clone")).existingFolder).toBeUndefined()
+
+        expect(rb.seen.size).toBe(0)
+        for (const marker of markers) expect(yield* fs.exists(marker)).toBe(true)
       }),
     )
   })
 
-  it("gets the question for the person when it says nothing, and may use the folder", async () => {
+  it("asks again after Cancel or Reset withdrew the question it answers, and deletes nothing", async () => {
+    for (const withdraw of ["cancel", "reset"] as const)
+      await withSession(FRESH, (rb, fs) =>
+        Effect.gen(function* () {
+          const folder = `${rb.working}/repo`
+          const marker = yield* marked(fs, folder)
+          expect((yield* rb.ask("clone"))._tag).toBe("ExistingFolder")
+          yield* rb[withdraw]("clone")
+          expect((yield* rb.view("clone")).existingFolder).toBeUndefined()
+
+          expect(yield* rb.ask("clone", "delete", folder)).toEqual({
+            _tag: "ExistingFolder",
+            path: folder,
+          })
+          expect(rb.seen.size).toBe(0)
+          expect(yield* fs.exists(marker)).toBe(true)
+        }),
+      )
+  })
+
+  it("asks again when another client answered first: one uses the folder, and the other's delete after it deletes nothing", async () => {
+    await withSession(FRESH, (rb, fs) =>
+      Effect.gen(function* () {
+        const folder = `${rb.working}/repo`
+        const marker = yield* marked(fs, folder)
+        expect((yield* rb.ask("clone"))._tag).toBe("ExistingFolder")
+
+        expect((yield* rb.ask("clone", "use", folder))._tag).toBe("Started")
+        expect((yield* rb.wait("clone")).block.status).toEqual(done)
+        expect(yield* rb.ask("clone", "delete", folder)).toEqual({
+          _tag: "ExistingFolder",
+          path: folder,
+        })
+        expect(rb.seen.get("clone")?.existingFolder).toEqual(Option.some("use"))
+        expect(yield* fs.exists(marker)).toBe(true)
+      }),
+    )
+  })
+
+  it("is refused once the folder is gone, and the question goes", async () => {
+    await withSession(FRESH, (rb, fs) =>
+      Effect.gen(function* () {
+        const folder = `${rb.working}/repo`
+        yield* fs.mkdir(folder, { recursive: true }).pipe(Effect.orDie)
+        expect((yield* rb.ask("clone"))._tag).toBe("ExistingFolder")
+        yield* fs.rm(folder, { recursive: true }).pipe(Effect.orDie)
+
+        expect(yield* rb.ask("clone", "use", folder)).toEqual(gone)
+        expect((yield* rb.view("clone")).existingFolder).toBeUndefined()
+        expect(yield* questionsOf(rb)).toEqual([{ path: folder, origin: "person" }, undefined])
+        expect(rb.seen.size).toBe(0)
+      }),
+    )
+  })
+})
+
+describe("an agent and a folder already there", () => {
+  it("can't delete it: its delete is Forbidden, approved first or not, the folder there or not, named or not", async () => {
+    for (const confirmAgentRuns of [false, true])
+      await withSession(
+        FRESH,
+        (rb, fs) =>
+          Effect.gen(function* () {
+            const folder = `${rb.working}/repo`
+            const forbidden = new Forbidden({
+              command: "RunBlock",
+              origin: "agent",
+              reason: "deletesFolder",
+            })
+            yield* asAgent(rb.confirm("clone"))
+            expect(yield* Effect.flip(asAgent(rb.ask("clone", "delete")))).toEqual(forbidden)
+            const marker = yield* marked(fs, folder)
+            expect(yield* Effect.flip(asAgent(rb.ask("clone", "delete")))).toEqual(forbidden)
+            expect((yield* asAgent(rb.ask("clone")))._tag).toBe("ExistingFolder")
+            expect(yield* Effect.flip(asAgent(rb.ask("clone", "delete", folder)))).toEqual(
+              forbidden,
+            )
+            const view = yield* rb.view("clone")
+            expect(view.approval).toBeUndefined()
+            expect(view.existingFolder).toEqual({ path: folder, origin: "agent" })
+            expect(rb.seen.size).toBe(0)
+            expect(yield* fs.exists(marker)).toBe(true)
+          }),
+        { confirmAgentRuns },
+      )
+  })
+
+  it("gets the question for the person when it says nothing, saying an agent asked, and may use the folder", async () => {
     await withSession(FRESH, (rb, fs) =>
       Effect.gen(function* () {
         const folder = `${rb.working}/repo`
         yield* fs.mkdir(folder, { recursive: true }).pipe(Effect.orDie)
         yield* asAgent(rb.confirm("clone"))
         expect(yield* asAgent(rb.ask("clone"))).toEqual({ _tag: "ExistingFolder", path: folder })
-        expect((yield* rb.view("clone")).existingFolder).toEqual({ path: folder })
+        expect((yield* rb.view("clone")).existingFolder).toEqual({ path: folder, origin: "agent" })
 
-        expect((yield* asAgent(rb.ask("clone", "use")))._tag).toBe("Started")
+        expect((yield* asAgent(rb.ask("clone", "use", folder)))._tag).toBe("Started")
         expect((yield* rb.wait("clone")).block.status).toEqual(done)
         expect(rb.seen.get("clone")?.existingFolder).toEqual(Option.some("use"))
+      }),
+    )
+  })
+
+  it("says who asked last: the person's question, met again by an agent's run, says an agent asked, and is logged again", async () => {
+    await withSession(FRESH, (rb, fs) =>
+      Effect.gen(function* () {
+        const folder = `${rb.working}/repo`
+        yield* fs.mkdir(folder, { recursive: true }).pipe(Effect.orDie)
+        // Its review first: a review changes what the run reads, which withdraws a question.
+        yield* asAgent(rb.confirm("clone"))
+        expect((yield* rb.ask("clone"))._tag).toBe("ExistingFolder")
+        expect((yield* asAgent(rb.ask("clone")))._tag).toBe("ExistingFolder")
+        expect((yield* rb.view("clone")).existingFolder).toEqual({ path: folder, origin: "agent" })
+        expect(yield* questionsOf(rb)).toEqual([
+          { path: folder, origin: "person" },
+          { path: folder, origin: "agent" },
+        ])
+      }),
+    )
+  })
+
+  it("has the person's answer to the question its run met approve that run, with confirmAgentRuns on", async () => {
+    await withSession(
+      FRESH,
+      (rb, fs) =>
+        Effect.gen(function* () {
+          const folder = `${rb.working}/repo`
+          const marker = yield* marked(fs, folder)
+          yield* asAgent(rb.confirm("clone"))
+          expect((yield* asAgent(rb.ask("clone")))._tag).toBe("ExistingFolder")
+          const view = yield* rb.view("clone")
+          expect(view.existingFolder).toEqual({ path: folder, origin: "agent" })
+          expect(view.approval).toBeUndefined()
+
+          expect((yield* rb.ask("clone", "delete", folder))._tag).toBe("Started")
+          expect((yield* rb.wait("clone")).block.status).toEqual(done)
+          expect(yield* fs.exists(marker)).toBe(false)
+        }),
+      { confirmAgentRuns: true },
+    )
+  })
+
+  it("has the question its run met withdrawn when agent access is turned off, as its approvals are; a person's stays", async () => {
+    const runbook = [
+      '<Clone id="mine" label="mine" fresh localPath="mine" />',
+      '<Clone id="theirs" label="theirs" fresh localPath="theirs" />',
+    ].join("\n\n")
+    await withSession(runbook, (rb, fs) =>
+      Effect.gen(function* () {
+        for (const folder of ["mine", "theirs"])
+          yield* fs.mkdir(`${rb.working}/${folder}`, { recursive: true }).pipe(Effect.orDie)
+        expect((yield* rb.ask("mine"))._tag).toBe("ExistingFolder")
+        yield* asAgent(rb.confirm("theirs"))
+        expect((yield* asAgent(rb.ask("theirs")))._tag).toBe("ExistingFolder")
+
+        yield* rb.changeSettings({ agentAccess: false })
+        const ended = yield* rb.wait("theirs")
+        expect(ended.timedOut).toBe(false)
+        expect(ended.block.existingFolder).toBeUndefined()
+        expect((yield* rb.view("mine")).existingFolder).toEqual({
+          path: `${rb.working}/mine`,
+          origin: "person",
+        })
+        expect(rb.seen.size).toBe(0)
       }),
     )
   })
@@ -252,7 +468,7 @@ describe("an agent and a folder already there", () => {
           yield* asAgent(rb.confirm("clone"))
           expect((yield* asAgent(rb.ask("clone")))._tag).toBe("ExistingFolder")
 
-          const asked = yield* asAgent(rb.ask("clone", "use"))
+          const asked = yield* asAgent(rb.ask("clone", "use", folder))
           if (asked._tag !== "AwaitingApproval")
             throw new Error(`Expected an approval: ${asked._tag}`)
           const view = yield* rb.view("clone")
@@ -269,7 +485,7 @@ describe("an agent and a folder already there", () => {
           expect((yield* rb.wait("clone")).block.status).toEqual(done)
           expect(rb.seen.get("clone")?.existingFolder).toEqual(Option.some("use"))
         }),
-      true,
+      { confirmAgentRuns: true },
     )
   })
 
@@ -294,7 +510,7 @@ describe("an agent and a folder already there", () => {
           expect((yield* asAgent(rb.ask("clone")))._tag).toBe("ExistingFolder")
           const view = yield* rb.view("clone")
           expect(view.approval).toBeUndefined()
-          expect(view.existingFolder).toEqual({ path: `${rb.working}/repo` })
+          expect(view.existingFolder).toEqual({ path: `${rb.working}/repo`, origin: "agent" })
           const resolved = (yield* rb.events).flatMap(({ event }) =>
             event._tag === "ApprovalResolved" ? [event] : [],
           )
@@ -304,7 +520,7 @@ describe("an agent and a folder already there", () => {
           ])
           expect(rb.seen.size).toBe(0)
         }),
-      true,
+      { confirmAgentRuns: true },
     )
   })
 })

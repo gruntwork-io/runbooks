@@ -147,6 +147,7 @@ import {
   EventEnvelope,
   type EventPage,
   type ExistingFolder,
+  type ExistingFolderAnswer,
   FieldView,
   type FilesOnDisk,
   type FolderLevel,
@@ -300,6 +301,14 @@ function logLine(stream: LogLine["stream"], text: string, cut = 0): LogLine {
 }
 /** How often a run's new log lines go out, as one `LogLines` event. */
 const LOG_FLUSH_INTERVAL: Duration.Input = "250 millis"
+
+/**
+ * How long RunBlock looks, under the session's lock, for a folder in a
+ * run's way (`folderInTheWay`). A file system that answers no sooner
+ * counts as no folder there: the run looks again, and with no answer it
+ * deletes nothing.
+ */
+const FOLDER_IN_THE_WAY_TIMEOUT: Duration.Input = "2 seconds"
 
 /** The task blocks among `B`. */
 type TaskOf<B> = Extract<B, { readonly class: "task" }>
@@ -1501,7 +1510,7 @@ interface RunAsked {
   /** Each other block the run takes env or outputs from, as it was then. */
   readonly upstream: ReadonlyArray<Upstream>
   /** What the run was asked to do with its folder if it is there (`RunBlock.existingFolder`). */
-  readonly existingFolder: ExistingFolderChoice | undefined
+  readonly existingFolder: ExistingFolderAnswer | undefined
 }
 
 /** What an agent asked for that waits for the person (`Approval`), with what it was asked against. */
@@ -1620,7 +1629,7 @@ export interface Session {
     block: BlockId,
     origin: Origin,
     nextRunVersion?: NextRunVersion,
-    existingFolder?: ExistingFolderChoice,
+    existingFolder?: ExistingFolderAnswer,
   ) => Effect.Effect<RunResult, UnknownSession | UnknownBlock | WrongClass | Forbidden>
   /** Enters values in a form, or a task's own form, as if typed. */
   readonly setValues: (
@@ -1708,7 +1717,10 @@ export interface Session {
     approval: ApprovalId,
     approve: boolean,
   ) => Effect.Effect<void, UnknownSession | UnknownApproval>
-  /** Denies every approval the session holds: agent access was turned off. */
+  /**
+   * Denies every approval the session holds, and withdraws each question
+   * about a folder an agent's run met: agent access was turned off.
+   */
   readonly denyApprovals: Effect.Effect<void>
   /** Every done block's outputs, by block id. */
   readonly outputs: () => Record<string, Record<string, OutputView>>
@@ -3754,7 +3766,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const runAsked = (
     slot: Slot,
     runnable: Runnable,
-    existingFolder: ExistingFolderChoice | undefined,
+    existingFolder: ExistingFolderAnswer | undefined,
   ): RunAsked => ({
     _tag: "run",
     runnable,
@@ -3795,7 +3807,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * task that makes its repository's folder with these values
    * (`TaskBlock.makesRepository`), that path, resolved as the run resolves
    * it. None when it isn't there, or doesn't resolve: the run then fails
-   * as it would have, before it deletes anything.
+   * as it would have, before it deletes anything. None too when the file
+   * system doesn't answer in `FOLDER_IN_THE_WAY_TIMEOUT`, as this holds
+   * the session's lock: the run looks again.
    */
   const folderInTheWay = (slot: Slot, runnable: Runnable, runner: Runner) =>
     Effect.gen(function* () {
@@ -3804,32 +3818,51 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       const values = readsFor(slot).values
       const name = block.repository
       if (name === undefined || block.makesRepository?.(props, values) !== true)
-        return Option.none<ExistingFolder>()
+        return Option.none<string>()
       const named = block.paths?.(props, values)[name]
-      if (named === undefined) return Option.none<ExistingFolder>()
+      if (named === undefined) return Option.none<string>()
       const resolved = yield* Effect.option(
         runner.resolve({ roots, repository: repositoryFor(slot) }, { [name]: named }, name),
       )
       const path = Option.getOrUndefined(resolved)?.[name]
-      if (path === undefined || !(yield* runner.exists(path))) return Option.none<ExistingFolder>()
-      return Option.some<ExistingFolder>({ path })
-    })
+      if (path === undefined || !(yield* runner.exists(path))) return Option.none<string>()
+      return Option.some(path)
+    }).pipe(Effect.timeoutOption(FOLDER_IN_THE_WAY_TIMEOUT), Effect.map(Option.flatten))
 
   /**
-   * Asks the person what to do with `existingFolder` for the block's run
-   * (`asked`): the run starts nothing until they answer.
+   * Asks the person what to do with the folder at `path` for the block's
+   * run (`asked`), which `origin` asked for: the run starts nothing until
+   * they answer.
    */
-  const askExistingFolder = (slot: Slot, existingFolder: ExistingFolder, asked: RunAsked) =>
+  const askExistingFolder = (slot: Slot, path: string, origin: Origin, asked: RunAsked) =>
     update((emit): RunResult => {
       // One request waits for the person at a time: this one, in place of an approval.
       const approval = approvals.get(slot.id)
       if (approval !== undefined) emit(withdrawn(approval))
       const held = askings.get(slot.id)
+      const existingFolder: ExistingFolder = { path, origin }
       askings.set(slot.id, { existingFolder, slot, asked })
-      if (held?.existingFolder.path !== existingFolder.path)
+      if (held?.existingFolder.path !== path || held.existingFolder.origin !== origin)
         emit({ _tag: "ExistingFolderChanged", block: slot.id, existingFolder })
-      return { _tag: "ExistingFolder", path: existingFolder.path }
+      return { _tag: "ExistingFolder", path }
     })
+
+  /**
+   * Whether `answer` holds for the block's run now: one sent ahead (no
+   * `path`) always does; one with a `path` answers the question the block
+   * asks now, about that folder, which is the one in the run's way now
+   * (`inTheWay`). A stale answer, to a question about another folder or
+   * one withdrawn (cancelled, reset, answered, or gone with a change),
+   * never deletes or uses a folder nobody was asked about.
+   */
+  const answers = (
+    slot: Slot,
+    answer: ExistingFolderAnswer,
+    inTheWay: Option.Option<string>,
+  ): boolean =>
+    answer.path === undefined ||
+    (askings.get(slot.id)?.existingFolder.path === answer.path &&
+      Option.contains(inTheWay, answer.path))
 
   /** Withdraws `held`, as the person denying it would, in the caller's step. */
   const withdrawn = (held: Pending): EngineEvent => {
@@ -3864,9 +3897,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       return held !== undefined
     })
 
-  /** Denies every approval the session holds, in the caller's step. */
+  /**
+   * Denies every approval the session holds, and withdraws each question
+   * an agent's run asked, which the person's answer would approve, in the
+   * caller's step.
+   */
   const denyAll = (emit: (event: EngineEvent) => void) => {
     for (const held of Array.from(approvals.values())) emit(withdrawn(held))
+    for (const held of Array.from(askings.values()))
+      if (held.existingFolder.origin === "agent") emit(unasked(held.slot.id))
   }
 
   /**
@@ -3880,7 +3919,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const same =
           held !== undefined &&
           (held.asked._tag === "run"
-            ? asked._tag === "run" && asked.existingFolder === held.asked.existingFolder
+            ? asked._tag === "run" &&
+              asked.existingFolder?.choice === held.asked.existingFolder?.choice
             : asked._tag === "act" && sameAction(held.asked.action, asked.action))
         if (same) return held.approval.approval
         if (held !== undefined) emit(withdrawn(held))
@@ -3888,13 +3928,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         if (askings.has(slot.id)) emit(unasked(slot.id))
         // A run's names the version of its block's next run it was asked against.
         const nextRunVersion = asked._tag === "run" ? nextRuns.get(slot.index)?.version : undefined
-        const existingFolder = asked._tag === "run" ? asked.existingFolder : undefined
+        // Only an agent's request is approved, and an agent's delete is Forbidden before this.
+        const uses = asked._tag === "run" && asked.existingFolder?.choice === "use"
         const approval: Approval = {
           approval: decodeApprovalId(crypto.randomUUID()),
           block: slot.id,
           action,
           ...(nextRunVersion === undefined ? {} : { nextRunVersion }),
-          ...(existingFolder === undefined ? {} : { existingFolder }),
+          ...(uses ? { existingFolder: "use" as const } : {}),
         }
         approvals.set(slot.id, { approval, slot, asked })
         emit({ _tag: "ApprovalRequested", approval })
@@ -5042,7 +5083,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         Effect.gen(function* () {
           yield* notClosing
           const asks = yield* asksApproval(origin, "RunBlock")
-          if (origin === "agent" && existingFolder === "delete")
+          if (origin === "agent" && existingFolder?.choice === "delete")
             return yield* new Forbidden({ command: "RunBlock", origin, reason: "deletesFolder" })
           const slot = yield* formOrTaskSlot(block)
           if (slot.node.class === "form") return yield* submit(slot, origin, nextRunVersion)
@@ -5065,13 +5106,20 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           if (reason !== undefined) return { _tag: "Refused", reason } as const
           const asked = runAsked(slot, runnable, existingFolder)
           // `notReady` refuses an untrusted session's block, so this holds the runner.
-          if (existingFolder === undefined && trust._tag === "Trusted") {
+          if (trust._tag === "Trusted") {
             const inTheWay = yield* folderInTheWay(slot, runnable, trust.runner)
-            if (Option.isSome(inTheWay))
-              return yield* askExistingFolder(slot, inTheWay.value, asked)
+            if (existingFolder === undefined || !answers(slot, existingFolder, inTheWay)) {
+              if (Option.isSome(inTheWay))
+                return yield* askExistingFolder(slot, inTheWay.value, origin, asked)
+              // A stale answer, with no folder in the way: it ran against what changed.
+              if (existingFolder !== undefined) {
+                yield* withdrawAsking(slot)
+                return { _tag: "Refused", reason: { _tag: "ExistingFolderGone" } } as const
+              }
+            }
           }
           if (asks) return yield* ask(slot, "run", asked)
-          return yield* start(slot, runnable, existingFolder)
+          return yield* start(slot, runnable, existingFolder?.choice)
         }),
       ),
 
@@ -5222,7 +5270,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               // The approval held, so the block starts now as it would have then (`holds`).
               switch (asked._tag) {
                 case "run":
-                  yield* start(slot, asked.runnable, asked.existingFolder)
+                  yield* start(slot, asked.runnable, asked.existingFolder?.choice)
                   return
                 case "act":
                   if (trust._tag === "Untrusted")

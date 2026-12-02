@@ -212,10 +212,15 @@ interface Session {
   readonly trust: Effect.Effect<unknown, unknown>
   readonly run: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
   readonly start: (block: string) => Effect.Effect<unknown, unknown>
-  /** What RunBlock answers, told what to do with a folder already there when `existingFolder` says. */
+  /**
+   * What RunBlock answers, told what to do with a folder already there when
+   * `choice` says: about the folder at `path`, as the window answers, or
+   * else ahead, as the test CLI does.
+   */
   readonly ask: (
     block: string,
-    existingFolder?: "delete" | "use",
+    choice?: "delete" | "use",
+    path?: string,
   ) => Effect.Effect<RunResult, unknown>
   /** The block once it has ended, or waits for nothing. */
   readonly wait: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
@@ -286,10 +291,12 @@ const withSession = <A>(
           trust: trustIt,
           run: (block) => Effect.andThen(start(block), wait(block)),
           start,
-          ask: (block, existingFolder) =>
+          ask: (block, choice, path) =>
             client.RunBlock({
               ...target(block),
-              ...(existingFolder === undefined ? {} : { existingFolder }),
+              ...(choice === undefined
+                ? {}
+                : { existingFolder: { choice, ...(path === undefined ? {} : { path }) } }),
             }),
           wait,
           view: (block) => client.GetBlock(target(block)),
@@ -847,7 +854,7 @@ describe("a clone", () => {
     )
     expect(asked.answer).toEqual({ _tag: "ExistingFolder", path: asked.path })
     expect(question).toEqual({
-      existingFolder: { path: asked.path },
+      existingFolder: { path: asked.path, origin: "person" },
       status: { _tag: "Idle" },
       actions: ["run", "cancel", "setValues", "confirmValues"],
     })
@@ -858,6 +865,56 @@ describe("a clone", () => {
     expect(after.actions).toEqual(["run", "setValues", "confirmValues"])
   })
 
+  it("never deletes on a late Delete & Clone: after a Cancel, a Reset, a change of Local Path or Git URL, or a first Delete & Clone that finished, it asks again", async () => {
+    for (const late of ["cancel", "reset", "localPath", "gitUrl", "again"] as const) {
+      const [answer, kept] = await withSession(
+        `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+        (s) =>
+          Effect.gen(function* () {
+            const infra = `${s.working}/infra`
+            for (const folder of [infra, `${s.working}/keep`, `${s.working}/keepme`]) {
+              yield* s.fs.mkdir(folder, { recursive: true })
+              yield* s.fs.writeFile(`${folder}/precious.txt`, "precious")
+            }
+            expect(yield* s.ask("c")).toEqual({ _tag: "ExistingFolder", path: infra })
+            const target = { session: s.session, block: blockId("c") }
+            switch (late) {
+              case "cancel":
+                yield* s.client.CancelBlock(target)
+                break
+              case "reset":
+                yield* s.client.ResetBlock(target)
+                break
+              case "localPath":
+                yield* s.set("c", { localPath: "keep" })
+                break
+              // The folder named for the repository becomes keepme.
+              case "gitUrl":
+                yield* s.set("c", { gitUrl: "https://github.com/acme/keepme.git" })
+                break
+              case "again":
+                expect((yield* s.ask("c", "delete", infra))._tag).toBe("Started")
+                expect(yield* s.wait("c")).toEqual({ _tag: "Done", outcome: "success" })
+                yield* s.fs.writeFile(`${infra}/precious.txt`, "made after the fresh clone")
+                break
+            }
+            const asked = yield* s.ask("c", "delete", infra)
+            const there: Array<string> = []
+            for (const folder of ["infra", "keep", "keepme"])
+              if (yield* s.fs.exists(`${s.working}/${folder}/precious.txt`)) there.push(folder)
+            return [
+              { ...asked, path: "path" in asked ? asked.path.slice(s.working.length) : "" },
+              there,
+            ] as const
+          }),
+        REMOTE,
+      )
+      const asks = { localPath: "/keep", gitUrl: "/keepme" }[late as string] ?? "/infra"
+      expect({ late, answer }).toEqual({ late, answer: { _tag: "ExistingFolder", path: asks } })
+      expect({ late, kept }).toEqual({ late, kept: ["infra", "keep", "keepme"] })
+    }
+  })
+
   it("with Delete & Clone deletes the folder and clones in its place", async () => {
     const [ended, old, fresh, outputs, working] = await withSession(
       `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
@@ -866,7 +923,7 @@ describe("a clone", () => {
           yield* s.fs.mkdir(`${s.working}/infra`, { recursive: true })
           yield* s.fs.writeFile(`${s.working}/infra/old.txt`, "old")
           expect((yield* s.ask("c"))._tag).toBe("ExistingFolder")
-          expect((yield* s.ask("c", "delete"))._tag).toBe("Started")
+          expect((yield* s.ask("c", "delete", `${s.working}/infra`))._tag).toBe("Started")
           return [
             yield* s.wait("c"),
             yield* s.fs.exists(`${s.working}/infra/old.txt`),

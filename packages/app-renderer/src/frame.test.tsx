@@ -1628,8 +1628,8 @@ describe("a task's default view", () => {
     expect(shown).not.toContain(">Submit<")
   })
 
-  it("asks what to do with a folder already there in place of its buttons, in its run's word, and sends each answer", async () => {
-    const user = userEvent.setup()
+  /** The window of one GitClone block that asks about /work/s/infra, for `origin`, with each request it sends. */
+  const askingAbout = (origin: "person" | "agent") => {
     const asked: string[] = []
     const views = followingViews(
       view(
@@ -1638,7 +1638,7 @@ describe("a task's default view", () => {
         {
           actions: ["run", "cancel", "reset"],
           labels: { run: "Clone", running: "Cloning", again: "Clone again" },
-          existingFolder: { path: "/work/s/infra" },
+          existingFolder: { path: "/work/s/infra", origin },
         },
       ),
     )
@@ -1663,6 +1663,12 @@ describe("a task's default view", () => {
         />
       </FollowingContext>,
     )
+    return asked
+  }
+
+  it("asks what to do with a folder already there in place of its buttons, in its run's word, and sends each answer, naming the folder", async () => {
+    const user = userEvent.setup()
+    const asked = askingAbout("person")
     const question = screen.getByRole("region", { name: "A folder already there" })
     expect(question.textContent).toBe(
       "The folder is already there/work/s/infra is already there. Delete & Clone deletes it, and any changes made to its files are lost. Use existing keeps it as it is, as the run's result. Cancel leaves the folder and the block as they are.Delete & CloneUse existingCancel",
@@ -1680,9 +1686,19 @@ describe("a task's default view", () => {
     for (const name of ["Delete & Clone", "Use existing", "Cancel"])
       await user.click(screen.getByRole("button", { name }))
     expect(asked).toEqual([
-      'clone {"_tag":"RunBlock","existingFolder":"delete"}',
-      'clone {"_tag":"RunBlock","existingFolder":"use"}',
+      'clone {"_tag":"RunBlock","existingFolder":{"choice":"delete","path":"/work/s/infra"}}',
+      'clone {"_tag":"RunBlock","existingFolder":{"choice":"use","path":"/work/s/infra"}}',
       'clone {"_tag":"CancelBlock"}',
+    ])
+  })
+
+  it("says an agent asked for the run when its run met the folder, as the person's answer approves it", () => {
+    askingAbout("agent")
+    const question = screen.getByRole("region", { name: "A folder already there" })
+    expect(Array.from(question.querySelectorAll("p"), (p) => p.textContent)).toEqual([
+      "The folder is already there",
+      "An AI agent asks to run this block. Your answer approves its run, which runs on this machine with your credentials.",
+      "/work/s/infra is already there. Delete & Clone deletes it, and any changes made to its files are lost. Use existing keeps it as it is, as the run's result. Cancel leaves the folder and the block as they are.",
     ])
   })
 
@@ -1996,12 +2012,14 @@ describe("the window asking the engine for a block", () => {
   })
 
   it("sends what the person said to do with a folder already there with the run", async () => {
-    for (const existingFolder of ["delete", "use"] as const)
-      expect(
-        (await asking({ _tag: "Started", run: "r-1" }, { _tag: "RunBlock", existingFolder })).asked,
-      ).toEqual([
-        { tag: "RunBlock", payload: { session: SESSION, block: "setup", existingFolder } },
-      ])
+    for (const choice of ["delete", "use"] as const)
+      for (const existingFolder of [{ choice, path: "/work/s/infra" }, { choice }])
+        expect(
+          (await asking({ _tag: "Started", run: "r-1" }, { _tag: "RunBlock", existingFolder }))
+            .asked,
+        ).toEqual([
+          { tag: "RunBlock", payload: { session: SESSION, block: "setup", existingFolder } },
+        ])
   })
 
   it.each([
@@ -2041,6 +2059,12 @@ describe("the window asking the engine for a block", () => {
       { _tag: "Refused", reason: { _tag: "NextRunChanged" } },
       { _tag: "RunBlock" },
       "It didn't run: its script or a value it reads changed since it was shown. Check them, then run it again.",
+    ],
+    // The folder the person answered about went from the run's way before the answer reached it.
+    [
+      { _tag: "Refused", reason: { _tag: "ExistingFolderGone" } },
+      { _tag: "RunBlock" },
+      "It didn't run: the folder it asked about isn't in its way any more. Run it again.",
     ],
     [
       { _tag: "AwaitingApproval", approval: "a-1" },

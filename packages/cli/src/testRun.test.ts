@@ -139,6 +139,24 @@ describe("a test case's step, as the engine answers", () => {
       ["fix", "fail", "Expected success, got fail: The block's next run changed."],
     ])
   })
+
+  it("fails, saying so, if the engine refuses its answer about a folder as gone, which a test, naming no folder, never meets", async () => {
+    const report = await reportOf(
+      "clone",
+      {
+        block: "clone",
+        tag: "Clone",
+        class: "task",
+        status: { _tag: "Idle" },
+        actions: ["run"],
+        outputs: {},
+      },
+      { _tag: "ExistingFolderGone" },
+    )
+    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
+      ["clone", "fail", "Expected success, got fail: The folder the run asked about is gone."],
+    ])
+  })
 })
 
 describe("a sign-in step, as the engine answers", () => {
