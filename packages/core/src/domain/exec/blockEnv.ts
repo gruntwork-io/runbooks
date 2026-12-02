@@ -12,8 +12,14 @@
  * code, whatever it contains. The variables are the block's own. They don't
  * stay in the session for the blocks after it.
  *
- * Imports nothing, so the renderer can bundle it.
+ * It owns the quoting of a word for a shell too: `shellQuote` for a script
+ * the app runs, and `shellWord`, `shellPath` and `unsafeShellWord` for a
+ * command a person copies and pastes, which a block builds from its props.
+ *
+ * Imports only invisible.ts, which imports nothing, so the renderer can
+ * bundle it.
  */
+import { INVISIBLE_CHARACTER } from "../../document/invisible.ts"
 
 /** A block's env templates by variable name, as `parseBlockEnv` accepts them. */
 export type BlockEnv = Readonly<Record<string, string>>
@@ -89,6 +95,70 @@ export function sameBlockEnv(a: BlockEnv, b: BlockEnv): boolean {
  */
 export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`
+}
+
+/**
+ * The characters no shell reads as anything but themselves, anywhere in a
+ * word: ASCII letters and digits, and `_ @ % + = : , . / -`. Pinned
+ * character by character, in every shell installed, by blockEnv.test.ts.
+ */
+const BARE = /^[A-Za-z0-9_@%+=:,./-]+$/
+
+/**
+ * `word` as one word of a command a person pastes into a POSIX shell, bash,
+ * zsh, dash or ksh: as written when it holds only `BARE` characters and
+ * doesn't start with `=`, which zsh expands to a command's path (`=ls`),
+ * and single-quoted (`shellQuote`) otherwise. Check it with
+ * `unsafeShellWord` first: quoting keeps a control character.
+ */
+export function shellWord(word: string): string {
+  return BARE.test(word) && !word.startsWith("=") ? word : shellQuote(word)
+}
+
+/**
+ * A path as `shellWord` gives it, but one that starts with `~/` keeps that
+ * bare, so the shell expands it to the home folder, and quotes the rest:
+ * `~/'Downloads/client (1).json'`. A program given the path doesn't expand
+ * a `~`. A `~` that `/` doesn't follow, `~user/x` or `~1`, is quoted: a
+ * shell reads it as another user's home or the folder stack, and aborts
+ * the command when there is none.
+ */
+export function shellPath(path: string): string {
+  if (!path.startsWith("~/")) return shellWord(path)
+  const rest = path.slice(2)
+  return `~/${rest === "" ? "" : shellWord(rest)}`
+}
+
+/** The longest word a command a person copies takes: PATH_MAX on Linux, and far more than a list of scopes needs. */
+export const MAX_SHELL_WORD = 4096
+
+/** A line break, which only a word that is text, such as a pull request's body, may hold. */
+const LINE_BREAK = /\n/g
+
+/**
+ * Why `word` can't go in a command a person copies, or undefined when it
+ * can: a control character, as the window draws it raw, runs as a key
+ * press when pasted (bash's and zsh's line editors take `\x01` and
+ * `\x05` as cursor keys, and `\x1b[201~` ends a bracketed paste), and a
+ * format or default-ignorable character is invisible in the window but
+ * reaches the program (U+202E, U+200B): `INVISIBLE_CHARACTER`, with the
+ * tab, the carriage return and U+FE0F that it lets pass in a text. A line
+ * break is refused too, unless `lines`: in single quotes it is text in
+ * every shell, pasted or not, and a pull request's body holds them. A word
+ * over `MAX_SHELL_WORD` characters fails as the command runs (E2BIG). The
+ * caller leaves the word's flag out of the command and says why.
+ */
+export function unsafeShellWord(
+  word: string,
+  { lines = false }: { readonly lines?: boolean } = {},
+): string | undefined {
+  if (word.length > MAX_SHELL_WORD)
+    return `it is ${word.length} characters long, over the ${MAX_SHELL_WORD} a command copied by hand takes`
+  const kept = lines ? word.replace(LINE_BREAK, "") : word
+  const found = /[\t\n\r]|\uFE0F/u.exec(kept) ?? INVISIBLE_CHARACTER.exec(kept)
+  if (found === null) return undefined
+  const at = found[0].codePointAt(0) ?? 0
+  return `it holds U+${at.toString(16).toUpperCase().padStart(4, "0")}, a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show`
 }
 
 /** `export NAME='value'` lines that set `env` in a shell, one per variable. */
