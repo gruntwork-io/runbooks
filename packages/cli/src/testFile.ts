@@ -18,7 +18,7 @@
 import { Effect, Result, Schema, SchemaGetter, SchemaIssue } from "effect"
 import { nodeAt, parseYaml, yamlData } from "@runbooks/core/document/yamlData"
 import type { LineCounter, Node } from "yaml"
-import { isIdWord, type MachineEffect } from "@runbooks/blocks-core/contract"
+import { ExistingFolderChoice, isIdWord, type MachineEffect } from "@runbooks/blocks-core/contract"
 import { FieldValue } from "@runbooks/blocks-core/form"
 import type { AnyBlock, Registry } from "@runbooks/blocks-core/registry"
 import { resolveNode } from "@runbooks/blocks-core/registry"
@@ -56,7 +56,13 @@ export const kindOf = (block: AnyBlock): StepKind =>
   externalBecause(block) === undefined ? block.class : "external"
 
 /** The keys a step may have besides `block` and `expect`. */
-type StepKey = "env_prefix" | "missing_outputs" | "error_contains" | "assertions" | "set_outputs"
+type StepKey =
+  | "env_prefix"
+  | "missing_outputs"
+  | "error_contains"
+  | "assertions"
+  | "set_outputs"
+  | "existing_folder"
 
 interface KindRules {
   /** The first is what a step that says no `expect` expects, when it is allowed. */
@@ -75,7 +81,9 @@ interface KindRules {
  * - An external block never runs: it skips, is blocked, or is ready to run, and says so.
  *
  * `error_contains` goes with `config_error`, `missing_outputs` with
- * `blocked` and `set_outputs` with a form that declares outputs.
+ * `blocked`, `set_outputs` with a form that declares outputs, and
+ * `existing_folder` with a task that makes its repository's folder anew
+ * (`TaskBlock.makesRepository`).
  */
 export const KIND_RULES: { readonly [K in StepKind]: KindRules } = {
   display: { expects: ["success", "skip", "config_error"], keys: ["error_contains"] },
@@ -85,7 +93,7 @@ export const KIND_RULES: { readonly [K in StepKind]: KindRules } = {
   },
   task: {
     expects: ["success", "fail", "warn", "blocked", "skip", "hidden", "config_error"],
-    keys: ["error_contains", "missing_outputs", "assertions"],
+    keys: ["error_contains", "missing_outputs", "assertions", "existing_folder"],
   },
   credential: {
     expects: ["success", "fail", "blocked", "skip", "config_error"],
@@ -292,6 +300,8 @@ const STEP_FIELDS = {
   error_contains: Text,
   assertions: Schema.Array(Assertion),
   set_outputs: Schema.Record(Text, Schema.String),
+  /** What the run does with its folder if it is already there: RunBlock's `existingFolder`. */
+  existing_folder: ExistingFolderChoice,
 } satisfies { readonly [K in StepKey]: Schema.Top }
 
 /** Every key some kind of block allows, from `KIND_RULES`. */
@@ -437,6 +447,8 @@ export interface Target {
   readonly outputs: ReadonlyArray<string> | undefined
   /** Whether `inputs` may answer its fields: a form, or a task with a form of its own. */
   readonly takesInputs: boolean
+  /** Whether a run may make its repository's folder anew, and so ask about one already there. */
+  readonly makesRepository: boolean
 }
 
 /** Each block of `document` with an id, by the id as written and as templates write it. */
@@ -459,6 +471,7 @@ export function targetsOf(document: RunbookDocument, registry: Registry): Map<st
       ...(external === undefined ? {} : { external }),
       outputs,
       takesInputs: block.class === "form" || (block.class === "task" && block.fields !== undefined),
+      makesRepository: block.class === "task" && block.makesRepository !== undefined,
     }
     targets.set(node.id, target)
     if (node.idAsWritten !== undefined) targets.set(node.idAsWritten, target)
@@ -497,6 +510,15 @@ function stepIssues(step: Step, at: ReadonlyArray<PropertyKey>, target: Target):
     issues.push({
       path: [...at, "missing_outputs"],
       issue: "missing_outputs goes with expect: blocked",
+    })
+  if (
+    step.existing_folder !== undefined &&
+    rules.keys.includes("existing_folder") &&
+    !target.makesRepository
+  )
+    issues.push({
+      path: [...at, "existing_folder"],
+      issue: `${what} never makes a folder anew, so it never asks what to do with one already there`,
     })
   if (step.set_outputs !== undefined && rules.keys.includes("set_outputs")) {
     const declared = target.outputs

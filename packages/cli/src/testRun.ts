@@ -631,17 +631,21 @@ const runBlock = (
       const shows = yield* showing(s, node, block, expect)
       if (shows !== undefined) return shows
     }
-    const result = yield* s.client.RunBlock({ session: s.session, block })
+    const result = yield* s.client.RunBlock({
+      session: s.session,
+      block,
+      ...(step.existing_folder === undefined ? {} : { existingFolder: step.existing_folder }),
+    })
     switch (result._tag) {
       case "Submitted":
         return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors, s.secrets)
       case "AwaitingApproval":
         return { actual: "fail", message: "The run waits for an approval no one can give." }
-      // The block asks what to do with its folder, and only the person running the test can say.
+      // The block asks what to do with its folder, and the step says nothing: nothing is deleted unasked.
       case "ExistingFolder":
         return {
           actual: "fail",
-          message: `${result.path} is already there, and the step doesn't say what to do with it.`,
+          message: `${result.path} is already there, and the step doesn't say what to do with it: give it existing_folder: delete, to delete the folder and run, or existing_folder: use, to use it as it is.`,
           view: yield* s.client.GetBlock({ session: s.session, block }),
         }
       case "Refused": {

@@ -23,13 +23,17 @@ import {
 
 const run = TOY_REGISTRY.Run
 if (run === undefined || !("class" in run) || run.class !== "task") throw new Error("no toy Run")
+const clone = TOY_REGISTRY.Clone
+if (clone === undefined || !("class" in clone) || clone.class !== "task")
+  throw new Error("no toy Clone")
 
 /**
  * The toy registry, with two external tasks: one declares `push`, the other
- * uses a plugin to update.
+ * uses a plugin to update. `Fresh` is a Clone that makes its folder anew.
  */
 const REGISTRY: Registry = {
   ...TOY_REGISTRY,
+  Fresh: { ...clone, name: "Fresh", makesRepository: () => true },
   Publish: { ...run, name: "Publish", effects: ["process", "push"] },
   Apply: {
     ...run,
@@ -48,6 +52,7 @@ const RUNBOOK = [
   '<Apply id="apply" command="apply" />',
   '<Ask id="shown" question="Shown?" />',
   '<Ask id="asked" question="Region?" answers={["region"]} />',
+  '<Fresh id="fresh" url="https://git.example.com/acme/infra.git" />',
 ].join("\n\n")
 
 const document = (() => {
@@ -119,6 +124,8 @@ tests:
         expect: skip
       - block: apply
         expect: skip
+      - block: fresh
+        existing_folder: use
     assertions:
       - { type: file_exists, path: out.txt }
       - { type: file_not_exists, path: gone.txt }
@@ -182,7 +189,8 @@ describe("runbook_test.yml", () => {
   it("decodes a file with every key the format has", () => {
     const { file, message } = decode(FULL)
     expect(message).toBeUndefined()
-    expect(file?.tests[0]?.steps).toHaveLength(8)
+    expect(file?.tests[0]?.steps).toHaveLength(9)
+    expect(file?.tests[0]?.steps?.[8]).toEqual({ block: "fresh", existing_folder: "use" })
     expect(file?.tests[0]?.inputs?.["config.name"]).toEqual({
       fuzz: { type: "string", minLength: 3, maxLength: 9 },
     })
@@ -281,6 +289,22 @@ describe("runbook_test.yml", () => {
     expect(
       decode(withSteps("- block: shown\n  set_outputs: { region: eu-west-1 }")).message,
     ).toContain('A step for <Ask> "shown" cannot have set_outputs')
+  })
+
+  it("takes existing_folder, delete or use, only for a task that makes its folder anew", () => {
+    for (const choice of ["delete", "use"])
+      expect(
+        decode(withSteps(`- block: fresh\n  existing_folder: ${choice}`)).message,
+      ).toBeUndefined()
+    expect(decode(withSteps("- block: fresh\n  existing_folder: keep")).message).toContain(
+      "tests[0].steps[0].existing_folder",
+    )
+    expect(decode(withSteps("- block: build-it\n  existing_folder: use")).message).toBe(
+      'runbook_test.yml:6:9: tests[0].steps[0].existing_folder: <Run> "build-it" never makes a folder anew, so it never asks what to do with one already there',
+    )
+    expect(decode(withSteps("- block: config\n  existing_folder: use")).message).toContain(
+      'A step for <Form> "config" cannot have existing_folder',
+    )
   })
 
   it("keeps error_contains with config_error and missing_outputs with blocked", () => {

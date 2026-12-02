@@ -156,6 +156,7 @@ steps:
     error_contains: "..."       # string, optional
     assertions: [ ... ]         # array of Assertion objects, optional
     set_outputs: { ... }        # map of strings, optional (form blocks with outputs)
+    existing_folder: use        # delete or use, optional (a task that makes its folder anew)
 ```
 
 | Field | Type | Required | Description |
@@ -167,6 +168,7 @@ steps:
 | `error_contains` | string | No | Expected error message substring (used with `config_error` status). |
 | `assertions` | array | No | Assertions to run immediately after this step completes. |
 | `set_outputs` | map | No | For a form block that declares outputs, such as an `<Iframe>` with `outputs` or a `<DirPicker>`, the outputs to give it, as if the person had entered them. Each name must be an output the block declares, and each value a string. See [Testing Iframe blocks](#testing-iframe-blocks). |
+| `existing_folder` | string | No | For a task that makes its folder anew, what to do if the folder is already there, as the person chooses in the app: `delete` deletes it and runs the block, and `use` uses it as it is. Without it, a step whose run meets the folder fails, saying so, and nothing is deleted. A step for a block that never makes a folder anew can't have it. |
 
 #### Expected status values
 

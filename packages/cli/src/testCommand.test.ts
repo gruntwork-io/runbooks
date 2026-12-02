@@ -18,7 +18,7 @@ import {
 } from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { Clock, Deferred, Effect, Layer, Redacted, Schema, Stream } from "effect"
+import { Clock, Deferred, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { endWithExitCode, TaskFailed } from "@runbooks/blocks-core/contract"
 import { defineTask, type TaskEvent } from "@runbooks/blocks-core/contract"
 import { blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
@@ -179,7 +179,42 @@ const script = defineTask({
   plugins: [],
 })
 
-const REGISTRY: Registry = { ...TOY_REGISTRY, Script: script }
+/**
+ * A task that makes its repository's folder, `path` in the working folder,
+ * anew (`makesRepository`), as GitClone's clone does: with `delete` it
+ * deletes one already there first. Its `answer` output is what the run was
+ * told to do with a folder there, or `none`.
+ */
+const fresh = defineTask({
+  name: "Fresh",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({ path: Schema.String }),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run", "repository"],
+  effects: [],
+  outputs: () => ({ answer: { sensitive: false } }),
+  paths: (p) => ({ target: { root: "working", path: p.path } }),
+  repository: "target",
+  makesRepository: () => true,
+  run: (_p, input) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem
+        const folder = input.paths.target
+        const answer = Option.getOrElse(input.existingFolder, () => "none")
+        if (answer === "delete") yield* fs.rm(folder, { recursive: true, force: true })
+        yield* fs.mkdir(folder, { recursive: true })
+        return Stream.make({ _tag: "Output" as const, key: "answer", value: answer })
+      }).pipe(Effect.mapError(() => new TaskFailed({ message: "could not make the folder" }))),
+    ),
+  instruction: () => [],
+  plugins: [],
+})
+
+const REGISTRY: Registry = { ...TOY_REGISTRY, Script: script, Fresh: fresh }
 
 /**
  * The tag of the registry's git credential block, found by its provider, as
@@ -626,6 +661,46 @@ tests:
     )
     expect((await runTest(["rb"])).code).toBe(0)
     expect(seen.runs).toBe(1)
+  })
+
+  it("fails a step whose run meets its folder already there and says nothing, naming existing_folder, and runs it as existing_folder says", async () => {
+    const mdx = [
+      "# Twice",
+      '<Fresh id="first" path="repo" />',
+      '<Fresh id="again" path="repo" />',
+      '<Fresh id="kept" path="repo" />',
+    ].join("\n\n")
+    runbook(
+      mdx,
+      `version: 1
+tests:
+  - name: unsaid
+    steps:
+      - block: first
+      - block: again
+  - name: said
+    steps:
+      - block: first
+        assertions: [{ type: output_equals, block: first, output: answer, value: none }]
+      - block: again
+        existing_folder: delete
+        assertions: [{ type: output_equals, block: again, output: answer, value: delete }]
+      - block: kept
+        existing_folder: use
+        assertions: [{ type: output_equals, block: kept, output: answer, value: use }]
+`,
+    )
+    const { code, stdout } = await runTest(["rb", "--output", "json"])
+    expect(code).toBe(1)
+    const [unsaid, said] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+    expect(unsaid?.steps.map((step) => [step.block, step.actual, step.passed])).toEqual([
+      ["first", "success", true],
+      ["again", "fail", false],
+    ])
+    expect(unsaid?.steps[1]?.message).toMatch(
+      /^.*\/repo is already there, and the step doesn't say what to do with it: give it existing_folder: delete, to delete the folder and run, or existing_folder: use, to use it as it is\.$/,
+    )
+    expect(said?.outcome).toBe("passed")
   })
 
   it("reports a passing step against an expect it does not meet as failed", async () => {
