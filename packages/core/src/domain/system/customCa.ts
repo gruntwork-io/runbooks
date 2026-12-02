@@ -30,9 +30,8 @@ export type ParsedCustomCa =
 
 /**
  * Bigger than any certificate bundle: a file this size was picked by
- * mistake. The credential plugins, which read the file `caBundleFile`
- * names themselves, cap it at the same 1 MiB, so a file Runbooks trusts
- * never fails at a plugin.
+ * mistake. The credential plugins cap the file they get
+ * (`SystemTrust.caBundleFile`) at the same 1 MiB.
  */
 export const MAX_CUSTOM_CA_BYTES = 1024 * 1024
 

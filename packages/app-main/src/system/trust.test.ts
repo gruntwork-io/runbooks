@@ -379,6 +379,39 @@ describe("the custom CA setting", () => {
     )
     expect(tls.installed).toEqual([DEFAULT, SYSTEM])
   })
+
+  it("gives the credential plugins the custom CA's certificates as main read them, as PEM: a DER file's, one removed since, and no file for one with none", async () => {
+    // A plugin refuses a caBundleFile that is DER, gone or holds no certificate.
+    const der = path.join(folder, "corp-ca.cer")
+    writeFileSync(der, new X509Certificate(readFileSync(CA_FILE)).raw)
+    const copy = path.join(folder, "corp-ca.pem")
+    copyFileSync(CA_FILE, copy)
+    const { result } = await serving((person, _logged, trust) =>
+      Effect.gen(function* () {
+        /** What the plugins' file holds now, if there is one. */
+        const forPlugins = Effect.map(trust.caBundleFile, (file) =>
+          Option.map(file, (plugins) => readFileSync(plugins, "utf8")),
+        )
+        /** The plugins' file once main has read `file` and trusts `pems` certificates of it. */
+        const once = (file: string, pems: number) =>
+          Effect.gen(function* () {
+            yield* person.ChangeSettings({ changes: { caBundleFile: file } })
+            yield* until(
+              () => trust.custom().view.path === file && trust.custom().pems.length === pems,
+            )
+            return yield* forPlugins
+          })
+        const fromDer = yield* once(der, 1)
+        const fromCopy = yield* once(copy, 1)
+        rmSync(copy)
+        const removed = yield* forPlugins
+        const fromKey = yield* once(KEY_FILE, 0)
+        return { fromDer, fromCopy, removed, fromKey }
+      }),
+    )
+    const pem = Option.some(`${CA.trim()}\n`)
+    expect(result).toEqual({ fromDer: pem, fromCopy: pem, removed: pem, fromKey: Option.none() })
+  })
 })
 
 describe("the OS trust store, read again", () => {
@@ -406,7 +439,7 @@ describe("the OS trust store, read again", () => {
     expect(logged).toContain("installSystemTrust: defaults=1 system=2 extra=1")
   })
 
-  it("gives the credential plugins a file of what the reads found, with the custom CA's: a new one for each new set, none while they find nothing new", async () => {
+  it("gives the credential plugins a file of the custom CA's certificates and what the reads found: a new one for each new set, none while there are neither", async () => {
     const store = [SYSTEM]
     const { trust } = trusting({}, coldStore(store).coldRead)
     const forPlugins = () => Effect.runPromise(trust.caBundleFile)
@@ -426,9 +459,13 @@ describe("the OS trust store, read again", () => {
     const second = Option.getOrThrow(await forPlugins())
     expect(second).not.toBe(first)
     expect(readFileSync(second, "utf8")).toBe(`${CA.trim()}\n${CORP.trim()}\n`)
-    // Gone from the store: the plugins get the setting's file again.
+    // Gone from the store: the custom CA's alone.
     store.pop()
     await reread()
+    const third = Option.getOrThrow(await forPlugins())
+    expect(third).not.toBe(second)
+    expect(readFileSync(third, "utf8")).toBe(`${CA.trim()}\n`)
+    trust.trustCustom(NOTHING_TRUSTED)
     expect(await forPlugins()).toEqual(Option.none())
   })
 
