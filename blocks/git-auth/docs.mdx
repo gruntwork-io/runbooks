@@ -51,7 +51,7 @@ Once the user picks a method, the block asks which provider, unless it is locked
 | --- | --- | --- | --- | --- | --- |
 | `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 | `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
-| `provider` | `"github" \| "gitlab"` | No | `"github"` | No | The provider the block starts on: it looks for that provider's login first. An `instanceUrl` starts it on GitLab. |
+| `provider` | `string` | No | `"github"` | No | The provider the block starts on, "github" or "gitlab": it looks for that provider's login first. An `instanceUrl` starts it on GitLab. It may read a value, such as `{{ .inputs.GitProvider }}`: the block waits for it, starts over when it changes, and fails on any other value. |
 | `hideProviderSelect` | `boolean` | No | `false` | No | Whether the block is locked to `provider`: the user isn't asked which provider, and the block looks only for that provider's login. |
 | `host` | `string` | No |  | No | The host the block signs in to, which locks it to `provider`: a GitHub host, such as `github.com`, `github.example.com` (GitHub Enterprise Server) or `acme.ghe.com` (a GHE.com tenant), or with `provider="gitlab"` a GitLab host, such as `gitlab.example.com`. |
 | `instanceUrl` | `string` | No |  | No | The GitLab instance the block signs in to, such as `https://gitlab.example.com`, and so its provider, GitLab. It wins over `host`. |
@@ -74,7 +74,8 @@ A blank text prop sets nothing, as if it weren't there.
 
 Each of these is a configuration error, shown at the prop:
 
-- A `host` that isn't a host of the block's provider, an `instanceUrl` that isn't a GitLab instance URL, and an `instanceUrl` with `provider="github"`.
+- A `provider` that is neither `"github"` nor `"gitlab"`, and doesn't read a value: the error names it.
+- A `host` that isn't a host of the block's provider, or, while `provider` reads a value, of either provider; an `instanceUrl` that isn't a GitLab instance URL, and an `instanceUrl` with `provider="github"`.
 - A GitLab `instanceUrl` or `host` over plain `http://` without `allowPlainHttp`, and `allowPlainHttp` where it would allow nothing: on a block that pins no GitLab instance, such as `<GitHubAuth>`, or beside one written over `https://`, such as `instanceUrl="https://gitlab.example.com"` or `instanceUrl="https://{{ .inputs.Host }}"`. Beside a value that gives the scheme, such as `instanceUrl="{{ .inputs.Url }}"`, it is no error: the value may be an `http://` instance, and one that fills to `https://` is used as it is. See [Hosts](#hosts).
 - An `oauthClientId` map whose key isn't a GitHub host.
 - An `{ env: { prefix } }` source whose prefix isn't upper-case letters, digits and `_`, starting with a letter and ending with `_`, such as `CI_`.
@@ -98,6 +99,38 @@ The block waits for what its props read, as a [Command](/authoring/blocks/comman
 When a value its props read changes, the block starts over with the new values: once the user submits the form again with a field it reads changed, or once a block whose output it reads gives a new one. It stops what it was doing and drops the token it gave, so a block that names it in `envFrom` waits for it again. It then tries the login it had again, if that still fits the new props, and otherwise looks for a login as it did at first. A change that only its `title` or `description` reads starts nothing over: they show the value, and wait for nothing. A [sensitive](/authoring/boilerplate/#variable-properties) field or output shows `<redacted>` in them.
 
 A `{ block }` source in `detectCredentials` names its block as written.
+
+### The provider from a form
+
+{/* The human's ruling 5 (2026-12-02): "Let GitAuth take its provider from an input? A. Port it". */}
+
+`provider` can read a value too, so a runbook asks "GitHub or GitLab?" once, and the block signs in to the answer:
+
+`````mdx
+<Inputs id="where">
+```yaml
+variables:
+  - name: GitProvider
+    type: enum
+    options: [github, gitlab]
+    description: Where your repositories are hosted
+```
+</Inputs>
+
+<GitAuth
+  id="git"
+  inputsId="where"
+  title="Sign in to {{ .inputs.GitProvider }}"
+  provider="{{ .inputs.GitProvider }}"
+  hideProviderSelect
+/>
+`````
+
+As for any prop that reads a value, the block waits until the field has one, and looks for no login, signs in to nothing and publishes no outputs meanwhile. Filled with `github` or `gitlab`, it is the block as if `provider` were written so. When the user submits another answer, the block starts over on the new provider and drops the token it gave. Any other value fails the block, and the error names it, such as `it names "bitbucket", which is no provider: "github" or "gitlab"`.
+
+The checks that need the provider wait for the value too. A `host` written as text must be a host of one provider or the other, and is checked against the one the value names once filled; so are `allowPlainHttp` and an `http://` GitLab instance, and an `instanceUrl` beside a value that fills to `github`. `allowPlainHttp` beside a host written over `https://` is an error as written: it allows nothing on either provider.
+
+In a runbook test, give the answer in the test case's `inputs`, such as `where.GitProvider: gitlab`.
 
 ## Giving blocks the token
 
@@ -282,7 +315,7 @@ In `runbooks mcp`, which has no menus, the error says to set `NODE_EXTRA_CA_CERT
 
 ## Instruction mode
 
-In instruction mode, the block shows "Log into GitHub" or "Log into GitLab", with the host it pins, and the scopes the login needs: `oauthScopes`, `repo` by default for GitHub, and `read_repository` and `write_repository` for GitLab. For GitLab, it adds the command to sign in:
+In instruction mode, the block shows "Log into GitHub" or "Log into GitLab", with the host it pins, and the scopes the login needs: `oauthScopes`, `repo` by default for GitHub, and `read_repository` and `write_repository` for GitLab. While a `provider` that reads a value has none, or has one that is no provider, it shows "Log into GitHub or GitLab." alone. For GitLab, it adds the command to sign in:
 
 ```bash
 glab auth login --hostname gitlab.example.com

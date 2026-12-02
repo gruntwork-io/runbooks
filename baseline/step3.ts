@@ -90,6 +90,7 @@ const SIGNS_IN_WITH_FAKE_GIT_TOKENS =
 export const NOT_OVER_MCP: Readonly<Record<string, string>> = {
   "blocks/git-auth/testdata/detect": SIGNS_IN_WITH_FAKE_GIT_TOKENS,
   "blocks/git-auth/testdata/prefixed": SIGNS_IN_WITH_FAKE_GIT_TOKENS,
+  "blocks/git-auth/testdata/provider-from-input": SIGNS_IN_WITH_FAKE_GIT_TOKENS,
   "blocks/git-auth/testdata/values": SIGNS_IN_WITH_FAKE_GIT_TOKENS,
   "blocks/git-pull-request/testdata/gitlab-merge-request": SIGNS_IN_WITH_FAKE_GIT_TOKENS,
 }
