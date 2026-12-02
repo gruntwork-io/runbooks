@@ -12,8 +12,8 @@
  * blocks/toy/, naming each file it adds lines to.
  *
  * `run` applies the patch to the tree and, with the toy in it, runs the
- * typecheck, lint, format check, knip and the registry's tests; runs the
- * toy's fixtures through `runbooks test`, then through `runbooks mcp` as
+ * typecheck, lint, format check, knip and the unit tests a block added
+ * must pass (`UNIT_TESTS`); runs the toy's fixtures through `runbooks test`, then through `runbooks mcp` as
  * an agent (baseline/step3Fixtures.test.ts); builds the app and drives
  * them in the window (e2e/step-3-fixtures.spec.ts). It then takes the
  * patch out again, so the tree is as it was, and exits 1 if any step
@@ -31,6 +31,21 @@ import { describeVerdict, testFilesOf, type Verdict, verdictOf, verdictPassed } 
 const ROOT = path.resolve(import.meta.dir, "../..")
 const PATCH = path.join(import.meta.dir, "toy-block.patch")
 const FOLDER = "blocks/toy/"
+
+/**
+ * The unit tests the gate runs with the toy in: the registry's, every
+ * script's (docs coverage, the site's pages, the import graph, the lint's
+ * rules, the test files' skips) and the frozen tags'. Not all of
+ * baseline/: its step3Fixtures.test.ts is what the CLI and MCP steps run
+ * for the toy, and its toyBlock.test.ts checks the patch against a tree
+ * without the toy.
+ */
+export const UNIT_TESTS = [
+  "blocks/index.test.ts",
+  "blocks/views.test.ts",
+  "scripts",
+  "baseline/baseline.test.ts",
+] as const
 
 /** The most lines a block may add outside its folder: its line in each of the registry's two files, the view map's only if it has a view. */
 export const REGISTRY_LINES = 2
@@ -320,10 +335,7 @@ function run(window: boolean): number {
     results.push(["lint", step("lint", [bun, "run", "lint"])])
     results.push(["format", step("format", [bun, "run", "fmt:check"])])
     results.push(["knip", step("knip", [bun, "run", "knip"])])
-    results.push([
-      "registry",
-      step("registry", [bun, "test", "blocks/index.test.ts", "blocks/views.test.ts"]),
-    ])
+    results.push(["unit tests", step("unit tests", [bun, "test", ...UNIT_TESTS])])
     results.push(["runbooks test", fixtures.length > 0 && throughTheCli(fixtures, work)])
     results.push(["runbooks mcp", fixtures.length > 0 && throughMcp(fixtures, work)])
     if (window) {

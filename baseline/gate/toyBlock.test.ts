@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { existsSync } from "node:fs"
 import path from "node:path"
 import type { Verdict } from "./fixtures.ts"
 import {
@@ -7,6 +8,7 @@ import {
   linesOutside,
   passedIn,
   registryLines,
+  UNIT_TESTS,
   windowFaults,
 } from "./toyBlock.ts"
 
@@ -39,6 +41,24 @@ describe("the toy block", () => {
 })
 
 describe("the toy block gate", () => {
+  it("runs, with the toy in, the seven unit tests known to read every block, its docs page or the frozen tags, each of which exists, and not itself", () => {
+    const runs = (file: string) =>
+      UNIT_TESTS.some((named) => file === named || file.startsWith(`${named}/`))
+    expect(
+      [
+        "blocks/index.test.ts",
+        "blocks/views.test.ts",
+        "scripts/docs/coverage.test.ts",
+        "scripts/docs/site-pages.test.ts",
+        "scripts/import-graph.test.ts",
+        "scripts/test-files/skips.test.ts",
+        "baseline/baseline.test.ts",
+      ].filter((file) => !runs(file)),
+    ).toEqual([])
+    expect(UNIT_TESTS.filter((named) => !existsSync(path.join(ROOT, named)))).toEqual([])
+    expect(runs("baseline/gate/toyBlock.test.ts")).toBe(false)
+  })
+
   it("counts the lines a patch adds outside the folder, and no line it only removes", () => {
     const numstat = [
       "1\t0\tblocks/index.ts",
