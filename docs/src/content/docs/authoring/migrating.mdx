@@ -424,7 +424,7 @@ See [Template](/authoring/blocks/template/) and [TemplateInline](/authoring/bloc
 - A malformed setting in the form's YAML, such as an `order` that isn't a whole number or an `x-locked` that isn't `true` or `false`, is a configuration error at its line. Earlier versions ignored it.
 - A default that can never render, such as one with an `if` without its `end`, or one that uses itself, is a configuration error. Earlier versions used it as written. A default whose function fails as the form reads it stays as written, as before.
 - A value typed with `{{ }}` that uses a field whose default uses it back is an error, and so is that default. Earlier versions left the value as typed.
-- Each field's templates render within 2 seconds between them, and 1 GiB of memory; a value holds at most 256 parts, and what you enter in a form at most 1,048,576 characters. Earlier versions set no bound.
+- Each field's templates render within 2 seconds between them, or the field shows an error, and within 1 GiB of memory; a value holds at most 256 parts, and what you enter in a form at most 1,048,576 characters. Earlier versions set no bound.
 - Clicking a yellow chip, which waits for a block's output, goes to that block. The pencil beside it types a value in its place, which earlier versions did on the click.
 
 See [Inputs](/authoring/blocks/inputs/).

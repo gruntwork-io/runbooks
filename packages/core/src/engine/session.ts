@@ -1979,9 +1979,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     fieldRenders.set(at, made)
     return made
   }
+  /** A render the field's time ran out for: the field's error until a value or an output moves. */
   const BUDGET_SPENT: ValueRender = {
-    _tag: "Failed",
-    error: `it and the field's other templates took over ${LIMITS.previewTimeLimitMillis} ms to render together`,
+    _tag: "OutOfTime",
+    error: `This field's templates took over ${LIMITS.previewTimeLimitMillis} ms to render together. They render again when a value or an output changes.`,
   }
   /**
    * What the renderer made of `template` with `variables` for `field` of
@@ -2029,8 +2030,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             return left < LIMITS.previewTimeLimitMillis
               ? BUDGET_SPENT
               : {
-                  _tag: "Failed" as const,
-                  error: `it took over ${LIMITS.previewTimeLimitMillis} ms`,
+                  _tag: "OutOfTime" as const,
+                  error: `A template in this field took over ${LIMITS.previewTimeLimitMillis} ms to render.`,
                 }
           })
         }),

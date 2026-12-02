@@ -547,8 +547,8 @@ export const FieldView = Schema.Struct({
    * as a value holds no more: each is read, and may be rendered, on its
    * own. A field's renders have one preview's time between them
    * (`previewTimeLimitMillis`) until a value or an output moves; a part
-   * whose render that time ran out for is `Failed`, and its string kept
-   * as written.
+   * whose render that time ran out for is `Failed`, and the field's
+   * `error` says so.
    */
   parts: Schema.optionalKey(Schema.Array(ValueLine)),
 })

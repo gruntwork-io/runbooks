@@ -287,10 +287,16 @@ describe("a form's renders", () => {
           yield* let_
           const items = (tag: string) =>
             Array.from({ length: 5 }, (_, n) => `{{ add ${n} 1 }}${tag}`)
-          const resolved = Effect.map(
-            engine.getBlock({ session, block: CONFIG }),
-            ({ fields }) => fields?.find((field) => field.name === "Items")?.resolvedValue,
-          )
+          const resolved = Effect.map(engine.getBlock({ session, block: CONFIG }), ({ fields }) => {
+            const field = fields?.find(({ name }) => name === "Items")
+            return {
+              resolved: field?.resolvedValue,
+              error: field?.error,
+              states: field?.parts?.map(
+                ({ value }) => value.find((part) => part._tag === "Part")?.state._tag,
+              ),
+            }
+          })
           // Label's render, at open, ends first: a SetValues waits for it.
           yield* engine.setValues({ session, block: CONFIG, values: {} })
           yield* engine.setValues({ session, block: CONFIG, values: { Items: items("a") } })
@@ -314,16 +320,11 @@ describe("a form's renders", () => {
     const limit = LIMITS.previewTimeLimitMillis
     // 700 ms each: two render, the third is stopped at what is left, and the rest fail at once.
     expect(seen.firstLimits).toEqual([limit, limit - 700, limit - 1_400])
+    // What the time ran out for is the field's error, not kept as typed as a part that can't render is.
     expect(seen.first).toEqual({
-      _tag: "Shown",
-      value: [
-        "R(add 0 1 a)",
-        "R(add 1 1 a)",
-        // What can't render is kept as typed.
-        "{{ add 2 1 }}a",
-        "{{ add 3 1 }}a",
-        "{{ add 4 1 }}a",
-      ],
+      resolved: undefined,
+      error: `This field's templates took over ${limit} ms to render together. They render again when a value or an output changes.`,
+      states: ["Ready", "Ready", "Failed", "Failed", "Failed"],
     })
     expect(seen.again).toEqual([limit, limit - 700, limit - 1_400])
     expect(seen.third).toEqual([
@@ -766,5 +767,40 @@ describe("a field's renders", () => {
       { answer: slowUntil(release), runbook: SHARED },
     )
     expect(seen).toEqual({ asked: 1, steps: 1 })
+  })
+
+  it("that run past a render's own time are the field's error, a default's as a typed value's", async () => {
+    const runbook = [
+      '<Form id="config">',
+      "```yaml",
+      "- name: Slow",
+      "  type: string",
+      '  default: "{{ took 2500 0 }}"',
+      "- name: Typed",
+      "  type: string",
+      "```",
+      "</Form>",
+    ].join("\n")
+    const seen = await withRenderer(
+      ({ open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          yield* let_
+          yield* engine.setValues({
+            session,
+            block: CONFIG,
+            values: { Typed: "{{ took 2500 1 }}-k" },
+          })
+          const { fields } = yield* engine.getBlock({ session, block: CONFIG })
+          return fields?.map(({ name, error, resolvedValue }) => ({ name, error, resolvedValue }))
+        }),
+      { answer: slowUntil(Latch.makeUnsafe(true)), runbook },
+    )
+    const error = `A template in this field took over ${LIMITS.previewTimeLimitMillis} ms to render.`
+    expect(seen).toEqual([
+      { name: "Slow", error, resolvedValue: undefined },
+      { name: "Typed", error, resolvedValue: undefined },
+    ])
   })
 })
