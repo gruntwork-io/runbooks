@@ -21,7 +21,7 @@ import { makeRecordingSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { makeGitHubHttpClient } from "../../layers/GitHubHttpClient.ts"
 import { makeGitLabHttpClient } from "../../layers/GitLabHttpClient.ts"
 
-const FIXTURES = path.resolve(import.meta.dir, "../../../../../test/fixtures/tls")
+const FIXTURES = path.resolve(import.meta.dir, "../../../../../testdata/test-fixtures/tls")
 
 /** GitHub's API on 127.0.0.1, with a leaf the test CA issued: it would take any token. */
 const standIn = Bun.serve({

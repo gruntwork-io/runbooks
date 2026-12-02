@@ -26,7 +26,7 @@ import { readFromMain, runInMain } from "./main-process.ts"
 import { expect, test } from "./fixtures.ts"
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
-const CA_FILE = path.join(ROOT, "test/fixtures/tls/ca.pem")
+const CA_FILE = path.join(ROOT, "testdata/test-fixtures/tls/ca.pem")
 // The fixture CA as Node encodes it, which is how main installs it.
 const CA_PEM = new X509Certificate(fs.readFileSync(CA_FILE)).toString().trim()
 const CA_NAME = "Runbooks TLS Test Fixture CA"

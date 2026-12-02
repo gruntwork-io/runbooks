@@ -46,7 +46,7 @@ import {
   type TrustTls,
 } from "./trust.ts"
 
-const FIXTURES = path.resolve(import.meta.dir, "../../../../test/fixtures/tls")
+const FIXTURES = path.resolve(import.meta.dir, "../../../../testdata/test-fixtures/tls")
 const CA_FILE = path.join(FIXTURES, "ca.pem")
 // The fixture CA as Node encodes it, which is how main trusts it.
 const CA = new X509Certificate(readFileSync(CA_FILE)).toString()

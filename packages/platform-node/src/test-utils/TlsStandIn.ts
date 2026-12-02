@@ -12,8 +12,8 @@ const TLS_FIXTURES = path.join(
   "..",
   "..",
   "..",
-  "test",
-  "fixtures",
+  "testdata",
+  "test-fixtures",
   "tls",
 )
 

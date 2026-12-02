@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Generates the committed TLS test fixtures under test/fixtures/tls/:
+# Generates the committed TLS test fixtures under testdata/test-fixtures/tls/:
 # a self-signed fixture CA plus a localhost leaf certificate signed by it.
 # The fixtures stand in for "a custom root CA in the OS trust store" in the
-# integration suite (test/integration/), since CI cannot mutate a real
-# keychain. 100-year expiry so the fixtures never rot in CI.
+# TLS tests (`git grep test-fixtures/tls` lists them), since CI cannot mutate
+# a real keychain. 100-year expiry so the fixtures never rot in CI.
 #
 # Run once and commit the output; re-run only if the fixtures ever need to
 # be regenerated (e.g. key-size policy changes).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-out="test/fixtures/tls"
+out="testdata/test-fixtures/tls"
 mkdir -p "$out"
 
 days=36500 # ~100 years
