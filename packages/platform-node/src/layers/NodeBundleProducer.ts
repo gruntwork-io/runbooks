@@ -73,11 +73,11 @@ function buildBundle(cli: BoilerplateCli, templateId: string, templatePath: stri
 
     if (!parsed.bundle || typeof parsed.bundle !== "object") {
       // --include-bundle is supposed to set this; if it's missing the
-      // vendored CLI pre-dates the flag (boilerplate_version in the
-      // justfile was rolled back too far).
+      // vendored CLI pre-dates the flag (resources/boilerplate.lock pins a
+      // release too old).
       return yield* new RenderError({
         message:
-          "boilerplate inputs map produced no `bundle` field. The vendored boilerplate release is too old for `inputs map --include-bundle`; check boilerplate_version in the justfile.",
+          "boilerplate inputs map produced no `bundle` field. The vendored boilerplate release is too old for `inputs map --include-bundle`; check the version resources/boilerplate.lock pins.",
       })
     }
 

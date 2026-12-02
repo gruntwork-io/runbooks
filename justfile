@@ -1,7 +1,3 @@
-# Pinned version of gruntwork-io/boilerplate to bundle.
-# Bump and re-run `just fetch-boilerplate` to pick up a new release.
-boilerplate_version := "v0.17.1"
-
 # Default recipe: show available commands
 default:
     @just --list
@@ -65,86 +61,43 @@ compile-test-cli: _no-nested-node-modules
         codesign --remove-signature resources/bin/runbooks-test 2>/dev/null || true
     fi
 
-# Fetch the boilerplate CLI + WASM artifacts from gruntwork-io/boilerplate
-# release assets, pinned to {{boilerplate_version}}. Lands them under
-# resources/bin and resources/wasm so electron-builder.extraResources picks
-# them up and the main process points BOILERPLATE_BIN / BOILERPLATE_WASM_DIR
-# at the vendored copies. This is the only boilerplate the app ever runs —
-# it is not installed via mise and a copy on PATH is never used.
+# Fetch the boilerplate CLI and WASM build resources/boilerplate.lock pins,
+# from the gruntwork-io/boilerplate release it names, into resources/bin and
+# resources/wasm, so electron-builder.extraResources picks them up and the
+# main process points BOILERPLATE_BIN / BOILERPLATE_WASM_DIR at the vendored
+# copies. This is the only boilerplate the app ever runs: it is not
+# installed via mise and a copy on PATH is never used.
 #
 # Defaults to the host os/arch (dev / local-packaging case). CI cross-packages
-# by passing explicit target os+arch — e.g. on an arm64 macOS runner building
+# by passing explicit target os+arch, e.g. on an arm64 macOS runner building
 # the x64 .app, `just fetch-boilerplate darwin amd64`. Valid os values:
-# darwin, linux, windows. Valid arch values: arm64, amd64. The WASM blob and
-# wasm_exec.js are architecture-independent. Idempotent: the marker file
-# encodes version+os+arch, so re-running with a different target re-fetches.
-fetch-boilerplate target_os="" target_arch="":
-    #!/usr/bin/env bash
-    set -euo pipefail
+# darwin, linux, windows. Valid arch values: arm64, amd64. The WASM build and
+# wasm_exec.js are architecture-independent. Each file is downloaded to a
+# temporary folder and checked against its SHA-256; only when every one
+# matches are they moved in. On a mismatch it prints the file, the expected
+# hash and the actual one, and exits 1. A file already there with its pinned
+# hash is not downloaded again.
+#
+# Fetch the boilerplate CLI and WASM resources/boilerplate.lock pins, verified
+fetch-boilerplate $target_os="" $target_arch="":
+    mise x bun -- bun scripts/boilerplate/lock.ts fetch ${target_os:+--os "$target_os"} ${target_arch:+--arch "$target_arch"}
 
-    VERSION="{{boilerplate_version}}"
-    MARKER="resources/.boilerplate-version"
+# Check that every hash resources/boilerplate.lock pins is the digest GitHub's
+# API gives for that file of the release (the release publishes no checksums
+# file). Exits 1, naming each file and both hashes, when it is not. CI runs it.
+#
+# Check resources/boilerplate.lock's pins against the release's digests
+check-boilerplate-pins:
+    mise x bun -- bun scripts/boilerplate/lock.ts pins
 
-    os="{{target_os}}"
-    arch="{{target_arch}}"
-
-    if [ -z "$os" ]; then
-        case "$(uname -s)" in
-            Darwin)               os="darwin"  ;;
-            Linux)                os="linux"   ;;
-            MINGW*|MSYS*|CYGWIN*) os="windows" ;;
-            *) echo "[fetch-boilerplate] Unsupported OS: $(uname -s)" >&2; exit 1 ;;
-        esac
-    fi
-    if [ -z "$arch" ]; then
-        case "$(uname -m)" in
-            arm64|aarch64) arch="arm64" ;;
-            x86_64|amd64)  arch="amd64" ;;
-            *) echo "[fetch-boilerplate] Unsupported arch: $(uname -m)" >&2; exit 1 ;;
-        esac
-    fi
-
-    # Windows boilerplate ships as .exe and the main process looks for
-    # boilerplate.exe on win32 (electron/main/index.ts).
-    if [ "$os" = "windows" ]; then
-        bin_name="boilerplate.exe"
-        asset_suffix=".exe"
-    else
-        bin_name="boilerplate"
-        asset_suffix=""
-    fi
-
-    target_id="$VERSION $os $arch"
-
-    if [ -f "$MARKER" ] && [ "$(cat "$MARKER")" = "$target_id" ] \
-        && [ -f "resources/bin/$bin_name" ] \
-        && [ -f "resources/wasm/boilerplate-full.wasm.br" ] \
-        && [ -f "resources/wasm/wasm_exec.js" ]; then
-        echo "[fetch-boilerplate] $target_id already present, skipping"
-        exit 0
-    fi
-
-    base="https://github.com/gruntwork-io/boilerplate/releases/download/${VERSION}"
-
-    mkdir -p resources/bin resources/wasm
-    # Drop any stale alternate-target binary so the bundle never ends up with
-    # both boilerplate (arm64) and boilerplate (amd64) side by side.
-    rm -f resources/bin/boilerplate resources/bin/boilerplate.exe
-
-    echo "[fetch-boilerplate] $VERSION CLI for ${os}_${arch}"
-    curl -fL --retry 3 --retry-all-errors -o "resources/bin/$bin_name" "${base}/boilerplate_${os}_${arch}${asset_suffix}"
-    if [ "$os" != "windows" ]; then
-        chmod +x "resources/bin/$bin_name"
-    fi
-
-    echo "[fetch-boilerplate] $VERSION WASM blob (boilerplate-full.wasm.br)"
-    curl -fL --retry 3 --retry-all-errors -o resources/wasm/boilerplate-full.wasm.br "${base}/boilerplate-full.wasm.br"
-
-    echo "[fetch-boilerplate] $VERSION wasm_exec.js"
-    curl -fL --retry 3 --retry-all-errors -o resources/wasm/wasm_exec.js "${base}/wasm_exec.js"
-
-    echo "$target_id" > "$MARKER"
-    echo "[fetch-boilerplate] Done"
+# Pin another release of gruntwork-io/boilerplate, e.g.
+# `just bump-boilerplate 0.18.0`: rewrites resources/boilerplate.lock with
+# the digests GitHub's API gives for its files. If the API gives none for one,
+# the lock is left as it was.
+#
+# Rewrite resources/boilerplate.lock for another boilerplate release
+bump-boilerplate $version:
+    mise x bun -- bun scripts/boilerplate/lock.ts bump "$version"
 
 # Fetch the plugin binaries resources/plugins.lock pins, at the version it
 # pins, into resources/bin for one platform: the host's by default, or one
@@ -301,7 +254,7 @@ clean:
     #!/usr/bin/env bash
     set -u
     for i in 1 2 3; do
-        rm -rf dist out app-out resources/bin/runbooks-test resources/bin/runbooks-test.exe resources/bin/boilerplate resources/bin/boilerplate.exe resources/bin/runbooks-credential-* resources/bin/runbooks-driver-* resources/.plugins-download-* resources/wasm resources/.boilerplate-version && exit 0
+        rm -rf dist out app-out resources/bin/runbooks-test resources/bin/runbooks-test.exe resources/bin/boilerplate resources/bin/boilerplate.exe resources/bin/runbooks-credential-* resources/bin/runbooks-driver-* resources/.plugins-download-* resources/wasm resources/.boilerplate-version resources/.boilerplate-download-* && exit 0
         sleep 0.3
     done
     exit 1

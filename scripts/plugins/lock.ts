@@ -339,7 +339,7 @@ async function fetchPlugins(
   }
 }
 
-const mismatch = (subject: string, expected: string, actual: string) =>
+export const mismatch = (subject: string, expected: string, actual: string) =>
   `${subject}: SHA-256 mismatch\n  expected ${expected}\n  actual   ${actual}`
 
 type Download =
@@ -347,7 +347,7 @@ type Download =
   | { readonly kind: "failed"; readonly reason: string }
 
 /** Downloads `url` to a new file, owner-only, hashing it as it comes. */
-async function downloadTo(url: string, file: string, limits: Limits): Promise<Download> {
+export async function downloadTo(url: string, file: string, limits: Limits): Promise<Download> {
   const hash = createHash("sha256")
   const handle = await fs.open(file, "wx", 0o600)
   try {
@@ -435,7 +435,7 @@ async function getOnce(
   return { kind: "done" }
 }
 
-async function getText(
+export async function getText(
   url: string,
   limit: number,
   limits: Limits,
@@ -467,7 +467,7 @@ type Present =
   | { readonly kind: "file"; readonly sha256: string; readonly executable: boolean }
 
 /** What is at `file`: a symlink is not a file, and one past `limit` bytes is not hashed. */
-async function inspect(file: string, limit: number): Promise<Present> {
+export async function inspect(file: string, limit: number): Promise<Present> {
   let info
   try {
     info = await fs.lstat(file)
@@ -685,7 +685,7 @@ async function checkPins(context: Context, plugins: ReadonlyArray<PluginEntry>):
 // ---------------------------------------------------------------------------
 
 /** The fields of GitHub's release object this reads. `digest` is `sha256:<hex>`. */
-const GitHubRelease = Schema.Struct({
+export const GitHubRelease = Schema.Struct({
   tag_name: Schema.String,
   assets: Schema.Array(
     Schema.Struct({ name: Schema.String, digest: Schema.optional(Schema.NullOr(Schema.String)) }),

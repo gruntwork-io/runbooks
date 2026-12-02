@@ -8,6 +8,7 @@
     "cli/index.ts",
     "scripts/*.ts",
     "scripts/plugins/lock.ts",
+    "scripts/boilerplate/lock.ts",
     "scripts/docs/write-props-tables.ts",
     "scripts/docs/site-pages.ts",
     ".github/scripts/**/*.mjs",

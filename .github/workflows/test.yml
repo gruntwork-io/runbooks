@@ -117,7 +117,8 @@ jobs:
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
     # check-plugin-schemas and check-plugin-pins each read a release's SHA256SUMS,
-    # with 4 tries of 5 minutes on a stalling host. The job takes under 2 minutes.
+    # and check-boilerplate-pins a release from GitHub's API, with 4 tries of 5
+    # minutes on a stalling host. The job takes under 2 minutes.
     timeout-minutes: 15
     steps:
       - name: Checkout code
@@ -146,12 +147,19 @@ jobs:
       - name: Plugin pins are the pinned release's
         run: just check-plugin-pins
 
+      # The API's unauthenticated rate limit is per address, which the runners share.
+      - name: Boilerplate pins are the pinned release's
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: just check-boilerplate-pins
+
   test-unit:
     name: Unit Tests
     needs: stack-tip
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
-    # fetch-boilerplate's curls have no time limit. The job takes 4 to 12 minutes.
+    # fetch-boilerplate asks for each of its 3 files up to 4 times, 5 minutes a
+    # try. The job takes 4 to 12 minutes.
     timeout-minutes: 25
     steps:
       - name: Checkout code
@@ -222,8 +230,8 @@ jobs:
     needs: stack-tip
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
-    # fetch-boilerplate's curls and Electron's installer have no time limit.
-    # The job takes 5 to 18 minutes.
+    # Electron's installer has no time limit, and fetch-boilerplate asks for each
+    # of its 3 files up to 4 times, 5 minutes a try. The job takes 5 to 18 minutes.
     timeout-minutes: 40
     steps:
       - name: Checkout code
@@ -324,8 +332,7 @@ jobs:
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
     # The gate gives each of its two passes 45 minutes, fetch-plugins could
-    # take an hour on a stalling release host, and fetch-boilerplate's curls
-    # have no time limit.
+    # take an hour on a stalling release host, and so could fetch-boilerplate.
     timeout-minutes: 75
     permissions:
       contents: read
@@ -373,7 +380,7 @@ jobs:
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
     # It runs one fixture, but fetch-plugins could take an hour on a stalling
-    # release host, and fetch-boilerplate's curls have no time limit.
+    # release host, and so could fetch-boilerplate.
     timeout-minutes: 20
     permissions:
       contents: read
