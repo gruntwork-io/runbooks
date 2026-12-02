@@ -3246,11 +3246,11 @@ describe("TestExecutor — AzureAuth env", () => {
   let tmp: string
   let marker: string
 
-  const run = async (env: Record<string, string>) => {
+  const run = async (env: Record<string, string>, props = "") => {
     const rb = path.join(tmp, "runbook.mdx")
     fs.writeFileSync(
       rb,
-      `# Azure\n\n<AzureAuth id="azure" />\n\n<Command id="show" azureAuthId="azure" command='echo "\${ARM_TENANT_ID:-unset} \${AZURE_TENANT_ID:-unset} \${ARM_SUBSCRIPTION_ID:-unset} \${ARM_USE_CLI:-unset}" > "${marker}"' />\n`,
+      `# Azure\n\n<AzureAuth id="azure"${props} />\n\n<Command id="show" azureAuthId="azure" command='echo "\${ARM_TENANT_ID:-unset} \${AZURE_TENANT_ID:-unset} \${ARM_SUBSCRIPTION_ID:-unset} \${ARM_USE_CLI:-unset} \${ARM_ENVIRONMENT:-unset}" > "${marker}"' />\n`,
     )
     const executor = new TestExecutor(rb, tmp, "generated", { timeout: 30_000, verbose: false })
     await executor.init()
@@ -3287,7 +3287,9 @@ describe("TestExecutor — AzureAuth env", () => {
         subscriptions: [{ id: SUBSCRIPTION, tenantId: TENANT, name: "Sub", isDefault: true }],
       }),
     )
-    expect(await run({ AZURE_CONFIG_DIR: configDir })).toBe(`unset ${TENANT} ${SUBSCRIPTION} true`)
+    expect(await run({ AZURE_CONFIG_DIR: configDir })).toBe(
+      `unset ${TENANT} ${SUBSCRIPTION} true unset`,
+    )
   })
 
   it("gives a service principal with a secret ARM_TENANT_ID", async () => {
@@ -3299,6 +3301,19 @@ describe("TestExecutor — AzureAuth env", () => {
         AZURE_CLIENT_SECRET: "not-a-real-secret",
         AZURE_SUBSCRIPTION_ID: SUBSCRIPTION,
       }),
-    ).toBe(`${TENANT} ${TENANT} ${SUBSCRIPTION} unset`)
+    ).toBe(`${TENANT} ${TENANT} ${SUBSCRIPTION} unset unset`)
+  })
+
+  it("passes the block's cloud as ARM_ENVIRONMENT", async () => {
+    const out = await run(
+      {
+        AZURE_CONFIG_DIR: "",
+        AZURE_CLIENT_ID: "app",
+        AZURE_TENANT_ID: TENANT,
+        AZURE_CLIENT_SECRET: "not-a-real-secret",
+      },
+      ' cloud="usgovernment"',
+    )
+    expect(out.split(" ").at(-1)).toBe("usgovernment")
   })
 })

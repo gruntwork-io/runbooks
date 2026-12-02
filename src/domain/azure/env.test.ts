@@ -20,6 +20,7 @@ describe("azureSessionEnv", () => {
   it("points a CLI sign-in at its config dir and turns on ARM_USE_CLI, without ARM_TENANT_ID", () => {
     const { set, clear } = azureSessionEnv({
       authType: "cli",
+      cloud: "public",
       configDir: "/tmp/runbooks-azure-1",
       principal: USER,
       tenantId: "tenant-1",
@@ -36,6 +37,7 @@ describe("azureSessionEnv", () => {
       AZURE_PRINCIPAL_NAME: "alice@contoso.com",
       AZURE_PRINCIPAL_OBJECT_ID: "user-oid",
       AZURE_PRINCIPAL_TYPE: "user",
+      ARM_ENVIRONMENT: "public",
     })
     expect(clear).toEqual([
       "ARM_TENANT_ID",
@@ -51,6 +53,7 @@ describe("azureSessionEnv", () => {
   it("clears the subscription of a tenant-level sign-in", () => {
     const { set, clear } = azureSessionEnv({
       authType: "device_code",
+      cloud: "public",
       configDir: "/d",
       principal: { ...USER, type: "guest" },
       tenantId: "tenant-1",
@@ -66,6 +69,7 @@ describe("azureSessionEnv", () => {
   it("passes a service principal's secret and tenant under the azurerm and SDK names, without ARM_USE_CLI", () => {
     const { set, clear } = azureSessionEnv({
       authType: "service_principal",
+      cloud: "public",
       configDir: "/d",
       principal: SP,
       tenantId: "tenant-1",
@@ -86,6 +90,7 @@ describe("azureSessionEnv", () => {
   it("passes a certificate path to the SDKs, and lets azurerm use the CLI's sign-in", () => {
     const { set } = azureSessionEnv({
       authType: "service_principal",
+      cloud: "public",
       configDir: "/d",
       principal: SP,
       tenantId: "t",
@@ -107,6 +112,7 @@ describe("azureSessionEnv", () => {
     for (const signIn of signIns) {
       const { set, clear } = azureSessionEnv({
         ...signIn,
+        cloud: "public",
         configDir: "/d",
         tenantId: "t",
         subscriptionId: "s",
@@ -122,11 +128,34 @@ describe("azureSessionEnv", () => {
     }
   })
 
+  it("tells Terraform providers and backends which cloud the sign-in is in", () => {
+    const { set } = azureSessionEnv({
+      authType: "cli",
+      cloud: "usgovernment",
+      configDir: "/d",
+      principal: USER,
+      tenantId: "t",
+    })
+    expect(set.ARM_ENVIRONMENT).toBe("usgovernment")
+  })
+
+  it("clears ARM_ENVIRONMENT for a sign-in in a cloud it doesn't name", () => {
+    const { set, clear } = azureSessionEnv({
+      authType: "cli",
+      configDir: "/d",
+      principal: USER,
+      tenantId: "t",
+    })
+    expect(set.ARM_ENVIRONMENT).toBeUndefined()
+    expect(clear).toContain("ARM_ENVIRONMENT")
+  })
+
   it("only ever names vars an azureAuthId step may pass", () => {
     const allowed = new Set<string>(AZURE_AUTH_ENV_VARS)
     for (const name of AZURE_CREDENTIAL_ENV_VARS) expect(allowed.has(name)).toBe(true)
     const { set } = azureSessionEnv({
       authType: "service_principal",
+      cloud: "public",
       configDir: "/d",
       principal: SP,
       tenantId: "t",
