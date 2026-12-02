@@ -5,6 +5,7 @@ import { ERROR_TEXT_BOUNDS } from "@runbooks/core/services/ProcessSpawner"
 import { FORGE_HTTP } from "./forgeHttp.ts"
 import { GitHubHttpClientLive, makeGitHubHttpClient } from "./GitHubHttpClient.ts"
 import { makeHangingFetch, makeHeldFetch, paced } from "../test-utils/FakeFetch.ts"
+import { serveForge, trustingTestCa } from "../test-utils/TlsStandIn.ts"
 import { GitHubClient, type GitHubClientShape } from "@runbooks/core/services/GitHubClient"
 import type { PullRequestParams } from "@runbooks/core/services/ForgeClient"
 import { GitHubApiError } from "@runbooks/core/errors"
@@ -1287,5 +1288,68 @@ describe("GitHubHttpClient over a replaced endpoint resolver", () => {
 
     expect(asked).toEqual(["github.com", "ghes.example.com"])
     expect(bad._tag).toBe("Failure")
+  })
+})
+
+// Review of #1630, finding 3: fetch followed a redirect anywhere. GitHub's
+// client sends only Authorization, which Bun and Node drop at another
+// origin, but the request went there all the same, and over http.
+describe("GitHubHttpClient over a redirect, at a TLS stand-in", () => {
+  const TOKEN = "fake-github-token-0001"
+  const USER = { login: "octocat", id: 1 }
+  const running: Array<ReturnType<typeof serveForge>> = []
+  const started = (...args: Parameters<typeof serveForge>) => {
+    const server = serveForge(...args)
+    running.push(server)
+    return server
+  }
+  afterEach(async () => {
+    await Promise.all(running.splice(0).map((server) => server.stop()))
+  })
+  const redirect = (status: number, location: string) =>
+    new Response(null, { status, headers: { location } })
+
+  it("sends nothing where a host redirects its API: not over http, nor to another host", async () => {
+    globalThis.fetch = trustingTestCa(originalFetch)
+    const overHttp = started(() => json(USER), { tls: false })
+    const otherHost = started(() => json(USER))
+    const elsewhere = [overHttp.origin, `https://localhost:${new URL(otherHost.origin).port}`]
+    const forges = elsewhere.map((to) => started(() => redirect(302, `${to}/api/v3/user`)))
+    const messages = []
+    for (const forge of forges) {
+      const result = await Effect.runPromise(
+        Effect.result(makeGitHubHttpClient().validateToken(TOKEN, forge.host)),
+      )
+      messages.push(result._tag === "Failure" ? result.failure.message : "validated")
+    }
+
+    expect(messages).toEqual(
+      forges.map(
+        (forge, i) =>
+          `GitHub at ${forge.origin} redirected a request to ${elsewhere[i]}: Runbooks follows a redirect only within the same https:// origin, so a token goes nowhere else.`,
+      ),
+    )
+    for (const forge of forges)
+      expect(forge.got.map(({ path, authorization }) => [path, authorization])).toEqual([
+        ["/api/v3/user", `Bearer ${TOKEN}`],
+      ])
+    expect([overHttp.got, otherHost.got]).toEqual([[], []])
+  })
+
+  it("follows a redirect within its own https origin, the token with it", async () => {
+    globalThis.fetch = trustingTestCa(originalFetch)
+    const moved = started((request) =>
+      new URL(request.url).pathname === "/api/v3/user"
+        ? redirect(307, "/api/v3/moved/user")
+        : json(USER),
+    )
+
+    const valid = await Effect.runPromise(makeGitHubHttpClient().validateToken(TOKEN, moved.host))
+
+    expect(valid.user.login).toBe("octocat")
+    expect(moved.got.map(({ path, authorization }) => [path, authorization])).toEqual([
+      ["/api/v3/user", `Bearer ${TOKEN}`],
+      ["/api/v3/moved/user", `Bearer ${TOKEN}`],
+    ])
   })
 })
