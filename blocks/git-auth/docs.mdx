@@ -41,6 +41,27 @@ GitLab has no **Sign in with GitHub** counterpart: no GitLab app is registered f
 
 The block opens on **Sign in with GitHub** when it offers it, and on **Personal Access Token** otherwise. `defaultTab="pat"` opens it on the token.
 
+### Choosing which methods to offer
+
+`methods` lists the tabs the block shows, in the order it shows them: `"oauth"` (Sign in with GitHub) and `"pat"` (Personal Access Token). Without it, the block shows every method its provider has. Use it when you know a method won't work for your runbook, such as a token with scopes Sign in with GitHub doesn't ask for.
+
+```mdx
+<GitHubAuth
+  id="github"
+  title="Sign in to GitHub"
+  methods={["pat"]}
+/>
+```
+
+The block opens on `defaultTab`, which `methods` must list, or else on the first method it lists that can start: **Sign in with GitHub** starts only on GitHub, with an app for the host. An empty list, a name the block has no method for, and a `defaultTab` that `methods` leaves out are configuration errors. A repeated name shows its tab once.
+
+GitLab signs in with a **Personal Access Token** only. So a block that may sign in to GitLab must list `"pat"`:
+
+- `<GitLabAuth>`, or a GitAuth with a GitLab `instanceUrl` or `provider="gitlab"` and `hideProviderSelect`, lists `"pat"` alone. `"oauth"` there is a configuration error.
+- A GitAuth that lets the user choose the provider lists `"pat"`, or the user who chooses GitLab has no method. Without it, that's a configuration error: add `"pat"`, or lock the block to GitHub with `hideProviderSelect`.
+
+`methods` doesn't change detection: the block still takes a token it finds in the environment, gh's or glab's login, or a block's outputs, whatever `methods` lists. To ask only for a sign-in, set `detectCredentials={false}` too. After a reload or a change to the props, the block takes back a token the user signed in with only while it still offers that method.
+
 Once the user picks a method, the block asks which provider, unless it is locked to one, and then which host, unless it pins one. It lists the provider's public host, the hosts the environment Runbooks started in names (`GH_HOST`, `GITLAB_HOST` and the others under [Hosts](#hosts)), and the hosts gh or glab is logged into, then **Other instance…** to type one it doesn't list (see [Hosts](#hosts)). A provider list of one is chosen without asking; the host list always asks, since **Other instance…** is a choice too. **Sign in with GitHub** signs in to GitHub only: choosing GitLab after it is refused, and the user picks **Personal Access Token** instead.
 
 ## Props
@@ -59,6 +80,7 @@ Once the user picks a method, the block asks which provider, unless it is locked
 | `oauthClientId` | `string \| { [key: string]: string }` | No |  | No | The client ID of the GitHub OAuth app Sign in with GitHub uses: a string for the GitHub host `host` pins, or for `github.com` without one, or a map from each GitHub host to its app's ID. Without one, it uses Gruntwork's app on `github.com`, and has none on an enterprise host. |
 | `oauthScopes` | `string[]` | No | `["repo"]` | No | The scopes Sign in with GitHub asks for. A token that lacks one is still used, with a warning on its card. The default is GitHub's only. |
 | `detectCredentials` | `false \| ("env" \| "cli" \| { env: { prefix?: string } } \| { block: string })[]` | No | `["env","cli"]` | No | Where the block looks for credentials before the user signs in, in order: `"env"`, the GitHub and GitLab token variables, each for its host; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"cli"`, the tokens gh and glab hold; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. |
+| `methods` | `string[]` | No |  | No | The sign-in methods the block offers, in the order its tabs show them: "oauth" (Sign in with GitHub) or "pat" (Personal Access Token). Without it, every one its provider has. A block that may sign in to GitLab lists "pat": GitLab has no other. |
 | `defaultTab` | `string` | No |  | No | The tab the block opens on: "oauth" (Sign in with GitHub) or "pat" (Personal Access Token). Without it, Sign in with GitHub when the block starts on GitHub and has an app for its host (`github.com`, or an enterprise `host` with an `oauthClientId`), and Personal Access Token otherwise, as for GitLab or an `instanceUrl`. |
 | `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
 | `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
@@ -68,7 +90,7 @@ Once the user picks a method, the block asks which provider, unless it is locked
 
 {/* End of the props table. */}
 
-More on [sign-in methods](#sign-in-methods) (`defaultTab`), [hosts](#hosts) (`host`, `instanceUrl`, `allowPlainHttp`), [your own OAuth app](#your-own-oauth-app) (`oauthClientId`), [credential detection](#credential-detection) (`detectCredentials`) and [values in the props](#values-in-the-props) (`inputsId`).
+More on [sign-in methods](#sign-in-methods) (`defaultTab`), [choosing which methods to offer](#choosing-which-methods-to-offer) (`methods`), [hosts](#hosts) (`host`, `instanceUrl`, `allowPlainHttp`), [your own OAuth app](#your-own-oauth-app) (`oauthClientId`), [credential detection](#credential-detection) (`detectCredentials`) and [values in the props](#values-in-the-props) (`inputsId`).
 
 A blank text prop sets nothing, as if it weren't there, except `provider`: a blank one names no provider, and is a configuration error.
 
@@ -78,6 +100,7 @@ Each of these is a configuration error, shown at the prop:
 - A `host` that isn't a host of the block's provider, or, while `provider` reads a value, of either provider; an `instanceUrl` that isn't a GitLab instance URL, and an `instanceUrl` with `provider="github"`.
 - A GitLab `instanceUrl` or `host` over plain `http://` without `allowPlainHttp`, and `allowPlainHttp` where it would allow nothing: on a block that pins no GitLab instance, such as `<GitHubAuth>`, or beside one written over `https://`, such as `instanceUrl="https://gitlab.example.com"` or `instanceUrl="https://{{ .inputs.Host }}"`. Beside a value that gives the scheme, such as `instanceUrl="{{ .inputs.Url }}"`, it is no error: the value may be an `http://` instance, and one that fills to `https://` is used as it is. See [Hosts](#hosts).
 - An `oauthClientId` map whose key isn't a GitHub host.
+- A `methods` list that is empty, names a method the block doesn't have, leaves out `defaultTab`, or leaves GitLab no method. See [Choosing which methods to offer](#choosing-which-methods-to-offer).
 - An `{ env: { prefix } }` source whose prefix isn't upper-case letters, digits and `_`, starting with a letter and ending with `_`, such as `CI_`.
 - Two `{ block }` sources, and the others in [Credential detection](#credential-detection).
 
@@ -362,6 +385,7 @@ A test step's `env_prefix` has the block look in the environment under that pref
 - The provider and the host are chosen after the method, from a list, in place of a provider dropdown above the tabs and a host picker. The list holds the public host, the environment's and gh's or glab's hosts, and **Other instance…**, where the user types another. It has no editable *GitLab Instance URL* field, and it doesn't remember hosts used before: a host typed once is typed again the next time, unless the block pins it with `host` or `instanceUrl`.
 - **Other instance…** refuses a GitLab instance typed with `http://`, which the *GitLab Instance URL* field took: pin it with `instanceUrl` and set `allowPlainHttp`. A GitHub host can now be typed: **Other instance…** was GitLab's only.
 - A signed-in block no longer switches provider in place: **Sign out** and sign in to the other.
+- `methods` chooses the tabs the block shows. Earlier versions showed every method the provider had.
 - A request to GitHub or GitLab follows a redirect only within its own `https://` origin, at most 5 times, and a request to an `http://` instance follows none, so a token goes nowhere else. A `host` or `instanceUrl` that redirected to another host, or from `http://` to `https://`, now fails naming both: set the host it redirects to.
 - A GitLab `host` or `instanceUrl` that isn't one is a configuration error. It was `gitlab.com`, with no error.
 - A GitLab `instanceUrl` or `host` over `http://` is a configuration error unless the block sets `allowPlainHttp`. The token went to it unencrypted with no opt-in. See [Hosts](#hosts). {/* The human's ruling 10 (2026-12-02): "Plain-http GitLab instances: Refuse http:// unless the runbook explicitly opts in". */}

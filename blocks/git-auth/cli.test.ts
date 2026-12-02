@@ -86,6 +86,7 @@ const runbooksTest = async (runbook: string) => {
 describe("runbooks test, on GitAuth's testdata", () => {
   const RUNBOOKS = [
     "detect",
+    "methods",
     "misconfigured",
     "other-instance",
     "prefixed",
