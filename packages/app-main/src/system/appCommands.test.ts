@@ -6,6 +6,7 @@ import { Effect, FiberSet, type Scope } from "effect"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineClient, EngineServed } from "@runbooks/core/protocol"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
+import { unchangedSystemTrust } from "@runbooks/core/test-utils/TestSystemTrust"
 import { appEngine } from "../engine.ts"
 import { serveAppCommands } from "./appCommands.ts"
 import { closeRunbook } from "./systemMenu.ts"
@@ -27,6 +28,7 @@ const until = (holds: () => boolean) =>
 /** The app's engine, its data in the test's folder. */
 const engine = () =>
   appEngine({
+    systemTrust: unchangedSystemTrust,
     boilerplate: { path: "/app/resources/bin/boilerplate", whenMissing: "Reinstall." },
     boilerplateWasm: {
       folder: "/app/resources/wasm",

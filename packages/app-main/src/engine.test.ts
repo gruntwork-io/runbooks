@@ -23,6 +23,7 @@ import type { EngineClient, SessionId } from "@runbooks/core/protocol"
 import { MAX_SESSION_AGE_MILLIS } from "@runbooks/core/sessionStore"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { Platform } from "@runbooks/core/plugin/transport"
+import { unchangedSystemTrust } from "@runbooks/core/test-utils/TestSystemTrust"
 import { binaryName } from "@runbooks/platform-node/layers/NodePluginProcess"
 import { appEngine, fakeCredentialsOn } from "./engine.ts"
 import { appTrash } from "./sessions/trash.ts"
@@ -102,6 +103,7 @@ const withClient = <A>(
   const program = Effect.scoped(Effect.flatMap(makeInProcessClient("person"), use)).pipe(
     Effect.provide(
       appEngine({
+        systemTrust: unchangedSystemTrust,
         boilerplate: { path: missingBoilerplate(), whenMissing: "Reinstall the test app." },
         boilerplateWasm: {
           folder: missingWasm(),

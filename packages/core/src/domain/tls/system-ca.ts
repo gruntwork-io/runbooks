@@ -12,20 +12,20 @@
  *   again in any future worker_threads/utilityProcess (none exist today).
  * - The union must be installed before the first cacheable TLS connection.
  * - tls.getCACertificates("system") is cached for process lifetime (Node 24
- *   lib/tls.js), so a mid-session refresh can never observe a newly installed
- *   CA in-process. The refresh path is a cold out-of-process read
- *   (`coldReadSystemPems`), falling back to the launch-time set on any child
- *   failure (`refreshSystemPems`) — never worse than launch.
+ *   lib/tls.js), so no read in this process sees a CA installed after
+ *   launch. Main reads the store again out of process
+ *   (`coldReadSystemPems`), and keeps the trust it has when that read fails
+ *   (packages/app-main/src/system/trust.ts).
  *
  * The module itself never touches node:tls — all I/O arrives via the
  * injectable `CaSources`, which keeps it pure, Bun-test-safe (Bun 1.3.x has
  * no tls.setDefaultCACertificates), and trivially fakeable.
  */
-import { Effect, Predicate } from "effect"
+import { Effect, Predicate, Stream } from "effect"
 import type { Cause } from "effect"
 import { cutText } from "../../cut-text.ts"
 import { Environment } from "../../services/Environment.ts"
-import { ProcessSpawner, collectOutput } from "../../services/ProcessSpawner.ts"
+import { ProcessSpawner, type SpawnedProcess } from "../../services/ProcessSpawner.ts"
 import { VCS_TOKEN_ENV_VARS } from "../vcs/redact.ts"
 import { SpawnError, SystemCaReadError } from "../../errors/index.ts"
 import type { VcsTransportErrorKind } from "../../errors/index.ts"
@@ -40,8 +40,8 @@ export interface CaSources {
    *  "default" after the first setDefaultCACertificates call (it would return
    *  the previously-installed union and compound extras into the base). */
   readonly bundledDefaults: () => string[]
-  /** Launch: in-process getCACertificates("system").
-   *  Refresh: the cold out-of-process read (with launch-set fallback). */
+  /** The OS store's certificates: in-process getCACertificates("system") at
+   *  launch, then those and what a cold out-of-process read found. */
   readonly systemPems: () => Effect.Effect<string[]>
   /** tls.setDefaultCACertificates */
   readonly setCAs: (certs: string[]) => void
@@ -88,7 +88,21 @@ export const installSystemTrust = (
 // Cold out-of-process system-store read (the mid-session refresh mechanism)
 // ---------------------------------------------------------------------------
 
+/**
+ * How long the cold read's child has for its output, and again for its
+ * exit. One that runs past either is stopped as its scope closes: asked to
+ * end, then killed once the spawner's grace (5 s, STOP_GRACE_MS in
+ * platform-node's ChildProcessSpawner) is over.
+ */
 const COLD_READ_TIMEOUT_MS = 10_000
+
+/**
+ * The most of the child's stdout the cold read takes, in characters. A
+ * real store's JSON runs from about 181 KB (Node's bundled roots) to 1 MB;
+ * a child that writes more is stopped, and the read fails, so a runaway
+ * one costs main no more than this.
+ */
+export const MAX_COLD_READ_OUTPUT = 8 * 1024 * 1024
 
 /**
  * The cold-read child's `-e` script. It writes the JSON from the main script
@@ -103,14 +117,65 @@ const COLD_READ_TIMEOUT_MS = 10_000
 const COLD_READ_SCRIPT =
   "process.stdout.write(JSON.stringify(require('node:tls').getCACertificates('system')))"
 
-// The cold-read child gets the app's environment with no token in it.
-const coldReadChildEnv = (app: Readonly<Record<string, string>>): Record<string, string> => {
+/**
+ * Where OpenSSL, and so Node on Linux, finds the system's store. Main
+ * points SSL_CERT_FILE at its CA bundle while a custom CA is trusted
+ * (CA_BUNDLE_ENV_VARS), and a child that inherited it would read the
+ * bundle back as the store.
+ */
+export const STORE_LOCATION_ENV_VARS = ["SSL_CERT_FILE", "SSL_CERT_DIR"] as const
+
+/** The store's location as the app started with it: each of STORE_LOCATION_ENV_VARS set then. */
+export type StoreLocation = Readonly<
+  Partial<Record<(typeof STORE_LOCATION_ENV_VARS)[number], string>>
+>
+
+/**
+ * The cold-read child's environment: the app's with no token in it, and
+ * the store's location as `store` gives it, each variable it lacks unset.
+ */
+const coldReadChildEnv = (
+  app: Readonly<Record<string, string>>,
+  store: StoreLocation,
+): Record<string, string> => {
   const env: Record<string, string> = { ...app, ELECTRON_RUN_AS_NODE: "1" }
   for (const name of VCS_TOKEN_ENV_VARS) {
     delete env[name]
   }
+  for (const name of STORE_LOCATION_ENV_VARS) {
+    const value = store[name]
+    if (value === undefined) delete env[name]
+    else env[name] = value
+  }
   return env
 }
+
+/**
+ * What `proc` writes to stdout, and its exit code, each within `timeoutMs`.
+ * Its stderr is passed over. More than MAX_COLD_READ_OUTPUT fails at once:
+ * the child is stopped as the scope closes, unread.
+ */
+const stdoutOf = (proc: SpawnedProcess, timeoutMs: number) =>
+  Effect.gen(function* () {
+    let stdout = ""
+    yield* proc.output.pipe(
+      Stream.filter((piece) => piece.source === "stdout"),
+      Stream.runForEach((piece) => {
+        // A line too long to come whole comes in pieces, each but the last marked.
+        stdout += piece.continues === true ? piece.line : `${piece.line}\n`
+        return stdout.length > MAX_COLD_READ_OUTPUT
+          ? Effect.fail(
+              new SystemCaReadError({
+                message: `cold system-CA read wrote more than ${MAX_COLD_READ_OUTPUT} characters`,
+              }),
+            )
+          : Effect.void
+      }),
+      Effect.timeout(timeoutMs),
+    )
+    const exitCode = yield* proc.exitCode.pipe(Effect.timeout(timeoutMs))
+    return { exitCode, stdout }
+  })
 
 /**
  * Read the OS trust store from a fresh child process. A fresh process has an
@@ -119,12 +184,14 @@ const coldReadChildEnv = (app: Readonly<Record<string, string>>): Record<string,
  *
  * Spawns `execPath`, the app's own binary (the entry point passes
  * process.execPath), with ELECTRON_RUN_AS_NODE=1 (turns the Electron
- * binary into plain Node; harmless for an actual node binary) and parses the
- * JSON PEM array from stdout. Fails on spawn error, timeout, non-zero exit,
- * or unparseable output — callers fall back via `refreshSystemPems`.
+ * binary into plain Node; harmless for an actual node binary), and the
+ * store where `store` puts it, and parses the JSON PEM array from stdout.
+ * Fails on spawn error, timeout, non-zero exit, too much output, or output
+ * that isn't a JSON array of strings: the caller keeps the trust it has.
  */
 export const coldReadSystemPems = (
   execPath: string,
+  store: StoreLocation,
   timeoutMs: number = COLD_READ_TIMEOUT_MS,
 ): Effect.Effect<
   string[],
@@ -134,10 +201,10 @@ export const coldReadSystemPems = (
   Effect.gen(function* () {
     const spawner = yield* ProcessSpawner
     const app = yield* (yield* Environment).getAll()
-    const { exitCode, lines } = yield* Effect.scoped(
+    const { exitCode, stdout } = yield* Effect.scoped(
       Effect.flatMap(
-        spawner.spawn(execPath, ["-e", COLD_READ_SCRIPT], { env: coldReadChildEnv(app) }),
-        (proc) => collectOutput(proc, timeoutMs),
+        spawner.spawn(execPath, ["-e", COLD_READ_SCRIPT], { env: coldReadChildEnv(app, store) }),
+        (proc) => stdoutOf(proc, timeoutMs),
       ),
     )
     if (exitCode !== 0) {
@@ -145,9 +212,8 @@ export const coldReadSystemPems = (
         message: `cold system-CA read exited with code ${exitCode}`,
       })
     }
-    const stdout = lines.filter((line) => line.source === "stdout").map((line) => line.line)
     const parsed = yield* Effect.try({
-      try: (): unknown => JSON.parse(stdout.join("\n")),
+      try: (): unknown => JSON.parse(stdout),
       catch: (err) =>
         new SystemCaReadError({
           message: `cold system-CA read produced unparseable stdout: ${errorMessage(err)}`,
@@ -164,21 +230,6 @@ export const coldReadSystemPems = (
     }
     return parsed
   })
-
-/**
- * Compose a cold read with the launch-time fallback: on any child failure
- * (spawn error, timeout, unparseable stdout) the launch set is used — never
- * worse than launch. `coldReadOk` lets callers degrade the TLS-card copy to
- * "…then restart Runbooks" when the child itself failed (fallback).
- */
-export const refreshSystemPems = <E, R>(
-  coldRead: Effect.Effect<string[], E, R>,
-  launchSet: readonly string[],
-): Effect.Effect<{ pems: string[]; coldReadOk: boolean }, never, R> =>
-  coldRead.pipe(
-    Effect.map((pems) => ({ pems, coldReadOk: true })),
-    Effect.catch(() => Effect.succeed({ pems: [...launchSet], coldReadOk: false })),
-  )
 
 // ---------------------------------------------------------------------------
 // TLS / network error classification (the misdiagnosis fix's foundation)

@@ -89,7 +89,7 @@ const signInFailure = (trust?: SystemTrustShape) => {
 }
 
 describe("GitAuth's git provider, at a host whose certificate is untrusted", () => {
-  it("in `runbooks test` and `runbooks mcp` (no SystemTrust): says to set NODE_EXTRA_CA_CERTS, then quotes the TLS error with its code", async () => {
+  it("in `runbooks mcp` (no SystemTrust): says to set NODE_EXTRA_CA_CERTS, then quotes the TLS error with its code", async () => {
     const failure = await signInFailure()
     expect(failure.kind).toBe("tlsError")
     expect(failure.message).toStartWith(

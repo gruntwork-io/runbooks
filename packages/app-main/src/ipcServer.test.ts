@@ -14,6 +14,7 @@ import {
 } from "@runbooks/core/protocol"
 import { VcsCredentials } from "@runbooks/core/services/VcsCredentials"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
+import { unchangedSystemTrust } from "@runbooks/core/test-utils/TestSystemTrust"
 import { ChildProcessSpawnerLive } from "@runbooks/platform-node/layers/ChildProcessSpawner"
 import { GitCliClientLive } from "@runbooks/platform-node/layers/GitCliClient"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
@@ -135,6 +136,7 @@ const withServer = <A>(use: (seen: Seen) => Effect.Effect<A, unknown, Scope.Scop
         yield* serveEngineToPage(watched).pipe(
           Effect.provide(
             appEngine({
+              systemTrust: unchangedSystemTrust,
               boilerplate: {
                 path: "/app/resources/bin/boilerplate",
                 whenMissing: "Reinstall the test app.",
@@ -592,6 +594,7 @@ const noCredentials = Layer.succeed(VcsCredentials, {
 const launchEngine = (launchRunbook?: Layer.Layer<Rpc.Handler<"LaunchRunbook">>) => {
   const engine = Layer.mergeAll(
     appEngine({
+      systemTrust: unchangedSystemTrust,
       boilerplate: {
         path: "/app/resources/bin/boilerplate",
         whenMissing: "Reinstall the test app.",

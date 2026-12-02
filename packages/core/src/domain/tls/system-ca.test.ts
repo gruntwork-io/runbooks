@@ -1,14 +1,15 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Layer } from "effect"
-import { SystemCaReadError } from "../../errors/index.ts"
+import { Cause, Effect, Fiber, Layer, Stream } from "effect"
+import { TestClock } from "effect/testing"
+import { ProcessSpawner, scopedSpawner, type OutputLine } from "../../services/ProcessSpawner.ts"
 import { makeTestEnvironment } from "../../test-utils/TestEnvironment.ts"
-import { makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
+import { makeControlledSpawner, makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
 import {
   classifyTlsError,
   coldReadSystemPems,
   dedupePems,
   installSystemTrust,
-  refreshSystemPems,
+  MAX_COLD_READ_OUTPUT,
   transportReason,
 } from "./system-ca.ts"
 import type { CaSources } from "./system-ca.ts"
@@ -16,7 +17,6 @@ import type { CaSources } from "./system-ca.ts"
 const PEM_A = "-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----"
 const PEM_B = "-----BEGIN CERTIFICATE-----\nBBB\n-----END CERTIFICATE-----"
 const PEM_C = "-----BEGIN CERTIFICATE-----\nCCC\n-----END CERTIFICATE-----"
-const PEM_D = "-----BEGIN CERTIFICATE-----\nDDD\n-----END CERTIFICATE-----"
 
 /**
  * A fake tls module: `installed` mirrors what setDefaultCACertificates would
@@ -81,6 +81,28 @@ describe("installSystemTrust", () => {
 })
 
 describe("coldReadSystemPems", () => {
+  /** How a cold read of the app's binary ends, its child answering with `lines` and `exitCode`. */
+  const readEnding = (lines: OutputLine[], exitCode = 0) =>
+    Effect.runPromise(
+      Effect.result(
+        coldReadSystemPems("/opt/Runbooks/runbooks", {}).pipe(
+          Effect.provide(
+            Layer.merge(
+              makeRecordingSpawner(() => ({ lines, exitCode })).layer,
+              makeTestEnvironment(),
+            ),
+          ),
+        ),
+      ),
+    )
+  const stdout = (line: string): OutputLine => ({ source: "stdout", line })
+  /** The message a cold read fails with. */
+  const failure = async (lines: OutputLine[], exitCode = 0) => {
+    const ended = await readEnding(lines, exitCode)
+    if (ended._tag === "Success") throw new Error(`read ${JSON.stringify(ended.success)}`)
+    return ended.failure.message
+  }
+
   it("runs the app's binary as Node, with the app's environment less every token", async () => {
     const spawner = makeRecordingSpawner(() => ({
       lines: [{ source: "stdout", line: JSON.stringify([PEM_A]) }],
@@ -88,42 +110,135 @@ describe("coldReadSystemPems", () => {
     }))
     const environment = makeTestEnvironment({ PATH: "/test/bin", GITHUB_TOKEN: "ghp_test" })
     const pems = await Effect.runPromise(
-      coldReadSystemPems("/opt/Runbooks/runbooks").pipe(
+      coldReadSystemPems("/opt/Runbooks/runbooks", {}).pipe(
         Effect.provide(Layer.merge(spawner.layer, environment)),
       ),
     )
 
     expect(pems).toEqual([PEM_A])
-    expect(spawner.calls.map(({ command, env }) => ({ command, env }))).toEqual([
-      { command: "/opt/Runbooks/runbooks", env: { PATH: "/test/bin", ELECTRON_RUN_AS_NODE: "1" } },
+    expect(spawner.calls.map(({ command, args, env }) => ({ command, args, env }))).toEqual([
+      {
+        command: "/opt/Runbooks/runbooks",
+        args: [
+          "-e",
+          "process.stdout.write(JSON.stringify(require('node:tls').getCACertificates('system')))",
+        ],
+        env: { PATH: "/test/bin", ELECTRON_RUN_AS_NODE: "1" },
+      },
     ])
   })
-})
 
-describe("refreshSystemPems", () => {
-  it("consumes the cold reader's output on success (coldReadOk: true)", async () => {
-    const result = await Effect.runPromise(
-      refreshSystemPems(Effect.succeed([PEM_C, PEM_D]), [PEM_B]),
-    )
-    expect(result).toEqual({ pems: [PEM_C, PEM_D], coldReadOk: true })
+  it("gives the child the store where the app started with it: the values given, and neither variable when none is", async () => {
+    // As main's environment is while a custom CA is trusted: SSL_CERT_FILE names its bundle.
+    const app = {
+      PATH: "/test/bin",
+      SSL_CERT_FILE: "/data/runbooks/custom-ca-bundle.pem",
+      SSL_CERT_DIR: "/data/certs",
+    }
+    const childEnv = async (store: { readonly SSL_CERT_FILE?: string }) => {
+      const spawner = makeRecordingSpawner(() => ({ lines: [stdout("[]")], exitCode: 0 }))
+      await Effect.runPromise(
+        coldReadSystemPems("/opt/Runbooks/runbooks", store).pipe(
+          Effect.provide(Layer.merge(spawner.layer, makeTestEnvironment(app))),
+        ),
+      )
+      return spawner.calls[0]?.env
+    }
+    expect(await childEnv({})).toEqual({ PATH: "/test/bin", ELECTRON_RUN_AS_NODE: "1" })
+    expect(await childEnv({ SSL_CERT_FILE: "/etc/ssl/corp.pem" })).toEqual({
+      PATH: "/test/bin",
+      ELECTRON_RUN_AS_NODE: "1",
+      SSL_CERT_FILE: "/etc/ssl/corp.pem",
+    })
   })
 
-  it("falls back to the launch-time set on any cold-read failure (coldReadOk: false)", async () => {
-    const result = await Effect.runPromise(
-      refreshSystemPems(Effect.fail(new SystemCaReadError({ message: "spawn ENOENT" })), [PEM_B]),
+  it("fails when the child exits other than 0, or writes anything but a JSON array of strings", async () => {
+    expect(await failure([stdout(JSON.stringify([PEM_A]))], 1)).toBe(
+      "cold system-CA read exited with code 1",
     )
-    expect(result).toEqual({ pems: [PEM_B], coldReadOk: false })
+    expect(await failure([stdout("not json")])).toStartWith(
+      "cold system-CA read produced unparseable stdout:",
+    )
+    for (const json of ["{}", "[1]"])
+      expect(await failure([stdout(json)])).toBe(
+        "cold system-CA read did not return a JSON string array",
+      )
   })
 
-  it("feeds the fallback set into installSystemTrust unchanged", async () => {
-    const { io: base, installed } = makeFakeTls([PEM_A], [])
-    const refreshed = await Effect.runPromise(
-      refreshSystemPems(Effect.fail(new SystemCaReadError({ message: "timeout" })), [PEM_B]),
-    )
-    const io: CaSources = { ...base, systemPems: () => Effect.succeed(refreshed.pems) }
-    await Effect.runPromise(installSystemTrust([], io))
+  it("reads stdout alone, and joins a line that came in pieces", async () => {
+    const json = JSON.stringify([PEM_A, PEM_B])
+    const ended = await readEnding([
+      { source: "stderr", line: "(node:4242) Warning: something the child says aside" },
+      { source: "stdout", line: json.slice(0, 20), continues: true },
+      { source: "stdout", line: json.slice(20) },
+    ])
+    expect(ended._tag === "Success" ? ended.success : ended.failure.message).toEqual([PEM_A, PEM_B])
+  })
 
-    expect(installed()).toEqual([PEM_A, PEM_B])
+  it("stops a child that writes more than MAX_COLD_READ_OUTPUT, reading no further", async () => {
+    const piece = "x".repeat(64 * 1024)
+    const counted = { pulled: 0, killed: false }
+    const pieces = function* () {
+      for (let index = 0; index < 1000; index += 1) {
+        counted.pulled += 1
+        yield { source: "stdout", line: piece, continues: true } as const
+      }
+    }
+    const spawner = Layer.succeed(
+      ProcessSpawner,
+      scopedSpawner(() =>
+        Effect.succeed({
+          output: Stream.fromIterable(pieces(), { chunkSize: 1 }),
+          exitCode: Effect.never,
+          kill: Effect.sync(() => {
+            counted.killed = true
+          }),
+        }),
+      ),
+    )
+    const message = await Effect.runPromise(
+      Effect.flip(
+        coldReadSystemPems("/opt/Runbooks/runbooks", {}, 2_000).pipe(
+          Effect.provide(Layer.merge(spawner, makeTestEnvironment())),
+        ),
+      ),
+    ).then((error) => error.message)
+    expect(message).toBe(`cold system-CA read wrote more than ${MAX_COLD_READ_OUTPUT} characters`)
+    expect(counted.pulled).toBe(Math.floor(MAX_COLD_READ_OUTPUT / piece.length) + 1)
+    expect(counted.killed).toBe(true)
+  })
+
+  it("stops a child that doesn't finish within the time it is given, with a TimeoutError", async () => {
+    const spawner = makeControlledSpawner()
+    const error = await Effect.runPromise(
+      Effect.flip(
+        coldReadSystemPems("/opt/Runbooks/runbooks", {}, 20).pipe(
+          Effect.provide(Layer.merge(spawner.layer, makeTestEnvironment())),
+        ),
+      ),
+    )
+    expect(Cause.isTimeoutError(error)).toBe(true)
+    expect(spawner.processes.map((child) => child.killed())).toEqual([true])
+  })
+
+  it("gives a child 10 s when no time is given", async () => {
+    const spawner = makeControlledSpawner()
+    const { early, error } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const reading = yield* Effect.forkChild(
+          Effect.flip(coldReadSystemPems("/opt/Runbooks/runbooks", {})),
+        )
+        yield* TestClock.adjust(9_999)
+        const atLimit = reading.pollUnsafe()
+        yield* TestClock.adjust(1)
+        return { early: atLimit, error: yield* Fiber.join(reading) }
+      }).pipe(
+        Effect.provide(Layer.merge(spawner.layer, makeTestEnvironment())),
+        Effect.provide(TestClock.layer()),
+      ),
+    )
+    expect(early).toBeUndefined()
+    expect(Cause.isTimeoutError(error)).toBe(true)
   })
 })
 

@@ -109,10 +109,11 @@ export interface AppEngineOptions {
   /**
    * What reads the OS trust store again: main's trust (`MainTrust`). The
    * engine reads it on a sign-in block's Check again, and GitAuth's provider
-   * and the pull request blocks after a certificate failure. Absent: none
-   * reads it again.
+   * and the pull request blocks after a certificate failure. Required: an
+   * engine with none gives the words of `runbooks mcp`, which this app's
+   * engine never is.
    */
-  readonly systemTrust?: SystemTrustShape
+  readonly systemTrust: SystemTrustShape
   /**
    * Whether the app is packaged: Electron's `app.isPackaged`, which no
    * environment changes. A packaged app's credential blocks sign in through
@@ -235,8 +236,5 @@ export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed |
     (engine) => (options.trash === undefined ? engine : Layer.provide(engine, options.trash)),
     (engine) =>
       options.remoteRunbooks === undefined ? engine : Layer.provide(engine, options.remoteRunbooks),
-    (engine) =>
-      options.systemTrust === undefined
-        ? engine
-        : Layer.provide(engine, Layer.succeed(SystemTrust, options.systemTrust)),
+    Layer.provide(Layer.succeed(SystemTrust, options.systemTrust)),
   )

@@ -1,5 +1,5 @@
 import { describe, it, expect, setSystemTime, afterEach, spyOn } from "bun:test"
-import { Effect, Layer, ManagedRuntime, Option } from "effect"
+import { Effect, Layer, ManagedRuntime } from "effect"
 import { VcsCredentials, type VcsCredentialsShape } from "@runbooks/core/services/VcsCredentials"
 import { VcsCredentialsLive } from "./VcsCredentialsLive.ts"
 import { makeGitLabHttpClient } from "./GitLabHttpClient.ts"
@@ -11,7 +11,6 @@ import type { SpawnResponse } from "@runbooks/core/test-utils/TestSpawner"
 import { makeTestGitHubClient, makeTestGitLabClient } from "@runbooks/core/test-utils/TestLayer"
 import type { GitHubClientShape } from "@runbooks/core/services/GitHubClient"
 import type { GitLabClientShape } from "@runbooks/core/services/GitLabClient"
-import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/SystemTrust"
 
 afterEach(() => {
   setSystemTime() // restore the real clock
@@ -26,8 +25,6 @@ interface HarnessOptions {
   respond?: (command: string, args: string[]) => SpawnResponse | "ENOENT"
   github?: Partial<GitHubClientShape>
   gitlab?: Partial<GitLabClientShape>
-  /** The system's trust store, read again as main gives it. */
-  trust?: SystemTrustShape
 }
 
 /** Build a fresh VcsCredentials layer with fakes. Each call gets its own caches. */
@@ -39,7 +36,6 @@ const makeHarness = (options: HarnessOptions = {}) => {
     spawner.layer,
     makeTestGitHubClient(options.github),
     makeTestGitLabClient(options.gitlab),
-    options.trust === undefined ? Layer.empty : Layer.succeed(SystemTrust, options.trust),
   )
   const layer = Layer.provide(VcsCredentialsLive, deps)
   // A ManagedRuntime memoizes the layer, so the service instance — and its
@@ -100,34 +96,6 @@ describe("VcsCredentialsLive — detection leg outcomes", () => {
     expect(result.outcome).toBe("unreachable")
     expect(result.errorKind).toBe("tls")
     expect(result.warnings).toEqual([]) // never a token warning for a transport failure
-  })
-
-  it("detectGitHubEnv: reads the system's trust store again after an untrusted certificate, then checks once more", async () => {
-    let reads = 0
-    let checks = 0
-    const harness = makeHarness({
-      env: { GITHUB_TOKEN: "ghp_env" },
-      github: {
-        // A request each time it runs, as the client's is.
-        validateToken: () =>
-          Effect.suspend(() => {
-            checks += 1
-            return reads === 0
-              ? Effect.fail(new GitHubApiError({ status: 0, message: "self-signed", kind: "tls" }))
-              : Effect.succeed({ user: OCTOCAT })
-          }),
-      },
-      trust: {
-        reread: Effect.sync(() => {
-          reads += 1
-          return Option.none()
-        }),
-        caBundleFile: Effect.succeedNone,
-      },
-    })
-    const result = await harness.use((vcs) => vcs.detectGitHubEnv("github.com"))
-    expect(result.outcome).toBe("valid")
-    expect({ reads, checks }).toEqual({ reads: 1, checks: 2 })
   })
 
   it("detectGitHubEnv: a real 401 (HTTP status, no kind) is still invalid — status 0 is the discriminant", async () => {

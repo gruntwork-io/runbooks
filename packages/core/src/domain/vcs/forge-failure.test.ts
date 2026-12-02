@@ -73,6 +73,19 @@ describe("withTrustReread", () => {
     }
   })
 
+  it("gives the second try's own failure when it fails another way, such as a refused token", async () => {
+    const untrusted = new GitHubApiError({ status: 0, message: "self-signed", kind: "tls" })
+    const refused = new GitHubApiError({ status: 401, message: "Bad credentials" })
+    let calls = 0
+    const call = Effect.suspend(() => {
+      calls += 1
+      return Effect.fail(calls === 1 ? untrusted : refused)
+    })
+    const { reads, trust } = reading(Option.none())
+    expect(await failureOf(withTrustReread(Option.some(trust), call))).toBe(refused)
+    expect({ calls, reads: reads.count }).toEqual({ calls: 2, reads: 1 })
+  })
+
   it("is the call alone where nothing reads the store again", async () => {
     const error = new GitHubApiError({ status: 0, message: "self-signed", kind: "tls" })
     const { calls, call } = failing(error)
@@ -104,6 +117,26 @@ describe("certificateFailureText", () => {
         "Error: (what it said held a secret the app sent it, so the app does not show it)",
       )
     }
+  })
+
+  it("never shows the token in why the store wasn't read again", () => {
+    const untrusted = new GitLabApiError({
+      status: 0,
+      message: "self-signed",
+      kind: "tls",
+      trustNotRead: `Runbooks couldn't start itself to read it: spawn failed, token ${TOKEN}`,
+    })
+    const words = certificateFailureText(
+      untrusted,
+      "GitLab at gitlab.com",
+      "Check again",
+      Option.some(APP),
+      TOKEN,
+    )
+    expect(words).not.toContain(TOKEN)
+    expect(words).toContain(
+      "restart Runbooks: it couldn't read the store again ((what it said held a secret the app sent it, so the app does not show it)).",
+    )
   })
 
   it("says to check this computer's date and time for a certificate that is itself wrong, which is often its clock", () => {

@@ -6,6 +6,7 @@ import { Effect } from "effect"
 import { assetUrl } from "@runbooks/core/document/assetUrl"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
+import { unchangedSystemTrust } from "@runbooks/core/test-utils/TestSystemTrust"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { appEngine } from "./engine.ts"
 import { embedPartitionFor, LOCAL_EMBED_PARTITION } from "./embeds.ts"
@@ -289,6 +290,7 @@ describe("sessionRunbook", () => {
         Effect.provide(NodeFileSystemLive),
         Effect.provide(
           appEngine({
+            systemTrust: unchangedSystemTrust,
             boilerplate: {
               path: "/app/resources/bin/boilerplate",
               whenMissing: "Reinstall the test app.",

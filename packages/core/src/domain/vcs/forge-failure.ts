@@ -7,9 +7,10 @@
  * more, after the system's trust store is read again.
  *
  * Where the words are read is told by `SystemTrust`, which only the app's
- * main gives: the app, with its menus, its Check again and a trust store
- * it reads again; or, with none, `runbooks test` and `runbooks mcp`, whose
- * Bun reads NODE_EXTRA_CA_CERTS when it starts and has neither.
+ * main gives: the app, with its menus and a trust store it reads again; or,
+ * with none, the `runbooks` command, whose Bun reads NODE_EXTRA_CA_CERTS
+ * only as it starts. They show there in `runbooks mcp`: `runbooks test`
+ * sends GitAuth's token nowhere, and skips a pull request.
  */
 import { Effect, Option } from "effect"
 import { cutText } from "../../cut-text.ts"
@@ -89,14 +90,15 @@ export const CUSTOM_CA_ITEM =
   "Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux"
 
 /**
- * How `runbooks test` and `runbooks mcp` take a CA certificate: Bun reads
- * NODE_EXTRA_CA_CERTS when it starts, and trusts the file's certificates
- * beside its own roots (as Node does). They have no Custom CA setting, and
- * no Check again.
+ * How the `runbooks` command takes a CA certificate: Bun reads
+ * NODE_EXTRA_CA_CERTS as it starts, and trusts the file's certificates
+ * beside its own roots (as Node does). It has no Custom CA setting and reads
+ * nothing again: a Check again, which `runbooks mcp` takes, trusts no new
+ * certificate until the server starts again.
  */
 const HEADLESS_CA = "Set NODE_EXTRA_CA_CERTS to your organization's CA certificate file"
 
-/** The step that tries again in `runbooks test` and `runbooks mcp`. */
+/** The step after setting it, for the command: `runbooks mcp`'s server started again too. */
 const HEADLESS_RETRY = "run it again"
 
 /**
@@ -112,9 +114,9 @@ const HEADLESS_RETRY = "run it again"
  * app's step that tries again, such as "Check again or sign in again".
  * When the store could not be read again before the failure was given
  * (`trustNotRead`), a certificate installed there is trusted only after a
- * restart, and the words say so. Where there is none (`runbooks test`,
- * `runbooks mcp`), it goes in NODE_EXTRA_CA_CERTS, then "run it again":
- * those words name no menu and no Check again.
+ * restart, and the words say so. Where there is none (the `runbooks`
+ * command), it goes in NODE_EXTRA_CA_CERTS, then "run it again": those
+ * words name no menu and no Check again.
  *
  * The error's own words follow, `quoted` with `secret`, what the call
  * sent. Undefined for any other failure.

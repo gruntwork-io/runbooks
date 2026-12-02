@@ -261,7 +261,7 @@ When the host's certificate fails, the block says which of two problems it is, t
 
 A certificate installed in the trust store while Runbooks is running needs no restart. **Check again** reads the store again before it looks for a token, and so does a sign-in or check that fails on an untrusted certificate, once, before it tries again and shows the error. If Runbooks can't read the store again, the error says so: restart Runbooks after installing the certificate there.
 
-In `runbooks test` and `runbooks mcp`, which have no menus and no **Check again**, the error says to set `NODE_EXTRA_CA_CERTS` to your organization's CA certificate file, then run it again (see [Custom CA certificates](/security/custom-ca-certificates/#runbooks-test-and-runbooks-mcp)).
+In `runbooks mcp`, which has no menus, the error says to set `NODE_EXTRA_CA_CERTS` to your organization's CA certificate file, then run it again. The server reads the variable only as it starts, so start it again: **Check again** doesn't pick the certificate up (see [Custom CA certificates](/security/custom-ca-certificates/#runbooks-test-and-runbooks-mcp)).
 
 ## Instruction mode
 

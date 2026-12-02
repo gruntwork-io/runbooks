@@ -84,7 +84,6 @@ import { coldReadSystemPems } from "@runbooks/core/domain/tls/system-ca"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineServed } from "@runbooks/core/protocol"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
-import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/SystemTrust"
 import {
   ChildProcessSpawnerLive,
   stopsEnded,
@@ -194,27 +193,24 @@ const clones = clonesFolder(app.getPath("userData"))
 
 /**
  * What cloning a URL's runbook takes beside the file system: git, the
- * user's credentials for the host, checked with main's trust read again
- * after a certificate failure (`systemTrust`), and the process's environment.
+ * user's credentials for the host, and the process's environment.
  */
-const remoteLive = (systemTrust: SystemTrustShape) =>
-  Layer.mergeAll(
-    GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive)),
-    ChildProcessSpawnerLive,
-    ProcessEnvironmentLive,
-    VcsCredentialsLive.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          NodeFileSystemLive,
-          ChildProcessSpawnerLive,
-          ProcessEnvironmentLive,
-          GitHubHttpClientLive,
-          GitLabHttpClientLive,
-          Layer.succeed(SystemTrust, systemTrust),
-        ),
+const RemoteLive = Layer.mergeAll(
+  GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive)),
+  ChildProcessSpawnerLive,
+  ProcessEnvironmentLive,
+  VcsCredentialsLive.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        NodeFileSystemLive,
+        ChildProcessSpawnerLive,
+        ProcessEnvironmentLive,
+        GitHubHttpClientLive,
+        GitLabHttpClientLive,
       ),
     ),
-  )
+  ),
+)
 
 /** Removes the clones folder, saying so on standard error when it can't. */
 const removeClonesFolder = removeClones(clones).pipe(
@@ -383,12 +379,11 @@ if (firstInstance)
         env: process.env,
         log: (line) => console.warn(line),
         // The app's own binary as Node: ELECTRON_RUN_AS_NODE, which the RunAsNode fuse allows.
-        coldRead: coldReadSystemPems(process.execPath).pipe(
-          Effect.provide(Layer.mergeAll(ChildProcessSpawnerLive, ProcessEnvironmentLive)),
-        ),
+        coldRead: (store) =>
+          coldReadSystemPems(process.execPath, store).pipe(
+            Effect.provide(Layer.mergeAll(ChildProcessSpawnerLive, ProcessEnvironmentLive)),
+          ),
       })
-      // One for File > Open from URL… and a launch's URL alike.
-      const RemoteLive = remoteLive(trust)
       openEmbedSessions()
       const appWindow = openWindow(devServer)
       appWindow.on("focus", livePath.refresh)
