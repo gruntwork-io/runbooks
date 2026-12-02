@@ -1623,11 +1623,16 @@ export const ActResult = Schema.Union([
    */
   Schema.TaggedStruct("NotOffered", {
     field: Schema.Literals(["method", "level", "id"]),
+    /**
+     * What the action named in `field`. Null for an `id` typed at a level
+     * that takes one, which `message` is set for: the text is not echoed,
+     * as it may be a token pasted by mistake.
+     */
     value: Schema.NullOr(Schema.String),
     offered: Schema.Array(Schema.String),
     /**
      * Why an `id` typed at a level that takes one (`typed`) is not offered:
-     * the provider's own words, or the limit it is over. Absent for any
+     * the provider's own words, or what the text breaks. Absent for any
      * other refusal.
      */
     message: Schema.optionalKey(Schema.String),

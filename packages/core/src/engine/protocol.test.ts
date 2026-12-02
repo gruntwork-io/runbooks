@@ -1608,7 +1608,7 @@ describe("engine protocol", () => {
     const refused: ActResult = {
       _tag: "NotOffered",
       field: "id",
-      value: "not a host",
+      value: null,
       offered: ["https://gitlab.com"],
       message: "not a GitLab host, such as gitlab.example.com",
     }

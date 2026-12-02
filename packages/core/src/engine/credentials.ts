@@ -35,10 +35,14 @@
  *   does not list goes to the provider's `targets` as `typed`, within the
  *   action and bounded as any call: the one target it answers is chosen,
  *   and its error, or any other answer, is a NotOffered with its words,
- *   which leaves the block as it was. A Ready block lists the level first,
- *   in the action too, to tell an id it lists from one typed. A block that
- *   started over while the provider answered takes nothing it answered: the
- *   action is NotAllowed in the state the block is in then.
+ *   which leaves the block as it was. Text over MAX_TYPED_TARGET, or with
+ *   a lone surrogate, is refused before any call. A NotOffered for a typed
+ *   id never echoes it: it may be a token pasted by mistake. A Ready block
+ *   lists the level first, in the action too, to tell an id it lists from
+ *   one typed, and it stops only once the provider has answered with a
+ *   target. A block that started over while the provider answered takes
+ *   nothing it answered: the action is NotAllowed in the state the block
+ *   is in then.
  * - A Ready credential is Expired from `EXPIRY_WARNING_MILLIS` before its
  *   expiry, which withdraws its values. Before then the engine refreshes it
  *   through `env`, and a later expiry keeps it Ready. A run that reads it in
@@ -388,6 +392,18 @@ function longerThan(text: string, most: number): boolean {
   const codePoints = text[Symbol.iterator]()
   for (let count = 0; count <= most; count++) if (codePoints.next().done === true) return false
   return true
+}
+
+/** Half of a surrogate pair, alone: no UTF-8 encodes it, so a plugin would get U+FFFD in its place. */
+const LONE_SURROGATE = /[\uD800-\uDFFF]/u
+
+/** Why `text` typed at `level` goes to no provider: over the wire's limit, or not text. */
+function typedTextIssue(level: Level, text: string): string | undefined {
+  if (longerThan(text, MAX_TYPED_TARGET))
+    return `What is typed for ${level.label} is at most ${MAX_TYPED_TARGET} characters.`
+  if (LONE_SURROGATE.test(text))
+    return `What is typed for ${level.label} holds a broken character: type it again.`
+  return undefined
 }
 
 /**
@@ -1182,19 +1198,22 @@ export function makeCredentials(
 
   const accepted: ActResult = { _tag: "Accepted" }
 
-  /** An id typed at `level` that is not offered, and why. */
+  /**
+   * An id typed at a level that takes one, not offered, and why. Its text
+   * is not echoed (`value` is null): it may be a token pasted by mistake,
+   * or longer than the wire takes.
+   */
   const typedRefused = (
-    id: string,
     offered: ReadonlyArray<string>,
     message: string,
   ): { readonly refused: ActResult } => ({
-    refused: { _tag: "NotOffered", field: "id", value: id, offered, message },
+    refused: { _tag: "NotOffered", field: "id", value: null, offered, message },
   })
 
   /**
    * An id `level` does not list: refused, unless the level takes a typed
-   * target (`Level.typed`) and the id is no longer than MAX_TYPED_TARGET,
-   * which the provider then checks.
+   * target (`Level.typed`) and `typedTextIssue` finds nothing wrong with
+   * it, which the provider then checks.
    */
   const unlisted = (
     level: Level,
@@ -1202,13 +1221,8 @@ export function makeCredentials(
     offered: ReadonlyArray<string>,
   ): { readonly refused: ActResult } | { readonly typed: string } => {
     if (level.typed === undefined) return { refused: notOffered("id", id, offered) }
-    return longerThan(id, MAX_TYPED_TARGET)
-      ? typedRefused(
-          id,
-          offered,
-          `What is typed for ${level.label} is at most ${MAX_TYPED_TARGET} characters.`,
-        )
-      : { typed: id }
+    const issue = typedTextIssue(level, id)
+    return issue === undefined ? { typed: id } : typedRefused(offered, issue)
   }
 
   /**
@@ -1229,13 +1243,12 @@ export function makeCredentials(
         const [only, ...more] = answer
         return only === undefined || more.length > 0
           ? typedRefused(
-              typed,
               offered,
               `The provider answered with ${answer.length} targets for it, not one.`,
             )
           : { option: only }
       }),
-      Effect.catch((error) => Effect.succeed(typedRefused(typed, offered, error.message))),
+      Effect.catch((error) => Effect.succeed(typedRefused(offered, error.message))),
     )
 
   /**
@@ -1278,7 +1291,9 @@ export function makeCredentials(
   /**
    * The level after sign-in, which the block does not pin, that a Ready
    * block may choose another target at, or none at if it is optional; or
-   * why not. Which targets it offers there, only the provider says.
+   * why not. Which targets it offers there, only the provider says, but at
+   * a level that takes a typed target, an id `typedTextIssue` refuses is
+   * refused here, before an agent's action asks for approval.
    */
   const changeableLevel = (
     credential: Credential,
@@ -1299,9 +1314,10 @@ export function makeCredentials(
           changeable.map((candidate) => candidate.name),
         ),
       }
-    return id === null && level.optional !== true
-      ? { refused: notOffered("id", id, []) }
-      : { level }
+    if (id === null)
+      return level.optional === true ? { level } : { refused: notOffered("id", id, []) }
+    const issue = level.typed === undefined ? undefined : typedTextIssue(level, id)
+    return issue === undefined ? { level } : typedRefused([], issue)
   }
 
   /** The sign-in method the provider offers by `name`, or what it does offer. */
@@ -1427,7 +1443,7 @@ export function makeCredentials(
       const listed = yield* Effect.result(
         bounded(opened.provider.targets(level.name, parent, Option.none())),
       )
-      if (Result.isFailure(listed)) return typedRefused(id, [], listed.failure.message)
+      if (Result.isFailure(listed)) return typedRefused([], listed.failure.message)
       const offered = listed.success.map((candidate) => candidate.id)
       const option = listed.success.find((candidate) => candidate.id === id)
       if (option !== undefined) return { option }
@@ -1436,18 +1452,11 @@ export function makeCredentials(
       return yield* typedTarget(opened, level, parent, choice.typed, offered)
     })
 
-  /** Watches a Ready block's expiry again, after an action stopped it and changed nothing. */
-  const watchAgain = (credential: Credential) =>
-    Effect.gen(function* () {
-      credential.call = yield* Effect.forkIn(watch(credential, credential.turn), host.scope, {
-        startImmediately: true,
-      })
-    })
-
   /**
    * Chooses another target, or none, for a Ready block, at a level after
    * sign-in it does not pin. At a level that takes a typed target, an id is
-   * checked before the block moves, and a refused one leaves it Ready.
+   * checked before the block stops: a refusal, a defect or an interrupt
+   * leaves it Ready, its expiry watched and its values given to runs.
    */
   const changeTarget = (
     credential: Credential,
@@ -1470,20 +1479,18 @@ export function makeCredentials(
         }),
       )
       const parent = parentOf(levels, level, before, pins)
-      yield* stop(credential)
       if (id !== null && level.typed !== undefined) {
         const checked = yield* listedOrTyped(opened, level, parent, id)
         const moved = movedSince(credential, state)
         if (moved !== undefined) return moved
-        if ("refused" in checked) {
-          yield* watchAgain(credential)
-          return checked.refused
-        }
+        if ("refused" in checked) return checked.refused
+        yield* stop(credential)
         yield* start(credential, () =>
           accept(credential, opened, identity, source, { ...before, [level.name]: checked.option }),
         )
         return accepted
       }
+      yield* stop(credential)
       yield* start(credential, () =>
         Effect.gen(function* () {
           if (id === null)

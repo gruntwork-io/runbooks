@@ -2002,7 +2002,7 @@ describe("the window asking the engine for a block", () => {
       {
         _tag: "NotOffered",
         field: "id",
-        value: "not a host",
+        value: null,
         offered: ["https://gitlab.com"],
         message: "That is not a GitLab host, such as gitlab.example.com.",
       },
