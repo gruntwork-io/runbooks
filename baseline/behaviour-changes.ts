@@ -1,5 +1,5 @@
 /**
- * The twenty-three behaviour changes the rulings make (nine on 2026-11-23,
+ * The twenty-four behaviour changes the rulings make (nine on 2026-11-23,
  * open decision 9's, the refused `<style>` of 2026-11-26, watch mode's
  * `--disable-live-file-reload` of 2026-11-27, decision 12's MCP tools,
  * ruling 4's agent run of an unsubmitted form's reader, the form
@@ -8,8 +8,8 @@
  * title of 2026-11-29, Template's Generate and GitClone's local checkout, which the ruling of 2026-11-29 that
  * every listed behaviour change stays keeps, and glab's ca_cert harvest,
  * the gh and glab degraded sign-in and the recent hosts, which the ruling
- * of 2026-12-01 drops, and the local pages' storage per session of
- * 2026-12-02), applied to the
+ * of 2026-12-01 drops, and the local pages' storage per session and
+ * GitClone's folder already there, both of 2026-12-02), applied to the
  * baseline fixtures, and the kitchen-sink runbook, that rely on the old
  * behaviour. Each patch in `behaviour-changes/` rewrites one of them.
  * Today's app still runs the originals, so the patches stay out of the
@@ -50,6 +50,7 @@ export type BehaviourChange =
   | "submitStays"
   | "themeInSettings"
   | "pageStoragePerSession"
+  | "existingFolder"
 
 interface Change {
   readonly before: string
@@ -259,6 +260,27 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     before: "A runbook's local pages keep one storage for the runbook, across its sessions",
     after:
       "Each session's local pages have storage of their own: a new session of the runbook (Reset Session, or the next launch after a finished run) starts them empty",
+  },
+  /**
+   * Ruled 2026-12-02 by the human: "Now that we have session folders we
+   * should give the option to delete+clone to force a start over/ use
+   * existing / cancel if we try to clone an existing repo." The ruling's
+   * words are the three answers. The rest is the rebuild's, not ruled:
+   * only the person deletes the folder (an agent's delete is Forbidden,
+   * `deletesFolder`), and a runbook test's step answers with
+   * `existing_folder`. Today's agent clone deleted it with `overwrite:
+   * true` (web/src/components/mdx/GitClone/GitClone.tsx:702), after the
+   * person's approval while confirmRuns is on, its default; today's test
+   * CLI ran git clone into it (cli/test/executor.ts:2458), which git
+   * refuses unless the folder is empty.
+   */
+  existingFolder: {
+    before:
+      "A clone into a folder already there asks to Delete & Clone or Cancel; an agent's clone deletes it with overwrite: true; runbooks test clones into it, which git refuses unless it is empty",
+    after:
+      "It asks to Delete & Clone, Use existing or Cancel; only the person deletes it, as an agent's delete is Forbidden; a runbook test's step that meets it fails unless its existing_folder says delete or use",
+    unpinned:
+      "No fixture clones into a folder already there, or into an empty one an earlier step made, and no old e2e spec has an agent clone. dual-clone's overwrite dialog (web/e2e/test-sample-runbooks.spec.ts:686) asks Delete & Clone or Cancel, which still do as they did: the gate maps it to e2e/git-clone.spec.ts, which tests the three answers, as blocks/git-clone/testdata/existing-folder's runbook test and packages/core/src/engine/existingFolder.test.ts do the test CLI's and an agent's",
   },
 }
 

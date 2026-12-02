@@ -118,7 +118,7 @@ No tool shows a sensitive value: a form field marked `sensitive`, a sensitive ou
 
 ### Changes from earlier versions
 
-`list_sessions`, `get_session`, `get_block`, `set_inputs`, `confirm_inputs`, `run_block`, `act_on_block`, `wait_for_block`, `cancel_block` and `get_outputs` keep their names, but take the engine's arguments and give its results, which differ from earlier versions'. Read each tool's input and output schemas. An agent written against the earlier tools needs changing. The other seven tools are new. An approval is asked for in the block and has no time limit, where earlier versions asked in a dialog and declined after 5 minutes. A run of a block that reads a form nobody has submitted is refused, where earlier versions answered `needsReview` with the form's fields.
+`list_sessions`, `get_session`, `get_block`, `set_inputs`, `confirm_inputs`, `run_block`, `act_on_block`, `wait_for_block`, `cancel_block` and `get_outputs` keep their names, but take the engine's arguments and give its results, which differ from earlier versions'. Read each tool's input and output schemas. An agent written against the earlier tools needs changing. The other seven tools are new. An approval is asked for in the block and has no time limit, where earlier versions asked in a dialog and declined after 5 minutes. A run of a block that reads a form nobody has submitted is refused, where earlier versions answered `needsReview` with the form's fields. An agent can't delete a folder already there (see [A folder that is already there](#a-folder-that-is-already-there)), where earlier versions' GitClone `clone` action deleted it with `overwrite: true`.
 
 ## Limitations
 
