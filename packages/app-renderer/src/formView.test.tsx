@@ -1000,11 +1000,13 @@ describe("FormView's templates as today's chips", () => {
     const link = goTo()
     expect(link.getAttribute("href")).toBe("#runbook-block-make_id")
     expect(link.title).toBe("make_id.account_id: Waiting for make_id to run. Click to go to it.")
-    // Today's yellow chip, which reads as a link: a pointer, and a ring when it has focus.
+    // Today's yellow chip, which reads as a link: a pointer, and a ring when it has focus,
+    // with no underline on hover, as the runbook's prose gives a link.
     expect(link.className).toContain("bg-warning-muted")
     expect(link.className).toContain("font-mono")
     expect(link.className).toContain("cursor-pointer")
     expect(link.className).toContain("focus-visible:ring-2")
+    expect(link.className).toContain("hover:no-underline")
     expect(link.querySelector("svg")).not.toBeNull()
     await engine.show([alias(ready("123456789012"))])
     expect(chips("Account Alias")).toEqual([["linked", "123456789012"]])
@@ -1144,10 +1146,13 @@ describe("FormView's templates as today's chips", () => {
         parts: lines({
           value: [
             text("https://ci:"),
-            part("inputs.token", "Token", "{{ .token }}", {
-              _tag: "Ready",
-              value: { _tag: "Hidden" },
-            }),
+            part(
+              "inputs.token",
+              "Token",
+              "{{ .token }}",
+              { _tag: "Ready", value: { _tag: "Hidden" } },
+              true,
+            ),
             text("@example.com"),
           ],
         }),
@@ -1162,6 +1167,136 @@ describe("FormView's templates as today's chips", () => {
     const secret = group("Endpoint").querySelector("input")
     expect(secret?.type).toBe("password")
     expect(secret?.value).toBe("")
+  })
+
+  it("types over a part that reads a secret in a password box, Enter sends it, and nothing draws what was typed, a locked field's chip neither", async () => {
+    const user = userEvent.setup()
+    const SECRET = "s3cr3t-typed-never-shown"
+    const ENDPOINT = "https://ci:{{ .outputs.mint.key }}@example.com"
+    const HIDDEN = { _tag: "Ready", value: { _tag: "Hidden" } }
+    const endpoint = (rest: Partial<Omit<FieldView, "name" | "type">> = {}) =>
+      linked("Endpoint", "string", ENDPOINT, {
+        parts: lines({
+          value: [
+            text("https://ci:"),
+            part("outputs.mint.key", "mint.key", "{{ .outputs.mint.key }}", HIDDEN, true),
+            text("@example.com"),
+          ],
+        }),
+        ...rest,
+      })
+    const engine = lateEngine([endpoint()])
+    const { container } = engine.page()
+    await user.click(inside(group("Endpoint")).getByRole("button", { name: /^mint\.key: / }))
+    // A password box has no textbox role: it is the field's one input.
+    const typing = () => group("Endpoint").querySelector("input")
+    expect([typing()?.type, typing()?.value, typing()?.getAttribute("aria-label")]).toEqual([
+      "password",
+      "",
+      "Value for mint.key",
+    ])
+    expect(globalThis.document.activeElement).toBe(typing())
+    await user.keyboard(`${SECRET}{Enter}`)
+    expect(engine.partsSent).toEqual([{ Endpoint: [{ key: "outputs.mint.key", value: SECRET }] }])
+    // Shown as typed over, in a password box that holds none of it.
+    expect(chips("Endpoint")).toEqual([["entered", ""]])
+    expect(typing()?.type).toBe("password")
+    expect(container.innerHTML).not.toContain(SECRET)
+    // A view that locks the field before the engine answers draws the typed-over chip, its label alone.
+    await engine.show([endpoint({ readOnly: "locked" })])
+    expect(chips("Endpoint (locked)")).toEqual([["entered", "mint.key"]])
+    expect(container.innerHTML).not.toContain(SECRET)
+  })
+
+  it("types over a secret part that waits, or that the engine is working out, in a password box", async () => {
+    const user = userEvent.setup()
+    const reads = (name: string, state: unknown) =>
+      linked(name, "string", "{{ .outputs.mint.key }}", {
+        parts: lines({
+          value: [part("outputs.mint.key", "mint.key", "{{ .outputs.mint.key }}", state, true)],
+        }),
+      })
+    lateEngine([
+      reads("Waits", { _tag: "Waiting", block: "mint", key: "key" }),
+      reads("Working", { _tag: "Rendering" }),
+    ]).page()
+    await user.click(
+      inside(group("Waits")).getByRole("button", { name: "Enter a value in place of mint.key" }),
+    )
+    expect(group("Waits").querySelector("input")?.type).toBe("password")
+    await user.click(inside(group("Working")).getByRole("button", { name: /^mint\.key: / }))
+    expect(group("Working").querySelector("input")?.type).toBe("password")
+  })
+
+  it("drops a value typed over a part once a view shows it, so the engine's next view shows, whichever field it is in", async () => {
+    const user = userEvent.setup()
+    const region = field("Region", "string", { value: shown("us-east-1") })
+    const engine = lateEngine([region, bucket(ready("acme"))])
+    engine.page()
+    await user.click(
+      inside(group("Bucket Name")).getByRole("button", { name: "Project Name: acme" }),
+    )
+    await user.keyboard("web{Enter}")
+    await engine.answer()
+    // A view read before the answer shows the value typed: the engine has it.
+    await engine.show([region, bucket(typedIn("web"))])
+    // So its next, the part linked again by another writer, shows.
+    await engine.show([region, bucket(ready("acme"))])
+    expect(chips("Bucket Name")).toEqual([["linked", "acme"]])
+  })
+
+  it("draws a part that can't come to a value red, an empty value as (empty) in italics, and one typed over with a pencil, a locked field's too", () => {
+    lateEngine([
+      linked("Alias", "string", "{{ .Name }}-{{ .Region }}", {
+        parts: lines({
+          value: [
+            part("inputs.Name", "Name", "{{ .Name }}", {
+              _tag: "Failed",
+              error: "The value reads itself.",
+            }),
+            text("-"),
+            part("inputs.Region", "Region", "{{ .Region }}", ready("")),
+          ],
+        }),
+        readOnly: "locked",
+      }),
+      linked("Bucket", "string", BUCKET, {
+        parts: lines({ value: [project(typedIn("web")), text("-state")] }),
+        readOnly: "locked",
+      }),
+    ]).page()
+    expect(chips("Alias (locked)")).toEqual([
+      ["failed", "Name"],
+      ["linked", "(empty)"],
+    ])
+    const [failed, empty] = group("Alias (locked)").querySelectorAll("[data-state]")
+    expect(failed?.className).toContain("bg-destructive-muted")
+    expect(failed?.querySelector("svg")?.getAttribute("class")).toContain("lucide-link-2")
+    expect(empty?.querySelector("span")?.className).toContain("italic")
+    const entered = group("Bucket (locked)").querySelector("[data-state]")
+    expect([entered?.getAttribute("data-state"), entered?.textContent]).toEqual(["entered", "web"])
+    expect(entered?.className).toContain("bg-info-muted")
+    expect(entered?.querySelector("svg")?.getAttribute("class")).toContain("lucide-pencil")
+  })
+
+  it("draws a part the engine is working out grey, with its label, busy", () => {
+    lateEngine([
+      linked("Upper", "string", "{{ .Name | upper }}", {
+        parts: lines({
+          value: [
+            part("={{ .Name | upper }}", "Set automatically", "{{ .Name | upper }}", {
+              _tag: "Rendering",
+            }),
+          ],
+        }),
+      }),
+    ]).page()
+    expect(chips("Upper")).toEqual([["linked", "Set automatically"]])
+    const chip = inside(group("Upper")).getByRole("button", {
+      name: "Set automatically: Being worked out.",
+    })
+    expect(chip.getAttribute("aria-busy")).toBe("true")
+    expect(chip.className).toContain("bg-muted")
   })
 
   it("holds a list's or a map's linked default when its value is an equal copy, as a decoded view gives it", () => {

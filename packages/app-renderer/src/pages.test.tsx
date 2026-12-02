@@ -460,17 +460,18 @@ describe("a runbook's pages", () => {
     expect(globalThis.document.activeElement).toBe(link)
   })
 
-  it("shows the page a link to a block's frame goes to, then scrolls the frame to the middle, and leaves focus on the link", async () => {
+  it("shows the page a link to a block's frame goes to, then scrolls the frame to the middle, and moves no focus to it", async () => {
     const user = userEvent.setup()
     const waiting = {
       status: { _tag: "Blocked", by: [{ _tag: "WaitingFor", block: "fourth", capability: "run" }] },
     }
     page(THREE, new Map([...IDLE, ["first", viewOf("first", waiting)]]))
-    const link = screen.getByRole("link", { name: "fourth" })
-    const asked = await scrolls(() => user.click(link))
+    const asked = await scrolls(() => user.click(screen.getByRole("link", { name: "fourth" })))
     expect(position()).toBe("Part 3 of 3 · Three")
     expect(asked).toEqual([["runbook-block-fourth", { behavior: "smooth", block: "center" }]])
-    expect(globalThis.document.activeElement).toBe(link)
+    // The link's own page is hidden now: jsdom, as a browser does, takes the focus from it
+    // at its next rendering update (focus fixup), so where the focus is depends on time.
+    expect(globalThis.document.activeElement?.id).not.toBe("runbook-block-fourth")
   })
 
   it("shows the page a link that focuses its block goes to, as a waiting chip's does, then scrolls the frame to the middle and focuses it", async () => {

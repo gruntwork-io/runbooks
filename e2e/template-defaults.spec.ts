@@ -13,12 +13,6 @@
  * A default as written with no place to break wraps inside the form, and
  * shows on hover.
  *
- * Ruling 2c, the human's words (2026-12-02): "C. Today's behaviour in full
- * / Typed {{ }} renders as a template and becomes a chip, and linked
- * defaults get a chip for each part. - but also we should adopt the
- * previous styling for chips. The new one is inferior. Make it so
- * "waiting" chips link you to the block that it's waiting on"
- *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
 import path from "node:path"
@@ -117,7 +111,11 @@ test.describe("Linked defaults in the window", () => {
     await expect(accountId).toBeFocused()
     await accountId.fill("111111111111")
     await accountId.press("Enter")
-    await expect(accountId).toHaveValue("111111111111")
+    // What create_account outputs may be a secret until it has run, so a
+    // value typed in its place is held as one: its box is a password box
+    // the window gets back empty.
+    await expect(accountId).toHaveAttribute("type", "password")
+    await expect(accountId).toHaveValue("")
     await expect(accountId).toHaveAttribute("data-state", "entered")
     await alias.getByRole("button", { name: "Reset create_account.account_id" }).click()
     await expect(waiting).toBeVisible()

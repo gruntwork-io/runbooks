@@ -26,11 +26,8 @@
  * takes it (`parts`), and shows what was typed until the engine has caught
  * up, as a field does; the field's Reset, which a value typed over a part
  * also shows, links the whole of it again; its Clear puts the focus in the
- * control that takes its place. Ruling 2c, the human's words (2026-12-02):
- * "C. Today's behaviour in full / Typed {{ }} renders as a template and
- * becomes a chip, and linked defaults get a chip for each part. - but also
- * we should adopt the previous styling for chips. The new one is inferior.
- * Make it so "waiting" chips link you to the block that it's waiting on"
+ * control that takes its place. A value typed over a part that reads a
+ * secret shows as one (`Hidden`), as the engine's view of it does.
  *
  * It looks as today's form does (BoilerplateInputsForm.tsx, FormControls.tsx),
  * with today's Buttons (`@runbooks/ui/button`).
@@ -183,6 +180,9 @@ type PartValues = Readonly<
 
 /** A value the person typed over a part, shown in its place until the engine has caught up, as a `Draft`. */
 interface PartDraft {
+  /** The field's name, and the part's key (`ValuePart.key`). */
+  readonly name: string
+  readonly key: string
   readonly value: string
   readonly waiting: number
   readonly answered: Sequence | undefined
@@ -219,20 +219,19 @@ function settledParts(
   const next = new Map(drafts)
   for (const [id, draft] of drafts) {
     if (draft.waiting > 0) continue
-    const [name, key] = JSON.parse(id) as [string, string]
-    const field = fields.find((shown) => shown.name === name)
+    const field = fields.find((shown) => shown.name === draft.name)
     if (
       field === undefined ||
       draft.answered === undefined ||
       (sequence !== undefined && sequence >= draft.answered) ||
-      enteredIn(field, key) === draft.value
+      enteredIn(field, draft.key) === draft.value
     )
       next.delete(id)
   }
   return next.size === drafts.size ? drafts : next
 }
 
-/** `field` with each part a draft is kept for showing the draft, typed in its place. */
+/** `field` with each part a draft is kept for showing the draft, typed in its place: hidden, for a part that reads a secret. */
 function withPartDrafts(field: FieldView, drafts: ReadonlyMap<string, PartDraft>): FieldView {
   if (field.parts === undefined || drafts.size === 0) return field
   const typed = (piece: NonNullable<FieldView["parts"]>[number]["value"][number]) => {
@@ -244,7 +243,9 @@ function withPartDrafts(field: FieldView, drafts: ReadonlyMap<string, PartDraft>
           ...piece,
           state: {
             _tag: "Entered" as const,
-            value: { _tag: "Shown" as const, value: draft.value },
+            value: piece.sensitive
+              ? { _tag: "Hidden" as const }
+              : { _tag: "Shown" as const, value: draft.value },
           },
         }
   }
@@ -331,6 +332,8 @@ export function FormView({
         return next
       }
       return new Map(before).set(id, {
+        name,
+        key,
         value,
         waiting: (was?.waiting ?? 0) + 1,
         answered: was?.answered,
