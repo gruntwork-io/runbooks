@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from "bun:test"
 import { Effect, Fiber, Option } from "effect"
 import { TestClock } from "effect/testing"
 import { ERROR_TEXT_BOUNDS } from "@runbooks/core/services/ProcessSpawner"
-import { FORGE_HTTP } from "./forgeHttp.ts"
+import { FORGE_HTTP, makeForgeHttp } from "./forgeHttp.ts"
 import { GitLabHttpClientLive, makeGitLabHttpClient } from "./GitLabHttpClient.ts"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import { GitLabApiError } from "@runbooks/core/errors"
@@ -1131,7 +1131,7 @@ describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
     expect([overHttp.got, otherHost.got]).toEqual([[], []])
   })
 
-  it("follows a redirect within its own https origin, the token with it, at most FORGE_HTTP.maxRedirects times", async () => {
+  it("follows a redirect within its own https origin, the token with it, at most 5 times", async () => {
     globalThis.fetch = trustingTestCa(originalFetch)
     const moved = started((request) =>
       new URL(request.url).pathname === "/api/v4/user"
@@ -1148,10 +1148,8 @@ describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
       ["/api/v4/user", `Bearer ${TOKEN}`],
       ["/api/v4/moved/user", `Bearer ${TOKEN}`],
     ])
-    expect(message).toBe(
-      `GitLab at ${looping.origin} redirected a request more than ${FORGE_HTTP.maxRedirects} times.`,
-    )
-    expect(looping.got).toHaveLength(FORGE_HTTP.maxRedirects + 1)
+    expect(message).toBe(`GitLab at ${looping.origin} redirected a request more than 5 times.`)
+    expect(looping.got).toHaveLength(6)
   })
 
   it("follows no redirect from an http:// instance, even within it, and takes a 3xx with no location as the answer", async () => {
@@ -1178,7 +1176,7 @@ describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
     expect(nowhere.got.map(({ path }) => path)).toEqual(["/api/v4/user"])
   })
 
-  it("follows a POST's 307 with its body, and no 302, which fetch would resend as a GET", async () => {
+  it("follows a POST's 307 or 308 with its body, and no 302, which fetch would resend as a GET", async () => {
     globalThis.fetch = trustingTestCa(originalFetch)
     const params = {
       owner: "group",
@@ -1197,18 +1195,25 @@ describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
             })
           : redirect(status, `/moved${new URL(request.url).pathname}`),
       )
-    const [kept, refused] = [forge(307), forge(302)]
+    const [kept, kept308, refused] = [forge(307), forge(308), forge(302)]
 
     const opened = await Effect.runPromise(
       makeGitLabHttpClient().createPullRequest(TOKEN, params, kept.origin),
+    )
+    const opened308 = await Effect.runPromise(
+      makeGitLabHttpClient().createPullRequest(TOKEN, params, kept308.origin),
     )
     const message = await failureOf(
       makeGitLabHttpClient().createPullRequest(TOKEN, params, refused.origin),
     )
 
-    expect(opened.number).toBe(42)
+    expect([opened.number, opened308.number]).toEqual([42, 42])
     const sent = JSON.stringify({ source_branch: "feat", target_branch: "main", title: "T" })
     expect(kept.got.map(({ method, path, body }) => [method, path, body])).toEqual([
+      ["POST", "/api/v4/projects/group%2Finfra/merge_requests", sent],
+      ["POST", "/moved/api/v4/projects/group%2Finfra/merge_requests", sent],
+    ])
+    expect(kept308.got.map(({ method, path, body }) => [method, path, body])).toEqual([
       ["POST", "/api/v4/projects/group%2Finfra/merge_requests", sent],
       ["POST", "/moved/api/v4/projects/group%2Finfra/merge_requests", sent],
     ])
@@ -1216,5 +1221,30 @@ describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
       `GitLab at ${refused.origin} answered a POST request with 302, which would resend it as a GET: Runbooks follows only a 307 or 308 for it.`,
     )
     expect(refused.got.map(({ method }) => method)).toEqual(["POST"])
+  })
+
+  it("follows a GET's 303 and a HEAD's 302 within its own https origin", async () => {
+    globalThis.fetch = trustingTestCa(originalFetch)
+    const forge = started((request) =>
+      new URL(request.url).pathname === "/moved"
+        ? json(USER)
+        : redirect(request.method === "HEAD" ? 302 : 303, "/moved"),
+    )
+    const http = makeForgeHttp("GitLab", ({ message }) => new Error(message))
+
+    const answers = await Effect.runPromise(
+      Effect.all([
+        http.send(`${forge.origin}/start`),
+        http.send(`${forge.origin}/start`, { method: "HEAD" }),
+      ]),
+    )
+
+    expect(answers.map(({ status }) => status)).toEqual([200, 200])
+    expect(forge.got.map(({ method, path }) => [method, path])).toEqual([
+      ["GET", "/start"],
+      ["GET", "/moved"],
+      ["HEAD", "/start"],
+      ["HEAD", "/moved"],
+    ])
   })
 })
