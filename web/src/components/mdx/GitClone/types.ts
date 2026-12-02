@@ -10,7 +10,7 @@ export interface GitCloneProps {
   autoCollapse?: boolean | undefined
   /** ID or array of IDs of Inputs components to get variable values from */
   inputsId?: string | string[] | undefined
-  /** Reference to a GitHubAuth block by ID for credentials. Matches the `githubAuthId` prop used by every other block (Command, Check, GitHubPullRequest). */
+  /** Reference to a GitHubAuth block by ID for credentials. The older, GitHub-only name of `gitAuthId`, which wins when both are set. */
   githubAuthId?: string | undefined
   /** Reference to a GitAuth block by ID (GitHub or GitLab) for credentials. */
   gitAuthId?: string | undefined
@@ -96,6 +96,38 @@ export interface GitHubRepo {
 
 /** A GitHub ref (branch or tag) */
 export interface GitHubRef {
+  name: string
+  type: "branch" | "tag"
+}
+
+/** A GitLab group the token's user belongs to, or their personal namespace */
+export interface GitLabNamespace {
+  id: number
+  kind: "group" | "user"
+  /** `group/subgroup`, or the username for a personal namespace */
+  fullPath: string
+}
+
+/** A GitLab project */
+export interface GitLabProject {
+  id: number
+  name: string
+  /** `group/subgroup/project` */
+  pathWithNamespace: string
+  /** HTTPS clone URL as the instance reports it */
+  httpUrlToRepo: string
+  defaultBranch?: string | undefined
+  visibility: string
+}
+
+/** Projects in a namespace; `truncated` when it has more than were listed */
+export interface GitLabProjectList {
+  projects: GitLabProject[]
+  truncated: boolean
+}
+
+/** A GitLab ref (branch or tag) */
+export interface GitLabRef {
   name: string
   type: "branch" | "tag"
 }
