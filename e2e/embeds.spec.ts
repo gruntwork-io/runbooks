@@ -16,6 +16,9 @@
  * - the relay is all a local page's guest gets: its page has neither the
  *   window's bridge nor Node, and its window.open opens nothing, in the app
  *   or the browser, even from a tag that allows popups;
+ * - a local page's storage is its runbook's session's, whose id is the
+ *   page's host: another runbook's page can't read it, and the runbook's
+ *   next launch, which resumes that session, can;
  * - an attach whose src no guest may show makes no guest, and the tag
  *   can't choose its partition;
  * - a guest opens no window, and its main frame leaves its partition
@@ -40,7 +43,14 @@ import path from "node:path"
 import { pathToFileURL } from "node:url"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
 import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
-import { expect, type LaunchOptions, type Launched, test, trust } from "./fixtures.ts"
+import {
+  expect,
+  type LaunchOptions,
+  type Launched,
+  runbookHeading,
+  test,
+  trust,
+} from "./fixtures.ts"
 
 // A 1x1 PNG, whose URL in the window names the session's host.
 const PNG = Buffer.from(
@@ -80,6 +90,26 @@ const RELAY_PAGE = `<!doctype html><title>relay</title><iframe src="./nested.htm
 
 /** A frame inside the relay page, which posts to the page as itself. */
 const NESTED_PAGE = `<!doctype html><script>window.post = (data) => parent.postMessage(data, "*")</script>`
+
+/** A local page that shows what it found in its storage, then saves its runbook's name there. */
+const STORAGE_PAGE = '<!doctype html><p id="seen"></p><script src="storage.js"></script>\n'
+const storageScript = (runbook: string) =>
+  `document.getElementById("seen").textContent = localStorage.getItem("token") ?? "nothing"\n` +
+  `localStorage.setItem("token", "saved by ${runbook}")\n`
+
+/** A runbook in the test's output folder named `name`, whose one block is a frame of `STORAGE_PAGE`. */
+function storageRunbook(testInfo: TestInfo, name: string): string {
+  const runbook = testInfo.outputPath(name)
+  const page = path.join(runbook, "assets", "storage")
+  fs.mkdirSync(page, { recursive: true })
+  fs.writeFileSync(path.join(page, "index.html"), STORAGE_PAGE)
+  fs.writeFileSync(path.join(page, "storage.js"), storageScript(name))
+  fs.writeFileSync(
+    path.join(runbook, "runbook.mdx"),
+    '# Pages that keep a token\n\n<Iframe id="storage" src="./assets/storage/index.html" title="A page" />\n',
+  )
+  return runbook
+}
 
 /** A server on 127.0.0.1 that answers every path with `PAGE`, and the paths it was asked for. */
 async function startSite(): Promise<{ origin: string; asked: string[]; close: () => void }> {
@@ -478,6 +508,38 @@ test.describe("embedded pages", () => {
         ),
       ).toBe(1)
     })
+  })
+
+  test("each runbook's local pages keep their storage apart from another runbook's, and across a relaunch", async ({
+    launch,
+  }, testInfo) => {
+    const runbooks = {
+      runbook: storageRunbook(testInfo, "runbook"),
+      other: storageRunbook(testInfo, "other"),
+    }
+    /** Opens runbook `name`, loads its page, and gives what the page found in its storage. */
+    const seen = async (name: keyof typeof runbooks): Promise<unknown> => {
+      const { app, page } = await launch({ args: [runbooks[name]] })
+      await expect(runbookHeading(page, "Pages that keep a token")).toBeVisible()
+      await page
+        .locator("#runbook-block-storage")
+        .getByRole("button", { name: "Load page" })
+        .click()
+      const found = () =>
+        inGuest(app, "runbook-asset://", 'document.getElementById("seen").textContent').catch(
+          () => "",
+        )
+      await expect.poll(found).not.toBe("")
+      const text = await found()
+      await app.close()
+      return text
+    }
+
+    expect(await seen("runbook")).toBe("nothing")
+    expect(await seen("other")).toBe("nothing")
+    // The page's storage outlives the app, so "nothing" above means the
+    // other runbook's page couldn't see it.
+    expect(await seen("runbook")).toBe("saved by runbook")
   })
 
   test("an attach whose src no guest may show makes no guest, and the tag can't choose the partition", async ({

@@ -112,6 +112,8 @@ const PICKER =
   "picker: the page gets the values, a secret redacted, and sets the outputs, which come once it set each; a frame inside it sets none, and Reload withdraws them"
 const LOCAL_GUEST =
   "a local page's guest gets its relay and nothing else: no bridge and no Node, and a window.open opens nothing, in the app or the browser"
+const LOCAL_STORAGE =
+  "each runbook's local pages keep their storage apart from another runbook's, and across a relaunch"
 const COMMAND_END_TO_END =
   "runs end-to-end's blocks in order: each one's status, its log and outputs, and the file setup makes"
 const TEMPLATE_INLINE_GENERATE =
@@ -479,6 +481,16 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/embeds.spec.ts",
+        test: LOCAL_STORAGE,
+        asserts: 'expect(await seen("other")).toBe("nothing")',
+      },
+      {
+        file: "e2e/embeds.spec.ts",
+        test: LOCAL_STORAGE,
+        asserts: 'expect(await seen("runbook")).toBe("saved by runbook")',
+      },
+      {
+        file: "e2e/embeds.spec.ts",
         test: "the window's field gets what the person types while a guest tries to take the focus",
         asserts: 'await expect(field).toHaveValue("hunter2")',
       },
@@ -524,11 +536,6 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "a click on a guest moves the keyboard focus out of the window and into it",
         asserts:
           'await expect.poll(focus, { timeout: 1_000 }).toEqual({ focused: "A site", inWindow: false })',
-      },
-    ],
-    uncovered: [
-      {
-        left: "each runbook's pages getting storage of their own (:350): a rebuilt page's origin is its session's id (packages/app-main/src/runbookAssets.ts:6), where the old app's was the runbook's, and no test reads a page's storage",
       },
     ],
   },
