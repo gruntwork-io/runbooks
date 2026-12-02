@@ -2110,6 +2110,19 @@ describe("the window asking the engine for a block", () => {
     }
   })
 
+  it("sends a Cancel for the question about a folder naming it", async () => {
+    const { asked } = await asking("notAsked", {
+      _tag: "CancelBlock",
+      existingFolder: "/work/s/infra",
+    })
+    expect(asked).toEqual([
+      {
+        tag: "CancelBlock",
+        payload: { session: SESSION, block: "setup", existingFolder: "/work/s/infra" },
+      },
+    ])
+  })
+
   it("never sends a view's answer ahead, for a folder no one saw: only a reply naming its folder", async () => {
     // @ts-expect-error A view's request has no answer sent ahead.
     const ahead: ViewRequest = { _tag: "RunBlock", existingFolder: { choice: "use", ahead: true } }
@@ -2171,6 +2184,12 @@ describe("the window asking the engine for a block", () => {
       { _tag: "RunBlock" },
       "It runs once you approve it.",
     ],
+    // The disk didn't say in time whether the folder the reply names is still there.
+    [
+      { _tag: "Refused", reason: { _tag: "ExistingFolderUnchecked" } },
+      { _tag: "RunBlock", existingFolder: { choice: "use", path: "/work/s/infra" } },
+      "It didn't run: Runbooks couldn't tell in time whether the folder is still there. Answer again.",
+    ],
     // The block asks what to do with the folder, in place of its buttons.
     [{ _tag: "ExistingFolder", path: "/work/s/infra" }, { _tag: "RunBlock" }, undefined],
     // An answer about a folder the block no longer asked about: it asks again.
@@ -2180,6 +2199,13 @@ describe("the window asking the engine for a block", () => {
       "It didn't run: the question you answered had changed or gone by then, so it asks again.",
     ],
     ["notRunning", { _tag: "CancelBlock" }, "It wasn't running, so nothing was cancelled."],
+    // The question's Cancel came after another answer took the question.
+    [
+      "notAsked",
+      { _tag: "CancelBlock", existingFolder: "/work/s/infra" },
+      "It no longer asked about that folder, so nothing was cancelled.",
+    ],
+    ["cancelled", { _tag: "CancelBlock", existingFolder: "/work/s/infra" }, undefined],
     // A field's error shows on the field; a value not entered, here.
     [
       { errors: { region: "Region is required." }, rejected: {}, unreviewed: [] },

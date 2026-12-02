@@ -18,6 +18,7 @@ import type {
   ActResult,
   ApprovalId,
   BlockView,
+  CancelResult,
   DocumentView,
   EngineClient,
   Refusal,
@@ -360,8 +361,15 @@ const ask = (
         )
       }
       case "CancelBlock":
-        return Effect.map(engine.CancelBlock({ session, block }), (answer) =>
-          answer === "notRunning" ? "It wasn't running, so nothing was cancelled." : undefined,
+        return Effect.map(
+          engine.CancelBlock({
+            session,
+            block,
+            ...(request.existingFolder === undefined
+              ? {}
+              : { existingFolder: request.existingFolder }),
+          }),
+          cancelled,
         )
       case "ResetBlock":
         return Effect.as(engine.ResetBlock({ session, block }), undefined)
@@ -472,8 +480,27 @@ function refused(reason: Refusal): string {
       return "It didn't run: its script or a value it reads changed since it was shown. Check them, then run it again."
     case "ExistingFolderGone":
       return "It didn't run: the folder it asked about isn't in its way any more. Run it again."
+    case "ExistingFolderUnchecked":
+      return "It didn't run: Runbooks couldn't tell in time whether the folder is still there. Answer again."
     default: {
       const unhandled: never = reason
+      throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
+
+/** What a cancel's answer says, when it cancelled nothing. */
+function cancelled(result: CancelResult): string | undefined {
+  switch (result) {
+    case "cancelled":
+      return undefined
+    case "notRunning":
+      return "It wasn't running, so nothing was cancelled."
+    // Another answer took the question first: the block shows what came of it.
+    case "notAsked":
+      return "It no longer asked about that folder, so nothing was cancelled."
+    default: {
+      const unhandled: never = result
       throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)
     }
   }

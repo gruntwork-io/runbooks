@@ -28,6 +28,7 @@ import {
   ApprovalId,
   BASELINE_MCP_TOOLS,
   BlockView,
+  CancelBlock,
   Caller,
   CallerMiddleware,
   ChangeSettings,
@@ -2886,6 +2887,17 @@ describe("a task's next run, which a window draws before Run", () => {
       expect(() => payload({ session: "s1", block: "greet", existingFolder })).toThrow(
         /at \["existingFolder"\]/,
       )
+
+    // A Cancel on the question names its folder, as a reply does: a full path.
+    const cancel = Schema.decodeUnknownSync(Schema.toCodecJson(CancelBlock.payloadSchema))
+    expect(cancel({ session: "s1", block: "greet", existingFolder: "/work/s/infra" })).toEqual({
+      session,
+      block: greet,
+      existingFolder: "/work/s/infra",
+    })
+    expect(() => cancel({ session: "s1", block: "greet", existingFolder: "infra" })).toThrow(
+      /at \["existingFolder"\]/,
+    )
 
     // The question says who asked for the run that met the folder.
     const question = Schema.toCodecJson(ExistingFolder)

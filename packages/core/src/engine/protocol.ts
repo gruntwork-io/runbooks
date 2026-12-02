@@ -1682,6 +1682,13 @@ export const Refusal = Schema.Union([
    * any folder in its way then.
    */
   Schema.TaggedStruct("ExistingFolderGone", {}),
+  /**
+   * The run answered the question about a folder (`existingFolder.path`),
+   * and the file system didn't say in time whether that folder is still
+   * in the run's way. Nothing started, and the block's question stays:
+   * answer it again.
+   */
+  Schema.TaggedStruct("ExistingFolderUnchecked", {}),
 ])
 export type Refusal = typeof Refusal.Type
 
@@ -1788,7 +1795,14 @@ export const SetValuesResult = Schema.Struct({
 })
 export type SetValuesResult = typeof SetValuesResult.Type
 
-export const CancelResult = Schema.Literals(["cancelled", "notRunning"])
+/**
+ * What CancelBlock did: `cancelled` what it names, or, with nothing to
+ * cancel, `notRunning`; or, sent for a question about a folder
+ * (`CancelBlock.existingFolder`), `notAsked`: the block asks no question
+ * about that folder now, and nothing changed.
+ */
+export const CancelResult = Schema.Literals(["cancelled", "notRunning", "notAsked"])
+export type CancelResult = typeof CancelResult.Type
 
 /** A session the engine saved, as the Sessions dialog lists it. */
 export const SavedSessionSummary = Schema.Struct({
@@ -3101,7 +3115,8 @@ export class RunBlock extends Rpc.make("RunBlock", {
 /**
  * Stops a task's run, and answers once what it started has ended or had its
  * grace. A run awaiting approval is withdrawn: `cancelled`. So is the
- * block's `existingFolder`, which leaves the block as it was: `cancelled`. A stopped run
+ * block's `existingFolder`, which leaves the block as it was: `cancelled`;
+ * with `existingFolder`, only that question goes. A stopped run
  * fails with `TaskCancelled`: the block is no longer done, whatever it was
  * before, and its view has the cancelled run's log, files and findings. A
  * run that replaced a done one keeps that run's outputs published
@@ -3110,7 +3125,25 @@ export class RunBlock extends Rpc.make("RunBlock", {
  * that ends well.
  */
 export class CancelBlock extends Rpc.make("CancelBlock", {
-  payload: block,
+  payload: {
+    ...block,
+    /**
+     * The folder of the question the client withdraws
+     * (`BlockSummary.existingFolder.path`), as a run's answer names it:
+     * then it withdraws that question only, and nothing else. When the
+     * block asks no question about that folder now, as once another
+     * client answered it and the run started, nothing changes:
+     * `notAsked`. A window's Cancel on the question sends it, so a Cancel
+     * pressed on a question that went never stops the run that took its
+     * place.
+     */
+    existingFolder: Schema.optionalKey(
+      AbsolutePath.annotate({
+        description:
+          "Withdraw only the block's question about this folder (get_block's existingFolder.path), and nothing else: notAsked if the block no longer asks it.",
+      }),
+    ),
+  },
   success: CancelResult,
   error: ClassError,
 }) {}

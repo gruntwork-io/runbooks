@@ -700,6 +700,13 @@ const runBlock = (
           // A test's answer names no folder, so the engine never refuses it as gone.
           case "ExistingFolderGone":
             return { actual: "fail", message: "The folder the run asked about is gone.", view }
+          // Nor checks it, as only a reply's folder is checked.
+          case "ExistingFolderUnchecked":
+            return {
+              actual: "fail",
+              message: "The file system didn't say in time whether the folder is there.",
+              view,
+            }
         }
       }
       case "Started": {

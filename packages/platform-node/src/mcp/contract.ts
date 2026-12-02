@@ -166,7 +166,7 @@ export const TOOLS: { readonly [C in AgentCommand]: ToolDescriptor } = {
     name: "cancel_block",
     title: "Stop a block",
     description:
-      "Stops a task's run, and answers once it has ended, or withdraws a run that awaits approval, or the block's question about an existing folder (`existingFolder`), leaving the block as it was.",
+      "Stops a task's run, and answers once it has ended, or withdraws a run that awaits approval, or the block's question about an existing folder (`existingFolder`), leaving the block as it was. With `existingFolder`, the folder that question names, it withdraws that question only, and nothing else: `notAsked` when the block no longer asks it, as once the person answered it.",
     hints: ENTER,
   },
   ResetBlock: {
