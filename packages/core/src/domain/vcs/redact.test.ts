@@ -122,9 +122,24 @@ describe("secretValues: which of an environment's values are secrets", () => {
     "Deploy-Key",
     "github-token",
     "TOKEN2",
+    "OPENAI_APIKEY",
+    "API_BEARER",
+    "ARM_CLIENT_CERTIFICATE",
+    "LOGIN_COOKIE",
+    "ID_JWT",
+    "SSH_PRIVATE",
+    "STORAGE_SAS",
+    "WEBHOOK_SIGNATURE",
   ])("redacts the value of %s, a name with a secret word", (name) => {
     expect(quoted(name)).toBe("refused [REDACTED]")
   })
+
+  it.each(["GITHUBTOKEN", "NPMTOKEN", "PGPASSWORD", "DBPASSWORD", "CLIENTSECRET"])(
+    "redacts the value of %s, a word that ends in TOKEN, PASSWORD or SECRET",
+    (name) => {
+      expect(quoted(name)).toBe("refused [REDACTED]")
+    },
+  )
 
   // A word counts only whole: PATH starts with PAT, KEYCHAIN with KEY,
   // AUTHOR with AUTH, and OLDPWD is one word.
@@ -142,6 +157,10 @@ describe("secretValues: which of an environment's values are secrets", () => {
     "KEYCHAIN_DIR",
     "GIT_AUTHOR_NAME",
     "PASSENGER_ROOT",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "TOKENIZER_PATH",
+    "PASSWORDLESS_LOGIN",
   ])("prints the value of %s, a name with no secret word", (name) => {
     expect(quoted(name)).toBe(`refused ${VALUE}`)
   })

@@ -78,42 +78,56 @@ export function redactSecrets(input: string, values: Iterable<string> = []): str
 }
 
 /**
- * The words that make a variable's name a secret's. A word matches only
+ * The words that make a variable's name a secret's. Each matches only
  * whole: PATH starts with PAT, KEYCHAIN with KEY and AUTHOR (as in
- * GIT_AUTHOR_NAME) with AUTH. So each word's plural and spelled-out forms
- * are words of their own.
+ * GIT_AUTHOR_NAME) with AUTH. So the plural and spelled-out forms are
+ * listed. CERT is not one: it names a CA bundle's path (SSL_CERT_FILE,
+ * SSL_CERT_DIR), which a TLS error shows, and a certificate is public.
  */
 const SECRET_WORDS: ReadonlySet<string> = new Set([
-  "TOKEN",
-  "TOKENS",
-  "SECRET",
-  "SECRETS",
+  "APIKEY",
+  "AUTH",
+  "BEARER",
+  "CERTIFICATE",
+  "COOKIE",
+  "CRED",
+  "CREDENTIAL",
+  "CREDENTIALS",
+  "CREDS",
+  "JWT",
   "KEY",
   "KEYS",
   "PASS",
-  "PASSWORD",
-  "PASSWORDS",
-  "PASSWD",
   "PASSPHRASE",
-  "PWD",
-  "CRED",
-  "CREDS",
-  "CREDENTIAL",
-  "CREDENTIALS",
-  "AUTH",
-  "SESSION",
+  "PASSWD",
+  "PASSWORDS",
   "PAT",
+  "PRIVATE",
+  "PWD",
+  "SAS",
+  "SECRETS",
+  "SESSION",
+  "SIGNATURE",
+  "TOKENS",
 ])
 
 /**
+ * The endings that make a word a secret's, the word alone among them, so a
+ * name that fuses one to another word is a secret's: PGPASSWORD, NPMTOKEN.
+ */
+const SECRET_ENDINGS: ReadonlyArray<string> = ["PASSWORD", "SECRET", "TOKEN"]
+
+/**
  * Whether a variable named `name` holds a secret: one of its words, its
- * runs of letters in any case, is a secret word. `PWD` alone is the
- * shell's working folder, and `OLDPWD` is one word, so neither is a
- * secret's name.
+ * runs of letters in any case, is a secret word or ends in a secret
+ * ending. `PWD` alone is the shell's working folder, and `OLDPWD` is one
+ * word, so neither is a secret's name.
  */
 export const isSecretName = (name: string): boolean =>
   name !== "PWD" &&
-  (name.toUpperCase().match(/[A-Z]+/g) ?? []).some((word) => SECRET_WORDS.has(word))
+  (name.toUpperCase().match(/[A-Z]+/g) ?? []).some(
+    (word) => SECRET_WORDS.has(word) || SECRET_ENDINGS.some((ending) => word.endsWith(ending)),
+  )
 
 /** The values of `environment` whose names are secrets' (`isSecretName`), for `redactSecrets`. */
 export function secretValues(environment: Readonly<Record<string, string>>): ReadonlyArray<string> {

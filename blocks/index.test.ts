@@ -347,8 +347,7 @@ const publishes = (block: (typeof CREDENTIAL_BLOCKS)[number], name: string): boo
 /**
  * The names a credential block declares (`envNames`) that hold no secret,
  * though none has a secret word and no block publishes it as an output: a
- * configuration's folder or name, a flag, a host, a URL, a project, the
- * path of a certificate file.
+ * configuration's folder or name, a flag, a host, a URL, a project.
  */
 const NOT_SECRETS: ReadonlySet<string> = new Set([
   "AZURE_CONFIG_DIR",
@@ -356,8 +355,6 @@ const NOT_SECRETS: ReadonlySet<string> = new Set([
   "ARM_USE_CLI",
   "ARM_USE_OIDC",
   "ARM_OIDC_REQUEST_URL",
-  "ARM_CLIENT_CERTIFICATE_PATH",
-  "AZURE_CLIENT_CERTIFICATE_PATH",
   "CLOUDSDK_ACTIVE_CONFIG_NAME",
   "GCLOUD_PROJECT",
   "GH_HOST",
