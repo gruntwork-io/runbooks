@@ -23,9 +23,10 @@
  * - Open decision 7: a login detected for a block that pins nothing waits
  *   in Found for the person; one detected for a block that pins its
  *   targets is used with no click if they match. Confirmed, it is
- *   Confirming while the provider checks it, and Cancel takes it back to
- *   Found. Ready always means every pinned level's target is the pin: the
- *   engine checks, not only the provider.
+ *   Confirming while the provider checks it. Cancel there starts detection
+ *   over, at Detecting, as CheckAgain does: stopping the check can stop a
+ *   plugin that held the found login. Ready always means every pinned
+ *   level's target is the pin: the engine checks, not only the provider.
  * - Every move goes through `move`, which refuses one `TRANSITIONS` does
  *   not list and keeps the credential store to its rule: it holds a
  *   block's values exactly while the block is Ready.
