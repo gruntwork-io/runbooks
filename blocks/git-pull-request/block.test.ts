@@ -508,6 +508,7 @@ const run = async (
       block: blockId("infra"),
       path: REPO,
       remoteUrl: Option.none(),
+      branch: Option.none(),
     }),
     gitCredential:
       options.credential === undefined
@@ -526,6 +527,7 @@ const run = async (
     ),
     outputs: new Map(),
     files: new Map(),
+    envSources: new Map(),
     pathNotRead: Option.none(),
     existingFolder: Option.none(),
   }

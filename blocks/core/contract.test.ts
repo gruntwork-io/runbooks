@@ -24,6 +24,7 @@ import {
   type PropError,
   type PropErrors,
   type References,
+  type RepositoryRef,
   type RunbookPath,
   type ScriptSource,
   ShowCondition,
@@ -320,6 +321,20 @@ describe("what the compiler rejects", () => {
       () => Stream.Stream<TaskEvent<"status" | "body">, never, never>
     >().not.toExtend<Run>()
     expectTypeOf<() => Stream.Stream<TaskEvent<"status">, never, never>>().toExtend<Run>()
+  })
+
+  // The human's ruling 9 (2026-12-02): an empty Base Branch merges into
+  // the branch the clone checked out, so the clone's run says which.
+  it("a branch a run checks out that is no text, or a repository that holds none", () => {
+    type Run = TaskBlock<object, never, never>["run"]
+    type CheckedOut = { readonly _tag: "CheckedOut"; readonly branch: string }
+    expectTypeOf<() => Stream.Stream<CheckedOut, never, never>>().toExtend<Run>()
+    expectTypeOf<
+      () => Stream.Stream<{ readonly _tag: "CheckedOut"; readonly branch: number }, never, never>
+    >().not.toExtend<Run>()
+    expectTypeOf<RepositoryRef["branch"]>().toEqualTypeOf<Option.Option<string>>()
+    // Which block gave each variable of a run's environment, by name.
+    expectTypeOf<TaskInput["envSources"]>().toEqualTypeOf<ReadonlyMap<string, BlockId>>()
   })
 
   it("findings a run gives that are not what its block finds, or from a block that finds nothing", () => {

@@ -616,7 +616,7 @@ const repoFiles = (at: RunRoots): { readonly REPO_FILES?: string } =>
 const taskInput = (
   at: RunRoots,
   reads: TaskReads,
-  { env, pathNotRead }: RunEnvBuilt,
+  { env, envSources, pathNotRead }: RunEnvBuilt,
   paths: Readonly<Record<string, string>>,
   gitCredential: Option.Option<GitCredentialRef>,
   existingFolder: ExistingFolderChoice | undefined,
@@ -628,12 +628,13 @@ const taskInput = (
   paths,
   repository: at.repository,
   gitCredential,
+  envSources,
   pathNotRead,
   existingFolder: Option.fromUndefinedOr(existingFolder),
 })
 
-/** A run's environment, and why its PATH is the one from before, if it is. */
-type RunEnvBuilt = Pick<TaskInput, "env" | "pathNotRead">
+/** A run's environment, which block gave each variable, and why its PATH is the one from before, if it is. */
+type RunEnvBuilt = Pick<TaskInput, "env" | "envSources" | "pathNotRead">
 
 /** What the session reads of one block when it opens. */
 interface BlockRead {
@@ -1433,6 +1434,7 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
               block: slot.id,
               path: folder,
               remoteUrl: Option.fromNullOr(remoteUrl),
+              branch: Option.none(),
             }),
           ),
         },
@@ -4062,6 +4064,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             if (Result.isFailure(kept)) lines.push(logLine("stderr", kept.failure))
             break
           }
+          // The contract alone: the engine keeps the branch from the next commit on.
+          case "CheckedOut":
+            break
         }
       }
       run.log.push(lines)
@@ -4130,6 +4135,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             block: run.slot.id,
             path: folder,
             remoteUrl: Option.none(),
+            branch: Option.none(),
           })),
         }
         if (isCurrent(run))
@@ -4243,10 +4249,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                         emit({ _tag: "Warning", warning: conflictWarning(run.slot, conflict) })
                     }),
               ),
-              Effect.map(({ env }) => ({ env, pathNotRead })),
+              Effect.map(({ env }) => ({ env, envSources: new Map(), pathNotRead })),
             ),
         )
-      : Effect.succeed<RunEnvBuilt>({ env: {}, pathNotRead: Option.none() })
+      : Effect.succeed<RunEnvBuilt>({ env: {}, envSources: new Map(), pathNotRead: Option.none() })
 
   /**
    * The run itself: its environment built and its paths resolved inside
