@@ -112,6 +112,10 @@
   button.welcome-way {
     @apply w-full cursor-pointer text-left transition-colors hover:border-info/40 hover:bg-info-muted;
   }
+  /* While main does what it asked, as today's Install command line tool. */
+  button.welcome-way:disabled {
+    @apply cursor-not-allowed opacity-60;
+  }
   .welcome-way-title {
     @apply flex items-center gap-2 text-sm font-medium text-foreground;
   }
