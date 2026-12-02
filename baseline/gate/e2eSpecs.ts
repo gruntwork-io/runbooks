@@ -1341,7 +1341,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
     ],
     uncovered: [
       {
-        what: "dual-clone's overwrite dialog, Delete & Clone and Cancel (:686): the rebuilt GitClone refuses and offers Replace Existing",
+        what: "dual-clone's overwrite dialog, Delete & Clone and Cancel (:686): the rebuilt GitClone refuses and offers Replace Existing. Ruled 2026-12-02 to ask, with delete and clone, use existing and cancel, which a PR on top of this stack builds",
         row: ROWS.cloneOverDialog,
         cites: [
           {
@@ -1449,7 +1449,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
     ],
     uncovered: [
       {
-        what: "the welcome button's reason in the window, as an alert (:231): the rebuilt button says it in main's error box",
+        what: "the welcome button's reason in the window, as an alert (:231): the rebuilt button says it in main's error box. Ruled 2026-12-02 to keep the alert, which a PR on top of this stack builds",
         row: ROWS.installReason,
         cites: [
           {
