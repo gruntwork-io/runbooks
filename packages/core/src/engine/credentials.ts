@@ -751,6 +751,7 @@ export function makeCredentials(
       return {
         _tag: "RequirementNotMet",
         unmet: error.unmet ?? [],
+        ...(error.message === "" ? {} : { message: error.message }),
         ...(identity === undefined ? {} : { identity }),
       }
     }

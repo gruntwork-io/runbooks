@@ -78,6 +78,12 @@ export const CredentialState = Schema.Union([
      */
     identity: Schema.optionalKey(Identity),
     unmet: Schema.Array(Requirement),
+    /**
+     * The provider's `requirementNotMet` message, in its words: what the
+     * login lacks, such as the scopes it names. Text it was given may be in
+     * it, so a window draws it as plain text, bounded.
+     */
+    message: Schema.optionalKey(Schema.String),
   }),
   Schema.TaggedStruct("Ready", { identity: Identity, source: Schema.String }),
   /** Within `EXPIRY_WARNING_MILLIS` of expiry, or past it. `identity.expiresAt` says which. */
@@ -159,7 +165,7 @@ export function statusOf(state: CredentialState): BlockStatus {
         _tag: "Failed",
         error: new CredentialError({
           kind: "requirementNotMet",
-          message: "The signed-in identity does not hold what the block requires.",
+          message: state.message ?? "The signed-in identity does not hold what the block requires.",
           unmet: state.unmet,
         }),
       }
