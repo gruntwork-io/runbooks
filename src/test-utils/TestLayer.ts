@@ -99,6 +99,13 @@ const makeStubGitHubClient = (overrides: Partial<GitHubClientShape> = {}): GitHu
         message: notConfigured("GitHubClient", "createPullRequest"),
       }),
     ),
+  findOpenPullRequest: (_token, _params) =>
+    Effect.fail(
+      new GitHubApiError({
+        status: 0,
+        message: notConfigured("GitHubClient", "findOpenPullRequest"),
+      }),
+    ),
   addLabels: (_token, _owner, _repo, _prNumber, _labels) =>
     Effect.fail(
       new GitHubApiError({ status: 0, message: notConfigured("GitHubClient", "addLabels") }),
@@ -118,9 +125,28 @@ const makeStubGitLabClient = (overrides: Partial<GitLabClientShape> = {}): GitLa
         message: notConfigured("GitLabClient", "createMergeRequest"),
       }),
     ),
+  findOpenMergeRequest: (_token, _params) =>
+    Effect.fail(
+      new GitLabApiError({
+        status: 0,
+        message: notConfigured("GitLabClient", "findOpenMergeRequest"),
+      }),
+    ),
   listLabels: (_token, _owner, _repo) =>
     Effect.fail(
       new GitLabApiError({ status: 0, message: notConfigured("GitLabClient", "listLabels") }),
+    ),
+  listNamespaces: (_token) =>
+    Effect.fail(
+      new GitLabApiError({ status: 0, message: notConfigured("GitLabClient", "listNamespaces") }),
+    ),
+  listProjects: (_token, _namespace) =>
+    Effect.fail(
+      new GitLabApiError({ status: 0, message: notConfigured("GitLabClient", "listProjects") }),
+    ),
+  listRefs: (_token, _projectPath) =>
+    Effect.fail(
+      new GitLabApiError({ status: 0, message: notConfigured("GitLabClient", "listRefs") }),
     ),
   ...overrides,
 })
@@ -199,6 +225,14 @@ const makeStubGitClient = (overrides: Partial<GitClientShape> = {}): GitClientSh
       new GitError({
         command: "rev-list",
         stderr: notConfigured("GitClient", "hasCommitsNotIn"),
+        exitCode: 1,
+      }),
+    ),
+  countCommitsNotIn: (_repoPath, _ref) =>
+    Effect.fail(
+      new GitError({
+        command: "rev-list",
+        stderr: notConfigured("GitClient", "countCommitsNotIn"),
         exitCode: 1,
       }),
     ),
