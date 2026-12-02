@@ -29,6 +29,7 @@ import type { Locator, Page, TestInfo } from "@playwright/test"
 import {
   expect,
   expectCleanRunbook,
+  FIRST_DRAW,
   patchedTestdata,
   runbookHeading,
   test,
@@ -103,15 +104,6 @@ const BLOCK_IDS = [
  * nothing of the machine's is read.
  */
 const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
-
-/**
- * The wait for the window's first draw of the runbook and its 39 frames: on
- * a cold start under CI's Xvfb it can pass expect's 5 seconds. The old spec
- * gave its first heading 60 (electron/e2e/kitchen-sink.spec.ts:75), which
- * here is the whole test's (e2e/playwright.config.ts); half leaves the rest
- * of the test its time.
- */
-const FIRST_DRAW = { timeout: 30_000 }
 
 /** What the window warns of the three Commands that name their credentials by *AuthId, in the runbook's order. */
 const AUTH_ID_WARNINGS = [

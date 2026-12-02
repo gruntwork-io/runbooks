@@ -10,7 +10,14 @@ import path from "node:path"
 import type { Page } from "@playwright/test"
 import { runInMain } from "../electron/e2e/main-process.ts"
 import { type Bridge, request } from "./bridge.ts"
-import { expect, PAGE, recordReceivedByPage, recordSentToPage, test } from "./fixtures.ts"
+import {
+  expect,
+  expectFirstDraw,
+  PAGE,
+  recordReceivedByPage,
+  recordSentToPage,
+  test,
+} from "./fixtures.ts"
 
 /** The window's preload in the build. */
 const PRELOAD = path.join(import.meta.dirname, "..", "app-out", "preload", "index.cjs")
@@ -178,7 +185,7 @@ test.describe("the engine over IPC", () => {
       { url: PAGE, preload: PRELOAD },
     )
     const other = await opened
-    await expect(other.getByRole("banner").locator(".app-title")).toHaveText("Runbooks")
+    await expectFirstDraw(other)
     const heard = await exchange(other, [request("other", "GetSettings")], { waitMillis: 1500 })
     expect(heard).toEqual([])
     await expect(other.getByText("Asking the engine.")).toBeVisible()

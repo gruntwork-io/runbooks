@@ -90,6 +90,17 @@ export interface Ended {
 /** How long a launch that opens no window may take to end. */
 const ENDED_WITHIN = 30_000
 
+/**
+ * The wait for a page's first draw after it loads: its title bar, which it
+ * draws once the engine answers its first request, and the runbook under
+ * it. On a cold start under CI's Xvfb that can pass expect's 5 seconds,
+ * with the page still saying "Asking the engine.". The old kitchen-sink
+ * spec gave its first heading 60 (electron/e2e/kitchen-sink.spec.ts:75),
+ * which here is the whole test's (e2e/playwright.config.ts); half leaves
+ * the rest of the test its time, and a page that never draws still fails.
+ */
+export const FIRST_DRAW = { timeout: 30_000 }
+
 /** What the teardown's check of the window's errors says when it fails. */
 const CONSOLE_CHECK =
   "The window logged errors the test doesn't expect (unexpected), or didn't log ones it does (unmatched). Fix the window, or name each error the test logs on purpose with test.use({ consoleErrors: { named: [...] } })"
@@ -196,7 +207,7 @@ export const test = base.extend<{
         undefined,
       )
       const page = await app.firstWindow()
-      await expect(page.getByRole("banner").locator(".app-title")).toHaveText("Runbooks")
+      await expectFirstDraw(page)
       return { app, page, output: () => output, errors: () => ofTheApp(heard) }
     })
     // A page's console messages reach Playwright over that page's own
@@ -312,6 +323,11 @@ export function clickMenuItem(app: ElectronApplication, labels: readonly string[
  */
 export const runbookHeading = (page: Page, name: string): Locator =>
   page.locator(".runbook-body").getByRole("heading", { name })
+
+/** Waits for `page`'s first draw after it loads: the window launched or reloaded, or another opened. */
+export async function expectFirstDraw(page: Page): Promise<void> {
+  await expect(page.getByRole("banner").locator(".app-title")).toHaveText("Runbooks", FIRST_DRAW)
+}
 
 /** Trusts the runbook through the trust prompt. */
 export async function trust(page: Page) {
@@ -486,7 +502,7 @@ export async function recordReceivedByPage(
     filePath,
   )
   await launched.page.reload()
-  await expect(launched.page.getByRole("banner").locator(".app-title")).toHaveText("Runbooks")
+  await expectFirstDraw(launched.page)
   return () =>
     launched.page.evaluate(() =>
       (Reflect.get(window, "receivedByPage") as { read: () => ReceivedByPage }).read(),
