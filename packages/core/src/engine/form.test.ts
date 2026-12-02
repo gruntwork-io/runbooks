@@ -873,11 +873,12 @@ describe("a field's template in parts", () => {
       default: '{{ .Project }} {{- /* region */ -}} - {{- .inputs.Region }}{{ "-" }}state',
     }),
   ])
-  const part = (key: string, label: string, written: string, state: object) => ({
+  const part = (key: string, label: string, written: string, state: object, sensitive = false) => ({
     _tag: "Part",
     key,
     label,
     written,
+    sensitive,
     state,
   })
   const ready = (value: string) => ({ _tag: "Ready", value: { _tag: "Shown", value } })
@@ -1019,11 +1020,14 @@ describe("a field's template in parts", () => {
       {
         value: [
           text("acme-"),
-          part(key, "make_id.account_id", "{{ .outputs.make_id.account_id }}", {
-            _tag: "Waiting",
-            block: "make_id",
-            key: "account_id",
-          }),
+          part(
+            key,
+            "make_id.account_id",
+            "{{ .outputs.make_id.account_id }}",
+            { _tag: "Waiting", block: "make_id", key: "account_id" },
+            // What it comes to, a secret or not, is not known until make_id runs.
+            true,
+          ),
         ],
       },
     ])
@@ -1032,6 +1036,138 @@ describe("a field's template in parts", () => {
     expect(isReadable(entered, NONE)).toBe(true)
     expect(given(entered)).toEqual({ alias: "acme-999" })
     expect(viewOf(entered, "alias")?.unresolved).toEqual([])
+    // Held as a secret until then...
+    expect(viewOf(entered, "alias")?.resolvedValue).toEqual({ _tag: "Hidden" })
+    expect(piece(entered, "alias", 1)).toMatchObject({
+      sensitive: true,
+      state: { _tag: "Entered", value: { _tag: "Hidden" } },
+    })
+    // ...and as what it reads once its block runs.
+    for (const secret of [[], ["make_id.account_id"]]) {
+      const ran = sourcesOf({}, { make_id: { account_id: "123" } }, secret)
+      expect(viewOf(entered, "alias", ran)?.resolvedValue).toEqual(
+        secret.length === 0 ? { _tag: "Shown", value: "acme-999" } : { _tag: "Hidden" },
+      )
+    }
+  })
+
+  it("holds a value entered in place of a part that reads a secret as one, for the view, the readers and a field that reads it", () => {
+    const form = formOf(
+      toyFormSpec([
+        field("Token", { sensitive: true }),
+        field("Url", { default: "https://x/{{ .Token }}" }),
+        field("Fn", { default: "{{ .Token | upper }}-x" }),
+        field("Next", { default: "{{ .Url }}/next" }),
+        field("Plain", { default: "{{ .Region }}-x" }),
+        field("Region", { default: "us" }),
+      ]),
+    )
+    const TYPED = "TYPEDSECRET5678"
+    // Token is empty: it holds no secret yet, but is one.
+    const { form: entered, rejected } = enterParts(form, {
+      Url: [{ key: "inputs.Token", value: TYPED }],
+      Fn: [{ key: "={{ .Token | upper }}-x", value: TYPED }],
+      Plain: [{ key: "inputs.Region", value: "eu" }],
+      // Url holds a secret now, so what is typed in its place is one too.
+      Next: [{ key: "inputs.Url", value: TYPED }],
+    })
+    expect(rejected).toEqual({})
+    const hidden = { _tag: "Hidden" } as const
+    for (const name of ["Url", "Fn", "Next"])
+      expect(viewOf(entered, name)?.resolvedValue).toEqual(hidden)
+    expect(piece(entered, "Url", 1)).toEqual(
+      part("inputs.Token", "Token", "{{ .Token }}", { _tag: "Entered", value: hidden }, true),
+    )
+    expect(piece(entered, "Fn", 0)).toMatchObject({
+      sensitive: true,
+      state: { _tag: "Entered", value: hidden },
+    })
+    expect(JSON.stringify(fieldViews(entered, NONE))).not.toContain(TYPED)
+    // A block that reads the form gets them as secrets, and the text of a part that reads none as it is.
+    const read = inputReader(entered, NONE)
+    for (const name of ["Url", "Fn", "Next"])
+      expect(read([name])).toEqual({ _tag: "Value", value: expect.any(String), sensitive: true })
+    expect(read(["Plain"])).toEqual({ _tag: "Value", value: "eu-x", sensitive: false })
+    expect(piece(entered, "Plain", 0)).toEqual(
+      part("inputs.Region", "Region", "{{ .Region }}", typedIn("eu")),
+    )
+  })
+
+  it("neither reads nor renders a part a value is entered in place of", () => {
+    const asked: string[] = []
+    const sources: FormSources = {
+      ...NONE,
+      render: (template, variables) => {
+        asked.push(template)
+        return toyRender(template, variables)
+      },
+    }
+    const form = formOf(
+      toyFormSpec([
+        field("Region", { default: "us" }),
+        field("Fn", { default: "{{ .Region | upper }}-x" }),
+      ]),
+    )
+    expect(viewOf(form, "Fn", sources)?.resolvedValue).toEqual({ _tag: "Shown", value: "US-x" })
+    expect(asked).toEqual(["{{ .Region | upper }}-x"])
+    asked.length = 0
+    const entered = enterParts(form, { Fn: [{ key: "={{ .Region | upper }}-x", value: "EU" }] })
+    expect(viewOf(entered.form, "Fn", sources)?.resolvedValue).toEqual({
+      _tag: "Shown",
+      value: "EU",
+    })
+    expect(asked).toEqual([])
+  })
+
+  it("holds one entered in place of a part whose secret holds nothing as one, by what reads it says", () => {
+    const form = formOf(
+      toyFormSpec([
+        // Its default fails once `gone` has run without `key`: it gives nothing, but is a secret.
+        field("Key", { sensitive: true, default: "{{ .outputs.gone.key }}" }),
+        field("Own", { default: "https://x/{{ .Key }}" }),
+        field("Other", { default: "https://x/{{ .Shared }}" }),
+        field("Out", { default: "{{ .outputs.gone.key }}-x" }),
+        field("Waits", { default: "{{ .Later }}-x" }),
+        field("Later", { default: "{{ .outputs.later.id }}" }),
+        field("Renders", { default: "{{ .Up }}-x" }),
+        field("Computes", { default: "{{ .outputs.later.id | upper }}-x" }),
+        field("Up", { default: "{{ .Region | upper }}" }),
+        field("Region", { default: "us" }),
+      ]),
+    )
+    const TYPED = "TYPEDSECRET5678"
+    const { form: entered } = enterParts(form, {
+      Own: [{ key: "inputs.Key", value: TYPED }],
+      Other: [{ key: "inputs.Shared", value: TYPED }],
+      Out: [{ key: "outputs.gone.key", value: TYPED }],
+      Waits: [{ key: "inputs.Later", value: TYPED }],
+      Renders: [{ key: "inputs.Up", value: TYPED }],
+      Computes: [{ key: "={{ .outputs.later.id | upper }}-x", value: TYPED }],
+    })
+    // `gone` ran without `key`, which it declares a secret, as the form it reads declares Shared;
+    // `later` has not run, and the renderer has not answered.
+    const declared = (secrets: boolean): FormSources => ({
+      ...sourcesOf({}, { gone: {} }),
+      field: (name) => (name === "Shared" ? { _tag: "Failed", error: "It fails." } : undefined),
+      render: () => undefined,
+      ...(secrets
+        ? {
+            sensitive: (named) =>
+              named._tag === "Field" ? named.name === "Shared" : named.key === "key",
+          }
+        : {}),
+    })
+    for (const name of ["Own", "Other", "Out", "Waits", "Renders", "Computes"])
+      expect([name, viewOf(entered, name, declared(true))?.resolvedValue]).toEqual([
+        name,
+        { _tag: "Hidden" },
+      ])
+    // Undeclared, only Key, the form's own, is known a secret, and what has no answer yet may be one.
+    expect(
+      ["Own", "Other", "Out", "Waits", "Renders", "Computes"].map(
+        (name) => viewOf(entered, name, declared(false))?.resolvedValue?._tag,
+      ),
+    ).toEqual(["Hidden", "Shown", "Shown", "Hidden", "Hidden", "Hidden"])
   })
 
   it("hides what a part that reads a secret comes to, and a sensitive field has none", () => {

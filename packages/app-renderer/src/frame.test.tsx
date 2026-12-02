@@ -1670,6 +1670,7 @@ describe("a task's default view", () => {
               key: "outputs.producer.id",
               label: "producer.id",
               written,
+              sensitive: true,
               state: { _tag: "Waiting", block: "producer", key: "id" },
             },
           ],

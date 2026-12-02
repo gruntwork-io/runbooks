@@ -2562,6 +2562,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         })
       },
       render: renderOfValue,
+      // As `field` and `output` find them: the last form read that has the field, the block's declaration.
+      sensitive: (named) => {
+        if (node === undefined) return false
+        if (named._tag === "Output") {
+          const slot = slots.find((candidate) => candidate.id === named.block)
+          return slot !== undefined && declaresSensitive(slot, named.key)
+        }
+        for (const { index: at } of [...inputsReadBy(node, blockIndices)].reverse()) {
+          const field = formAt(at)?.find((entry) => entry.field.name === named.name)?.field
+          if (field !== undefined) return field.sensitive
+        }
+        return false
+      },
     }
   }
 

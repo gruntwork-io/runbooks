@@ -922,11 +922,18 @@ describe("FormView's templates as today's chips", () => {
   const lines = (...each: ReadonlyArray<unknown>): NonNullable<FieldView["parts"]> =>
     Schema.decodeUnknownSync(Schema.Array(ValueLine))(each)
   const text = (value: string) => ({ _tag: "Text", text: value })
-  const part = (key: string, label: string, written: string, state: unknown) => ({
+  const part = (
+    key: string,
+    label: string,
+    written: string,
+    state: unknown,
+    sensitive = false,
+  ) => ({
     _tag: "Part",
     key,
     label,
     written,
+    sensitive,
     state,
   })
   const ready = (value: string) => ({ _tag: "Ready", value: { _tag: "Shown", value } })

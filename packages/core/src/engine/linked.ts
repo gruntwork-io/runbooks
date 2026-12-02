@@ -64,6 +64,12 @@ export interface LinkLookup {
   /** An output its block gave; `notRun` while the block is not done; undefined once it is done without it. */
   readonly output: (block: BlockId, key: string) => Held<string> | "notRun" | undefined
   /**
+   * Whether what `source` names is a secret whatever it holds now, waiting
+   * or empty too: a sensitive field, or an output its block declares
+   * sensitive. Absent, only what it holds says.
+   */
+  readonly sensitive?: (source: ReadSource) => boolean
+  /**
    * What the boilerplate renderer made of `template` with `variables`, or
    * undefined while it renders: asking for one it has not rendered starts it.
    */
@@ -72,6 +78,11 @@ export interface LinkLookup {
     variables: Readonly<Record<string, unknown>>,
   ) => ValueRender | undefined
 }
+
+/** What a template may read: a field, by name, or a block's output. */
+export type ReadSource =
+  | { readonly _tag: "Field"; readonly name: string }
+  | { readonly _tag: "Output"; readonly block: BlockId; readonly key: string }
 
 /** Each string in a value: itself, a list's items, a map's keys and values, nested. */
 function stringsIn(value: FieldValue): ReadonlyArray<string> {
@@ -473,17 +484,29 @@ export function partsIn(shape: Shape): ReadonlyArray<Extract<NumberedPiece, { _t
 }
 
 /** A part of a template, as `readTemplate` read it. */
-export interface PartRead {
+export type PartRead = {
   readonly at: number
   /** What a value entered in its place is kept under (`Piece.key`). */
   readonly key: string
   readonly written: string
   readonly source: PartSource
-  /** What it links to comes to now. */
-  readonly comesTo: Linked<Held<string>>
-  /** The value entered in its place, which it stands for while there is one. */
-  readonly entered: Held<string> | undefined
-}
+  /** It may read a secret (`readsSecret`). */
+  readonly sensitive: boolean
+} & (
+  | {
+      /** What it links to comes to now. */
+      readonly comesTo: Linked<Held<string>>
+      readonly entered?: undefined
+    }
+  | {
+      /**
+       * The value entered in its place, which it stands for: a secret when
+       * the part may read one. The part is not read for it, nor rendered.
+       */
+      readonly entered: Held<string>
+      readonly comesTo?: undefined
+    }
+)
 
 /** A template as a field holds it, read. */
 export interface TemplateRead {
@@ -540,17 +563,53 @@ export function readTemplate(
   let left = LIMITS.maxValuesChars
   let over = false
   const parts = partsIn(shape).map((part): PartRead => {
+    const { at, key, written, source } = part
+    const sensitive = readsSecret(part, reads)
     const own = options.entered?.get(part.key)
+    // What is typed in place of a secret is one too, from a person, an agent or a saved session.
+    if (own !== undefined)
+      return { at, key, written, source, sensitive, entered: hold(sensitive, reveal(own)) }
     const comesTo = over ? TOO_LONG : partComesTo(part, reads, left)
     if (comesTo._tag === "Ready") left -= reveal(comesTo.value).length
     if (comesTo === TOO_LONG) over = true
-    const { at, key, written, source } = part
-    return { at, key, written, source, comesTo, entered: own }
+    return { at, key, written, source, sensitive, comesTo }
   })
   const stands = new Map(parts.map((part) => [part.at, standsFor(part)]))
   const combined = combine(field, shape, stands, over, options.typed === true)
   const rendered = templatesIn(shape).length > combined.kept.size
   return { ...combined, rendered, shape, parts }
+}
+
+/**
+ * Whether `part` may read a secret: a field or an output it reads is
+ * declared one (`LinkLookup.sensitive`), holds one, or is not known yet,
+ * as one that waits for its block or renders may come to one. A field it
+ * reads that has an error holds nothing, so only its declaration counts.
+ */
+function readsSecret(part: Extract<NumberedPiece, { _tag: "Part" }>, reads: Reads): boolean {
+  const { sensitive: declared } = reads.lookup
+  const { source } = part
+  const fields =
+    source._tag === "Field" ? [source.path[0]!] : source._tag === "Computed" ? source.names : []
+  const outputs =
+    source._tag === "Output" ? [source] : source._tag === "Computed" ? outputsIn(part.code) : []
+  return (
+    fields.some((name) => {
+      if (declared?.({ _tag: "Field", name }) === true) return true
+      const { read } = reads.field([name])
+      return (
+        read !== undefined &&
+        (read._tag === "Waiting" ||
+          read._tag === "Rendering" ||
+          (read._tag === "Ready" && read.value.sensitive))
+      )
+    }) ||
+    outputs.some(({ block, key }) => {
+      if (declared?.({ _tag: "Output", block, key }) === true) return true
+      const given = reads.output(block, key)
+      return given === "notRun" || (given !== undefined && given.sensitive)
+    })
+  )
 }
 
 /** The part as it stands in the value: what was entered in its place, else what it comes to. */
@@ -879,6 +938,7 @@ export function linesOf(read: TemplateRead): ReadonlyArray<ValueLine> {
             key: piece.key,
             label: partLabel(piece.source),
             written: piece.written,
+            sensitive: part.sensitive,
             state: partState(part),
           }
         })
