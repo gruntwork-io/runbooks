@@ -228,6 +228,13 @@ test.describe("GitAuth in the window", () => {
     await expect(blockOf(page, "untitled").getByLabel("Configuration errors")).toContainText(
       "<GitAuth> needs the `title` prop.",
     )
+    // Ruling 10 (2026-12-02): a GitLab instance over plain http:// needs allowPlainHttp.
+    await expect(blockOf(page, "plain_http").getByLabel("Configuration errors")).toContainText(
+      "set allowPlainHttp={true}",
+    )
+    await expect(
+      blockOf(page, "plain_http_allowed").getByLabel("Configuration errors"),
+    ).toHaveCount(0)
 
     const off = blockOf(page, "off")
     await expect(off.getByRole("tab")).toHaveText(["Sign in with GitHub", "Personal Access Token"])

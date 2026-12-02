@@ -119,10 +119,33 @@ describe("GitAuth's request", () => {
     expect(request(props({ oauthScopes: [] })).settings.oauthScopes).toBeUndefined()
   })
 
-  it("gives the provider the OAuth app for every host, or each host's, by its normalized host", () => {
-    expect(request(props({ oauthClientId: " Iv1.every " })).settings).toMatchObject({
-      oauthClientId: "Iv1.every",
-    })
+  // The human's ruling 8 (2026-12-02): "What a string oauthClientId means:
+  // Today's: for its host, or github.com".
+  it("gives the provider a string OAuth app for the host the block pins, normalized", () => {
+    const pinned = request(
+      props({ host: "https://GHES.example.com/", oauthClientId: " Iv1.ghes " }),
+    ).settings
+    expect(oauthClientIdFor(pinned, "ghes.example.com")).toBe("Iv1.ghes")
+    expect(oauthClientIdFor(pinned, "github.com")).toBeUndefined()
+    expect(
+      request(props({ host: "ghes.example.com", oauthClientId: "Iv1.ghes" })).defaultMethod,
+    ).toEqual(Option.some("oauth"))
+  })
+
+  it("gives the provider a string OAuth app for github.com when the block pins no host", () => {
+    const unpinned = request(props({ oauthClientId: "Iv1.dotcom" })).settings
+    expect(oauthClientIdFor(unpinned, "github.com")).toBe("Iv1.dotcom")
+    // A host chosen from the list or typed under Other instance… isn't the app's.
+    expect(oauthClientIdFor(unpinned, "ghes.example.com")).toBeUndefined()
+    expect(oauthClientIdFor(unpinned, "acme.ghe.com")).toBeUndefined()
+    // A GitLab pin offers no GitHub: the string stays github.com's.
+    const gitlab = request(
+      props({ instanceUrl: "https://gitlab.example.com", oauthClientId: "Iv1.dotcom" }),
+    ).settings
+    expect(oauthClientIdFor(gitlab, "github.com")).toBe("Iv1.dotcom")
+  })
+
+  it("gives the provider a map's OAuth apps, each by its normalized host", () => {
     const each = request(
       props({
         oauthClientId: { "https://GHES.example.com": "Iv1.ghes", "acme.ghe.com": "Iv1.ghec" },
@@ -324,6 +347,44 @@ describe("GitAuth's props, as the parser reports them", () => {
     expect(errors[0]?.message).toContain("not a GitHub host")
     expect(errors[1]?.message).toContain("not a GitLab host or instance URL")
     expect(errors[2]?.message).toContain('set provider="gitlab"')
+  })
+
+  // The human's ruling 10 (2026-12-02): "Plain-http GitLab instances:
+  // Refuse http:// unless the runbook explicitly opts in".
+  it("refuses a GitLab instance over http:// at its prop, naming allowPlainHttp, unless the block sets it", () => {
+    const errors = errorsIn(
+      '<GitLabAuth id="a" title="t" instanceUrl="http://gitlab.corp.example" />',
+      '<GitAuth id="b" title="t" provider="gitlab" host="http://gitlab.corp.example:8080" />',
+      '<GitLabAuth id="c" title="t" instanceUrl="http://gitlab.corp.example" allowPlainHttp={true} />',
+      '<GitAuth id="d" title="t" provider="gitlab" host="http://gitlab.corp.example" allowPlainHttp />',
+      '<GitLabAuth id="e" title="t" instanceUrl="https://gitlab.corp.example" />',
+      // A GitHub host is reached over https whatever its scheme.
+      '<GitHubAuth id="f" title="t" host="http://ghes.corp.example" />',
+      '<GitLabAuth id="g" title="t" instanceUrl="http://gitlab.corp.example" allowPlainHttp={false} />',
+    )
+    expect(errors.map(({ code, line, prop }) => [code, line, prop])).toEqual([
+      ["badProp", 1, "instanceUrl"],
+      ["badProp", 3, "host"],
+      ["badProp", 13, "instanceUrl"],
+    ])
+    for (const { message } of errors) {
+      expect(message).toContain("plain http://")
+      expect(message).toContain("allowPlainHttp={true}")
+    }
+  })
+
+  it("pins an http:// GitLab instance the block allows, as written, and refuses one filled in without allowPlainHttp", () => {
+    const allowed = request(
+      props({ instanceUrl: "http://gitlab.corp.example/", allowPlainHttp: true }),
+    )
+    expect(allowed.pins).toEqual({ provider: "gitlab", host: "http://gitlab.corp.example" })
+    // A prop that reads a value is decoded again once filled: this is that decode.
+    const filled = Schema.decodeUnknownExit(gitAuth.props)({
+      ...TITLE,
+      instanceUrl: "http://gitlab.corp.example",
+    })
+    expect(filled._tag).toBe("Failure")
+    expect(String(filled)).toContain("allowPlainHttp={true}")
   })
 
   it("checks a host or instance URL that reads a value once it is filled, not as written", () => {

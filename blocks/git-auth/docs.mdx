@@ -55,7 +55,8 @@ Once the user picks a method, the block asks which provider, unless it is locked
 | `hideProviderSelect` | `boolean` | No | `false` | No | Whether the block is locked to `provider`: the user isn't asked which provider, and the block looks only for that provider's login. |
 | `host` | `string` | No |  | No | The host the block signs in to, which locks it to `provider`: a GitHub host, such as `github.com`, `github.example.com` (GitHub Enterprise Server) or `acme.ghe.com` (a GHE.com tenant), or with `provider="gitlab"` a GitLab host, such as `gitlab.example.com`. |
 | `instanceUrl` | `string` | No |  | No | The GitLab instance the block signs in to, such as `https://gitlab.example.com`, and so its provider, GitLab. It wins over `host`. |
-| `oauthClientId` | `string \| { [key: string]: string }` | No |  | No | The client ID of the GitHub OAuth app Sign in with GitHub uses: a string for every host, or a map from each GitHub host to its app's ID. Without one, it uses Gruntwork's app on `github.com`, and has none on an enterprise host. |
+| `allowPlainHttp` | `boolean` | No | `false` | No | Whether the block may sign in to a GitLab instance reached over plain `http://`, named in `instanceUrl` or `host`: the token then goes to it unencrypted. Without it, an `http://` instance is a configuration error. |
+| `oauthClientId` | `string \| { [key: string]: string }` | No |  | No | The client ID of the GitHub OAuth app Sign in with GitHub uses: a string for the GitHub host `host` pins, or for `github.com` without one, or a map from each GitHub host to its app's ID. Without one, it uses Gruntwork's app on `github.com`, and has none on an enterprise host. |
 | `oauthScopes` | `string[]` | No | `["repo"]` | No | The scopes Sign in with GitHub asks for. A token that lacks one is still used, with a warning on its card. The default is GitHub's only. |
 | `detectCredentials` | `false \| ("env" \| "cli" \| { env: { prefix?: string } } \| { block: string })[]` | No | `["env","cli"]` | No | Where the block looks for credentials before the user signs in, in order: `"env"`, the GitHub and GitLab token variables, each for its host; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"cli"`, the tokens gh and glab hold; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. |
 | `defaultTab` | `string` | No |  | No | The tab the block opens on: "oauth" (Sign in with GitHub) or "pat" (Personal Access Token). Without it, Sign in with GitHub when the block starts on GitHub and has an app for its host (`github.com`, or an enterprise `host` with an `oauthClientId`), and Personal Access Token otherwise, as for GitLab or an `instanceUrl`. |
@@ -150,11 +151,22 @@ Both providers have hosts beyond their public one:
 | Provider | Public host | Others |
 |----------|-------------|--------|
 | GitHub | `github.com` | GitHub Enterprise Server, such as `github.example.com`, and GHE.com tenants, such as `acme.ghe.com` |
-| GitLab | `gitlab.com` | Self-managed instances, such as `gitlab.example.com`, over `https://` or `http://` |
+| GitLab | `gitlab.com` | Self-managed instances, such as `gitlab.example.com`, over `https://`, or over `http://` with `allowPlainHttp` |
 
 `host`, or `instanceUrl` for GitLab, pins one, and the block doesn't ask. A token is held by provider and host: it is checked with the host it is for, and the blocks that use it get that host. A host is a name or an IPv6 literal, with an optional port, written as it is reached: one the URL parser reads as another host, such as a number (`2130706433` is `127.0.0.1`) or a name with a backslash before an `@`, isn't one, and neither is a name over 253 characters or with a part over 63.
 
-Without a pin, the user can choose **Other instance…** below the hosts the block lists, and type one, such as `github.example.com` or `https://gitlab.example.com`. The block takes what `host` takes, written the same ways, but a name with no dot other than `localhost`, text that looks like a token, and a GitLab instance over `http://`, and says under the field what it expects when what was typed isn't one, without repeating it. Only the user types a host, in the window: an agent chooses only one the block lists. It sends the host nothing until the user signs in there, and then only the token the user pastes, or the one **Sign in with GitHub** gives: no token from the environment, gh or glab goes to it. **Sign in with GitHub** works at a typed host only with an `oauthClientId` for every host, or one for that host (see [Your own OAuth app](#your-own-oauth-app)); otherwise the user signs in with **Personal Access Token**. The token for a typed host goes only over `https://`: a GitHub host typed with `http://` is reached over `https://`, as a `host` pin is, and a GitLab instance typed with `http://` is refused. A runbook reaches an `http://` instance by pinning it with `instanceUrl`, a choice its author makes and reviews.
+Without a pin, the user can choose **Other instance…** below the hosts the block lists, and type one, such as `github.example.com` or `https://gitlab.example.com`. The block takes what `host` takes, written the same ways, but a name with no dot other than `localhost`, text that looks like a token, and a GitLab instance over `http://`, and says under the field what it expects when what was typed isn't one, without repeating it. Only the user types a host, in the window: an agent chooses only one the block lists. It sends the host nothing until the user signs in there, and then only the token the user pastes, or the one **Sign in with GitHub** gives: no token from the environment, gh or glab goes to it. **Sign in with GitHub** works at a typed host only with an `oauthClientId` map that names that host (see [Your own OAuth app](#your-own-oauth-app)); otherwise the user signs in with **Personal Access Token**. The token for a typed host goes only over `https://`: a GitHub host typed with `http://` is reached over `https://`, as a `host` pin is, and a GitLab instance typed with `http://` is refused. A runbook reaches an `http://` instance only by pinning it with `instanceUrl` and setting `allowPlainHttp`, a choice its author makes and reviews.
+
+A GitLab instance reached over plain `http://` gets the token unencrypted: anyone on the network between this computer and the instance can read it. A block that pins one with `instanceUrl` (or `host`) must say so with `allowPlainHttp`; without it, the instance is a configuration error, shown in the block's place:
+
+```mdx
+<GitLabAuth
+  id="lab"
+  title="Sign in to the lab's GitLab"
+  instanceUrl="http://gitlab.lab.example"
+  allowPlainHttp={true}
+/>
+```
 
 A token from the environment belongs to one host, and the block never sends it to another, or over plain `http://`:
 
@@ -181,7 +193,7 @@ glab's token for a host goes only to that host, and over plain `http://` only wh
 />
 ```
 
-A string is the app for every host. A map names one app per host:
+A string is the app for the GitHub host the block pins with `host`, or for `github.com` when it pins none. A host the user chooses from the list, or types under **Other instance…**, needs a map, which names one app per host:
 
 ```mdx
 oauthClientId={{ "github.example.com": "0a1b2c3d4e5f6a7b8c9d", "acme.ghe.com": "9f8e7d6c5b4a3f2e1d0c" }}
@@ -299,6 +311,7 @@ A test step's `env_prefix` has the block look in the environment under that pref
 - The token is never a block output.
 - A run gets it only from a block it names in `envFrom`, or a GitClone's or GitPullRequest's `gitAuthId`.
 - A token from the environment is sent only to the host it belongs to, and only over `https://`.
+- A GitLab instance over plain `http://` gets the token unencrypted, and only when the runbook pins it and sets `allowPlainHttp`.
 - Only the user types a host, in the window, and its token, the one they paste or **Sign in with GitHub** gives, goes to it only over `https://`. The block refuses a typed GitLab instance over `http://`, a name with no dot other than `localhost`, text that looks like a token, such as a GitLab personal access token, and a host the URL parser would read as another.
 
 ## Changes from earlier versions
@@ -313,8 +326,8 @@ A test step's `env_prefix` has the block look in the environment under that pref
 - A signed-in block no longer switches provider in place: **Sign out** and sign in to the other.
 - A request to GitHub or GitLab follows a redirect only within its own `https://` origin, at most 5 times, and a request to an `http://` instance follows none, so a token goes nowhere else. A `host` or `instanceUrl` that redirected to another host, or from `http://` to `https://`, now fails naming both: set the host it redirects to.
 - A GitLab `host` or `instanceUrl` that isn't one is a configuration error. It was `gitlab.com`, with no error.
+- A GitLab `instanceUrl` or `host` over `http://` is a configuration error unless the block sets `allowPlainHttp`. The token went to it unencrypted with no opt-in. See [Hosts](#hosts). {/* The human's ruling 10 (2026-12-02): "Plain-http GitLab instances: Refuse http:// unless the runbook explicitly opts in". */}
 - A `host` or `instanceUrl` the URL parser reads as another host, such as a number, or over DNS's length limits, is a configuration error. See [Hosts](#hosts).
-- An `oauthClientId` string is the app for every host. It was the app for `host`, or for `github.com` without one.
 - The `'cli'` source runs gh or glab, and finds nothing when neither is installed. It no longer reads their configuration files for a token. A token glab renews isn't followed: when it expires, the user signs in again.
 - The CA file glab's configuration names in a host's `ca_cert` is no longer trusted. Add the CA with **Custom CA Certificate…**. See [Custom CA certificates](/security/custom-ca-certificates/).
 - A token whose host's certificate chain isn't trusted no longer signs in by having gh or glab validate it. Add the host's CA with **Custom CA Certificate…**. See [Custom CA certificates](/security/custom-ca-certificates/).

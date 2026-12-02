@@ -1228,7 +1228,7 @@ describe("a host typed at the host level", () => {
     ])
   })
 
-  it("signs in with GitHub there only with an OAuth app for every host or that host's own, else refuses before any device flow", async () => {
+  it("signs in with GitHub there only with that host's own OAuth app, else refuses before any device flow", async () => {
     const firstOf = async (settings: Record<string, string>) => {
       const { provider, seen } = await open({ settings })
       const at = pins({
@@ -1243,16 +1243,16 @@ describe("a host typed at the host level", () => {
         started: seen.started,
       }
     }
-    expect(await firstOf({ oauthClientId: "Iv1.every" })).toEqual({
-      first: ["OpenUrl"],
-      started: [["Iv1.every", ["repo"], "ghes.acme.dev"]],
-    })
     expect(await firstOf({ "oauthClientId:ghes.acme.dev": "Iv1.own" })).toEqual({
       first: ["OpenUrl"],
       started: [["Iv1.own", ["repo"], "ghes.acme.dev"]],
     })
     // Another host's app, and github.com's own, are not this host's.
     expect(await firstOf({ "oauthClientId:ghes.other.dev": "Iv1.other" })).toEqual({
+      first: "invalidParams",
+      started: [],
+    })
+    expect(await firstOf({ "oauthClientId:github.com": "Iv1.dotcom" })).toEqual({
       first: "invalidParams",
       started: [],
     })
