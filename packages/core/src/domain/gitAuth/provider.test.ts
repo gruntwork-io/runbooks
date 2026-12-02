@@ -770,6 +770,44 @@ describe("the git provider's detection", () => {
     expect(ci.seen.checks).toEqual([])
   })
 
+  // Review of #1727, survivor mA1e: a refusal that read GITLAB_HOST alone
+  // passed, as no test set glab's other host variables over http://.
+  it("reads each of glab's host variables for that refusal, prefixed or not, the first one set winning", async () => {
+    const token = "fake-gitlab-token-0001"
+    const lab = "gitlab.lab.example"
+    const cases: ReadonlyArray<readonly [Record<string, string>, ResolvedSource]> = [
+      [{ GITLAB_TOKEN: token, GITLAB_URI: `http://${lab}` }, ENV],
+      [{ GITLAB_TOKEN: token, GL_HOST: `HTTP://${lab}` }, ENV],
+      [{ CI_GITLAB_TOKEN: token, CI_GITLAB_URI: `http://${lab}` }, prefixed("CI_")],
+      [{ CI_GITLAB_TOKEN: token, CI_GL_HOST: `http://${lab}` }, prefixed("CI_")],
+      // glab's precedence: the https GITLAB_HOST names the instance, so
+      // the http:// GITLAB_URI under it changes nothing; and the other way.
+      [{ GITLAB_TOKEN: token, GITLAB_HOST: lab, GITLAB_URI: `http://${lab}` }, ENV],
+      [{ GITLAB_TOKEN: token, GITLAB_URI: `http://${lab}`, GL_HOST: lab }, ENV],
+      [{ GITLAB_TOKEN: token, GL_HOST: lab }, ENV],
+      [{ CI_GITLAB_TOKEN: token, CI_GL_HOST: lab }, prefixed("CI_")],
+    ]
+    const outcomes = []
+    for (const [environment, source] of cases) {
+      const { provider, seen } = await open({ settings: { providers: "gitlab" }, environment })
+      const result = await found(provider, [source])
+      outcomes.push([
+        typeof result === "object" && "host" in result ? result.host : result,
+        seen.checks.length,
+      ])
+    }
+    expect(outcomes).toEqual([
+      ["none", 0],
+      ["none", 0],
+      ["none", 0],
+      ["none", 0],
+      [`https://${lab}`, 1],
+      ["none", 0],
+      [`https://${lab}`, 1],
+      [`https://${lab}`, 1],
+    ])
+  })
+
   it("refuses a source, a pin or a requirement it doesn't have, before reading anything", async () => {
     const { provider, seen } = await open({
       environment: { GITHUB_TOKEN: "fake-github-token-0001" },
