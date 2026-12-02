@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { createHash } from "node:crypto"
-import { Schema } from "effect"
+import { Result, Schema } from "effect"
 import {
   BlockId,
   defineCredential,
@@ -13,6 +13,7 @@ import { blocksOf, isAlias, isChooser } from "@runbooks/blocks-core/registry"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import type { ConfigError, ConfigWarning } from "./configError.ts"
 import { configErrors, type RunbookDocument } from "./document.ts"
+import { fillProps } from "./fill.ts"
 import { ContentHash } from "./contentHash.ts"
 import type { FileFact } from "./files.ts"
 import { MAX_NESTING, parseMdx, splitFrontMatter } from "./mdx.ts"
@@ -57,6 +58,57 @@ const brief = (problems: ReadonlyArray<ConfigError | ConfigWarning>) =>
   problems.map((p) => [p.code, p.location.span.start.line, p.message] as const)
 
 describe("parseRunbook", () => {
+  // Review of #1727: GitAuth's allowPlainHttp beside a literal https://
+  // instance allows nothing, but beside a value it allows one that fills
+  // to http://. Only the props as written tell the two apart.
+  describe("a block's checks of its props as written (`writtenChecks`)", () => {
+    const Props = Schema.Struct({ url: Schema.String, loose: Schema.optionalKey(Schema.Boolean) })
+    const pin = defineDisplay({
+      name: "Pin",
+      since: "0.1.0",
+      class: "display",
+      props: Props,
+      children: { kind: "none" },
+      references: {},
+      runbookFiles: () => [],
+      provides: [],
+      effects: [],
+      writtenChecks: [
+        Schema.makeFilter((p: typeof Props.Type) =>
+          p.loose === true && p.url.startsWith("https://")
+            ? { path: ["loose"], issue: "it does nothing for an https:// url" }
+            : undefined,
+        ),
+      ],
+    })
+    const registry = { ...TOY_REGISTRY, Pin: pin }
+    const pinErrors = (source: string) =>
+      configErrors(
+        parseRunbook(source, registry, { file: "demo/runbook.mdx", appVersion: "0.31.0" }),
+      ).map((e) => [e.code, e.location.prop, e.message])
+
+    it("refuses at load what they refuse, at the prop, with the props' own errors", () => {
+      expect(pinErrors('<Pin url="https://a.example" loose />')).toEqual([
+        ["badProp", "loose", "the `loose` prop of <Pin>: it does nothing for an https:// url"],
+      ])
+      expect(pinErrors('<Pin url="https://a.example" />')).toEqual([])
+      expect(pinErrors('<Pin url="http://a.example" loose />')).toEqual([])
+    })
+
+    it("are no part of the props' schema, which the fill decodes a value filled in with", () => {
+      expect(
+        Schema.decodeUnknownResult(pin.props)({ url: "https://a.example", loose: true }),
+      ).toEqual(Result.succeed({ url: "https://a.example", loose: true }))
+      expect(
+        fillProps(
+          pin.props,
+          { url: "{{ .inputs.url }}", loose: true },
+          { input: () => "https://a.example", output: () => undefined },
+        ),
+      ).toEqual(Result.succeed({ value: { url: "https://a.example", loose: true }, missing: [] }))
+    })
+  })
+
   describe("a block whose children are a code fence", () => {
     it("takes the last fence's text as written, in any language, and ignores its other children", () => {
       const doc = parsed(
