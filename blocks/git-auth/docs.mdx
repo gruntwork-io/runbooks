@@ -310,6 +310,7 @@ A test step's `env_prefix` has the block look in the environment under that pref
 - The provider and the host are chosen after the method, from a list, in place of a provider dropdown above the tabs and a host picker. The list holds the public host, the environment's and gh's or glab's hosts, and **Other instance…**, where the user types another. It has no editable *GitLab Instance URL* field, and it doesn't remember hosts used before: a host typed once is typed again the next time, unless the block pins it with `host` or `instanceUrl`.
 - **Other instance…** refuses a GitLab instance typed with `http://`, which the *GitLab Instance URL* field took: pin it with `instanceUrl`. A GitHub host can now be typed: **Other instance…** was GitLab's only.
 - A signed-in block no longer switches provider in place: **Sign out** and sign in to the other.
+- A request to GitHub or GitLab follows a redirect only within its own `https://` origin, at most 5 times, and a request to an `http://` instance follows none, so a token goes nowhere else. A `host` or `instanceUrl` that redirected to another host, or from `http://` to `https://`, now fails naming both: set the host it redirects to.
 - A GitLab `host` or `instanceUrl` that isn't one is a configuration error. It was `gitlab.com`, with no error.
 - A `host` or `instanceUrl` the URL parser reads as another host, such as a number, or over DNS's length limits, is a configuration error. See [Hosts](#hosts).
 - An `oauthClientId` string is the app for every host. It was the app for `host`, or for `github.com` without one.
