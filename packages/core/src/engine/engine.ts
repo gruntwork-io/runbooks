@@ -98,7 +98,7 @@ import {
   readRepositoryInfo,
 } from "../domain/files/repositoryFiles.ts"
 import { readGeneratedFiles } from "../domain/files/generated.ts"
-import { readNextFiles } from "../domain/files/nextFiles.ts"
+import { digestFiles, readNextFiles } from "../domain/files/nextFiles.ts"
 import {
   emptyReview,
   markGenerated,
@@ -517,6 +517,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             ),
           readNextFiles: (rendered, output, previous) =>
             Effect.provideContext(readNextFiles(rendered, output, previous), fileSystem),
+          digestFiles: (folder, paths) =>
+            Effect.provideContext(digestFiles(folder, paths), fileSystem),
         }
         const sessions = new Map<SessionId, Session>()
         /** Who opened each open session: an agent closes only one an agent opened. */

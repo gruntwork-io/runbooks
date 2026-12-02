@@ -3,7 +3,7 @@ import { Effect, Layer, Option, Schema, Stream } from "effect"
 import { LIMITS, NextFiles, type NextFile } from "../../engine/protocol.ts"
 import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
 import { testFileSystem } from "../../test-utils/TestFileSystem.ts"
-import { type NextFilesRead, readNextFiles } from "./nextFiles.ts"
+import { digestFiles, type NextFilesRead, readNextFiles } from "./nextFiles.ts"
 
 const RENDERED = "/tmp/runbooks-next-1"
 const OUTPUT = "/work/s1/generated"
@@ -96,6 +96,8 @@ describe("a task's next files", () => {
     expect(lines(next.files[2])).toEqual(["addition output {}"])
     // It removes only a file the run before wrote: never one it didn't, nor one not there.
     expect(next.removed).toEqual(["old.tf"])
+    // What it writes over or removes there: never a file it creates, nor one it writes as it is.
+    expect(next.overwrites).toEqual(["main.tf", "old.tf"])
     expect(next.total).toBe(3)
     expect(decodes(next).files).toEqual(next.files)
   })
@@ -103,7 +105,7 @@ describe("a task's next files", () => {
   it("lists nothing when every file is there as the run would write it and it removes none", async () => {
     const same = { "main.tf": "a\n", "sub/b.txt": "b" }
     const next = await read({ rendered: same, output: same }, ["main.tf", "sub/b.txt"])
-    expect(next).toEqual({ files: [], total: 0, removed: [], disk: next.disk })
+    expect(next).toEqual({ files: [], total: 0, removed: [], overwrites: [], disk: next.disk })
     expect(decodes(next).files).toEqual([])
   })
 
@@ -237,6 +239,31 @@ describe("a task's next files", () => {
     expect(listed(next)).toEqual([["a.txt", "created", "Lines"]])
   })
 
+  it("digests files, a render's equal to the output folder's it was written to, until a file there changes, goes or comes", async () => {
+    const fs = fileSystem({
+      rendered: { "main.tf": "a\n", "sub/b.txt": "b" },
+      output: { "main.tf": "a\n", "sub/b.txt": "b" },
+    })
+    const digest = (folder: string, paths: ReadonlyArray<string>) =>
+      Effect.runPromise(
+        digestFiles(folder, paths).pipe(Effect.provide(Layer.succeed(FileSystem, fs))),
+      )
+    // A file the run removed is absent from the render: so it is from the output folder, until it comes back.
+    const paths = ["sub/b.txt", "main.tf", "gone.tf"]
+    const written = await digest(RENDERED, paths)
+    expect(await digest(OUTPUT, [...paths].reverse())).toBe(written)
+    expect(await digest(OUTPUT, ["main.tf"])).not.toBe(written)
+    await Effect.runPromise(fs.writeFile(`${OUTPUT}/gone.tf`, "mine"))
+    expect(await digest(OUTPUT, paths)).not.toBe(written)
+    await Effect.runPromise(fs.rm(`${OUTPUT}/gone.tf`))
+    expect(await digest(OUTPUT, paths)).toBe(written)
+    await Effect.runPromise(fs.writeFile(`${OUTPUT}/sub/b.txt`, "b2"))
+    expect(await digest(OUTPUT, paths)).not.toBe(written)
+    await Effect.runPromise(fs.writeFile(`${OUTPUT}/sub/b.txt`, "b"))
+    await Effect.runPromise(fs.rm(`${OUTPUT}/main.tf`))
+    expect(await digest(OUTPUT, paths)).not.toBe(written)
+  })
+
   describe("is bounded", () => {
     it("listing the first `maxNextFiles` by path, and counting them all", async () => {
       const rendered = Object.fromEntries(
@@ -245,11 +272,23 @@ describe("a task's next files", () => {
           "x",
         ]),
       )
-      const next = await read({ rendered })
-      expect(next.files).toHaveLength(LIMITS.maxNextFiles)
-      expect(next.files.at(-1)?.path).toBe(`f${String(LIMITS.maxNextFiles - 1).padStart(4, "0")}`)
-      expect(next.total).toBe(LIMITS.maxNextFiles + 2)
-      expect(decodes(next).total).toBe(LIMITS.maxNextFiles + 2)
+      const all = await read({ rendered })
+      expect(all.files).toHaveLength(LIMITS.maxNextFiles)
+      expect(all.files.at(-1)?.path).toBe(`f${String(LIMITS.maxNextFiles - 1).padStart(4, "0")}`)
+      expect(all.total).toBe(LIMITS.maxNextFiles + 2)
+      // It creates them all, so it writes over none.
+      expect(all.overwrites).toEqual([])
+      // Every file it writes over, past those listed: an agent's Update checks each.
+      const over = await read({
+        rendered,
+        output: Object.fromEntries(Object.keys(rendered).map((at) => [at, "y"])),
+      })
+      expect([over.files.length, over.overwrites.length]).toEqual([
+        LIMITS.maxNextFiles,
+        LIMITS.maxNextFiles + 2,
+      ])
+      expect(over.overwrites.at(-1)).toBe(`f${String(LIMITS.maxNextFiles + 1).padStart(4, "0")}`)
+      expect(decodes(all).total).toBe(LIMITS.maxNextFiles + 2)
     })
 
     it("giving lines until they reach `maxNextFilesChars`, a later smaller file's still", async () => {

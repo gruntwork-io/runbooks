@@ -1316,7 +1316,7 @@ describe("Template's Update", () => {
     )
   })
 
-  it("shows an agent where the engine is and no file, refuses it GetNextFiles, and lets it Update as it lets it Generate", async () => {
+  it("shows an agent where the engine is and no file, refuses it GetNextFiles, and lets it Update over the files as Template wrote them", async () => {
     await withSession(
       '<Template id="vpc" path="templates/vpc" />',
       (s) =>
@@ -1410,5 +1410,48 @@ describe("Template writes only when a person or an agent runs it", () => {
     expect(again).toBe("edited by hand\n")
     expect(ran).toBeGreaterThanOrEqual(1)
     expect(text).toBe('name = "edge"\ncidr = "10.0.0.0/16"\n')
+  })
+
+  it("lets an agent Update, in a session that comes back, over the files it generated as they were, and refuses it OutputChanged over a hand edit since", async () => {
+    const runbook = '<Template id="vpc" path="templates/vpc" />'
+    const fs = fileSystemOf(runbook, VPC)
+    const database = memorySessionDatabase()
+    const settings: SettingsChange = { agentAccess: true, confirmAgentRuns: false }
+    const first = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.set("vpc", { VpcName: "edge" })
+          yield* s.run("vpc")
+          return s.session
+        }),
+      { fs, database, settings },
+    )
+    const main = `/work/${first}/generated/main.tf`
+    const [untouched, edited, text] = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const target = { session: s.session, block: blockId("vpc") }
+          const wait = s.agent.WaitForBlock({ ...target, timeoutMillis: 10_000 })
+          /** An agent's Update with `VpcName`, once what it would write rendered. */
+          const update = (VpcName: string) =>
+            Effect.gen(function* () {
+              yield* s.agent.SetValues({ ...target, values: { VpcName } })
+              yield* wait
+              return yield* s.agent.RunBlock(target)
+            })
+          yield* s.agent.ConfirmValues(target)
+          const started = yield* update("core")
+          yield* wait
+          yield* s.fs.writeFile(main, "edited by hand\n")
+          const refused = yield* update("spoke")
+          return [started, refused, yield* s.fs.readFile(main)] as const
+        }),
+      { fs, database, settings },
+    )
+    expect(untouched._tag).toBe("Started")
+    expect(edited).toEqual({ _tag: "Refused", reason: { _tag: "OutputChanged" } })
+    expect(text).toBe("edited by hand\n")
   })
 })

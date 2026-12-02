@@ -55,6 +55,14 @@ export const renderKey = ({ block, props, reads, paths, repository, run }: Rende
     )
     .digest("hex")
 
+/** `at` inside `output`, by its path there with `/` between its folders: none outside it. */
+const inside = (output: string, at: string): ReadonlyArray<string> => {
+  const relative = path.relative(output, at)
+  return relative === "" || relative.startsWith("..") || path.isAbsolute(relative)
+    ? []
+    : [relative.split(path.sep).join("/")]
+}
+
 /**
  * Each file a run wrote, created or changed, inside `output`, by its path
  * there with `/` between its folders: what its next run removes once the
@@ -64,13 +72,16 @@ export const writtenIn = (
   output: string,
   files: ReadonlyMap<string, FileChange["change"]>,
 ): ReadonlyArray<string> =>
-  Array.from(files).flatMap(([at, change]) => {
-    if (change === "deleted") return []
-    const relative = path.relative(output, at)
-    return relative === "" || relative.startsWith("..") || path.isAbsolute(relative)
-      ? []
-      : [relative.split(path.sep).join("/")]
-  })
+  Array.from(files).flatMap(([at, change]) => (change === "deleted" ? [] : inside(output, at)))
+
+/**
+ * Each file a run touched, created, changed or deleted, inside `output`, by
+ * its path there with `/`: what a digest of what it wrote covers.
+ */
+export const touchedIn = (
+  output: string,
+  files: ReadonlyMap<string, FileChange["change"]>,
+): ReadonlyArray<string> => Array.from(files.keys()).flatMap((at) => inside(output, at))
 
 /** What a render that failed shows (`NextFilesState`'s `Failed`), as a run's failure says it. */
 export const renderFailure = (error: TaskError): string => {

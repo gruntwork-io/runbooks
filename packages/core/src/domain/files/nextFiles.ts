@@ -36,6 +36,12 @@ export interface NextFilesRead {
    */
   readonly removed: ReadonlyArray<string>
   /**
+   * Each file in the output folder now that the run would write over or
+   * remove, by its path there, in path order: every one `total` counts that
+   * is there, not only those `files` lists.
+   */
+  readonly overwrites: ReadonlyArray<string>
+  /**
    * What the read found in the output folder, as a hash of each file it
    * read there: two reads with the same found every file as the other did.
    */
@@ -183,6 +189,7 @@ export const readNextFiles = (
     const inOutput = (at: string) => path.join(output, ...at.split("/"))
     const files: NextFile[] = []
     const removed: string[] = []
+    const overwrites: string[] = []
     const digest = createHash("sha256")
     let total = 0
     let chars = 0
@@ -205,12 +212,34 @@ export const readNextFiles = (
         // Only a file it can read there: never a folder, nor one through a link that leads out.
         if (disk._tag !== "Read") continue
         removed.push(at)
+        overwrites.push(at)
         list(at, "deleted", { _tag: "Absent" }, disk)
         continue
       }
       const rendering = yield* sideOf(rendered, path.join(rendered, ...at.split("/")))
       if (!differs(rendering, disk)) continue
+      if (disk._tag !== "Absent") overwrites.push(at)
       list(at, disk._tag === "Absent" ? "created" : "modified", rendering, disk)
     }
-    return { files, total, removed, disk: digest.digest("hex") }
+    return { files, total, removed, overwrites, disk: digest.digest("hex") }
+  })
+
+/**
+ * A digest of the files at `paths` in `folder`, by their path there with
+ * `/`, each noted as `NextFilesRead.disk` notes one: the hash of its
+ * bytes, absent, or why it can't be read. Two digests of the same paths
+ * are equal when each file is as the other had it: a render's and the
+ * output folder's it was written to, when each file there is as written.
+ */
+export const digestFiles = (
+  folder: string,
+  paths: ReadonlyArray<string>,
+): Effect.Effect<string, never, FileSystem> =>
+  Effect.gen(function* () {
+    const digest = createHash("sha256")
+    for (const at of [...new Set(paths)].sort(byCodeUnit)) {
+      const side = yield* sideOf(folder, path.join(folder, ...at.split("/")))
+      digest.update(`${at}\0${noted(side)}\n`)
+    }
+    return digest.digest("hex")
   })

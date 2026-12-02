@@ -7,7 +7,7 @@
  * read and do.
  */
 import { describe, expect, it } from "bun:test"
-import { Effect, Layer, Redacted, Schema, Stream } from "effect"
+import { Deferred, Effect, Fiber, Layer, Redacted, Schema, Stream } from "effect"
 import { BlockId, defineTask, TaskFailed, type TaskEvent } from "@runbooks/blocks-core/contract"
 import { FileSystem } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
@@ -18,6 +18,7 @@ import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
 import {
+  type ApprovalId,
   Caller,
   Forbidden,
   LIMITS,
@@ -33,6 +34,9 @@ const blockId = Schema.decodeSync(BlockId)
 
 /** Each folder a `Writer` rendered into, in order. */
 const rendersInto: string[] = []
+
+/** While set, each render waits for it, so a test sees its next files `Rendering`. */
+let renderGate: Deferred.Deferred<void> | undefined
 
 /**
  * A task that renders, for each value it reads that is not empty, the file
@@ -61,6 +65,7 @@ const writer = defineTask({
   renderOutput: (p, reads, into) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem
+      if (renderGate !== undefined) yield* Deferred.await(renderGate)
       rendersInto.push(into)
       if (p.fail !== undefined) return yield* new TaskFailed({ message: p.fail })
       for (const [name, value] of reads.values) {
@@ -234,6 +239,16 @@ const commandsFor = (
         ({ block }) => block,
       ),
       reset: engine.resetBlock(target("gen")),
+      /** The approval `gen` awaits, if any. */
+      approval: Effect.map(engine.getBlock(target("gen")), (view) => view.approval),
+      resolve: (approval: ApprovalId, approve: boolean) =>
+        engine.resolveApproval({ session, approval, approve }),
+      /** Each approval answered or withdrawn, and whether it was approved. */
+      resolved: Effect.map(engine.readEvents({ session, timeoutMillis: 0 }), (page) =>
+        page.events.flatMap(({ event }) =>
+          event._tag === "ApprovalResolved" ? [[event.approval, event.approved] as const] : [],
+        ),
+      ),
       read: (file: string) => fs.readFile(`${output}/${file}`),
       exists: (file: string) => fs.exists(`${output}/${file}`),
       write: (file: string, text: string) => fs.writeFile(`${output}/${file}`, text),
@@ -281,7 +296,9 @@ describe("a task's next files", () => {
           "two\n",
           "more\n",
         ])
-        expect((yield* rb.rendered(yield* rb.state)).files).toEqual([])
+        // WaitForBlock waits out the render after the run too: they show, and there is nothing to change.
+        expect((yield* rb.state)?._tag).toBe("Rendered")
+        expect((yield* rb.getNextFiles).files).toEqual([])
       }),
     )
   })
@@ -304,7 +321,7 @@ describe("a task's next files", () => {
           false,
           "one\n",
         ])
-        expect((yield* rb.rendered(yield* rb.state)).files).toEqual([])
+        expect((yield* rb.rendered()).files).toEqual([])
       }),
     )
   })
@@ -536,37 +553,231 @@ describe("a task's next files", () => {
       )
     })
 
-    it("may Update as it may Generate: a run with no version writes what renders as it starts", async () => {
+    it("may Update over its output as the block wrote it, writing the next files shown, without sending their version", async () => {
       await withEngine(
-        RUNBOOK_TEXT,
+        [CONFIG, '<Writer id="gen" inputsId={["cfg"]} stamp />'].join("\n\n"),
         Effect.gen(function* () {
           const rb = yield* opened()
           yield* asAgent(rb.confirm)
           expect((yield* asAgent(rb.start()))._tag).toBe("Started")
           yield* rb.wait
           yield* asAgent(rb.set({ main: "two" }))
+          yield* rb.wait
+          const shown = yield* rb.getNextFiles
+          const stamp = shown.files.find((file) => file.path === "stamp.txt")
+          const lines = stamp?.diff._tag === "Lines" ? stamp.diff.lines : []
           expect((yield* asAgent(rb.start()))._tag).toBe("Started")
           yield* rb.wait
-          expect(yield* rb.read("main.txt")).toBe("two\n")
+          // The render the person could see, not one made as it started.
+          expect([yield* rb.read("main.txt"), yield* rb.read("stamp.txt")]).toEqual([
+            "two\n",
+            `${lines.at(-1)?.text}\n`,
+          ])
         }),
         AGENTS,
       )
     })
 
-    it("waits for the person's approval while confirmAgentRuns is on, as Generate does", async () => {
+    it("is refused while its next files render, and WaitForBlock waits for them", async () => {
       await withEngine(
         RUNBOOK_TEXT,
         Effect.gen(function* () {
           const rb = yield* opened()
-          yield* rb.start()
-          yield* rb.wait
           yield* asAgent(rb.confirm)
+          yield* asAgent(rb.start())
+          yield* rb.wait
+          const gate = yield* Deferred.make<void>()
+          renderGate = gate
           yield* asAgent(rb.set({ main: "two" }))
-          expect((yield* asAgent(rb.start()))._tag).toBe("AwaitingApproval")
-          expect(yield* rb.read("main.txt")).toBe("one\n")
-        }),
-        { agentAccess: true, confirmAgentRuns: true },
+          expect(yield* rb.state).toEqual({ _tag: "Rendering" })
+          expect(yield* asAgent(rb.start())).toEqual({
+            _tag: "Refused",
+            reason: { _tag: "NextFilesChanged" },
+          })
+          const waiting = yield* Effect.forkChild(asAgent(rb.wait))
+          yield* Effect.sleep("20 millis")
+          expect(waiting.pollUnsafe()).toBeUndefined()
+          renderGate = undefined
+          yield* Deferred.succeed(gate, undefined)
+          yield* Fiber.join(waiting)
+          expect((yield* rb.state)?._tag).toBe("Rendered")
+          expect((yield* asAgent(rb.start()))._tag).toBe("Started")
+          yield* rb.wait
+          expect(yield* rb.read("main.txt")).toBe("two\n")
+        }).pipe(
+          // No later test's render waits for a gate this one left shut.
+          Effect.ensuring(
+            Effect.sync(() => {
+              renderGate = undefined
+            }),
+          ),
+        ),
+        AGENTS,
       )
+    })
+
+    it("is refused OutputChanged over a file a person changed since the block wrote it, whenever they changed it, and writes nothing; a person's Update writes over it, and the agent's after that goes", async () => {
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* asAgent(rb.confirm)
+          yield* asAgent(rb.start())
+          yield* rb.wait
+          const refused = { _tag: "Refused", reason: { _tag: "OutputChanged" } } as const
+          // Changed before the next files rendered.
+          yield* rb.write("main.txt", "one\nmine\n")
+          yield* asAgent(rb.set({ main: "two" }))
+          yield* rb.wait
+          expect(yield* asAgent(rb.start())).toEqual(refused)
+          expect(yield* rb.read("main.txt")).toBe("one\nmine\n")
+          // Changed after: read again, it is shown at a new version, and the agent is refused the same.
+          const shown = yield* rb.getNextFiles
+          yield* rb.write("main.txt", "one\nmine, again\n")
+          expect(yield* asAgent(rb.start())).toEqual(refused)
+          expect(yield* rb.read("main.txt")).toBe("one\nmine, again\n")
+          const again = yield* rb.getNextFiles
+          expect(again.version).not.toBe(shown.version)
+          expect(rb.listed(again)).toEqual([
+            ["main.txt", "modified", ["deletion one", "deletion mine, again", "addition two"]],
+          ])
+          // The person sees it and updates: what the agent writes over next is the block's own.
+          expect((yield* rb.start(again.version))._tag).toBe("Started")
+          yield* rb.wait
+          yield* asAgent(rb.set({ main: "three" }))
+          yield* rb.wait
+          expect((yield* asAgent(rb.start()))._tag).toBe("Started")
+          yield* rb.wait
+          expect(yield* rb.read("main.txt")).toBe("three\n")
+        }),
+        AGENTS,
+      )
+    })
+
+    it("is refused OutputChanged over a file the block didn't write, or one it would remove that a person changed", async () => {
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* asAgent(rb.confirm)
+          yield* asAgent(rb.start())
+          yield* rb.wait
+          const refused = { _tag: "Refused", reason: { _tag: "OutputChanged" } } as const
+          // A person's own file, where the render now gives one.
+          yield* rb.write("extra.txt", "theirs\n")
+          yield* asAgent(rb.set({ extra: "more" }))
+          yield* rb.wait
+          expect(rb.listed(yield* rb.getNextFiles)).toEqual([
+            ["extra.txt", "modified", ["deletion theirs", "addition more"]],
+          ])
+          expect(yield* asAgent(rb.start())).toEqual(refused)
+          expect(yield* rb.read("extra.txt")).toBe("theirs\n")
+          // Once the block wrote it, a change to it before the render no longer gives it.
+          expect((yield* rb.start((yield* rb.getNextFiles).version))._tag).toBe("Started")
+          yield* rb.wait
+          yield* rb.write("extra.txt", "more, and mine\n")
+          yield* asAgent(rb.set({ extra: "" }))
+          yield* rb.wait
+          expect(rb.listed(yield* rb.getNextFiles)).toEqual([
+            ["extra.txt", "deleted", ["deletion more, and mine"]],
+          ])
+          expect(yield* asAgent(rb.start())).toEqual(refused)
+          expect(yield* rb.read("extra.txt")).toBe("more, and mine\n")
+        }),
+        AGENTS,
+      )
+    })
+
+    describe("while confirmAgentRuns is on", () => {
+      const CONFIRMED: SettingsChange = { agentAccess: true, confirmAgentRuns: true }
+
+      it("asks the person to approve the next files shown, which approving writes", async () => {
+        await withEngine(
+          [CONFIG, '<Writer id="gen" inputsId={["cfg"]} stamp />'].join("\n\n"),
+          Effect.gen(function* () {
+            const rb = yield* opened()
+            yield* rb.start()
+            yield* rb.wait
+            yield* asAgent(rb.confirm)
+            yield* asAgent(rb.set({ main: "two" }))
+            yield* rb.wait
+            const shown = yield* rb.getNextFiles
+            const stamp = shown.files.find((file) => file.path === "stamp.txt")
+            const lines = stamp?.diff._tag === "Lines" ? stamp.diff.lines : []
+            const asked = yield* asAgent(rb.start())
+            if (asked._tag !== "AwaitingApproval")
+              throw new Error(`Expected an approval: ${asked._tag}`)
+            expect(yield* rb.approval).toEqual({
+              approval: asked.approval,
+              block: blockId("gen"),
+              action: "run",
+              nextFilesVersion: shown.version,
+            })
+            expect(yield* rb.read("main.txt")).toBe("one\n")
+            yield* rb.resolve(asked.approval, true)
+            yield* rb.wait
+            expect([yield* rb.read("main.txt"), yield* rb.read("stamp.txt")]).toEqual([
+              "two\n",
+              `${lines.at(-1)?.text}\n`,
+            ])
+          }),
+          CONFIRMED,
+        )
+      })
+
+      it("writes nothing when a file changed after the approval was asked: approving withdraws it, and the next files show the change", async () => {
+        await withEngine(
+          RUNBOOK_TEXT,
+          Effect.gen(function* () {
+            const rb = yield* opened()
+            yield* rb.start()
+            yield* rb.wait
+            yield* asAgent(rb.confirm)
+            yield* asAgent(rb.set({ main: "two" }))
+            yield* rb.wait
+            const shown = yield* rb.getNextFiles
+            const asked = yield* asAgent(rb.start())
+            if (asked._tag !== "AwaitingApproval")
+              throw new Error(`Expected an approval: ${asked._tag}`)
+            yield* rb.write("main.txt", "one\nmine\n")
+            yield* rb.resolve(asked.approval, true)
+            expect(yield* rb.resolved).toEqual([[asked.approval, false]])
+            expect(yield* rb.approval).toBeUndefined()
+            expect((yield* rb.wait).status).toEqual({ _tag: "Done", outcome: "success" })
+            expect(yield* rb.read("main.txt")).toBe("one\nmine\n")
+            const now = yield* rb.getNextFiles
+            expect(now.version).not.toBe(shown.version)
+            expect(rb.listed(now)).toEqual([
+              ["main.txt", "modified", ["deletion one", "deletion mine", "addition two"]],
+            ])
+          }),
+          CONFIRMED,
+        )
+      })
+
+      it("withdraws the approval once the next files show at another version", async () => {
+        await withEngine(
+          RUNBOOK_TEXT,
+          Effect.gen(function* () {
+            const rb = yield* opened()
+            yield* rb.start()
+            yield* rb.wait
+            yield* asAgent(rb.confirm)
+            yield* asAgent(rb.set({ main: "two" }))
+            yield* rb.wait
+            const shown = yield* rb.getNextFiles
+            const asked = yield* asAgent(rb.start())
+            if (asked._tag !== "AwaitingApproval")
+              throw new Error(`Expected an approval: ${asked._tag}`)
+            // The person's own Update reads the edit, and shows it at a new version.
+            yield* rb.write("main.txt", "one\nmine\n")
+            expect((yield* rb.start(shown.version))._tag).toBe("Refused")
+            expect(yield* rb.approval).toBeUndefined()
+            expect(yield* rb.resolved).toEqual([[asked.approval, false]])
+          }),
+          CONFIRMED,
+        )
+      })
     })
   })
 })
