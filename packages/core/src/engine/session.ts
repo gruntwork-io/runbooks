@@ -38,6 +38,7 @@
  * back, and its first save writes every block as it holds it, so what it
  * did not take back is not offered again.
  */
+import nodePath from "node:path"
 import type { Duration } from "effect"
 import {
   Array as Arr,
@@ -75,6 +76,7 @@ import type {
   RunbookPath,
   RunbookTexts,
   RunEnv,
+  RenderedOutput,
   ResumedRun,
   TaskError,
   TaskEvent,
@@ -163,6 +165,7 @@ import {
   type NextRunScript,
   type NextRunVersion,
   type NextFiles,
+  type NextFilesState,
   type NextFilesVersion,
   NoNextFiles,
   NEVER_WAITING_CREDENTIAL_ACTIONS,
@@ -256,6 +259,8 @@ import {
   renderPreview,
 } from "./preview.ts"
 import type { Copied, CopyFailed, RunFiles, RunWrote } from "./runFiles.ts"
+import type { NextFilesRead } from "../domain/files/nextFiles.ts"
+import { newNextFilesVersion, renderFailure, renderKey, writtenIn } from "./nextFiles.ts"
 import type { RunRoots } from "./roots.ts"
 import {
   fileHashesOf,
@@ -368,6 +373,28 @@ export interface Runner {
    * no environment, so no machine effect names it either.
    */
   readonly renderPreview: RenderPreview
+  /**
+   * Renders what a task's run would write into its output folder
+   * (`TaskBlock.renderOutput`) into `into`, with its block's services.
+   * What the render holds is released when it ends.
+   */
+  readonly renderOutput: (
+    block: TaskOf<AnyBlock>,
+    props: unknown,
+    reads: TaskReads,
+    into: string,
+  ) => Effect.Effect<void, TaskError>
+  /**
+   * Makes an empty folder of its own, owner-only, in `parent`, which it
+   * makes too: a render goes there. The folder goes when the scope closes.
+   */
+  readonly makeRenderFolder: (parent: string) => Effect.Effect<string, TaskFailed, Scope.Scope>
+  /** Reads what a run that writes the render in `rendered` would change in `output` (`readNextFiles`). */
+  readonly readNextFiles: (
+    rendered: string,
+    output: string,
+    previous: ReadonlyArray<string>,
+  ) => Effect.Effect<NextFilesRead, TaskFailed>
 }
 
 /**
@@ -562,6 +589,37 @@ interface Run {
   findings: Schema.Json | undefined
 }
 
+/**
+ * A task's next files, rendered and read, which the session keeps while it
+ * shows them (`ShownView.nextFiles`): an Update that names their version
+ * writes this render.
+ */
+interface KeptRender {
+  /** What it was rendered from (`renderKey`). */
+  readonly key: string
+  readonly version: NextFilesVersion
+  /** The folder it is in, which goes when `scope` closes. */
+  readonly folder: string
+  readonly scope: Scope.Closeable
+  /** The task's output folder, absolute. */
+  readonly output: string
+  /** The files the run before wrote there, by their path there (`writtenIn`). */
+  readonly previous: ReadonlyArray<string>
+  readonly read: NextFilesRead
+}
+
+/** What a render of a task's next files is of, as the session asked for it. */
+interface NextFilesRequest {
+  readonly key: string
+  readonly block: TaskOf<AnyBlock>
+  readonly props: unknown
+  readonly reads: TaskReads
+  readonly at: RunRoots
+  readonly named: Readonly<Record<string, RootedPath>>
+  /** The files the task's latest run touched (`Run.files`). */
+  readonly previous: ReadonlyMap<string, FileChange["change"]>
+}
+
 /** The outputs a run leaves published: a done run's, or those a cancelled one kept. */
 const outputsOfRun = (run: Run | undefined): ReadonlyMap<string, Held<string>> | undefined => {
   const state = run?.state
@@ -621,6 +679,7 @@ const taskInput = (
   paths: Readonly<Record<string, string>>,
   gitCredential: Option.Option<GitCredentialRef>,
   existingFolder: ExistingFolderChoice | undefined,
+  rendered: RenderedOutput | undefined,
 ): TaskInput<string> => ({
   ...reads,
   env,
@@ -631,7 +690,16 @@ const taskInput = (
   gitCredential,
   pathNotRead,
   existingFolder: Option.fromUndefinedOr(existingFolder),
+  ...(rendered === undefined ? {} : { rendered }),
 })
+
+/** The `output` path a task that renders its output names, as its contract makes it name one. */
+const outputOf = (paths: Readonly<Record<string, string>>): string => {
+  const output = paths["output"]
+  if (output === undefined)
+    throw new Error("A task that renders its output names no `output` path.")
+  return output
+}
 
 /** A run's environment, and why its PATH is the one from before, if it is. */
 type RunEnvBuilt = Pick<TaskInput, "env" | "pathNotRead">
@@ -1860,6 +1928,21 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const previewAsked = new Map<number, { readonly key: string; readonly request: PreviewRequest }>()
   /** When each block's latest render started, in milliseconds: the next starts `previewEveryMillis` after. */
   const previewStarts = new Map<number, number>()
+  /** Each task's next files as they show now (`ShownView.nextFiles`), by block index. */
+  const nextFilesShown = new Map<number, NextFilesState>()
+  /**
+   * What each task's next files last asked to render, by block index: a
+   * render that ends for another is stale, and dropped.
+   */
+  const nextFilesAsked = new Map<number, NextFilesRequest>()
+  /** Each task's next files while they show as rendered, by block index. */
+  const nextFilesKept = new Map<number, KeptRender>()
+  /** When each task's latest render of its next files started, in milliseconds, as `previewStarts`. */
+  const nextFilesStarts = new Map<number, number>()
+  /** Renders no task keeps any more, whose folders go once the step that dropped them ends. */
+  let unkept: Scope.Closeable[] = []
+  /** Where the session's renders go: its own state folder, owner-only, never a task's output folder. */
+  const rendersFolder = nodePath.join(options.stateFolder, "renders")
   /** Why the session holds back the runbook on disk, refused or unread, until a reload takes one. */
   let refused: Exclude<ReloadHeld, { readonly _tag: "Running" }> | undefined
   /** A reload that waits for the blocks running to end: the session takes it once none runs. */
@@ -1895,6 +1978,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   const renders = yield* Scope.provide(FiberMap.make<number>(), scope)
   const startRender = yield* FiberMap.runtime(renders)()
+  /** Each task's render of its next files, by block index, as `renders`. */
+  const nextRenders = yield* Scope.provide(FiberMap.make<number>(), scope)
+  const startNextRender = yield* FiberMap.runtime(nextRenders)()
   const lock = yield* Semaphore.make(1)
   /** Wakes `events` and `waitForBlock` readers. Each keeps one pending wake at most. */
   const changed = yield* PubSub.sliding<void>(1)
@@ -2656,6 +2742,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const hidden = mayHide(node) ? hiddenAt(node.index) : undefined
     const preview = previews.get(node.index)
     const nextRun = nextRunOf(node)
+    const nextFiles = nextFilesShown.get(node.index)
+    // A task that renders its output may show next files, so it shows none once they go.
+    const mayShowFiles = nextFiles !== undefined || rendersOutput(node)
     const reads =
       (title !== undefined && holdsReference(title)) ||
       (description !== undefined && holdsReference(description)) ||
@@ -2664,7 +2753,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       return values === undefined &&
         hidden === undefined &&
         preview === undefined &&
-        nextRun === undefined
+        nextRun === undefined &&
+        !mayShowFiles
         ? undefined
         : {
             index: node.index,
@@ -2672,6 +2762,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             ...(hidden === true ? { hidden } : {}),
             ...(preview === undefined ? {} : { preview }),
             ...(nextRun === undefined ? {} : { nextRun }),
+            ...(nextFiles === undefined ? {} : { nextFiles }),
           }
     const sources = fillSourcesOf(node)
     // Props their schema refuses filled show as written, their trees too.
@@ -2699,6 +2790,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ...(hidden === true ? { hidden } : {}),
       ...(preview === undefined ? {} : { preview }),
       ...(nextRun === undefined ? {} : { nextRun }),
+      ...(nextFiles === undefined ? {} : { nextFiles }),
     }
   }
 
@@ -2954,14 +3046,63 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   }
 
   /**
+   * What a run that sent `version` writes: none sent, nothing to check;
+   * `Changed` unless `version` is the version of the task's next files as
+   * last shown (`ShownView.nextFiles`), every version for a block that has
+   * none; else the output folder is read again: `Changed` if a file there
+   * changed since, the next files read again shown at a new version, so a
+   * person's edit shows as what the run would write over; else `Same`.
+   */
+  const nextFilesFor = (
+    slot: Slot,
+    version: NextFilesVersion | undefined,
+  ): Effect.Effect<{ readonly _tag: "Changed" } | { readonly _tag: "Same" } | undefined> =>
+    Effect.gen(function* () {
+      if (version === undefined) return undefined
+      const kept = nextFilesKept.get(slot.index)
+      const shown = nextFilesShown.get(slot.index)
+      if (
+        kept === undefined ||
+        kept.version !== version ||
+        shown?._tag !== "Rendered" ||
+        shown.version !== version ||
+        trust._tag === "Untrusted"
+      )
+        return { _tag: "Changed" } as const
+      const again = yield* Effect.result(
+        trust.runner.readNextFiles(kept.folder, kept.output, kept.previous),
+      )
+      if (Result.isSuccess(again) && again.success.disk === kept.read.disk)
+        return { _tag: "Same" } as const
+      yield* update(() => {
+        if (nextFilesKept.get(slot.index) !== kept) return
+        if (Result.isFailure(again)) {
+          unkeep(slot.index)
+          nextFilesShown.set(slot.index, {
+            _tag: "Failed",
+            message: renderFailure(again.failure),
+          })
+          return
+        }
+        const next = newNextFilesVersion()
+        nextFilesKept.set(slot.index, { ...kept, version: next, read: again.success })
+        nextFilesShown.set(slot.index, { _tag: "Rendered", version: next })
+      })
+      return { _tag: "Changed" } as const
+    })
+
+  /** The render the task at `index` keeps, which the run that starts now takes: no step drops it. */
+  const takeKept = (index: number): KeptRender | undefined => {
+    const kept = nextFilesKept.get(index)
+    nextFilesKept.delete(index)
+    return kept
+  }
+
+  /**
    * `NextRunChanged` for a run that sent `version` when that is not the
    * version of the block's next run as last shown (`ShownView.nextRun`),
    * every version for a block that has none.
    */
-  /** No block has next files yet: a version names none. */
-  const nextFilesChanged = (version: NextFilesVersion | undefined): Refusal | undefined =>
-    version === undefined ? undefined : { _tag: "NextFilesChanged" }
-
   const nextRunChanged = (slot: Slot, version: NextRunVersion | undefined): Refusal | undefined =>
     version === undefined || nextRuns.get(slot.index)?.version === version
       ? undefined
@@ -3516,6 +3657,134 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       })
     })
 
+  /** Whether `node` is a task the session renders the next files of, once a run of it ended. */
+  const rendersOutput = (node: BlockNode): boolean =>
+    trust._tag === "Trusted" &&
+    node.errors.length === 0 &&
+    Option.getOrUndefined(slotAt.get(node.index)?.runnable ?? Option.none())?.block.renderOutput !==
+      undefined
+
+  /**
+   * What the task at `node` would render its next files from now
+   * (`NextFilesRequest`): none outside a trusted session, for a block with
+   * configuration errors or that renders no output, before a run of it
+   * ended, while one runs, while it is hidden, and while it can't start: a
+   * block it waits for not done, a field it reads empty or invalid.
+   */
+  const nextFilesRequestOf = (node: BlockNode): NextFilesRequest | undefined => {
+    const slot = slotAt.get(node.index)
+    if (slot === undefined || !rendersOutput(node)) return undefined
+    const block = Option.getOrUndefined(slot.runnable)?.block
+    const run = runs.get(node.index)
+    if (block === undefined || run === undefined || run.state._tag === "Running") return undefined
+    if (notReady(slot) !== undefined || hiddenAt(node.index)) return undefined
+    const reads = readsFor(slot)
+    const at: RunRoots = { roots, repository: repositoryFor(slot) }
+    const named = block.paths?.(node.props, reads.values) ?? {}
+    const key = renderKey({
+      block: `${node.tag}#${node.id ?? node.index}`,
+      props: node.props,
+      reads,
+      paths: named,
+      repository: Option.getOrUndefined(at.repository),
+      run: run.id,
+    })
+    return { key, block, props: node.props, reads, at, named, previous: run.files }
+  }
+
+  /** Drops what the task at `index` keeps of its next files: its folder goes once the step ends. */
+  const unkeep = (index: number) => {
+    const kept = nextFilesKept.get(index)
+    if (kept === undefined) return
+    nextFilesKept.delete(index)
+    unkept.push(kept.scope)
+  }
+
+  /**
+   * The tasks whose next files render again, in the caller's step, as
+   * `previewsToRender` has it: each whose request (`nextFilesRequestOf`)
+   * changed since it last asked, which shows `Rendering` until its render
+   * ends, and each with a render running that it asks for no more. One
+   * that asks for none shows none, and keeps none.
+   */
+  const nextFilesToRender = (): ReadonlyArray<number> =>
+    inOnePass(() => {
+      for (const index of [...nextFilesShown.keys(), ...nextFilesKept.keys()])
+        if (index >= document.blocks.length) {
+          nextFilesShown.delete(index)
+          nextFilesAsked.delete(index)
+          unkeep(index)
+        }
+      const asking = document.blocks.flatMap((node) => {
+        const now = nextFilesRequestOf(node)
+        if (now === undefined) {
+          nextFilesAsked.delete(node.index)
+          nextFilesShown.delete(node.index)
+          unkeep(node.index)
+          return []
+        }
+        if (now.key === nextFilesAsked.get(node.index)?.key) return []
+        nextFilesAsked.set(node.index, now)
+        nextFilesShown.set(node.index, { _tag: "Rendering" })
+        unkeep(node.index)
+        return [node.index]
+      })
+      // As `previewsToRender`: a closed FiberMap cannot be iterated.
+      const unasked = closing()
+        ? []
+        : Array.from(nextRenders, ([index]) => index).filter((index) => !nextFilesAsked.has(index))
+      return [...asking, ...unasked]
+    })
+
+  /**
+   * Renders the next files the task at `index` asks for, when its turn
+   * comes, as `renderPreviewFor` does, into a folder of the session's own,
+   * and reads them against its output folder: kept, and shown at a new
+   * version, if the task still asks for them when the read ends, else
+   * dropped with their folder. A newer request interrupts this one.
+   */
+  const renderNextFilesFor = (index: number): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      const asked = nextFilesAsked.get(index)
+      if (asked === undefined || trust._tag === "Untrusted") return Effect.void
+      const { runner } = trust
+      return Effect.gen(function* () {
+        const last = nextFilesStarts.get(index)
+        const wait =
+          last === undefined
+            ? 0
+            : last + LIMITS.previewEveryMillis - (yield* Clock.currentTimeMillis)
+        if (wait > 0) yield* Effect.sleep(wait)
+        nextFilesStarts.set(index, yield* Clock.currentTimeMillis)
+        const held = yield* Scope.fork(scope)
+        let taken = false
+        yield* Effect.gen(function* () {
+          const read = yield* Effect.result(
+            Effect.gen(function* () {
+              const folder = yield* Scope.provide(runner.makeRenderFolder(rendersFolder), held)
+              const paths = yield* runner.resolve(asked.at, asked.named, asked.block.repository)
+              const output = outputOf(paths)
+              yield* runner.renderOutput(asked.block, asked.props, asked.reads, folder)
+              const previous = writtenIn(output, asked.previous)
+              const files = yield* runner.readNextFiles(folder, output, previous)
+              return { folder, output, previous, read: files }
+            }),
+          )
+          yield* update(() => {
+            if (nextFilesAsked.get(index)?.key !== asked.key) return
+            if (Result.isFailure(read)) {
+              nextFilesShown.set(index, { _tag: "Failed", message: renderFailure(read.failure) })
+              return
+            }
+            const version = newNextFilesVersion()
+            nextFilesKept.set(index, { key: asked.key, version, scope: held, ...read.success })
+            nextFilesShown.set(index, { _tag: "Rendered", version })
+            taken = true
+          })
+        }).pipe(Effect.onExit(() => (taken ? Effect.void : Scope.close(held, Exit.void))))
+      })
+    })
+
   /**
    * Applies `change` and logs the events it emits; logs each form's and
    * credential block's outputs that moved; starts the lifecycle of each
@@ -3556,6 +3825,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const started = credentials.enter(startWith, emit)
         const relist = foldersToList(emit)
         const rerender = previewsToRender()
+        const rerenderFiles = nextFilesToRender()
         events.push(
           ...inOnePass(() => [
             ...approvalChanges(),
@@ -3569,6 +3839,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             ...heldChanges(),
           ]),
         )
+        const dropped = unkept
+        unkept = []
         if (closeState === "closed")
           return {
             result,
@@ -3577,6 +3849,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             restarted,
             relist: [],
             rerender: [],
+            rerenderFiles: [],
+            dropped,
             last: lastLogged(),
           }
         logEvents(events, at)
@@ -3587,6 +3861,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           restarted,
           relist,
           rerender,
+          rerenderFiles,
+          dropped,
           last: lastLogged(),
         }
       }),
@@ -3629,6 +3905,16 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         Effect.sync(() => {
           for (const index of rerender) startRender(index, renderPreviewFor(index))
         }),
+      ),
+      // And each task's next files, as a preview's.
+      Effect.tap(({ rerenderFiles }) =>
+        Effect.sync(() => {
+          for (const index of rerenderFiles) startNextRender(index, renderNextFilesFor(index))
+        }),
+      ),
+      // The folders of the renders no task keeps go.
+      Effect.tap(({ dropped }) =>
+        Effect.forEach(dropped, (held) => Scope.close(held, Exit.void), { discard: true }),
       ),
       Effect.map(({ result, last }) => ({ result, ...last })),
     )
@@ -4273,6 +4559,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     sources: ReadonlyArray<EnvSource>,
     runner: Runner,
     existingFolder: ExistingFolderChoice | undefined,
+    rendering: {
+      /** The files the block's run before touched (`Run.files`). */
+      readonly previous: ReadonlyMap<string, FileChange["change"]>
+      /** The render an Update named, which the run writes: else it renders now. */
+      readonly kept: KeptRender | undefined
+    },
   ) => {
     const flushEvery = Effect.forever(
       Effect.andThen(
@@ -4296,6 +4588,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const files = block.effects.includes("process")
           ? yield* Scope.provide(runner.makeRunFiles, held)
           : undefined
+        const rendered =
+          block.renderOutput === undefined
+            ? undefined
+            : yield* renderedFor(block, props, reads, paths, rendering, held, runner)
         const input = taskInput(
           at,
           reads,
@@ -4305,6 +4601,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           paths,
           gitCredential,
           existingFolder,
+          rendered,
         )
         yield* Stream.runForEachArray(runner.start(block, props, input, held), (batch) =>
           record(run, runnable, batch),
@@ -4327,6 +4624,38 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       Effect.onExit((exit) => Effect.andThen(finish(run, exit), Scope.close(runScope, Exit.void))),
     )
   }
+
+  /**
+   * What a run of a task that renders its output writes
+   * (`TaskInput.rendered`): the render an Update named, or else one made
+   * now, in a folder the run holds, read against the output folder for the
+   * files the run removes.
+   */
+  const renderedFor = (
+    block: TaskOf<AnyBlock>,
+    props: unknown,
+    reads: TaskReads,
+    paths: Readonly<Record<string, string>>,
+    rendering: {
+      readonly previous: ReadonlyMap<string, FileChange["change"]>
+      readonly kept: KeptRender | undefined
+    },
+    held: Scope.Scope,
+    runner: Runner,
+  ): Effect.Effect<RenderedOutput, TaskError> =>
+    Effect.gen(function* () {
+      const { kept } = rendering
+      if (kept !== undefined) return { folder: kept.folder, removed: kept.read.removed }
+      const output = outputOf(paths)
+      const folder = yield* Scope.provide(runner.makeRenderFolder(rendersFolder), held)
+      yield* runner.renderOutput(block, props, reads, folder)
+      const read = yield* runner.readNextFiles(
+        folder,
+        output,
+        writtenIn(output, rendering.previous),
+      )
+      return { folder, removed: read.removed }
+    })
 
   const notClosing = Effect.suspend(() =>
     closing() ? Effect.fail(new UnknownSession({ session: id })) : Effect.void,
@@ -4372,12 +4701,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * Starts the task's run, which nothing refuses now, or nothing changes.
-   * `existingFolder` is what to do with its folder if it is there.
+   * `existingFolder` is what to do with its folder if it is there. With
+   * `kept`, the render an Update named, the run writes it, and its folder
+   * goes when the run ends, or now if it doesn't start.
    */
   const start = (
     slot: Slot,
     runnable: Runnable,
     existingFolder: ExistingFolderChoice | undefined,
+    kept?: KeptRender,
   ) =>
     Effect.gen(function* () {
       // `notReady` refuses an untrusted session's block, so this holds the runner.
@@ -4396,6 +4728,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       return yield* Effect.uninterruptible(
         Effect.gen(function* () {
           const runScope = yield* Scope.fork(scope)
+          if (kept !== undefined)
+            yield* Scope.addFinalizer(runScope, Scope.close(kept.scope, Exit.void))
           const run: Run = {
             id: decodeRunId(crypto.randomUUID()),
             slot,
@@ -4422,7 +4756,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           })
           // Started at once, so a cancel that comes before the run's first step still ends it.
           yield* Effect.forkIn(
-            task(run, runnable, runScope, at, reads, sensitive, sources, runner, existingFolder),
+            task(run, runnable, runScope, at, reads, sensitive, sources, runner, existingFolder, {
+              previous: previous?.files ?? new Map(),
+              kept,
+            }),
             runScope,
             {
               startImmediately: true,
@@ -5095,12 +5432,22 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         }),
       ),
 
+    // Without the lock, as `getBlock`: it reads what the session keeps in one synchronous step.
     getNextFiles: (block) =>
-      Effect.suspend((): Effect.Effect<NextFiles, UnknownBlock | NoNextFiles> =>
-        slots.some((candidate) => candidate.id === block)
-          ? Effect.fail(new NoNextFiles({ block }))
-          : Effect.fail(new UnknownBlock({ session: id, block })),
-      ),
+      Effect.suspend((): Effect.Effect<NextFiles, UnknownBlock | NoNextFiles> => {
+        const slot = slots.find((candidate) => candidate.id === block)
+        if (slot === undefined) return Effect.fail(new UnknownBlock({ session: id, block }))
+        const kept = nextFilesKept.get(slot.index)
+        const shown = nextFilesShown.get(slot.index)
+        if (kept === undefined || shown?._tag !== "Rendered" || shown.version !== kept.version)
+          return Effect.fail(new NoNextFiles({ block }))
+        return Effect.succeed({
+          version: kept.version,
+          folder: kept.output,
+          files: kept.read.files,
+          total: kept.read.total,
+        })
+      }),
 
     runBlock: (block, origin, nextRunVersion, existingFolder, nextFilesVersion) =>
       lock.withPermit(
@@ -5126,9 +5473,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             notReady(slot) ??
             unsubmittedFor(slot, origin) ??
             reviewFor(slot, origin) ??
-            nextRunChanged(slot, nextRunVersion) ??
-            nextFilesChanged(nextFilesVersion)
+            nextRunChanged(slot, nextRunVersion)
           if (reason !== undefined) return { _tag: "Refused", reason } as const
+          // As a refusal, before the folder question: the person is never asked about a run that would not start.
+          const files = yield* nextFilesFor(slot, nextFilesVersion)
+          if (files?._tag === "Changed")
+            return { _tag: "Refused", reason: { _tag: "NextFilesChanged" } } as const
           const asked = runAsked(slot, runnable, existingFolder)
           // `notReady` refuses an untrusted session's block, so this holds the runner.
           if (trust._tag === "Trusted") {
@@ -5144,7 +5494,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             }
           }
           if (asks) return yield* ask(slot, "run", asked)
-          return yield* start(slot, runnable, existingFolder?.choice)
+          const kept = files === undefined ? undefined : takeKept(slot.index)
+          // A run that never started never takes the render: its folder goes now.
+          return yield* start(slot, runnable, existingFolder?.choice, kept).pipe(
+            Effect.onExit((exit) =>
+              kept === undefined || Exit.isSuccess(exit)
+                ? Effect.void
+                : Scope.close(kept.scope, Exit.void),
+            ),
+          )
         }),
       ),
 

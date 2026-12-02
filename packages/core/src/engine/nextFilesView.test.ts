@@ -1,0 +1,572 @@
+/**
+ * A task's next files (`ShownView.nextFiles`, `GetNextFiles`) through the
+ * engine: when a task that renders its output shows them, what they list
+ * against its output folder, that an Update that names them writes what
+ * they list and nothing else, that a person's edit there is read again
+ * before it is written over, where the render goes, and what an agent may
+ * read and do.
+ */
+import { describe, expect, it } from "bun:test"
+import { Effect, Layer, Redacted, Schema, Stream } from "effect"
+import { BlockId, defineTask, TaskFailed, type TaskEvent } from "@runbooks/blocks-core/contract"
+import { FileSystem } from "../services/FileSystem.ts"
+import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
+import { testFileSystem } from "../test-utils/TestFileSystem.ts"
+import { testSessionStore } from "../test-utils/TestSessionStore.ts"
+import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
+import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
+import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { Engine } from "./engine.ts"
+import {
+  Caller,
+  Forbidden,
+  LIMITS,
+  type NextFiles,
+  type NextFilesState,
+  NextFilesVersion,
+  type SessionId,
+  type SettingsChange,
+} from "./protocol.ts"
+
+const RUNBOOK = "/rb/runbook.mdx"
+const blockId = Schema.decodeSync(BlockId)
+
+/** Each folder a `Writer` rendered into, in order. */
+const rendersInto: string[] = []
+
+/**
+ * A task that renders, for each value it reads that is not empty, the file
+ * `<name>.txt` holding it, into the session's generated folder, as
+ * Template renders its template; `fail` fails each render with its text,
+ * `many` renders that many files more, and `stamp` renders `stamp.txt`
+ * holding how many renders there have been, so no two renders are the same. Its run writes what the engine
+ * rendered (`TaskInput.rendered`), and removes what it says to.
+ */
+const writer = defineTask({
+  name: "Writer",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({
+    fail: Schema.optionalKey(Schema.String),
+    many: Schema.optionalKey(Schema.Number),
+    stamp: Schema.optionalKey(Schema.Boolean),
+  }),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["files"],
+  outputs: () => ({}),
+  paths: () => ({ output: { root: "generated" as const, path: "." } }),
+  renderOutput: (p, reads, into) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem
+      rendersInto.push(into)
+      if (p.fail !== undefined) return yield* new TaskFailed({ message: p.fail })
+      for (const [name, value] of reads.values) {
+        const text = JSON.stringify(Redacted.value(value)).slice(1, -1)
+        if (text !== "") yield* Effect.orDie(fs.writeFile(`${into}/${name}.txt`, `${text}\n`))
+      }
+      for (let i = 0; i < (p.many ?? 0); i++)
+        yield* Effect.orDie(fs.writeFile(`${into}/many/${i}.txt`, "x"))
+      if (p.stamp === true)
+        yield* Effect.orDie(fs.writeFile(`${into}/stamp.txt`, `${rendersInto.length}\n`))
+    }),
+  run: (_p, input) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem
+        const { rendered } = input
+        if (rendered === undefined) return yield* Effect.die("A Writer's run is given its render.")
+        const events: TaskEvent<never>[] = []
+        const entries = yield* Effect.orDie(Stream.runCollect(fs.walk(rendered.folder)))
+        for (const entry of entries) {
+          const to = `${input.paths.output}/${entry.relativePath}`
+          const existed = yield* fs.exists(to)
+          yield* Effect.orDie(fs.copyFile(entry.path, to))
+          events.push({ _tag: "File", path: to, change: existed ? "modified" : "created" })
+        }
+        for (const gone of rendered.removed) {
+          const at = `${input.paths.output}/${gone}`
+          yield* Effect.orDie(fs.rm(at))
+          events.push({ _tag: "File", path: at, change: "deleted" })
+        }
+        return Stream.fromIterable(events)
+      }),
+    ),
+  instruction: () => [],
+  plugins: [],
+})
+
+const REGISTRY = { ...TOY_REGISTRY, Writer: writer }
+
+/** A toy form's block, its fields written as YAML lines. */
+const form = (open: string, fields: ReadonlyArray<string>) =>
+  [open, "```yaml", ...fields, "```", "</Form>"].join("\n")
+
+/** `main` and `extra`, both with a default, and a sensitive `token` with none. */
+const CONFIG = form('<Form id="cfg">', [
+  "- name: main",
+  "  type: string",
+  "  default: one",
+  "- name: extra",
+  "  type: string",
+  '  default: ""',
+  "- name: token",
+  "  type: string",
+  '  default: ""',
+  "  sensitive: true",
+])
+
+const RUNBOOK_TEXT = [CONFIG, '<Writer id="gen" inputsId={["cfg"]} />'].join("\n\n")
+
+/** `program` against an engine over `runbook`, with `settings` as a person set them. */
+const withEngine = <A, E>(
+  runbook: string,
+  program: Effect.Effect<A, E, Engine | Caller | FileSystem>,
+  settings: SettingsChange = {},
+): Promise<A> =>
+  Effect.runPromise(
+    program.pipe(
+      Effect.provide(
+        Engine.layer({
+          registry: REGISTRY,
+          appVersion: "0.31.0",
+          workingFolders: "/work",
+          stateFolders: "/state",
+          processEnvironment: {},
+        }),
+      ),
+      Effect.provide(testCredentialProviders({}, [])),
+      Effect.provide(testSettingsStore(settings)),
+      Effect.provide(makeTestBoilerplate()),
+      Effect.provide(makeTestGitClient()),
+      Effect.provide(testSessionStore()),
+      Effect.provide(Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook }, ["/rb"]))),
+      Effect.provideService(Caller, { origin: "person" }),
+    ),
+  )
+
+/** What `get` gives once `done` holds of it, polling each millisecond. Dies after five seconds. */
+const eventually = <A, E, R>(get: Effect.Effect<A, E, R>, done: (got: A) => boolean) =>
+  Effect.gen(function* () {
+    for (let tries = 0; tries < 5000; tries++) {
+      const got = yield* get
+      if (done(got)) return got
+      yield* Effect.sleep("1 millis")
+    }
+    return yield* Effect.die(new Error(`It never came: ${JSON.stringify(yield* get)}`))
+  })
+
+const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
+  Effect.provideService(command, Caller, { origin: "agent" })
+
+/**
+ * The runbook's session, opened and, unless `trusted` is false, trusted
+ * with its form submitted, and the commands a test sends it.
+ */
+const opened = (trusted = true) =>
+  Effect.gen(function* () {
+    const engine = yield* Engine
+    const result = yield* engine.openSession({ path: RUNBOOK })
+    if (result._tag !== "Opened") throw new Error(result.errors.map((e) => e.message).join("\n"))
+    const { session, trust } = result.session
+    if (trusted) {
+      yield* engine.trustSession({ session, hash: trust.hash })
+      // Submitted, the form's values reach `gen` live, as a Template's own form's do.
+      yield* engine.runBlock({ session, block: blockId("cfg") })
+    }
+    return yield* commandsFor(session, trust.hash)
+  })
+
+const commandsFor = (
+  session: SessionId,
+  hash: Parameters<Engine["Service"]["trustSession"]>[0]["hash"],
+) =>
+  Effect.gen(function* () {
+    const engine = yield* Engine
+    const fs = yield* FileSystem
+    const target = (block: string) => ({ session, block: blockId(block) })
+    const output = `/work/${session}/generated`
+    /** The next files `gen` shows now. */
+    const state = Effect.map(
+      engine.getSession({ session }),
+      (view): NextFilesState | undefined =>
+        view.shown.find((shown) => shown.index === 1)?.nextFiles,
+    )
+    /** `gen`'s next files once they are rendered at a version other than `not`'s. */
+    const rendered = (not?: NextFilesState) =>
+      Effect.andThen(
+        eventually(
+          state,
+          (got) =>
+            got?._tag === "Rendered" && (not?._tag !== "Rendered" || got.version !== not.version),
+        ),
+        () => engine.getNextFiles(target("gen")),
+      )
+    return {
+      session,
+      output,
+      trust: engine.trustSession({ session, hash }),
+      state,
+      rendered,
+      /** Each file `gen`'s next files list, as `[path, change, lines as "kind text"]`. */
+      listed: (next: NextFiles) =>
+        next.files.map((file) => [
+          file.path,
+          file.change,
+          file.diff._tag === "Lines"
+            ? file.diff.lines.map(({ kind, text }) => `${kind} ${text}`)
+            : file.diff._tag,
+        ]),
+      set: (values: Readonly<Record<string, string>>) =>
+        engine.setValues({ ...target("cfg"), values }),
+      /** Counts the form's values as an agent reviewed them. */
+      confirm: engine.confirmValues(target("cfg")),
+      /** Runs `gen`, sending `nextFilesVersion` if given, and gives what RunBlock answered. */
+      start: (nextFilesVersion?: NextFilesVersion) =>
+        engine.runBlock({
+          ...target("gen"),
+          ...(nextFilesVersion === undefined ? {} : { nextFilesVersion }),
+        }),
+      wait: Effect.map(
+        engine.waitForBlock({ ...target("gen"), timeoutMillis: 5_000 }),
+        ({ block }) => block,
+      ),
+      reset: engine.resetBlock(target("gen")),
+      read: (file: string) => fs.readFile(`${output}/${file}`),
+      exists: (file: string) => fs.exists(`${output}/${file}`),
+      write: (file: string, text: string) => fs.writeFile(`${output}/${file}`, text),
+      getNextFiles: engine.getNextFiles(target("gen")),
+      getSession: engine.getSession({ session }),
+      close: engine.closeSession({ session }),
+      folderExists: (folder: string) => fs.exists(folder),
+    }
+  })
+
+/** A version no next files were given. */
+const NEVER = Schema.decodeSync(NextFilesVersion)("0".repeat(32))
+
+describe("a task's next files", () => {
+  it("are none before its first run, then what Update would change: none just after a run, then each change a value makes", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        expect(yield* rb.state).toBeUndefined()
+        expect(yield* Effect.flip(rb.getNextFiles)).toMatchObject({ _tag: "NoNextFiles" })
+        // Generate: no version, the run renders as it starts.
+        expect((yield* rb.start())._tag).toBe("Started")
+        expect((yield* rb.wait).status).toEqual({ _tag: "Done", outcome: "success" })
+        expect(yield* rb.read("main.txt")).toBe("one\n")
+        // Nothing to change: every file is there as Update would write it.
+        const same = yield* rb.rendered()
+        expect([same.files, same.total, same.folder]).toEqual([[], 0, rb.output])
+        // A value changes: the next files say what Update would write, and nothing is written.
+        yield* rb.set({ main: "two", extra: "more" })
+        const next = yield* rb.rendered(yield* rb.state)
+        expect(rb.listed(next)).toEqual([
+          ["extra.txt", "created", ["addition more"]],
+          ["main.txt", "modified", ["deletion one", "addition two"]],
+        ])
+        expect([next.total, yield* rb.read("main.txt"), yield* rb.exists("extra.txt")]).toEqual([
+          2,
+          "one\n",
+          false,
+        ])
+        // Update writes them, and then there is nothing to change again.
+        expect((yield* rb.start(next.version))._tag).toBe("Started")
+        expect((yield* rb.wait).status).toEqual({ _tag: "Done", outcome: "success" })
+        expect([yield* rb.read("main.txt"), yield* rb.read("extra.txt")]).toEqual([
+          "two\n",
+          "more\n",
+        ])
+        expect((yield* rb.rendered(yield* rb.state)).files).toEqual([])
+      }),
+    )
+  })
+
+  it("list a file the run before wrote that the render no longer gives as removed, and Update removes it", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.set({ extra: "more" })
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.set({ extra: "" })
+        const next = yield* rb.rendered(yield* rb.state)
+        expect(rb.listed(next)).toEqual([["extra.txt", "deleted", ["deletion more"]]])
+        yield* rb.start(next.version)
+        yield* rb.wait
+        expect([yield* rb.exists("extra.txt"), yield* rb.read("main.txt")]).toEqual([
+          false,
+          "one\n",
+        ])
+        expect((yield* rb.rendered(yield* rb.state)).files).toEqual([])
+      }),
+    )
+  })
+
+  it("read the output folder again at Update: a person's edit since is refused, shown at a new version as what Update writes over, and written over only then", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.set({ main: "two" })
+        const shown = yield* rb.rendered(yield* rb.state)
+        yield* rb.write("main.txt", "one\nmine\n")
+        expect(yield* rb.start(shown.version)).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "NextFilesChanged" },
+        })
+        // Nothing was written, and the edit shows as what Update would write over.
+        expect(yield* rb.read("main.txt")).toBe("one\nmine\n")
+        const again = yield* rb.getNextFiles
+        expect(again.version).not.toBe(shown.version)
+        expect(rb.listed(again)).toEqual([
+          ["main.txt", "modified", ["deletion one", "deletion mine", "addition two"]],
+        ])
+        expect(yield* rb.state).toEqual({ _tag: "Rendered", version: again.version })
+        expect((yield* rb.start(again.version))._tag).toBe("Started")
+        yield* rb.wait
+        expect(yield* rb.read("main.txt")).toBe("two\n")
+      }),
+    )
+  })
+
+  it("write, at Update, the render they were read from, never one made at the click", async () => {
+    await withEngine(
+      [CONFIG, '<Writer id="gen" inputsId={["cfg"]} stamp />'].join("\n\n"),
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.start()
+        yield* rb.wait
+        const shown = yield* rb.rendered()
+        const stamp = shown.files.find((file) => file.path === "stamp.txt")
+        const lines = stamp?.diff._tag === "Lines" ? stamp.diff.lines : []
+        expect(stamp?.change).toBe("modified")
+        yield* rb.start(shown.version)
+        yield* rb.wait
+        expect(yield* rb.read("stamp.txt")).toBe(`${lines.at(-1)?.text}\n`)
+      }),
+    )
+  })
+
+  it("refuse a version that is not the one shown, a value changed since among them, and any version for a task that renders no output", async () => {
+    await withEngine(
+      [RUNBOOK_TEXT, '<Run id="plain" command="echo" />'].join("\n\n"),
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        const engine = yield* Engine
+        const before = yield* rb.start(NEVER)
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.set({ main: "two" })
+        const was = yield* rb.rendered(yield* rb.state)
+        yield* rb.set({ main: "three" })
+        // While it renders again, and once it has.
+        const rendering = yield* rb.start(was.version)
+        const now = yield* rb.rendered(yield* rb.state)
+        const stale = yield* rb.start(was.version)
+        const never = yield* rb.start(NEVER)
+        const plain = yield* engine.runBlock({
+          session: rb.session,
+          block: blockId("plain"),
+          nextFilesVersion: now.version,
+        })
+        expect([before, rendering, stale, never, plain]).toEqual(
+          Array.from({ length: 5 }, () => ({
+            _tag: "Refused",
+            reason: { _tag: "NextFilesChanged" },
+          })),
+        )
+        expect(yield* rb.read("main.txt")).toBe("one\n")
+        expect(rb.listed(now)).toEqual([
+          ["main.txt", "modified", ["deletion one", "addition three"]],
+        ])
+      }),
+    )
+  })
+
+  it("show a render that failed, as the run would fail, and its version is none", async () => {
+    await withEngine(
+      [
+        CONFIG,
+        '<Writer id="gen" inputsId={["cfg"]} fail="The template could not be rendered." />',
+      ].join("\n\n"),
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        expect((yield* rb.start())._tag).toBe("Started")
+        expect((yield* rb.wait).status).toMatchObject({
+          _tag: "Failed",
+          error: { _tag: "TaskFailed", message: "The template could not be rendered." },
+        })
+        expect(yield* eventually(rb.state, (got) => got?._tag === "Failed")).toEqual({
+          _tag: "Failed",
+          message: "The template could not be rendered.",
+        })
+        expect(yield* Effect.flip(rb.getNextFiles)).toMatchObject({ _tag: "NoNextFiles" })
+        expect(yield* rb.start(NEVER)).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "NextFilesChanged" },
+        })
+      }),
+    )
+  })
+
+  it("fail a render of more than `maxRenderedFiles` files, its run's and its next files', naming the limit", async () => {
+    await withEngine(
+      [CONFIG, `<Writer id="gen" inputsId={["cfg"]} many={${LIMITS.maxRenderedFiles}} />`].join(
+        "\n\n",
+      ),
+      Effect.gen(function* () {
+        const rb = yield* opened()
+        yield* rb.start()
+        const message = `The render gave more than ${LIMITS.maxRenderedFiles} files, more than Runbooks writes in one run.`
+        expect((yield* rb.wait).status).toMatchObject({ _tag: "Failed", error: { message } })
+        expect(yield* rb.exists("main.txt")).toBe(false)
+        expect(yield* eventually(rb.state, (got) => got?._tag === "Failed")).toEqual({
+          _tag: "Failed",
+          message,
+        })
+      }),
+    )
+  })
+
+  it("render in the session's state folder, never the output folder, and drop a render once a newer one is shown, or the session closes", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        rendersInto.length = 0
+        const rb = yield* opened()
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        yield* rb.set({ main: "two" })
+        yield* rb.rendered(yield* rb.state)
+        // The run's render, the render after it, and the one after the change.
+        expect(rendersInto).toHaveLength(3)
+        for (const folder of rendersInto)
+          expect(folder.startsWith(`/state/${rb.session}/renders/`)).toBe(true)
+        const [run, first, last] = rendersInto
+        expect([
+          yield* rb.folderExists(run ?? ""),
+          yield* rb.folderExists(first ?? ""),
+          yield* rb.folderExists(last ?? ""),
+        ]).toEqual([false, false, true])
+        yield* rb.close
+        expect(yield* rb.folderExists(last ?? "")).toBe(false)
+      }),
+    )
+  })
+
+  it("are none while it runs, once it is reset, and in a session not trusted", async () => {
+    await withEngine(
+      RUNBOOK_TEXT,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* opened()
+        yield* rb.start()
+        yield* rb.wait
+        yield* rb.rendered()
+        // An Update's run: the step it starts in shows none, and the step it ends in renders again.
+        yield* rb.set({ main: "two" })
+        const shown = yield* rb.rendered(yield* rb.state)
+        const after = (yield* rb.getSession).sequence
+        yield* rb.start(shown.version)
+        yield* rb.wait
+        const { events } = yield* engine.readEvents({
+          session: rb.session,
+          timeoutMillis: 0,
+          ...(after === undefined ? {} : { after }),
+        })
+        const seen = events.flatMap(({ event }) =>
+          event._tag === "ShownChanged" && event.shown.index === 1
+            ? [event.shown.nextFiles?._tag ?? "none"]
+            : event._tag === "BlockStatusChanged" && event.block === blockId("gen")
+              ? [event.status._tag]
+              : [],
+        )
+        expect(seen.slice(0, 4)).toEqual(["none", "Running", "Rendering", "Done"])
+        yield* rb.reset
+        expect(yield* rb.state).toBeUndefined()
+        expect(yield* Effect.flip(rb.getNextFiles)).toMatchObject({ _tag: "NoNextFiles" })
+        const untrusted = yield* opened(false)
+        expect(
+          (yield* untrusted.getSession).shown.find((one) => one.index === 1)?.nextFiles,
+        ).toBeUndefined()
+      }),
+    )
+  })
+
+  describe("for an agent", () => {
+    const AGENTS: SettingsChange = { agentAccess: true, confirmAgentRuns: false }
+
+    it("show where the engine is, never a file, a line or whether any differs, and GetNextFiles is the person's only", async () => {
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* rb.start()
+          yield* rb.wait
+          yield* rb.rendered()
+          const nothing = yield* asAgent(rb.state)
+          yield* rb.set({ token: "s3cret" })
+          const changed = yield* rb.rendered(nothing)
+          expect(rb.listed(changed)).toEqual([["token.txt", "created", ["addition s3cret"]]])
+          const seen = yield* asAgent(rb.getSession)
+          const shown = seen.shown.find((one) => one.index === 1)
+          // The same shape whether a file differs or none does.
+          expect([nothing, shown?.nextFiles]).toEqual([
+            { _tag: "Rendered", version: expect.any(String) },
+            { _tag: "Rendered", version: changed.version },
+          ])
+          expect(JSON.stringify(seen)).not.toContain("s3cret")
+          expect(yield* Effect.flip(asAgent(rb.getNextFiles))).toEqual(
+            new Forbidden({ command: "GetNextFiles", origin: "agent", reason: "personOnly" }),
+          )
+        }),
+        AGENTS,
+      )
+    })
+
+    it("may Update as it may Generate: a run with no version writes what renders as it starts", async () => {
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* asAgent(rb.confirm)
+          expect((yield* asAgent(rb.start()))._tag).toBe("Started")
+          yield* rb.wait
+          yield* asAgent(rb.set({ main: "two" }))
+          expect((yield* asAgent(rb.start()))._tag).toBe("Started")
+          yield* rb.wait
+          expect(yield* rb.read("main.txt")).toBe("two\n")
+        }),
+        AGENTS,
+      )
+    })
+
+    it("waits for the person's approval while confirmAgentRuns is on, as Generate does", async () => {
+      await withEngine(
+        RUNBOOK_TEXT,
+        Effect.gen(function* () {
+          const rb = yield* opened()
+          yield* rb.start()
+          yield* rb.wait
+          yield* asAgent(rb.confirm)
+          yield* asAgent(rb.set({ main: "two" }))
+          expect((yield* asAgent(rb.start()))._tag).toBe("AwaitingApproval")
+          expect(yield* rb.read("main.txt")).toBe("one\n")
+        }),
+        { agentAccess: true, confirmAgentRuns: true },
+      )
+    })
+  })
+})

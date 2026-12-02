@@ -27,6 +27,7 @@ import {
   type RunbookPath,
   type TaskError,
   type TaskEvent,
+  TaskFailed,
   TaskTimedOut,
 } from "@runbooks/blocks-core/contract"
 import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
@@ -97,6 +98,7 @@ import {
   readRepositoryInfo,
 } from "../domain/files/repositoryFiles.ts"
 import { readGeneratedFiles } from "../domain/files/generated.ts"
+import { readNextFiles } from "../domain/files/nextFiles.ts"
 import {
   emptyReview,
   markGenerated,
@@ -271,7 +273,8 @@ export interface EngineOptions<R extends Registry> {
   readonly workingFolders: string
   /**
    * The folder that holds each session's credential provider state, by
-   * session id and then block id: the app's `<userData>/v0/sessions/state`.
+   * session id and then block id, and the renders of its tasks' next
+   * files (`renders`): the app's `<userData>/v0/sessions/state`.
    * Only the entry point sets it. A session retention drops, or the person
    * deletes, goes with its folder, deleted for good: it holds sign-ins.
    */
@@ -315,6 +318,12 @@ export interface EngineOptions<R extends Registry> {
    */
   readonly envPrefixes?: ReadonlyMap<BlockId, string>
 }
+
+/**
+ * A render folder's, and the folder of renders it is in: owner only, as a
+ * render holds a run's values in clear.
+ */
+const RENDER_FOLDER_MODE = 0o700
 
 const decodeSessionId = Schema.decodeSync(SessionId)
 const isAbsolutePath = Schema.is(AbsolutePath)
@@ -483,6 +492,31 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           listFolders: (request) => Effect.provideContext(listFolders(request), fileSystem),
           renderPreview: (template, variables, bounds) =>
             renderer.renderPreview(template, variables, bounds),
+          renderOutput: (block, props, reads, into) => {
+            // As `start`'s run: the block is one of `registry`'s, and gets a scope of its own.
+            const render: Effect.Effect<void, TaskError, ServicesOf<R> | Scope.Scope> =
+              block.renderOutput?.(props, reads, into) ?? Effect.void
+            return Effect.scopedWith((scope) =>
+              Effect.provideContext(render, Context.add(services, Scope.Scope, scope)),
+            )
+          },
+          makeRenderFolder: (parent) =>
+            Effect.acquireRelease(
+              Effect.gen(function* () {
+                yield* files.mkdir(parent, { recursive: true, mode: RENDER_FOLDER_MODE })
+                const folder = path.join(parent, crypto.randomUUID())
+                yield* files.mkdir(folder, { mode: RENDER_FOLDER_MODE })
+                return folder
+              }).pipe(
+                Effect.mapError(
+                  () =>
+                    new TaskFailed({ message: "Runbooks could not make a folder to render in." }),
+                ),
+              ),
+              (folder) => Effect.ignore(files.rm(folder, { recursive: true, force: true })),
+            ),
+          readNextFiles: (rendered, output, previous) =>
+            Effect.provideContext(readNextFiles(rendered, output, previous), fileSystem),
         }
         const sessions = new Map<SessionId, Session>()
         /** Who opened each open session: an agent closes only one an agent opened. */
