@@ -338,22 +338,19 @@ describe("GoogleAuth — change project", () => {
   const LIST_ERROR = "Cloud Resource Manager API has not been used in project 123"
 
   it("drops the no-project warning once a project is picked", async () => {
-    installApi((channel) => {
-      if (channel === "google:env-credentials") return { found: false }
-      if (channel === "google:validate-credentials") {
-        return {
-          valid: true,
-          account: { principal: "dev@example.com", accountType: "user" },
-          credentialType: "authorized_user",
-          credentialsPath: "/tmp/runbooks-gcp-np/adc.json",
-        }
-      }
-      if (channel === "google:projects") {
-        return { projects: [{ projectId: "proj-y", displayName: "Project Y" }] }
-      }
-      if (channel === "google:set-project") return { ok: true, projectName: "Project Y" }
-      if (channel === "google:check-project") return { enabled: true }
-      return {}
+    installApi({
+      "google:env-credentials": () => ({ found: false }),
+      "google:validate-credentials": () => ({
+        valid: true,
+        account: { principal: "dev@example.com", accountType: "user" },
+        credentialType: "authorized_user",
+        credentialsPath: "/tmp/runbooks-gcp-np/adc.json",
+      }),
+      "google:projects": () => ({
+        projects: [{ projectId: "proj-y", displayName: "Project Y" }],
+      }),
+      "google:set-project": () => ({ ok: true, projectName: "Project Y" }),
+      "google:check-project": () => ({ enabled: true }),
     })
 
     renderBlock(<GoogleAuth id="gcp" />)
