@@ -927,6 +927,10 @@
   .block .form-error {
     @apply m-0 text-sm text-destructive;
   }
+  /* A provider's message under the card's own sentence (authView.tsx), as plain text, its line breaks kept. */
+  .block .auth-provider-words {
+    @apply m-0 text-sm break-words whitespace-pre-wrap text-muted-foreground;
+  }
   .form-read-only {
     @apply ml-1 text-sm font-normal text-muted-foreground;
   }

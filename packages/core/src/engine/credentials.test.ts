@@ -1825,6 +1825,7 @@ describe("walking a credential block's detection sources in order", () => {
           expect(yield* rb.until("cloud", "RequirementNotMet")).toEqual({
             _tag: "RequirementNotMet",
             unmet: lacks("repo"),
+            message: "No repo scope.",
           })
         }),
     )
@@ -1859,6 +1860,7 @@ describe("walking a credential block's detection sources in order", () => {
             expect(yield* rb.until("cloud", "RequirementNotMet")).toEqual({
               _tag: "RequirementNotMet",
               unmet,
+              message: "No repo scope.",
             })
           }),
       )
@@ -3520,10 +3522,14 @@ describe("a login that cannot be used", () => {
           expect(yield* rb.until("cloud", "RequirementNotMet")).toEqual({
             _tag: "RequirementNotMet",
             unmet,
+            message: "Missing Contributor.",
           })
+          // An agent's and the CLI's status carry the provider's words, as the window does.
           const status = yield* rb.status("cloud")
           expect(status?._tag === "Failed" && status.error).toMatchObject({
             kind: "requirementNotMet",
+            message: "Missing Contributor.",
+            unmet,
           })
           expect(yield* rb.status("deploy")).toEqual(WAITING_FOR_CLOUD)
           expect((yield* rb.outputs).cloud).toBeUndefined()
@@ -3547,10 +3553,14 @@ describe("a login that cannot be used", () => {
           expect(yield* rb.until("cloud", "RequirementNotMet")).toEqual({
             _tag: "RequirementNotMet",
             unmet,
+            message: "No repo scope.",
           })
+          // An agent's and the CLI's status carry the provider's words, as the window does.
           const status = yield* rb.status("cloud")
           expect(status?._tag === "Failed" && status.error).toMatchObject({
             kind: "requirementNotMet",
+            message: "No repo scope.",
+            unmet,
           })
           yield* rb.act("cloud", { _tag: "SignOut" })
           yield* rb.until("cloud", "SignedOut")

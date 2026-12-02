@@ -619,6 +619,38 @@ describe("the common auth view", () => {
     )
   })
 
+  it("draws the provider's words under the card's own sentence as plain text, each invisible character marked, cut past a page", () => {
+    const unmet = [{ kind: "scopes", scopes: ["repo"] }]
+    const hostile = [
+      "<b>bold</b> [a link](https://evil.example) ![i](https://evil.example/i.png)",
+      "\x1b[31mred\x1b[0m and \u202eesrever",
+      "line two",
+    ].join("\n")
+    drawn({ _tag: "RequirementNotMet", unmet, message: hostile })
+    // The alert keeps the card's own sentence alone, as the e2e fixtures read it.
+    expect(screen.getByRole("alert").textContent).toBe(
+      "The login lacks what the block requires: scopes repo.",
+    )
+    const words = document.querySelector(".auth-provider-words")
+    expect(words?.querySelectorAll("b, a, img, h1, li")).toHaveLength(0)
+    expect([...(words?.querySelectorAll("mark") ?? [])].map((mark) => mark.textContent)).toEqual([
+      "U+001B",
+      "U+001B",
+      "U+202E",
+    ])
+    expect(words?.textContent).toBe(
+      "<b>bold</b> [a link](https://evil.example) ![i](https://evil.example/i.png)\nU+001B[31mredU+001B[0m and U+202Eesrever\nline two",
+    )
+    cleanup()
+
+    // A megabyte, as a plugin's line may be, draws a page of it and says where it stops.
+    drawn({ _tag: "RequirementNotMet", unmet, message: "x".repeat(1_048_000) })
+    const long = document.querySelector(".auth-provider-words")
+    expect(long?.textContent).toBe(
+      `${"x".repeat(2_000)}… cut here: the message is 1,048,000 characters long.`,
+    )
+  })
+
   it("says why it can't sign in, with a link to the tool it needs, and offers to look again", async () => {
     const sent = drawn({
       _tag: "Unavailable",
