@@ -1526,7 +1526,9 @@ const neverWaits = (
 /**
  * The approval an agent's `action` waits for in `state`, if any: every
  * action but `NEVER_WAITING_CREDENTIAL_ACTIONS` waits, and ChooseTarget only
- * once the block holds an identity, as a target after sign-in. What waits
+ * once the block holds an identity, as a target after sign-in. Before
+ * then an agent chooses only a target the level lists: `credentials`
+ * refuses one typed. What waits
  * is returned as `Approval["action"]`, so an action in neither list does
  * not compile.
  */
@@ -5040,7 +5042,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           if (!credentialSlotAt.has(slot.index))
             return { _tag: "NotAllowed", state: "Misconfigured" } as const
           if (trust._tag === "Untrusted") return { _tag: "NotAllowed", state: "Blocked" } as const
-          const untaken = credentials.refusal(slot.index, action)
+          const untaken = credentials.refusal(slot.index, action, origin)
           if (untaken !== undefined) return untaken
           // Its request was made from a form's starting values the agent may not have seen.
           const unsubmitted =
@@ -5051,7 +5053,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           const state = credentials.stateOf(slot.index)
           const approved = asks ? approvedAction(action, state) : undefined
           if (approved === undefined)
-            return yield* credentials.act(slot.index, action, trust.runner.openProvider)
+            return yield* credentials.act(slot.index, action, trust.runner.openProvider, origin)
           return yield* ask(slot, approved, { _tag: "act", action, state })
         }),
       ),
@@ -5081,7 +5083,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                 case "act":
                   if (trust._tag === "Untrusted")
                     return yield* Effect.die(new Error("An approval held in an untrusted session."))
-                  yield* credentials.act(slot.index, asked.action, trust.runner.openProvider)
+                  // Only an agent's action waits for approval (`asksApproval`).
+                  yield* credentials.act(
+                    slot.index,
+                    asked.action,
+                    trust.runner.openProvider,
+                    "agent",
+                  )
                   return
               }
             }),

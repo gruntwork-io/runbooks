@@ -1,13 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client"
 import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
-import {
-  BlockId,
-  CredentialError,
-  defineTask,
-  type TaskError,
-  type TaskEvent,
-} from "@runbooks/blocks-core/contract"
+import { BlockId, defineTask, type TaskError, type TaskEvent } from "@runbooks/blocks-core/contract"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { type EngineClient, type SettingsChange } from "@runbooks/core/protocol"
@@ -139,9 +133,7 @@ const LINKED_TEXT = [
 /** A runbook whose one block signs in to a git host, which a person may type. */
 const SIGNIN = "/rb/signin.mdx"
 
-const NOT_A_HOST = "That is not a host, such as git.example.com."
-
-/** `<GitLogin>`'s provider: a token sign-in, at a host it lists or one typed, which has no space. */
+/** `<GitLogin>`'s provider: a token sign-in, at a host it lists or one the person types. */
 const gitProvider = (): ScriptedProvider => ({
   info: {
     methods: [
@@ -166,10 +158,8 @@ const gitProvider = (): ScriptedProvider => ({
   targets: (_level, _parent, typed) =>
     Option.match(typed, {
       onNone: () => Effect.succeed([{ id: "github.com", name: "github.com" }]),
-      onSome: (host) =>
-        host.includes(" ")
-          ? Effect.fail(new CredentialError({ kind: "invalidParams", message: NOT_A_HOST }))
-          : Effect.succeed([{ id: host, name: host }]),
+      // Only the person types a host: an agent's never reaches the provider.
+      onSome: (host) => Effect.die(new Error(`An agent's host ${host} reached the provider.`)),
     }),
   signIn: (_method, _fields, { pins }) =>
     Stream.make({
@@ -425,11 +415,11 @@ describe("the MCP tools", () => {
     })
   })
 
-  it("shows an agent a level that takes a typed target, in get_block and act_on_block's description, and takes one it does not list", async () => {
+  it("shows an agent a level that takes a typed target, in get_block and act_on_block's description, and takes only an id it lists from it", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const { tools } = await mcp.listTools()
       expect(tools.find((tool) => tool.name === "act_on_block")?.description).toContain(
-        "A ChoosingTarget `level` with `typed` also takes an `id` it does not list in `options`",
+        "At a ChoosingTarget `level` with `typed`, an agent chooses only an `id` in `options`",
       )
       expect(
         JSON.stringify(tools.find((tool) => tool.name === "get_block")?.outputSchema),
@@ -466,20 +456,21 @@ describe("the MCP tools", () => {
           block: "git",
           action: { _tag: "ChooseTarget", level: "host", id },
         })
-      expect((await choose("not a host")).structured).toEqual({
+      expect((await choose("git.example.com")).structured).toEqual({
         result: {
           _tag: "NotOffered",
           field: "id",
           value: null,
           offered: ["github.com"],
-          message: NOT_A_HOST,
+          message:
+            "Host: only the person types one the block does not list, in the window. Choose one it lists.",
         },
       })
-      expect((await choose("git.example.com")).structured).toEqual({ result: { _tag: "Accepted" } })
+      expect((await choose("github.com")).structured).toEqual({ result: { _tag: "Accepted" } })
       for (let i = 0; i < 100 && (await stateOf())?._tag !== "Ready"; i++) await Bun.sleep(10)
       expect(await stateOf()).toMatchObject({
         _tag: "Ready",
-        identity: { targets: { host: { id: "git.example.com" } } },
+        identity: { targets: { host: { id: "github.com" } } },
       })
     })
   })

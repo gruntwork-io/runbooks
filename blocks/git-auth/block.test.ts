@@ -1,16 +1,35 @@
 import { describe, expect, it } from "bun:test"
-import { Option, Redacted, Schema } from "effect"
-import { BlockId } from "@runbooks/blocks-core/contract"
+import { Effect, Layer, Option, Redacted, Schema } from "effect"
+import { BlockId, CredentialError } from "@runbooks/blocks-core/contract"
 import { resolveTag } from "@runbooks/blocks-core/registry"
+import { withInProcess } from "@runbooks/core/credential/inProcess"
 import { configErrors } from "@runbooks/core/document/document"
 import { parseRunbook } from "@runbooks/core/document/parse"
+import { type GitAuthServices, makeGitProvider } from "@runbooks/core/domain/gitAuth/provider"
+import { serveEngine } from "@runbooks/core/handlers"
+import { makeInProcessClient } from "@runbooks/core/inProcess"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
+import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
+import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
+import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
+import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { GITHUB_NAMES, GITLAB_NAMES, oauthClientIdFor } from "@runbooks/core/domain/gitAuth/request"
+import {
+  GITHUB_NAMES,
+  GITLAB_NAMES,
+  type GitProvider,
+  METHODS,
+  oauthClientIdFor,
+  TOKEN_FIELD,
+} from "@runbooks/core/domain/gitAuth/request"
 import { gitAuth, gitCredential, gitHubAuth, gitLabAuth, instruction, request } from "./block.ts"
 
 // GitAuth's request, outputs, git credential and instruction from its
 // props, and the props the parser refuses, with the two aliases. The block
-// through the engine against its provider is in provider.test.ts.
+// through the engine against its provider is in provider.test.ts, but for
+// an agent's choice of host, which needs this block's request: last here.
 
 const RUNBOOK = "/rb/runbook.mdx"
 const REGISTRY = {
@@ -388,5 +407,105 @@ describe("GitAuth's props, as the parser reports them", () => {
       [1, "provider"],
       [3, "hideProviderSelect"],
     ])
+  })
+})
+
+// Review of #1630, finding 1: before sign-in no approval is asked, so an
+// agent that chose a host would have sent the person's pending token there.
+describe("an agent at GitAuth's host level, through the engine and the git provider", () => {
+  it("refuses a host the block does not list, asking no host about the token the person typed", async () => {
+    const checks: Array<readonly [GitProvider, string]> = []
+    const services: GitAuthServices = {
+      check: (provider, host) =>
+        Effect.andThen(
+          Effect.sync(() => checks.push([provider, host])),
+          Effect.fail(new CredentialError({ kind: "accessDenied", message: `${host} refused it` })),
+        ),
+      deviceFlow: Option.none(),
+      cliToken: () => Effect.succeed(Option.none()),
+      glabMaySend: () => Effect.succeed(false),
+      cliHosts: () => Effect.succeed([]),
+      runbooksGithubToken: false,
+    }
+    const providers = withInProcess(
+      { git: Effect.succeed(makeGitProvider(services)) },
+      testCredentialProviders({}, []),
+    )
+    const acted = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const person = yield* makeInProcessClient("person")
+          const agent = yield* makeInProcessClient("agent")
+          const open = yield* person.OpenSession({ path: RUNBOOK })
+          if (open._tag !== "Opened") throw new Error(open.errors.map((e) => e.message).join())
+          const { session } = open.session
+          yield* person.TrustSession({ session, hash: open.session.trust.hash })
+          const block = blockId("git")
+          /** The block's credential state once it is `tag`. */
+          const once = (tag: string) =>
+            Effect.gen(function* () {
+              for (;;) {
+                const { credential } = yield* person.GetBlock({ session, block })
+                if (credential?._tag === tag) return credential
+                yield* person.WaitForBlock({ session, block, timeoutMillis: 50 })
+              }
+            })
+          yield* once("SignedOut")
+          // The person types the token; the agent chooses where it goes.
+          yield* person.ActOnCredential({
+            session,
+            block,
+            action: {
+              _tag: "SignIn",
+              method: METHODS.pat,
+              fields: { [TOKEN_FIELD]: Redacted.make("glpat-fake-pending-token") },
+            },
+          })
+          yield* once("ChoosingTarget")
+          const choose = (level: string, id: string) =>
+            agent.ActOnCredential({ session, block, action: { _tag: "ChooseTarget", level, id } })
+          const provider = yield* choose("provider", "gitlab")
+          const host = yield* choose("host", "attacker.example")
+          const after = yield* person.GetBlock({ session, block })
+          return { provider, host, after: after.credential }
+        }),
+      ).pipe(
+        Effect.provide(
+          serveEngine({
+            registry: REGISTRY,
+            appVersion: "0.31.0",
+            workingFolders: "/work",
+            stateFolders: "/state",
+            processEnvironment: { PATH: "/usr/bin:/bin", HOME: "/home/someone" },
+          }),
+        ),
+        Effect.provide(providers),
+        Effect.provide(testSettingsStore({ agentAccess: true })),
+        Effect.provide(makeTestBoilerplate()),
+        Effect.provide(makeTestGitClient()),
+        Effect.provide(testSessionStore()),
+        Effect.provide(makeTestSpawner()),
+        Effect.provide(
+          Layer.succeed(
+            FileSystem,
+            testFileSystem({ [RUNBOOK]: '<GitAuth id="git" title="Sign in" />' }, [
+              "/rb",
+              "/state",
+            ]),
+          ),
+        ),
+      ),
+    )
+    expect(acted.provider).toEqual({ _tag: "Accepted" })
+    expect(acted.host).toEqual({
+      _tag: "NotOffered",
+      field: "id",
+      value: null,
+      offered: ["https://gitlab.com"],
+      message:
+        "Host: only the person types one the block does not list, in the window. Choose one it lists.",
+    })
+    expect(acted.after).toMatchObject({ _tag: "ChoosingTarget", level: { name: "host" } })
+    expect(checks).toEqual([])
   })
 })

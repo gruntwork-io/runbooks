@@ -35,7 +35,9 @@
  *   does not list goes to the provider's `targets` as `typed`, within the
  *   action and bounded as any call: the one target it answers is chosen,
  *   and its error, or any other answer, is a NotOffered with its words,
- *   which leaves the block as it was. Text over MAX_TYPED_TARGET, or with
+ *   which leaves the block as it was. Only the person types: an agent's
+ *   id the level does not list is NotOffered, whatever the block's state,
+ *   before any call about it. Text over MAX_TYPED_TARGET, or with
  *   a lone surrogate, is refused before any call. A NotOffered for a typed
  *   id never echoes it: it may be a token pasted by mistake. A Ready block
  *   lists the level first, in the action too, to tell an id it lists from
@@ -121,7 +123,7 @@ import type { CredentialStore } from "./credentialStore.ts"
 import type { SavedCredential } from "./sessionStore.ts"
 import type { CredentialHandle } from "./env.ts"
 import { type Held, hold, redacted } from "./held.ts"
-import type { ActResult, EngineEvent } from "./protocol.ts"
+import type { ActResult, EngineEvent, Origin } from "./protocol.ts"
 
 /** Starting a plugin's binary and checking its hash, on top of what the credential client may take. */
 const START_MARGIN_MILLIS = 10_000
@@ -561,13 +563,24 @@ export interface Credentials {
    */
   readonly restart: (index: number) => Effect.Effect<void>
   readonly begin: (started: ReadonlyArray<number>, open: OpenProvider) => Effect.Effect<void>
-  /** What `act` would refuse `action` with now, before it moves the block: undefined if it takes it. */
-  readonly refusal: (index: number, action: CredentialAction) => ActResult | undefined
-  /** Takes an action from a client. Holds the session lock: a sign-out waits for the provider. */
+  /**
+   * What `act` would refuse `action` from a caller of `origin` with now,
+   * before it moves the block: undefined if it takes it.
+   */
+  readonly refusal: (
+    index: number,
+    action: CredentialAction,
+    origin: Origin,
+  ) => ActResult | undefined
+  /**
+   * Takes an action from a client, a caller of `origin`. Holds the session
+   * lock: a sign-out waits for the provider.
+   */
   readonly act: (
     index: number,
     action: CredentialAction,
     open: OpenProvider,
+    origin: Origin,
   ) => Effect.Effect<ActResult>
   /** Whether the block takes any action now. */
   readonly acts: (index: number) => boolean
@@ -1212,15 +1225,23 @@ export function makeCredentials(
 
   /**
    * An id `level` does not list: refused, unless the level takes a typed
-   * target (`Level.typed`) and `typedTextIssue` finds nothing wrong with
-   * it, which the provider then checks.
+   * target (`Level.typed`), the person typed it, and `typedTextIssue`
+   * finds nothing wrong with it, which the provider then checks. An
+   * agent's is refused: at GitAuth's host level, before sign-in, the
+   * provider would send the person's token to the host it named.
    */
   const unlisted = (
     level: Level,
     id: string,
     offered: ReadonlyArray<string>,
+    origin: Origin,
   ): { readonly refused: ActResult } | { readonly typed: string } => {
     if (level.typed === undefined) return { refused: notOffered("id", id, offered) }
+    if (origin === "agent")
+      return typedRefused(
+        offered,
+        `${level.label}: only the person types one the block does not list, in the window. Choose one it lists.`,
+      )
     const issue = typedTextIssue(level, id)
     return issue === undefined ? { typed: id } : typedRefused(offered, issue)
   }
@@ -1273,6 +1294,7 @@ export function makeCredentials(
     state: ChoosingTarget,
     level: string,
     id: string | null,
+    origin: Origin,
   ):
     | { readonly refused: ActResult }
     | { readonly option: Target | null }
@@ -1285,7 +1307,7 @@ export function makeCredentials(
         ? { option: null }
         : { refused: notOffered("id", id, offered) }
     const option = state.options.find((candidate) => candidate.id === id)
-    return option === undefined ? unlisted(state.level, id, offered) : { option }
+    return option === undefined ? unlisted(state.level, id, offered, origin) : { option }
   }
 
   /**
@@ -1345,7 +1367,11 @@ export function makeCredentials(
    * only once the provider lists them, after, as is an id typed at a level
    * that takes one.
    */
-  const refusalOf = (credential: Credential, action: CredentialAction): ActResult | undefined => {
+  const refusalOf = (
+    credential: Credential,
+    action: CredentialAction,
+    origin: Origin,
+  ): ActResult | undefined => {
     const { state, opened } = credential
     // Waiting for a source's block, it shows no state, as a block that has not started.
     if (credential.waiting !== undefined)
@@ -1361,7 +1387,7 @@ export function makeCredentials(
       case "ChooseTarget":
         // `takes` lets ChooseTarget through in these two states alone.
         if (state._tag === "ChoosingTarget")
-          return refused(offeredChoice(state, action.level, action.id))
+          return refused(offeredChoice(state, action.level, action.id, origin))
         if (state._tag === "Ready")
           return refused(changeableLevel(credential, opened.value, action.level, action.id))
         return undefined
@@ -1384,9 +1410,10 @@ export function makeCredentials(
     state: ChoosingTarget,
     level: string,
     id: string | null,
+    origin: Origin,
   ) =>
     Effect.gen(function* () {
-      const choice = offeredChoice(state, level, id)
+      const choice = offeredChoice(state, level, id, origin)
       if ("refused" in choice) return choice.refused
       let option: Target | null
       if ("typed" in choice) {
@@ -1429,15 +1456,16 @@ export function makeCredentials(
   /**
    * The target `id` names at a Ready block's level that takes a typed
    * target, before the block moves: listed now, so an id the level lists is
-   * chosen as one listed, and any other is checked as typed; or why it is
-   * not offered, which the listing's error is too. A defect stays one, as
-   * in typedTarget.
+   * chosen as one listed, and any other the person typed is checked as
+   * typed; or why it is not offered, which the listing's error is too. A
+   * defect stays one, as in typedTarget.
    */
   const listedOrTyped = (
     opened: Opened,
     level: Level,
     parent: Option.Option<string>,
     id: string,
+    origin: Origin,
   ): Effect.Effect<{ readonly refused: ActResult } | { readonly option: Target }> =>
     Effect.gen(function* () {
       const listed = yield* Effect.result(
@@ -1447,7 +1475,7 @@ export function makeCredentials(
       const offered = listed.success.map((candidate) => candidate.id)
       const option = listed.success.find((candidate) => candidate.id === id)
       if (option !== undefined) return { option }
-      const choice = unlisted(level, id, offered)
+      const choice = unlisted(level, id, offered, origin)
       if ("refused" in choice) return choice
       return yield* typedTarget(opened, level, parent, choice.typed, offered)
     })
@@ -1464,6 +1492,7 @@ export function makeCredentials(
     state: Ready,
     name: string,
     id: string | null,
+    origin: Origin,
   ) =>
     Effect.gen(function* () {
       const { pins } = requestOf(credential)
@@ -1480,7 +1509,7 @@ export function makeCredentials(
       )
       const parent = parentOf(levels, level, before, pins)
       if (id !== null && level.typed !== undefined) {
-        const checked = yield* listedOrTyped(opened, level, parent, id)
+        const checked = yield* listedOrTyped(opened, level, parent, id, origin)
         const moved = movedSince(credential, state)
         if (moved !== undefined) return moved
         if ("refused" in checked) return checked.refused
@@ -1587,7 +1616,7 @@ export function makeCredentials(
   return {
     stateOf: (index) => at(index).state,
 
-    refusal: (index, action) => refusalOf(at(index), action),
+    refusal: (index, action, origin) => refusalOf(at(index), action, origin),
 
     waitingFor: (index) => at(index).waiting,
 
@@ -1624,10 +1653,10 @@ export function makeCredentials(
       )
     },
 
-    act: (index, action, open) =>
+    act: (index, action, open, origin) =>
       Effect.gen(function* () {
         const credential = at(index)
-        const refused = refusalOf(credential, action)
+        const refused = refusalOf(credential, action, origin)
         if (refused !== undefined) return refused
         if (action._tag === "CheckAgain") return yield* checkAgain(credential, open)
         const { state, opened } = credential
@@ -1667,9 +1696,23 @@ export function makeCredentials(
           }
           case "ChooseTarget":
             if (state._tag === "ChoosingTarget")
-              return yield* chooseOffered(credential, provider, state, action.level, action.id)
+              return yield* chooseOffered(
+                credential,
+                provider,
+                state,
+                action.level,
+                action.id,
+                origin,
+              )
             if (state._tag === "Ready")
-              return yield* changeTarget(credential, provider, state, action.level, action.id)
+              return yield* changeTarget(
+                credential,
+                provider,
+                state,
+                action.level,
+                action.id,
+                origin,
+              )
             break
           case "Cancel":
             yield* signOut(
