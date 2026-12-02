@@ -19,7 +19,7 @@
  */
 import { readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
-import { Effect, Result } from "effect"
+import { Effect, Predicate, Result } from "effect"
 import { type Registry, resolveNode } from "@runbooks/blocks-core/registry"
 import type { TestCaseReport } from "@runbooks/cli/contract"
 import { kindOf, parseTestFile, type TestFile } from "@runbooks/cli/testFile"
@@ -28,6 +28,9 @@ import { parseRunbook } from "@runbooks/core/document/parse"
 
 /** Where the repository's own runbook tests are, from its root. */
 const TEST_FILE_FOLDERS: ReadonlyArray<string> = ["testdata", "blocks"]
+
+/** Where testing.mdx says how a test runs a block against stand-in tools and fakes. */
+const STAND_INS_DOCS = "https://runbooks.gruntwork.io/authoring/testing/#test-case-environment"
 
 /** A step that skips a block it shouldn't, or a test file the check can't read. */
 export type SkipProblem =
@@ -50,22 +53,27 @@ export type SkipProblem =
       readonly block: string
       readonly tag: string
     }
-  | { readonly kind: "unreadable"; readonly file: string; readonly why: string }
+  | {
+      /** A test file the check can't read, or whose runbook doesn't open or can't be read. */
+      readonly kind: "unreadable"
+      readonly file: string
+      /** What is wrong, starting where: the test file, or its line. */
+      readonly message: string
+    }
 
 /** What a problem says to the author, and what to change. */
 export function skipMessage(problem: SkipProblem): string {
   switch (problem.kind) {
     case "notSignIn": {
-      const what =
-        problem.tag === undefined
-          ? `"${problem.block}", which the runbook doesn't have,`
-          : `<${problem.tag}> "${problem.block}", which isn't a sign-in block,`
-      return `${problem.file}: test "${problem.test}", step ${problem.step}: expect: skip of ${what} doesn't run it and checks nothing. Run it with what it expects, leave it out of the steps, or, where it waits for a sign-in block that finds no login, expect blocked.`
+      const step = `${problem.file}: test "${problem.test}", step ${problem.step}`
+      if (problem.tag === undefined)
+        return `${step}: expect: skip of "${problem.block}", which the runbook doesn't have, checks nothing. Name a block the runbook has.`
+      return `${step}: expect: skip of <${problem.tag}> "${problem.block}", which isn't a sign-in block, doesn't run it and checks nothing. Run it with what it expects, giving it stand-ins for the tools it calls and fakes for what it reaches (${STAND_INS_DOCS}), leave it out of the steps, or, where it waits for a sign-in block that finds no login, expect blocked.`
     }
     case "neverRuns":
       return `${problem.file}: test "${problem.test}", step ${problem.step}: expect: skip of <${problem.tag}> "${problem.block}", which a test never runs, checks nothing. Expect ready, which checks that it would run, or, where it waits, blocked.`
     case "unreadable":
-      return `${problem.file}: ${problem.why}`
+      return problem.message
   }
 }
 
@@ -86,7 +94,7 @@ export function writtenSkips(
       {
         kind: "unreadable",
         file,
-        why: `its runbook doesn't open, so the check can't tell which blocks sign in: ${configErrors(
+        message: `${file}: its runbook doesn't open, so the check can't tell which blocks sign in: ${configErrors(
           parsed,
         )
           .map((error) => error.message)
@@ -94,7 +102,9 @@ export function writtenSkips(
       },
     ]
   const decoded = Effect.runSync(Effect.result(parseTestFile(file, testFile)))
-  if (Result.isFailure(decoded)) return [{ kind: "unreadable", file, why: decoded.failure.message }]
+  // Its message starts with the file, at the line.
+  if (Result.isFailure(decoded))
+    return [{ kind: "unreadable", file, message: decoded.failure.message }]
   const { blocks } = parsed.document
   return decoded.success.tests.flatMap((test) =>
     (test.steps ?? []).flatMap((step, index): ReadonlyArray<SkipProblem> => {
@@ -151,8 +161,12 @@ export function repositorySkips(
     let text: string
     try {
       text = readFileSync(runbook, "utf8")
-    } catch {
-      return [{ kind: "unreadable", file, why: "it has no runbook.mdx next to it." } as const]
+    } catch (error) {
+      const message =
+        Predicate.hasProperty(error, "code") && error.code === "ENOENT"
+          ? `${file}: it has no runbook.mdx next to it.`
+          : `${file}: its runbook.mdx can't be read: ${error instanceof Error ? error.message : String(error)}`
+      return [{ kind: "unreadable", file, message } as const]
     }
     return writtenSkips(registry, appVersion, file, readFileSync(path.join(root, file), "utf8"), {
       path: runbook,

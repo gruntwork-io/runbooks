@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Effect, Schema } from "effect"
 import * as registry from "@runbooks/blocks"
+import { appVersion } from "@runbooks/cli/appVersion"
 import { TestReport, type TestCaseReport } from "@runbooks/cli/contract"
 import { parseTestFile } from "@runbooks/cli/testFile"
 import {
@@ -16,7 +17,8 @@ import {
 } from "./skips.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
-const VERSION: string = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")).version
+/** The version `runbooks test` opens a runbook as. */
+const VERSION = appVersion()
 
 /** A runbook with a sign-in block and a Command that reads it. */
 const RUNBOOK = [
@@ -48,7 +50,22 @@ describe("a test file's skips", () => {
 
   it("may not skip any other block, saying which and what to write instead", () => {
     expect(check(skipping("aws", "deploy"))).toEqual([
-      'rb/runbook_test.yml: test "no login", step 2: expect: skip of <Command> "deploy", which isn\'t a sign-in block, doesn\'t run it and checks nothing. Run it with what it expects, leave it out of the steps, or, where it waits for a sign-in block that finds no login, expect blocked.',
+      'rb/runbook_test.yml: test "no login", step 2: expect: skip of <Command> "deploy", which isn\'t a sign-in block, doesn\'t run it and checks nothing. Run it with what it expects, giving it stand-ins for the tools it calls and fakes for what it reaches (https://runbooks.gruntwork.io/authoring/testing/#test-case-environment), leave it out of the steps, or, where it waits for a sign-in block that finds no login, expect blocked.',
+    ])
+  })
+
+  it("checks each test case's steps, not only the first's", () => {
+    const testFile = [
+      skipping("aws"),
+      "  - name: deployed",
+      "    steps:",
+      "      - block: deploy",
+      "        expect: skip",
+    ].join("\n")
+    expect(check(testFile)).toEqual([
+      expect.stringMatching(
+        /^rb\/runbook_test\.yml: test "deployed", step 1: expect: skip of <Command> "deploy"/u,
+      ),
     ])
   })
 
@@ -64,9 +81,9 @@ describe("a test file's skips", () => {
     ])
   })
 
-  it("may not skip a block the runbook doesn't have", () => {
+  it("may not skip a block the runbook doesn't have, saying to name one it has", () => {
     expect(check(skipping("gone"))).toEqual([
-      'rb/runbook_test.yml: test "no login", step 1: expect: skip of "gone", which the runbook doesn\'t have, doesn\'t run it and checks nothing. Run it with what it expects, leave it out of the steps, or, where it waits for a sign-in block that finds no login, expect blocked.',
+      'rb/runbook_test.yml: test "no login", step 1: expect: skip of "gone", which the runbook doesn\'t have, checks nothing. Name a block the runbook has.',
     ])
   })
 
@@ -79,6 +96,21 @@ describe("a test file's skips", () => {
     expect(check(skipping("gh-auth", "ship"), runbook)).toEqual([
       expect.stringContaining('step 2: expect: skip of <Command> "ship"'),
     ])
+    // Written as its id: the runner reads gh_auth as the block written gh-auth.
+    expect(check(skipping("gh_auth", "ship"), runbook)).toEqual([
+      expect.stringContaining('step 2: expect: skip of <Command> "ship"'),
+    ])
+  })
+
+  it("reads a step of an id two blocks have as the first, as the runner runs it", () => {
+    const runbook = [
+      "# Ship",
+      '<Command id="ship" title="Ship" command="true" />',
+      '<GitHubAuth id="ship" title="Sign in to GitHub" />',
+    ].join("\n\n")
+    expect(check(skipping("ship"), runbook)).toEqual([
+      expect.stringContaining('step 1: expect: skip of <Command> "ship"'),
+    ])
   })
 
   it("can't be checked when the runbook doesn't open, and says so", () => {
@@ -89,9 +121,11 @@ describe("a test file's skips", () => {
     ])
   })
 
-  it("can't be checked when it doesn't decode, and says why", () => {
+  it("can't be checked when it doesn't decode, and says why, at its line", () => {
     expect(check("version: 1\ntests:\n  - name: a\n    step: []\n")).toEqual([
-      expect.stringContaining("tests[0].step: there is no key step here"),
+      expect.stringMatching(
+        /^rb\/runbook_test\.yml:4:5: tests\[0\]\.step: there is no key step here/u,
+      ),
     ])
   })
 })
@@ -132,6 +166,17 @@ describe("the repository's test files", () => {
     mkdirSync(path.join(root, "blocks"))
     expect(repositorySkips(registry, VERSION, root).map(skipMessage)).toEqual([
       "testdata/alone/runbook_test.yml: it has no runbook.mdx next to it.",
+    ])
+  })
+
+  it("can't be checked when its runbook can't be read, and says why, not that it has none", () => {
+    fixture("testdata/folder", skipping("deploy"), null)
+    mkdirSync(path.join(root, "testdata/folder/runbook.mdx"))
+    mkdirSync(path.join(root, "blocks"))
+    expect(repositorySkips(registry, VERSION, root).map(skipMessage)).toEqual([
+      expect.stringMatching(
+        /^testdata\/folder\/runbook_test\.yml: its runbook\.mdx can't be read: .*EISDIR/u,
+      ),
     ])
   })
 
