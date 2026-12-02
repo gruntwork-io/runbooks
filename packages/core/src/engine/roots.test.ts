@@ -237,7 +237,12 @@ describe("a clone's target", () => {
         expect(rb.seen.get("read")?.cwd).toBe(repository)
         expect(rb.seen.get("read")?.paths).toEqual({ target: `${repository}/README.md` })
         expect(rb.seen.get("read")?.repository).toEqual(
-          Option.some({ block: blockId("clone"), path: repository, remoteUrl: Option.none() }),
+          Option.some({
+            block: blockId("clone"),
+            path: repository,
+            remoteUrl: Option.none(),
+            branch: Option.none(),
+          }),
         )
         expect(yield* rb.run("escape")).toEqual(outside("repository", repository, "../secret"))
       }),

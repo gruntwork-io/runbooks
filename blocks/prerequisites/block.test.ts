@@ -875,6 +875,7 @@ describe("its time limits", () => {
   const input = {
     cwd: "/work/s",
     env: { PATH: Redacted.make("/usr/bin") },
+    envSources: new Map(),
     pathNotRead: Option.none(),
   }
   const timed = <A, E>(run: Effect.Effect<A, E, ProcessSpawner>, on: Computer, after: number) =>

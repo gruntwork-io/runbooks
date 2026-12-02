@@ -527,6 +527,13 @@ export interface RepositoryRef {
   readonly block: BlockId
   readonly path: string
   readonly remoteUrl: Option.Option<string>
+  /**
+   * The branch the repository was on when the run that made or took it
+   * ended, as that run said (`TaskEvent` `CheckedOut`): the branch a clone
+   * checked out, or a local checkout's. None when the run said none, as on
+   * a detached HEAD: a clone of a tag or a commit.
+   */
+  readonly branch: Option.Option<string>
 }
 
 /**
@@ -628,6 +635,14 @@ export interface TaskInput<N extends string = never> extends TaskReads {
   readonly repository: Option.Option<RepositoryRef>
   readonly gitCredential: Option.Option<GitCredentialRef>
   /**
+   * The block that gave each variable of `env` a block gave, by name: a
+   * block `envFrom` names, a run's `$RUNBOOK_ENV` or a sign-in's. A
+   * variable of the base environment, or of the block's own `env`, has
+   * none. A run that fails for a token it read from `env` names the block
+   * it came from (`TaskFailed.credential`).
+   */
+  readonly envSources: ReadonlyMap<string, BlockId>
+  /**
    * Why `env`'s PATH is the one from before, when the block asks for PATH
    * to be read again (`TaskBlock.freshPath`) and the read failed or didn't
    * finish in time. None when the read ended well, when the entry point
@@ -694,6 +709,13 @@ export type TaskEvent<K extends string, F = never> =
    * then sends it with the block's view, however the run ended.
    */
   | { readonly _tag: "Findings"; readonly findings: F }
+  /**
+   * The branch the repository the run makes or takes is on, for a task
+   * that names its folder with `repository`; a later one replaces it. The
+   * engine gives it with the repository to the tasks that name this one
+   * (`RepositoryRef.branch`). A run on a detached HEAD gives none.
+   */
+  | { readonly _tag: "CheckedOut"; readonly branch: string }
 
 /** The exit code that makes a run a warning. */
 const WARNING_EXIT_CODE = 2

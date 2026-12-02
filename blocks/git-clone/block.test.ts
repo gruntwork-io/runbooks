@@ -1434,6 +1434,7 @@ describe("a clone", () => {
       values: new Map([["gitUrl", Redacted.make<FieldValue>(REPO_URL)]]),
       outputs: new Map(),
       files: new Map(),
+      envSources: new Map(),
       pathNotRead: Option.none(),
       existingFolder: Option.none(),
     }
@@ -2433,6 +2434,7 @@ describe("the token a clone sends", () => {
       values: new Map([["gitUrl", Redacted.make<FieldValue>(url)]]),
       outputs: new Map(),
       files: new Map(),
+      envSources: new Map(),
       pathNotRead: Option.none(),
       existingFolder: Option.none(),
     }
@@ -2646,7 +2648,12 @@ describe("a resumed GitClone's check (checkResumed)", () => {
           repository:
             folder === undefined
               ? Option.none()
-              : Option.some({ block: blockId("repo"), path: folder, remoteUrl: Option.none() }),
+              : Option.some({
+                  block: blockId("repo"),
+                  path: folder,
+                  remoteUrl: Option.none(),
+                  branch: Option.none(),
+                }),
         },
       ).pipe(Effect.provide(Layer.merge(Layer.succeed(FileSystem, served), git.spawner))),
     )
