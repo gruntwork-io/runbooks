@@ -117,6 +117,12 @@ const lookup = (variables: Record<string, unknown>, at: string): string | undefi
   return typeof value === "string" ? value : JSON.stringify(value)
 }
 
+/** A render that never ends while `when` holds of its variables, and how many were stopped. */
+interface Hang {
+  readonly when: (variables: Record<string, unknown>) => boolean
+  stopped: number
+}
+
 /**
  * The boilerplate CLI, stood in for over the in-memory file system: each file
  * in the template folder but its config, with each `{{ .a.b }}` filled in, at
@@ -129,6 +135,7 @@ const renderer = (
   fails?: string,
   links: Readonly<Record<string, string>> = {},
   linkTable: Record<string, string> = {},
+  hangs?: Hang,
 ) => {
   const calls: Rendered[] = []
   const shape: BoilerplateRendererShape = {
@@ -160,6 +167,14 @@ const renderer = (
           }
         calls.push({ templateDir, outputDir, variables, files, copied, readRoot, read })
         if (fails !== undefined) return yield* new RenderError({ message: fails })
+        if (hangs?.when(variables) === true)
+          return yield* Effect.never.pipe(
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                hangs.stopped++
+              }),
+            ),
+          )
         const fill = (text: string) =>
           text.replaceAll(
             /\{\{\s*\.([\w.]+)\s*\}\}/g,
@@ -197,6 +212,8 @@ interface Options {
   readonly trust?: boolean
   /** The renderer fails, with this message. */
   readonly renderFails?: string
+  /** The renderer never ends a render while `when` holds, until it is stopped. */
+  readonly renderHangs?: Hang
   /** The renderer renders these symbolic links too, each by its path in the output folder to the path it leads to. */
   readonly renderLinks?: Readonly<Record<string, string>>
   /** The saved sessions: a second session on the same one resumes the first. */
@@ -235,7 +252,13 @@ const withSession = <A>(
 ): Promise<A> => {
   const linkTable: Record<string, string> = {}
   const fs = options.fs ?? fileSystemOf(runbook, options.files, linkTable)
-  const { shape, calls } = renderer(fs, options.renderFails, options.renderLinks, linkTable)
+  const { shape, calls } = renderer(
+    fs,
+    options.renderFails,
+    options.renderLinks,
+    linkTable,
+    options.renderHangs,
+  )
   return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -948,6 +971,62 @@ describe("Template's Generate", () => {
       "logo.png": { hex: "8900ff0a", executable: false },
       "run.sh": { hex: Buffer.from("echo hi\n").toString("hex"), executable: true },
     })
+  })
+
+  // The human's ruling of 2026-12-02 (3): "Add a time limit, matching the
+  // command preview's."
+  const TOOK_TOO_LONG = `The template took over ${LIMITS.previewTimeLimitMillis / 1000} seconds to render, so Runbooks stopped it.`
+  /** A render of VpcName "slow" hangs, the first `times` of them. */
+  const slow = (times: number): Hang => {
+    let left = times
+    return { when: (variables) => variables["VpcName"] === "slow" && left-- > 0, stopped: 0 }
+  }
+
+  it("stops a render past the command preview's time limit, and fails the run, writing nothing", async () => {
+    // The run's render hangs. The next files' render, which the engine
+    // starts once the block has run, even to a failure, doesn't.
+    const hang = slow(1)
+    const [status, generated, took] = await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.set("vpc", { VpcName: "slow" })
+          const started = performance.now()
+          const ended = yield* s.run("vpc")
+          return [ended, yield* s.fs.exists(generatedOf(s)), performance.now() - started] as const
+        }),
+      { files: VPC, renderHangs: hang },
+    )
+    expect(status).toMatchObject({
+      _tag: "Failed",
+      error: { _tag: "TaskFailed", message: TOOK_TOO_LONG },
+    })
+    expect(generated).toBe(false)
+    expect(hang.stopped).toBe(1)
+    // Not before the limit: a timer may fire a millisecond or so early.
+    expect(took).toBeGreaterThan(LIMITS.previewTimeLimitMillis - 50)
+  })
+
+  it("stops the next files' render past the command preview's time limit, and shows why", async () => {
+    const hang = slow(1)
+    const shown = await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("vpc")
+          yield* s.set("vpc", { VpcName: "slow" })
+          for (let tries = 0; tries < 5000; tries++) {
+            const view = yield* s.client.GetSession({ session: s.session })
+            const next = view.shown.find(({ index }) => index === 0)?.nextFiles
+            if (next?._tag === "Failed") return next
+            yield* Effect.sleep("1 millis")
+          }
+          return undefined
+        }),
+      { files: VPC, renderHangs: hang },
+    )
+    expect(shown).toEqual({ _tag: "Failed", message: TOOK_TOO_LONG })
+    expect(hang.stopped).toBe(1)
   })
 
   it("fails with the renderer's reason, writing nothing, when the template cannot be rendered", async () => {

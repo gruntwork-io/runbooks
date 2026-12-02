@@ -111,7 +111,11 @@ An agent's Update writes the file only as `<Template>`'s does: what you approve,
 </TemplateInline>
 `````
 
-A template that can't be rendered fails the block with Boilerplate's reason, each value and output the template reads `<redacted>` in it. A template that never ends runs until you cancel the block, or a test's time limit stops it.
+A template that can't be rendered fails the block with Boilerplate's reason, each value and output the template reads `<redacted>` in it.
+
+{/* The human's ruling of 2026-12-02 (3): "Add a time limit, matching the command preview's." */}
+
+A render that takes over 2 seconds is stopped, as the preview's is, and the block fails, saying the render took too long. That holds for Generate, for Update, and for the check of what Update would change.
 
 <Aside type="caution">
 The file stays inside its folder:

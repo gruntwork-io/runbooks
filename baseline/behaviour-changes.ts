@@ -1,5 +1,5 @@
 /**
- * The twenty-three behaviour changes the rulings make (nine on 2026-11-23,
+ * The twenty-four behaviour changes the rulings make (nine on 2026-11-23,
  * open decision 9's, the refused `<style>` of 2026-11-26, watch mode's
  * `--disable-live-file-reload` of 2026-11-27, decision 12's MCP tools,
  * ruling 4's agent run of an unsubmitted form's reader, the form
@@ -8,8 +8,8 @@
  * title of 2026-11-29, Template's Generate and GitClone's local checkout, which the ruling of 2026-11-29 that
  * every listed behaviour change stays keeps, and glab's ca_cert harvest,
  * the gh and glab degraded sign-in and the recent hosts, which the ruling
- * of 2026-12-01 drops, and the local pages' storage per session of
- * 2026-12-02), applied to the
+ * of 2026-12-01 drops, and the local pages' storage per session and the
+ * template render's time limit, both of 2026-12-02), applied to the
  * baseline fixtures, and the kitchen-sink runbook, that rely on the old
  * behaviour. Each patch in `behaviour-changes/` rewrites one of them.
  * Today's app still runs the originals, so the patches stay out of the
@@ -50,6 +50,7 @@ export type BehaviourChange =
   | "submitStays"
   | "themeInSettings"
   | "pageStoragePerSession"
+  | "templateTimeLimit"
 
 interface Change {
   readonly before: string
@@ -265,6 +266,20 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     before: "A runbook's local pages keep one storage for the runbook, across its sessions",
     after:
       "Each session's local pages have storage of their own: a new session of the runbook (Reset Session, or the next launch after a finished run) starts them empty",
+  },
+  /**
+   * Ruled 2026-12-02 by the human (3): "Add a time limit, matching the
+   * command preview's." Template's render, which runs the boilerplate CLI,
+   * and TemplateInline's are stopped past LIMITS.previewTimeLimitMillis
+   * (packages/core/src/domain/files/renderTimeLimit.ts), for Generate,
+   * Update and the next files the block shows. Today's app has no limit.
+   */
+  templateTimeLimit: {
+    before: "A Template's or TemplateInline's render runs as long as it takes",
+    after:
+      "A render past the command preview's time limit, 2 seconds, is stopped, and the block fails, saying the render took too long",
+    unpinned:
+      "No fixture or old e2e spec renders a template for that long. blocks/template/block.test.ts stops a render that never ends, for a run and for the next files; blocks/template-inline/block.test.ts gives its renderer the limit, and fails a render stopped at it",
   },
 }
 

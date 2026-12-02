@@ -107,6 +107,10 @@ An agent's **Generate**, the block's first run, or its first after a reset, writ
 
 A template that can't be rendered fails the block with the `boilerplate` CLI's reason. Each value and output the template reads is `<redacted>` in it, a sensitive one or not, wherever the CLI quotes it, as given or escaped. A short value, such as `1` or `dev`, is redacted wherever that text appears in the reason.
 
+{/* The human's ruling of 2026-12-02 (3): "Add a time limit, matching the command preview's." */}
+
+A render that takes over 2 seconds, the time limit of a [`<Command>`](/authoring/blocks/command/)'s preview, is stopped, and the block fails, saying the render took too long. That holds for Generate, for Update, and for the check of what Update would change, which shows why instead of the changes.
+
 <Aside type="caution">
 A template may not run anything, or write outside its folder:
 

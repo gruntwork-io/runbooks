@@ -8,13 +8,14 @@ import type { ConfigError } from "@runbooks/core/document/configError"
 import { FileWriteError, RenderError } from "@runbooks/core/errors"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type {
-  BlockView,
-  DocumentBlock,
-  EngineClient,
-  NextFiles,
-  PreviewView,
-  SessionId,
+import {
+  type BlockView,
+  type DocumentBlock,
+  type EngineClient,
+  LIMITS,
+  type NextFiles,
+  type PreviewView,
+  type SessionId,
 } from "@runbooks/core/protocol"
 import {
   BoilerplateRenderer,
@@ -65,6 +66,8 @@ const publisher = defineTask({
 interface Rendered {
   readonly template: string
   readonly variables: Record<string, unknown>
+  /** A bounded render's time limit, which the renderer enforces. */
+  readonly timeLimitMillis?: number
 }
 
 /** What the value at `.a.b` of `variables` is, as a template inserts it, or undefined. */
@@ -79,7 +82,8 @@ const lookup = (variables: Record<string, unknown>, at: string): string | undefi
 
 /**
  * The renderer, stood in for: each `{{ .a.b }}` filled from the variables,
- * as boilerplate does. `{{ fail }}` fails, quoting each value at the top
+ * as boilerplate does. `{{ slow }}` is a render the renderer stopped at
+ * its time limit. `{{ fail }}` fails, quoting each value at the top
  * level, as boilerplate's error may.
  */
 const renderer = () => {
@@ -103,9 +107,21 @@ const renderer = () => {
   const shape: BoilerplateRendererShape = {
     renderFile: () => Effect.die("TemplateInline renders strictly"),
     renderFileStrict: strict,
-    // The preview's render, as strict as Generate's, its text whole.
-    renderPreview: (template, variables) =>
-      Effect.map(strict(template, { ...variables }), (text) => ({ text, length: text.length })),
+    // The bounded render, as strict as `strict`, its text cut at `bounds.maxChars`, as the runtime cuts it.
+    renderPreview: (template, variables, bounds) =>
+      template.includes("{{ slow }}")
+        ? Effect.suspend(() => {
+            calls.push({
+              template,
+              variables: { ...variables },
+              timeLimitMillis: bounds.timeLimitMillis,
+            })
+            return Effect.fail(new RenderError({ message: "took too long", tookTooLong: true }))
+          })
+        : Effect.map(strict(template, { ...variables }), (text) => ({
+            text: text.slice(0, bounds.maxChars),
+            length: text.length,
+          })),
     renderTemplate: () => Effect.die("TemplateInline renders no folder"),
   }
   return { shape, calls }
@@ -544,6 +560,25 @@ describe("TemplateInline's Generate", () => {
     })
   })
 
+  it("writes the whole file, longer than its preview shows", async () => {
+    // A runbook can't hold a template that long, so a value fills it out.
+    const word = "y".repeat(1000)
+    const form = `<Form id="long">\n\`\`\`yaml\n- name: Word\n  type: string\n  default: ${word}\n\`\`\`\n</Form>`
+    const uses = Math.ceil(LIMITS.maxPreviewChars / word.length) + 1
+    const text = await withSession(
+      [
+        form,
+        inline('id="gen" inputsId="long" generateFile', "{{ .inputs.Word }}".repeat(uses)),
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("gen")
+          return yield* s.fs.readFile(`${generatedOf(s)}/template.txt`)
+        }),
+    )
+    expect(text).toBe(`${word.repeat(uses)}\n`)
+  })
+
   it("says a file it wrote again is modified, and names one with no outputPath template.txt", async () => {
     const changes = await withSession(inline('id="gen" generateFile', "a"), (s) =>
       Effect.gen(function* () {
@@ -602,6 +637,30 @@ describe("TemplateInline's Generate", () => {
       },
     })
     expect(written).toBe(false)
+  })
+
+  // The human's ruling of 2026-12-02 (3): "Add a time limit, matching the
+  // command preview's."
+  it("renders within the command preview's time limit, and fails a render stopped at it, writing nothing", async () => {
+    const [status, written, renders] = await withSession(
+      inline('id="gen" generateFile', "{{ slow }}"),
+      (s) =>
+        Effect.gen(function* () {
+          return [yield* s.run("gen"), yield* s.fs.exists(generatedOf(s)), s.renders] as const
+        }),
+    )
+    expect(status).toMatchObject({
+      _tag: "Failed",
+      error: {
+        _tag: "TaskFailed",
+        message: `The template took over ${LIMITS.previewTimeLimitMillis / 1000} seconds to render, so Runbooks stopped it.`,
+      },
+    })
+    expect(written).toBe(false)
+    // Each render of it, the preview's and the run's, within the same limit.
+    const limits = renders.map(({ timeLimitMillis }) => timeLimitMillis)
+    expect(limits.length).toBeGreaterThan(1)
+    expect(limits).toEqual(limits.map(() => LIMITS.previewTimeLimitMillis))
   })
 
   // Each path a value fills shows it redacted (the next test's).

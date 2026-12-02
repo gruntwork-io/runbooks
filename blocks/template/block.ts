@@ -26,6 +26,9 @@
  *   longer renders, each as a `File` event (`writeRendered`). A file that
  *   would leave the folder through a symbolic link, or go into `.git`,
  *   fails the run.
+ * - A render that takes over the command preview's time limit
+ *   (`RENDER_TIME_LIMIT_MILLIS`) is stopped, its CLI with it, and fails the
+ *   run, or shows as the next files' failure.
  * - Only a run writes: neither an open, a resume nor a change of a value
  *   does. Once it has run, the engine renders again as what it reads
  *   changes, and shows what Update would write, change and remove
@@ -59,6 +62,10 @@ import {
   readBoilerplateFile,
 } from "@runbooks/core/domain/boilerplate/formSpec"
 import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
+import {
+  RENDER_TIME_LIMIT_MILLIS,
+  renderTookTooLong,
+} from "@runbooks/core/domain/files/renderTimeLimit"
 import { writeRendered } from "@runbooks/core/domain/files/writeRendered"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
@@ -224,6 +231,11 @@ const renderTemplate = (
               `The template could not be rendered: ${withoutValues(error.message, reads.values, reads.outputs)}`,
             ),
           ),
+          // Stopping the render ends the CLI it runs.
+          Effect.timeoutOrElse({
+            duration: RENDER_TIME_LIMIT_MILLIS,
+            orElse: () => Effect.fail(renderTookTooLong()),
+          }),
         )
     }),
   )

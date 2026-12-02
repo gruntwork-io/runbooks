@@ -44,6 +44,10 @@ import {
 import { templateText } from "@runbooks/blocks-core/form"
 import { templateVariables, withoutValues } from "@runbooks/blocks-core/template"
 import { joinedPath } from "@runbooks/core/domain/boilerplate/formSpec"
+import {
+  RENDER_TIME_LIMIT_MILLIS,
+  renderTookTooLong,
+} from "@runbooks/core/domain/files/renderTimeLimit"
 import { writeRendered } from "@runbooks/core/domain/files/writeRendered"
 import { gitFolderPart } from "@runbooks/core/domain/git/git-folder"
 import { fill, type FillSources } from "@runbooks/core/document/fill"
@@ -231,9 +235,19 @@ const rootOf = (p: TaskProps) =>
   (p.target ?? DEFAULT_TARGET) === "worktree" ? ("repository" as const) : ("generated" as const)
 
 /**
+ * A run's render: strict, as a preview's, stopped at the command preview's
+ * time limit, timed once it has the renderer, and its text whole.
+ */
+const RENDER_BOUNDS = {
+  timeLimitMillis: RENDER_TIME_LIMIT_MILLIS,
+  maxChars: Number.MAX_SAFE_INTEGER,
+}
+
+/**
  * The file's render: its path, filled and checked as written, then the
- * template rendered strictly with the values it reads, written at that
- * path in `into`, the folder the engine gives it.
+ * template rendered strictly with the values it reads, within
+ * `RENDER_BOUNDS`, written at that path in `into`, the folder the engine
+ * gives it.
  */
 const renderFile = Effect.fnUntraced(function* (
   p: TaskProps,
@@ -254,11 +268,13 @@ const renderFile = Effect.fnUntraced(function* (
       ? new PathOutsideRoot({ root: rootOf(p), path: shown, message })
       : failed(message)
   }
-  const text = yield* renderer
-    .renderFileStrict(templateOf(p), templateVariables(reads.values, reads.outputs))
+  const { text } = yield* renderer
+    .renderPreview(templateOf(p), templateVariables(reads.values, reads.outputs), RENDER_BOUNDS)
     .pipe(
       Effect.mapError((error) =>
-        failed(`The template could not be rendered: ${redacted(error.message)}`),
+        error.tookTooLong === true
+          ? renderTookTooLong()
+          : failed(`The template could not be rendered: ${redacted(error.message)}`),
       ),
     )
   const to = joinedPath(into, name)
