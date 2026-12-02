@@ -84,6 +84,15 @@ export { SESSION_NAME_MAX_LENGTH, sessionNameProblem } from "../domain/sessions/
 /** The most a target typed at a level that takes one may be: the window's field takes no more. */
 export { MAX_TYPED_TARGET } from "../credential/provider.ts"
 
+/**
+ * The characters a window marks in a script it draws, by their code points,
+ * and never draws: the rule a next run lists them with
+ * (`NextRunScript.invisible`), so the window marks each one past the
+ * list's `LIMITS.maxInvisibleCharacters` too, and window and engine count
+ * alike.
+ */
+export { INVISIBLE_CHARACTER } from "../document/invisible.ts"
+
 // ---------------------------------------------------------------------------
 // Identifiers and limits
 // ---------------------------------------------------------------------------
@@ -980,7 +989,9 @@ export const NextRunScript = Schema.Struct({
   lines: LineNumber,
   /**
    * Each invisible character in it, in order: the first
-   * `LIMITS.maxInvisibleCharacters`. Empty when it has none.
+   * `LIMITS.maxInvisibleCharacters`. Empty when it has none. A window
+   * counts them from this and `invisibleCut`, and marks every one in the
+   * text it draws itself, by the same rule (`INVISIBLE_CHARACTER`).
    */
   invisible: Schema.Array(InvisibleCharacter).check(
     Schema.isMaxLength(LIMITS.maxInvisibleCharacters),
