@@ -1441,6 +1441,38 @@ describe("a field's template in parts", () => {
     expect(given(entered)).toMatchObject({ Project: "EU" })
   })
 
+  it("rejects an agent's part of a field the person or the block's view sets, as it does the field's value, and takes the person's", () => {
+    const form = formOf(
+      toyFormSpec([
+        ...spec.fields.map((each) => field(each.name, { default: each.default! })),
+        field("checkout", { setBy: "person", default: "/home/{{ .Project }}" }),
+        field("picked", { setBy: "view", default: "{{ .Project }}" }),
+        field("typed", { setBy: "person" }),
+      ]),
+    )
+    // A template the person typed, as well as one the runbook wrote.
+    const typed = enter(form, { typed: "{{ .Project }}/x" }, "person", NONE).form
+    const project = { key: "inputs.Project", value: "chosen" }
+    const agent = enterParts(
+      typed,
+      { checkout: [project], picked: [project], typed: [project] },
+      "agent",
+    )
+    expect(agent.rejected).toEqual({
+      checkout: '"checkout" is set by the person, in the window, not by an agent.',
+      picked: '"picked" is set by the block\'s view in the window, not by an agent.',
+      typed: '"typed" is set by the person, in the window, not by an agent.',
+    })
+    expect(given(agent.form)).toMatchObject({
+      checkout: "/home/acme",
+      picked: "acme",
+      typed: "acme/x",
+    })
+    const person = enterParts(typed, { checkout: [project], typed: [project] })
+    expect(person.rejected).toEqual({})
+    expect(given(person.form)).toMatchObject({ checkout: "/home/chosen", typed: "chosen/x" })
+  })
+
   it("rejects a part of a field it can't enter one in, entering nothing of that field", () => {
     const form = formOf(
       toyFormSpec([
