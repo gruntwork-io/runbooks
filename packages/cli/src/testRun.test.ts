@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Result, Schema } from "effect"
+import { Clock, Deferred, Effect, Result, Schema } from "effect"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { BlockView, DocumentView, RunResult, SessionId } from "@runbooks/core/protocol"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
@@ -53,27 +53,33 @@ const reportOf = (block: string, shown: unknown, refusal: unknown) => {
     // No block is misconfigured: the case reads the document for those only.
     GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
   }
+  return caseReport(`<Run id="${block}" command="${block}" />`, block, client)
+}
+
+/** The report of a test case of one step, `block` of `mdx`, over `client`, on Effect's clock or `clock`. */
+const caseReport = (mdx: string, block: string, client: CaseClient, clock?: Clock.Clock) => {
+  const report = Effect.gen(function* () {
+    const loaded = yield* loadedOf(
+      mdx,
+      `version: 1\ntests:\n  - name: race\n    steps:\n      - block: ${block}\n`,
+    )
+    const stop = yield* Deferred.make<void>()
+    return yield* runCase(
+      { registry: TOY_REGISTRY, verbose: false, stop, fuzzSeed: "race" },
+      loaded,
+      loaded.testFile.tests[0]!,
+      () =>
+        Effect.succeed(
+          Result.succeed({
+            client,
+            session: Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"),
+            generated: "/rb/generated",
+          }),
+        ),
+    )
+  }).pipe(Effect.provide(NodeFileSystemLive))
   return Effect.runPromise(
-    Effect.gen(function* () {
-      const loaded = yield* loadedOf(
-        `<Run id="${block}" command="${block}" />`,
-        `version: 1\ntests:\n  - name: race\n    steps:\n      - block: ${block}\n`,
-      )
-      const stop = yield* Deferred.make<void>()
-      return yield* runCase(
-        { registry: TOY_REGISTRY, verbose: false, stop, fuzzSeed: "race" },
-        loaded,
-        loaded.testFile.tests[0]!,
-        () =>
-          Effect.succeed(
-            Result.succeed({
-              client,
-              session: Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"),
-              generated: "/rb/generated",
-            }),
-          ),
-      )
-    }).pipe(Effect.provide(NodeFileSystemLive)),
+    clock === undefined ? report : Effect.provideService(report, Clock.Clock, clock),
   )
 }
 
@@ -130,6 +136,62 @@ describe("a test case's step, as the engine answers", () => {
     )
     expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
       ["fix", "fail", "Expected success, got fail: The block's next run changed."],
+    ])
+  })
+})
+
+describe("a sign-in step, as the engine answers", () => {
+  it("is still running at the end of its wait while the block confirms the login it found, and cancels nothing", async () => {
+    const identity = { principal: "fake-key@example.com", kind: "user", method: "env", targets: {} }
+    const viewOf = (credential: unknown, status: unknown) =>
+      Schema.decodeUnknownSync(BlockView)({
+        block: "cloud",
+        tag: "CloudLogin",
+        class: "credential",
+        status,
+        actions: ["credential"],
+        outputs: {},
+        credential,
+      })
+    const found = viewOf({ _tag: "Found", identity, source: "env" }, { _tag: "Idle" })
+    const confirming = viewOf({ _tag: "Confirming", identity, source: "env" }, { _tag: "Running" })
+    let confirmed = false
+    const client: CaseClient = {
+      GetBlock: () => Effect.succeed(confirmed ? confirming : found),
+      // Found at once; once confirmed, still confirming at the end of every wait.
+      WaitForBlock: () =>
+        Effect.succeed(
+          confirmed ? { block: confirming, timedOut: true } : { block: found, timedOut: false },
+        ),
+      ActOnCredential: () =>
+        Effect.sync(() => {
+          confirmed = true
+          return { _tag: "Accepted" } as const
+        }),
+      RunBlock: unsent("RunBlock"),
+      SetValues: unsent("SetValues"),
+      // A credential block has no run to cancel: the engine refuses CancelBlock for it.
+      CancelBlock: unsent("CancelBlock"),
+      GetOutputs: unsent("GetOutputs"),
+      GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
+    }
+    // Ten seconds pass at each read, so the step's 30-second wait ends after a few.
+    const live = Effect.runSync(Clock.clockWith(Effect.succeed))
+    let monotonic = 0n
+    const leap = () => (monotonic += 10_000_000_000n)
+    const leaping: Clock.Clock = {
+      currentTimeMillisUnsafe: () => live.currentTimeMillisUnsafe(),
+      currentTimeMillis: live.currentTimeMillis,
+      currentTimeNanosUnsafe: () => live.currentTimeNanosUnsafe(),
+      currentTimeNanos: live.currentTimeNanos,
+      monotonicTimeNanosUnsafe: leap,
+      monotonicTimeNanos: Effect.sync(leap),
+      sleep: (duration) => live.sleep(duration),
+    }
+    const report = await caseReport('<CloudLogin id="cloud" />', "cloud", client, leaping)
+    expect(confirmed).toBe(true)
+    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
+      ["cloud", "running", "Expected success, got running: The block is still running."],
     ])
   })
 })

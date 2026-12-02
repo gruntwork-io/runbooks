@@ -18,7 +18,7 @@ import {
 } from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { Clock, Deferred, Effect, Redacted, Schema, Stream } from "effect"
+import { Clock, Deferred, Effect, Layer, Redacted, Schema, Stream } from "effect"
 import { endWithExitCode, TaskFailed } from "@runbooks/blocks-core/contract"
 import { defineTask, type TaskEvent } from "@runbooks/blocks-core/contract"
 import { blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
@@ -28,6 +28,7 @@ import {
   type FakeScript,
   fakeCredentialProviders,
 } from "@runbooks/core/credential/fake"
+import { CredentialProviders } from "@runbooks/core/credential/provider"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import * as blocks from "@runbooks/blocks"
 import { TestReport } from "./contract.ts"
@@ -1215,6 +1216,53 @@ tests:
       actual: "skip",
       message: "Expected success, got skip: No login was found to sign in with.",
     })
+  })
+
+  it("waits, once it confirms a login it finds, for the block to check it: a provider slow to give its values still signs in", async () => {
+    const cloud: FakeScript = {
+      ...FAKE_SCRIPT,
+      prefix: "CLOUD",
+      names: { token: "CLOUD_TOKEN", account: "CLOUD_ACCOUNT" },
+      logins: [
+        {
+          token: "fake-key-0001",
+          principal: "fake-key@example.com",
+          kind: "user",
+          targets: { account: "111111111111", role: "Admin" },
+        },
+      ],
+    }
+    runbook(
+      '# Cloud\n\n<CloudLogin id="cloud" />\n',
+      [
+        "version: 1",
+        "tests:",
+        "  - name: found",
+        "    env:",
+        "      CLOUD_TOKEN: fake-key-0001",
+      ].join("\n"),
+    )
+    // The step reads the block as soon as Confirm is taken; the values come half a second later.
+    const late = Layer.effect(
+      CredentialProviders,
+      Effect.gen(function* () {
+        const providers = yield* CredentialProviders
+        return CredentialProviders.of({
+          open: (name, config) =>
+            Effect.map(providers.open(name, config), (provider) => ({
+              ...provider,
+              env: Effect.andThen(Effect.sleep("500 millis"), provider.env),
+            })),
+        })
+      }),
+    ).pipe(Layer.provide(fakeCredentialProviders({ cloud })))
+    const { stdout } = await runCliForTest(["test", "rb", "--output", "json"], {
+      registry: REGISTRY,
+      cwd: folder.path,
+      credentialProviders: late,
+    })
+    const [found] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+    expect(found!.steps[0]).toMatchObject({ block: "cloud", actual: "success", passed: true })
   })
 
   it("has a credential block a step gives an env_prefix look in the environment under it first, then as its props say, as today's runner", async () => {
