@@ -7,6 +7,7 @@ import { FIXTURES } from "../baseline.ts"
 import { filesIn, patchFiles } from "../behaviour-changes.ts"
 import {
   combinedVerdict,
+  describeGate,
   describeVerdict,
   FIXTURE_FOLDERS,
   fixturePatches,
@@ -285,5 +286,8 @@ describe("the fixture gate's fakes pass", () => {
       "1 missing; 0 of them ran on the fake credentials; 5 test cases",
     )
     expect(describeVerdict(verdict, "/w", 3)).not.toContain("fake credentials")
+    expect(
+      describeGate(verdict, "/w", { real: ["testdata/a", "testdata/b"], fakes: ["testdata/c"] }),
+    ).toContain("3 fixtures: 1 passed every test case, 1 failed, 1 missing; 1 of them ran on")
   })
 })

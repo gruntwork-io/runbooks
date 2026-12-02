@@ -1,9 +1,10 @@
 #!/bin/sh
 # A stand-in for the GitHub CLI: answers what this runbook's scripts ask,
 # records each call, and reaches no network. A repository is a seed folder,
-# ../github/OWNER/REPO/main, its main branch's files. A clone gets a fresh
-# origin beside it, a bare repository its pushes go to, which the script's
-# own temporary folder takes away with the clone.
+# ../github/OWNER/REPO: its main folder holds the main branch's files, and
+# each other folder a branch off main, with its files added. A clone gets a
+# fresh origin beside it, a bare repository its pushes go to, which the
+# script's own temporary folder takes away with the clone.
 set -eu
 stubs=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 . "$stubs/record.sh"
@@ -18,7 +19,8 @@ case "${1:-} ${2:-}" in
   "repo clone")
     repo=$3
     dir=${4:-$(basename "$repo")}
-    seed="$stubs/github/$repo/main"
+    seeds="$stubs/github/$repo"
+    seed="$seeds/main"
     if [ ! -d "$seed" ]; then
       echo "GraphQL: Could not resolve to a Repository with the name '$repo'. (repository)" >&2
       exit 1
@@ -31,6 +33,15 @@ case "${1:-} ${2:-}" in
     stub_git -C "$work" add -A
     stub_git -C "$work" commit -q -m "Initial commit"
     git -C "$work" push -q "$origin" main
+    for branch_seed in "$seeds"/*/; do
+      branch=$(basename "$branch_seed")
+      [ "$branch" != main ] || continue
+      stub_git -C "$work" checkout -q -b "$branch" main
+      cp -R "$branch_seed." "$work/"
+      stub_git -C "$work" add -A
+      stub_git -C "$work" commit -q -m "Add $branch"
+      git -C "$work" push -q "$origin" "$branch"
+    done
     rm -rf "$work"
     echo "Cloning into '$dir'..."
     git clone -q "$origin" "$dir"

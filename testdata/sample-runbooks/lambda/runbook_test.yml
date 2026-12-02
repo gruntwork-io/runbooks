@@ -1,7 +1,8 @@
 # Test configuration for lambda runbook
 # This runbook interacts with external services (GitHub, AWS, Terragrunt).
-# Its mise and gh steps run against the stand-ins in test-stubs/bin, which
-# record each call in generated/.stub-calls/ and reach no network.
+# Its mise, gh, aws and terragrunt steps run against the stand-ins in
+# test-stubs/bin, which record each call in generated/.stub-calls/ and reach
+# no network. Its signed-in case signs in to AWS with the fake provider.
 
 version: 1
 
@@ -96,3 +97,83 @@ tests:
       - type: file_contains
         path: terragrunt.hcl
         contains: "test-function"
+
+  # Only on the fakes. AWS_SECRET_ACCESS_KEY is the fake AWS provider's login
+  # (blocks/aws-auth/fake.ts): the baseline gate runs this fixture with
+  # RUNBOOKS_FAKE_CREDENTIALS=1 (SIGNS_IN_WITH_FAKES in
+  # baseline/gate/fixtures.ts), so aws-auth signs in with it. Run without
+  # the flag, AwsAuth's plugin reads a login only from both keys, finds
+  # AWS_ACCESS_KEY_ID empty, and calls nothing: aws-auth skips, and the case
+  # fails. Keep AWS_ACCESS_KEY_ID empty, so that in a job with a real one
+  # the plugin never sends the pair to AWS.
+  # Its repository's seed has the pull request's branch, as after create-pr.
+  - name: signed-in
+    description: Plan, apply and invoke the function, signed in to AWS with the fake provider
+
+    inputs:
+      lambda-config.Environment: "non-prod"
+      lambda-config.AwsRegion: "us-east-1"
+      lambda-config.FunctionName: "test-function"
+      lambda-config.Description: "Test Lambda function"
+      lambda-config.Runtime: "python3.12"
+      lambda-config.Handler: "app.handler"
+      lambda-config.LogLevel: "INFO"
+      lambda-config.MemorySize: 128
+      lambda-config.Timeout: 30
+      lambda-config.ReservedConcurrency: 10
+      repo-config.GithubOrgName: "test-org"
+      repo-config.GithubRepoName: "test-repo-with-pr"
+
+    env:
+      PATH: ${RUNBOOKS_TEST_DIR}/test-stubs/bin:/usr/bin:/bin
+      AWS_ACCESS_KEY_ID: ""
+      AWS_SECRET_ACCESS_KEY: fake-aws-secret-0001
+      AWS_SESSION_TOKEN: ""
+      AWS_PROFILE: ""
+      AWS_ROLE_ARN: ""
+      AWS_WEB_IDENTITY_TOKEN_FILE: ""
+      GIT_CONFIG_GLOBAL: /dev/null
+      GIT_CONFIG_NOSYSTEM: "1"
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: user.useConfigOnly
+      GIT_CONFIG_VALUE_0: "true"
+      GIT_AUTHOR_NAME: Runbook Test
+      GIT_AUTHOR_EMAIL: runbook-test@example.invalid
+      GIT_COMMITTER_NAME: Runbook Test
+      GIT_COMMITTER_EMAIL: runbook-test@example.invalid
+
+    steps:
+      - block: aws-auth
+        expect: success
+      - block: lambda-config
+        expect: success
+      - block: terragrunt-plan
+        expect: success
+        assertions:
+          - type: file_equals
+            path: .stub-calls/aws.log
+            value: "aws sts get-caller-identity\naws sts get-caller-identity --output json\n"
+          - type: file_equals
+            path: .stub-calls/gh.log
+            value: "gh repo clone test-org/test-repo-with-pr repo\n"
+          - type: file_equals
+            path: .stub-calls/terragrunt.log
+            value: "terragrunt run --backend-bootstrap --non-interactive -- plan\nterragrunt ran on: add-lambda-test-function-non-prod non-prod/us-east-1/test-function/\n"
+      - block: terragrunt-apply
+        expect: success
+        assertions:
+          - type: file_equals
+            path: .stub-calls/aws.log
+            value: "aws sts get-caller-identity\naws sts get-caller-identity --output json\n"
+          - type: file_equals
+            path: .stub-calls/gh.log
+            value: "gh repo clone test-org/test-repo-with-pr repo\n"
+          - type: file_equals
+            path: .stub-calls/terragrunt.log
+            value: "terragrunt run --backend-bootstrap --non-interactive -- apply -auto-approve\nterragrunt ran on: add-lambda-test-function-non-prod non-prod/us-east-1/test-function/\n"
+      - block: test-function
+        expect: success
+        assertions:
+          - type: file_matches
+            path: .stub-calls/aws.log
+            pattern: '^aws sts get-caller-identity\naws sts get-caller-identity --output json\naws lambda invoke --function-name test-function-non-prod --region us-east-1 \S+\n$'
