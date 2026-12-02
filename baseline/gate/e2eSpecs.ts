@@ -759,6 +759,11 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/long-paths.spec.ts",
         test: "stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways",
+        asserts: "expect(frames).toBeGreaterThanOrEqual(BLOCKS)",
+      },
+      {
+        file: "e2e/long-paths.spec.ts",
+        test: "stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways",
         asserts: "expect(overflows).toEqual([])",
       },
       {
