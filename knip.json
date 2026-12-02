@@ -12,7 +12,7 @@
     "{src,electron,cli,scripts,test}/**/*.test.ts"
   ],
   "project": ["{src,electron,web,cli,scripts,test}/**/*.{ts,tsx}", ".github/scripts/**/*.mjs"],
-  "ignore": ["docs/**", "testdata/**", "test/fixtures/**"],
+  "ignore": ["docs/**", "testdata/**", "test/fixtures/**", "src/hcl2json.d.ts"],
   "ignoreExportsUsedInFile": true,
   "ignoreIssues": {
     "web/src/components/ui/**": ["exports", "types"],
