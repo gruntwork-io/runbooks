@@ -14,7 +14,7 @@ import * as registry from "@runbooks/blocks"
 import { configErrors } from "@runbooks/core/document/document"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { boundTestFile, parseTestFile, targetsOf } from "@runbooks/cli/testFile"
-import { RUNBOOKS_VERSION } from "../src/runbooks-version.ts"
+import { appVersion } from "@runbooks/cli/appVersion"
 import { FIXTURES } from "./baseline.ts"
 import { filesIn, PATCH_DIR, patchFiles } from "./behaviour-changes.ts"
 import { BLOCKS, STAND_IN } from "./standIns.ts"
@@ -30,7 +30,7 @@ function problems(fixture: string): string | undefined {
   const runbook = path.join(folder, "runbook.mdx")
   const parsed = parseRunbook(readFileSync(runbook, "utf8"), BLOCKS, {
     file: runbook,
-    appVersion: RUNBOOKS_VERSION,
+    appVersion: appVersion(),
   })
   if (parsed._tag === "Invalid")
     return configErrors(parsed)
@@ -88,7 +88,7 @@ function undeclaredAssertedOutputs(fixture: string): string[] {
   const runbook = path.join(ROOT, path.dirname(fixture), "runbook.mdx")
   const parsed = parseRunbook(runbookAsRun(fixture), BLOCKS, {
     file: runbook,
-    appVersion: RUNBOOKS_VERSION,
+    appVersion: appVersion(),
   })
   // A runbook that does not parse is the decode test's to report.
   if (parsed._tag === "Invalid") return []
@@ -125,7 +125,7 @@ describe("the runbook_test.yml schema, against the fixtures", () => {
     ].join("\n\n")
     const parsed = parseRunbook(runbook, BLOCKS, {
       file: "/rb/runbook.mdx",
-      appVersion: RUNBOOKS_VERSION,
+      appVersion: appVersion(),
     })
     expect(configErrors(parsed).map((e) => `${e.code}: ${e.message}`)).toEqual([])
     // It names the path it makes the repository in, as the registry asks of a block that does.
@@ -140,7 +140,7 @@ describe("the runbook_test.yml schema, against the fixtures", () => {
       const file = path.join(ROOT, runbook)
       const parsed = parseRunbook(readFileSync(file, "utf8"), BLOCKS, {
         file,
-        appVersion: RUNBOOKS_VERSION,
+        appVersion: appVersion(),
       })
       const warnings = parsed._tag === "Invalid" ? parsed.warnings : parsed.document.warnings
       return warnings

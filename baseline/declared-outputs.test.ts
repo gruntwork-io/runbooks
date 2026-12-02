@@ -21,7 +21,7 @@ import { configErrors } from "@runbooks/core/document/document"
 import { loadRunbook } from "@runbooks/core/document/load"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
-import { RUNBOOKS_VERSION } from "../src/runbooks-version.ts"
+import { appVersion } from "@runbooks/cli/appVersion"
 import { BLOCKS } from "./standIns.ts"
 
 const ROOT = path.resolve(import.meta.dir, "..")
@@ -32,7 +32,7 @@ const RUNBOOKS = [...new Bun.Glob("testdata/**/runbook.mdx").scanSync(ROOT)].sor
 
 /** Each read in `runbook` of an output its block does not declare, at its line. */
 const undeclaredReads = (runbook: string) =>
-  loadRunbook(path.join(ROOT, runbook), registry, { appVersion: RUNBOOKS_VERSION }).pipe(
+  loadRunbook(path.join(ROOT, runbook), registry, { appVersion: appVersion() }).pipe(
     Effect.map((result) =>
       configErrors(result)
         .filter((error) => error.code === "undeclaredOutput")
@@ -126,7 +126,7 @@ function undeclaredWrites(runbook: string): string[] {
   const file = path.join(ROOT, runbook)
   const parsed = parseRunbook(readFileSync(file, "utf8"), BLOCKS, {
     file,
-    appVersion: RUNBOOKS_VERSION,
+    appVersion: appVersion(),
   })
   if (parsed._tag === "Invalid")
     return [`${runbook}: does not parse: ${configErrors(parsed)[0]?.message ?? ""}`]
