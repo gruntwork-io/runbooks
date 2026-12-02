@@ -732,6 +732,9 @@ tests:
         "  - name: as written",
         "    env:",
         "      PATH: $${RUNBOOKS_TEST_DIR}:$PATH",
+        "  - name: escape only",
+        "    env:",
+        "      GIT_CONFIG_KEY_0: $${X}",
         "  - name: none",
         "",
       ].join("\n"),
@@ -764,7 +767,22 @@ tests:
         },
       ],
       ["as written", "passed", { path: "${RUNBOOKS_TEST_DIR}:$PATH", git_config_key_0: "" }],
+      ["escape only", "passed", { path: "/start/bin", git_config_key_0: "${X}" }],
       ["none", "passed", { path: "/start/bin", git_config_key_0: "" }],
+    ])
+    expect(code).toBe(0)
+  })
+
+  it("leaves ${RUNBOOKS_TEST_DIR} in an env name as written: only values take it", async () => {
+    runbook(
+      '# Names\n\n<Script id="where" reportsEnv={["AT_${RUNBOOKS_TEST_DIR}"]} />',
+      // The value's `$${` has the case's env expanded.
+      "version: 1\ntests:\n  - name: one\n    env:\n      AT_${RUNBOOKS_TEST_DIR}: $${here}\n",
+    )
+    const { code, stdout } = await runTest(["rb", "--output", "json"])
+    const steps = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests[0]!.steps
+    expect(steps.map((step) => step.outputs)).toEqual([
+      { "at_${runbooks_test_dir}": { _tag: "Shown", value: "${here}" } },
     ])
     expect(code).toBe(0)
   })

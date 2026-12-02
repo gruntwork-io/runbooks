@@ -142,7 +142,7 @@ tests:
       GIT_CONFIG_VALUE_0: https://github.com/acme/infra.git
 ```
 
-Nothing else in a value is expanded: `$PATH` and `$HOME` stay as they are, and a relative folder in `PATH` is looked up from the folder a script is in at the time. Write `$${` for a literal `${`. Any other `${`, such as `${HOME}`, is an error at its line, and the runbook's tests fail before any block runs, so a test can't copy a variable of the environment `runbooks test` started with, such as a credential that runs don't get, into a run's. The token works only in `env` values, not in `inputs` or other keys.
+Nothing else in a value is expanded: `$PATH` and `$HOME` stay as they are, and a relative folder in `PATH` is looked up from the folder a script is in at the time. Write `$${` for a literal `${`. Any other `${`, such as `${HOME}`, is an error at its line, and the runbook's tests fail before any block runs, so a test can't copy a variable of the environment `runbooks test` started with, such as a credential that runs don't get, into a run's. The token works only in `env` values: an `env` name, an `inputs` value or any other key keeps it as written.
 
 An `export` or `cd` in one script doesn't reach the next block, as in the app. Nothing carries over into the next test case, and each test case gets its own empty working folder.
 
