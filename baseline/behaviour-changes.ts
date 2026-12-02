@@ -174,13 +174,19 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after: "They require title; one without, or with a blank one, is a configuration error",
   },
   /**
-   * Template's "What changed" (blocks/template/docs.mdx, "Generate is a
-   * click"), which stays: the human ruled 2026-11-29 that every listed
+   * Template's "What changed" (blocks/template/docs.mdx, "Generate, then
+   * Update"), as the human ruled 2026-12-02: "For the template change,
+   * let's compromise. On first activation the button shows "Generate",
+   * subsequent activations the button shows "Update". Let's show a "live
+   * diff" to be applied we can review." TemplateInline with
+   * `generateFile` does the same (blocks/template-inline/docs.mdx). It
+   * stays a change: the human ruled 2026-11-29 that every listed
    * behaviour change stays.
    */
   templateGenerate: {
     before: "A Template that generated renders again as an input changes",
-    after: "It renders only on a click on Generate",
+    after:
+      "Generate, then Update with a live diff: once generated, a change shows what Update would write, and only a click on Update writes it",
   },
   /**
    * GitClone's "What changed" (blocks/git-clone/docs.mdx), under the same

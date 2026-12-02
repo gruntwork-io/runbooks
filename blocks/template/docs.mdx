@@ -4,7 +4,7 @@ title: <Template>
 
 import { Aside } from '@astrojs/starlight/components';
 
-The `<Template>` block renders a [Boilerplate](https://github.com/gruntwork-io/boilerplate) template: a folder of files with `{{ }}` placeholders and a `boilerplate.yml` that lists their variables. The block shows the variables as a form. **Generate** renders the files with the form's values, into the session's generated folder or into a repository.
+The `<Template>` block renders a [Boilerplate](https://github.com/gruntwork-io/boilerplate) template: a folder of files with `{{ }}` placeholders and a `boilerplate.yml` that lists their variables. The block shows the variables as a form. **Generate** renders the files with the form's values, into the session's generated folder or into a repository. After that the button reads **Update**, and as you change a value the block shows what Update would change, for you to review before it writes anything.
 
 ## Basic usage
 
@@ -76,11 +76,23 @@ The form's defaults can use other values, and its options can come from a block'
 
 Every value is text. A value, or an output, that holds `{{ }}` is rendered as written, never as a template. A field holding its default as written gives what the default comes to, not the `{{ }}`.
 
-## Generate
+## Generate and Update
 
-Nothing renders until someone clicks **Generate**, or an agent runs the block. Opening the runbook, coming back to a session that generated before, or changing a value renders nothing: click **Generate** again to render the new values.
+Nothing writes a file until someone clicks **Generate**, or an agent runs the block. Opening the runbook, coming back to a session that generated before, or changing a value writes nothing.
 
-The block renders the files as Runbooks read them when the runbook opened, the ones you trusted, not the folder as it is when you click. The block doesn't list the files it writes yet.
+Once the block has generated, its button reads **Update**, and above it the block shows what Update would change in the output folder against what is there now. It checks again each time a value, or an output its files read, changes:
+
+- Each file Update would add, change or remove, with the lines it adds and removes, as the Files panel shows a repository's changes. Update removes a file the block's last run wrote that the template no longer renders, such as one whose name a value fills, once that value changes.
+- **Nothing to update** when the files are already as it would write them. Update isn't offered then: it would write the same files again.
+- Why the template can't be rendered, when it can't. **Update** is still offered, and fails the block with that reason.
+
+While it checks, the block says so and **Update** waits. **Update** writes exactly what the block shows. If a file there changed since the block showed it, such as one you edited, Update writes nothing: the block says so and shows the changes again, your edit among what Update would overwrite. Click **Update** again to write them. Coming back to a session that generated before shows what Update would change, your edits since among them.
+
+The block lists at most 500 files, and says how many more Update would change. A file over 512 KB, or a binary one, is listed with no lines, and once the lines listed come to 4 MB, the files after them are listed with none.
+
+The block renders the files as Runbooks read them when the runbook opened, the ones you trusted, not the folder as it is when you click. It renders what Update would write into a folder of the session's own, never the output folder, and removes it once the block no longer shows it.
+
+An agent generates and updates as it runs any block, waiting for your approval while `confirmAgentRuns` is on. It sees whether the block is checking what Update would change, has checked, or can't, but never the files or their lines, which may hold a sensitive value. Its Update writes what the template renders as the run starts. A runbook's tests run the block the same way.
 
 A template that can't be rendered fails the block with the `boilerplate` CLI's reason. Each value and output the template reads is `<redacted>` in it, a sensitive one or not, wherever the CLI quotes it, as given or escaped. A short value, such as `1` or `dev`, is redacted wherever that text appears in the reason.
 
@@ -93,7 +105,7 @@ A template may not run anything, or write outside its folder:
 - A dependency's `template-url` must name a folder in the runbook's folder, as written and through any symbolic link: one inside the template's folder, such as `./parts/shared`, or one beside it, such as `../shared` or `{{ templateFolder }}/../shared`. Runbooks reads each such folder when the runbook opens, as it reads the template's, so the files you trust include it, and it reads that folder's own dependencies the same way, 16 deep. A folder outside the runbook's folder, one that doesn't exist (even for a dependency its `skip` skips), and one in a repository's `.git` folder are each a configuration error at the block. A `template-url` that holds a value, such as `{{ .Folder }}/shared`, or that is an absolute path, names no folder for Runbooks to read: it renders a folder Runbooks read anyway, such as one inside the template's folder, and fails the block before it renders any other. The template renders the files of a folder inside it as its own too, unless its `skip_files` skips them, as `- path: "parts/**"` does.
 - A file's or folder's name that holds `{{ }}` must stay inside the output folder once filled in, as written and through any symbolic link. It may use only a value by name, such as `{{ .Name }}`, `{{ .inputs.Name }}`, `{{ .outputs.create_account.account_id }}` or `{{ .__each__ }}`, whose text Runbooks knows before rendering. A name that leaves, by a value such as `../x`, or that is an absolute path, fails the block before it writes anything. So does one Runbooks can't fill in: a function or a trim marker (`{{- `), a value with no default, one a dependency's `var_files` may set, or one a variable's `type` converts from text, such as a `list`'s. A name in a folder the template's `skip_files` skips by `<folder>/**` isn't written, so it isn't checked.
 - A template that holds more than 10,000 files and folders, or renders more than 1,000 templates (a dependency once for each `for_each` item), fails the block.
-- A rendered file that would leave the output folder through a symbolic link fails the block.
+- A rendered file that would leave the output folder through a symbolic link fails the block, and so does a file Update would remove there.
 - A message about a rendered file names its path with each value its name was filled with `<redacted>`, a sensitive one or not.
 </Aside>
 
@@ -103,7 +115,7 @@ The block shows the `boilerplate` command that renders the same files, with a `-
 
 ## What's different from earlier versions
 
-- **Generate is a click.** Earlier versions rendered again on every change once generated, and on opening a session that had generated. Now the block renders only when it runs.
+- **Generate, then Update.** Earlier versions rendered again on every change once generated, and on opening a session that had generated. Now the block writes only on a click: **Generate** the first time, then **Update**, which shows what it would change first, and writes nothing over a file that changed since it showed it.
 - **Hooks don't run.** A template that needs one does its work in a [Command](/authoring/blocks/command/) after the `<Template>` instead.
 - **Files stay inside.** A dependency's `output-folder`, or a file's or folder's name, that leaves the output folder, a templated one beyond the forms above, and a `template-url` the CLI may fetch each fail the block. A dependency's folder is read when the runbook opens, so one outside the runbook's folder, or one that doesn't exist, is a configuration error at the block. Earlier versions read a dependency from anywhere on disk, and only when they rendered.
 - **Values are text.** A value or an output holding `{{ }}` was rendered as a template.
@@ -113,4 +125,4 @@ The block shows the `boilerplate` command that renders the same files, with a `-
 - **The template's own form wins** a variable it shares with a block `inputsId` names. Earlier versions showed the other block's value, read-only.
 - **A `boilerplate.yaml` works** as well as a `boilerplate.yml`.
 - **Files are text.** Runbooks reads a template's files as UTF-8 text, so a file's executable bit is lost, and a binary file doesn't come out as it went in.
-- **Earlier files stay.** Earlier versions removed a file an earlier Generate wrote that the next one didn't. Now it stays in the folder.
+- **Update shows the files it removes.** Earlier versions removed a file an earlier Generate wrote that the next one didn't, without saying so. Now the block lists it as removed before Update removes it, and removes only a file its last run wrote.

@@ -4,7 +4,7 @@ title: <TemplateInline>
 
 import { Aside } from '@astrojs/starlight/components';
 
-The `<TemplateInline>` block shows a [Boilerplate](https://github.com/gruntwork-io/boilerplate) template written in the runbook itself, rendered with the values it reads, as the file it would write. With `generateFile`, **Generate** writes that file. [`<Template>`](/authoring/blocks/template/) renders a folder of templates instead.
+The `<TemplateInline>` block shows a [Boilerplate](https://github.com/gruntwork-io/boilerplate) template written in the runbook itself, rendered with the values it reads, as the file it would write. With `generateFile`, **Generate** writes that file, and after that **Update** writes it again, once you have seen what it would change. [`<Template>`](/authoring/blocks/template/) renders a folder of templates instead.
 
 ## Basic usage
 
@@ -97,7 +97,9 @@ The block renders its template once you trust the runbook, and again each time a
 
 With `generateFile`, the block is a step of the runbook with a **Generate** button. Generate renders the template with the values it reads, a sensitive one as it is, and writes the file at `outputPath` in the generated folder, or in the repository with `target="worktree"`.
 
-Nothing writes the file until someone clicks **Generate**, or an agent runs the block. Opening the runbook, trusting it, coming back to a session that generated, or changing a value writes nothing: click **Generate** again to write the new values. The block can't run while a field its template or its `outputPath` reads is empty, or a block whose outputs they read hasn't run.
+Nothing writes the file until someone clicks **Generate**, or an agent runs the block. Opening the runbook, trusting it, coming back to a session that generated, or changing a value writes nothing. The block can't run while a field its template or its `outputPath` reads is empty, or a block whose outputs they read hasn't run.
+
+Once it has generated, its button reads **Update**, and above it the block shows what Update would change, as [`<Template>`](/authoring/blocks/template/#generate-and-update) does: the file's lines it adds and removes, **Nothing to update** with no Update when the file is already as it would write it, and, when a value moves the file to another `outputPath`, the old file as removed. **Update** writes exactly what the block shows. If the file changed since the block showed it, such as by your edit, Update writes nothing, and the block shows the change again with your edit in it.
 
 `````mdx
 <TemplateInline id="readme" inputsId="config" outputPath="README.md" generateFile>
@@ -134,13 +136,13 @@ A runbook's tests run Generate as a step, `- block: <id>`, and check the file wi
 - **Instruction mode renders only a session you trusted before.** Instruction mode doesn't ask for trust, so in a new session the block shows its template as written. Earlier versions rendered it there with no trust.
 - **A sensitive value is `<redacted>` in the file shown.** Earlier versions showed a sensitive input in clear, and redacted a sensitive output only.
 - **A template error shows as an error.** Earlier versions showed the file with `[template error: …]` in it where a part failed.
-- **Generate is a click.** Earlier versions with `generateFile` wrote the file as the runbook opened, and again each time a value changed.
+- **Generate, then Update.** Earlier versions with `generateFile` wrote the file as the runbook opened, and again each time a value changed. Now it writes only on a click: **Generate** the first time, then **Update**, which shows what it would change first.
 - **`generateFile="false"` writes nothing.** Earlier versions read the text `"false"` as true, and wrote the file.
 - **`generateFile` is written, never read from a value.** A `{{ }}` in it is a configuration error.
 - **`{{ .Name }}` works** as `{{ .inputs.Name }}` does. Earlier versions showed a template error for it.
 - **`target="worktree"` names its repository** with `repository`, rather than writing into the repository the page was showing.
 - **A path a value fills is checked when Generate runs**, and one that leaves its folder or goes into `.git` fails the block. `outputPath` as written is checked when the runbook opens.
-- **Earlier files stay.** Earlier versions removed, or put back, the file they wrote at an old `outputPath` once a value moved it. Now it stays in the folder.
+- **Update shows the file it removes.** Earlier versions removed, or put back, the file they wrote at an old `outputPath` once a value moved it, without saying so. Now the block lists the old file as removed before Update removes it.
 - **Values are text.** A value or an output holding `{{ }}` was rendered as a template.
 - **The template reads only the outputs it names**, and waits for them, rather than every output on the page.
 - **A block without `generateFile` needs no `id`.**
