@@ -92,6 +92,8 @@ const SCRIPTS: Readonly<Record<string, Stream.Stream<TaskEvent<string>, TaskErro
     { _tag: "Output", key: "url", value: "https://app" },
     { _tag: "Output", key: "secretToken", value: "tok-SECRET" },
   ),
+  // Declares secretToken, but gives only url.
+  half: Stream.make({ _tag: "Output", key: "url", value: "https://half" }),
   noisy: Stream.fromIterable(Array.from({ length: 600 }, (_, n) => line(`line ${n}`))),
   // Five lines as long as a log line may be: 81,920 characters.
   wide: Stream.fromIterable(["a", "b", "c", "d", "e"].map((c) => line(c.repeat(16_384)))),
@@ -479,6 +481,9 @@ describe("resuming a session", () => {
       Effect.gen(function* () {
         const rb = yield* open
         const engine = yield* Engine
+        // Run, so what its url comes to is known, and no secret.
+        yield* rb.trust
+        yield* rb.run("deploy")
         const set = yield* engine.setValues({
           session: rb.view.session,
           block: blockId("form"),
@@ -505,9 +510,177 @@ describe("resuming a session", () => {
         key: "outputs.deploy.url",
         label: "deploy.url",
         written: "{{ .outputs.deploy.url }}",
+        sensitive: false,
         state: { _tag: "Entered", value: { _tag: "Shown", value: "logs" } },
       })
     }
+  })
+
+  it("holds a value entered in place of a part that reads a secret as one, in the view, events, a run's env and the saved session", async () => {
+    const on = machine(
+      [
+        '<Form id="form">',
+        "```yaml",
+        "- name: Token",
+        "  type: string",
+        "  sensitive: true",
+        "- name: Url",
+        "  type: string",
+        '  default: "https://x/{{ .Token }}"',
+        "- name: Out",
+        "  type: string",
+        '  default: "{{ .outputs.deploy.url }}/x"',
+        "```",
+        "</Form>",
+        "",
+        '<Run id="use" inputsId="form" command="use" env={{ URL: "{{ .inputs.Url }}", OUT: "{{ .inputs.Out }}" }} />',
+        "",
+        DEPLOY,
+      ].join("\n"),
+    )
+    const TYPED = "TYPED-SECRET-5678"
+    const OVER_WAITING = "OVER-WAITING-1234"
+    // A `<Run>` whose command is its script, so its view shows what a run started now gets.
+    const registry = {
+      ...REGISTRY,
+      Run: defineTask({
+        ...run,
+        scripts: (p) =>
+          p.command === undefined ? [] : [{ _tag: "Prop", prop: "command" } as const],
+        scriptLanguage: () => "bash",
+      }),
+    }
+    const first = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const engine = yield* Engine
+        yield* rb.trust
+        yield* rb.set("form", { Token: "tok-VALUE" })
+        const set = yield* engine.setValues({
+          session: rb.view.session,
+          block: blockId("form"),
+          values: {},
+          parts: {
+            Url: [{ key: "inputs.Token", value: TYPED }],
+            // deploy has not run: what its url comes to, a secret or not, is not known yet.
+            Out: [{ key: "outputs.deploy.url", value: OVER_WAITING }],
+          },
+        })
+        // Submitted, so a run reads what the person entered.
+        yield* rb.run("form")
+        const form = yield* rb.block("form")
+        const { shown } = yield* engine.getSession({ session: rb.view.session })
+        return { set, form, use: shown.find((view) => view.index === 1), events: yield* rb.close }
+      }),
+      { registry },
+    )
+    expect(first.set.rejected).toEqual({})
+    const hidden = { _tag: "Hidden" } as const
+    const entered = (form: typeof first.form, name: string) =>
+      form.fields?.find((field) => field.name === name)
+    for (const name of ["Url", "Out"]) {
+      expect(entered(first.form, name)?.resolvedValue).toEqual(hidden)
+      expect(entered(first.form, name)?.parts?.[0]?.value).toContainEqual(
+        expect.objectContaining({ sensitive: true, state: { _tag: "Entered", value: hidden } }),
+      )
+    }
+    // A run of `use` gets both as secrets.
+    expect(first.use?.nextRun?.env).toEqual([
+      {
+        name: "URL",
+        parts: [{ _tag: "Reference", source: { _tag: "Input", path: ["Url"] }, state: hidden }],
+      },
+      {
+        name: "OUT",
+        parts: [{ _tag: "Reference", source: { _tag: "Input", path: ["Out"] }, state: hidden }],
+      },
+    ])
+    const told = JSON.stringify([first.form, first.use, first.events])
+    expect(told).not.toContain(TYPED)
+    expect(told).not.toContain(OVER_WAITING)
+    expect(first.events.some(({ event }) => event._tag === "FieldsChanged")).toBe(true)
+    // The saved session keeps them, as it keeps a sensitive field's value: encrypted.
+    expect(inClear(on.database, TYPED)).toBe(false)
+    const saved = on.database
+      .events()
+      .map(({ payload }) => Option.getOrThrow(testPlaintext(payload)))
+    expect(saved.some((payload) => payload.includes(TYPED))).toBe(true)
+
+    const resumed = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const before = yield* rb.block("form")
+        // Once deploy runs and its url is no secret, neither is what was typed in its place.
+        yield* rb.run("deploy")
+        return { before, after: yield* rb.block("form") }
+      }),
+      { registry },
+    )
+    expect(entered(resumed.before, "Url")?.resolvedValue).toEqual(hidden)
+    expect(entered(resumed.before, "Out")?.resolvedValue).toEqual(hidden)
+    expect(JSON.stringify(resumed.before)).not.toContain(TYPED)
+    expect(entered(resumed.after, "Url")?.resolvedValue).toEqual(hidden)
+    expect(entered(resumed.after, "Out")?.resolvedValue).toEqual({
+      _tag: "Shown",
+      value: `${OVER_WAITING}/x`,
+    })
+  })
+
+  it("holds one entered in place of a part whose secret holds nothing as one: another form's sensitive field, an output its block declares sensitive", async () => {
+    const on = machine(
+      [
+        '<Form id="keys">',
+        "```yaml",
+        "- name: Key",
+        "  type: string",
+        "  sensitive: true",
+        '  default: "{{ .outputs.half.secretToken }}"',
+        "```",
+        "</Form>",
+        "",
+        '<Form id="form" inputsId="keys">',
+        "```yaml",
+        "- name: Other",
+        "  type: string",
+        '  default: "https://x/{{ .Key }}"',
+        "- name: Out",
+        "  type: string",
+        '  default: "{{ .outputs.half.secretToken }}-x"',
+        "```",
+        "</Form>",
+        "",
+        '<Run id="half" command="half" outputs={["url", "secretToken"]} />',
+      ].join("\n"),
+    )
+    const TYPED = "TYPED-SECRET-5678"
+    const form = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const engine = yield* Engine
+        yield* rb.trust
+        // It runs, and gives no secretToken: Key's default, and what reads it, fail.
+        yield* rb.run("half")
+        const set = yield* engine.setValues({
+          session: rb.view.session,
+          block: blockId("form"),
+          values: {},
+          parts: {
+            Other: [{ key: "inputs.Key", value: TYPED }],
+            Out: [{ key: "outputs.half.secretToken", value: TYPED }],
+          },
+        })
+        expect(set.rejected).toEqual({})
+        return yield* rb.block("form")
+      }),
+    )
+    for (const name of ["Other", "Out"])
+      expect(form.fields?.find((field) => field.name === name)?.resolvedValue).toEqual({
+        _tag: "Hidden",
+      })
+    expect(JSON.stringify(form)).not.toContain(TYPED)
   })
 
   it("brings a session never trusted back untrusted, with its values", async () => {

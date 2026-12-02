@@ -59,6 +59,8 @@ export interface FormSources {
   readonly output: LinkLookup["output"]
   /** What the boilerplate renderer made of a template the fill does not render, or undefined while it renders. */
   readonly render: LinkLookup["render"]
+  /** Whether a field of the forms its block reads, or an output, is a secret (`LinkLookup.sensitive`). */
+  readonly sensitive?: LinkLookup["sensitive"]
 }
 
 interface Entry {
@@ -409,6 +411,14 @@ function templatesOf(
     },
     output: sources.output,
     render: sources.render,
+    // The form's own field is the one a reference reads, as `field` has it.
+    sensitive: (source) => {
+      if (source._tag === "Field") {
+        const own = form.find((entry) => entry.field.name === source.name)
+        if (own !== undefined) return own.field.sensitive
+      }
+      return sources.sensitive?.(source) ?? false
+    },
   }
   return (entry, holds, asked) => {
     const { field } = entry
@@ -610,7 +620,8 @@ export function enter(
  * it. A field `enter` would reject, a sensitive one, whose parts no view
  * shows, one that holds no template, and a part its template does not
  * have, are rejected with the reason, and nothing of the field's parts is
- * entered. A part's value is text, never rendered.
+ * entered. A part's value is text, never rendered, and a secret wherever
+ * the part may read one (`readTemplate`).
  */
 function enterParts(
   form: Form,

@@ -372,7 +372,8 @@ export type OutputView = typeof OutputView.Type
  * - `Entered`: a person or agent entered `value` in its place, which it,
  *   and each part of the field with its `key`, stands for until the part's
  *   reset (`SetValues.parts`), or a value for the whole field, takes it
- *   out.
+ *   out. `Hidden`, and a secret to the field's readers, while the part
+ *   may read a secret (`ValuePart`'s `sensitive`): it stands for one.
  */
 export const PartState = Schema.Union([
   Schema.TaggedStruct("Ready", { value: Visible(Schema.String) }),
@@ -410,6 +411,14 @@ export const ValuePart = Schema.Union([
     label: Schema.String,
     /** The part as written, `{{ }}` and all. */
     written: Schema.String,
+    /**
+     * It may read a secret: a field or output it reads is sensitive, or
+     * holds a secret, or is not known yet, as one it waits for or the
+     * renderer renders may come to one. What it comes to, and a value
+     * entered in its place, are then `Hidden`, the field's value with it,
+     * and a window takes one in a box that hides what is typed.
+     */
+    sensitive: Schema.Boolean,
     state: PartState,
   }),
 ])
