@@ -27,6 +27,7 @@
     "fsmonitor",
     "fsnotify",
     "GHES",
+    "gitauth",
     "glab",
     "GovCloud",
     "Gruntwork",
