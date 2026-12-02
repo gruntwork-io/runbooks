@@ -1282,6 +1282,19 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       CHECKS_CONSOLE,
     ],
+    uncovered: [
+      {
+        what: "clicking the chip that waits for create_account puts a box in its place, focused (:22-25): the rebuilt chip goes to the block, and its pencil puts the box there",
+        change: "waitingChipLinks",
+        cites: [
+          {
+            file: "e2e/template-defaults.spec.ts",
+            test: "show what each part comes to, and what it waits for with a link to that block, follow the values they use, take a value typed in place of a part, and clear for a value of the person's own",
+            asserts: "await expect(accountId).toBeFocused()",
+          },
+        ],
+      },
+    ],
   },
   "web/e2e/test-sample-runbooks.spec.ts": {
     covers: [
