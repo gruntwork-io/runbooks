@@ -140,10 +140,12 @@ export interface CredentialHandle {
  * saying why, with the block and the kind for a client to name and link to
  * (`TaskFailed.credential`). The human's ruling 7c's note (2026-12-02):
  * "we need a special error or similar when a git auth expires to tell the
- * user what just happened". So an expired sign-in, within the engine's
+ * user what just happened". So an expired login, within the engine's
  * five minutes before its expiry or past it, says so in plain words, and
- * where to sign in again; any other kind keeps the provider's words. `what`
- * is what the run wanted of the block.
+ * where to sign in again; any other kind keeps the provider's words. These
+ * are the words every client shows: the window's frame adds only the link
+ * (app-renderer's `credentialFailure`). `what` is what the run wanted of
+ * the block.
  */
 export const credentialFailed = (
   block: BlockId,
@@ -153,7 +155,7 @@ export const credentialFailed = (
   new TaskFailed({
     message:
       error.kind === "expired"
-        ? `The sign-in at ${block} expired. Sign in again at ${block}, then run this block again.`
+        ? `The login at ${block} has expired or is about to. Sign in again there, then run this block again.`
         : `${block} could not give the run ${what}: ${error.message}`,
     credential: { block, kind: error.kind },
   })

@@ -230,11 +230,13 @@ test.describe("GitAuth in the window", () => {
     )
     // Ruling 10 (2026-12-02): a GitLab instance over plain http:// needs allowPlainHttp.
     await expect(blockOf(page, "plain_http").getByLabel("Configuration errors")).toContainText(
-      "set allowPlainHttp={true}",
+      "it names http://gitlab.corp.example, a GitLab instance over plain http://, which gets the token unencrypted: use https://, or set allowPlainHttp={true}",
     )
-    await expect(
-      blockOf(page, "plain_http_allowed").getByLabel("Configuration errors"),
-    ).toHaveCount(0)
+    // The block that sets it is drawn, with no error.
+    const allowed = blockOf(page, "plain_http_allowed")
+    await expect(allowed.locator(".block-title")).toHaveText("Sign in to the lab's GitLab")
+    await expect(allowed.locator(".block-title")).toBeVisible()
+    await expect(allowed.getByLabel("Configuration errors")).toHaveCount(0)
 
     const off = blockOf(page, "off")
     await expect(off.getByRole("tab")).toHaveText(["Sign in with GitHub", "Personal Access Token"])
@@ -421,7 +423,7 @@ test.describe("GitAuth in the window", () => {
 
   // The human's ruling 7c's note (2026-12-02): "we need a special error or
   // similar when a git auth expires to tell the user what just happened".
-  test("expiry: a sign-in whose token GitHub says expires says the sign-in expired five minutes before, and the block that names it waits for it again", async ({
+  test("expiry: a sign-in whose token GitHub says expires says the login has expired or is about to, five minutes before, and the block that names it waits for it again", async ({
     launch,
   }, testInfo) => {
     // The token expires 5 minutes and 15 seconds after its first check, as
@@ -478,7 +480,7 @@ test.describe("GitAuth in the window", () => {
       // watch wakes then (credentials.ts), so the wait is the 15 seconds and
       // the slack of a slow runner.
       await expect(git.getByRole("alert")).toHaveText(
-        "The sign-in expired. Sign out, then sign in again.",
+        "The login has expired or is about to. Sign out, then sign in again.",
         { timeout: 45_000 },
       )
       await expect(deploy.getByText("Waiting for:")).toBeVisible()

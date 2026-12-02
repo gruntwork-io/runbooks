@@ -48,12 +48,29 @@ export const FORGE_HTTP = {
   maxRedirects: 5,
 } as const
 
-/** A forge error's fields: status 0 when no answer came that the app can use, `kind` for a transport failure. */
+/**
+ * A forge error's fields: status 0 when no answer came that the app can
+ * use, `kind` for a transport failure, `rateLimited` for an answer that
+ * says the forge takes no more requests for now.
+ */
 export interface ForgeErrorFields {
   readonly status: number
   readonly message: string
   readonly kind?: VcsTransportErrorKind | undefined
+  readonly rateLimited?: boolean | undefined
 }
+
+/**
+ * Whether `answer` says the forge takes no more requests for now: a 429,
+ * which GitHub and GitLab both give, or a 403 with GitHub's rate-limit
+ * headers, `x-ratelimit-remaining: 0` (its primary limit) or a
+ * `retry-after` (its secondary one). A 403 without them is the token's.
+ */
+const rateLimited = (answer: ForgeAnswer): boolean =>
+  answer.status === 429 ||
+  (answer.status === 403 &&
+    (answer.headers.get("x-ratelimit-remaining")?.trim() === "0" ||
+      answer.headers.has("retry-after")))
 
 /** An answer, its body read whole. */
 export interface ForgeAnswer {
@@ -72,7 +89,8 @@ export interface ForgeHttp<E> {
   /**
    * `answer` when its status is 2xx; otherwise its status, and its body,
    * quoted, as the message, or with no body its status line: `502 Bad
-   * Gateway`, or `502` with no reason, as HTTP/2 gives none.
+   * Gateway`, or `502` with no reason, as HTTP/2 gives none; and
+   * `rateLimited` when the answer says it is a rate limit.
    */
   readonly ok: (answer: ForgeAnswer) => Effect.Effect<ForgeAnswer, E>
   /** `answer`'s body as `schema` reads it. `what` names it in the error, which quotes none of it. */
@@ -201,6 +219,7 @@ export const makeForgeHttp = <E>(
               answer.body === ""
                 ? `${answer.status} ${answer.statusText}`.trim()
                 : quoteLines(answer.body.split(/\r?\n/u)).join("\n"),
+            ...(rateLimited(answer) ? { rateLimited: true } : {}),
           }),
         )
 

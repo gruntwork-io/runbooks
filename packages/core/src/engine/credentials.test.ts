@@ -3837,7 +3837,7 @@ describe("a run that names the block in envFrom", () => {
               _tag: "Failed",
               error: {
                 message:
-                  "The sign-in at cloud expired. Sign in again at cloud, then run this block again.",
+                  "The login at cloud has expired or is about to. Sign in again there, then run this block again.",
                 credential: { block: "cloud", kind: "expired" },
               },
             })
@@ -4043,7 +4043,8 @@ describe("a task that names the block for its git credential", () => {
         expect(yield* rb.run("clone")).toMatchObject({
           _tag: "Failed",
           error: {
-            message: "The sign-in at git expired. Sign in again at git, then run this block again.",
+            message:
+              "The login at git has expired or is about to. Sign in again there, then run this block again.",
             credential: { block: "git", kind: "expired" },
           },
         })
@@ -4180,7 +4181,7 @@ describe("a credential that expires", () => {
             _tag: "Failed",
             error: {
               message:
-                "The sign-in at cloud expired. Sign in again at cloud, then run this block again.",
+                "The login at cloud has expired or is about to. Sign in again there, then run this block again.",
               credential: { block: "cloud", kind: "expired" },
             },
           })

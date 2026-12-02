@@ -476,6 +476,44 @@ describe("GitHubHttpClient listRepos owner resolution", () => {
 })
 
 describe("GitHubHttpClient pull requests", () => {
+  // Review of #1716: a rate limit's 403 is not the token's fault.
+  it("says a refusal is a rate limit for a 429, and for a 403 with GitHub's rate-limit headers, and not for a plain 403", async () => {
+    const answers: ReadonlyArray<readonly [number, Record<string, string>]> = [
+      [429, {}],
+      [403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1767225600" }],
+      [403, { "retry-after": "60" }],
+      [403, { "x-ratelimit-remaining": "4999" }],
+      [403, {}],
+      [401, { "x-ratelimit-remaining": "0" }],
+    ]
+    const refusals = []
+    for (const [status, headers] of answers) {
+      mockFetch(
+        () =>
+          new Response(JSON.stringify({ message: "no" }), {
+            status,
+            headers: { "Content-Type": "application/json", ...headers },
+          }),
+      )
+      const result = await Effect.runPromise(
+        Effect.result(
+          withClient(Effect.flatMap(GitHubClient, (c) => c.createPullRequest("ghp_t", params))),
+        ),
+      )
+      refusals.push(
+        result._tag === "Failure" ? [result.failure.status, result.failure.rateLimited] : "opened",
+      )
+    }
+    expect(refusals).toEqual([
+      [429, true],
+      [403, true],
+      [403, true],
+      [403, undefined],
+      [403, undefined],
+      [401, undefined],
+    ])
+  })
+
   const params: PullRequestParams = {
     owner: "o",
     repo: "r",
@@ -1334,6 +1372,23 @@ describe("GitHubHttpClient over a redirect, at a TLS stand-in", () => {
         ["/api/v3/user", `Bearer ${TOKEN}`],
       ])
     expect([overHttp.got, otherHost.got]).toEqual([[], []])
+  })
+
+  // Review of #1712, survivor r-3: the same host and port over http is
+  // another origin, though not another host.
+  it("follows no redirect to http:// at its own host and port", async () => {
+    globalThis.fetch = trustingTestCa(originalFetch)
+    const forge = started((_request, origin) =>
+      redirect(302, `${origin.replace(/^https:/, "http:")}/api/v3/user`),
+    )
+    const result = await Effect.runPromise(
+      Effect.result(makeGitHubHttpClient().validateToken(TOKEN, forge.host)),
+    )
+
+    expect(result._tag === "Failure" ? result.failure.message : "validated").toBe(
+      `GitHub at ${forge.origin} redirected a request to http://${forge.host}: Runbooks follows a redirect only within the same https:// origin, so a token goes nowhere else.`,
+    )
+    expect(forge.got.map(({ path }) => path)).toEqual(["/api/v3/user"])
   })
 
   it("follows a redirect within its own https origin, the token with it", async () => {

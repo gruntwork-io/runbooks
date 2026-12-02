@@ -7,7 +7,6 @@ import {
   countFiles,
   createPullRequest,
   createMergeRequest,
-  seedDefaultBranch,
 } from "./operations.ts"
 import { makeTestEnvironment } from "../../test-utils/TestEnvironment.ts"
 import { makeTestFileSystem } from "../../test-utils/TestFileSystem.ts"
@@ -520,191 +519,6 @@ describe("createMergeRequest", () => {
 })
 
 // ---------------------------------------------------------------------------
-// seedDefaultBranch
-// ---------------------------------------------------------------------------
-
-describe("seedDefaultBranch", () => {
-  const params = {
-    repoPath: "/repo",
-    branch: "main",
-    provider: "github" as const,
-  }
-
-  it("creates the branch, commits an empty commit, and pushes it", async () => {
-    const steps: string[] = []
-    let commitOptions: { allowEmpty?: boolean } | undefined
-    let pushedBranch: string | undefined
-
-    const layer = makeTestLayer({
-      git: {
-        hasCommits: () => Effect.succeed(false),
-        createBranch: (_repo, branch) =>
-          Effect.sync(() => void steps.push(`createBranch:${branch}`)),
-        commit: (_repo, _message, options) =>
-          Effect.sync(() => {
-            steps.push("commit")
-            commitOptions = options
-          }),
-        push: (_repo, _remote, branch) =>
-          Effect.sync(() => {
-            steps.push("push")
-            pushedBranch = branch
-          }),
-      },
-    })
-
-    const result = await Effect.runPromise(
-      seedDefaultBranch("tok", params).pipe(Effect.provide(layer)),
-    )
-
-    expect(steps).toEqual(["createBranch:main", "commit", "push"])
-    // The commit has to be allowed to be empty — that is the entire point of it.
-    expect(commitOptions?.allowEmpty).toBe(true)
-    expect(pushedBranch).toBe("main")
-    expect(result.branch).toBe("main")
-  })
-
-  it("refuses to touch a repo that already has commits", async () => {
-    const steps: string[] = []
-
-    const layer = makeTestLayer({
-      git: {
-        hasCommits: () => Effect.succeed(true),
-        createBranch: () => Effect.sync(() => void steps.push("createBranch")),
-        commit: () => Effect.sync(() => void steps.push("commit")),
-        push: () => Effect.sync(() => void steps.push("push")),
-      },
-    })
-
-    const result = await Effect.runPromise(
-      seedDefaultBranch("tok", params).pipe(Effect.result, Effect.provide(layer)),
-    )
-
-    expect(result._tag).toBe("Failure")
-    // Nothing was written: a repo with history already has a base branch.
-    expect(steps).toEqual([])
-  })
-
-  it("seeds whatever branch name it is given, not just main", async () => {
-    let pushedBranch: string | undefined
-
-    const layer = makeTestLayer({
-      git: {
-        hasCommits: () => Effect.succeed(false),
-        createBranch: () => Effect.void,
-        commit: () => Effect.void,
-        push: (_repo, _remote, branch) =>
-          Effect.sync(() => {
-            pushedBranch = branch
-          }),
-      },
-    })
-
-    await Effect.runPromise(
-      seedDefaultBranch("tok", { ...params, branch: "master" }).pipe(Effect.provide(layer)),
-    )
-
-    expect(pushedBranch).toBe("master")
-  })
-
-  it("pushes with the caller's token so a private remote accepts it", async () => {
-    let pushToken: string | undefined
-
-    const layer = makeTestLayer({
-      git: {
-        hasCommits: () => Effect.succeed(false),
-        createBranch: () => Effect.void,
-        commit: () => Effect.void,
-        push: (_repo, _remote, _branch, options) =>
-          Effect.sync(() => {
-            pushToken = options?.token
-          }),
-      },
-    })
-
-    await Effect.runPromise(seedDefaultBranch("ghp_secret", params).pipe(Effect.provide(layer)))
-
-    expect(pushToken).toBe("ghp_secret")
-  })
-
-  it.each([
-    ["[git@gitlab.corp:2222]:platform/infra.git", "https://gitlab.corp"],
-    // A self-managed instance whose SSH server runs as `gitlab`, not `git`
-    ["gitlab@gitlab.corp.net:group/project.git", "https://gitlab.corp.net"],
-  ])(
-    "validates a GitLab token at the instance its origin names (%s)",
-    async (remoteUrl, expected) => {
-      let validatedAt: string | undefined
-
-      const layer = makeTestLayer({
-        git: {
-          getRemoteUrl: () => Effect.succeed(remoteUrl),
-          hasCommits: () => Effect.succeed(false),
-          createBranch: () => Effect.void,
-          commit: () => Effect.void,
-          push: () => Effect.void,
-        },
-        gitlab: {
-          validateToken: (_token, baseUrl) =>
-            Effect.sync(() => {
-              validatedAt = baseUrl
-              return { user: { login: "tanuki" } }
-            }),
-        },
-      })
-
-      await Effect.runPromise(
-        seedDefaultBranch("glpat-secret", { ...params, provider: "gitlab" }).pipe(
-          Effect.provide(layer),
-        ),
-      )
-
-      expect(validatedAt).toBe(expected)
-    },
-  )
-
-  it.each([
-    ["can't be read", undefined],
-    ["is a local path", "/srv/git/platform/infra.git"],
-    ["has an IPv6 zone id", "git@[fe80::1%eth0]:platform/infra.git"],
-  ])("refuses a GitLab seed, without using the token, when the remote %s", async (_, remoteUrl) => {
-    const used: string[] = []
-
-    const layer = makeTestLayer({
-      git: {
-        ...(remoteUrl === undefined ? {} : { getRemoteUrl: () => Effect.succeed(remoteUrl) }),
-        hasCommits: () => Effect.succeed(false),
-        createBranch: () => Effect.sync(() => void used.push("createBranch")),
-        commit: () => Effect.sync(() => void used.push("commit")),
-        push: () => Effect.sync(() => void used.push("push")),
-      },
-      gitlab: {
-        validateToken: (_token, baseUrl) =>
-          Effect.sync(() => {
-            used.push(`validateToken ${baseUrl}`)
-            return { user: { login: "tanuki" } }
-          }),
-      },
-    })
-
-    const result = await Effect.runPromise(
-      seedDefaultBranch("glpat-secret", { ...params, provider: "gitlab" }).pipe(
-        Effect.result,
-        Effect.provide(layer),
-      ),
-    )
-
-    expect(result._tag).toBe("Failure")
-    if (result._tag === "Failure") {
-      expect((result.failure as GitError).stderr).toMatch(
-        /GitLab instance.*origin.*before creating the default branch/,
-      )
-    }
-    expect(used).toEqual([])
-  })
-})
-
-// ---------------------------------------------------------------------------
 // Nothing new to open a request with
 // ---------------------------------------------------------------------------
 
@@ -821,19 +635,6 @@ describe("the commit's fallback author", () => {
       () => Effect.runPromise(createMergeRequest("tok", request).pipe(Effect.provide(layer))),
       "gitlab https://gitlab.acme.com",
     ],
-    [
-      "a GitHub default branch",
-      () =>
-        Effect.runPromise(
-          seedDefaultBranch("tok", {
-            repoPath: "/repo",
-            branch: "main",
-            provider: "github",
-            host: "ghes.acme.com",
-          }).pipe(Effect.provide(layer)),
-        ),
-      "github ghes.acme.com",
-    ],
   ]
 
   it.each(flows)("for %s is checked at its host", async (_, flow, expected) => {
@@ -847,11 +648,7 @@ describe("the commit's fallback author, when the token's check fails", () => {
   // What each flow did, in order, when GitHub's and GitLab's check of the
   // token fails with `status` (and `kind`).
   const flowWith = async (
-    flow:
-      | "a pull request"
-      | "a merge request"
-      | "a GitHub default branch"
-      | "a GitLab default branch",
+    flow: "a pull request" | "a merge request",
     status: number,
     kind?: "network",
   ) => {
@@ -892,19 +689,10 @@ describe("the commit's fallback author, when the token's check fails", () => {
       repoPath: "/repo",
       host: "ghes.acme.com",
     }
-    const seed = (provider: "github" | "gitlab") =>
-      seedDefaultBranch("tok", {
-        repoPath: "/repo",
-        branch: "main",
-        provider,
-        host: "ghes.acme.com",
-      })
     const effect: Effect.Effect<unknown, unknown, Layer.Success<typeof layer>> = flow ===
     "a pull request"
       ? createPullRequest("tok", request)
-      : flow === "a merge request"
-        ? createMergeRequest("tok", request)
-        : seed(flow === "a GitHub default branch" ? "github" : "gitlab")
+      : createMergeRequest("tok", request)
     const result = await Effect.runPromise(effect.pipe(Effect.result, Effect.provide(layer)))
     return { result, used }
   }
@@ -912,8 +700,6 @@ describe("the commit's fallback author, when the token's check fails", () => {
   const flows = [
     ["a pull request", "GitHubApiError"],
     ["a merge request", "GitLabApiError"],
-    ["a GitHub default branch", "GitHubApiError"],
-    ["a GitLab default branch", "GitLabApiError"],
   ] as const
 
   // A token the forge refuses would be refused by the request too, and on a
@@ -937,7 +723,7 @@ describe("the commit's fallback author, when the token's check fails", () => {
         const { result, used } = await flowWith(flow, status, kind)
         expect(result._tag).toBe("Success")
         expect(used).toContain("commit as git's own")
-        expect(used.at(-1)).toBe(flow.endsWith("request") ? "open" : "push")
+        expect(used.at(-1)).toBe("open")
       }
     },
   )
@@ -1008,20 +794,5 @@ describe("push credential username", () => {
     await Effect.runPromise(createMergeRequest("tok", prParams).pipe(Effect.provide(layer)))
 
     expect(username).toBe("oauth2")
-  })
-
-  it("seedDefaultBranch pushes as the repo's provider", async () => {
-    const usernames: Array<string | undefined> = []
-    const layer = makeTestLayer({ git: recordPush((u) => usernames.push(u)) })
-
-    for (const provider of ["gitlab", "github"] as const) {
-      await Effect.runPromise(
-        seedDefaultBranch("tok", { repoPath: "/repo", branch: "main", provider }).pipe(
-          Effect.provide(layer),
-        ),
-      )
-    }
-
-    expect(usernames).toEqual(["oauth2", "x-access-token"])
   })
 })

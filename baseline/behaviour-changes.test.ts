@@ -55,7 +55,7 @@ describe("the behaviour changes, against today's tree", () => {
       ...Object.values(PATCHES).flat(),
       ...itemsOf(E2E_COUNTERPARTS).flatMap(({ item }) => ("change" in item ? [item.change] : [])),
     ])
-    expect(Object.keys(CHANGES)).toHaveLength(24)
+    expect(Object.keys(CHANGES)).toHaveLength(25)
     const neither = Object.entries(CHANGES)
       .filter(
         ([id, change]) =>

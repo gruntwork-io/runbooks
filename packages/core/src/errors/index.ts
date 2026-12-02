@@ -64,6 +64,12 @@ export class GitHubApiError extends Data.TaggedError("GitHubApiError")<{
   readonly message: string
   readonly kind?: VcsTransportErrorKind | undefined
   /**
+   * The forge answered that it takes no more requests for now: a 429, or a
+   * 403 with GitHub's rate-limit headers (`x-ratelimit-remaining: 0`, or a
+   * `retry-after`). Not the token's fault: it says nothing of the sign-in.
+   */
+  readonly rateLimited?: boolean | undefined
+  /**
    * Why the system's trust store was not read again before this "tls"
    * failure was given (`withTrustReread`), when the read failed.
    */
@@ -75,6 +81,12 @@ export class GitLabApiError extends Data.TaggedError("GitLabApiError")<{
   readonly status: number
   readonly message: string
   readonly kind?: VcsTransportErrorKind | undefined
+  /**
+   * The forge answered that it takes no more requests for now: a 429, or a
+   * 403 with GitHub's rate-limit headers (`x-ratelimit-remaining: 0`, or a
+   * `retry-after`). Not the token's fault: it says nothing of the sign-in.
+   */
+  readonly rateLimited?: boolean | undefined
   /**
    * Why the system's trust store was not read again before this "tls"
    * failure was given (`withTrustReread`), when the read failed.

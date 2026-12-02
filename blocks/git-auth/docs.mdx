@@ -55,7 +55,7 @@ Once the user picks a method, the block asks which provider, unless it is locked
 | `hideProviderSelect` | `boolean` | No | `false` | No | Whether the block is locked to `provider`: the user isn't asked which provider, and the block looks only for that provider's login. |
 | `host` | `string` | No |  | No | The host the block signs in to, which locks it to `provider`: a GitHub host, such as `github.com`, `github.example.com` (GitHub Enterprise Server) or `acme.ghe.com` (a GHE.com tenant), or with `provider="gitlab"` a GitLab host, such as `gitlab.example.com`. |
 | `instanceUrl` | `string` | No |  | No | The GitLab instance the block signs in to, such as `https://gitlab.example.com`, and so its provider, GitLab. It wins over `host`. |
-| `allowPlainHttp` | `boolean` | No | `false` | No | Whether the block may sign in to a GitLab instance reached over plain `http://`, named in `instanceUrl` or `host`: the token then goes to it unencrypted. Without it, an `http://` instance is a configuration error. |
+| `allowPlainHttp` | `boolean` | No | `false` | No | Whether the block may sign in to a GitLab instance reached over plain `http://`, named in `instanceUrl` or `host`: the token then goes to it unencrypted. Without it, an `http://` instance is a configuration error, and so is `allowPlainHttp` on a block that pins no GitLab instance, such as GitHubAuth, where it would allow nothing. |
 | `oauthClientId` | `string \| { [key: string]: string }` | No |  | No | The client ID of the GitHub OAuth app Sign in with GitHub uses: a string for the GitHub host `host` pins, or for `github.com` without one, or a map from each GitHub host to its app's ID. Without one, it uses Gruntwork's app on `github.com`, and has none on an enterprise host. |
 | `oauthScopes` | `string[]` | No | `["repo"]` | No | The scopes Sign in with GitHub asks for. A token that lacks one is still used, with a warning on its card. The default is GitHub's only. |
 | `detectCredentials` | `false \| ("env" \| "cli" \| { env: { prefix?: string } } \| { block: string })[]` | No | `["env","cli"]` | No | Where the block looks for credentials before the user signs in, in order: `"env"`, the GitHub and GitLab token variables, each for its host; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"cli"`, the tokens gh and glab hold; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. |
@@ -68,13 +68,14 @@ Once the user picks a method, the block asks which provider, unless it is locked
 
 {/* End of the props table. */}
 
-More on [sign-in methods](#sign-in-methods) (`defaultTab`), [hosts](#hosts) (`host`, `instanceUrl`), [your own OAuth app](#your-own-oauth-app) (`oauthClientId`), [credential detection](#credential-detection) (`detectCredentials`) and [values in the props](#values-in-the-props) (`inputsId`).
+More on [sign-in methods](#sign-in-methods) (`defaultTab`), [hosts](#hosts) (`host`, `instanceUrl`, `allowPlainHttp`), [your own OAuth app](#your-own-oauth-app) (`oauthClientId`), [credential detection](#credential-detection) (`detectCredentials`) and [values in the props](#values-in-the-props) (`inputsId`).
 
 A blank text prop sets nothing, as if it weren't there.
 
 Each of these is a configuration error, shown at the prop:
 
 - A `host` that isn't a host of the block's provider, an `instanceUrl` that isn't a GitLab instance URL, and an `instanceUrl` with `provider="github"`.
+- A GitLab `instanceUrl` or `host` over plain `http://` without `allowPlainHttp`, and `allowPlainHttp` on a block that pins no GitLab instance, such as `<GitHubAuth>`, where it would allow nothing. See [Hosts](#hosts).
 - An `oauthClientId` map whose key isn't a GitHub host.
 - An `{ env: { prefix } }` source whose prefix isn't upper-case letters, digits and `_`, starting with a letter and ending with `_`, such as `CI_`.
 - Two `{ block }` sources, and the others in [Credential detection](#credential-detection).
@@ -157,7 +158,7 @@ Both providers have hosts beyond their public one:
 
 Without a pin, the user can choose **Other instance…** below the hosts the block lists, and type one, such as `github.example.com` or `https://gitlab.example.com`. The block takes what `host` takes, written the same ways, but a name with no dot other than `localhost`, text that looks like a token, and a GitLab instance over `http://`, and says under the field what it expects when what was typed isn't one, without repeating it. Only the user types a host, in the window: an agent chooses only one the block lists. It sends the host nothing until the user signs in there, and then only the token the user pastes, or the one **Sign in with GitHub** gives: no token from the environment, gh or glab goes to it. **Sign in with GitHub** works at a typed host only with an `oauthClientId` map that names that host (see [Your own OAuth app](#your-own-oauth-app)); otherwise the user signs in with **Personal Access Token**. The token for a typed host goes only over `https://`: a GitHub host typed with `http://` is reached over `https://`, as a `host` pin is, and a GitLab instance typed with `http://` is refused. A runbook reaches an `http://` instance only by pinning it with `instanceUrl` and setting `allowPlainHttp`, a choice its author makes and reviews.
 
-A GitLab instance reached over plain `http://` gets the token unencrypted: anyone on the network between this computer and the instance can read it. A block that pins one with `instanceUrl` (or `host`) must say so with `allowPlainHttp`; without it, the instance is a configuration error, shown in the block's place:
+A GitLab instance reached over plain `http://` gets the token unencrypted: anyone on the network between this computer and the instance can read it. A block that pins one with `instanceUrl` (or `host`) must say so with `allowPlainHttp`; without it, the instance is a configuration error, shown in the block's place, which names the instance. The scheme is read in any case, such as `HTTP://`. A prop that reads a value is refused as written when `http://` is written before the value, such as `instanceUrl="http://{{ .inputs.Host }}"`, and checked once filled when the value gives the scheme, such as `instanceUrl="{{ .inputs.Url }}"`:
 
 ```mdx
 <GitLabAuth
@@ -172,13 +173,13 @@ A token from the environment belongs to one host, and the block never sends it t
 
 - `GITHUB_TOKEN` and `GH_TOKEN` belong to the host `GH_HOST` names when that is `github.com` or a GHE.com tenant, and to `github.com` otherwise.
 - `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN` belong only to the Enterprise Server host `GH_HOST` names.
-- `GITLAB_TOKEN` and `GITLAB_ACCESS_TOKEN` (and, unprefixed, `OAUTH_TOKEN`) belong to the instance `GITLAB_HOST`, `GITLAB_URI` or `GL_HOST` names, checked in that order, or `gitlab.com` when none is set. To have a token found for a self-managed instance, set `GITLAB_HOST` too.
+- `GITLAB_TOKEN` and `GITLAB_ACCESS_TOKEN` (and, unprefixed, `OAUTH_TOKEN`) belong to the instance `GITLAB_HOST`, `GITLAB_URI` or `GL_HOST` names, checked in that order, or `gitlab.com` when none is set. To have a token found for a self-managed instance, set `GITLAB_HOST` too. One that names an instance over plain `http://` binds the token to no host: it goes neither there nor to `https://` there.
 
 Of two variables for the same host, the block takes the first one set, in the order it checks them, and doesn't try the other if its host refuses that token: `GITHUB_TOKEN` hides `GH_TOKEN` (gh itself prefers `GH_TOKEN`), `GH_ENTERPRISE_TOKEN` hides `GITHUB_ENTERPRISE_TOKEN`, and `GITLAB_TOKEN` hides `GITLAB_ACCESS_TOKEN`, which hides `OAUTH_TOKEN`.
 
 A prefixed source reads the prefixed names, such as `CI_GITHUB_TOKEN` bound by `CI_GH_HOST`, and `CI_GITLAB_TOKEN` bound by `CI_GITLAB_HOST`.
 
-glab's token for a host goes only to that host, and over plain `http://` only when glab's own configuration reaches it over http (its `api_protocol`). A block with `instanceUrl="http://gitlab.com"` finds no glab login.
+glab's token for a host goes only to that host, and over plain `http://` only when glab's own configuration reaches it over http (its `api_protocol`). A block with `instanceUrl="http://gitlab.com"` and `allowPlainHttp` finds no glab login, and without `allowPlainHttp` it is a configuration error.
 
 ### Your own OAuth app
 
@@ -210,7 +211,7 @@ By default, the block looks for a token in the environment Runbooks started in, 
 | `'env'` | The token variables under [Hosts](#hosts), for the host each belongs to |
 | `{ env: { prefix: 'CI_' } }` | The same variables under a prefix: `CI_GITHUB_TOKEN`, `CI_GITLAB_TOKEN`, and so on, bound by the prefixed host variables. `OAUTH_TOKEN` isn't read with a prefix |
 | `'cli'` | The token gh (`gh auth token --hostname <host>`) or glab (`glab config get token --host <host>`) holds. A block that pins a host with `host` or `instanceUrl` asks for that host only: `instanceUrl="https://gitlab.example.com"` runs `glab config get token --host gitlab.example.com`. A block that pins none asks for `github.com` or `gitlab.com`, then for each host gh or glab is logged into |
-| `{ block: 'block-id' }` | The outputs of a block that runs, such as a Command that creates a token: `GITHUB_TOKEN` or `GH_TOKEN`, with `GITHUB_HOST`, or `GITLAB_TOKEN`, with `GITLAB_HOST`. Not an Inputs form or a sign-in block: see [A source must run](#a-source-must-run). One per GitAuth block |
+| `{ block: 'block-id' }` | The outputs of a block that runs, such as a Command that creates a token: `GITHUB_TOKEN` or `GH_TOKEN`, with `GITHUB_HOST`, or `GITLAB_TOKEN`, with `GITLAB_HOST`. A `GITLAB_HOST` over plain `http://` gives no token unless the block pins that instance with `instanceUrl` and `allowPlainHttp`. Not an Inputs form or a sign-in block: see [A source must run](#a-source-must-run). One per GitAuth block |
 
 `detectCredentials={false}` turns detection off: the user always signs in.
 
@@ -264,7 +265,7 @@ When the block finds a login and pins nothing, neither a provider nor a host, it
 
 ## Expiring tokens
 
-When the host says when a token expires, the card shows when: GitHub does for a token with an expiration date, such as a fine-grained personal access token, and GitLab for a personal access token with an expiry date. Five minutes before then, the block treats the token as expired: it says "The sign-in expired", the blocks that name it no longer get it and wait for it again, and it asks the user to sign out and sign in again. A run that asks for the token then, such as a GitClone's that names the block in `gitAuthId`, fails, saying the sign-in expired, with a link to this block. A token that has already expired is refused when the block finds it, or when the user signs in with it.
+When the host says when a token expires, the card shows when: GitHub does for a token with an expiration date, such as a fine-grained personal access token, and GitLab for a personal access token with an expiry date. Five minutes before then, the block treats the token as expired: it says "The login has expired or is about to", the blocks that name it no longer get it and wait for it again, and it asks the user to sign out and sign in again. A run that asks for the token, such as a GitClone's that names the block in `gitAuthId`, fails for it only when it starts before the block has moved, such as one started just as the computer wakes from sleep: it fails, saying the login has expired or is about to, with a link to this block. A token that has already expired is refused when the block finds it, or when the user signs in with it.
 
 ## Certificate errors
 
@@ -322,11 +323,12 @@ A test step's `env_prefix` has the block look in the environment under that pref
 - The token reaches only the runs of blocks that name the block in `envFrom`, not every later block, and the block publishes identity only, without `__AUTHENTICATED`. See [Giving blocks the token](#giving-blocks-the-token).
 - Another sign-in block is no longer a detection source. See [Moving from a GitAuth source](#moving-from-a-gitauth-source).
 - The provider and the host are chosen after the method, from a list, in place of a provider dropdown above the tabs and a host picker. The list holds the public host, the environment's and gh's or glab's hosts, and **Other instance…**, where the user types another. It has no editable *GitLab Instance URL* field, and it doesn't remember hosts used before: a host typed once is typed again the next time, unless the block pins it with `host` or `instanceUrl`.
-- **Other instance…** refuses a GitLab instance typed with `http://`, which the *GitLab Instance URL* field took: pin it with `instanceUrl`. A GitHub host can now be typed: **Other instance…** was GitLab's only.
+- **Other instance…** refuses a GitLab instance typed with `http://`, which the *GitLab Instance URL* field took: pin it with `instanceUrl` and set `allowPlainHttp`. A GitHub host can now be typed: **Other instance…** was GitLab's only.
 - A signed-in block no longer switches provider in place: **Sign out** and sign in to the other.
 - A request to GitHub or GitLab follows a redirect only within its own `https://` origin, at most 5 times, and a request to an `http://` instance follows none, so a token goes nowhere else. A `host` or `instanceUrl` that redirected to another host, or from `http://` to `https://`, now fails naming both: set the host it redirects to.
 - A GitLab `host` or `instanceUrl` that isn't one is a configuration error. It was `gitlab.com`, with no error.
 - A GitLab `instanceUrl` or `host` over `http://` is a configuration error unless the block sets `allowPlainHttp`. The token went to it unencrypted with no opt-in. See [Hosts](#hosts). {/* The human's ruling 10 (2026-12-02): "Plain-http GitLab instances: Refuse http:// unless the runbook explicitly opts in". */}
+- A `{ block }` source whose `GITLAB_HOST` names an instance over `http://` gives no token, unless the block pins that instance with `instanceUrl` and `allowPlainHttp`, and an environment `GITLAB_HOST` over `http://` binds its token to no host. The source's token went to the instance unencrypted, and the environment's to `https://` there. See [Credential detection](#credential-detection). {/* The human's ruling 10 (2026-12-02): "Plain-http GitLab instances: Refuse http:// unless the runbook explicitly opts in". */}
 - A `host` or `instanceUrl` the URL parser reads as another host, such as a number, or over DNS's length limits, is a configuration error. See [Hosts](#hosts).
 - The `'cli'` source runs gh or glab, and finds nothing when neither is installed. It no longer reads their configuration files for a token. A token glab renews isn't followed: when it expires, the user signs in again.
 - The CA file glab's configuration names in a host's `ca_cert` is no longer trusted. Add the CA with **Custom CA Certificate…**. See [Custom CA certificates](/security/custom-ca-certificates/).
@@ -340,6 +342,6 @@ A test step's `env_prefix` has the block look in the environment under that pref
   - `provider` or `hideProviderSelect` on GitHubAuth or GitLabAuth, which set them. They were ignored.
   - `instanceUrl` with `provider="github"`. It was ignored.
   - A `defaultTab` that is neither `"oauth"` nor `"pat"`, such as `"PAT"`. The block opened on its default method. One that reads a value is checked once filled, and fails the block.
-- A token whose expiry the host gives reaches no run in the five minutes before it expires, and the block asks the user to sign in again. A run that asks for it then fails, saying the sign-in expired, with a link to the block. Runs got it until the user signed in again, even once it had expired, and failed with what the host said. See [Expiring tokens](#expiring-tokens). {/* The human's ruling 7c's note (2026-12-02): "we need a special error or similar when a git auth expires to tell the user what just happened". */}
+- A token whose expiry the host gives reaches no run in the five minutes before it expires, and the block asks the user to sign in again. A run that starts before the block has moved fails, saying the login has expired or is about to, with a link to the block. Runs got it until the user signed in again, even once it had expired, and failed with what the host said. See [Expiring tokens](#expiring-tokens). {/* The human's ruling 7c's note (2026-12-02): "we need a special error or similar when a git auth expires to tell the user what just happened". */}
 - A GitClone of a private `github.com` or `gitlab.com` repository needs the GitAuth block named in its `gitAuthId` or `envFrom`. It used the session's token with neither.
 - A certificate error is the block's message, which says whether adding a CA certificate fixes it and where to add one, then quotes the error. It was a card headed **Invalid certificate chain** or **Server certificate problem**. See [Certificate errors](#certificate-errors).

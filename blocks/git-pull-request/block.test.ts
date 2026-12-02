@@ -722,7 +722,7 @@ describe("GitPullRequest's run", () => {
     const refusing = (status: number) => (): Effect.Effect<never, GitHubApiError> =>
       Effect.fail(new GitHubApiError({ status, message: "Bad credentials" }))
 
-    it("says a 401 refused the token, and a 403 in the host's words, each naming the block gitAuthId names", async () => {
+    it("says a 401 refused the token, and a 403 the request, each with the host's words and the branch to run again with, naming the block gitAuthId names", async () => {
       const refused = await Promise.all(
         [401, 403].map((status) =>
           run(
@@ -741,11 +741,60 @@ describe("GitPullRequest's run", () => {
       )
       expect(refused.map((r) => r.failure)).toEqual([
         "GitHub at github.com refused the token, so the pull request was not opened: Bad credentials. Sign in again, then run this block again with Branch Name add-vpc.",
-        "Bad credentials",
+        "GitHub at github.com refused the request, so the pull request was not opened: the token may not open one in acme/infra, or lacks a permission or scope it needs. GitHub said: Bad credentials. Sign in with a token that may, then run this block again with Branch Name add-vpc.",
       ])
       expect(refused.map((r) => r.failedFor)).toEqual([
         { block: "signin", kind: "accessDenied" },
         { block: "signin", kind: "accessDenied" },
+      ])
+    })
+
+    // Review of #1716: GitLab's 403 is a scope the token lacks, and a rate
+    // limit, on either forge, is no fault of the token's.
+    it("says the same of GitLab's 403, and that a rate limit takes no more requests for now, naming no block", async () => {
+      const onGitLab = (error: GitLabApiError) =>
+        run(
+          { provider: "gitlab" },
+          {
+            repo: { ...github(), remote: "git@gitlab.example.com:platform/infra.git" },
+            gitlab: () => Effect.fail(error),
+          },
+          {
+            env: { GITHUB_TOKEN: "", GITLAB_TOKEN: GITLAB, GITLAB_HOST: "gitlab.example.com" },
+            envSources: { GITLAB_TOKEN: "gitlab" },
+            values: { MRTitle: "Add the VPC", branchName: "add-vpc" },
+          },
+        )
+      const forbidden = await onGitLab(
+        new GitLabApiError({ status: 403, message: '{"message":"403 Forbidden"}' }),
+      )
+      const limitedOnGitLab = await onGitLab(
+        new GitLabApiError({ status: 429, message: "Retry later", rateLimited: true }),
+      )
+      const limitedOnGitHub = await run(
+        { provider: "github" },
+        {
+          repo: github(),
+          github: () =>
+            Effect.fail(
+              new GitHubApiError({
+                status: 403,
+                message: '{"message":"API rate limit exceeded for user ID 1."}',
+                rateLimited: true,
+              }),
+            ),
+        },
+        { envSources: { GITHUB_TOKEN: "github" }, values: { branchName: "add-vpc" } },
+      )
+      expect([forbidden, limitedOnGitLab, limitedOnGitHub].map((r) => r.failure)).toEqual([
+        'GitLab at gitlab.example.com refused the request, so the merge request was not opened: the token may not open one in platform/infra, or lacks a permission or scope it needs. GitLab said: {"message":"403 Forbidden"}. Sign in with a token that may, then run this block again with Branch Name add-vpc.',
+        "GitLab at gitlab.example.com takes no more requests for now, so the merge request was not opened: Retry later. Wait, then run this block again with Branch Name add-vpc.",
+        'GitHub at github.com takes no more requests for now, so the pull request was not opened: {"message":"API rate limit exceeded for user ID 1."}. Wait, then run this block again with Branch Name add-vpc.',
+      ])
+      expect([forbidden, limitedOnGitLab, limitedOnGitHub].map((r) => r.failedFor)).toEqual([
+        { block: "gitlab", kind: "accessDenied" },
+        undefined,
+        undefined,
       ])
     })
 
@@ -843,14 +892,23 @@ describe("GitPullRequest's run", () => {
       }
     })
 
-    it("names no block for a token no block gave, nor for a failure that isn't the token's", async () => {
-      const ownToken = await run(
-        { provider: "github" },
-        { repo: github(), github: refusing(401) },
-        { values: { branchName: "add-vpc" } },
+    // Review of #1716: with no block to sign in at, the words say what
+    // changes the token instead.
+    it("names no block for a token no block gave, and says to give the block another, nor for a failure that isn't the token's", async () => {
+      const ownToken = await Promise.all(
+        [401, 403].map((status) =>
+          run(
+            { provider: "github" },
+            { repo: github(), github: refusing(status) },
+            { values: { branchName: "add-vpc" } },
+          ),
+        ),
       )
-      expect(ownToken.failure).toContain("GitHub at github.com refused the token")
-      expect(ownToken.failedFor).toBeUndefined()
+      expect(ownToken.map((r) => r.failure)).toEqual([
+        "GitHub at github.com refused the token, so the pull request was not opened: Bad credentials. Give this block a new GITHUB_TOKEN, then run it again with Branch Name add-vpc.",
+        "GitHub at github.com refused the request, so the pull request was not opened: the token may not open one in acme/infra, or lacks a permission or scope it needs. GitHub said: Bad credentials. Give this block a GITHUB_TOKEN that may, then run it again with Branch Name add-vpc.",
+      ])
+      expect(ownToken.map((r) => r.failedFor)).toEqual([undefined, undefined])
       const notFound = await run(
         { provider: "github" },
         { repo: github(), github: refusing(404) },
@@ -1154,17 +1212,20 @@ describe("GitPullRequest's run", () => {
     expect(result.outputs).toEqual({})
   })
 
+  // A 401 and a 403 are the token's: see "when the host refuses the token".
   it("fails with the provider's own reason for any other refusal", async () => {
     const result = await run(
       {},
       {
         repo: github(),
         github: () =>
-          Effect.fail(new GitHubApiError({ status: 403, message: "Resource not accessible" })),
+          Effect.fail(
+            new GitHubApiError({ status: 422, message: "Validation Failed: base is invalid" }),
+          ),
       },
       { values: { branchName: "b" } },
     )
-    expect(result.failure).toBe("Resource not accessible")
+    expect(result.failure).toBe("Validation Failed: base is invalid")
   })
 
   /** The app's trust, whose reads of the store find nothing new. */

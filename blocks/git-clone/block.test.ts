@@ -236,8 +236,14 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         ])
       if (rest === "rev-parse --verify --quiet HEAD^{commit}")
         return answer([], repo.commits === false ? 1 : 0)
-      // git prints nothing on a detached HEAD.
+      // git prints nothing on a detached HEAD. Before 2.22 it has no
+      // --show-current, and says so as it says of any option it lacks.
       if (rest === "branch --show-current") {
+        const [major = 0, minor = 0] = (/(\d+)\.(\d+)/.exec(world.version ?? "") ?? [])
+          .slice(1)
+          .map(Number)
+        if (world.version !== undefined && (major < 2 || (major === 2 && minor < 22)))
+          return answer([], 129, ["error: unknown option `show-current'"])
         const branch =
           clone !== undefined
             ? branches.get(folder)
@@ -1653,6 +1659,18 @@ describe("the branch a GitClone checked out", () => {
         world,
       ),
     ).toEqual([Option.some("trunk"), Option.some("release/1.2"), Option.none()])
+  })
+
+  // Review of #1716: `git branch --show-current` came in git 2.22, and a
+  // clone asks for no version. An older git can't say which branch it is
+  // on, so a GitPullRequest's empty Base Branch asks for one.
+  it("is none for a clone by a git older than 2.22, which has no --show-current", async () => {
+    const remotes = { [REPO_URL]: { files: ["main.tf"], defaultBranch: "trunk" } }
+    const clone = `<GitClone id="c0" title="Clone" prefilledUrl="${REPO_URL}" prefilledLocalPath="a" />`
+    expect([
+      await branchesOf([clone], { remotes, version: "git version 2.21.0" }),
+      await branchesOf([clone], { remotes, version: "git version 2.22.0" }),
+    ]).toEqual([[Option.none()], [Option.some("trunk")]])
   })
 
   it("is the branch a local checkout is on, and none on a detached HEAD", async () => {

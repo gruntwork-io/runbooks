@@ -22,9 +22,12 @@ tests:
         error_contains: "not a GitLab instance URL"
       - block: plain_http
         expect: config_error
-        error_contains: "set allowPlainHttp={true}"
+        error_contains: "it names http://gitlab.corp.example, a GitLab instance over plain http://, which gets the token unencrypted: use https://, or set allowPlainHttp={true}"
       - block: plain_http_allowed
         expect: skip
+      - block: plain_http_github
+        expect: config_error
+        error_contains: "it does nothing on GitHub"
       - block: locked
         expect: config_error
         error_contains: "provider"

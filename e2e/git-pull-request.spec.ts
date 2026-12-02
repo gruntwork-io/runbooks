@@ -267,6 +267,8 @@ test.describe("GitPullRequest in the window", () => {
       )
       const link = pr.locator(".block-status").getByRole("link", { name: "github", exact: true })
       await expect(link).toHaveAttribute("href", "#runbook-block-github")
+      // The runbook's space keeps it out of the window until the link scrolls.
+      await expect(block("github")).not.toBeInViewport()
       await link.click()
       await expect(block("github")).toBeInViewport()
       // The token went to GitHub's stand-in alone, and is nowhere in the block.

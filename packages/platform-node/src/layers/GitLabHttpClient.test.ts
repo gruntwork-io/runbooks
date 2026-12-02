@@ -571,6 +571,22 @@ describe("GitLabHttpClient.createPullRequest", () => {
       return yield* client.createPullRequest(token, params)
     }).pipe(Effect.provide(GitLabHttpClientLive))
 
+  // Review of #1716: a rate limit is not the token's fault; GitLab's 403 is.
+  it("says a 429 is a rate limit, and a 403 is not", async () => {
+    const refusals = []
+    for (const status of [429, 403]) {
+      mockFetch(() => json({ message: "no" }, status))
+      const result = await Effect.runPromise(Effect.result(createMR("glpat-abc")))
+      refusals.push(
+        result._tag === "Failure" ? [result.failure.status, result.failure.rateLimited] : "opened",
+      )
+    }
+    expect(refusals).toEqual([
+      [429, true],
+      [403, undefined],
+    ])
+  })
+
   it("URL-encodes the nested project path, maps iid (not id), and sends labels as a comma string", async () => {
     let requestedUrl: string | null = null
     let sentBody: Record<string, unknown> | null = null
@@ -1129,6 +1145,22 @@ describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
         [null, TOKEN],
       ])
     expect([overHttp.got, otherHost.got]).toEqual([[], []])
+  })
+
+  // Review of #1712, survivor r-3: the same host and port over http is
+  // another origin, though not another host.
+  it("sends the PRIVATE-TOKEN retry nowhere it is redirected to http:// at its own host and port", async () => {
+    globalThis.fetch = trustingTestCa(originalFetch)
+    const forge = started((request, origin) =>
+      request.headers.get("private-token") === null
+        ? new Response("401 Unauthorized", { status: 401 })
+        : redirect(302, `${origin.replace(/^https:/, "http:")}/api/v4/user`),
+    )
+
+    expect(await failureOf(makeGitLabHttpClient().validateToken(TOKEN, forge.origin))).toBe(
+      `GitLab at ${forge.origin} redirected a request to http://${forge.host}: Runbooks follows a redirect only within the same https:// origin, so a token goes nowhere else.`,
+    )
+    expect(forge.got.map(({ privateToken }) => privateToken)).toEqual([null, TOKEN])
   })
 
   it("follows a redirect within its own https origin, the token with it, at most 5 times", async () => {
