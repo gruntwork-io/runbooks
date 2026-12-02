@@ -1429,11 +1429,18 @@ describe("GitHubHttpClient over a redirect, at a TLS stand-in", () => {
   const redirect = (status: number, location: string) =>
     new Response(null, { status, headers: { location } })
 
-  it("sends nothing where a host redirects its API: not over http, nor to another host", async () => {
+  // Review of #1727, survivor r-4: a check of scheme and host alone
+  // passed, as no redirect here went to another port on the same host.
+  it("sends nothing where a host redirects its API: not over http, nor to another host or port", async () => {
     globalThis.fetch = trustingTestCa(originalFetch)
     const overHttp = started(() => json(USER), { tls: false })
     const otherHost = started(() => json(USER))
-    const elsewhere = [overHttp.origin, `https://localhost:${new URL(otherHost.origin).port}`]
+    // https at 127.0.0.1, the forge's own host, but another port: another origin.
+    const elsewhere = [
+      overHttp.origin,
+      `https://localhost:${new URL(otherHost.origin).port}`,
+      otherHost.origin,
+    ]
     const forges = elsewhere.map((to) => started(() => redirect(302, `${to}/api/v3/user`)))
     const messages = []
     for (const forge of forges) {

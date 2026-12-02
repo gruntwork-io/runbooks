@@ -1128,12 +1128,19 @@ describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
   const redirect = (status: number, location: string) =>
     new Response(null, { status, headers: { location } })
 
-  it("sends the token nowhere a 401's PRIVATE-TOKEN retry is redirected: not over http, nor to another host", async () => {
+  // Review of #1727, survivor r-4: a check of scheme and host alone
+  // passed, as no redirect here went to another port on the same host.
+  it("sends the token nowhere a 401's PRIVATE-TOKEN retry is redirected: not over http, nor to another host or port", async () => {
     globalThis.fetch = trustingTestCa(originalFetch)
     const overHttp = started(() => json(USER), { tls: false })
     const otherHost = started(() => json(USER))
-    // The leaf names localhost too: another origin, on this machine, over https.
-    const elsewhere = [overHttp.origin, `https://localhost:${new URL(otherHost.origin).port}`]
+    // The leaf names localhost too: another origin, on this machine, over
+    // https. The stand-in's own origin is 127.0.0.1 at another port.
+    const elsewhere = [
+      overHttp.origin,
+      `https://localhost:${new URL(otherHost.origin).port}`,
+      otherHost.origin,
+    ]
     const forges = elsewhere.map((to) =>
       started((request) =>
         request.headers.get("private-token") === null

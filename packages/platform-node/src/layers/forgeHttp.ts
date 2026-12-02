@@ -197,7 +197,9 @@ const REDIRECTS: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
 
 /**
  * `fetch(url, init)`, following a redirect only to `url`'s own origin, and
- * only when that is https, at most `FORGE_HTTP.maxRedirects` times. fetch
+ * only when that is https, at most `FORGE_HTTP.maxRedirects` times. The
+ * origin is scheme, host and port: another port on the same host is
+ * another server, which may be no forge, so a redirect there is refused. fetch
  * would follow one anywhere, and Bun and Node send a header such as
  * GitLab's PRIVATE-TOKEN on to the new origin (they drop only
  * Authorization): a host answering 302 to http://127.0.0.1 got the token
