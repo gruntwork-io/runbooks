@@ -4,8 +4,9 @@
  * in baseline/behaviour-changes.ts, which baseline/gate/e2eSpecs.ts names
  * for it): the tools take the engine's arguments and give its
  * results, and the person answers an agent's request in the block, with
- * Approve or Deny. As there, the first test turns access on from the
- * Header's Menu (AI Agent Access…); the others launch with the setting
+ * Approve or Deny. As there, the first test launches with no settings
+ * file, finds access off, and turns it on from the Header's Menu (AI
+ * Agent Access…); the others launch with the setting
  * (packages/app-main/src/agentAccess.ts). The app listens on a free port
  * (RUNBOOKS_TEST_AGENT_PORT=0).
  *
@@ -158,7 +159,8 @@ test.describe("Agent access", () => {
     userDataDir,
   }, testInfo) => {
     const folder = runbookFolder(testInfo)
-    const { page } = await launch(launchOn(folder, false))
+    // No settings file: access is off by default.
+    const { page } = await launch({ args: [folder], env: { RUNBOOKS_TEST_AGENT_PORT: "0" } })
     await trust(page)
     // Off by default: turned on from the Header's Menu, as today's.
     await page.getByRole("button", { name: "Menu" }).click()

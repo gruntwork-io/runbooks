@@ -165,23 +165,13 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "the person turns agent access off and on with the dialog's switch, and an agent connects at the URL the dialog shows",
         asserts: 'await expect(indicator).toHaveText("AI agent access is on")',
       },
+      {
+        file: "e2e/agent-access.spec.ts",
+        test: AGENT_RUN,
+        asserts: "await expect(enabled).not.toBeChecked()",
+      },
     ],
     uncovered: [
-      {
-        left: "access off by default (:82-87): agent-access.spec.ts writes agentAccess before every launch, so no test finds it off with no setting; turning it on from the header menu is covered",
-        cites: [
-          {
-            file: "e2e/agent-access.spec.ts",
-            test: AGENT_RUN,
-            asserts: "await expect(enabled).not.toBeChecked()",
-          },
-          {
-            file: "e2e/agent-access.spec.ts",
-            test: AGENT_RUN,
-            asserts: "await expect(enabled).toBeChecked()",
-          },
-        ],
-      },
       {
         what: "get_session's open session with its block ids, and the trust banner read as a block (:129-137), now the engine's session view",
         change: "agentTools",
