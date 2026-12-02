@@ -975,6 +975,43 @@ describe("a field's template in parts", () => {
     expect(given(braces)).toMatchObject({ bucket: "{{ .Region }}-eu-state" })
   })
 
+  it("refuses an entry that takes the form's values, parts and all, past the most a saved session holds, whole, naming the limit", () => {
+    const form = formOf(spec)
+    const savedChars = (held: Form) => JSON.stringify(savedValuesOf(held)).length
+    // Room for a third of the limit's characters, three times over: parts entered one at a time.
+    const third = "x".repeat(Math.floor(LIMITS.maxValuesChars / 3) - 100)
+    const one = enterParts(form, { bucket: [{ key: "inputs.Project", value: third }] })
+    const two = enterParts(one.form, { bucket: [{ key: "inputs.Region", value: third }] })
+    const three = enter(two.form, { Project: third }, "agent", NONE)
+    expect([one.rejected, two.rejected, three.rejected]).toEqual([{}, {}, {}])
+    expect(savedChars(three.form)).toBeLessThanOrEqual(LIMITS.maxValuesChars)
+    const room = LIMITS.maxValuesChars - savedChars(three.form)
+    // Exactly at the limit: entered.
+    const full = enter(three.form, { Region: "y".repeat(room + 2) }, "person", NONE)
+    expect(full.rejected).toEqual({})
+    expect(savedChars(full.form)).toBe(LIMITS.maxValuesChars)
+    // One character past it, a value and a part sent together: neither entered.
+    const past = enter(full.form, { Region: "y".repeat(room + 3) }, "person", NONE, {
+      bucket: [{ key: "inputs.Region", value: `${third}z` }],
+    })
+    const tooMuch = (over: number) =>
+      `Not entered: the form's values would come to ${LIMITS.maxValuesChars + over} characters as JSON, more than the ${LIMITS.maxValuesChars} a form's values may hold.`
+    expect(past.rejected).toEqual({ Region: tooMuch(2), bucket: tooMuch(2) })
+    expect(past.form).toBe(full.form)
+    // A field's own refusal stays its own.
+    const own = enter(
+      full.form,
+      { Nope: "y".repeat(room + 3), Region: "y".repeat(room + 3) },
+      "person",
+      NONE,
+    )
+    expect(own.rejected).toEqual({ Nope: 'The form has no field "Nope".', Region: tooMuch(1) })
+    // Less is entered: a part taken out, a shorter value.
+    const less = enterParts(full.form, { bucket: [{ key: "inputs.Region", value: null }] })
+    expect(less.rejected).toEqual({})
+    expect(savedChars(less.form)).toBeLessThan(LIMITS.maxValuesChars)
+  })
+
   it("shares a value entered for a part with each part that reads the same, as today's chips do", () => {
     const form = formOf(
       toyFormSpec([

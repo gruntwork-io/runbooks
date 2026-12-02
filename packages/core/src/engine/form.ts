@@ -45,7 +45,7 @@ import {
   tooManyParts,
   waitMessages,
 } from "./linked.ts"
-import type { FieldView, Origin } from "./protocol.ts"
+import { type FieldView, LIMITS, type Origin } from "./protocol.ts"
 import type { SavedValues } from "./sessionStore.ts"
 
 /** What a form reads beyond its own fields, for its templates and its options from outputs. */
@@ -562,7 +562,10 @@ export type PartValues = Readonly<
  * A value that is a field's linked default as written puts the link back,
  * as a Reset does; any other is the value, `{{ }}` and all. Either takes
  * out each value entered in place of one of its parts. Then `parts` puts
- * each in place of its part (`enterParts`).
+ * each in place of its part (`enterParts`). What a person or agent
+ * entered, values and parts, comes to at most `LIMITS.maxValuesChars`
+ * characters as a saved session keeps it (`savedValuesOf`), so one always
+ * fits there: an entry past it is refused whole, naming the limit.
  */
 export function enter(
   form: Form,
@@ -615,6 +618,13 @@ export function enter(
   const refused = new Map(rejected)
   for (const [name, reason] of withParts.rejected)
     refused.set(name, refused.has(name) ? `${refused.get(name)} ${reason}` : reason)
+  const chars = JSON.stringify(savedValuesOf(withParts.form)).length
+  if (chars > LIMITS.maxValuesChars) {
+    const tooMuch = `Not entered: the form's values would come to ${chars} characters as JSON, more than the ${LIMITS.maxValuesChars} a form's values may hold.`
+    for (const name of [...sent.keys(), ...Object.keys(parts)])
+      if (!refused.has(name)) refused.set(name, tooMuch)
+    return { form, rejected: Object.fromEntries(refused) }
+  }
   return { form: withParts.form, rejected: Object.fromEntries(refused) }
 }
 

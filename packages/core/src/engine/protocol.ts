@@ -173,7 +173,10 @@ export const LIMITS = {
    * agent's is refused past it, naming the limit. `maxValues` is also the
    * most parts one value's template may hold (`FieldView.parts`): a typed
    * value with more is refused, naming it, and a default with more is a
-   * configuration error.
+   * configuration error. `maxValuesChars` is also the most all a form's
+   * entered values and parts come to together, as JSON, as a saved session
+   * keeps them: a `SetValues` past it enters none of what it sent, and
+   * each field it named is rejected: with the limit, or its own reason.
    */
   maxValues: 256,
   maxValuesChars: 1_048_576,
