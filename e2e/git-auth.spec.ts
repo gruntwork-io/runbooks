@@ -20,8 +20,9 @@
  * Other instance… runs outside dev mode, with the git provider the app
  * ships, at GitHub's stand-in (forge-stand-in.ts): a host typed there is
  * refused at its field when it isn't one, and signed in to with the token
- * typed, the one request the stand-in gets, and the run that names the
- * block gets that host.
+ * typed, the one request the stand-in gets, to the end, with none of the
+ * decoy tokens in the environment, and the run that names the block gets
+ * that token and host.
  *
  * Runs against the build in app-out/: `just app-build` builds it first.
  */
@@ -47,6 +48,16 @@ const DETECTED = [GITHUB_TOKEN, GITLAB_TOKEN, MINTED_TOKEN]
 
 /** A token typed in, which nothing else holds. */
 const TYPED = "fake-typed-token-7c2d"
+
+/**
+ * Tokens in the environment of the Other instance launch, which belong to
+ * github.com or to no host: none may reach the host typed.
+ */
+const DECOYS = {
+  GITHUB_TOKEN: "fake-decoy-github-token-01",
+  GH_TOKEN: "fake-decoy-gh-token-0001",
+  GH_ENTERPRISE_TOKEN: "fake-decoy-enterprise-token-01",
+}
 
 /** The fake credential providers, and git's at face value, for this launch only. */
 const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
@@ -257,6 +268,7 @@ test.describe("GitAuth in the window", () => {
           NODE_EXTRA_CA_CERTS: forge.ca,
           GH_CONFIG_DIR: cliConfig,
           GLAB_CONFIG_DIR: cliConfig,
+          ...DECOYS,
         },
       })
       const { app, page, output } = launched
@@ -302,21 +314,26 @@ test.describe("GitAuth in the window", () => {
         forge.host,
       ])
       // The one request the host got: the check of the token typed for it.
-      expect(forge.received).toEqual([
+      const checked = [
         { method: "GET", url: "/api/v3/user", authorization: `Bearer ${TYPED}`, body: "" },
-      ])
+      ]
+      expect(forge.received).toEqual(checked)
 
-      // deploy exits 7 unless it gets the token and the host typed.
+      // deploy exits 7 unless it gets the token typed, not an environment's, and the host typed.
       const deploy = blockOf(page, "deploy")
       await deploy.getByRole("button", { name: "Run" }).click()
       await expect(deploy).toHaveAttribute("data-status", "Done")
       await expect(deploy).toHaveAttribute("data-outcome", "success")
+      expect(forge.received).toEqual(checked)
 
       // The token is in no page, main's output or file the app left.
       expect(secretsIn(await page.content(), [TYPED])).toEqual([])
       await app.close()
       expect(secretsIn(output(), [TYPED])).toEqual([])
       expect(filesHolding(userDataDir, [TYPED])).toEqual([])
+      // Nor did the host get another request, or any token of the environment's, by the end.
+      expect(forge.received).toEqual(checked)
+      expect(secretsIn(JSON.stringify(forge.received), Object.values(DECOYS))).toEqual([])
     } finally {
       await forge.close()
     }

@@ -4,10 +4,10 @@
 
 <GitHubAuth id="git" title="Sign in to your GitHub instance" detectCredentials={false} />
 
-`deploy` gets `git`'s token and the host typed. The window's test names that host in `FORGE`.
+`deploy` gets `git`'s token and the host typed. The window's test names that host in `FORGE`, and types the token `deploy` checks for, which its script spells in two pieces, so the token itself is nowhere in this runbook.
 
 <Command
   id="deploy"
   envFrom={["git"]}
-  command={`test -n "$GH_ENTERPRISE_TOKEN" && test "$GH_ENTERPRISE_TOKEN" = "$GITHUB_TOKEN" && test "$GITHUB_HOST" = "$FORGE" && test "$GH_HOST" = "$FORGE" || exit 7`}
+  command={`test "$GH_ENTERPRISE_TOKEN" = "fake-typed-""token-7c2d" && test "$GITHUB_TOKEN" = "$GH_ENTERPRISE_TOKEN" && test "$GITHUB_HOST" = "$FORGE" && test "$GH_HOST" = "$FORGE" || exit 7`}
 />
