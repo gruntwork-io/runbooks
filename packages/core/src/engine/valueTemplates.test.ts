@@ -790,6 +790,54 @@ describe("a field's renders", () => {
     expect(seen).toEqual({ asked: 1, steps: 1 })
   })
 
+  it("still running when its value moves have the field's whole time again for its new value", async () => {
+    const release = Latch.makeUnsafe(false)
+    const moved = ["{{ took 900 3 }}", "{{ took 900 4 }}"]
+    const seen = await withRenderer(
+      ({ calls, open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          yield* let_
+          yield* configRendered(session)
+          const events: EventEnvelope[] = []
+          yield* Effect.forkChild(
+            Stream.runForEach(engine.events({ session }), (envelope) =>
+              Effect.sync(() => events.push(envelope)),
+            ),
+          )
+          const set = (Agent: ReadonlyArray<string>) =>
+            Effect.forkChild(
+              asAgent(engine.setValues({ session, block: CONFIG, values: { Agent } })),
+            )
+          // 1,800 ms of the field's 2,000, then a render still running as the value moves.
+          const first = yield* set(["{{ took 900 0 }}", "{{ took 900 1 }}", "{{ slow 2 }}"])
+          yield* until(() => calls.some(({ template }) => template === "{{ slow 2 }}"))
+          const again = yield* set(moved)
+          yield* until(() =>
+            events.some(
+              ({ event }) =>
+                event._tag === "FieldsChanged" &&
+                JSON.stringify(event.fields.find((field) => field.name === "Agent")?.value) ===
+                  JSON.stringify({ _tag: "Shown", value: moved }),
+            ),
+          )
+          yield* release.open
+          yield* Fiber.join(first)
+          yield* Fiber.join(again)
+          const { fields } = yield* engine.getBlock({ session, block: CONFIG })
+          yield* engine.closeSession({ session })
+          const agent = fields?.find((field) => field.name === "Agent")
+          return { resolved: agent?.resolvedValue, error: agent?.error }
+        }),
+      { answer: slowUntil(release), runbook: SHARED },
+    )
+    expect(seen).toEqual({
+      resolved: { _tag: "Shown", value: ["R(took 900 3)", "R(took 900 4)"] },
+      error: undefined,
+    })
+  })
+
   it("that run past a render's own time are the field's error, a default's as a typed value's", async () => {
     const runbook = [
       '<Form id="config">',
