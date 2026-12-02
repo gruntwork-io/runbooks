@@ -14,10 +14,14 @@ import { isContainedIn } from "../path-validation.ts"
 import { type FileStat, FileSystem } from "../services/FileSystem.ts"
 import { ContentHash } from "./contentHash.ts"
 
-/** One file's text, by its path relative to the runbook's folder. */
+/** One file's text, by its path relative to the runbook's folder, and its bytes. */
 export interface FileText {
   readonly path: string
   readonly text: string
+  /** The bytes `text` decodes, as read: what a run that copies the file copies. */
+  readonly bytes: Uint8Array
+  /** Whether its owner may run it (`isExecutable`), as the hash notes of a folder's file. */
+  readonly executable: boolean
   /**
    * Why the file's bytes are not text, when they are not: `"nul"` for a NUL
    * byte in them, `"notUtf8"` for a sequence that is not UTF-8, which
@@ -44,7 +48,7 @@ export type FileFact =
        * tagged with its kind, so a file never hashes as a folder does.
        */
       readonly hash: ContentHash
-      /** The file, or each file in the folder: the text of the bytes hashed. */
+      /** The file, or each file in the folder: the text of the bytes hashed, and those bytes. */
       readonly texts: ReadonlyArray<FileText>
     }
   | { readonly _tag: "Missing" }
@@ -130,7 +134,7 @@ export const readRunbookFile = (
     return {
       _tag: "Found",
       hash: fileHash(read.bytes),
-      texts: [fileText(file, read.bytes)],
+      texts: [fileText(file, read.bytes, isExecutable(stat.success))],
     }
   })
 
@@ -230,7 +234,7 @@ const readFolder = (real: string, named: RunbookPath): Effect.Effect<FileFact, n
     return {
       _tag: "Found",
       hash: folderHash(files),
-      texts: files.map((file) => fileText(shown(file.path), file.bytes)),
+      texts: files.map((file) => fileText(shown(file.path), file.bytes, file.executable)),
     }
   })
 
@@ -273,9 +277,9 @@ function isExecutable(stat: FileStat): boolean {
 /**
  * The file at `at` as text: its bytes as UTF-8, a sequence that isn't
  * UTF-8 replaced, and why they are not text, if they are not
- * (`FileText.notText`), a NUL told first.
+ * (`FileText.notText`), a NUL told first; and the bytes, with `executable`.
  */
-function fileText(at: string, bytes: Uint8Array): FileText {
+function fileText(at: string, bytes: Uint8Array, executable: boolean): FileText {
   const strict = Result.try(() => strictDecoder.decode(bytes))
   const text = Result.isSuccess(strict) ? strict.success : decoder.decode(bytes)
   const notText: NotText | undefined = bytes.includes(0)
@@ -283,7 +287,8 @@ function fileText(at: string, bytes: Uint8Array): FileText {
     : Result.isSuccess(strict)
       ? undefined
       : "notUtf8"
-  return notText === undefined ? { path: at, text } : { path: at, text, notText }
+  const read = { path: at, text, bytes, executable }
+  return notText === undefined ? read : { ...read, notText }
 }
 
 const byName = (a: { readonly name: string }, b: { readonly name: string }) =>

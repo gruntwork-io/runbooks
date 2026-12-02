@@ -73,6 +73,7 @@ import type {
   RepositoryRef,
   RootedPath,
   Roots,
+  RunbookFiles,
   RunbookPath,
   RunbookTexts,
   RunEnv,
@@ -662,6 +663,7 @@ const sameFields = Schema.toEquivalence(Schema.Array(FieldView))
 
 /** A block that names no files. */
 const NO_FILES: RunbookTexts = new Map()
+const NO_FILE_BYTES: RunbookFiles = new Map()
 
 /**
  * `request` with the environment under `prefix` asked first
@@ -1930,6 +1932,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   // What the session holds of its runbook: what it opened, until it reloads (`reload`).
   let document = opening.document
   let texts = options.runbook.texts
+  let fileBytes = options.runbook.fileBytes
   /** The runbook's text, and what was at each path its blocks name, as the session holds them. */
   let source = options.runbook.source
   let heldFiles = options.runbook.files
@@ -3287,8 +3290,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /**
    * What a task reads from the session: its values, each output its
    * templates name as its block last published it, and the files it names
-   * as they were hashed when the runbook opened. An output its block has
-   * not published is left out.
+   * as they were hashed when the runbook opened, as text and as bytes. An
+   * output its block has not published is left out.
    */
   const readsFor = (slot: Slot): TaskReads => {
     const outputs: BlockOutputs = new Map(
@@ -3299,7 +3302,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         return [read.id, new Map(named.map(([key, value]) => [key, redacted(value)]))] as const
       }),
     )
-    return { values: valuesFor(slot), outputs, files: texts.get(slot.index) ?? NO_FILES }
+    return {
+      values: valuesFor(slot),
+      outputs,
+      files: texts.get(slot.index) ?? NO_FILES,
+      fileBytes: fileBytes.get(slot.index) ?? NO_FILE_BYTES,
+    }
   }
 
   /**
@@ -5247,6 +5255,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           store.useBlocks(nextCredentialSlots.map((slot) => slot.id))
           document = read.document
           texts = next.texts
+          fileBytes = next.fileBytes
           documentView = documentViewOf(read.document, read.props, next.texts, registry)
           // Every place is new: each block that has one logs what it shows again,
           // and each form lists its folders again, the listing before stopped.

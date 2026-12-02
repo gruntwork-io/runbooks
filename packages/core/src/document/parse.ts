@@ -14,6 +14,7 @@ import {
   type Capability,
   type NestedReference,
   type ReferenceValue,
+  type RunbookFile,
   type RunbookPath,
   type RunbookTexts,
   type ShowCondition,
@@ -440,6 +441,7 @@ class Parse {
     while (this.more(files).named > 0);
     const hashes = new Map<RunbookPath, ContentHash>()
     const texts = new Map<number, Map<string, string>>()
+    const fileBytes = new Map<number, Map<string, RunbookFile>>()
     for (const named of this.named) {
       const fact = files.get(named.path)
       if (fact?._tag !== "Found") {
@@ -454,8 +456,13 @@ class Parse {
       }
       hashes.set(named.path, fact.hash)
       const own = texts.get(named.index) ?? new Map<string, string>()
-      for (const file of fact.texts) own.set(file.path, file.text)
+      const ownBytes = fileBytes.get(named.index) ?? new Map<string, RunbookFile>()
+      for (const file of fact.texts) {
+        own.set(file.path, file.text)
+        ownBytes.set(file.path, { bytes: file.bytes, executable: file.executable })
+      }
       texts.set(named.index, own)
+      fileBytes.set(named.index, ownBytes)
       // A script runs as written, so a `{{ }}` in it is no reference.
       if (!script) this.fileReads(named, fact.texts)
     }
@@ -500,6 +507,7 @@ class Parse {
         warnings: [...this.warnings].sort(order),
       },
       texts,
+      fileBytes,
       source: this.source,
       files,
     }

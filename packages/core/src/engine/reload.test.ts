@@ -1211,11 +1211,55 @@ const FILES_RUNBOOK = runbookOf(
 const FILES = { "/rb/deploy.sh": "echo deploy\n", "/rb/check.sh": "echo check\n" }
 const FILE_SCRIPTS = { deploy: printsFile("deploy.sh"), check: printsFile("check.sh") }
 
+/** Outputs the bytes of `path` as the session gave them to the run, in hex, and its executable bit. */
+const printsBytes =
+  (path: string): Script =>
+  (input) => {
+    const file = input.fileBytes.get(path)
+    const value =
+      file === undefined
+        ? "(none)"
+        : `${Buffer.from(file.bytes).toString("hex")} ${file.executable}`
+    return Stream.make({ _tag: "Output", key: "out", value })
+  }
+
 /** What the block's latest run was given of the file it names. */
 const ranWith = (view: { readonly outputs: Readonly<Record<string, unknown>> }) =>
   view.outputs["out"]
 
 describe("a block's files on disk", () => {
+  // The human's ruling of 2026-12-02 (2e): "Keep the executable bit and copy
+  // binary files as they are."
+  it("gives a run the bytes of the file it names and its executable bit, as the session holds them, and the file it reloaded", () =>
+    withEngine(
+      FILES_RUNBOOK,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const fs = yield* FileSystem
+        yield* rb.trust
+        expect(ranWith((yield* rb.run("deploy")).block)).toEqual({
+          _tag: "Shown",
+          value: `${Buffer.from("echo deploy\n").toString("hex")} false`,
+        })
+        yield* fs.rm("/rb/deploy.sh")
+        yield* fs.writeFile("/rb/deploy.sh", Buffer.from([0x00, 0xff, 0x0a]), { mode: 0o755 })
+        // Not reloaded yet: the run gets what the session holds.
+        yield* rb.seen("deploy.sh")
+        expect(ranWith((yield* rb.run("deploy")).block)).toEqual({
+          _tag: "Shown",
+          value: `${Buffer.from("echo deploy\n").toString("hex")} false`,
+        })
+        const shown = (yield* rb.block("deploy")).filesOnDisk
+        if (shown === undefined) throw new Error("deploy shows no files on disk")
+        expect(yield* rb.reloadFiles("deploy", shown.hash)).toEqual({ _tag: "Reloaded" })
+        expect(ranWith((yield* rb.run("deploy")).block)).toEqual({
+          _tag: "Shown",
+          value: "00ff0a true",
+        })
+      }),
+      { scripts: { ...FILE_SCRIPTS, deploy: printsBytes("deploy.sh") }, files: FILES },
+    ))
+
   it("shows how a file a block names differs on disk once the watcher reads it, on that block alone, and runs the text the session holds", () =>
     withEngine(
       FILES_RUNBOOK,

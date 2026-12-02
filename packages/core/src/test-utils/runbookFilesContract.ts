@@ -57,6 +57,11 @@ interface Loaded {
   readonly hash: string | undefined
   /** The texts a run of the block gets. */
   readonly texts: ReadonlyMap<string, string>
+  /** The same files as bytes, with their executable bit (`TaskReads.fileBytes`). */
+  readonly fileBytes: ReadonlyMap<
+    string,
+    { readonly bytes: Uint8Array; readonly executable: boolean }
+  >
   readonly errors: ReadonlyArray<{
     readonly code: string
     readonly prop: string | undefined
@@ -113,6 +118,7 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
     return {
       hash: Object.entries(result.document.hash.files).find(([at]) => at === named)?.[1],
       texts: result.texts.get(0) ?? new Map(),
+      fileBytes: result.fileBytes.get(0) ?? new Map(),
       errors: configErrors(result).map((e) => ({
         code: e.code,
         prop: e.location.prop,
@@ -123,11 +129,11 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
     }
   }
 
-  /** A hash and texts, for a loaded block that has to be found. */
+  /** A hash, texts and bytes, for a loaded block that has to be found. */
   const found = (loaded: Loaded) => {
     expect(loaded.errors).toEqual([])
     expect(loaded.hash).toMatch(/^sha256:[0-9a-f]{64}$/)
-    return { hash: loaded.hash, texts: loaded.texts }
+    return { hash: loaded.hash, texts: loaded.texts, fileBytes: loaded.fileBytes }
   }
 
   /** The block stopped with `badFile` at its `path`, its message holding each of `parts`, and nothing of it kept. */
@@ -136,6 +142,7 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
     for (const part of parts) expect(loaded.errors[0]?.message).toContain(part)
     expect(loaded.hash).toBeUndefined()
     expect(loaded.texts).toEqual(new Map())
+    expect(loaded.fileBytes).toEqual(new Map())
   }
 
   /** The calls that read the file at `relative`, in the runbook's folder. */
@@ -267,6 +274,38 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
         expect(loaded.texts).toEqual(new Map(Object.entries(kept)))
         expect(loaded.hash).toBe(found(await load(kept)).hash)
         expect(edited.hash).not.toBe(loaded.hash)
+      })
+
+      // The human's ruling of 2026-12-02 (2e): "Keep the executable bit and
+      // copy binary files as they are."
+      it("gives a run each file's bytes as read, and whether its owner may run it, in a folder or named", async () => {
+        const logo = bytes(0x89, 0x50, 0x00, 0xff, 0x0a)
+        const loaded = found(
+          await load({
+            "templates/logo.png": { kind: "file", content: logo, mode: 0o644 },
+            "templates/run.sh": { kind: "file", content: "echo hi\n", mode: 0o755 },
+            "templates/owner.sh": { kind: "file", content: "x\n", mode: 0o744 },
+            "templates/others.sh": { kind: "file", content: "y\n", mode: 0o655 },
+          }),
+        )
+        const plain = (text: string) => ({ bytes: new TextEncoder().encode(text) })
+        expect(loaded.fileBytes).toEqual(
+          new Map([
+            ["templates/logo.png", { bytes: logo, executable: false }],
+            ["templates/others.sh", { ...plain("y\n"), executable: false }],
+            ["templates/owner.sh", { ...plain("x\n"), executable: true }],
+            ["templates/run.sh", { ...plain("echo hi\n"), executable: true }],
+          ]),
+        )
+        const named = found(
+          await load(
+            { "scripts/a.sh": { kind: "file", content: "echo a\n", mode: 0o755 } },
+            "scripts/a.sh",
+          ),
+        )
+        expect(named.fileBytes).toEqual(
+          new Map([["scripts/a.sh", { ...plain("echo a\n"), executable: true }]]),
+        )
       })
     })
 

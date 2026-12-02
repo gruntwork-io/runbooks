@@ -94,6 +94,7 @@ const READS_SECRET = {
     new EveryName(secret, ["token"]),
     ["setup"],
   ) as unknown as ReadonlyMap<BlockId, ReadonlyMap<string, Redacted.Redacted<string>>>,
+  fileBytes: new Map(),
 }
 
 /** Each file under `folder`, by its path from it. */
@@ -262,7 +263,12 @@ function givenFor(block: Holding, p: unknown, files: ReadonlyMap<string, string>
         step: block.step?.(p),
         preview: block.preview?.(p),
         labels: labelsOf(block, p, new Map()),
-        instruction: block.instruction(p, { values: new Map(), outputs: new Map(), files }),
+        instruction: block.instruction(p, {
+          values: new Map(),
+          outputs: new Map(),
+          files,
+          fileBytes: new Map(),
+        }),
       }
     case "credential":
       return { ...common, request: block.request(p), instruction: block.instruction(p) }

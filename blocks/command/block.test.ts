@@ -760,6 +760,7 @@ describe("in instruction mode", () => {
       values: new Map([["token", Redacted.make<FieldValue>("fake-secret-7f3a")]]),
       outputs: new Map(),
       files: new Map([["a.sh", "#!/usr/bin/env python3\nprint(1)"]]),
+      fileBytes: new Map(),
     }
     expect(command.instruction({ path }, reads)).toEqual([
       { kind: "text", markdown: "Run this script:" },
@@ -805,7 +806,12 @@ describe("its script files, read as the session holds them", () => {
     for (const script of ["#!/usr/bin/env python3\nprint(1)", "#!/bin/sh\necho hi", "echo hi"]) {
       const [, code] = command.instruction(
         { path },
-        { values: new Map(), outputs: new Map(), files: new Map([["a.sh", script]]) },
+        {
+          values: new Map(),
+          outputs: new Map(),
+          files: new Map([["a.sh", script]]),
+          fileBytes: new Map(),
+        },
       )
       expect<unknown>(command.scriptLanguage?.({ path }, script)).toBe(
         code?.kind === "code" && code.language,

@@ -492,6 +492,7 @@ describe("GitClone's instruction", () => {
       values: new Map(),
       outputs: new Map(),
       files: new Map(),
+      fileBytes: new Map(),
     })
 
   it("gives the clone command, each value quoted, and the sparse checkout's folder", () => {
@@ -1202,6 +1203,7 @@ describe("a clone", () => {
       values: new Map([["gitUrl", Redacted.make<FieldValue>(REPO_URL)]]),
       outputs: new Map(),
       files: new Map(),
+      fileBytes: new Map(),
       pathNotRead: Option.none(),
       existingFolder: Option.none(),
     }
@@ -2003,6 +2005,7 @@ describe("the token a clone sends", () => {
       values: new Map([["gitUrl", Redacted.make<FieldValue>(url)]]),
       outputs: new Map(),
       files: new Map(),
+      fileBytes: new Map(),
       pathNotRead: Option.none(),
       existingFolder: Option.none(),
     }

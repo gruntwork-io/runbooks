@@ -180,6 +180,23 @@ export type RunbookPath = typeof RunbookPath.Type
  */
 export type RunbookTexts = ReadonlyMap<string, string>
 
+/** One file a block names in `runbookFiles`, as the engine read and hashed it. */
+export interface RunbookFile {
+  /** All its bytes, as read: a binary file's, or a text's that `RunbookTexts` holds decoded. */
+  readonly bytes: Uint8Array
+  /**
+   * Whether its owner may run it, the bit git keeps and the hash covers: the
+   * others follow the umask, which differs from one clone to the next.
+   */
+  readonly executable: boolean
+}
+
+/**
+ * Each file a block names in `runbookFiles` as bytes, with its executable
+ * bit, keyed as `RunbookTexts` keys it.
+ */
+export type RunbookFiles = ReadonlyMap<string, RunbookFile>
+
 /** A reference prop's decoded value: one block, or an ordered list of them. */
 export type ReferenceValue = BlockId | ReadonlyArray<BlockId>
 
@@ -537,6 +554,14 @@ export interface TaskReads {
   readonly outputs: BlockOutputs
   /** The files it names in `runbookFiles`, as the engine read and hashed them when the runbook opened. */
   readonly files: RunbookTexts
+  /**
+   * The same files, as bytes with their executable bit: what a run that
+   * copies them copies, so a binary file and a script's bit come out as
+   * they went in. Template's copy of its template (the human's ruling of
+   * 2026-12-02, 2e: "Keep the executable bit and copy binary files as they
+   * are").
+   */
+  readonly fileBytes: RunbookFiles
 }
 
 /**

@@ -321,6 +321,7 @@ describe("in instruction mode", () => {
       values: new Map([["token", Redacted.make<FieldValue>("fake-secret-4c9b")]]),
       outputs: new Map(),
       files: new Map([["checks/disk.sh", "#!/usr/bin/env bash\ndf -h"]]),
+      fileBytes: new Map(),
     }
     expect(check.instruction({ path }, reads)).toEqual([
       { kind: "text", markdown: "Run this check script:" },

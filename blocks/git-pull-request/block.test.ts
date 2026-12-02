@@ -526,6 +526,7 @@ const run = async (
     ),
     outputs: new Map(),
     files: new Map(),
+    fileBytes: new Map(),
     pathNotRead: Option.none(),
     existingFolder: Option.none(),
   }

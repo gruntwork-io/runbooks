@@ -3,7 +3,7 @@ import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { RunbookPath } from "@runbooks/blocks-core/contract"
 import { ContentHash } from "../document/contentHash.ts"
-import type { FileFact } from "../document/files.ts"
+import type { FileFact, FileText } from "../document/files.ts"
 import { diffHunks, filesOnDiskOf } from "./filesOnDisk.ts"
 import { FilesOnDisk, LIMITS } from "./protocol.ts"
 
@@ -11,18 +11,23 @@ const at = Schema.decodeSync(RunbookPath)
 const toHash = Schema.decodeSync(ContentHash)
 const hashOf = (text: string) => toHash(`sha256:${createHash("sha256").update(text).digest("hex")}`)
 
+/** A file's text as a FileFact holds it: with its bytes, not executable. */
+function textAt(path: string, text: string): FileText {
+  return { path, text, bytes: new TextEncoder().encode(text), executable: false }
+}
+
 /** A file a block names, with `text`. */
 const file = (path: string, text: string): FileFact => ({
   _tag: "Found",
   hash: hashOf(`${path}:${text}`),
-  texts: [{ path, text }],
+  texts: [textAt(path, text)],
 })
 
 /** A folder a block names, holding `files`, by path. */
 const folder = (name: string, files: Readonly<Record<string, string>>): FileFact => ({
   _tag: "Found",
   hash: hashOf(`${name}:${JSON.stringify(files)}`),
-  texts: Object.entries(files).map(([path, text]) => ({ path, text })),
+  texts: Object.entries(files).map(([path, text]) => textAt(path, text)),
 })
 
 const lines = (...all: ReadonlyArray<string>) => all.map((line) => `${line}\n`).join("")
@@ -232,7 +237,7 @@ describe("a block's files on disk", () => {
     const held: FileFact = {
       _tag: "Found",
       hash: hashOf("0644"),
-      texts: [{ path: "scripts/a.sh", text: "a" }],
+      texts: [textAt("scripts/a.sh", "a")],
     }
     const disk: FileFact = { ...held, hash: hashOf("0755") }
     expect(shown(["scripts"], { scripts: held }, { scripts: disk })?.files).toEqual([
