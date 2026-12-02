@@ -1061,6 +1061,49 @@ describe("a call's wait for renders", () => {
     })
   }, 20_000)
 
+  it("of a run holds no lock: a person's SetValues of another form answers while the run waits", async () => {
+    const release = Latch.makeUnsafe(false)
+    const seen = await withRenderer(
+      ({ calls, open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          const opened = yield* engine.getSession({ session })
+          yield* engine.trustSession({ session, hash: opened.trust.hash })
+          yield* let_
+          yield* configRendered(session)
+          for (const block of [CONFIG, OTHER]) yield* engine.runBlock({ session, block })
+          const agent = yield* Effect.forkChild(
+            asAgent(
+              engine.setValues({ session, block: CONFIG, values: { Agent: ["{{ slow 0 }}"] } }),
+            ),
+          )
+          yield* until(() => calls.some(({ template }) => template === "{{ slow 0 }}"))
+          const run = yield* Effect.forkChild(
+            engine.runBlock({ session, block: Schema.decodeSync(BlockId)("say_config") }),
+          )
+          // Time for the run to start its wait, which would hold the lock were it under it.
+          yield* Effect.sleep("100 millis")
+          const person = yield* Effect.forkChild(
+            engine.setValues({ session, block: OTHER, values: { Name: "web" } }),
+          )
+          yield* until(() => person.pollUnsafe() !== undefined)
+          const answered = {
+            person: person.pollUnsafe() !== undefined,
+            runWaits: run.pollUnsafe() === undefined,
+          }
+          yield* release.open
+          yield* Fiber.join(person)
+          yield* Fiber.join(run)
+          yield* Fiber.join(agent)
+          yield* engine.closeSession({ session })
+          return answered
+        }),
+      { answer: slowUntil(release), runbook: [SHARED, OTHER_FORM].join("\n\n") },
+    )
+    expect(seen).toEqual({ person: true, runWaits: true })
+  }, 20_000)
+
   it("of a run comes after what refuses an agent whatever the session holds: agent access off, and a Delete & Clone", async () => {
     /** An agent's run of say_config, whose form renders the agent's slow value: its answer, and whether it came while that rendered. */
     const refusedWhileRendering = (settings: SettingsChange) => {
