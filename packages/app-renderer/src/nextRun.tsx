@@ -111,7 +111,13 @@ function Environment({
                 part._tag === "Text" ? (
                   <Fragment key={index}>{part.text}</Fragment>
                 ) : (
-                  <ReferenceView key={index} reference={part} status={status} onPage={onPage} />
+                  <ReferenceView
+                    key={index}
+                    reference={part}
+                    status={status}
+                    onPage={onPage}
+                    runGetsIt={variable.tooLarge === undefined}
+                  />
                 ),
               )}
               {variable.tooLarge === undefined ? null : (
@@ -136,16 +142,21 @@ const labelOf = (source: Reference["source"]): string =>
 
 /**
  * A value the variable reads, as a chip, and what it reads now in words,
- * after a space a screen reader reads, when that is no value.
+ * after a space a screen reader reads, when that is no value. A value not
+ * shown for its size says a run gets it, but in a variable too large for
+ * a process, which says no run does.
  */
 function ReferenceView({
   reference: { source, state },
   status,
   onPage,
+  runGetsIt,
 }: {
   readonly reference: Reference
   readonly status: BlockStatus | undefined
   readonly onPage: ReadonlySet<string>
+  /** Whether a run gets the variable: none does one too large for a process (`tooLarge`). */
+  readonly runGetsIt: boolean
 }) {
   const label = labelOf(source)
   const chip = (text: ReactNode) => (
@@ -183,7 +194,9 @@ function ReferenceView({
         <>
           {chip(label)}{" "}
           <span className="next-run-says">
-            not shown: too much to show before a run, but a run gets it
+            {runGetsIt
+              ? "not shown: too much to show before a run, but a run gets it"
+              : "not shown: too much to show before a run"}
           </span>
         </>
       )
