@@ -1,0 +1,25 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: offered methods
+    env:
+      ARM_CLIENT_SECRET: fake-azure-secret-0001
+    steps:
+      - block: remote
+        expect: skip
+      - block: principal_tab
+        expect: skip
+      - block: env_principal
+        expect: success
+      - block: deploy
+        expect: success
+  - name: nothing in the environment
+    steps:
+      - block: no_cli
+        expect: skip
+      - block: env_principal
+        expect: skip
+      - block: deploy
+        expect: blocked

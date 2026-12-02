@@ -40,6 +40,24 @@ The block opens on **Azure CLI**. `defaultTab` picks another.
 Every tab signs in with the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli), so `az` must be installed and on your `PATH`. If it isn't, each tab says it can't be used, and where to install it.
 </Aside>
 
+### Choosing which methods to offer
+
+`methods` lists the tabs the block shows, in the order it shows them: `"cli"` (Azure CLI), `"device_code"` (Device Code) and `"service_principal"` (Service Principal). Without it, the block shows all three. Use it when you know a method won't work for your runbook, such as Azure CLI's browser on a remote machine.
+
+```mdx
+<AzureAuth
+  id="azure"
+  title="Sign in to Azure"
+  methods={["device_code", "service_principal"]}
+/>
+```
+
+The block opens on `defaultTab`, which `methods` must list, or else on the first method it lists. An empty list, a name the block has no method for, and a `defaultTab` that `methods` leaves out are configuration errors. A repeated name shows its tab once.
+
+Your own `az login` is an **Azure CLI** sign-in. So when `methods` leaves out `"cli"`, `detectCredentials` can't list `'cli'`, which is a configuration error, and without `detectCredentials` the block looks in the environment only.
+
+A service principal in the environment or a block's outputs isn't tied to a tab, so the block still takes it, whatever `methods` lists. To ask only for a sign-in, set `detectCredentials={false}` too. After a reload or a change to the props, the block takes back a sign-in it made only while it still offers that method.
+
 ## Props
 
 {/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
@@ -52,7 +70,8 @@ Every tab signs in with the [Azure CLI](https://learn.microsoft.com/cli/azure/in
 | `subscriptionId` | `string` | No |  | No | The subscription the block selects, by ID or name: it refuses a sign-in that can't use it, and selects it without asking. |
 | `requiredRoles` | `{ role: string, scope?: string }[]` | No |  | No | Roles the signed-in principal must hold, each at a scope: an ARM scope such as `/`, or `"subscription"`, the chosen subscription, which is the scope of a role that names none. The block refuses a sign-in that lacks one. |
 | `defaultTab` | `string` | No | `"cli"` | No | The tab the block opens on: "cli" (Azure CLI), "device_code" (Device Code) or "service_principal" (Service Principal). |
-| `detectCredentials` | `false \| ("env" \| "cli" \| { env: { prefix?: string } } \| { block: string })[]` | No | `["env","cli"]` | No | Where the block looks for credentials before the user signs in, in order: `"env"`, a service principal in the Azure environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"cli"`, the user's own `az login`; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. |
+| `methods` | `string[]` | No |  | No | The sign-in methods the block offers, in the order its tabs show them: "cli" (Azure CLI), "device_code" (Device Code) or "service_principal" (Service Principal). Without it, every one. |
+| `detectCredentials` | `false \| ("env" \| "cli" \| { env: { prefix?: string } } \| { block: string })[]` | No | `["env","cli"]` | No | Where the block looks for credentials before the user signs in, in order: `"env"`, a service principal in the Azure environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"cli"`, the user's own `az login`; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. `"cli"` needs `methods` to offer Azure CLI, and a block whose `methods` leaves it out looks in `["env"]` by default. |
 | `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
 | `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
 | `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
@@ -61,7 +80,7 @@ Every tab signs in with the [Azure CLI](https://learn.microsoft.com/cli/azure/in
 
 {/* End of the props table. */}
 
-More on [pinning the tenant and subscription](#pinning-the-tenant-and-subscription) (`tenantId`, `subscriptionId`), [required roles](#required-roles) (`requiredRoles`), [credential detection](#credential-detection) (`detectCredentials`) and [values in the props](#values-in-the-props) (`inputsId`).
+More on [choosing which methods to offer](#choosing-which-methods-to-offer) (`methods`), [pinning the tenant and subscription](#pinning-the-tenant-and-subscription) (`tenantId`, `subscriptionId`), [required roles](#required-roles) (`requiredRoles`), [credential detection](#credential-detection) (`detectCredentials`) and [values in the props](#values-in-the-props) (`inputsId`).
 
 A blank text prop sets nothing, as if it weren't there, and so does a role with a blank name.
 
@@ -236,6 +255,7 @@ Each of these is a configuration error, which shows in the block's place:
 - a `{ block }` source whose id no block has, such as a misspelled one. The error names the nearest id.
 - a `{ block }` source that names a block that doesn't run, such as an Inputs form or a sign-in block. See [A source must run](#a-source-must-run).
 - two `{ block }` sources.
+- `'cli'` when `methods` leaves out `"cli"`. See [Choosing which methods to offer](#choosing-which-methods-to-offer).
 
 ### A source must run
 
@@ -318,6 +338,7 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 
 - In a runbook test, a step that expects `skip` looks for a login, and fails when the block finds one. It skipped the block without looking. See [Testing](#testing).
 - A service principal signs in with a federated token, typed in the **Service Principal** tab or found in the environment. See [Workload identity federation](#workload-identity-federation). Earlier versions took a client secret or a certificate only.
+- `methods` chooses the tabs the block shows. Earlier versions showed all three.
 - A `defaultTab` that names no tab, such as `"browser"`, is a configuration error. The block opened **Azure CLI**. One that reads a value is checked once filled.
 - `title` is required. It was "Azure Authentication" by default.
 - The sign-in reaches only the runs of blocks that name the block in `envFrom`, not every later block, and the block publishes identity only. See [Giving blocks the sign-in](#giving-blocks-the-sign-in).

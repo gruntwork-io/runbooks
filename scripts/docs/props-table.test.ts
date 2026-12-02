@@ -553,6 +553,21 @@ describe("the registry's tables", () => {
     )
   })
 
+  it("lists AzureAuth's methods after defaultTab, naming each, and says the cli source needs Azure CLI", () => {
+    const rows = rowsOf(registry, "AzureAuth")
+    const names = rows.map((r) => r.name)
+    expect(names.indexOf("methods")).toBe(names.indexOf("defaultTab") + 1)
+    expect(row(rows, "methods")).toMatchObject({
+      type: "string[]",
+      default: undefined,
+      description:
+        'The sign-in methods the block offers, in the order its tabs show them: "cli" (Azure CLI), "device_code" (Device Code) or "service_principal" (Service Principal). Without it, every one.',
+    })
+    expect(row(rows, "detectCredentials")?.description).toContain(
+      '`"cli"` needs `methods` to offer Azure CLI, and a block whose `methods` leaves it out looks in `["env"]` by default.',
+    )
+  })
+
   it("gives GitAuth's defaultTab no one default: the tab it opens on hangs on the provider and the host", () => {
     const tab = row(rowsOf(registry, "GitAuth"), "defaultTab")
     expect(tab).toMatchObject({ default: undefined })
