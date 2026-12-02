@@ -17,7 +17,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { Effect } from "effect"
 import { readPluginsLock } from "@runbooks/platform-node/layers/PluginsLock"
-import { type Context, EXIT, LIMITS, get, main } from "./lock.ts"
+import { type Context, EXIT, LIMITS, get, main, writeAll } from "./lock.ts"
 
 /** No test waits between tries, except the one about the wait. */
 const TEST_LIMITS = { ...LIMITS, retryMillis: 0 }
@@ -362,6 +362,37 @@ describe("fetch", () => {
     expect(stderr()).toContain(`${lockFile}: `)
     expect(stderr()).toContain('["plugins"][0]["kind"]')
     expect(requests).toEqual([])
+  })
+})
+
+describe("writing a download", () => {
+  /** A file handle that takes at most `most` bytes a write, as a short write does. */
+  const shortWrites = (most: number) => {
+    const taken: Array<number> = []
+    const handle = {
+      write: async (chunk: Uint8Array, offset = 0, length = chunk.byteLength - offset) => {
+        const bytesWritten = Math.min(most, length)
+        taken.push(...chunk.subarray(offset, offset + bytesWritten))
+        return { bytesWritten, buffer: chunk }
+      },
+    }
+    return { handle: handle as unknown as Parameters<typeof writeAll>[0], taken }
+  }
+
+  it("writes the rest of a chunk a write took only part of", async () => {
+    const { handle, taken } = shortWrites(3)
+    const chunk = new TextEncoder().encode("ten bytes!")
+    await writeAll(handle, chunk)
+    expect(new TextDecoder().decode(new Uint8Array(taken))).toBe("ten bytes!")
+  })
+
+  it("fails, rather than loop, on a write that takes no bytes", async () => {
+    const { handle } = shortWrites(0)
+    const failed = await writeAll(handle, new Uint8Array([1, 2])).then(
+      () => "wrote",
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    )
+    expect(failed).toBe("a write took no bytes, at 0 of 2")
   })
 })
 
