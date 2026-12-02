@@ -37,6 +37,7 @@ export type BlockComponentType =
   | "GitCommitPush"
   | "DirPicker"
   | "Iframe"
+  | "Admonition"
 
 interface ComponentRegistration {
   id: string
