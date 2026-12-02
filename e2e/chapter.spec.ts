@@ -20,7 +20,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
-import { resizeMainWindow } from "../electron/e2e/main-process.ts"
+import { resizeMainWindow } from "./main-process.ts"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>

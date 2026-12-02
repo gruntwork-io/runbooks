@@ -22,7 +22,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import type { ElectronApplication } from "@playwright/test"
-import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
+import { readFromMain, runInMain } from "./main-process.ts"
 import { expect, test } from "./fixtures.ts"
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")

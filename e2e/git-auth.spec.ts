@@ -40,7 +40,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
-import { runInMain } from "../electron/e2e/main-process.ts"
+import { runInMain } from "./main-process.ts"
 import { expect, expectCleanRunbook, recordReceivedByPage, test, trust } from "./fixtures.ts"
 import { forgeStandIn } from "./forge-stand-in.ts"
 import { filesHolding, secretsIn } from "./secrets.ts"

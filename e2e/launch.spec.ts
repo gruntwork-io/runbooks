@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import type { Page, TestInfo } from "@playwright/test"
-import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
+import { readFromMain, runInMain } from "./main-process.ts"
 import { call } from "./bridge.ts"
 import { expect, expectCleanRunbook, test } from "./fixtures.ts"
 

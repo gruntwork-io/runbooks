@@ -20,7 +20,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Page } from "@playwright/test"
-import { runInMain } from "../electron/e2e/main-process.ts"
+import { runInMain } from "./main-process.ts"
 import { expect, expectCleanRunbook, runbookHeading, test, trust } from "./fixtures.ts"
 
 /** Sections far enough apart that the last one starts off screen. */

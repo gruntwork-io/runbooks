@@ -23,8 +23,8 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { readFromMain } from "../electron/e2e/main-process.ts"
-import { inGuest } from "../electron/e2e/webview-guests.ts"
+import { readFromMain } from "./main-process.ts"
+import { inGuest } from "./webview-guests.ts"
 import { expect, expectCleanRunbook, recordBrowserOpens, test, trust } from "./fixtures.ts"
 
 const testdata = (name: string) =>
