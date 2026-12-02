@@ -1,0 +1,211 @@
+import { afterAll, describe, expect, it } from "bun:test"
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { importGraph } from "../../scripts/import-graph.ts"
+import { E2E_COUNTERPARTS, proofsOf } from "./e2eSpecs.ts"
+
+/**
+ * The gates run as `just` runs them: `bun baseline/gate/<gate>.ts`, a
+ * process of its own, read by its exit code and its lines. A gate takes the
+ * tree's root from its own folder, so a case that changes the tree runs a
+ * copy of the gate in a tree of its own, and this tree is only read.
+ */
+const ROOT = path.resolve(import.meta.dir, "../..")
+
+/** How long a gate's run may take before it is killed. Each takes about a second. */
+const RUN_WITHIN = 20_000
+/** How long a test may take: its runs, in parallel, and the copy. */
+const TEST_WITHIN = RUN_WITHIN + 10_000
+
+const trees: Array<string> = []
+afterAll(() => {
+  for (const root of trees) rmSync(root, { recursive: true, force: true })
+})
+
+/** The folders on the way to `file` from the root: "", "a" and "a/b" for "a/b/c.ts". */
+function foldersOf(file: string): ReadonlyArray<string> {
+  const folders = [""]
+  for (let folder = path.dirname(file); folder !== "."; folder = path.dirname(folder))
+    folders.push(folder)
+  return folders
+}
+
+/**
+ * A tree in a folder of its own for a run of `entry`: a copy of it, of each
+ * file of this tree it loads and of `also`, of the tsconfig files in each
+ * folder on the way to them (Bun resolves the packages' names, such as
+ * `@runbooks/cli/contract`, through them), and a link to this tree's
+ * node_modules.
+ */
+function treeFor(entry: string, also: ReadonlyArray<string> = []): string {
+  const root = mkdtempSync(path.join(tmpdir(), "baseline-gate-run-"))
+  trees.push(root)
+  const files = [...importGraph(ROOT, entry).files.map(({ name }) => name), ...also]
+  const configs = [...new Set(files.flatMap(foldersOf))].flatMap((folder) =>
+    readdirSync(path.join(ROOT, folder))
+      .filter((name) => /^tsconfig.*\.json$/u.test(name))
+      .map((name) => path.join(folder, name)),
+  )
+  for (const file of new Set([...files, ...configs])) {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
+    copyFileSync(path.join(ROOT, file), path.join(root, file))
+  }
+  symlinkSync(path.join(ROOT, "node_modules"), path.join(root, "node_modules"))
+  return root
+}
+
+/** Writes `files`, by path, into the tree at `root`. */
+function write(root: string, files: Readonly<Record<string, string>>): void {
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
+    writeFileSync(path.join(root, file), text)
+  }
+}
+
+/** Runs the gate at `root`/`gate` from `root`, killed at RUN_WITHIN: its exit code, or the signal that killed it, and its lines. */
+async function run(root: string, gate: string, ...args: ReadonlyArray<string>) {
+  const ran = Bun.spawn({
+    cmd: [process.execPath, path.join(root, gate), ...args],
+    cwd: root,
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: RUN_WITHIN,
+  })
+  const [out, stderr] = await Promise.all([
+    new Response(ran.stdout).text(),
+    new Response(ran.stderr).text(),
+  ])
+  await ran.exited
+  return { exit: ran.exitCode, signal: ran.signalCode, lines: out.split("\n"), stderr }
+}
+
+describe("bun baseline/gate/e2eSpecs.ts", () => {
+  const GATE = "baseline/gate/e2eSpecs.ts"
+  /** The specs in e2e/, which the gate reads for each credit and citation. */
+  const specs = [...new Bun.Glob("e2e/*.ts").scanSync({ cwd: ROOT })]
+
+  it(
+    "exits 0 and names nothing stale on a copy of this tree",
+    async () => {
+      const ran = await run(treeFor(GATE, specs), GATE)
+      expect(ran).toMatchObject({ exit: 0 })
+      expect(ran.lines.filter((line) => line.startsWith("STALE "))).toEqual([])
+    },
+    TEST_WITHIN,
+  )
+
+  it(
+    "exits 1 once a spec the map credits is emptied, printing a STALE line for each credit and citation of it",
+    async () => {
+      const proofs = proofsOf(E2E_COUNTERPARTS)
+      const emptied = proofs[0]?.proof.file ?? ""
+      expect(emptied).toStartWith("e2e/")
+      const root = treeFor(GATE, specs)
+      write(root, { [emptied]: "" })
+      const ran = await run(root, GATE)
+      expect(ran).toMatchObject({ exit: 1 })
+      const expected = proofs
+        .filter(({ proof }) => proof.file === emptied)
+        .map(({ spec, proof }) => `STALE ${spec}: ${proof.file}'s "${proof.test}" `)
+      const stale = ran.lines
+        .filter((line) => line.startsWith("STALE "))
+        .map((line) => expected.find((start) => line.startsWith(start)) ?? line)
+      expect(stale.sort()).toEqual(expected.sort())
+    },
+    TEST_WITHIN,
+  )
+})
+
+describe("bun baseline/gate/toyBlock.ts count", () => {
+  const GATE = "baseline/gate/toyBlock.ts"
+
+  /** A toy-block.patch that adds a file of each length at each path: one in the block's folder, and `outside`. */
+  const patchAdding = (outside: Readonly<Record<string, number>>): string =>
+    Object.entries({ "blocks/toy/block.ts": 5, ...outside })
+      .flatMap(([file, lines]) => [
+        `diff --git a/${file} b/${file}`,
+        "new file mode 100644",
+        "--- /dev/null",
+        `+++ b/${file}`,
+        `@@ -0,0 +1,${lines} @@`,
+        ...Array.from({ length: lines }, (_, at) => `+export const line${at} = ${at}`),
+      ])
+      .join("\n")
+      .concat("\n")
+
+  const counted = (outside: Readonly<Record<string, number>>) => {
+    const root = treeFor(GATE)
+    write(root, { "baseline/gate/toy-block.patch": patchAdding(outside) })
+    return run(root, GATE, "count")
+  }
+
+  it(
+    "exits 0 for a block that adds a line to one of the registry's two files, or to each",
+    async () => {
+      const [one, two] = await Promise.all([
+        counted({ "blocks/index.ts": 1 }),
+        counted({ "blocks/index.ts": 1, "blocks/views.ts": 1 }),
+      ])
+      expect([one, two]).toMatchObject([{ exit: 0 }, { exit: 0 }])
+      expect(two.lines).toContain("blocks/views.ts: 1 added")
+    },
+    TEST_WITHIN,
+  )
+
+  it(
+    "exits 1 for a block that adds three lines outside its folder, naming each file it adds to",
+    async () => {
+      const ran = await counted({ "blocks/index.ts": 1, "blocks/views.ts": 2 })
+      expect(ran).toMatchObject({ exit: 1 })
+      expect(ran.lines.filter((line) => line.endsWith(" added"))).toEqual([
+        "blocks/index.ts: 1 added",
+        "blocks/views.ts: 2 added",
+      ])
+    },
+    TEST_WITHIN,
+  )
+})
+
+describe("bun baseline/gate/fakes.ts", () => {
+  const GATE = "baseline/gate/fakes.ts"
+
+  it(
+    "exits 0 and names no importer past a guard on this tree",
+    async () => {
+      const ran = await run(ROOT, GATE)
+      expect(ran).toMatchObject({ exit: 0 })
+      expect(ran.lines.filter((line) => line.startsWith("UNGUARDED "))).toEqual([])
+    },
+    TEST_WITHIN,
+  )
+
+  // A tree of the gate and two entries: the CLI's imports the fake provider
+  // itself. GUARDED and COMPUTED name files this tree lacks, so their stale
+  // lines fail the run too; the UNGUARDED line is this case's own.
+  it(
+    "exits 1 for an entry that imports the fake provider past no guard, naming the entry and the fake",
+    async () => {
+      const root = treeFor(GATE)
+      write(root, {
+        "packages/cli/src/main.ts": 'import { fake } from "../../core/src/credential/fake.ts"\n',
+        "packages/app-main/src/main.ts": "export const app = 1\n",
+        "packages/core/src/credential/fake.ts": "export const fake = 1\n",
+      })
+      const ran = await run(root, GATE)
+      expect(ran).toMatchObject({ exit: 1 })
+      expect(ran.lines.filter((line) => line.startsWith("UNGUARDED "))).toEqual([
+        "UNGUARDED packages/cli/src/main.ts loads packages/core/src/credential/fake.ts through packages/cli/src/main.ts",
+      ])
+    },
+    TEST_WITHIN,
+  )
+})
