@@ -13,6 +13,7 @@
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
+import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
 import { resizeMainWindow } from "../electron/e2e/main-process.ts"
@@ -26,8 +27,20 @@ const RUNBOOK = path.join(
   "my-first-runbook",
 )
 
+/**
+ * The runbook width the settings file in `userDataDir` holds: undefined
+ * before the engine writes it, null for the layout's own. The window draws a
+ * dragged width at once and saves it after, so a reload waits for this.
+ */
+const savedWidth = (userDataDir: string): unknown => {
+  const file = path.join(userDataDir, "settings.json")
+  return fs.existsSync(file)
+    ? JSON.parse(fs.readFileSync(file, "utf8")).settings?.runbookWidth
+    : undefined
+}
+
 test.describe("runbook resize handle", () => {
-  test("drags the runbook's width beside the files workspace", async ({ launch }) => {
+  test("drags the runbook's width beside the files workspace", async ({ launch, userDataDir }) => {
     const { app, page } = await launch({ args: [RUNBOOK] })
     await expectCleanRunbook(page)
     await resizeMainWindow(app, 1280, 900)
@@ -65,6 +78,7 @@ test.describe("runbook resize handle", () => {
     await drag(page, handle, 50)
     await expect.poll(width).toBeCloseTo(450, 0)
     // The saved width comes from the engine's settings after the page draws.
+    await expect.poll(() => savedWidth(userDataDir)).toBe(450)
     await page.reload()
     await showFiles(page)
     await expect.poll(width).toBeCloseTo(450, 0)
@@ -72,6 +86,7 @@ test.describe("runbook resize handle", () => {
     // Double-clicking the handle puts back the default width.
     await handle.dblclick()
     await expect.poll(width).toBeCloseTo(defaultWidth, 0)
+    await expect.poll(() => savedWidth(userDataDir)).toBe(null)
 
     await page.reload()
     await showFiles(page)
