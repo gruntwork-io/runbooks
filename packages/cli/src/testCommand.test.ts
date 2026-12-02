@@ -1595,7 +1595,7 @@ tests:
       for (const { ends, name, refuse, testEnv, processEnv, secret, message } of [
         {
           ends: "signed out, which the step reads as skip",
-          name: "CLOUD_TOKEN, a secret's name the block declares",
+          name: "CLOUD_TOKEN, a name with a secret word",
           refuse: {
             detect: {
               kind: "accessDenied",
@@ -1610,22 +1610,22 @@ tests:
         },
         {
           ends: "failed, which the step reads as fail",
-          name: "CLOUD_ACCOUNT, a name the block declares with no secret word",
+          name: "CLOUD_SECRET, a name with a secret word",
           refuse: {
             detect: {
               kind: "toolMissing",
-              message: `The cloud CLI, which account ${SECRET} needs, is missing.`,
+              message: `The cloud CLI that reads ${SECRET} is missing.`,
             },
           },
-          testEnv: { CLOUD_ACCOUNT: SECRET },
+          testEnv: { CLOUD_SECRET: SECRET },
           processEnv: {},
           secret: SECRET,
           message:
-            "Expected success, got fail: toolMissing: The cloud CLI, which account [REDACTED] needs, is missing.",
+            "Expected success, got fail: toolMissing: The cloud CLI that reads [REDACTED] is missing.",
         },
         {
           ends: "signed out once the step confirms its login, which the step reads as fail",
-          name: "CLOUD_TOKEN, a secret's name the block declares",
+          name: "CLOUD_TOKEN, a name with a secret word",
           refuse: { env: { kind: "accessDenied", message: "The key fake-key-0001 was revoked." } },
           testEnv: { CLOUD_TOKEN: "fake-key-0001" },
           processEnv: {},
@@ -1634,7 +1634,7 @@ tests:
         },
         {
           ends: "signed out by a value of the environment runbooks test started in",
-          name: "DEPLOY_API_KEY, a secret's name the block does not declare",
+          name: "DEPLOY_API_KEY, a name with a secret word",
           refuse: {
             detect: {
               kind: "accessDenied",
@@ -1676,7 +1676,8 @@ tests:
           expect(run.stderr).not.toContain(secret)
         })
 
-      it("redacts a secret's value of 8 characters or more, whole when it holds a shorter one, and prints a shorter one and every other value", async () => {
+      // CLOUD_ACCOUNT is a name the block declares: a refused login's message names the account.
+      it("redacts a secret's value of 8 characters or more, whole when it holds a shorter one, and prints a shorter one and every other value, the block's account among them", async () => {
         runbook(
           CLOUD,
           // CLOUD_PASS, which SECRET starts with, comes first.
@@ -1684,6 +1685,7 @@ tests:
             CLOUD_PASS: "fake-sec",
             CLOUD_TOKEN: SECRET,
             CLOUD_SESSION: "sess-07",
+            CLOUD_ACCOUNT: "acct-123456789012",
             CLOUD_REGION: "us-east-1",
             CLOUD_CLI: "/opt/cloud/bin/cloud",
           }),
@@ -1692,13 +1694,13 @@ tests:
           {
             detect: {
               kind: "accessDenied",
-              message: `The cloud refused ${SECRET} (session sess-07) in us-east-1, with /opt/cloud/bin/cloud and /home/runner/.cloud.`,
+              message: `The cloud refused ${SECRET} (session sess-07) for account acct-123456789012 in us-east-1, with /opt/cloud/bin/cloud and /home/runner/.cloud.`,
             },
           },
           { CLOUD_CONFIG_DIR: "/home/runner/.cloud" },
         )
         expect(run.message).toBe(
-          "Expected success, got skip: No login was found to sign in with. accessDenied: The cloud refused [REDACTED] (session sess-07) in us-east-1, with /opt/cloud/bin/cloud and /home/runner/.cloud.",
+          "Expected success, got skip: No login was found to sign in with. accessDenied: The cloud refused [REDACTED] (session sess-07) for account acct-123456789012 in us-east-1, with /opt/cloud/bin/cloud and /home/runner/.cloud.",
         )
       })
     })

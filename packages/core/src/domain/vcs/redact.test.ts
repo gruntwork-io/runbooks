@@ -1,5 +1,14 @@
 import { describe, it, expect, afterEach } from "bun:test"
-import { clearRegisteredSecrets, redactSecrets, registerSecret, secretValues } from "./redact.ts"
+import { readFileSync } from "node:fs"
+import path from "node:path"
+import {
+  clearRegisteredSecrets,
+  redactSecrets,
+  registerSecret,
+  SECRET_ENDINGS,
+  SECRET_WORDS,
+  secretValues,
+} from "./redact.ts"
 
 afterEach(() => {
   clearRegisteredSecrets()
@@ -96,8 +105,8 @@ describe("redactSecrets: the values a caller passes", () => {
 describe("secretValues: which of an environment's values are secrets", () => {
   const VALUE = "fake-value-0042"
   /** "refused VALUE", less the values of `{ [name]: VALUE }` that are secrets. */
-  const quoted = (name: string, declared: ReadonlyArray<string> = []) =>
-    redactSecrets(`refused ${VALUE}`, secretValues({ [name]: VALUE }, new Set(declared)))
+  const quoted = (name: string) =>
+    redactSecrets(`refused ${VALUE}`, secretValues({ [name]: VALUE }))
 
   it.each([
     "GITHUB_TOKEN",
@@ -122,16 +131,24 @@ describe("secretValues: which of an environment's values are secrets", () => {
     "Deploy-Key",
     "github-token",
     "TOKEN2",
+    "OPENAI_APIKEY",
+    "API_BEARER",
+    "ARM_CLIENT_CERTIFICATE",
+    "LOGIN_COOKIE",
+    "ID_JWT",
+    "SSH_PRIVATE",
+    "STORAGE_SAS",
+    "WEBHOOK_SIGNATURE",
   ])("redacts the value of %s, a name with a secret word", (name) => {
     expect(quoted(name)).toBe("refused [REDACTED]")
   })
 
-  it("redacts the value of a name the runbook's credential blocks declare, whatever it is called", () => {
-    expect(quoted("AZURE_TENANT_ID", ["AZURE_TENANT_ID", "AZURE_CLIENT_ID"])).toBe(
-      "refused [REDACTED]",
-    )
-    expect(quoted("AZURE_TENANT_ID")).toBe(`refused ${VALUE}`)
-  })
+  it.each(["GITHUBTOKEN", "NPMTOKEN", "PGPASSWORD", "DBPASSWORD", "CLIENTSECRET"])(
+    "redacts the value of %s, a word that ends in TOKEN, PASSWORD or SECRET",
+    (name) => {
+      expect(quoted(name)).toBe("refused [REDACTED]")
+    },
+  )
 
   // A word counts only whole: PATH starts with PAT, KEYCHAIN with KEY,
   // AUTHOR with AUTH, and OLDPWD is one word.
@@ -140,19 +157,26 @@ describe("secretValues: which of an environment's values are secrets", () => {
     "HOME",
     "TMPDIR",
     "AWS_REGION",
+    "AZURE_TENANT_ID",
+    "GOOGLE_CLOUD_PROJECT",
+    "GITHUB_HOST",
     "PWD",
     "OLDPWD",
     "MANPATH",
     "KEYCHAIN_DIR",
     "GIT_AUTHOR_NAME",
     "PASSENGER_ROOT",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "TOKENIZER_PATH",
+    "PASSWORDLESS_LOGIN",
   ])("prints the value of %s, a name with no secret word", (name) => {
     expect(quoted(name)).toBe(`refused ${VALUE}`)
   })
 
   it("prints a secret's value of 7 characters, and redacts one of 8", () => {
     const environment = { GITHUB_TOKEN: "fake-07", GITLAB_TOKEN: "fake-008" }
-    expect(redactSecrets("tokens fake-07 and fake-008", secretValues(environment, new Set()))).toBe(
+    expect(redactSecrets("tokens fake-07 and fake-008", secretValues(environment))).toBe(
       "tokens fake-07 and [REDACTED]",
     )
   })
@@ -166,8 +190,37 @@ describe("secretValues: which of an environment's values are secrets", () => {
     expect(
       redactSecrets(
         `${VALUE} was refused in us-east-1, read from /home/runner/.aws`,
-        secretValues(environment, new Set()),
+        secretValues(environment),
       ),
     ).toBe("[REDACTED] was refused in us-east-1, read from /home/runner/.aws")
+  })
+})
+
+/** The page that tells a runbook's author which variables a sign-in step's message redacts. */
+const TESTING_PAGE = path.resolve(
+  import.meta.dirname,
+  "../../../../../docs/src/content/docs/authoring/testing.mdx",
+)
+
+/** The words in backticks in the testing page, between `after` and the first `before` past it. */
+function listed(after: string, before: string): ReadonlyArray<string> {
+  const page = readFileSync(TESTING_PAGE, "utf8")
+  const start = page.indexOf(after)
+  const end = start === -1 ? -1 : page.indexOf(before, start + after.length)
+  if (end === -1) throw new Error(`testing.mdx has no "${after}" followed by "${before}".`)
+  return [...page.slice(start + after.length, end).matchAll(/`([A-Z]+)`/g)].flatMap((match) =>
+    match[1] === undefined ? [] : [match[1]],
+  )
+}
+
+describe("the testing page's list of what a sign-in step's message redacts", () => {
+  it("names SECRET_WORDS as the words", () => {
+    expect([...listed("words is one of these: ", ", or ends in one of these: ")].sort()).toEqual(
+      [...SECRET_WORDS].sort(),
+    )
+  })
+
+  it("names SECRET_ENDINGS as the endings", () => {
+    expect([...listed("ends in one of these: ", ".")].sort()).toEqual([...SECRET_ENDINGS].sort())
   })
 })

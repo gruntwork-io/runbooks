@@ -13,6 +13,7 @@ import {
 } from "@runbooks/blocks-core/registry"
 import type { BlockNode } from "@runbooks/core/document/document"
 import type { TreeNode } from "@runbooks/core/document/tree"
+import { isSecretName } from "@runbooks/core/domain/vcs/redact"
 import { loadRunbook } from "@runbooks/core/document/load"
 import { markdownTree } from "@runbooks/core/document/markdown"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
@@ -324,5 +325,66 @@ describe("every block's cosmetic props", () => {
       return others.length === 0 ? [] : [[tag, others]]
     })
     expect(rows).toEqual(listed)
+  })
+})
+
+/**
+ * Each credential block in the registry. An alias (GitHubAuth, GitLabAuth)
+ * is its block: it declares no names of its own, and its locked props only
+ * narrow the outputs.
+ */
+const CREDENTIAL_BLOCKS = Object.entries(registry).flatMap(([tag, entry]) =>
+  isAlias(entry)
+    ? []
+    : blocksOf(registry, tag).flatMap((block) => (block.class === "credential" ? [block] : [])),
+)
+
+/** Whether `block`, its props unpinned, publishes `name` as an output that is not sensitive. */
+const publishes = (block: (typeof CREDENTIAL_BLOCKS)[number], name: string): boolean =>
+  block.outputs(Schema.decodeUnknownSync(block.props)({ title: "Sign in" }))[name]?.sensitive ===
+  false
+
+/**
+ * The names a credential block declares (`envNames`) that hold no secret,
+ * though none has a secret word and no block publishes it as an output: a
+ * configuration's folder or name, a flag, a host, a URL, a project.
+ */
+const NOT_SECRETS: ReadonlySet<string> = new Set([
+  "AZURE_CONFIG_DIR",
+  "AZURE_EXTENSION_DIR",
+  "ARM_USE_CLI",
+  "ARM_USE_OIDC",
+  "ARM_OIDC_REQUEST_URL",
+  "CLOUDSDK_ACTIVE_CONFIG_NAME",
+  "GCLOUD_PROJECT",
+  "GH_HOST",
+  "GITLAB_URI",
+  "GL_HOST",
+])
+
+// A sign-in step's message redacts a value by its name alone
+// (`secretValues`), so a secret a credential block declares needs a
+// secret word in its name, or its value is printed.
+describe("every credential block's envNames", () => {
+  for (const block of CREDENTIAL_BLOCKS)
+    it(`${block.name}: each has a secret word, is an output that is not sensitive, or holds no secret`, () => {
+      expect(
+        block.envNames.filter(
+          (name) => !isSecretName(name) && !publishes(block, name) && !NOT_SECRETS.has(name),
+        ),
+      ).toEqual([])
+    })
+
+  it("lists in NOT_SECRETS only names a block declares that neither a secret word nor an output accounts for", () => {
+    expect(
+      [...NOT_SECRETS].filter((name) => {
+        const declaring = CREDENTIAL_BLOCKS.filter((block) => block.envNames.includes(name))
+        return (
+          declaring.length === 0 ||
+          isSecretName(name) ||
+          declaring.some((block) => publishes(block, name))
+        )
+      }),
+    ).toEqual([])
   })
 })

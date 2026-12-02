@@ -530,20 +530,6 @@ function credentialFailure(error: CredentialFailure, secrets: Session["secrets"]
 }
 
 /**
- * Each name a credential block of the runbook declares (`envNames`): what
- * its provider reads and sets, so a value of one is a secret whatever it is
- * called.
- */
-function declaredEnvNames(registry: Registry, document: RunbookDocument): ReadonlySet<string> {
-  return new Set(
-    document.blocks.flatMap((node) => {
-      const block = resolveNode(registry, node)?.block
-      return block?.class === "credential" ? block.envNames : []
-    }),
-  )
-}
-
-/**
  * What a signed-in credential block found, as a step's message: never a
  * secret. A step that expects skip also says what to change.
  */
@@ -1288,7 +1274,7 @@ export const runCase = <R extends Registry, E, Q>(
       named: new Set(
         Object.keys(test.inputs ?? {}).map((key) => toBlockId(key.slice(0, key.indexOf(".")))),
       ),
-      secrets: secretValues(environment, declaredEnvNames(options.registry, loaded.document)),
+      secrets: secretValues(environment),
     }
 
     const implicit = test.steps === undefined || test.steps === null || test.steps.length === 0
