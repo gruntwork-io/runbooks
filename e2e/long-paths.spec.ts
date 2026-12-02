@@ -32,6 +32,10 @@
  * - The command box clear of the block id label is not here: Command draws
  *   no command (the index's Follow-ups owed).
  *
+ * git, in make_checkout's script and in GitClone, reads no config of the
+ * person's, as in the old spec: a global `url.<base>.insteadOf` would change
+ * what `git remote get-url origin` gives, and so the log.
+ *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
 import fs from "node:fs"
@@ -158,7 +162,18 @@ test.describe("long paths", () => {
     const runbookDir = testInfo.outputPath("long-paths")
     fs.mkdirSync(runbookDir, { recursive: true })
     fs.writeFileSync(path.join(runbookDir, "runbook.mdx"), RUNBOOK)
-    const { app, page } = await launch({ args: [runbookDir] })
+    const home = testInfo.outputPath("home")
+    fs.mkdirSync(home, { recursive: true })
+    const { app, page } = await launch({
+      args: [runbookDir],
+      env: {
+        HOME: home,
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_NOSYSTEM: "1",
+        // Skips the login shell's environment, which would set these again (shellEnvironment.ts).
+        TERM_PROGRAM: "runbooks-e2e",
+      },
+    })
     await expectCleanRunbook(page)
     await resizeMainWindow(app, WINDOW_WIDTH, 900)
     // The viewport, which the layout uses (resizeMainWindow).
