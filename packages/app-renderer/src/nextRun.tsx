@@ -17,11 +17,12 @@
  *   code box, capped in height so a long script doesn't push Run away; a
  *   file's source view (`sourceView.tsx`), folded as today's is, its
  *   language and lines in its head before it reads the file;
- * - each invisible character the engine lists (`NextRunScript.invisible`),
- *   counted above the script and marked in its text, where it is, by its
- *   code point: the character itself is never drawn, so one that reorders
- *   the text around it (Trojan Source) can't. Past the engine's list, the
- *   rest are counted only.
+ * - each invisible character in a script (`INVISIBLE_CHARACTER`), counted
+ *   above it from the engine's list (`NextRunScript.invisible` and
+ *   `invisibleCut`), and marked in its text, where it is, by its code
+ *   point (`scriptText.tsx`), every one, past the engine's list too: the
+ *   character itself is never drawn, so one that reorders the text around
+ *   it (Trojan Source) can't.
  *
  * The frame holds the next run's version in `data-next-run`: what a Run
  * sends, which the e2e tests wait on to change when nothing else drawn does.
@@ -127,6 +128,7 @@ function Environment({
 }
 
 const BYTES = new Intl.NumberFormat("en-US")
+const COUNT = BYTES
 
 /** What a reference names, as its template does: a field's path, or `block.key`. */
 const labelOf = (source: Reference["source"]): string =>
@@ -256,7 +258,7 @@ function ScriptView({ block, script }: { readonly block: Configured; readonly sc
           {text === undefined ? null : (
             <pre className="next-run-code" aria-label="Script">
               <code className={`language-${language}`}>
-                <ScriptText text={text} invisible={script.invisible} />
+                <ScriptText text={text} />
               </code>
             </pre>
           )}
@@ -267,12 +269,7 @@ function ScriptView({ block, script }: { readonly block: Configured; readonly sc
       return block.id === undefined ? null : (
         <div className="next-run-script">
           <InvisibleNote script={script} where="in its source" />
-          <SourceView
-            block={block.id}
-            path={source.path}
-            facts={{ language, lines }}
-            invisible={script.invisible}
-          />
+          <SourceView block={block.id} path={source.path} facts={{ language, lines }} />
         </div>
       )
     default: {
@@ -293,19 +290,15 @@ function InvisibleNote({
 }) {
   const [first] = script.invisible
   if (first === undefined) return null
-  const listed = script.invisible.length
-  const more = script.invisibleCut ?? 0
-  const total = listed + more
+  const total = script.invisible.length + (script.invisibleCut ?? 0)
   const what =
     total === 1
       ? "The script holds 1 invisible character, which draws as nothing or changes how the text around it reads."
-      : `The script holds ${total} invisible characters, which draw as nothing or change how the text around them reads.`
+      : `The script holds ${COUNT.format(total)} invisible characters, which draw as nothing or change how the text around them reads.`
   const marked =
-    more > 0
-      ? `The first ${listed} are marked ${where} by their code points; ${more} more are not.`
-      : total === 1
-        ? `It is marked ${where} by its code point, ${codePointName(first.codePoint)}.`
-        : `Each is marked ${where} by its code point, such as ${codePointName(first.codePoint)}.`
+    total === 1
+      ? `It is marked ${where} by its code point, ${codePointName(first.codePoint)}.`
+      : `Each is marked ${where} by its code point, such as ${codePointName(first.codePoint)}.`
   return (
     <p className="next-run-invisible-note">
       <AlertTriangle aria-hidden="true" />

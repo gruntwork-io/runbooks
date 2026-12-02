@@ -773,6 +773,10 @@
   .block .next-run-invisible {
     @apply mx-px rounded-sm bg-amber-300 px-0.5 font-sans text-[10px] font-semibold text-black;
   }
+  /* Where a text stops past its marks (scriptText.tsx), on the dark box and the light one alike. */
+  .block .next-run-cut {
+    @apply mt-1 inline-block rounded-sm bg-amber-300 px-1 font-sans text-black;
+  }
   .block .next-run-invisible-note {
     @apply m-0 mb-2 flex items-start gap-1.5 text-xs text-warning-foreground;
   }
