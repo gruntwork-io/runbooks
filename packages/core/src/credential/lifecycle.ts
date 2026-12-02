@@ -119,8 +119,8 @@ export const TRANSITIONS: {
 } = {
   Detecting: ["Found", "Ready", "ChoosingTarget", "SignedOut", "RequirementNotMet", "Unavailable"],
   Found: ["Confirming", "SignedOut"],
-  /** Cancel goes back to Found: the login is still there. */
-  Confirming: ["Ready", "ChoosingTarget", "SignedOut", "Found"],
+  /** Cancel looks for the login again: a plugin that held it may have stopped with the check. */
+  Confirming: ["Ready", "ChoosingTarget", "SignedOut", "Detecting"],
   SignedOut: ["SigningIn", "ChoosingTarget", "Detecting"],
   SigningIn: [
     "SigningIn",

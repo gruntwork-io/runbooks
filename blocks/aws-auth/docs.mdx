@@ -158,7 +158,7 @@ A `{ block }` source names a block that runs a script, such as a Command, and th
 
 ### Confirming detected credentials
 
-When the block finds credentials and pins no account and role, it shows who they belong to and where it found them, and waits for the user to choose **Use this login**, or **Sign in another way**. Until then, no block gets them. When it pins both, credentials that reach them are used without asking. Once the user chooses **Use this login**, the block says "Confirming…" while it checks them, and **Cancel** takes it back to the choice.
+When the block finds credentials and pins no account and role, it shows who they belong to and where it found them, and waits for the user to choose **Use this login**, or **Sign in another way**. Until then, no block gets them. When it pins both, credentials that reach them are used without asking. Once the user chooses **Use this login**, the block says "Confirming…" while it checks them, and **Cancel** stops the check and looks for credentials again, as **Check again** does.
 
 ## Expiring credentials
 

@@ -14,7 +14,7 @@ import {
   Effect,
   Exit,
   Fiber,
-  type Layer,
+  Layer,
   Option,
   Redacted,
   Schema,
@@ -26,7 +26,8 @@ import { BlockId, CredentialError } from "@runbooks/blocks-core/contract"
 import type { AnyBlock } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { type CredentialStateTag, TRANSITIONS } from "../credential/lifecycle.ts"
-import { CREDENTIAL_LIMITS } from "../credential/plugin.ts"
+import { FAKE_SCRIPT, type FakeScript, fakeCredentialPlugin } from "../credential/fake.ts"
+import { CREDENTIAL_LIMITS, pluginCredentialProviders } from "../credential/plugin.ts"
 import {
   type CredentialEnv,
   CredentialProviders,
@@ -49,6 +50,8 @@ import {
   type ScriptedProvider,
   testCredentialProviders,
 } from "../test-utils/TestCredentialProviders.ts"
+import { memoryPluginProcess, type PluginFactory } from "../plugin/memory.ts"
+import type { FileSystem } from "../services/FileSystem.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { unchangedSystemTrust } from "../test-utils/TestSystemTrust.ts"
@@ -246,6 +249,8 @@ const withCloud = <A>(
     readonly formValues?: FormValues
     readonly envPrefixes?: ReadonlyMap<BlockId, string>
     readonly systemTrust?: SystemTrustShape
+    /** The providers, in place of `scripts`: the credential client over plugins in memory. */
+    readonly providers?: Layer.Layer<CredentialProviders, never, FileSystem>
   } = {},
 ): Promise<A> => {
   calls = []
@@ -1315,7 +1320,7 @@ describe("confirming a found login", () => {
     expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "env"])
   })
 
-  it("goes back to Found on Cancel, with the same login, stopping the check and signing nothing out", async () => {
+  it("looks again on Cancel, stopping the check and signing nothing out, and offers the login it finds", async () => {
     let stopped = false
     let checks = 0
     await withCloud(
@@ -1338,6 +1343,7 @@ describe("confirming a found login", () => {
           yield* rb.until("cloud", "Confirming")
           expect(yield* rb.act("cloud", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
           expect(stopped).toBe(true)
+          yield* rb.until("cloud", "Detecting")
           expect(yield* rb.until("cloud", "Found")).toEqual({
             _tag: "Found",
             identity: who("111"),
@@ -1345,7 +1351,6 @@ describe("confirming a found login", () => {
           })
           expect(yield* rb.status("cloud")).toEqual({ _tag: "Idle" })
           expect(yield* rb.status("deploy")).toEqual(WAITING_FOR_CLOUD)
-          // The login is still there, so it can be confirmed again.
           yield* rb.act("cloud", { _tag: "Confirm" })
           yield* rb.until("cloud", "Ready")
         }),
@@ -1354,11 +1359,166 @@ describe("confirming a found login", () => {
       "Detecting",
       "Found",
       "Confirming",
+      "Detecting",
       "Found",
       "Confirming",
       "Ready",
     ])
-    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "env", "env"])
+    expect(callsOf("cloud")).toEqual(["open", "describe", "detect", "env", "detect", "env"])
+  })
+  it("looks for the login again on Cancel, so a plugin the cancelled check stopped finds it once more", async () => {
+    // The fake plugin holds the login it found in memory, as the AWS, Google and Azure
+    // plugins do. Giving up its first env, which never answers, ends its session.
+    const script: FakeScript = {
+      ...FAKE_SCRIPT,
+      prefix: "CLOUD",
+      names: { token: "CLOUD_TOKEN", account: "CLOUD_ACCOUNT" },
+      logins: [
+        {
+          token: "fake-key-0001",
+          principal: "fake-key@example.com",
+          kind: "user",
+          targets: { account: "111111111111", role: "Admin" },
+        },
+      ],
+    }
+    let envs = 0
+    const firstEnvNeverAnswers: PluginFactory<FileSystem> = (environment) =>
+      Effect.map(fakeCredentialPlugin(() => script)(environment), (plugin) => ({
+        answer: (method, params, notify) =>
+          method === "env" && ++envs === 1 ? Effect.never : plugin.answer(method, params, notify),
+      }))
+    const providers = pluginCredentialProviders.pipe(
+      Layer.provide(
+        memoryPluginProcess("runbooks/test", { "credential/cloud": firstEnvNeverAnswers }),
+      ),
+    )
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      {},
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Found")
+          yield* rb.act("cloud", { _tag: "Confirm" })
+          yield* rb.until("cloud", "Confirming")
+          expect(yield* rb.act("cloud", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
+          expect(yield* rb.until("cloud", "Found")).toMatchObject({
+            identity: { principal: "fake-key@example.com" },
+            source: "env",
+          })
+          yield* rb.act("cloud", { _tag: "Confirm" })
+          expect(yield* rb.until("cloud", "Ready")).toMatchObject({
+            identity: { principal: "fake-key@example.com" },
+          })
+        }),
+      { providers, processEnvironment: { CLOUD_TOKEN: "fake-key-0001" } },
+    )
+    expect(envs).toBe(2)
+  })
+  it("chooses a target the found login doesn't name after it is confirmed, as an AWS SSO login's role", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      { cloud: selecting(CLOUD_INFO, roleNotChosen) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Found")
+          yield* rb.act("cloud", { _tag: "Confirm" })
+          expect(yield* rb.until("cloud", "ChoosingTarget")).toMatchObject({
+            level: { name: "role" },
+            identity: roleNotChosen,
+          })
+          yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "Admin" })
+          expect(yield* rb.until("cloud", "Ready")).toMatchObject({ identity: who("111") })
+        }),
+    )
+    expect(movesOf("cloud")).toEqual([
+      "Detecting",
+      "Found",
+      "Confirming",
+      "ChoosingTarget",
+      "Ready",
+    ])
+  })
+
+  it("is signed out, showing the sign-in methods and why, when the provider refuses the login it checks", async () => {
+    for (const refusal of [
+      credentialError("requirementNotMet", "Missing Contributor.", {
+        unmet: [{ kind: "roles", roles: [{ role: "Contributor" }] }],
+      }),
+      credentialError("providerFailed", "The plugin stopped."),
+    ]) {
+      await withCloud(
+        '<CloudLogin id="cloud" />',
+        { cloud: cloud({ detect: () => found(who("111")), env: Effect.fail(refusal) }) },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("cloud", "Found")
+            yield* rb.act("cloud", { _tag: "Confirm" })
+            const state = yield* rb.until("cloud", "SignedOut")
+            expect(state).toMatchObject({
+              lastError: { kind: refusal.kind, message: refusal.message },
+            })
+            expect(state._tag === "SignedOut" && state.methods.map(({ name }) => name)).toEqual([
+              "sso",
+              "keys",
+            ])
+          }),
+      )
+      expect(movesOf("cloud")).toEqual(["Detecting", "Found", "Confirming", "SignedOut"])
+    }
+  })
+
+  it("drops the end of a check that ignored the Cancel, which came after it started", async () => {
+    let checks = 0
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      {
+        cloud: cloud({
+          detect: () => found(who("111")),
+          // The first check answers when interrupted, as a provider that ignores it does.
+          env: Effect.suspend(() =>
+            ++checks === 1
+              ? Effect.uninterruptibleMask((restore) =>
+                  restore(Effect.never).pipe(
+                    Effect.catchCause(() => Effect.succeed(cloudEnv("tok-SECRET"))),
+                  ),
+                )
+              : Effect.never,
+          ),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Found")
+          yield* rb.act("cloud", { _tag: "Confirm" })
+          yield* rb.until("cloud", "Confirming")
+          expect(yield* rb.act("cloud", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
+          expect(yield* rb.until("cloud", "Found")).toMatchObject({ identity: who("111") })
+          expect((yield* rb.view("cloud")).credential?._tag).toBe("Found")
+        }),
+    )
+    expect(checks).toBe(1)
+    expect(movesOf("cloud")).toEqual(["Detecting", "Found", "Confirming", "Detecting", "Found"])
+  })
+
+  it("gives up a check the provider doesn't answer once a plugin would have, and is signed out", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      { cloud: cloud({ detect: () => found(who("111")), env: Effect.never }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Found")
+          yield* rb.act("cloud", { _tag: "Confirm" })
+          yield* rb.until("cloud", "Confirming")
+          yield* TestClock.adjust(159_999)
+          expect((yield* rb.view("cloud")).credential?._tag).toBe("Confirming")
+          yield* TestClock.adjust(1)
+          expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({
+            lastError: { kind: "timedOut", message: "The credential provider did not answer." },
+          })
+        }),
+      { testClock: true },
+    )
   })
 })
 

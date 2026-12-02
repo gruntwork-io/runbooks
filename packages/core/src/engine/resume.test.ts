@@ -2431,6 +2431,60 @@ describe("resuming a credential", () => {
     expect(on.database.events().filter(({ kind }) => kind === "credential")).toEqual([])
   })
 
+  it("brings a block closed while it checked a confirmed login back Found, having saved nothing of it", async () => {
+    const on = machine('<CloudLogin id="cloud" />')
+    const checking = (): ScriptedProvider => ({ ...inEnvironment(), env: Effect.never })
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.until("cloud", "Found")
+        yield* rb.act("cloud", { _tag: "Confirm" })
+        yield* rb.until("cloud", "Confirming")
+        yield* rb.close
+      }),
+      { providers: { cloud: checking } },
+    )
+    expect(on.database.events().filter(({ kind }) => kind === "credential")).toEqual([])
+    const state = await start(
+      on,
+      Effect.flatMap(open, (rb) => rb.until("cloud", "Found")),
+      { providers: { cloud: inEnvironment } },
+    )
+    expect(state).toMatchObject({ _tag: "Found", identity: WHO, source: "env" })
+  })
+
+  it("keeps a saved login through a close while the block checked another it found", async () => {
+    const on = machine('<CloudLogin id="cloud" />')
+    const confirmed = Effect.gen(function* () {
+      const rb = yield* open
+      yield* rb.trust
+      yield* rb.until("cloud", "Found")
+      yield* rb.act("cloud", { _tag: "Confirm" })
+      return rb
+    })
+    await start(
+      on,
+      Effect.flatMap(confirmed, (rb) => rb.until("cloud", "Ready")),
+      { providers: { cloud: inEnvironment } },
+    )
+    const saved = on.database.events().filter(({ kind }) => kind === "credential")
+    expect(saved).toHaveLength(1)
+    // Its provider no longer finds the saved login, finds one in the environment, and never checks it.
+    const checking = (): ScriptedProvider => ({ ...inEnvironment(), env: Effect.never })
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* confirmed
+        yield* rb.until("cloud", "Confirming")
+        yield* rb.close
+      }),
+      { providers: { cloud: checking } },
+    )
+    expect(on.database.events().filter(({ kind }) => kind === "credential")).toEqual(saved)
+  })
+
   it("keeps a saved login through a start whose provider cannot be reached", async () => {
     const on = machine(PINNED)
     await start(on, signedIn, { providers: { cloud: inEnvironment } })
