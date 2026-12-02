@@ -310,12 +310,11 @@ gate-e2e-specs:
 # Run the baseline's fixtures through the rebuilt `runbooks test`, with the
 # behaviour-change patches applied to a copy (baseline/gate/fixtures.ts).
 # Its credential blocks sign in through the plugins `just fetch-plugins`
-# fetches, but those of the fixtures SIGNS_IN_WITH_FAKES names, which run in
-# a pass of their own with RUNBOOKS_FAKE_CREDENTIALS=1 and sign in against
-# the fakes. Exits 1, naming each fixture and test case, when one does not
-# pass, when a test with no steps skipped a block no step says to skip, or
-# when it can't read a fixture's test file to tell. With fixture folders, it
-# runs only those.
+# fetches, never the fakes: it takes RUNBOOKS_FAKE_CREDENTIALS out of the
+# run's environment. Exits 1, naming each fixture and test case, when one
+# does not pass, when a test with no steps skipped a block no step says to
+# skip, or when it can't read a fixture's test file to tell. With fixture
+# folders, it runs only those.
 gate-fixtures *folders: fetch-boilerplate fetch-plugins
     mise x bun -- bun baseline/gate/fixtures.ts {{folders}}
 
