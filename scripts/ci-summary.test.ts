@@ -167,7 +167,6 @@ describe("Baseline Gate in test.yml", () => {
   const stepsOfJob = at(job, "steps")
   const steps: ReadonlyArray<unknown> = Array.isArray(stepsOfJob) ? stepsOfJob : []
 
-  /** The gates' recipes, in the order the job runs them. */
   const GATES = ["gate-e2e-specs", "gate-fakes", "gate-toy-block-count", "gate-toy-block"]
 
   /** The steps whose command runs `just <recipe>`, by its whole name, each with the flags after it. */
@@ -193,18 +192,14 @@ describe("Baseline Gate in test.yml", () => {
     }).toEqual({ wrapper: "xvfb-run", serverArgs: expect.arrayContaining(["-noreset"]) })
   })
 
-  it("runs each gate after the first even when one before it failed, and fails the job on any gate", () => {
+  it("runs each gate even when a step before it failed, a setup step or a gate, and fails the job on any gate", () => {
     expect(at(job, "continue-on-error")).toBeUndefined()
-    for (const [index, gate] of GATES.entries())
+    for (const gate of GATES)
       for (const { step } of running(gate))
         expect({
           gate,
           if: at(step, "if"),
           continueOnError: at(step, "continue-on-error"),
-        }).toEqual({
-          gate,
-          if: index === 0 ? undefined : "${{ !cancelled() }}",
-          continueOnError: undefined,
-        })
+        }).toEqual({ gate, if: "${{ !cancelled() }}", continueOnError: undefined })
   })
 })

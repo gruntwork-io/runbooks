@@ -461,10 +461,13 @@ jobs:
         timeout-minutes: 5
         run: sudo apt-get install -y xvfb
 
+      # Each gate runs unless the run was cancelled, even after a step before
+      # it failed (a gate, or a setup step only the window needs), so one run
+      # reports them all.
       - name: The e2e specs' map
+        if: ${{ !cancelled() }}
         run: just gate-e2e-specs
 
-      # Each gate runs even when the one before failed, so one run reports them all.
       - name: The fakes
         if: ${{ !cancelled() }}
         run: just gate-fakes
