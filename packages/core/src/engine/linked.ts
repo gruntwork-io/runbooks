@@ -129,7 +129,7 @@ export function outputsReadBy(value: FieldValue): ReadonlyMap<BlockId, ReadonlyS
 }
 
 /** The fields of its own form a template reads by name, each once, in order. */
-const namesRead = (value: FieldValue): ReadonlyArray<string> =>
+export const namesRead = (value: FieldValue): ReadonlyArray<string> =>
   Array.from(
     new Set(
       stringsIn(value)

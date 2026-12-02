@@ -202,7 +202,9 @@ import {
   linkedFieldsOf,
   isReadable,
   optionsWaitFor,
+  fieldsReading,
   readsOthers,
+  renderingFieldsOf,
   viewValuesOf,
   inputIn,
   inputReader,
@@ -1944,6 +1946,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** Each value's render while it runs or waits its turn, by its key in `valueRenders`. The scope's close ends them. */
   const valueRendering = yield* Scope.provide(FiberMap.make<string, void, never>(), scope)
   const startValueRender = yield* FiberMap.runtime(valueRendering)()
+  /** Wakes `rendersEnd`'s waits once a field's renders end and the forms that read them moved. */
+  const valueRendered = yield* PubSub.sliding<void>(1)
   /** How many times a step has moved a value or an output (`movePlace`). */
   let moves = 0
   /**
@@ -2048,7 +2052,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         }
         valueRendersRunning.delete(key)
         queue.held -= 1
-        return queue.held === 0 ? update(() => {}) : Effect.void
+        return queue.held === 0
+          ? Effect.andThen(
+              update(() => {}),
+              PubSub.publish(valueRendered, undefined),
+            )
+          : Effect.void
       }
       // Never within the read that asked for it: a renderer that answers at
       // once would end it, and move the forms, while that read still runs.
@@ -2057,17 +2066,50 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     }
 
   /**
-   * Waits until no value's render runs, as each form's fields need them
-   * now. The last of a field's renders that run moves the forms before it
-   * ends (`renderOfValue`), so one that reads what it made starts while it
-   * still runs, and is waited for too. A field's renders have its time
-   * between them (`fieldRenders`), so they end.
+   * Waits while `rendering` holds, read again each time a field's renders
+   * end, for `LIMITS.maxRenderWaitMillis` at most: a field's time between
+   * two moves (`fieldRenders`), and one render it already ran at the move,
+   * which its own start bounded. So renders another call keeps starting
+   * never hold a caller longer, and what still renders past it reaches
+   * the caller by `FieldsChanged`. Reading a form asks for the renders its
+   * fields need now; the last of a field's renders moves the forms before
+   * it wakes this, so one that reads what it made has started.
    */
-  const valueRendersSettled: Effect.Effect<void> = Effect.gen(function* () {
-    // Reading each form asks for the renders its fields need now.
-    for (const [index, form] of forms) isReadable(form, formSourcesOf(index))
-    yield* FiberMap.awaitEmpty(valueRendering)
-  })
+  const rendersEnd = (rendering: () => boolean): Effect.Effect<void> =>
+    Effect.asVoid(
+      Effect.timeoutOption(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const wake = yield* PubSub.subscribe(valueRendered)
+            while (rendering()) yield* PubSub.take(wake)
+          }),
+        ),
+        LIMITS.maxRenderWaitMillis,
+      ),
+    )
+
+  /** Whether the form at `index` has a field of `names` the renderer still renders. */
+  const rendersAmong = (index: number, names: ReadonlySet<string>): boolean => {
+    const form = forms.get(index)
+    return (
+      form !== undefined &&
+      renderingFieldsOf(form, formSourcesOf(index)).some((name) => names.has(name))
+    )
+  }
+
+  /**
+   * Whether a form `block` reads, as its run reads it, or its own, has a
+   * field the renderer still renders.
+   */
+  const readsRendering = (block: BlockId): boolean => {
+    const slot = slots.find((candidate) => candidate.id === block)
+    if (slot === undefined) return false
+    const formAt = formReaderOf(slot.node.class)
+    return valueSourcesOf(slot.node).some((index) => {
+      const form = index === slot.index ? forms.get(index) : formAt(index)
+      return form !== undefined && renderingFieldsOf(form, formSourcesOf(index, formAt)).length > 0
+    })
+  }
   const lock = yield* Semaphore.make(1)
   /** Wakes `events` and `waitForBlock` readers. Each keeps one pending wake at most. */
   const changed = yield* PubSub.sliding<void>(1)
@@ -5301,10 +5343,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         }),
       ),
 
-    // A render takes a moment: a run asked for while one its block reads runs waits for it, not refused.
+    // A render takes a moment: a run asked for while a form its block reads renders waits for it, `LIMITS.maxRenderWaitMillis` at most, not refused at once.
     runBlock: (block, origin, nextRunVersion, existingFolder) =>
       Effect.andThen(
-        valueRendersSettled,
+        rendersEnd(() => readsRendering(block)),
         lock.withPermit(
           Effect.gen(function* () {
             yield* notClosing
@@ -5354,7 +5396,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         ),
       ),
 
-    // It answers once the values' renders have ended, with the errors of what they came to.
+    // It answers once the renders of the fields it entered, and their readers', have ended, with the errors of what they came to.
     setValues: (block, values, origin, parts = {}) =>
       lock
         .withPermit(
@@ -5381,19 +5423,27 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                 unreviewed: unreviewedOf(entered.form, sources),
               }
             })
-            return { slot, result: { ...result, ...logged } }
+            const form = forms.get(slot.index)
+            const set = [...Object.keys(values), ...Object.keys(parts)].filter(
+              (name) => !(name in result.rejected),
+            )
+            const awaited =
+              form === undefined ? new Set<string>() : fieldsReading(form, new Set(set))
+            return { slot, awaited, result: { ...result, ...logged } }
           }),
         )
         .pipe(
-          Effect.tap(() => valueRendersSettled),
+          Effect.tap(({ slot, awaited }) => rendersEnd(() => rendersAmong(slot.index, awaited))),
           Effect.map(({ slot, result }) => {
             const form = forms.get(slot.index)
             if (form === undefined) return result
             const sources = formSourcesOf(slot.index)
+            const rendering = renderingFieldsOf(form, sources)
             return {
               ...result,
               errors: Object.fromEntries(fieldErrors(form, sources)),
               unreviewed: unreviewedOf(form, sources),
+              ...(rendering.length === 0 ? {} : { rendering }),
             }
           }),
         ),

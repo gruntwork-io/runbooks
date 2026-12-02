@@ -188,7 +188,7 @@ While a field holds its default as written, the form shows its text with a chip 
 
 A chip for a sensitive value shows the value's name, and its box starts empty and hides what you type. So does a yellow chip's box: until its block runs, the output it waits for may be a secret, so a value you type in its place is hidden. Once the block has run and the output isn't a secret, the value shows. A sensitive field shows no chips. A [resumed session](/commands/sessions/#resuming-a-session) brings back the values you typed in place of chips.
 
-An agent gets the default as written, with whether it uses other values (`linkedDefault`), what it comes to (`resolvedValue`), what it waits for (`unresolved`) and each part (`parts`), and `set_inputs` enters a value in place of a part by its `key`.
+An agent gets the default as written, with whether it uses other values (`linkedDefault`), what it comes to (`resolvedValue`), what it waits for (`unresolved`) and each part (`parts`), and `set_inputs` enters a value in place of a part by its `key`. `set_inputs` answers once the fields it enters, and the fields that read them, have rendered, or after 4 seconds, naming the fields still rendering (`rendering`).
 
 ### Typed values
 
