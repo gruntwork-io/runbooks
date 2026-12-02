@@ -284,6 +284,11 @@ async function generate(page: Page): Promise<void> {
   await block(page, "app").getByRole("button", { name: "Generate", exact: true }).click()
 }
 
+/** Clicks the Template's Update, which it offers once it has generated and shows what a value changed. */
+async function update(page: Page): Promise<void> {
+  await block(page, "app").getByRole("button", { name: "Update", exact: true }).click()
+}
+
 /** Runs the Command `id`, and waits for it to end well, saying `successMessage`. */
 async function run(page: Page, id: string, successMessage: string): Promise<void> {
   const ran = block(page, id)
@@ -480,10 +485,10 @@ test("generated files changed since the user reviewed them are marked until revi
   await expect(treeItem(page, "README.md")).toHaveAccessibleDescription("")
   await expect(treeItem(page, "config")).toHaveAccessibleDescription("")
 
-  // A new input value, once Generate renders the Template again: only the
+  // A new input value, once Update writes the Template again: only the
   // files it changed are marked, with their line counts.
   await block(page, "app").getByRole("textbox", { name: "Name" }).fill("beta")
-  await generate(page)
+  await update(page)
   await expect(panelText(page, "2 changed")).toBeVisible({ timeout: 20_000 })
   await treeItem(page, "config").click()
   await expect(treeItem(page, "README.md")).toHaveAccessibleDescription(MODIFIED)
