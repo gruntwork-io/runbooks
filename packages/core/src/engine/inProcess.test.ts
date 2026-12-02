@@ -20,6 +20,7 @@ import {
   SchemaRepresentation,
   Scope,
   Stream,
+  SubscriptionRef,
 } from "effect"
 import { FetchHttpClient, HttpEffect } from "effect/http"
 import { type Rpc, RpcClient, RpcSchema, RpcSerialization, RpcServer } from "effect/rpc"
@@ -47,7 +48,7 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY, toyFormSpec } from "../test-utils/toyRegistry.ts"
-import { Engine } from "./engine.ts"
+import { Engine, type LiveEnvironment } from "./engine.ts"
 import { EngineHandlers } from "./handlers.ts"
 import { makeInProcessClient } from "./inProcess.ts"
 import {
@@ -64,6 +65,7 @@ import {
   type EventEnvelope,
   Forbidden,
   LIMITS,
+  type LoginPathState,
   PERSON_ONLY,
   SessionId,
   type SessionView,
@@ -449,13 +451,21 @@ interface Harness {
   readonly signedInWith?: Array<Readonly<Record<string, Redacted.Redacted<string>>>>
   /** The settings as a person set them: none, so agent access is off, by default. */
   readonly settings?: SettingsChange
+  /** What the entry point sets over the environment, and its reads of PATH: none by default. */
+  readonly liveEnvironment?: LiveEnvironment
 }
 
 /** What a test that drives the engine as an agent sets: agents may. */
 const AGENTS_ALLOWED: SettingsChange = { agentAccess: true }
 
 /** The engine, served by `EngineHandlers`, for a folder that holds `runbook` at `/rb/runbook.mdx`. */
-const served = ({ runbook, scripts = {}, signedInWith = [], settings = {} }: Harness) =>
+const served = ({
+  runbook,
+  scripts = {},
+  signedInWith = [],
+  settings = {},
+  liveEnvironment,
+}: Harness) =>
   EngineHandlers.pipe(
     Layer.provideMerge(
       Engine.layer({
@@ -464,6 +474,7 @@ const served = ({ runbook, scripts = {}, signedInWith = [], settings = {} }: Har
         workingFolders: "/work",
         stateFolders: "/state",
         processEnvironment: {},
+        ...(liveEnvironment === undefined ? {} : { liveEnvironment }),
       }),
     ),
     Layer.provideMerge(testSettingsStore(settings)),
@@ -980,6 +991,52 @@ describe("the in-process transport", () => {
         expect(yield* Queue.take(windows)).toEqual({ command: "preferences" })
         expect(yield* Queue.poll(apps)).toEqual(Option.none())
         expect(yield* Queue.poll(windows)).toEqual(Option.none())
+      }),
+    )
+  })
+
+  it("tells a person whether main's reads of PATH fail, now and at each change, and refuses an agent", async () => {
+    const reads = Effect.runSync(SubscriptionRef.make<LoginPathState>({ _tag: "Read" }))
+    const liveEnvironment: LiveEnvironment = {
+      now: Effect.succeed({}),
+      freshPath: Effect.succeedNone,
+      reads: SubscriptionRef.changes(reads),
+    }
+    const failing: LoginPathState = {
+      _tag: "NotRead",
+      failure: 1,
+      message: "Runbooks couldn't read PATH again from your login shell: /bin/zsh printed no PATH.",
+    }
+    await withClients(
+      { runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED, liveEnvironment },
+      ({ person, agent }) =>
+        Effect.gen(function* () {
+          const watched = yield* person.WatchLoginPath(undefined, { asQueue: true })
+          expect(yield* Queue.take(watched)).toEqual({ _tag: "Read" })
+          yield* SubscriptionRef.set(reads, failing)
+          expect(yield* Queue.take(watched)).toEqual(failing)
+          yield* SubscriptionRef.set(reads, { _tag: "Read" })
+          expect(yield* Queue.take(watched)).toEqual({ _tag: "Read" })
+          // A watch opened while the reads fail hears so first.
+          yield* SubscriptionRef.set(reads, { ...failing, failure: 2 })
+          const later = yield* person.WatchLoginPath(undefined, { asQueue: true })
+          expect(yield* Queue.take(later)).toEqual({ ...failing, failure: 2 })
+          expect(yield* Effect.flip(Stream.runCollect(agent.WatchLoginPath()))).toEqual(
+            new Forbidden({ command: "WatchLoginPath", origin: "agent", reason: "personOnly" }),
+          )
+        }),
+    )
+  })
+
+  it("tells a person PATH is read, and nothing more, where the entry point reads no PATH again", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT }, ({ person }) =>
+      Effect.gen(function* () {
+        const watched = yield* person.WatchLoginPath(undefined, { asQueue: true })
+        expect(yield* Queue.take(watched)).toEqual({ _tag: "Read" })
+        // The stream stays open, and says nothing more.
+        expect(yield* Queue.take(watched).pipe(Effect.timeoutOption(Duration.millis(50)))).toEqual(
+          Option.none(),
+        )
       }),
     )
   })
@@ -2075,6 +2132,7 @@ describe("agent access", () => {
       ChangeSettings: agent.ChangeSettings({ changes: { theme: "dark" } }),
       WatchSettings: Stream.runCollect(agent.WatchSettings()),
       WatchAgentListener: Stream.runCollect(agent.WatchAgentListener()),
+      WatchLoginPath: Stream.runCollect(agent.WatchLoginPath()),
       SendWindowCommand: agent.SendWindowCommand({ command: "find" }),
       WatchWindowCommands: Stream.runCollect(agent.WatchWindowCommands()),
       SendAppCommand: agent.SendAppCommand({ command: "installCli" }),
@@ -2231,6 +2289,7 @@ const UNUSED = {
   ChangeSettings: unused,
   WatchSettings: () => Stream.die("not used in this test"),
   WatchAgentListener: () => Stream.die("not used in this test"),
+  WatchLoginPath: () => Stream.die("not used in this test"),
   SendWindowCommand: unused,
   WatchWindowCommands: () => Stream.die("not used in this test"),
   SendAppCommand: unused,
