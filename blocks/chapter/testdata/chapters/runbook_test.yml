@@ -25,6 +25,8 @@ tests:
         expect: success
       - block: verify
         expect: success
+      - block: finish
+        expect: success
     assertions:
       - type: output_equals
         block: deploy

@@ -970,6 +970,17 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         asserts: 'await expect(page.getByRole("heading", { name: "Deploy the app" })).toBeHidden()',
       },
       { file: "e2e/chapter.spec.ts", test: CHAPTERS, asserts: "await expectCleanRunbook(page)" },
+      {
+        file: "e2e/chapter.spec.ts",
+        test: CHAPTERS,
+        asserts: [
+          "await expect(await contents(page)).toHaveText([",
+          "/Set up\\s*2\\/2/,",
+          "/Deploy hello-world\\s*0\\/1/,",
+          "/Verify\\s*0\\/2/,",
+          "])",
+        ].join("\n"),
+      },
       CHECKS_CONSOLE,
     ],
     uncovered: [
@@ -977,22 +988,6 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         what: 'deploy-env\'s chip showing "/tmp/hello-world" before Run (:47)',
         row: ROWS.commandScript,
-      },
-      {
-        left: "a Finish counted as a chapter step: Verify was 0/2, and blocks/chapter/testdata/chapters swaps its Finish for an Admonition, 0/1",
-        cites: [
-          {
-            file: "e2e/chapter.spec.ts",
-            test: CHAPTERS,
-            asserts: [
-              "await expect(await contents(page)).toHaveText([",
-              "/Set up\\s*2\\/2/,",
-              "/Deploy hello-world\\s*0\\/1/,",
-              "/Verify\\s*0\\/1/,",
-              "])",
-            ].join("\n"),
-          },
-        ],
       },
     ],
   },
