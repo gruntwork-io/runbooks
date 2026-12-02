@@ -207,6 +207,10 @@ variables:
 
 See [With variables](/authoring/blocks/command/#with-variables) in the Command block docs for merging several Inputs blocks, [Values in the script](/authoring/blocks/command/#values-in-the-script), and when a block waits for a value.
 
+### Before a run
+
+Above its **Check** button, the block shows what a run started now would run, as a Command does: its environment variables with their values, its script with its language and number of lines, and any invisible characters in it. **Check** runs what it shows: if a value or the script changed since, the block doesn't run, and shows the new run. See [Before a run](/authoring/blocks/command/#before-a-run).
+
 ### Execution context
 
 Check scripts run the same way as Command scripts. Each run starts fresh: an `export`, `unset` or `cd` in a check doesn't reach later blocks. To pass a variable on, write it to `$RUNBOOK_ENV` and name the block in the later block's `envFrom`. A check starts in the session's directory rather than the runbook's folder, or in the repository its `repository` prop names, and runs without a terminal or any input. See [Execution context](/authoring/blocks/command/#execution-context).

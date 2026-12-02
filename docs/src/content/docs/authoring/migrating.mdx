@@ -70,7 +70,7 @@ A hit in an Inputs block's `boilerplate.yml` is expected: a form still fills in 
 
 The sections below take the table's order: the changes that refuse a runbook or stop a block, then the one that warns, then the ones no check reports.
 
-Then come [saved sessions and settings](#saved-sessions-and-settings), [watch mode](#watch-mode), [AI agents](#ai-agents), the [changes by block](#changes-by-block) and [limits](#limits).
+Then come [saved sessions and settings](#saved-sessions-and-settings), [watch mode](#watch-mode), [what **Run** runs](#run-runs-what-the-block-shows), [AI agents](#ai-agents), the [changes by block](#changes-by-block) and [limits](#limits).
 
 ## `<style>`, `<link>`, `<meta>` and `<base>` are refused
 
@@ -344,6 +344,16 @@ On its first start, this version takes the theme, the custom CA certificate and 
 
 See [Watch mode](/commands/watch/).
 
+## Run runs what the block shows
+
+A `<Command>`, `<Check>` or `<Finish>` with a script shows, above its button, its environment variables with their values and its script, as earlier versions showed a Command's. Now the button runs only what it shows: if the script or a value it reads changed between what you read and your click, the block doesn't run, says so, and shows the new run, and you click again. Earlier versions ran with the values at the click.
+
+- A Check and a Finish show their script's language and number of lines too, as a Command did.
+- An invisible character in a script, such as U+202E, shows by its code point.
+- An AI agent's request to run a block shows the run it asks for, and **Approve** runs exactly that.
+
+See [Before a run](/authoring/blocks/command/#before-a-run).
+
 ## AI agents
 
 The ten MCP tools of earlier versions keep their names, but take the engine's arguments and give its results. An agent written against them needs changing. A run of a block that reads a form nobody has submitted is refused, where earlier versions answered `needsReview` with the form's fields. See [Changes from earlier versions](/commands/mcp/#changes-from-earlier-versions) on the MCP page.
@@ -469,4 +479,4 @@ See [Admonition](/authoring/blocks/admonition/).
 - A runbook file over 256 KiB is refused. Move long scripts and templates into files its blocks name, or split the runbook.
 - A file a block names can hold at most 1 MiB. A folder a block names can hold at most 8 MiB, 2,000 files and folders, and 16 levels.
 - A prop a block doesn't take shows a warning. Earlier versions ignored it without one.
-- Earlier versions had some things this version doesn't yet: a `<Command>` block's environment chips and the outputs you could enter by hand, and seeing an inline `command` before you click **Run**.
+- Earlier versions let you enter by hand an output a block's environment variable waits for, in place of its chip, and reset it. This version doesn't yet.
