@@ -16,8 +16,9 @@ import path from "node:path"
 import { Effect, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId } from "@runbooks/blocks-core/contract"
+import type { CliInstaller } from "@runbooks/core/domain/system/cliInstaller"
 import { RemoteRunbooks } from "@runbooks/core/domain/system/remoteRunbooks"
-import { RemoteSourceError } from "@runbooks/core/errors"
+import { CliInstallError, RemoteSourceError } from "@runbooks/core/errors"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { EngineClient, SessionId } from "@runbooks/core/protocol"
 import { MAX_SESSION_AGE_MILLIS } from "@runbooks/core/sessionStore"
@@ -27,6 +28,7 @@ import { unchangedSystemTrust } from "@runbooks/core/test-utils/TestSystemTrust"
 import { binaryName } from "@runbooks/platform-node/layers/NodePluginProcess"
 import { appEngine, fakeCredentialsOn } from "./engine.ts"
 import { appTrash } from "./sessions/trash.ts"
+import { cliActions } from "./system/cliInstallDialogs.ts"
 
 // The app's engine over a real user data folder, the real Node layers and
 // bash, driven as a client drives it.
@@ -83,6 +85,8 @@ interface ClientOptions {
   readonly trash?: string
   /** What opens a runbook from a URL. None unless given. */
   readonly remoteRunbooks?: Layer.Layer<RemoteRunbooks>
+  /** What installs the `runbooks` command for the window. None unless given. */
+  readonly cliInstaller?: CliInstaller["Service"]
 }
 
 /** The boilerplate CLI each engine here is given: a path in the test's folder, with nothing there. */
@@ -99,7 +103,15 @@ const withClient = <A>(
   use: (client: EngineClient) => Effect.Effect<A, unknown>,
   options: ClientOptions = {},
 ): Promise<A> => {
-  const { env = {}, packaged = true, cipherKey = 1, startsAt, trash, remoteRunbooks } = options
+  const {
+    env = {},
+    packaged = true,
+    cipherKey = 1,
+    startsAt,
+    trash,
+    remoteRunbooks,
+    cliInstaller,
+  } = options
   const program = Effect.scoped(Effect.flatMap(makeInProcessClient("person"), use)).pipe(
     Effect.provide(
       appEngine({
@@ -122,6 +134,7 @@ const withClient = <A>(
           trash: appTrash(() => Promise.reject(new Error("Not the test's trash.")), trash),
         }),
         ...(remoteRunbooks !== undefined && { remoteRunbooks }),
+        ...(cliInstaller !== undefined && { cliInstaller }),
       }),
     ),
   )
@@ -241,6 +254,33 @@ describe("the app's engine", () => {
       _tag: "RemoteSourceError",
       message: "only the Runbooks app opens a runbook from a URL",
     })
+  })
+
+  it("installs the runbooks command with the CliInstaller it is given, and none without", async () => {
+    const shown: Array<string> = []
+    const { installer } = cliActions({
+      // An unpackaged build, as the e2e tests run the app: cliInstall.ts refuses before it writes.
+      host: { platform: "darwin", execPath: "/repo/Electron", isPackaged: false, env: {} },
+      dialog: {
+        showErrorBox: (title) => void shown.push(title),
+        showMessageBox: () => Promise.reject(new Error("No message box in this test.")),
+      },
+      log: (line) => void shown.push(line),
+    })
+    const given = await withClient((client) => Effect.flip(client.InstallCli()), {
+      cliInstaller: installer,
+    })
+    expect(given).toEqual(
+      new CliInstallError({
+        message:
+          "The 'runbooks' command can only be installed from an installed copy of Runbooks, not a development build.",
+      }),
+    )
+    expect(shown).toEqual([])
+    const none = await withClient((client) => Effect.flip(client.InstallCli()))
+    expect(none).toEqual(
+      new CliInstallError({ message: "Only the Runbooks app installs the 'runbooks' command." }),
+    )
   })
 
   it("signs credential blocks in against the fakes only unpackaged, when RUNBOOKS_FAKE_CREDENTIALS=1 asks", () => {

@@ -11,10 +11,10 @@
  *   welcome screen's Open Runbook runs the same action.
  * - Installing the `runbooks` command, from the welcome screen's button and
  *   the menu's item: a development build can't, and nothing is written.
- *   The welcome screen's button runs the menu's action (the `installCli`
- *   app command), so it says why in the same error box, not in the window
- *   as today's does. The command palette's command, from View > Command
- *   Palette…, says it there too, as today's.
+ *   The welcome screen's button says why under it, as an alert, as
+ *   today's, and main shows no dialog for it (`InstallCli`). The menu's
+ *   item says it in main's error box, and the command palette's command,
+ *   from View > Command Palette…, there too, as today's.
  * - File > Open from URL…, Switch Session… and Rename Session…, as
  *   today's: each opens what it names. New: Open from URL's dialog says
  *   under its field why main can't open a link it can't parse, which
@@ -155,29 +155,28 @@ test.describe("the runbooks command", () => {
     const { app, page } = await launch()
     await recordDialogs(app)
 
-    // The welcome screen's button runs the menu's action, which says why in an error box, and keeps offering the install.
+    // The welcome screen's button says why under it, as an alert, as today's, and keeps offering the install.
     await expect(welcome(page)).toBeVisible({ timeout: 60_000 })
-    const install = page.getByRole("button", { name: /Install command line tool/ })
+    const welcomeScreen = page.getByRole("region", { name: "Open a runbook" })
+    const install = welcomeScreen.getByRole("button", { name: /Install command line tool/ })
     await expect(install).toBeEnabled()
     await install.click()
+    await expect(welcomeScreen.getByRole("alert")).toContainText("development build")
+    await expect(install).toBeEnabled()
+    // Main answered once it was done, and showed no dialog of its own for it.
+    expect(await shownDialogs(app)).toEqual([])
+
+    // The menu's item and the command palette's command say it in main's error box.
+    await clickMenuItem(app, [await cliMenu(app), INSTALL_CLI])
     await expect
       .poll(() => shownDialogs(app))
       .toEqual([{ kind: "error", text: expect.stringContaining("development build") }])
-    await expect(install).toBeEnabled()
-
-    // The menu's item and the command palette's command say it in the same error box.
-    await clickMenuItem(app, [await cliMenu(app), INSTALL_CLI])
-    await expect.poll(async () => (await shownDialogs(app)).length).toBe(2)
-    expect((await shownDialogs(app))[1]).toEqual({
-      kind: "error",
-      text: expect.stringContaining("development build"),
-    })
 
     await clickMenuItem(app, ["View", "Command Palette…"])
     const palette = page.getByRole("dialog", { name: "Command Palette" })
     await palette.getByRole("option", { name: INSTALL_CLI }).click()
-    await expect.poll(async () => (await shownDialogs(app)).length).toBe(3)
-    expect((await shownDialogs(app))[2]).toEqual({
+    await expect.poll(async () => (await shownDialogs(app)).length).toBe(2)
+    expect((await shownDialogs(app))[1]).toEqual({
       kind: "error",
       text: expect.stringContaining("development build"),
     })
