@@ -66,6 +66,7 @@ import { DefaultSettings } from "./testIsolation.ts"
 import {
   type Assertion,
   DEFAULT_EXPECT,
+  expandEnvValue,
   isFuzzInput,
   type Step,
   type Target,
@@ -943,6 +944,30 @@ function everyBlock(loaded: Loaded): ReadonlyArray<Step> {
   })
 }
 
+/**
+ * A test case's `env` as its runs get it: each value with
+ * `${RUNBOOKS_TEST_DIR}` as the real path of `folder`, the one
+ * runbook_test.yml is in (the gate's copy, when the gate runs it). Fails
+ * with why, when that folder can't be read.
+ */
+const expandedEnv = (env: Readonly<Record<string, string>>, folder: string) =>
+  Effect.gen(function* () {
+    // A value with no `${` is as written: no token, no `$${`.
+    if (!Object.values(env).some((value) => value.includes("${"))) return env
+    const fs = yield* FileSystem
+    const real = yield* fs
+      .realpath(folder)
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            `The folder ${folder}, which \${RUNBOOKS_TEST_DIR} names, could not be read: ${error._tag === "FileReadError" ? errorMessage(error.cause) : "it does not exist"}.`,
+        ),
+      )
+    return Object.fromEntries(
+      Object.entries(env).map(([name, value]) => [name, expandEnvValue(value, real)]),
+    )
+  })
+
 /** The engine one test case runs on: its own, over `folder`, with nothing of the person's. */
 const engineFor = <R extends Registry>(
   options: RunOptions<R>,
@@ -1077,7 +1102,10 @@ export const runCase = <R extends Registry, E, Q>(
     const answers = yield* Effect.result(answersOf(options.fuzzSeed, loaded, test))
     if (Result.isFailure(answers)) return yield* failedCase(test.name, started, answers.failure)
 
-    const opened = yield* open(test.env ?? {}, envPrefixesOf(test))
+    // The test file is beside the runbook: the token is that folder.
+    const env = yield* Effect.result(expandedEnv(test.env ?? {}, path.dirname(loaded.file)))
+    if (Result.isFailure(env)) return yield* failedCase(test.name, started, env.failure)
+    const opened = yield* open(env.success, envPrefixesOf(test))
     if (Result.isFailure(opened)) return yield* failedCase(test.name, started, opened.failure)
     const { client, session, generated } = opened.success
     const configErrors = new Map(

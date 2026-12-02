@@ -3,7 +3,8 @@
  * expects. Its format is today's (`docs/.../authoring/testing.mdx`), with
  * two changes: a key the format does not have is an error, where today it is
  * ignored (`expects:` fell back to success), and what a step may say about a
- * block comes from the block's definition in the registry.
+ * block comes from the block's definition in the registry. It adds one
+ * token, `${RUNBOOKS_TEST_DIR}`, in a test case's env values (`EnvValue`).
  *
  * Two layers, one source, the table of what each kind of block allows:
  *
@@ -318,10 +319,60 @@ export const Cleanup = Schema.Union([
   Schema.Struct({ path: Text }),
 ])
 
+/**
+ * The one token a test case's env value may hold: the real path of the
+ * folder runbook_test.yml is in, as `expandEnvValue` puts it in.
+ */
+export const TEST_DIR_TOKEN = "${RUNBOOKS_TEST_DIR}"
+
+/**
+ * An env value's parts, in the order `expandEnvValue` reads them: `$${`, a
+ * `${` with what follows up to its `}` if it has one, text with no `$`, and
+ * a `$` that starts neither.
+ */
+const ENV_VALUE_PART = /\$\$\{|\$\{[^}]*\}?|[^$]+|\$/gu
+
+/** What `EnvValue` takes, as one pattern, for the editor's JSON Schema. */
+const ENV_VALUE_PATTERN = /^(?:[^$]|\$\$\{|\$\{RUNBOOKS_TEST_DIR\}|\$(?!\{))*$/u
+
+/** Each `${` part of `value` other than the token, as written. */
+const unknownTokens = (value: string): ReadonlyArray<string> =>
+  Array.from(value.matchAll(ENV_VALUE_PART), ([part]) => part).filter(
+    (part) => part.startsWith("${") && part !== TEST_DIR_TOKEN,
+  )
+
+/**
+ * A test case's env value: text in which `${RUNBOOKS_TEST_DIR}` is the one
+ * token and `$${` writes `${`. Any other `${` is an error at its line: no
+ * variable of the environment `runbooks test` started with, such as a
+ * credential that runs don't get, can be copied into a run's.
+ */
+const EnvValue = Schema.String.check(
+  Schema.makeFilter(
+    (value: string) => {
+      const unknown = unknownTokens(value)
+      return unknown.length === 0
+        ? undefined
+        : `${unknown.join(", ")} can't be used: an env value expands only ${TEST_DIR_TOKEN}, the folder runbook_test.yml is in. Write $\${ for a literal \${.`
+    },
+    { toJsonSchema: () => ({ pattern: ENV_VALUE_PATTERN.source }) },
+  ),
+)
+
+/**
+ * `value`, one `EnvValue` took, with each `${RUNBOOKS_TEST_DIR}` replaced by
+ * `folder` and each `$${` by `${`. The rest stays as written.
+ */
+export const expandEnvValue = (value: string, folder: string): string =>
+  value.replace(ENV_VALUE_PART, (part) =>
+    part === "$${" ? "${" : part === TEST_DIR_TOKEN ? folder : part,
+  )
+
 export const TestCase = Schema.Struct({
   name: Text,
   description: Schema.optionalKey(Schema.String),
-  env: mayBeEmpty(Schema.Record(Schema.String, Schema.String)),
+  /** Added to the environment runbooks test started with; see `EnvValue`. */
+  env: mayBeEmpty(Schema.Record(Schema.String, EnvValue)),
   inputs: mayBeEmpty(Schema.Record(InputKey, InputValue)),
   /** Absent or empty: every block once, in document order. */
   steps: mayBeEmpty(Schema.Array(Step)),

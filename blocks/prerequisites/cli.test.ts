@@ -190,4 +190,44 @@ describe("runbooks test, on a runbook of Prerequisites", () => {
     expect(out).toContain("<Prerequisites> needs the `title` prop.")
     expect(code).not.toBe(0)
   })
+
+  it("finds a tool in a folder of the runbook's own that its test case's PATH names with ${RUNBOOKS_TEST_DIR}, and not without it", () => {
+    const runbook = runbookOf("stubbed", {
+      "runbook.mdx": [
+        '<Prerequisites id="tools" title="Tools">',
+        "```yaml",
+        "tools:",
+        "  - name: runbooks-stubbed-tool",
+        '    version: ">= 1.0"',
+        "```",
+        "</Prerequisites>",
+      ].join("\n"),
+      "test-stubs/bin/runbooks-stubbed-tool": '#!/bin/sh\necho "runbooks-stubbed-tool 1.2.3"\n',
+    })
+    const tool = nodePath.join(runbook, "test-stubs", "bin", "runbooks-stubbed-tool")
+    toolFile(tool, nodeFs.readFileSync(tool, "utf8"), true)
+    nodeFs.writeFileSync(
+      nodePath.join(runbook, "runbook_test.yml"),
+      [
+        "version: 1",
+        "tests:",
+        "  - name: stubbed",
+        "    env:",
+        "      PATH: ${RUNBOOKS_TEST_DIR}/test-stubs/bin:/usr/bin:/bin",
+        "    steps:",
+        "      - block: tools",
+        "        assertions:",
+        `          - { type: output_equals, block: tools, output: runbooks_stubbed_tool_path, value: ${JSON.stringify(tool)} }`,
+        "          - { type: output_equals, block: tools, output: runbooks_stubbed_tool_version, value: 1.2.3 }",
+        "  - name: not stubbed",
+        "    steps:",
+        "      - block: tools",
+        "        expect: fail",
+        "",
+      ].join("\n"),
+    )
+    const { code, out } = runbooksTest(runbook)
+    expect(out).toContain("Results: 2 passed, 0 failed")
+    expect(code).toBe(0)
+  })
 })

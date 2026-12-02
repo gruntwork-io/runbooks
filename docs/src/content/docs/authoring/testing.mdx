@@ -109,7 +109,7 @@ tests:
 |-------|------|----------|-------------|
 | `name` | string | Yes | Unique identifier for the test case. |
 | `description` | string | No | Human-readable description of what the test validates. |
-| `env` | map | No | Environment variables for this test case, added to the environment `runbooks test` started with. Keys and values are strings. See [Test case environment](#test-case-environment). |
+| `env` | map | No | Environment variables for this test case, added to the environment `runbooks test` started with. Keys and values are strings. A value can hold `${RUNBOOKS_TEST_DIR}`, the folder `runbook_test.yml` is in, and no other `${`. See [Test case environment](#test-case-environment). |
 | `inputs` | map | No | Variable values for the test. Keys use `inputsID.varName` format. Values can be literals or fuzz configs. |
 | `steps` | array | No | Blocks to execute, in the order listed. A block can be listed more than once, and blocks that aren't listed don't run. A step whose `block` matches no block in the runbook fails the test. If empty, every block runs once in document order and is expected to succeed, except [pull request blocks](#testing-pull-request-blocks), which are expected to skip, and a form that needs input and that the test's `inputs` don't name, such as a [`<DirPicker>`](#testing-dirpicker-blocks), which is left as it is and skipped. |
 | `assertions` | array | No | Validations to run after all steps complete. |
@@ -118,6 +118,31 @@ tests:
 #### Test case environment
 
 Each test case's engine starts from the environment the `test` command was started with, with the test case's `env` added. Each run's environment is then built [as in the app](/security/shell-execution-context/#a-runs-environment): variables a sign-in block gives a run, such as `AWS_ACCESS_KEY_ID` or `GITHUB_TOKEN`, and names that start with `RUNBOOK_` are left out, so a script gets them only from a block it names in `envFrom`. A sign-in block still finds a token the test's `env` sets: see [Testing sign-in blocks](#testing-sign-in-blocks).
+
+An `env` value is used as written, with one exception: `${RUNBOOKS_TEST_DIR}` becomes the absolute path of the folder `runbook_test.yml` is in, with its symbolic links followed. Use it to point a run at files the test keeps beside the runbook, such as stand-ins for the tools its scripts call:
+
+```yaml
+# runbook_test.yml, beside test-stubs/bin/gh
+tests:
+  - name: against-stubs
+    env:
+      # The stand-ins first, then only the system's own tools.
+      PATH: ${RUNBOOKS_TEST_DIR}/test-stubs/bin:/usr/bin:/bin
+```
+
+Or a git remote kept as a [bundle](https://git-scm.com/docs/git-bundle) beside the runbook, made with `git bundle create infra.bundle HEAD main` so a clone has a branch to check out. A clone of the remote's URL then reads the bundle and reaches no network:
+
+```yaml
+# runbook_test.yml, beside test-remotes/infra.bundle
+tests:
+  - name: offline-clone
+    env:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: url.${RUNBOOKS_TEST_DIR}/test-remotes/infra.bundle.insteadOf
+      GIT_CONFIG_VALUE_0: https://github.com/acme/infra.git
+```
+
+Nothing else in a value is expanded: `$PATH` and `$HOME` stay as they are, and a relative folder in `PATH` is looked up from the folder a script is in at the time. Write `$${` for a literal `${`. Any other `${`, such as `${HOME}`, is an error at its line, and the runbook's tests fail before any block runs, so a test can't copy a variable of the environment `runbooks test` started with, such as a credential that runs don't get, into a run's. The token works only in `env` values, not in `inputs` or other keys.
 
 An `export` or `cd` in one script doesn't reach the next block, as in the app. Nothing carries over into the next test case, and each test case gets its own empty working folder.
 
