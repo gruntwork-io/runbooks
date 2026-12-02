@@ -3,7 +3,10 @@
  * shell (`WatchLoginPath`), at the top of the window's pane, with or
  * without a runbook open, as the session's notices are drawn
  * (sessions/notices.tsx): what failed, that scripts keep the PATH from
- * before, and what to do.
+ * before, and what a read needs. The window gets main's reason as words
+ * only (`message`), so what to do is said once for every reason main
+ * gives: SHELL names a login shell that is installed, and it prints the
+ * environment, PATH among it, in time. The reason says which failed.
  *
  * - Once for each failure: main numbers them (`LoginPathState`), and the
  *   notice shows for a failure until the person dismisses it. A read that
@@ -112,9 +115,10 @@ export function PathNotice({ control }: { readonly control: PathNoticeControl })
         <p>{reads.message}</p>
         <p>
           Runbooks keeps the PATH it had, so scripts and checks may not find a tool installed since.
-          In a terminal, <code>$SHELL -ilc env</code> should finish and print your environment, PATH
-          among it: fix what stops it. Runbooks reads PATH again each time its window comes to the
-          front, and before each Prerequisites check.
+          To read it, SHELL must name a login shell that is installed, and in a terminal{" "}
+          <code>$SHELL -ilc env</code> must finish and print your environment, PATH among it: the
+          reason above says which of these failed. Runbooks reads PATH again each time its window
+          comes to the front, and before each Prerequisites check.
         </p>
       </div>
       <Dismiss onDismiss={() => control.dismiss(reads.failure)} />

@@ -23,6 +23,18 @@ const NO_PATH = "Runbooks couldn't read PATH again from your login shell: /bin/z
 const SLOW =
   "Runbooks couldn't read PATH again from your login shell: /bin/zsh didn't finish within 10 seconds."
 const READ = { _tag: "Read" }
+/** Each reason main gives for a read that failed (app-main's shellEnvironment.ts), after its prefix. */
+const REASONS = [
+  "SHELL isn't set, so there's no login shell to read PATH from.",
+  "Couldn't run /bin/zsh: spawn /bin/zsh ENOENT",
+  "/bin/zsh printed no PATH.",
+  "/bin/zsh didn't finish within 10 seconds.",
+  "/bin/zsh printed more than 1048576 bytes, the most a read of PATH takes.",
+].map((why) => `Runbooks couldn't read PATH again from your login shell: ${why}`)
+/** What the notice says a read needs, true whichever reason it failed for. */
+const NEEDS =
+  "To read it, SHELL must name a login shell that is installed, and in a terminal $SHELL -ilc env must finish and print your environment, PATH among it: the reason above says which of these failed."
+
 const failure = (n: number, message = NO_PATH) => ({ _tag: "NotRead", failure: n, message })
 
 let scope: Scope.Closeable | undefined
@@ -74,10 +86,21 @@ describe("the notice that main can't read PATH again", () => {
     expect(shownNotice?.textContent).toContain(
       "Runbooks keeps the PATH it had, so scripts and checks may not find a tool installed since.",
     )
-    expect(shownNotice?.textContent).toContain("$SHELL -ilc env should finish")
+    expect(shownNotice?.textContent).toContain(NEEDS)
     expect(shownNotice?.textContent).toContain(
       "Runbooks reads PATH again each time its window comes to the front, and before each Prerequisites check.",
     )
+  })
+
+  it("says what a read needs under each reason main gives, and no fix that one of them has nothing to fix in", async () => {
+    const { main } = await shown()
+    for (const reason of REASONS) {
+      await streamed(main, failure(1, reason))
+      const text = notice()?.textContent ?? ""
+      expect(text).toContain(reason)
+      expect(text).toContain(NEEDS)
+      expect(text).not.toContain("fix what stops it")
+    }
   })
 
   it("says the latest why while the reads fail, and is gone once one ends well", async () => {
