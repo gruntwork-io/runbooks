@@ -1,6 +1,7 @@
 # Test configuration for lambda runbook
 # This runbook interacts with external services (GitHub, AWS, Terragrunt).
-# Currently only testing template generation; script tests to be added in future PR.
+# Its mise and gh steps run against the stand-ins in test-stubs/bin, which
+# record each call in generated/.stub-calls/ and reach no network.
 
 version: 1
 
@@ -27,32 +28,64 @@ tests:
       repo-config.GithubOrgName: "test-org"
       repo-config.GithubRepoName: "test-repo"
 
+    # PATH: the stand-ins, then only the system's own tools: no real mise or gh.
     # No AWS credentials, so aws-auth finds none, even in a CI job that has some.
+    # Git commits as a fixed author, with none of the machine's git config,
+    # and never guesses one from the machine's user and host names.
     env:
+      PATH: ${RUNBOOKS_TEST_DIR}/test-stubs/bin:/usr/bin:/bin
       AWS_ACCESS_KEY_ID: ""
       AWS_SECRET_ACCESS_KEY: ""
       AWS_SESSION_TOKEN: ""
       AWS_PROFILE: ""
       AWS_ROLE_ARN: ""
       AWS_WEB_IDENTITY_TOKEN_FILE: ""
+      GIT_CONFIG_GLOBAL: /dev/null
+      GIT_CONFIG_NOSYSTEM: "1"
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: user.useConfigOnly
+      GIT_CONFIG_VALUE_0: "true"
+      GIT_AUTHOR_NAME: Runbook Test
+      GIT_AUTHOR_EMAIL: runbook-test@example.invalid
+      GIT_COMMITTER_NAME: Runbook Test
+      GIT_COMMITTER_EMAIL: runbook-test@example.invalid
 
     steps:
       - block: aws-auth
         expect: skip
       - block: check-mise
-        expect: skip
+        expect: success
+        assertions:
+          - type: file_equals
+            path: .stub-calls/mise.log
+            value: "mise --version\nmise self-update --yes\n"
       - block: install-tools
-        expect: skip
+        expect: success
+        assertions:
+          - type: file_equals
+            path: .stub-calls/mise.log
+            value: "mise use terragrunt@latest opentofu@latest awscli@latest granted@latest gh@latest\n"
       - block: lambda-config
         expect: success
       - block: create-pr
-        expect: skip
+        expect: success
+        assertions:
+          - type: file_contains
+            path: .stub-calls/gh.log
+            contains: "gh repo clone test-org/test-repo repo\n"
+          - type: file_contains
+            path: .stub-calls/gh.log
+            contains: "gh pr list --head add-lambda-test-function-non-prod --json number --jq length\ngh pr create --base main --head add-lambda-test-function-non-prod --title Add Lambda function: test-function (non-prod/us-east-1)"
+          - type: file_contains
+            path: .stub-calls/gh.log
+            contains: "gh pr files: non-prod/us-east-1/test-function/src/app.py non-prod/us-east-1/test-function/terragrunt.hcl\n"
+      # They read aws-auth, which found no login.
       - block: terragrunt-plan
-        expect: skip
+        expect: blocked
       - block: terragrunt-apply
-        expect: skip
+        expect: blocked
       - block: test-function
-        expect: skip
+        expect: blocked
 
     assertions:
       - type: files_generated
