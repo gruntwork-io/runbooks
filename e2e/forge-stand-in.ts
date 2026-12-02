@@ -18,15 +18,15 @@ export interface Received {
   readonly body: string
 }
 
+/** A status, a JSON body, and any headers besides its content type. */
+type Reply = readonly [status: number, body: unknown, headers?: Readonly<Record<string, string>>]
+
 /**
- * What the stand-in answers `request` with: a status, a JSON body, and any
- * headers besides its content type. `web` is its origin, which an answer
- * may link to.
+ * What the stand-in answers `request` with, at once or once its promise
+ * settles: a test holds an answer while another block runs. `web` is its
+ * origin, which an answer may link to.
  */
-export type Answer = (
-  request: Received,
-  web: string,
-) => readonly [status: number, body: unknown, headers?: Readonly<Record<string, string>>]
+export type Answer = (request: Received, web: string) => Reply | Promise<Reply>
 
 /**
  * The committed test CA and its leaf for localhost, 127.0.0.1 and ::1
@@ -53,9 +53,10 @@ export async function forgeStandIn(answer: Answer) {
         const { method = "", url = "" } = request
         const got = { method, url, authorization: request.headers.authorization, body }
         received.push(got)
-        const [status, value, headers = {}] = answer(got, web)
-        response.writeHead(status, { ...headers, "content-type": "application/json" })
-        response.end(JSON.stringify(value))
+        void Promise.resolve(answer(got, web)).then(([status, value, headers = {}]) => {
+          response.writeHead(status, { ...headers, "content-type": "application/json" })
+          response.end(JSON.stringify(value))
+        })
       })
     },
   )
