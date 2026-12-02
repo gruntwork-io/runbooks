@@ -141,6 +141,23 @@ const pinnedHost = (p: Written): string | undefined => {
 const PLAIN_HTTP = /^http:\/\//i
 
 /**
+ * `written`'s scheme and host, for a configuration error to name, and
+ * none of what a URL may carry beside them: a user and password, a path,
+ * a query or a fragment, any of which may hold a credential the author
+ * wrote. Undefined, so the error names no instance, when it has no scheme,
+ * or its host is neither a name nor a value the prop reads (`{{ … }}`),
+ * with a port or none. Text with no value in its host is the URL parser's
+ * (`normalizeHost`), which names the host it reads.
+ */
+const schemeAndHost = (written: string): string | undefined => {
+  const match = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)/i.exec(written)
+  if (match === null) return undefined
+  const [, scheme = "", authority = ""] = match
+  const host = authority.slice(authority.lastIndexOf("@") + 1)
+  return /^(?:[a-z0-9.-]|\{\{[^{}]*\}\})+(?::\d+)?$/i.test(host) ? `${scheme}${host}` : undefined
+}
+
+/**
  * The human's ruling 10 (2026-12-02): "Plain-http GitLab instances: Refuse
  * http:// unless the runbook explicitly opts in". A GitLab instance the
  * block pins over http:// gets the token unencrypted, so it needs
@@ -149,7 +166,8 @@ const PLAIN_HTTP = /^http:\/\//i
  * with its scheme written, such as `http://{{ .inputs.Host }}`, is refused
  * as written; one whose scheme is the value's, such as
  * `{{ .inputs.Url }}`, is checked once filled. The issue names the
- * instance, as it reads, so a filled one says which.
+ * instance, as it reads, so a filled one says which: normalized, or for
+ * one that reads a value, its scheme and host alone (`schemeAndHost`).
  */
 const plainHttpIssues = (
   p: Written & { readonly allowPlainHttp?: boolean },
@@ -176,10 +194,11 @@ const plainHttpIssues = (
       ? isTemplateString(written) && PLAIN_HTTP.test(written)
       : normalized.startsWith("http://")
   if (!plain) return []
+  const named = normalized ?? schemeAndHost(written)
   return [
     {
       path: [given(p.instanceUrl) === undefined ? "host" : "instanceUrl"],
-      issue: `it names ${normalized ?? written}, a GitLab instance over plain http://, which gets the token unencrypted: use https://, or set allowPlainHttp={true} to send it over http:// anyway`,
+      issue: `it names ${named === undefined ? "" : `${named}, `}a GitLab instance over plain http://, which gets the token unencrypted: use https://, or set allowPlainHttp={true} to send it over http:// anyway`,
     },
   ]
 }
