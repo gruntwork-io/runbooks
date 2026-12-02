@@ -333,6 +333,40 @@ describe("GitPullRequest's instruction", () => {
     ])
   })
 
+  it("leaves out a label, or puts a placeholder for a title or body, that can't be pasted, and says why", () => {
+    const why =
+      "a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show."
+    const steps = instructionOf(
+      decodeProps({
+        title: "Open",
+        repository: "infra",
+        prefilledPullRequestTitle: "Add\u202e the VPC",
+        prefilledPullRequestDescription: "line one\\nline\ttwo",
+        prefilledPullRequestLabels: ["infra", "x\x01;touch m\x05"],
+      }),
+    )
+    expect(steps.slice(1, 3)).toEqual([
+      {
+        kind: "code",
+        language: "bash",
+        code: [
+          "gh pr create",
+          "--title '<pull request title>'",
+          "--body '<pull request description>'",
+          "--label 'infra'",
+        ].join(" \\\n  "),
+      },
+      {
+        kind: "text",
+        markdown: [
+          `The command leaves out prefilledPullRequestTitle, as it can't be pasted: it holds U+202E, ${why}`,
+          `The command leaves out prefilledPullRequestDescription, as it can't be pasted: it holds U+0009, ${why}`,
+          `The command leaves out the label "x\\u0001;touch m\\u0005", as it can't be pasted: it holds U+0001, ${why}`,
+        ].join(" "),
+      },
+    ])
+  })
+
   it("is glab mr create --description on GitLab, with a placeholder for a missing title", () => {
     expect(codeOf({ provider: "gitlab" })).toEqual([
       ["glab mr create", "--title '<merge request title>'", "--description ''"].join(" \\\n  "),

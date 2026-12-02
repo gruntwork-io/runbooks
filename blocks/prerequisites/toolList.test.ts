@@ -191,6 +191,22 @@ describe("a tool list that cannot be read", () => {
     ])
   })
 
+  it("refuses versionArgs instruction mode couldn't show in a command to paste: a control or invisible character, or too long", () => {
+    expect(
+      problems({
+        tools: [{ name: "kubectl", versionArgs: ["version", "--client\x01;touch x\x05"] }],
+      }),
+    ).toEqual([
+      [
+        "tools.0.versionArgs",
+        `"kubectl": \`versionArgs\` are shown in a command to paste, and one can't be: it holds U+0001, a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show`,
+      ],
+    ])
+    expect(problems({ tools: [{ name: "kubectl", versionArgs: ["\u202eversion"] }] })).toEqual([
+      ["tools.0.versionArgs", expect.stringContaining("it holds U+202E")],
+    ])
+  })
+
   it("refuses a tool listed twice, and two tools whose outputs would have the same names", () => {
     expect(problems({ tools: ["git", "git"] })).toEqual([["tools", '"git" is listed twice']])
     expect(problems({ tools: ["docker-compose", "docker_compose"] })).toEqual([

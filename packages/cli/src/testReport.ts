@@ -4,7 +4,7 @@
  * and JUnit keep today's shapes.
  */
 import path from "node:path"
-import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
+import { shellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { Schema } from "effect"
 import { describeFailure } from "./cliFailure.ts"
 import { problemLines, shownPath } from "./configProblems.ts"
@@ -65,16 +65,13 @@ function text(report: TestReport, cwd: string, verbose: boolean): string {
   return lines.join("\n")
 }
 
-/** Characters a shell (POSIX, bash or zsh) takes as they are, outside quotes. */
-const SHELL_WORD = /^[\w%+,./:@-]+$/u
-
 /**
  * `--fuzz-seed` with `seed`, to paste into a shell: the seed quoted if a
  * shell would split or expand it, and after `=` if it starts with `-`,
  * which the parser takes as a flag.
  */
 function fuzzSeedFlag(seed: string): string {
-  const word = SHELL_WORD.test(seed) ? seed : shellQuote(seed)
+  const word = shellWord(seed)
   return seed.startsWith("-") ? `--fuzz-seed=${word}` : `--fuzz-seed ${word}`
 }
 

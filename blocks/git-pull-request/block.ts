@@ -27,7 +27,7 @@ import {
 } from "@runbooks/blocks-core/contract"
 import type { Field, FormSpec } from "@runbooks/blocks-core/form"
 import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
-import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
+import { shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { branchProblem } from "./branch.ts"
 import { fieldsFor, formNoun, PROVIDERS, unescapeNewlines } from "./fields.ts"
 import { DEFAULT_COMMIT_MESSAGE, OUTPUTS, runPullRequest } from "./run.ts"
@@ -177,23 +177,47 @@ export const formOf = (p: GitPullRequestProps): FormSpec => {
   }
 }
 
-/** What instruction mode shows: `gh pr create` or `glab mr create`, from the props as written. */
+/**
+ * What instruction mode shows: `gh pr create` or `glab mr create`, from the
+ * props as written. A value that can't be pasted (`unsafeShellWord`; the
+ * title and body may hold line breaks) gives way to a placeholder, or its
+ * label is left out, and a step says why.
+ */
 export const instructionOf = (p: GitPullRequestProps): Instruction => {
   const noun = formNoun(p.provider)
-  const title = p.prefilledPullRequestTitle?.trim()
-  const body = unescapeNewlines(p.prefilledPullRequestDescription ?? "")
+  const refused: Array<string> = []
+  /** `value` if it can be pasted, else undefined, noting why. */
+  const pasted = (prop: string, value: string, lines = false): string | undefined => {
+    const why = unsafeShellWord(value, { lines })
+    if (why !== undefined)
+      refused.push(`The command leaves out ${prop}, as it can't be pasted: ${why}.`)
+    return why === undefined ? value : undefined
+  }
+  const written = p.prefilledPullRequestTitle?.trim()
+  const title = written
+    ? pasted("prefilledPullRequestTitle", unescapeNewlines(written), true)
+    : undefined
+  const body = pasted(
+    "prefilledPullRequestDescription",
+    unescapeNewlines(p.prefilledPullRequestDescription ?? ""),
+    true,
+  )
   const command = [
     p.provider === "gitlab" ? "glab mr create" : "gh pr create",
-    `--title ${shellQuote(title ? unescapeNewlines(title) : `<${noun.lower} title>`)}`,
-    `${p.provider === "gitlab" ? "--description" : "--body"} ${shellQuote(body)}`,
+    `--title ${shellQuote(title ?? `<${noun.lower} title>`)}`,
+    `${p.provider === "gitlab" ? "--description" : "--body"} ${shellQuote(body ?? `<${noun.lower} description>`)}`,
     ...(p.prefilledPullRequestLabels ?? [])
       .filter((label) => label.trim() !== "")
-      .map((label) => `--label ${shellQuote(label)}`),
+      .flatMap((label) => {
+        const kept = pasted(`the label ${JSON.stringify(label.slice(0, 40))}`, label)
+        return kept === undefined ? [] : [`--label ${shellQuote(kept)}`]
+      }),
   ].join(" \\\n  ")
   const branch = p.prefilledBranchName?.trim()
   return [
     { kind: "text", markdown: `Open a ${noun.lower}:` },
     { kind: "code", language: "bash", code: command },
+    ...(refused.length === 0 ? [] : [{ kind: "text" as const, markdown: refused.join(" ") }]),
     {
       kind: "text",
       markdown: `Commit and push your branch first${branch ? ` (${inlineCode(branch)})` : ""}, then run the command above from the repository's folder.${p.provider === undefined ? " On GitLab, use `glab mr create --description` in place of `gh pr create --body`." : ""}`,

@@ -21,6 +21,7 @@
 import { Schema, SchemaGetter } from "effect"
 import type { OutputDecls } from "@runbooks/blocks-core/contract"
 import { holdsReference } from "@runbooks/core/document/fill"
+import { shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { parseConstraint } from "@runbooks/core/domain/prerequisites/version"
 
 export const Tool = Schema.Struct({
@@ -161,11 +162,6 @@ export function toolOutputs(list: ToolList): OutputDecls<string> {
 
 const outputNames = (key: string) => [`${key}_path`, `${key}_version`, `${key}_error`]
 
-/** `arg` as bash would need it typed: in single quotes unless it has no special characters. */
-function shellQuote(arg: string): string {
-  return /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'\\''`)}'`
-}
-
 /**
  * The command that reads `tool`'s version, as it would be typed, each
  * argument quoted as bash needs it: "tofu --version". The check runs the
@@ -175,7 +171,7 @@ function shellQuote(arg: string): string {
 export function versionCommand(tool: Tool): string | undefined {
   return tool.versionArgs === undefined
     ? undefined
-    : [tool.name, ...tool.versionArgs.map(shellQuote)].join(" ")
+    : [tool.name, ...tool.versionArgs.map(shellWord)].join(" ")
 }
 
 /**
@@ -404,6 +400,15 @@ function readVersionArgs(
     issues.push({
       path,
       issue: `"${name}": \`versionArgs\` must be a list of arguments, such as [version, --client]`,
+    })
+    return undefined
+  }
+  // Instruction mode shows them in the command that checks the tool by hand.
+  const why = args.flatMap((arg) => unsafeShellWord(arg) ?? [])[0]
+  if (why !== undefined) {
+    issues.push({
+      path,
+      issue: `"${name}": \`versionArgs\` are shown in a command to paste, and one can't be: ${why}`,
     })
     return undefined
   }
