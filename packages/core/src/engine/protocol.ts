@@ -2982,13 +2982,13 @@ export const NextFileDiff = Schema.Union([
   /**
    * Every line of the file on disk and of the one the run would write, in
    * order, each without its line ending: `context` in both, `deletion`
-   * only on disk, `addition` only in what the run writes. Empty when only
-   * line endings or a final newline differ.
+   * only on disk, `addition` only in what the run writes. Every line is
+   * `context` when only line endings or a final newline differ.
    */
   Schema.TaggedStruct("Lines", { lines: Schema.Array(DiffLine) }),
   /** A NUL character in either. */
   Schema.TaggedStruct("Binary", {}),
-  /** Either is over `LIMITS.maxNextFileBytes`: the run writes it whether or not it differs. */
+  /** Either is over `LIMITS.maxNextFileBytes`: compared by its hash, it differs. */
   Schema.TaggedStruct("TooLarge", {}),
   /** Its lines would take the answer's past `LIMITS.maxNextFilesChars`. */
   Schema.TaggedStruct("Skipped", {}),
