@@ -17,7 +17,7 @@
  * Each request goes through `forgeHttp` (cancelled with its call, bounded in
  * time and size, its answer decoded by a schema).
  */
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Layer, Option, Schema } from "effect"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import type { GitLabClientShape, GitLabProject } from "@runbooks/core/services/GitLabClient"
 import type { ForgeRef, TokenValidation } from "@runbooks/core/services/ForgeClient"
@@ -482,6 +482,8 @@ export const makeGitLabHttpClient = (
         const q = query.toLowerCase()
         return refs.filter((r) => r.ref.toLowerCase().includes(q))
       }),
+    // The contract alone: none is found until the next commit implements it.
+    findOpenPullRequest: () => Effect.succeed(Option.none()),
   }
 }
 

@@ -63,6 +63,13 @@ const makeStubGitHubClient = (overrides: Partial<GitHubClientShape> = {}): GitHu
         message: notConfigured("GitHubClient", "createPullRequest"),
       }),
     ),
+  findOpenPullRequest: (_token, _query) =>
+    Effect.fail(
+      new GitHubApiError({
+        status: 0,
+        message: notConfigured("GitHubClient", "findOpenPullRequest"),
+      }),
+    ),
   ...overrides,
 })
 
@@ -76,6 +83,13 @@ const makeStubGitLabClient = (overrides: Partial<GitLabClientShape> = {}): GitLa
       new GitLabApiError({
         status: 0,
         message: notConfigured("GitLabClient", "createPullRequest"),
+      }),
+    ),
+  findOpenPullRequest: (_token, _query) =>
+    Effect.fail(
+      new GitLabApiError({
+        status: 0,
+        message: notConfigured("GitLabClient", "findOpenPullRequest"),
       }),
     ),
   listLabels: (_token, _owner, _repo) =>

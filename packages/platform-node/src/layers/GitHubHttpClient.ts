@@ -3,7 +3,7 @@
  * request through `forgeHttp` (cancelled with its call, bounded in time and
  * size, its answer decoded by a schema).
  */
-import { Effect, Layer, Redacted, Result, Schema, SchemaIssue } from "effect"
+import { Effect, Layer, Option, Redacted, Result, Schema, SchemaIssue } from "effect"
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import type { GitHubClientShape, GitHubRepo } from "@runbooks/core/services/GitHubClient"
 import type { ForgeRef, TokenValidation } from "@runbooks/core/services/ForgeClient"
@@ -496,6 +496,8 @@ export const makeGitHubHttpClient = (
           ),
         )
       }),
+    // The contract alone: none is found until the next commit implements it.
+    findOpenPullRequest: () => Effect.succeed(Option.none()),
   }
 }
 
