@@ -67,6 +67,7 @@ export const ROWS = {
   commandScript:
     "Command draws no command, script metadata or environment variables with their chips",
   authHelp: "The auth blocks' placeholders and help text need a protocol addition",
+  cloneOverDialog: "GitClone's clone into a folder that is already there",
 } as const
 
 /**
@@ -1111,7 +1112,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         left: "the files each generates, in the files panel: demo2's large form, demo3's template, my-first-runbook, next-app's welcome-card (:144, :276, :434, :618)",
       },
       {
-        left: "dual-clone's overwrite dialog, Delete & Clone and Cancel (:686): the rebuilt GitClone refuses and offers Replace Existing",
+        what: "dual-clone's overwrite dialog, Delete & Clone and Cancel (:686): the rebuilt GitClone refuses and offers Replace Existing",
+        row: ROWS.cloneOverDialog,
         cites: [
           {
             file: "e2e/git-clone.spec.ts",
