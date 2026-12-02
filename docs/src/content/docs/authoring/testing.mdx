@@ -278,7 +278,7 @@ A test only needs to set the variables it cares about. Every other variable of a
 - Otherwise, the value its field shows before anyone touches it: `false` for a `bool` (an unchecked checkbox), and for a `list` with an `x-schema` (a fixed row of fields), one element per schema key, `false` for a `bool` element and `""` for any other.
 - Any other variable without a default stays unset, as it does in the form, so set it in the test if a block uses it.
 
-The form is the app's: a value `prefilledVariables` gives, and a `default` built from other variables, such as `"{{ .ProjectName }}-state"`, start a field as they do in the app. A test's inputs reach the blocks that read them without a Submit.
+The form is the app's: a value `prefilledVariables` gives, and a `default` built from other variables, such as `"{{ .ProjectName }}-state"`, start a field as they do in the app. A test's input with `{{ }}` in it renders as a value typed in the app does, and stays as written when it can't render. A test's inputs reach the blocks that read them without a Submit.
 
 When a `<Template>` imports a block with `inputsId` and both define a variable, the app shows that variable read-only with the imported block's value, so the test gives it that value too. For example, setting `config.Environment` also sets `vpc.Environment` for `<Template id="vpc" inputsId="config" />`. With several `inputsId`s, the last one that has a value wins.
 
