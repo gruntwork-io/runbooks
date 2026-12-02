@@ -92,16 +92,18 @@ describe("the notice that main can't read PATH again", () => {
     )
   })
 
-  it("says what a read needs under each reason main gives, and no fix that one of them has nothing to fix in", async () => {
+  it("says under each reason main gives what a read needs, and nothing else", async () => {
     const { main } = await shown()
     for (const reason of REASONS) {
       await streamed(main, failure(1, reason))
-      const text = notice()?.textContent ?? ""
-      expect(text).toContain(reason)
-      expect(text).toContain(NEEDS)
-      expect(text).not.toContain("fix what stops it")
-      // No reason has a file to edit for the person: SHELL unset or missing has none.
-      expect(text).not.toMatch(/\bedit\b|rc file|\.(zsh|bash)rc|\.profile|fix what/i)
+      const paragraphs = [...(notice()?.querySelectorAll("p") ?? [])].map((p) => p.textContent)
+      // Only the title, main's reason and the one footer: a fix for one reason would be
+      // wrong for another (SHELL unset or missing has no file to edit).
+      expect(paragraphs).toEqual([
+        "PATH wasn't read again",
+        reason,
+        `Runbooks keeps the PATH it had, so scripts and checks may not find a tool installed since. ${NEEDS} Runbooks reads PATH again each time its window comes to the front, and before each Prerequisites check.`,
+      ])
     }
   })
 
