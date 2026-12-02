@@ -98,6 +98,7 @@ test.describe("GitClone in the window", () => {
       "Ref",
       "Repo Path",
       "Local Path",
+      "Adopt Checkout",
     ])
 
     await vpc.getByRole("button", { name: "Additional Settings" }).click()

@@ -18,6 +18,8 @@ export const FIELD = {
   repoPath: "repoPath",
   localPath: "localPath",
   localCheckout: "localCheckout",
+  /** A checkout anywhere on the person's machine, which the clone copies its commits from. */
+  adoptCheckout: "adoptCheckout",
 } as const
 
 /** A field's text as the form holds it, trimmed: `""` for an empty one. */

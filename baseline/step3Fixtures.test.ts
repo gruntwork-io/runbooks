@@ -17,8 +17,9 @@
  * - Before it runs a block, the agent confirms, as shown, each form the
  *   engine asks it to review (`NeedsReview`).
  * - A step that does what only a person or a block's own view may (an
- *   Iframe's outputs, which its page sets) is refused: each test case
- *   named in `AGENT_REFUSED` fails with that refusal.
+ *   Iframe's outputs, which its page sets, a clone's Delete & Clone, the
+ *   checkout a clone adopts) is refused: each test case named in
+ *   `AGENT_REFUSED` fails with that refusal.
  *
  * Credential blocks sign in against the fake providers, whose logins the
  * fixtures use: each command runs from source with

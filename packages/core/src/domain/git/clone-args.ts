@@ -14,6 +14,16 @@ export interface GitCloneArgsOptions {
   readonly ref?: string | undefined
   /** Clone blobless and without a checkout, ready for `git sparse-checkout`. */
   readonly sparse?: boolean
+  /**
+   * The repository is a checkout on this machine: a local clone, its
+   * objects hardlinked where the file system allows, with no network, and
+   * no checkout, for the caller to check out with a git that doesn't read
+   * the checkout's config. Its remote is named `origin`, whatever the
+   * person's `clone.defaultRemoteName`, for the caller to point at the
+   * checkout's own origin. A local clone takes every object, so a sparse
+   * one is not blobless: git ignores `--filter` there, with a warning.
+   */
+  readonly local?: boolean | undefined
 }
 
 export function gitCloneArgs(
@@ -22,7 +32,9 @@ export function gitCloneArgs(
   options: GitCloneArgsOptions = {},
 ): string[] {
   const args = ["clone", "--progress"]
-  if (options.sparse) args.push("--filter=blob:none", "--no-checkout")
+  if (options.local) args.push("--local", "--origin", "origin")
+  else if (options.sparse) args.push("--filter=blob:none")
+  if (options.local || options.sparse) args.push("--no-checkout")
   if (options.ref) args.push("--branch", options.ref)
   args.push("--", url, dest)
   return args

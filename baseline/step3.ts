@@ -63,6 +63,15 @@ export const AGENT_REFUSED: Readonly<Record<string, Readonly<Record<string, stri
     "delete-and-clone":
       "again: Expected success, got fail: Only a person deletes a folder: an agent's existing_folder: delete is refused.",
   },
+  // Its inputs name the checkout the clone adopts: the engine lets only a
+  // person set that path, not an agent (blocks/git-clone/block.ts,
+  // `setBy: "person"`).
+  "blocks/git-clone/testdata/adopt": {
+    "not-a-full-path":
+      'inputs adopt.adoptCheckout: "adoptCheckout" is set by the person, in the window, not by an agent.',
+    "no-checkout-there":
+      'inputs adopt.adoptCheckout: "adoptCheckout" is set by the person, in the window, not by an agent.',
+  },
 }
 
 /**

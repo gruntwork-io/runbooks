@@ -20,6 +20,11 @@
  *   already there, the engine asks the person to delete it and clone, use
  *   it as it is, or cancel, before the run starts. A local checkout takes
  *   the folder that is there, and asks nothing.
+ * - A clone may adopt a checkout anywhere on the person's machine
+ *   (`adoptCheckout`, ruled 2026-12-02): it clones the checkout's commits
+ *   into its folder in the working folder, with no network, and points
+ *   the clone's origin where the checkout's points. Only the person sets
+ *   that path, in the window (`setBy: "person"`): no prop, and no agent.
  * - It names a git credential with `gitAuthId`; the token goes only to
  *   that credential's host, over https. With none, a `GITHUB_TOKEN` or
  *   `GITLAB_TOKEN` its `envFrom` sources give goes only to its own host
@@ -233,6 +238,12 @@ const formOf = (p: GitCloneProps): FormSpec => ({
       "Where the clone goes, in the session's working folder. Empty: a folder named for the repository.",
       p.prefilledLocalPath,
       { section: SETTINGS, ...onlyFor("clone") },
+    ),
+    textField(
+      FIELD.adoptCheckout,
+      "A checkout of this repository anywhere on this machine, by its full path, such as `/Users/you/src/infra`: the clone copies its commits, with no network, and pushes where it pushes. Changes not committed there stay there. Empty: clone from Git URL.",
+      undefined,
+      { section: SETTINGS, setBy: "person", ...onlyFor("clone") },
     ),
     textField(
       FIELD.localCheckout,

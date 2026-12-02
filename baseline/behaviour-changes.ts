@@ -182,10 +182,16 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     before: "A Template that generated renders again as an input changes",
     after: "It renders only on a click on Generate",
   },
-  /** GitClone's "What changed" (blocks/git-clone/docs.mdx), under the same ruling. */
+  /**
+   * GitClone's "What changed" (blocks/git-clone/docs.mdx), under the same
+   * ruling. A checkout at any other path is adopted, as the human ruled
+   * 2026-12-02: "1. GitClone: adopt an existing checkout from any path: B:
+   * adopt by a fast local clone into the session folder".
+   */
   localCheckout: {
     before: "GitClone's local checkout takes any folder, an absolute path included",
-    after: "It is a folder in the session's working folder, named relative to it",
+    after:
+      "It is a folder in the session's working folder, named relative to it; a checkout at any other path is adopted, by a local clone into the session's working folder",
   },
   /**
    * Ruled 2026-12-01 by the human, on the old GitAuth behaviours the

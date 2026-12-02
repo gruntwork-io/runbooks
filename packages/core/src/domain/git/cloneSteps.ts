@@ -7,6 +7,11 @@
  * `sparse-checkout` of that directory, then the checkout. Cone mode also
  * checks out the files directly inside each parent directory of the path,
  * including the repository root, so the result is not the subdirectory alone.
+ *
+ * A checkout on this machine (`local`) is cloned with no checkout, and
+ * checked out after, so the one step that reads the checkout, the clone,
+ * is the first: its git runs with the checkout's config read, and the
+ * rest in the clone.
  */
 import { Result } from "effect"
 import { GitError } from "../../errors/index.ts"
@@ -17,6 +22,8 @@ export interface CloneStepOptions {
   readonly ref?: string
   /** Directory to sparse-checkout, relative to the repository root. */
   readonly repoPath?: string
+  /** `url` is a checkout on this machine, cloned locally (`GitCloneArgsOptions.local`). */
+  readonly local?: boolean
 }
 
 /** One git command of a clone. */
@@ -76,14 +83,19 @@ export function buildCloneSteps(
   return Result.map(normalizeRepoPath(options.repoPath), (repoPath) => {
     // gitCloneArgs ends option parsing with `--`, so an option-like URL or
     // destination is never read as an option.
-    const ref = options.ref
-    if (!repoPath) return [{ args: gitCloneArgs(url, dest, { ref }) }]
+    const { ref, local } = options
+    if (!repoPath && !local) return [{ args: gitCloneArgs(url, dest, { ref }) }]
+    const sparse = repoPath
+      ? [
+          // `init --cone` first: before git 2.37, `set` on its own uses
+          // non-cone patterns.
+          { args: ["-C", dest, "sparse-checkout", "init", "--cone"] },
+          { args: ["-C", dest, "sparse-checkout", "set", "--", repoPath] },
+        ]
+      : []
     return [
-      { args: gitCloneArgs(url, dest, { ref, sparse: true }) },
-      // `init --cone` first: before git 2.37, `set` on its own uses
-      // non-cone patterns.
-      { args: ["-C", dest, "sparse-checkout", "init", "--cone"] },
-      { args: ["-C", dest, "sparse-checkout", "set", "--", repoPath] },
+      { args: gitCloneArgs(url, dest, { ref, sparse: repoPath !== undefined, local }) },
+      ...sparse,
       // A repository with no commits yet has nothing to check out. Its
       // sparse-checkout rules still apply once it has some.
       { args: ["-C", dest, "checkout"], skipIfNoCommits: true },

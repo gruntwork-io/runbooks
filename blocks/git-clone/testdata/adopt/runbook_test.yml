@@ -1,0 +1,23 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: not-a-full-path
+    inputs:
+      adopt.adoptCheckout: src/infra
+    steps:
+      - block: adopt
+        expect: fail
+        assertions:
+          - type: dir_not_exists
+            path: ../infra
+  - name: no-checkout-there
+    inputs:
+      adopt.adoptCheckout: /nonexistent/runbooks-adopt
+    steps:
+      - block: adopt
+        expect: fail
+        assertions:
+          - type: dir_not_exists
+            path: ../infra
