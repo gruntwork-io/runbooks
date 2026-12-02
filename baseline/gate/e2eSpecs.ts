@@ -634,7 +634,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/kitchen-sink.spec.ts",
         test: "opens clean but for its three *AuthId warnings, with its emphasis, strikethrough and table, and all 39 block ids at once",
-        asserts: "await expectCleanRunbook(page, { warnings: AUTH_ID_WARNINGS })",
+        asserts: "await expectCleanRunbook(page, { warnings: AUTH_ID_WARNINGS, ...FIRST_DRAW })",
       },
       {
         file: "e2e/kitchen-sink.spec.ts",
@@ -658,10 +658,12 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "opens clean but for its three *AuthId warnings, with its emphasis, strikethrough and table, and all 39 block ids at once",
         asserts: [
           "await expect",
-          ".poll(() =>",
+          ".poll(",
+          "() =>",
           "page",
           ".locator(\"section[id^='runbook-block-']\")",
           ".evaluateAll((frames) => frames.map((frame) => frame.id)),",
+          "FIRST_DRAW,",
           ")",
           ".toEqual(BLOCK_IDS.map((id) => `runbook-block-${blockId(id)}`))",
         ].join("\n"),

@@ -325,13 +325,19 @@ export async function trust(page: Page) {
  * it, once it has drawn the runbook or failed to: not the Failed view
  * (app.tsx), in its Warnings list exactly `warnings`, in order, none unless
  * given, no note on parts it can't show (runbook.tsx), and no block's
- * Configuration errors (frame.tsx).
+ * Configuration errors (frame.tsx). It waits `timeout` for the draw,
+ * expect's own unless given.
  */
 export async function expectCleanRunbook(
   page: Page,
-  { warnings = [] }: { readonly warnings?: ReadonlyArray<string | RegExp> } = {},
+  {
+    warnings = [],
+    timeout,
+  }: { readonly warnings?: ReadonlyArray<string | RegExp>; readonly timeout?: number } = {},
 ): Promise<void> {
-  await expect(page.locator("article.runbook, p.failed")).toBeVisible()
+  await expect(page.locator("article.runbook, p.failed")).toBeVisible(
+    timeout === undefined ? {} : { timeout },
+  )
   await expect(page.locator("p.failed"), "the Failed view").toHaveText([])
   await expect(
     page.getByRole("list", { name: "Warnings" }).getByRole("listitem"),

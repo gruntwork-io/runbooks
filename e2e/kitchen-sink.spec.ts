@@ -104,6 +104,15 @@ const BLOCK_IDS = [
  */
 const DEV_MODE = { RUNBOOKS_FAKE_CREDENTIALS: "1" }
 
+/**
+ * The wait for the window's first draw of the runbook and its 39 frames: on
+ * a cold start under CI's Xvfb it can pass expect's 5 seconds. The old spec
+ * gave its first heading 60 (electron/e2e/kitchen-sink.spec.ts:75), which
+ * here is the whole test's (e2e/playwright.config.ts); half leaves the rest
+ * of the test its time.
+ */
+const FIRST_DRAW = { timeout: 30_000 }
+
 /** What the window warns of the three Commands that name their credentials by *AuthId, in the runbook's order. */
 const AUTH_ID_WARNINGS = [
   /^Line \d+: `awsAuthId` still works, and `envFrom` replaces it: envFrom=\{\["aws-auth-test"\]\} passes the same variables\.$/,
@@ -116,7 +125,7 @@ test.describe("kitchen-sink in the window", () => {
     launch,
   }, testInfo) => {
     const { page } = await launch({ args: [kitchenSink(testInfo)] })
-    await expectCleanRunbook(page, { warnings: AUTH_ID_WARNINGS })
+    await expectCleanRunbook(page, { warnings: AUTH_ID_WARNINGS, ...FIRST_DRAW })
     await expect(runbookHeading(page, "Kitchen Sink Test Runbook")).toBeVisible()
 
     // **Bold text**, *italic text*, ***bold italic***, ~~strikethrough~~, and `inline code`.
@@ -139,10 +148,12 @@ test.describe("kitchen-sink in the window", () => {
 
     // Every block's frame, in the page at once, in the runbook's order.
     await expect
-      .poll(() =>
-        page
-          .locator("section[id^='runbook-block-']")
-          .evaluateAll((frames) => frames.map((frame) => frame.id)),
+      .poll(
+        () =>
+          page
+            .locator("section[id^='runbook-block-']")
+            .evaluateAll((frames) => frames.map((frame) => frame.id)),
+        FIRST_DRAW,
       )
       .toEqual(BLOCK_IDS.map((id) => `runbook-block-${blockId(id)}`))
   })
