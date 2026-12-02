@@ -421,7 +421,8 @@ export function BlockFrame({
     setWasDone(done)
     setOpened(false)
   }
-  const folded = folds && done && !opened
+  // An agent's Update waits for the person to approve the changes the block shows: they stay in sight.
+  const folded = folds && done && !opened && view?.approval?.nextFilesVersion === undefined
   // Nothing hides in instruction mode: each block says its condition instead.
   const condition = instructionMode && block._tag === "Configured" ? block.showWhen : undefined
   return (

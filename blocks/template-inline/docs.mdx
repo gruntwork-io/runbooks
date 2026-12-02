@@ -101,6 +101,8 @@ Nothing writes the file until someone clicks **Generate**, or an agent runs the 
 
 Once it has generated, its button reads **Update**, and above it the block shows what Update would change, as [`<Template>`](/authoring/blocks/template/#generate-and-update) does: the file's lines it adds and removes, **Nothing to update** with no Update when the file is already as it would write it, and, when a value moves the file to another `outputPath`, the old file as removed. **Update** writes exactly what the block shows. If the file changed since the block showed it, such as by your edit, Update writes nothing, and the block shows the change again with your edit in it.
 
+An agent's Update writes the file only as `<Template>`'s does: what you approve, or, with `confirmAgentRuns` off, only over the file as the block last wrote it. See [`<Template>`](/authoring/blocks/template/#generate-and-update).
+
 `````mdx
 <TemplateInline id="readme" inputsId="config" outputPath="README.md" generateFile>
 ```markdown

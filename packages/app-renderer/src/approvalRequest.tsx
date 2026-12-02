@@ -57,6 +57,12 @@ export function ApprovalRequest({
           again.
         </p>
       ) : null}
+      {approval.nextFilesVersion === undefined ? null : (
+        <p>
+          It writes the changes Update shows below. If a file there changes before you approve, it
+          writes nothing, and the block shows the change.
+        </p>
+      )}
       <div className="block-approval-actions">
         {instructionMode ? (
           <p>Turn off instruction mode to approve it.</p>

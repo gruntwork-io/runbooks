@@ -40,7 +40,7 @@ The dialog shows the URL agents reach, with the command and the configuration th
 
 With `confirmAgentRuns` on, which is the default and the dialog's **Ask me before an agent runs a block or uses a login**, two kinds of request wait for you: a run an agent asks for, and a sign-in block's action that uses or forgets a login (`Confirm`, `SignIn`, `SignOut`, and `ChooseTarget` once signed in). The block shows what the agent asks, with **Approve** and **Deny**. Approving starts it, as if you had pressed the block's button. Denying starts nothing. Submitting a form, and the actions that use no login, don't wait.
 
-The tool answers at once with `AwaitingApproval` and the request's id. The agent follows it with `wait_for_block`, which waits through the approval, or `read_events`, whose `ApprovalResolved` event says whether it was approved. A request has no time limit. It goes, unapproved, when what it was asked against changes: the runbook, the block's run, the values the run reads, or the sign-in block's state. It also goes when the agent cancels or resets the block, when agent access goes off, and when the session closes. In [instruction mode](/intro/instruction-mode/), which runs nothing, the block offers only **Deny**.
+The tool answers at once with `AwaitingApproval` and the request's id. The agent follows it with `wait_for_block`, which waits through the approval, or `read_events`, whose `ApprovalResolved` event says whether it was approved. A request has no time limit. It goes, unapproved, when what it was asked against changes: the runbook, the block's run, the values the run reads, what an Update would write, or the sign-in block's state. It also goes when the agent cancels or resets the block, when agent access goes off, and when the session closes. In [instruction mode](/intro/instruction-mode/), which runs nothing, the block offers only **Deny**.
 
 With `confirmAgentRuns` off, an agent's runs start at once.
 
@@ -53,6 +53,10 @@ A block that makes a folder, such as a [GitClone](/authoring/blocks/gitclone/) t
 An agent can answer for itself only without deleting: `run_block` with `existingFolder: { choice: "use", path }`, the path the question shows, uses the folder, and `cancel_block` withdraws the question. Without the app, as under `runbooks mcp` on its own, no one else answers, so the agent does one of these. With `confirmAgentRuns` on, that run waits for your approval as any other does, and the request says it uses the folder as it is. Only you delete a folder: an agent's `delete` is the error `Forbidden`, with the reason `deletesFolder`. Without the app, no one can delete it through the agent, so the agent uses it, cancels, or changes the folder the block clones into.
 
 An answer is to the question about the folder at its `path`. If the block asks no question about that folder by the time the answer arrives (someone cancelled or answered it, the block was reset, or the folder it clones into changed), the block asks again about the folder in its way, or, with none in its way, `run_block` is refused `ExistingFolderGone`. An answer with no `path` is for whatever folder the run finds, as a [runbook test's](/authoring/testing/) `existing_folder` is.
+
+## Files you changed
+
+A block that writes files, such as [Template](/authoring/blocks/template/#generate-and-update), writes over a file you changed only once you have seen the change. An agent's Update of one waits until the block has checked what it would change. With `confirmAgentRuns` on, the block shows the changes for you to approve, and approving writes them, or nothing if a file changed after the agent asked. With it off, `run_block` answers `Refused` with `OutputChanged`, which names no file, when a file the Update would write over is not as the block's last run wrote it, and nothing is written. Click **Update** in the window to write over your change. Without the app, an agent's Update writes over no change of yours.
 
 ## Connect Claude Code
 
@@ -108,7 +112,7 @@ The tools are the same in the app, through `runbooks mcp --app`, and without the
 | `run_block` | Runs a block, or submits a form: the block's main button. It answers `Started`, `Submitted`, `AwaitingApproval`, `Refused` with the reason, or `ExistingFolder` (see [A folder that is already there](#a-folder-that-is-already-there)). |
 | `cancel_block` | Stops a block's run, and answers once it has ended, or withdraws a run that awaits approval, or the block's question about a folder that is already there. |
 | `reset_block` | Puts a block back to idle, withdrawing its outputs, a run that awaits approval, and its question about a folder that is already there. |
-| `wait_for_block` | Waits up to 120 seconds, 30 unless told, for a block to be neither running, awaiting approval, nor waiting for your answer about a folder that is already there, then returns it as `get_block` does, with `timedOut`. |
+| `wait_for_block` | Waits up to 120 seconds, 30 unless told, for a block to be neither running, awaiting approval, waiting for your answer about a folder that is already there, nor checking what its Update would change, then returns it as `get_block` does, with `timedOut`. |
 | `get_outputs` | Every block's outputs so far. |
 | `act_on_block` | Takes an action on a sign-in block, such as `SignIn` or `ChooseTarget`. At a level where the user can type a target, such as [GitAuth](/authoring/blocks/gitauth/)'s host, an agent's `ChooseTarget` takes only one the level lists. |
 | `read_events` | The session's events after a sequence, a page at a time. With none yet, it waits for the next. |

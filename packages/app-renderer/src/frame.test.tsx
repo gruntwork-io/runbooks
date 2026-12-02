@@ -1037,6 +1037,21 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown({ autoCollapse: true, class: "form" }, done)).not.toContain('data-folded="true"')
   })
 
+  it("does not fold a done block while an agent's Update of it waits for the person, who approves the changes it shows", () => {
+    const done = { _tag: "Done", outcome: "success" }
+    const asking = (approval: Record<string, unknown>) =>
+      page(
+        followingViews(
+          view("setup", done, { approval: { block: "setup", approval: "a-1", ...approval } }),
+        ),
+        placed({ id: "setup", autoCollapse: true }),
+      )
+    expect(
+      asking({ action: "run", nextFilesVersion: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }),
+    ).not.toContain('data-folded="true"')
+    expect(asking({ action: "run" })).toContain('data-folded="true"')
+  })
+
   it("draws each block's title and description, and a display block's props, as the engine filled them, and as written where it filled none", () => {
     const Toy: View<Schema.Json, Schema.Json> = ({ props }) => (
       <div className="toy">{JSON.stringify(props)}</div>

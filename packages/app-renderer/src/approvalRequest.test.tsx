@@ -37,7 +37,12 @@ const placed = (kind: "task" | "credential", fields: Record<string, unknown> = {
 /** The block's view as the engine sends it, awaiting the approval `asked` names, if it names one. */
 const viewOf = (
   asked:
-    | { readonly approval: string; readonly action: string; readonly existingFolder?: string }
+    | {
+        readonly approval: string
+        readonly action: string
+        readonly existingFolder?: string
+        readonly nextFilesVersion?: string
+      }
     | undefined,
   rest: Record<string, unknown> = {},
 ) =>
@@ -141,6 +146,16 @@ describe("an agent's request in its block's frame", () => {
     cleanup()
     page(viewOf(RUN))
     expect(request()?.textContent).not.toContain("already there")
+  })
+
+  it("says an agent's Update writes the changes the block shows, and nothing once a file there changes", () => {
+    page(viewOf({ ...RUN, nextFilesVersion: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }))
+    expect(request()?.textContent).toContain(
+      "It writes the changes Update shows below. If a file there changes before you approve, it writes nothing, and the block shows the change.",
+    )
+    cleanup()
+    page(viewOf(RUN))
+    expect(request()?.textContent).not.toContain("Update shows")
   })
 
   it.each([

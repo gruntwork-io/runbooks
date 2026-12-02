@@ -92,7 +92,12 @@ The block lists at most 500 files, and says how many more Update would change. A
 
 The block renders the files as Runbooks read them when the runbook opened, the ones you trusted, not the folder as it is when you click. It renders what Update would write into a folder of the session's own, never the output folder, and removes it once the block no longer shows it.
 
-An agent generates and updates as it runs any block, waiting for your approval while `confirmAgentRuns` is on. It sees whether the block is checking what Update would change, has checked, or can't, but never the files or their lines, which may hold a sensitive value. Its Update writes what the template renders as the run starts. A runbook's tests run the block the same way.
+An agent generates and updates as it runs any block. It sees whether the block is checking what Update would change, has checked, or can't, but never the files or their lines, which may hold a sensitive value. Its Update waits until the block has checked, and writes what the block shows, as yours does:
+
+- With `confirmAgentRuns` on, the block shows the changes for you to approve. Approving writes those changes. If a file there changed after the agent asked, approving writes nothing, and the block shows the change.
+- With it off, the agent's Update writes only over the files as the block's last run wrote them. If you changed one since, or Update would write over a file that run didn't write, `run_block` answers `OutputChanged`, which names no file, and writes nothing. Click **Update** in the window to write over your changes.
+
+An agent's **Generate**, the block's first run, or its first after a reset, writes as yours does, over what is in the output folder. A runbook's tests run the block as you do, with no one to see the changes: Update writes what the template renders as the run starts.
 
 A template that can't be rendered fails the block with the `boilerplate` CLI's reason. Each value and output the template reads is `<redacted>` in it, a sensitive one or not, wherever the CLI quotes it, as given or escaped. A short value, such as `1` or `dev`, is redacted wherever that text appears in the reason.
 
