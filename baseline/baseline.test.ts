@@ -44,7 +44,9 @@ describe("the frozen baseline, against today's tree", () => {
   })
 
   it("freezes runbook_test.yml's expect values and assertion types, which the rebuilt CLI parses, each", () => {
-    expect(sorted(ExpectedStatus.literals)).toEqual(sorted(RUNBOOK_TEST_YML.expect))
+    // Each frozen value is parsed. The rebuilt format may add one: an addition drops nothing.
+    const parsed: ReadonlyArray<string> = ExpectedStatus.literals
+    expect(RUNBOOK_TEST_YML.expect.filter((value) => !parsed.includes(value))).toEqual([])
     expect(sorted(Assertion.members.map((member) => member.fields.type.literal))).toEqual(
       sorted(RUNBOOK_TEST_YML.assertions),
     )
