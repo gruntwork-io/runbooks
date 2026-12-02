@@ -1,5 +1,5 @@
 /**
- * The twenty-four behaviour changes the rulings make (nine on 2026-11-23,
+ * The twenty-five behaviour changes the rulings make (nine on 2026-11-23,
  * open decision 9's, the refused `<style>` of 2026-11-26, watch mode's
  * `--disable-live-file-reload` of 2026-11-27, decision 12's MCP tools,
  * ruling 4's agent run of an unsubmitted form's reader, the form
@@ -8,8 +8,9 @@
  * title of 2026-11-29, Template's Generate and GitClone's local checkout, which the ruling of 2026-11-29 that
  * every listed behaviour change stays keeps, and glab's ca_cert harvest,
  * the gh and glab degraded sign-in and the recent hosts, which the ruling
- * of 2026-12-01 drops, and the local pages' storage per session and
- * GitClone's folder already there, both of 2026-12-02), applied to the
+ * of 2026-12-01 drops, and the local pages' storage per session,
+ * GitClone's folder already there and the plain-http GitLab instance's
+ * opt-in, all of 2026-12-02), applied to the
  * baseline fixtures, and the kitchen-sink runbook, that rely on the old
  * behaviour. Each patch in `behaviour-changes/` rewrites one of them.
  * Today's app still runs the originals, so the patches stay out of the
@@ -51,6 +52,7 @@ export type BehaviourChange =
   | "themeInSettings"
   | "pageStoragePerSession"
   | "existingFolder"
+  | "plainHttpGitLab"
 
 interface Change {
   readonly before: string
@@ -282,6 +284,21 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "It asks to Delete & Clone, Use existing or Cancel; only the person deletes it, as an agent's delete is Forbidden; a runbook test's step that meets it fails unless its existing_folder says delete or use",
     unpinned:
       "No fixture clones into a folder already there, or into an empty one an earlier step made, and no old e2e spec has an agent clone. dual-clone's overwrite dialog (web/e2e/test-sample-runbooks.spec.ts:686) asks Delete & Clone or Cancel, which still do as they did: the gate maps it to e2e/git-clone.spec.ts, which tests the three answers, as blocks/git-clone/testdata/existing-folder's runbook test and packages/core/src/engine/existingFolder.test.ts do the test CLI's and an agent's",
+  },
+  /**
+   * Ruled 2026-12-02 by the human, ruling 10: "Plain-http GitLab
+   * instances: Refuse http:// unless the runbook explicitly opts in". The
+   * opt-in is GitAuth's `allowPlainHttp` (blocks/git-auth/block.ts,
+   * `plainHttpIssues`); a detection source's http:// host is the
+   * provider's `overPlainHttp` (packages/core/src/domain/gitAuth/provider.ts).
+   */
+  plainHttpGitLab: {
+    before:
+      "A GitLab instanceUrl over http:// gets the token unencrypted, with nothing in the runbook saying so, and an environment GITLAB_HOST over http:// binds its token to that host, checked over https:// (src/domain/gitlab/auth.ts, mayAutoSendEnvToken)",
+    after:
+      "An http:// instanceUrl or GitLab host is a configuration error unless the block sets allowPlainHttp, which is itself one on a block that pins no GitLab instance. A detection source's GitLab host over http:// gives no token, but a block's outputs at the instance the block pins",
+    unpinned:
+      "No baseline fixture, kitchen-sink runbook, testdata runbook or old e2e spec names a GitLab instance over http://, in a prop or in GITLAB_HOST. The new behaviour is tested by blocks/git-auth/block.test.ts, packages/core/src/domain/gitAuth/provider.test.ts, blocks/git-auth/testdata/misconfigured and detect, and e2e/git-auth.spec.ts's sign-in test",
   },
 }
 
