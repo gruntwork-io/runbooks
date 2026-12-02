@@ -68,7 +68,6 @@ export const ROWS = {
     "Command draws no command, script metadata or environment variables with their chips",
   authHelp: "The auth blocks' placeholders and help text need a protocol addition",
   cloneOverDialog: "GitClone's clone into a folder that is already there",
-  installReason: "The welcome screen's Install command line tool says why it can't install",
   prerequisitesLog: "Every task's log opens on a run; today's Prerequisites keeps its log closed",
 } as const
 
@@ -1456,6 +1455,12 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/system.spec.ts",
+        test: INSTALL,
+        asserts:
+          'await expect(welcomeScreen.getByRole("alert")).toContainText("development build")',
+      },
+      {
+        file: "e2e/system.spec.ts",
         test: "File > Open from URL…, Switch Session… and Rename Session… open what they name",
         asserts: 'await expect(page.getByRole("textbox", { name: "Session name" })).toBeFocused()',
       },
@@ -1470,23 +1475,6 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: OPEN_RUNBOOK,
         asserts:
           'await expect(page.getByRole("heading", { name: "Second runbook" })).toHaveCount(0)',
-      },
-    ],
-    uncovered: [
-      {
-        what: "the welcome button's reason in the window, as an alert (:231): the rebuilt button says it in main's error box. Ruled 2026-12-02 to keep the alert, which a PR on top of this stack builds",
-        row: ROWS.installReason,
-        cites: [
-          {
-            file: "e2e/system.spec.ts",
-            test: INSTALL,
-            asserts: [
-              "await expect",
-              ".poll(() => shownDialogs(app))",
-              '.toEqual([{ kind: "error", text: expect.stringContaining("development build") }])',
-            ].join("\n"),
-          },
-        ],
       },
     ],
   },
