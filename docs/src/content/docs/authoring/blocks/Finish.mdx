@@ -79,8 +79,9 @@ A finished session keeps its directory, files and history, but Runbooks doesn't 
 - `env` (object): environment variables the final check runs with, by name, such as `env={{ URL: "{{ .outputs.deploy.url }}" }}`. Each value can reference inputs and block outputs. See [Passing values as environment variables](/authoring/blocks/command/#passing-values-as-environment-variables).
 - `awsAuthId` (string): ID of an [AwsAuth](/authoring/blocks/awsauth/) block whose credentials the final check needs. The Finish button is disabled until authentication completes.
 - `gitAuthId` (string): ID of a [GitAuth](/authoring/blocks/gitauth/), [GitHubAuth](/authoring/blocks/githubauth/) or [GitLabAuth](/authoring/blocks/gitlabauth/) block whose credentials the final check needs. The Finish button is disabled until authentication completes.
-- `githubAuthId` (string): ID of a [GitHubAuth](/authoring/blocks/githubauth/) block whose credentials the final check needs. GitHub only. The Finish button is disabled until authentication completes. Prefer `gitAuthId`.
+- `githubAuthId` (string): ID of a [GitHubAuth](/authoring/blocks/githubauth/) block whose credentials the final check needs. GitHub only. The Finish button is disabled until authentication completes. Prefer `gitAuthId`. With both set, the block waits for both and passes the variables of both, the `gitAuthId` block's where they overlap.
 - `googleAuthId` (string): ID of a [GoogleAuth](/authoring/blocks/googleauth/) block whose credentials the final check needs. The Finish button is disabled until authentication completes.
+- `azureAuthId` (string): ID of an [AzureAuth](/authoring/blocks/azureauth/) block whose sign-in the final check needs. The Finish button is disabled until the block has signed in.
 - `successMessage` (string): message shown once the runbook is finished. Default "You finished this runbook!". Supports inline markdown.
 - `warnMessage` (string): message shown when the final check exits with code 2. Default "Warning". Supports inline markdown.
 - `failMessage` (string): message shown when the final check fails. Default "The final check failed. Check the logs, fix the problem, and run it again.". Supports inline markdown.
@@ -88,6 +89,7 @@ A finished session keeps its directory, files and history, but Runbooks doesn't 
 - `timeoutMs` (number): maximum time, in milliseconds, the final check may run before it is killed and the block is marked as failed. Defaults to `3600000` (60 minutes). [Runbook tests](/authoring/testing/) ignore it and apply the test's `timeout` setting instead.
 - `dependsOn` (string | string[]): ID of a Command, Check or [Prerequisites](/authoring/blocks/prerequisites/) block, or an array of IDs, that must succeed before the runbook can be finished. A Check or Prerequisites block that ends with a warning counts too. See [Run order](/authoring/blocks/command/#run-order).
 - `exclusive` (boolean): whether the final check runs alone. Defaults to `false`. While it runs, no Command or Check block can start, and it can't start while one is running. See [Run order](/authoring/blocks/command/#run-order).
+- `showWhenBlock` (`{ id: string, status: string | string[] }`): show this block only while the latest run of another Command, Check, Finish or Prerequisites block ended with `status`: `success`, `warn` or `fail`, or a list of them. See [Showing a block after another one fails](/authoring/blocks/command/#showing-a-block-after-another-one-fails).
 
 ### Next steps
 

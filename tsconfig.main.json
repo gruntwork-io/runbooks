@@ -2,6 +2,7 @@
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "types": ["bun-types"],
+    "paths": { "@cdktf/hcl2json": ["./src/hcl2json.d.ts"] },
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.main.tsbuildinfo"
   },
   "include": ["electron/main/**/*", "electron/shared/**/*", "src/ini.d.ts", "src/node-crypto.d.ts"]
