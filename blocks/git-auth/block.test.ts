@@ -361,16 +361,65 @@ describe("GitAuth's props, as the parser reports them", () => {
       // A GitHub host is reached over https whatever its scheme.
       '<GitHubAuth id="f" title="t" host="http://ghes.corp.example" />',
       '<GitLabAuth id="g" title="t" instanceUrl="http://gitlab.corp.example" allowPlainHttp={false} />',
+      // The scheme in any case.
+      '<GitLabAuth id="h" title="t" instanceUrl="HTTP://gitlab.corp.example" />',
+      '<GitAuth id="i" title="t" provider="gitlab" host="hTtP://gitlab.corp.example:8080/" />',
     )
     expect(errors.map(({ code, line, prop }) => [code, line, prop])).toEqual([
       ["badProp", 1, "instanceUrl"],
       ["badProp", 3, "host"],
       ["badProp", 13, "instanceUrl"],
+      ["badProp", 15, "instanceUrl"],
+      ["badProp", 17, "host"],
+    ])
+    // Each names the instance, as it reads.
+    expect(errors.map(({ message }) => message.match(/it names (\S+),/)?.[1])).toEqual([
+      "http://gitlab.corp.example",
+      "http://gitlab.corp.example:8080",
+      "http://gitlab.corp.example",
+      "http://gitlab.corp.example",
+      "http://gitlab.corp.example:8080",
     ])
     for (const { message } of errors) {
       expect(message).toContain("plain http://")
       expect(message).toContain("allowPlainHttp={true}")
     }
+  })
+
+  it("refuses http:// written before a value the prop reads, in any case, and leaves a scheme the value gives to the filled check", () => {
+    const errors = errorsIn(
+      '<Run id="mint" command="make" outputs={["host", "group", "url"]} />',
+      '<GitLabAuth id="a" title="t" instanceUrl="http://{{ .outputs.mint.host }}" />',
+      '<GitLabAuth id="b" title="t" instanceUrl="HTTP://gitlab.corp.example/{{ .outputs.mint.group }}" />',
+      '<GitAuth id="c" title="t" provider="gitlab" host="hTtP://{{ .outputs.mint.host }}:8080" />',
+      // Its scheme is the value's: checked once filled.
+      '<GitLabAuth id="d" title="t" instanceUrl="{{ .outputs.mint.url }}" />',
+      '<GitLabAuth id="e" title="t" instanceUrl="https://{{ .outputs.mint.host }}" />',
+      '<GitLabAuth id="f" title="t" instanceUrl="http://{{ .outputs.mint.host }}" allowPlainHttp />',
+      // No instance and no value: the URL check's error alone.
+      '<GitLabAuth id="g" title="t" instanceUrl="http://gitlab corp.example" />',
+    )
+    expect(errors.filter(({ line }) => line === 15).map(({ message }) => message)).toEqual([
+      expect.stringContaining("not a GitLab instance URL"),
+    ])
+    expect(
+      errors.map(({ line, prop, message }) => [
+        line,
+        prop,
+        message.match(/it names (.+?), a GitLab instance/)?.[1],
+      ]),
+    ).toEqual([
+      [3, "instanceUrl", "http://{{ .outputs.mint.host }}"],
+      [5, "instanceUrl", "http://gitlab.corp.example"],
+      [7, "host", "hTtP://{{ .outputs.mint.host }}:8080"],
+      [15, "instanceUrl", undefined],
+    ])
+    // A filled value names the instance it was filled with.
+    const filled = Schema.decodeUnknownExit(gitAuth.props)({
+      ...TITLE,
+      instanceUrl: "HTTP://gitlab.lab.example:8080",
+    })
+    expect(String(filled)).toContain("it names http://gitlab.lab.example:8080, a GitLab instance")
   })
 
   it("pins an http:// GitLab instance the block allows, as written, and refuses one filled in without allowPlainHttp", () => {

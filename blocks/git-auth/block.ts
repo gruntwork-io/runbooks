@@ -15,6 +15,11 @@
  *   the provider to `provider` (github by default); `host`, or GitLab's
  *   `instanceUrl`, pins the host and with it the provider. A token is held
  *   by provider and host, never matched to a remote by its host name.
+ *   A GitLab instance over plain http:// gets the token unencrypted, so
+ *   the block pins one only with `allowPlainHttp`: without it, an
+ *   http:// `instanceUrl` or GitLab `host` is a configuration error. A
+ *   detection source's http:// instance gives no token unless it is the
+ *   one the block pins (the provider's `overPlainHttp`).
  * - Its sign-in methods: "Sign in with GitHub" (GitHub's device flow, with
  *   the OAuth app `oauthClientId` names for an enterprise host, asking for
  *   `oauthScopes`, `repo` by default) and Personal Access Token. GitLab has
@@ -132,25 +137,36 @@ const pinnedHost = (p: Written): string | undefined => {
   return host === undefined ? undefined : normalizeHost(startOf(p), host)
 }
 
+/** A scheme of plain http, as written, in any case. */
+const PLAIN_HTTP = /^http:\/\//i
+
 /**
  * The human's ruling 10 (2026-12-02): "Plain-http GitLab instances: Refuse
  * http:// unless the runbook explicitly opts in". A GitLab instance the
  * block pins over http:// gets the token unencrypted, so it needs
  * `allowPlainHttp`. A GitHub host is reached over https whatever its
- * scheme, and one that reads a value is checked once filled.
+ * scheme. The scheme is read as the prop has it: one that reads a value
+ * with its scheme written, such as `http://{{ .inputs.Host }}`, is refused
+ * as written; one whose scheme is the value's, such as
+ * `{{ .inputs.Url }}`, is checked once filled. The issue names the
+ * instance, as it reads, so a filled one says which.
  */
 const plainHttpIssues = (
   p: Written & { readonly allowPlainHttp?: boolean },
 ): ReadonlyArray<{ readonly path: ReadonlyArray<string>; readonly issue: string }> => {
   const written = writtenHost(p)
   if (p.allowPlainHttp === true || written === undefined || startOf(p) !== "gitlab") return []
-  if (isTemplateString(written)) return []
-  if (normalizeHost("gitlab", written)?.startsWith("http://") !== true) return []
+  const normalized = normalizeHost("gitlab", written)
+  // A text that is no instance, and reads no value, is the URL check's.
+  const plain =
+    normalized === undefined
+      ? isTemplateString(written) && PLAIN_HTTP.test(written)
+      : normalized.startsWith("http://")
+  if (!plain) return []
   return [
     {
       path: [given(p.instanceUrl) === undefined ? "host" : "instanceUrl"],
-      issue:
-        "it names a GitLab instance over plain http://, which gets the token unencrypted: use https://, or set allowPlainHttp={true} to send it over http:// anyway",
+      issue: `it names ${normalized ?? written}, a GitLab instance over plain http://, which gets the token unencrypted: use https://, or set allowPlainHttp={true} to send it over http:// anyway`,
     },
   ]
 }

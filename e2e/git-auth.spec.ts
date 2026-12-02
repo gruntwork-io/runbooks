@@ -230,11 +230,13 @@ test.describe("GitAuth in the window", () => {
     )
     // Ruling 10 (2026-12-02): a GitLab instance over plain http:// needs allowPlainHttp.
     await expect(blockOf(page, "plain_http").getByLabel("Configuration errors")).toContainText(
-      "set allowPlainHttp={true}",
+      "it names http://gitlab.corp.example, a GitLab instance over plain http://, which gets the token unencrypted: use https://, or set allowPlainHttp={true}",
     )
-    await expect(
-      blockOf(page, "plain_http_allowed").getByLabel("Configuration errors"),
-    ).toHaveCount(0)
+    // The block that sets it is drawn, with no error.
+    const allowed = blockOf(page, "plain_http_allowed")
+    await expect(allowed.locator(".block-title")).toHaveText("Sign in to the lab's GitLab")
+    await expect(allowed.locator(".block-title")).toBeVisible()
+    await expect(allowed.getByLabel("Configuration errors")).toHaveCount(0)
 
     const off = blockOf(page, "off")
     await expect(off.getByRole("tab")).toHaveText(["Sign in with GitHub", "Personal Access Token"])
