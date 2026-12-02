@@ -44,7 +44,9 @@
  *   filled, and its scripts (`nextRun.tsx`). Its run sends the version of
  *   the next run drawn when the person clicked (`RunBlock.nextRunVersion`),
  *   which the engine refuses once the block's next run is another, and
- *   the frame says so and draws the new one. A task's default
+ *   the frame says so and draws the new one. While an agent's run of it
+ *   waits for the person's approval, its request draws it instead
+ *   (`approvalRequest.tsx`). A task's default
  *   offers the actions the engine says it takes now (`BlockView.actions`),
  *   a run as Run or its block's own word for one, and once a run has
  *   ended its word for another, as "Check again" (`BlockView.labels`),
@@ -128,6 +130,7 @@ import {
   type ExistingFolder,
   fieldLabel,
   type Instruction,
+  type NextRun,
   type OutputView,
   type ShownView,
   describeShowCondition,
@@ -418,10 +421,15 @@ export function BlockFrame({
       />
     )
   // A task's next run, drawn from the document's props: `filled` keeps only the props a view shows.
-  const nextRun =
-    written._tag === "Configured" && drawn !== undefined ? (
-      <NextRunView block={written} nextRun={drawn} status={status} onPage={onPage} />
+  const nextRunView = (nextRun: NextRun) =>
+    written._tag === "Configured" ? (
+      <NextRunView block={written} nextRun={nextRun} status={status} onPage={onPage} />
     ) : null
+  // An agent's run of the next run the engine shows: its request draws it, by Approve, in place of the body.
+  const approving =
+    view?.approval?.nextRunVersion !== undefined &&
+    view.approval.nextRunVersion === shown?.nextRun?.version
+  const nextRun = drawn === undefined || approving ? null : nextRunView(drawn)
   const nested = block._tag === "Configured" && block.nestedIn !== undefined
   // The auth view says a credential block's state in its own words.
   const drawsState =
@@ -477,7 +485,12 @@ export function BlockFrame({
         <p className="block-condition">{`Only when ${describeShowCondition(condition)}:`}</p>
       )}
       {view?.approval === undefined ? null : (
-        <ApprovalRequest key={view.approval.approval} block={view.block} approval={view.approval} />
+        <ApprovalRequest
+          key={view.approval.approval}
+          block={view.block}
+          approval={view.approval}
+          nextRun={approving && shown?.nextRun !== undefined ? nextRunView(shown.nextRun) : null}
+        />
       )}
       {folded ? null : (
         <>

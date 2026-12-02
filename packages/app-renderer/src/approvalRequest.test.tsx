@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Deferred, Effect, Schema } from "effect"
-import { BlockView, DocumentBlock } from "@runbooks/core/protocol"
+import { BlockView, DocumentBlock, ShownView } from "@runbooks/core/protocol"
 import type { Following } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
 import { makeReloadingStore } from "./reload.ts"
@@ -36,7 +36,12 @@ const placed = (kind: "task" | "credential", fields: Record<string, unknown> = {
 /** The block's view as the engine sends it, awaiting the approval `asked` names, if it names one. */
 const viewOf = (
   asked:
-    | { readonly approval: string; readonly action: string; readonly existingFolder?: string }
+    | {
+        readonly approval: string
+        readonly action: string
+        readonly existingFolder?: string
+        readonly nextRunVersion?: string
+      }
     | undefined,
   rest: Record<string, unknown> = {},
 ) =>
@@ -60,25 +65,32 @@ interface Answer {
 }
 
 /**
- * The page with `block` alone in it, the engine holding `view` of it, in
- * instruction mode when `instructionMode` is on. Each answer the person
- * gives is kept, and the engine's answer is `answer`'s.
+ * The page with `block` alone in it, the engine holding `view` of it and
+ * showing `shown` of it, in instruction mode when `instructionMode` is on.
+ * Each answer the person gives is kept, and the engine's answer is
+ * `answer`'s.
  */
 function page(
   view: BlockView,
   {
     block = placed("task"),
+    shown,
     instructionMode = false,
     answer = () => Effect.succeed(undefined),
   }: {
     readonly block?: DocumentBlock
+    readonly shown?: ShownView
     readonly instructionMode?: boolean
     readonly answer?: () => Effect.Effect<string | undefined>
   } = {},
 ) {
   const answered: Answer[] = []
   const live = makeLiveStore()
-  live.set({ blocks: new Map([[view.block, view]]), instructionMode })
+  live.set({
+    blocks: new Map([[view.block, view]]),
+    ...(shown === undefined ? {} : { shown: new Map([[shown.index, shown]]) }),
+    instructionMode,
+  })
   const following: Following = {
     live,
     settings: makeSettingsStore(undefined),
@@ -202,5 +214,88 @@ describe("an agent's request in its block's frame", () => {
     page(viewOf(undefined))
     expect(request()).toBeNull()
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull()
+  })
+
+  describe("for a run of a next run", () => {
+    const ASKED = "0123456789abcdef0123456789abcdef"
+    const OTHER = "fedcba9876543210fedcba9876543210"
+    const SCRIPTED = placed("task", { props: { command: 'echo "Hello, $NAME"' } })
+    /** What the block shows: its next run at `version`, its NAME `name`. */
+    const nextRunAt = (version: string, name: string) =>
+      Schema.decodeUnknownSync(ShownView)({
+        index: 0,
+        nextRun: {
+          version,
+          document: `sha256:${"a".repeat(64)}`,
+          scripts: [
+            {
+              source: { _tag: "Prop", prop: "command" },
+              language: "bash",
+              lines: 1,
+              invisible: [],
+            },
+          ],
+          env: [
+            {
+              name: "NAME",
+              parts: [
+                {
+                  _tag: "Reference",
+                  source: { _tag: "Input", path: ["Name"] },
+                  state: { _tag: "Shown", value: name },
+                },
+              ],
+            },
+          ],
+        },
+      })
+    const frame = () => document.getElementById("runbook-block-deploy")
+    /** Where the frame draws the next run: in the request, or in the body. */
+    const drawnIn = () =>
+      Array.from(frame()?.querySelectorAll(".next-run") ?? [], (drawn) =>
+        drawn.closest(".block-approval") === null ? "body" : "request",
+      )
+
+    it("draws the next run it asks to approve in the request, by Approve, in place of the body's, and the body's again once it goes", async () => {
+      const user = userEvent.setup()
+      const { answered, live } = page(viewOf({ ...RUN, nextRunVersion: ASKED }), {
+        block: SCRIPTED,
+        shown: nextRunAt(ASKED, "Ada"),
+      })
+      expect(drawnIn()).toEqual(["request"])
+      expect(request()?.querySelector(".next-run-vars")?.textContent).toBe("NAMEAda")
+      expect(request()?.querySelector("pre")?.textContent).toBe('echo "Hello, $NAME"')
+      await user.click(screen.getByRole("button", { name: "Approve" }))
+      expect(answered).toEqual([{ block: "deploy", approval: "a-1", approve: true }])
+      act(() =>
+        live.set({
+          blocks: new Map([["deploy", viewOf(undefined)]]),
+          shown: new Map([[0, nextRunAt(ASKED, "Ada")]]),
+        }),
+      )
+      expect(drawnIn()).toEqual(["body"])
+    })
+
+    it("turns Approve off, and says why, while the window shows another next run than the one asked", async () => {
+      const user = userEvent.setup()
+      const { answered } = page(viewOf({ ...RUN, nextRunVersion: ASKED }), {
+        block: SCRIPTED,
+        shown: nextRunAt(OTHER, "Bob"),
+      })
+      expect(request()?.textContent).toContain(
+        "What it would run changed since the agent asked, so it can't be approved. The request goes, and the agent can ask again.",
+      )
+      expect(screen.getByRole("button", { name: "Approve" })).toHaveProperty("disabled", true)
+      // What it would run now is the body's, above Run, not the request's.
+      expect(drawnIn()).toEqual(["body"])
+      await user.click(screen.getByRole("button", { name: "Deny" }))
+      expect(answered).toEqual([{ block: "deploy", approval: "a-1", approve: false }])
+    })
+
+    it("leaves the next run to the body for a request that names no version", () => {
+      page(viewOf(RUN), { block: SCRIPTED, shown: nextRunAt(ASKED, "Ada") })
+      expect(drawnIn()).toEqual(["body"])
+      expect(screen.getByRole("button", { name: "Approve" })).toHaveProperty("disabled", false)
+    })
   })
 })

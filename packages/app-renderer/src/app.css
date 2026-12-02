@@ -617,6 +617,13 @@
   .block-approval-actions {
     @apply flex flex-wrap items-center gap-2;
   }
+  /* The next run an agent's run asks approval for (nextRun.tsx), on the page's background, as the body draws it. */
+  .block-approval-next-run {
+    @apply rounded border border-border bg-background p-3 text-foreground;
+  }
+  .block .block-approval-next-run .next-run {
+    @apply mb-0;
+  }
 
   /* A run's question about a folder already there (frame.tsx's ExistingFolderQuestion): a warning, as today's GitClone's. */
   .block-existing-folder {

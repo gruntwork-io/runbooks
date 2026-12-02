@@ -228,6 +228,11 @@ test.describe("Agent access", () => {
       expect(await call("get_block", { session, block: "greet" })).toMatchObject({
         approval: { approval, block: "greet", action: "run" },
       })
+      // The request shows what the run runs: greet's script, and NAME as the agent set it.
+      await expect(request.getByLabel("Script", { exact: true })).toHaveText(
+        'echo "hello $NAME"; echo "greeting=hi-$NAME" >> "$RUNBOOK_OUTPUT"',
+      )
+      await expect(request.locator(".next-run-vars dd")).toHaveText(["e2e"])
       await request.getByRole("button", { name: "Approve" }).click()
 
       const done = await call("wait_for_block", { session, block: "greet", timeoutMillis: 30_000 })
