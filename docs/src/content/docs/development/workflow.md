@@ -24,7 +24,7 @@ just dev
 
 This runs `electron-vite` in dev mode with hot module replacement (HMR) for the renderer process.
 
-It first runs `just fetch-boilerplate`, which downloads the pinned [Boilerplate](https://github.com/gruntwork-io/boilerplate) release (CLI + WASM build) into `resources/`. The app renders templates with this vendored copy and ignores any `boilerplate` on your `PATH`, so you develop against the version that ships in the packaged app. To bump it, change `boilerplate_version` in the `justfile` and re-run `just fetch-boilerplate`.
+It first runs `just fetch-boilerplate`, which downloads the pinned [Boilerplate](https://github.com/gruntwork-io/boilerplate) release (CLI + WASM build) into `resources/`. The app renders templates with this vendored copy and ignores any `boilerplate` on your `PATH`, so you develop against the version that ships in the packaged app. [Boilerplate's pins](#boilerplate-pins) say how it is checked and bumped.
 
 It also checks that the Electron binary for your platform is in `node_modules/electron/dist`, and downloads it if not. `bun install` doesn't download it (Electron stopped doing that in version 42), so the first `just dev` after an install or an Electron upgrade needs network access. `bun run dev` and `bun run preview` run the same check.
 
@@ -66,6 +66,26 @@ just build
 # Package distributable (electron-builder). Fetches the plugin binaries first.
 just package
 ```
+
+### Boilerplate pins
+
+`resources/boilerplate.lock` pins the Boilerplate release the app bundles, with one SHA-256 per file the app runs: the CLI for each OS and architecture, the WASM build and its `wasm_exec.js`. Three recipes work from it:
+
+```bash
+# Download the pinned CLI for this machine's platform, or another one, and the WASM build
+just fetch-boilerplate
+just fetch-boilerplate darwin amd64
+
+# Move to another release. This rewrites the lock, so the version and every hash change in one diff.
+just bump-boilerplate 0.18.0
+
+# Check that every pin in the lock is the digest GitHub gives for that file of the release
+just check-boilerplate-pins
+```
+
+`fetch-boilerplate` downloads into a temporary folder and moves the files into `resources/bin` and `resources/wasm` only when every hash matches the lock. On a mismatch it prints the file, the expected hash and the actual one, and exits non-zero. A file already there with its pinned hash isn't downloaded again. It asks again after a failed download as `fetch-plugins` does.
+
+Boilerplate's releases publish no checksums file, so `bump-boilerplate` takes each hash from the digest GitHub's API gives for that file, which GitHub computes as the file is uploaded. CI runs `check-boilerplate-pins`, so a lock edited by hand fails it.
 
 ### Plugin binaries
 
