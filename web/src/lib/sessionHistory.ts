@@ -119,7 +119,12 @@ const SavedPullRequestSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("none") }),
   z.object({
     status: z.literal("created"),
-    result: z.object({ prUrl: z.string(), prNumber: z.number(), branchName: z.string() }),
+    result: z.object({
+      prUrl: z.string(),
+      prNumber: z.number(),
+      branchName: z.string(),
+      alreadyOpen: z.boolean().optional(),
+    }),
     /** What the main process registered as the block's outputs for it */
     outputs: z.record(z.string(), z.string()),
   }),
@@ -165,6 +170,43 @@ export type SavedAwsAuth = z.infer<typeof SavedAwsAuthSchema>
 
 export function parseSavedAwsAuth(payload: unknown): SavedAwsAuth | undefined {
   const parsed = SavedAwsAuthSchema.safeParse(payload)
+  return parsed.success ? parsed.data : undefined
+}
+
+const SavedAzureAuthSchema = z.discriminatedUnion("status", [
+  SignedOutSchema,
+  z.object({
+    status: z.literal("signed-in"),
+    block: z.literal("azure"),
+    authType: z.enum(["cli", "device_code", "service_principal"]),
+    principal: z.object({
+      name: z.string(),
+      objectId: z.string(),
+      type: z.enum(["user", "guest", "servicePrincipal"]),
+      tenantId: z.string(),
+      homeTenantId: z.string().optional(),
+      displayName: z.string().optional(),
+    }),
+    tenantId: z.string(),
+    tenantName: z.string().optional(),
+    subscriptionId: z.string().optional(),
+    subscriptionName: z.string().optional(),
+    configDir: z.string(),
+    env: z.record(z.string(), z.string()),
+    /**
+     * The existing sign-in the user accepted, when they did: the block's
+     * config dir doesn't outlive Runbooks, so a resume detects it again.
+     */
+    detected: z
+      .object({ source: z.enum(["cli", "env"]), prefix: z.string().optional() })
+      .optional(),
+  }),
+])
+
+export type SavedAzureAuth = z.infer<typeof SavedAzureAuthSchema>
+
+export function parseSavedAzureAuth(payload: unknown): SavedAzureAuth | undefined {
+  const parsed = SavedAzureAuthSchema.safeParse(payload)
   return parsed.success ? parsed.data : undefined
 }
 
@@ -232,7 +274,7 @@ const GoogleSignInSchema = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("block"), blockId: z.string() }),
   z.object({ kind: z.literal("key-file"), keyPath: z.string() }),
-  z.object({ kind: z.literal("gcloud"), configuration: z.string() }),
+  z.object({ kind: z.literal("gcloud"), configuration: z.string().optional() }),
 ])
 
 export type GoogleSignIn = z.infer<typeof GoogleSignInSchema>
