@@ -49,19 +49,30 @@ export type Linked<A> =
   | { readonly _tag: "Waiting"; readonly outputs: ReadonlyMap<BlockId, string> }
   /**
    * It never can as things stand: a reference names nothing, or an output
-   * its block did not give. `unrendered`: the renderer could not render a
-   * part, so the string that holds it is kept as written (`combine`), a
-   * default's as a typed value's, as today's app keeps one; its `error`
-   * reaches nobody.
+   * its block did not give. `cause` "unrendered": the renderer could not
+   * render a part, so the string that holds it is kept as written
+   * (`combine`), a default's as a typed value's, as today's app keeps one;
+   * its `error` reaches nobody. `cause` "outOfTime": the renderer was
+   * stopped at the time the part had (`ValueRender`), and `error`, the
+   * field's error whatever it holds, says so.
    */
-  | { readonly _tag: "Failed"; readonly error: string; readonly unrendered?: true }
+  | {
+      readonly _tag: "Failed"
+      readonly error: string
+      readonly cause?: "unrendered" | "outOfTime"
+    }
   /** The boilerplate renderer renders a part of it, and has not answered yet. */
   | { readonly _tag: "Rendering" }
 
-/** What the boilerplate renderer made of a template: its text, or why it could not render it. */
+/**
+ * What the boilerplate renderer made of a template: its text, or why it
+ * could not render it; or that it was stopped at the time the template
+ * had, `error` saying so in the engine's words, none of the renderer's.
+ */
 export type ValueRender =
   | { readonly _tag: "Rendered"; readonly text: string }
   | { readonly _tag: "Failed"; readonly error: string }
+  | { readonly _tag: "OutOfTime"; readonly error: string }
 
 /** What a template reads. */
 export interface LinkLookup {
@@ -78,10 +89,13 @@ export interface LinkLookup {
   /**
    * What the boilerplate renderer made of `template` with `variables`, or
    * undefined while it renders: asking for one it has not rendered starts it.
+   * `field` names the field whose value or default holds it, whose renders
+   * share a preview's time between them.
    */
   readonly render: (
     template: string,
     variables: Readonly<Record<string, unknown>>,
+    field: string,
   ) => ValueRender | undefined
 }
 
@@ -598,7 +612,7 @@ export function readTemplate(
     // What is typed in place of a secret is one too, from a person, an agent or a saved session.
     if (own !== undefined)
       return { at, key, written, source, sensitive, entered: hold(sensitive, reveal(own)) }
-    const comesTo = over ? TOO_LONG : partComesTo(part, reads, left)
+    const comesTo = over ? TOO_LONG : partComesTo(field.name, part, reads, left)
     if (comesTo._tag === "Ready") left -= reveal(comesTo.value).length
     if (comesTo === TOO_LONG) over = true
     return { at, key, written, source, sensitive, comesTo }
@@ -696,7 +710,7 @@ const failed = (why: string): Extract<Linked<never>, { _tag: "Failed" }> => ({
 /** What a part the renderer could not render comes to: nothing of the renderer's words, which may quote a secret. */
 const UNRENDERED: Extract<Linked<never>, { _tag: "Failed" }> = {
   ...failed("could not be rendered"),
-  unrendered: true,
+  cause: "unrendered",
 }
 
 /** What a template that would come to more than the most a form's values may hold comes to. */
@@ -705,10 +719,12 @@ const TOO_LONG = failed(
 )
 
 /**
- * What one part comes to, from `reads`, at most `left` characters: each
- * value it reads first, then the fill's text of it, or the renderer's.
+ * What one part of `field`'s template comes to, from `reads`, at most
+ * `left` characters: each value it reads first, then the fill's text of
+ * it, or the renderer's.
  */
 function partComesTo(
+  field: string,
   part: Extract<NumberedPiece, { _tag: "Part" }>,
   reads: Reads,
   left: number,
@@ -784,14 +800,20 @@ function partComesTo(
     return { _tag: "Ready", value: hold(sensitive, filled.value) }
   }
   const named = Object.fromEntries(variables)
-  const rendered = reads.lookup.render(code, {
-    ...named,
-    inputs: named,
-    outputs: Object.fromEntries(
-      Array.from(given, ([block, keys]) => [block, Object.fromEntries(keys)]),
-    ),
-  })
+  const rendered = reads.lookup.render(
+    code,
+    {
+      ...named,
+      inputs: named,
+      outputs: Object.fromEntries(
+        Array.from(given, ([block, keys]) => [block, Object.fromEntries(keys)]),
+      ),
+    },
+    field,
+  )
   if (rendered === undefined) return { _tag: "Rendering" }
+  if (rendered._tag === "OutOfTime")
+    return { _tag: "Failed", error: rendered.error, cause: "outOfTime" }
   if (rendered._tag === "Failed") return UNRENDERED
   if (rendered.text.length > left) return TOO_LONG
   return { _tag: "Ready", value: hold(sensitive, rendered.text) }
@@ -852,7 +874,8 @@ const written = (reference: Reference): string =>
  * render (`unrendered`) is as written instead (`kept`), a default's as a
  * typed value's, as today's app keeps one. For a `typed` value, a string
  * with a part that failed otherwise, or that comes to text still holding
- * a `{{ }}`, is as typed too, and fails nothing.
+ * a `{{ }}`, is as typed too, and fails nothing. A part the renderer was
+ * stopped for at its time (`outOfTime`) fails the value, typed or not.
  */
 function combine(
   field: Field,
@@ -870,7 +893,10 @@ function combine(
     const states = pieces.flatMap((piece) => (piece._tag === "Part" ? [stands.get(piece.at)!] : []))
     const fails = states.filter((state) => state._tag === "Failed")
     if (fails.length > 0) {
-      const read = fails.find((state) => state.unrendered !== true)
+      // Typed or a default: never as written, which would look like a part that can't render.
+      const late = fails.find((state) => state.cause === "outOfTime")
+      if (late !== undefined) return { value: late, kept }
+      const read = fails.find((state) => state.cause === undefined)
       if (!typed && read !== undefined) return { value: read, kept }
       kept.add(index)
       continue

@@ -48,6 +48,13 @@ const WORKER_HEAP_MB = 256
  * lives in: past it, Go's program stops as it does when it runs out of
  * memory, and the render fails. Without it a template could take the 4 GiB
  * a WASM module may, and a default renders before trust.
+ *
+ * 1 GiB, not less: a form's value comes to at most 1 MiB, and renders in
+ * at most 74 MiB, but the worker renders more than values. It renders a
+ * preview's whole text, and cuts it after, and at run time a
+ * TemplateInline's files and a Command's or Check's script, with no time
+ * limit. A text of 153.6 million characters, a 100 KiB body over 1,500
+ * items, takes 612 MiB, in 70 ms.
  */
 const WORKER_WASM_BYTES = 1024 * 1024 * 1024
 

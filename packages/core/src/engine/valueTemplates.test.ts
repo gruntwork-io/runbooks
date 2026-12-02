@@ -6,7 +6,7 @@
  * by the test; the app's engine tests render with the real one.
  */
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { Deferred, Effect, Fiber, Latch, Layer, Schema, Stream } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import { RenderError } from "../errors/index.ts"
@@ -19,7 +19,7 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
-import { Caller, LIMITS } from "./protocol.ts"
+import { Caller, type EventEnvelope, LIMITS } from "./protocol.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const CONFIG = Schema.decodeSync(BlockId)("config")
@@ -287,10 +287,16 @@ describe("a form's renders", () => {
           yield* let_
           const items = (tag: string) =>
             Array.from({ length: 5 }, (_, n) => `{{ add ${n} 1 }}${tag}`)
-          const resolved = Effect.map(
-            engine.getBlock({ session, block: CONFIG }),
-            ({ fields }) => fields?.find((field) => field.name === "Items")?.resolvedValue,
-          )
+          const resolved = Effect.map(engine.getBlock({ session, block: CONFIG }), ({ fields }) => {
+            const field = fields?.find(({ name }) => name === "Items")
+            return {
+              resolved: field?.resolvedValue,
+              error: field?.error,
+              states: field?.parts?.map(
+                ({ value }) => value.find((part) => part._tag === "Part")?.state._tag,
+              ),
+            }
+          })
           // Label's render, at open, ends first: a SetValues waits for it.
           yield* engine.setValues({ session, block: CONFIG, values: {} })
           yield* engine.setValues({ session, block: CONFIG, values: { Items: items("a") } })
@@ -314,16 +320,11 @@ describe("a form's renders", () => {
     const limit = LIMITS.previewTimeLimitMillis
     // 700 ms each: two render, the third is stopped at what is left, and the rest fail at once.
     expect(seen.firstLimits).toEqual([limit, limit - 700, limit - 1_400])
+    // What the time ran out for is the field's error, not kept as typed as a part that can't render is.
     expect(seen.first).toEqual({
-      _tag: "Shown",
-      value: [
-        "R(add 0 1 a)",
-        "R(add 1 1 a)",
-        // What can't render is kept as typed.
-        "{{ add 2 1 }}a",
-        "{{ add 3 1 }}a",
-        "{{ add 4 1 }}a",
-      ],
+      resolved: undefined,
+      error: `This field's templates took over ${limit} ms to render together. They render again when a value or an output changes.`,
+      states: ["Ready", "Ready", "Failed", "Failed", "Failed"],
     })
     expect(seen.again).toEqual([limit, limit - 700, limit - 1_400])
     expect(seen.third).toEqual([
@@ -470,5 +471,336 @@ describe("a form's renders", () => {
     // The SetValues, then the step once the Items' renders end: not one for each of the twenty.
     expect(await changesOf(false)).toBe(2)
     expect(await changesOf(true)).toBe(2)
+  })
+})
+
+/** A form of a Name, "web", a list an agent writes, and a value a person types after it. */
+const SHARED = [
+  '<Form id="config">',
+  "```yaml",
+  "- name: Name",
+  "  type: string",
+  "  default: web",
+  "- name: Agent",
+  "  type: list",
+  "- name: Person",
+  "  type: string",
+  "```",
+  "</Form>",
+].join("\n")
+
+/** Sends `command` as an agent, whoever the test runs as. */
+const asAgent = <A, E, R>(command: Effect.Effect<A, E, R>) =>
+  Effect.provideService(command, Caller, { origin: "agent" })
+
+/** Waits until `done` holds, a second at most. */
+const until = (done: () => boolean) =>
+  Effect.gen(function* () {
+    for (let tries = 0; tries < 200 && !done(); tries++) yield* Effect.sleep("5 millis")
+  })
+
+/**
+ * `{{ slow ... }}` takes all its time once `release` opens, and is stopped
+ * there; `{{ took <millis> ... }}` takes that long, at once; anything else
+ * takes 4 ms.
+ */
+const slowUntil =
+  (release: Latch.Latch): Answer =>
+  (call) => {
+    if (call.template.startsWith("{{ slow"))
+      return Effect.andThen(release.await, timed(Number.POSITIVE_INFINITY)(call))
+    const took = /^\{\{ took (\d+) /.exec(call.template)?.[1]
+    return timed(took === undefined ? 4 : Number(took))(call)
+  }
+
+/** What `name` of `block` came to in each `FieldsChanged` the window got, in order. */
+const resolvedSeen = (events: ReadonlyArray<EventEnvelope>, block: BlockId, name: string) =>
+  events.flatMap(({ event }) =>
+    event._tag === "FieldsChanged" && event.block === block
+      ? [event.fields.find((field) => field.name === name)?.resolvedValue]
+      : [],
+  )
+
+/** Where the person types, in rounds 1, 2 and 3, and what it shows once rendered. */
+interface Typing {
+  readonly block: BlockId
+  readonly field: string
+  readonly typed: (round: number) => string
+  readonly shown: (round: number) => string
+}
+
+/**
+ * In each of three rounds, an agent sets `CONFIG`'s Agent to two slow
+ * templates; while the first renders, the person types `typing`'s value.
+ * Gives what the window showed of it then, before the slow templates
+ * end, and what it came to once both SetValues answered.
+ */
+const whileAgentRenders = (typing: Typing, runbook: string) => {
+  const release = Latch.makeUnsafe(false)
+  return withRenderer(
+    ({ calls, open: let_ }) =>
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const session = yield* open
+        yield* let_
+        const events: EventEnvelope[] = []
+        yield* Effect.forkChild(
+          Stream.runForEach(engine.events({ session }), (envelope) =>
+            Effect.sync(() => events.push(envelope)),
+          ),
+        )
+        const rounds = []
+        for (const round of [1, 2, 3]) {
+          const agent = yield* Effect.forkChild(
+            asAgent(
+              engine.setValues({
+                session,
+                block: CONFIG,
+                values: { Agent: [`{{ slow ${round} 1 }}`, `{{ slow ${round} 2 }}`] },
+              }),
+            ),
+          )
+          yield* until(() => calls.some(({ template }) => template === `{{ slow ${round} 1 }}`))
+          const person = yield* Effect.forkChild(
+            engine.setValues({
+              session,
+              block: typing.block,
+              values: { [typing.field]: typing.typed(round) },
+            }),
+          )
+          const seen = () => resolvedSeen(events, typing.block, typing.field)
+          const shows = JSON.stringify({ _tag: "Shown", value: typing.shown(round) })
+          yield* until(() => seen().some((value) => JSON.stringify(value) === shows))
+          const whileSlow = seen().at(-1)
+          yield* release.open
+          yield* Fiber.join(agent)
+          yield* Fiber.join(person)
+          yield* release.close
+          const { fields } = yield* engine.getBlock({ session, block: typing.block })
+          rounds.push({
+            whileSlow,
+            after: fields?.find((field) => field.name === typing.field)?.resolvedValue,
+          })
+        }
+        yield* engine.closeSession({ session })
+        return rounds
+      }),
+    { answer: slowUntil(release), runbook },
+  )
+}
+
+/** Each round's value, shown before and after the agent's slow templates end. */
+const shownEachRound = (shown: (round: number) => string) =>
+  [1, 2, 3].map((round) => {
+    const value = { _tag: "Shown" as const, value: shown(round) }
+    return { whileSlow: value, after: value }
+  })
+
+describe("a field's renders", () => {
+  it("of a value a person types show while an agent keeps writing slow templates into another field of the form", async () => {
+    const typing: Typing = {
+      block: CONFIG,
+      field: "Person",
+      typed: (round) => `{{ .Name | repeat ${round} }}-k`,
+      shown: (round) => `R(.Name | repeat ${round} -k)`,
+    }
+    expect(await whileAgentRenders(typing, SHARED)).toEqual(shownEachRound(typing.shown))
+  })
+
+  it("wait for no other form's, nor spend their time, a field of the same name too", async () => {
+    // Another form, whose field has the name of the one the agent writes.
+    const runbook = [
+      SHARED,
+      '<Form id="other">',
+      "```yaml",
+      "- name: Agent",
+      "  type: string",
+      "```",
+      "</Form>",
+    ].join("\n")
+    const typing: Typing = {
+      block: Schema.decodeSync(BlockId)("other"),
+      field: "Agent",
+      typed: (round) => `{{ took 4 ${round} }}`,
+      shown: (round) => `R(took 4 ${round})`,
+    }
+    expect(await whileAgentRenders(typing, runbook)).toEqual(shownEachRound(typing.shown))
+  })
+
+  it("of a value a person types render each time, however many slow items an agent set in a field before it", async () => {
+    const seen = await withRenderer(
+      ({ open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          yield* let_
+          // Twelve 700 ms items: three a field's time at most.
+          yield* asAgent(
+            engine.setValues({
+              session,
+              block: CONFIG,
+              values: { Agent: Array.from({ length: 12 }, (_, n) => `{{ took 700 ${n} }}`) },
+            }),
+          )
+          const resolved = []
+          for (const round of [1, 2, 3, 4, 5, 6]) {
+            yield* engine.setValues({
+              session,
+              block: CONFIG,
+              values: { Person: `{{ .Name | repeat ${round} }}-k` },
+            })
+            const { fields } = yield* engine.getBlock({ session, block: CONFIG })
+            resolved.push(fields?.find((field) => field.name === "Person")?.resolvedValue)
+          }
+          return resolved
+        }),
+      { answer: slowUntil(Latch.makeUnsafe(true)), runbook: SHARED },
+    )
+    expect(seen).toEqual(
+      [1, 2, 3, 4, 5, 6].map((round) => ({
+        _tag: "Shown",
+        value: `R(.Name | repeat ${round} -k)`,
+      })),
+    )
+  })
+
+  it("left queued for a value set again don't run, and the field's new value renders in its time", async () => {
+    const release = Latch.makeUnsafe(false)
+    const slow = Array.from({ length: 8 }, (_, n) => `{{ slow ${n} }}`)
+    const seen = await withRenderer(
+      ({ calls, open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          yield* let_
+          const events: EventEnvelope[] = []
+          yield* Effect.forkChild(
+            Stream.runForEach(engine.events({ session }), (envelope) =>
+              Effect.sync(() => events.push(envelope)),
+            ),
+          )
+          const set = (Agent: ReadonlyArray<string>) =>
+            Effect.forkChild(
+              asAgent(engine.setValues({ session, block: CONFIG, values: { Agent } })),
+            )
+          const first = yield* set(slow)
+          yield* until(() => calls.some(({ template }) => template === slow[0]))
+          // Set again while the first slow item renders and seven wait their turn.
+          const typed = "{{ .Name | repeat 2 }}-k"
+          const again = yield* set([typed])
+          yield* until(() =>
+            events.some(
+              ({ event }) =>
+                event._tag === "FieldsChanged" &&
+                JSON.stringify(event.fields.find((field) => field.name === "Agent")?.value) ===
+                  JSON.stringify({ _tag: "Shown", value: [typed] }),
+            ),
+          )
+          yield* release.open
+          yield* Fiber.join(first)
+          yield* Fiber.join(again)
+          const { fields } = yield* engine.getBlock({ session, block: CONFIG })
+          yield* engine.closeSession({ session })
+          return {
+            slowAsked: calls.flatMap(({ template }) => (slow.includes(template) ? [template] : [])),
+            agent: fields?.find((field) => field.name === "Agent")?.resolvedValue,
+          }
+        }),
+      { answer: slowUntil(release), runbook: SHARED },
+    )
+    expect(seen).toEqual({
+      slowAsked: ["{{ slow 0 }}"],
+      agent: { _tag: "Shown", value: ["R(.Name | repeat 2 -k)"] },
+    })
+  })
+
+  it("still held when another value moves keep their turn, and show in one step once they end", async () => {
+    const release = Latch.makeUnsafe(false)
+    const seen = await withRenderer(
+      ({ calls, open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          yield* let_
+          const events: EventEnvelope[] = []
+          yield* Effect.forkChild(
+            Stream.runForEach(engine.events({ session }), (envelope) =>
+              Effect.sync(() => events.push(envelope)),
+            ),
+          )
+          const agent = yield* Effect.forkChild(
+            asAgent(
+              engine.setValues({
+                session,
+                block: CONFIG,
+                values: { Agent: ["{{ slow 0 }}", "{{ took 4 1 }}"] },
+              }),
+            ),
+          )
+          yield* until(() => calls.some(({ template }) => template === "{{ slow 0 }}"))
+          // The person's value moves the form while the second item waits its turn.
+          const person = yield* Effect.forkChild(
+            engine.setValues({ session, block: CONFIG, values: { Person: "x" } }),
+          )
+          yield* until(() =>
+            events.some(
+              ({ event }) =>
+                event._tag === "FieldsChanged" &&
+                event.fields.some(
+                  (field) =>
+                    field.name === "Person" &&
+                    JSON.stringify(field.value) === JSON.stringify({ _tag: "Shown", value: "x" }),
+                ),
+            ),
+          )
+          // Each FieldsChanged of the form, from here on.
+          const before = resolvedSeen(events, CONFIG, "Agent").length
+          yield* release.open
+          yield* Fiber.join(agent)
+          yield* Fiber.join(person)
+          yield* engine.closeSession({ session })
+          return {
+            asked: calls.filter(({ template }) => template === "{{ took 4 1 }}").length,
+            steps: resolvedSeen(events, CONFIG, "Agent").length - before,
+          }
+        }),
+      { answer: slowUntil(release), runbook: SHARED },
+    )
+    expect(seen).toEqual({ asked: 1, steps: 1 })
+  })
+
+  it("that run past a render's own time are the field's error, a default's as a typed value's", async () => {
+    const runbook = [
+      '<Form id="config">',
+      "```yaml",
+      "- name: Slow",
+      "  type: string",
+      '  default: "{{ took 2500 0 }}"',
+      "- name: Typed",
+      "  type: string",
+      "```",
+      "</Form>",
+    ].join("\n")
+    const seen = await withRenderer(
+      ({ open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          yield* let_
+          yield* engine.setValues({
+            session,
+            block: CONFIG,
+            values: { Typed: "{{ took 2500 1 }}-k" },
+          })
+          const { fields } = yield* engine.getBlock({ session, block: CONFIG })
+          return fields?.map(({ name, error, resolvedValue }) => ({ name, error, resolvedValue }))
+        }),
+      { answer: slowUntil(Latch.makeUnsafe(true)), runbook },
+    )
+    const error = `A template in this field took over ${LIMITS.previewTimeLimitMillis} ms to render.`
+    expect(seen).toEqual([
+      { name: "Slow", error, resolvedValue: undefined },
+      { name: "Typed", error, resolvedValue: undefined },
+    ])
   })
 })

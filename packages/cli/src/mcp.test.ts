@@ -231,6 +231,8 @@ describe("runbooks mcp, headless", () => {
     const exited = new Promise<number | null>((resolve) => {
       child.on("exit", (code) => resolve(code))
     })
+    let stderr = ""
+    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()))
     const parsed = (line: string): { readonly id?: number; readonly jsonrpc?: string } => {
       try {
         return JSON.parse(line)
@@ -277,6 +279,10 @@ describe("runbooks mcp, headless", () => {
     const lines = stdout.split("\n").filter((line) => line !== "")
     expect(lines.filter((line) => parsed(line).jsonrpc !== "2.0")).toEqual([])
     expect(lines.length).toBe(4)
+    // Nor does stderr get Go's last words, or wasm_exec.js's "exit code: 2".
+    expect(stderr).toContain("Serving the Runbooks MCP tools on stdio.")
+    expect(stderr).not.toContain("exit code")
+    expect(stderr).not.toContain("runtime:")
   }, 60_000)
 
   it("stops serving at the first SIGTERM, with 0", async () => {

@@ -304,6 +304,33 @@ describe("a template's render, in a worker thread of its own", () => {
     expect(workers.length).toBe(before + 1)
   }, 20_000)
 
+  // A TemplateInline's file, or a preview's whole text, may be far longer
+  // than a value, which comes to at most 1 MiB and renders in under 80 MiB.
+  it("renders a text that grows the WASM's memory past 512 MiB, within a worker's 1 GiB", async () => {
+    await shared.runPromise(renderWith("warm"))
+    const before = workers.length
+    const rendered = await shared.runPromise(
+      Effect.gen(function* () {
+        const renderer = yield* BoilerplateRenderer
+        // A 100 KiB body over 1,500 items: 612 MiB on a laptop, in 70 ms,
+        // given far longer, so a slow runner can fail it only for its memory.
+        return yield* renderer.renderPreview(
+          `{{ range until 1500 }}${"x".repeat(100 * 1024)}{{ end }}`,
+          {},
+          { timeLimitMillis: 10_000, maxChars: 10 },
+        )
+      }),
+    )
+    expect(rendered).toEqual({
+      text: "x".repeat(10),
+      length: 1_500 * 100 * 1024,
+      millis: expect.any(Number),
+    })
+    // Past the 256 MB a worker is kept to: the next render starts a fresh one.
+    expect(await shared.runPromise(renderWith("{{ .a }}", { a: "next" }))).toBe("next")
+    expect(workers.length).toBe(before + 1)
+  }, 20_000)
+
   it("stops a render that would grow the WASM's memory past a worker's 1 GiB, as Go does out of memory", async () => {
     // 1.5 GB of text: under the 4 GiB a WASM module may take, past a worker's bound.
     const failed = await shared.runPromise(
