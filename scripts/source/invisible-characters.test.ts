@@ -7,10 +7,11 @@
  * every tracked text file itself.
  */
 import { describe, expect, it } from "bun:test"
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { invisibleCharactersIn } from "@runbooks/core/document/invisible"
+import { trackedText, unreadTopLevel } from "./tracked-text.ts"
 
 const REPO = path.resolve(import.meta.dirname, "../..")
 
@@ -26,23 +27,6 @@ const invisibleIn = (text: string): string[] =>
     const code = codePoint.toString(16).toUpperCase().padStart(4, "0")
     return `${line}:${column} U+${code}`
   })
-
-/** Whether `bytes` are a binary file's: a NUL in its first 8000 bytes, as git tells. */
-const isBinary = (bytes: Buffer): boolean => bytes.subarray(0, 8000).includes(0)
-
-/** Each text file git tracks in `root`, by its path there, with its text. A binary file is left out. */
-function trackedText(root: string, env?: Record<string, string>): Array<[string, string]> {
-  const listed = Bun.spawnSync(["git", "ls-files", "-z"], { cwd: root, ...(env && { env }) })
-  if (listed.exitCode !== 0) throw new Error(`git ls-files failed in ${root}`)
-  return listed.stdout
-    .toString()
-    .split("\0")
-    .filter((file) => file !== "" && statSync(path.join(root, file)).isFile())
-    .flatMap((file): Array<[string, string]> => {
-      const bytes = readFileSync(path.join(root, file))
-      return isBinary(bytes) ? [] : [[file, bytes.toString("utf8")]]
-    })
-}
 
 /** Each invisible character written literally in `files`, as `file:line:column U+XXXX`. */
 const invisibleInFiles = (files: ReadonlyArray<[string, string]>): string[] =>
@@ -118,8 +102,8 @@ describe("invisible format characters in source", () => {
 
   it("are in no tracked text file: write each as an escape, such as \\u200b", () => {
     const files = trackedText(REPO)
-    // The whole repo, not one folder of it: packages/, the largest, holds under 700.
-    expect(files.length).toBeGreaterThan(1000)
+    // The whole repo: each top folder holding a text file, and each text file at the root.
+    expect(unreadTopLevel(REPO, files)).toEqual([])
     expect(invisibleInFiles(files)).toEqual([])
   })
 })
