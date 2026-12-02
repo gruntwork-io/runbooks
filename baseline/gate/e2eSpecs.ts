@@ -873,11 +873,20 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: "other instance: a host typed under Other instance… is refused at its field when it isn't one, and signed in to with the token typed, the one request it gets, and the run that names the block gets that host",
         asserts: 'await expect(hosts.getByRole("button").last()).toHaveText("Other instance…")',
       },
+      {
+        file: "e2e/system-trust.spec.ts",
+        test: "trusts Node's own roots and the OS trust store from start, and finds certificates in the store where this machine's Node does",
+        asserts: "expect(main.system).toBeGreaterThanOrEqual(Math.min(found, 1))",
+      },
+      {
+        file: "e2e/system-trust.spec.ts",
+        test: "trusts Node's own roots and the OS trust store from start, and finds certificates in the store where this machine's Node does",
+        asserts: "expect(main.untrusted).toEqual({ system: 0, bundled: 0 })",
+      },
     ],
     uncovered: [
       { what: "gh's signed-out and install hints (:331, :367)", row: ROWS.authHelp },
       { what: "Check again detecting again (:331)", row: ROWS.checkAgain },
-      { left: "the system trust store canary, read in main (:148)" },
       {
         left: 'a self-hosted GitLab "Detected from glab CLI" and glab\'s hosts in the host list: git-auth.spec.ts runs no gh or glab that holds a login: dev mode runs neither, and its other instance test gives them empty configuration folders',
       },
