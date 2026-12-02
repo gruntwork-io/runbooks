@@ -146,6 +146,34 @@ describe("AzureAuth — detection", () => {
   })
 })
 
+describe("AzureAuth — cloud", () => {
+  it("detects and signs in to the block's cloud", async () => {
+    installApi((channel, params) => {
+      if (channel === "azure:detect") {
+        return (params?.sources as string[] | undefined)?.[0] === "cli"
+          ? { found: true, source: "cli", principalName: GUEST.name, tenantId: GUEST.tenantId }
+          : { found: false }
+      }
+      if (channel === "azure:confirm-detected") return AUTHENTICATED
+      throw new Error(`unexpected ${channel}`)
+    })
+    renderBlock(<AzureAuth id="azure" cloud="usgovernment" />)
+
+    await screen.findByText("Existing Azure sign-in found")
+    fireEvent.click(screen.getByRole("button", { name: "Use this sign-in" }))
+
+    await screen.findByText("✓ Signed in to Azure")
+    expect(invoke).toHaveBeenCalledWith(
+      "azure:detect",
+      expect.objectContaining({ sources: ["cli"], cloud: "usgovernment" }),
+    )
+    expect(invoke).toHaveBeenCalledWith(
+      "azure:confirm-detected",
+      expect.objectContaining({ source: "cli", cloud: "usgovernment" }),
+    )
+  })
+})
+
 describe("AzureAuth — tenant and subscription picker", () => {
   it("lets the user pick, then sends the pick to main", async () => {
     installApi((channel) => {

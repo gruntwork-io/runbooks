@@ -132,7 +132,7 @@ describe("listAccounts", () => {
 })
 
 describe("listTenants", () => {
-  it("reads ARM's /tenants", () => {
+  it("reads /tenants from the Resource Manager of az's cloud", () => {
     const { exit, calls } = run(listTenants(CTX), () =>
       stdout(
         JSON.stringify({
@@ -142,6 +142,7 @@ describe("listTenants", () => {
     )
     expect(value(exit)).toEqual([{ tenantId: "t1", displayName: "Home", defaultDomain: "h.com" }])
     expect(calls[0]!.args).toContain("rest")
+    expect(calls[0]!.args).toContain("/tenants?api-version=2022-12-01")
   })
 
   it("comes back empty rather than failing", () => {

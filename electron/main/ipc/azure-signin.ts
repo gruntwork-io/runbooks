@@ -22,12 +22,14 @@ import {
   principalFor,
   refreshSubscriptions,
   resolveContextOptions,
+  setCloud,
   setSubscription,
   showAccount,
   type DeviceCodePrompt,
   type RequiredRole,
 } from "../../../src/domain/azure/auth.ts"
 import { azFailure, spawnAz, type AzContext } from "../../../src/domain/azure/cli.ts"
+import { AZURE_CLOUDS, isAzureCloud, type AzureCloud } from "../../../src/domain/azure/cloud.ts"
 import { azureSessionEnv, type AzureAuthType } from "../../../src/domain/azure/env.ts"
 import { ENV_PREFIX_PATTERN } from "../../../src/domain/env-prefix.ts"
 import { redactSecrets, registerSecret } from "../../../src/domain/vcs/redact.ts"
@@ -59,6 +61,7 @@ const SUPERSEDED: Result = { status: "failed", error: "This sign-in was cancelle
 
 interface BlockSignIn {
   readonly ctx: AzContext
+  readonly cloud: AzureCloud
   readonly authType: AzureAuthType
   readonly clientId?: string | undefined
   readonly clientSecret?: string | undefined
@@ -237,13 +240,19 @@ const invalidPrefix = (prefix: string | undefined) =>
     ? `Invalid env prefix "${prefix}": must match ${ENV_PREFIX_PATTERN}`
     : undefined
 
+const invalidCloud = (cloud: unknown) =>
+  cloud !== undefined && !isAzureCloud(cloud)
+    ? `Invalid Azure cloud ${JSON.stringify(cloud)}: must be one of ${AZURE_CLOUDS.join(", ")}`
+    : undefined
+
 const DETECT_KEY = " detect"
 
-async function detectCliSignIn() {
+async function detectCliSignIn(cloud: AzureCloud) {
   if (!hasUserAzureSignIn()) return undefined
   const dir = copyUserConfigDir(DETECT_KEY)
   try {
     const ctx: AzContext = { configDir: dir }
+    await runtime.runPromise(setCloud(ctx, cloud))
     const account = await runtime.runPromise(showAccount(ctx))
     if (!account) return undefined
     const principal = await runtime.runPromise(principalFor(ctx))
@@ -264,15 +273,16 @@ async function detectCliSignIn() {
 export async function handleDetect(params: {
   prefix?: string
   sources: AzureDetectionSourceIpc[]
+  cloud?: AzureCloud
 }) {
-  const prefixError = invalidPrefix(params.prefix)
-  if (prefixError) return { found: false, error: prefixError }
+  const paramError = invalidPrefix(params.prefix) ?? invalidCloud(params.cloud)
+  if (paramError) return { found: false, error: paramError }
 
   let lastError: string | undefined
   for (const source of params.sources) {
     try {
       if (source === "cli") {
-        const found = await detectCliSignIn()
+        const found = await detectCliSignIn(params.cloud ?? "public")
         if (found) return found
         continue
       }
@@ -315,11 +325,13 @@ export async function handleConfirmDetected(
     blockId: string
     source: AzureDetectionSourceIpc
     prefix?: string
+    cloud?: AzureCloud
   },
 ): Promise<Result> {
-  const prefixError = invalidPrefix(params.prefix)
-  if (prefixError) return { status: "failed", error: prefixError }
+  const paramError = invalidPrefix(params.prefix) ?? invalidCloud(params.cloud)
+  if (paramError) return { status: "failed", error: paramError }
   const at = newAttempt(params.blockId)
+  const cloud = params.cloud ?? "public"
 
   if (params.source === "cli") {
     let dir: string
@@ -330,8 +342,9 @@ export async function handleConfirmDetected(
     }
     const ctx: AzContext = { configDir: dir, extensionDir: userAzureExtensionDir() }
     return signInOrRelease(at, dir, async () => {
+      await runtime.runPromise(setCloud(ctx, cloud))
       await refreshCopiedSubscriptions(ctx)
-      return finishSignIn(at, { ctx, authType: "cli" }, params)
+      return finishSignIn(at, { ctx, cloud, authType: "cli" }, params)
     })
   }
 
@@ -342,7 +355,7 @@ export async function handleConfirmDetected(
     return { status: "failed", error: "No service principal found in the environment any more" }
   }
   const subscriptionId = params.subscriptionId ?? sp.subscriptionId
-  return signInServicePrincipal(at, sp, {
+  return signInServicePrincipal(at, cloud, sp, {
     ...params,
     ...(subscriptionId ? { subscriptionId } : {}),
   })
@@ -357,6 +370,7 @@ interface ServicePrincipalInput {
 
 async function signInServicePrincipal(
   at: Attempt,
+  cloud: AzureCloud,
   creds: ServicePrincipalInput,
   pins: AzureSignInPinsIpc,
 ): Promise<Result> {
@@ -364,11 +378,13 @@ async function signInServicePrincipal(
   const dir = createConfigDir(at.blockId)
   const ctx: AzContext = { configDir: dir }
   return signInOrRelease(at, dir, async () => {
+    await runtime.runPromise(setCloud(ctx, cloud))
     await runtime.runPromise(loginServicePrincipal(ctx, creds))
     return finishSignIn(
       at,
       {
         ctx,
+        cloud,
         authType: "service_principal",
         clientId: creds.clientId,
         clientSecret: creds.clientSecret,
@@ -386,6 +402,7 @@ export async function handleServicePrincipal(
     tenantId: string
     clientSecret?: string
     certificatePath?: string
+    cloud?: AzureCloud
   },
 ): Promise<Result> {
   const clientId = params.clientId?.trim()
@@ -393,8 +410,11 @@ export async function handleServicePrincipal(
   if (!clientId || !tenantId) {
     return { status: "failed", error: "A client ID and a tenant ID are required" }
   }
+  const cloudError = invalidCloud(params.cloud)
+  if (cloudError) return { status: "failed", error: cloudError }
   return signInServicePrincipal(
     newAttempt(params.blockId),
+    params.cloud ?? "public",
     {
       clientId,
       tenantId,
@@ -411,6 +431,7 @@ interface LoginFlow {
   readonly id: string
   readonly at: Attempt
   readonly dir: string
+  readonly cloud: AzureCloud
   readonly authType: AzureAuthType
   readonly startedAt: number
   readonly process: SpawnedProcess
@@ -432,11 +453,16 @@ export async function handleLoginStart(params: {
   blockId: string
   deviceCode: boolean
   tenantId?: string
+  cloud?: AzureCloud
 }) {
+  const cloudError = invalidCloud(params.cloud)
+  if (cloudError) return { error: cloudError }
+  const cloud = params.cloud ?? "public"
   const at = newAttempt(params.blockId)
   const dir = createConfigDir(params.blockId)
   let process: SpawnedProcess
   try {
+    await runtime.runPromise(setCloud({ configDir: dir }, cloud))
     process = await runtime.runPromise(
       spawnAz(
         { configDir: dir },
@@ -452,6 +478,7 @@ export async function handleLoginStart(params: {
     id: `azure-login-${++nextFlowId}`,
     at,
     dir,
+    cloud,
     authType: params.deviceCode ? "device_code" : "cli",
     startedAt: Date.now(),
     process,
@@ -505,7 +532,11 @@ export async function handleLoginPoll(
       flow.result = Promise.resolve(failed(azFailure(flow.stderr, "az login")))
     } else {
       flow.result = signInOrRelease(flow.at, flow.dir, () =>
-        finishSignIn(flow.at, { ctx: { configDir: flow.dir }, authType: flow.authType }, params),
+        finishSignIn(
+          flow.at,
+          { ctx: { configDir: flow.dir }, cloud: flow.cloud, authType: flow.authType },
+          params,
+        ),
       )
     }
     void flow.result.finally(() => flows.delete(flow.id))

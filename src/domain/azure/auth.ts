@@ -5,6 +5,7 @@ import { ENV_PREFIX_PATTERN } from "../env-prefix.ts"
 import { runAz, runAzJson, type AzContext } from "./cli.ts"
 import { decodeJwtPayload, principalFromClaims } from "./claims.ts"
 import type { AzurePrincipal } from "./claims.ts"
+import { AZ_CLOUD_NAMES, type AzureCloud } from "./cloud.ts"
 
 export interface AzureSubscription {
   readonly id: string
@@ -93,13 +94,8 @@ export const listAccounts = (ctx: AzContext) =>
 export const listTenants = (ctx: AzContext) =>
   runAzJson<{ value?: Array<{ tenantId?: string; displayName?: string; defaultDomain?: string }> }>(
     ctx,
-    [
-      "rest",
-      "--method",
-      "get",
-      "--url",
-      "https://management.azure.com/tenants?api-version=2022-12-01",
-    ],
+    // A URL without a host goes to the Resource Manager endpoint of az's active cloud.
+    ["rest", "--method", "get", "--url", "/tenants?api-version=2022-12-01"],
     { display: "az rest /tenants" },
   ).pipe(
     Effect.map((body) =>
@@ -141,6 +137,12 @@ export const principalFor = (ctx: AzContext, tenantId?: string) =>
     }
     return principal
   })
+
+/** Point the config dir's az at the cloud, so sign-in and every later az call use its endpoints. */
+export const setCloud = (ctx: AzContext, cloud: AzureCloud) =>
+  runAz(ctx, ["cloud", "set", "--name", AZ_CLOUD_NAMES[cloud]], {
+    display: "az cloud set",
+  }).pipe(Effect.asVoid)
 
 export const setSubscription = (ctx: AzContext, subscriptionId: string) =>
   runAz(ctx, ["account", "set", "--subscription", subscriptionId], {

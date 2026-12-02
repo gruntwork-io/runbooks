@@ -16,6 +16,7 @@ import { AutoCollapse, CollapseButton } from "@/components/mdx/_shared/component
 import { ProgressStep } from "@/components/mdx/_shared/components/ProgressStep"
 import { AzureAuthInstruction } from "./AzureAuthInstruction"
 import type { AzureAuthProps } from "./types"
+import { AZURE_CLOUDS, isAzureCloud } from "../../../../../src/domain/azure/cloud.ts"
 import { useAzureAuth } from "./hooks/useAzureAuth"
 import { detectionPlan, getStatusClasses, getStatusIconClasses, StatusIcon } from "./utils"
 import { AuthTabs } from "./components/AuthTabs"
@@ -42,6 +43,7 @@ function AzureAuthInteractive({
   id,
   title = "Azure Authentication",
   description,
+  cloud,
   tenantId,
   subscriptionId,
   requiredRoles,
@@ -59,6 +61,7 @@ function AzureAuthInteractive({
   const resolvedSubscriptionId = resolve(subscriptionId)?.trim() || undefined
   const rolesInvalid = invalidRequiredRoles(requiredRoles)
   const detectionInvalid = detectionPlan(detectCredentials).invalid
+  const cloudInvalid = cloud !== undefined && !isAzureCloud(cloud)
 
   const blockRef = useRef<HTMLDivElement>(null)
   const { isDuplicate, isNormalizedCollision, collidingId } = useComponentIdRegistry(
@@ -70,6 +73,7 @@ function AzureAuthInteractive({
 
   const auth = useAzureAuth({
     id,
+    cloud: cloudInvalid ? undefined : cloud,
     tenantId: resolvedTenantId,
     subscriptionId: resolvedSubscriptionId,
     requiredRoles: rolesInvalid ? undefined : requiredRoles,
@@ -100,10 +104,17 @@ function AzureAuthInteractive({
         severity: "error",
         message: "requiredRoles must be an array of { role, scope } objects",
       })
+    } else if (cloudInvalid) {
+      reportError({
+        componentId: id,
+        componentType: "AzureAuth",
+        severity: "error",
+        message: `cloud must be one of ${AZURE_CLOUDS.map((c) => `"${c}"`).join(", ")}`,
+      })
     } else {
       clearError(id)
     }
-  }, [id, isDuplicate, detectionInvalid, rolesInvalid, reportError, clearError])
+  }, [id, isDuplicate, detectionInvalid, rolesInvalid, cloudInvalid, reportError, clearError])
 
   // What an AI agent sees of this block and does to it, through the app's MCP
   // server: the same handlers as the block's detection prompt, sign-in tabs
@@ -126,7 +137,9 @@ function AzureAuthInteractive({
             : "pending",
     blockedBy: () => [
       ...(isDuplicate ? [`Duplicate block id "${id}"`] : []),
-      ...(detectionInvalid || rolesInvalid ? ["The block's configuration is invalid"] : []),
+      ...(detectionInvalid || rolesInvalid || cloudInvalid
+        ? ["The block's configuration is invalid"]
+        : []),
     ],
     needsHuman: () => {
       if (signingIn && auth.deviceCode) {
@@ -316,7 +329,7 @@ function AzureAuthInteractive({
         ref={blockRef}
         // The block shows no message for an invalid prop it reports, so the
         // error summary goes to the block
-        {...issueAnchor((detectionInvalid || rolesInvalid) && id)}
+        {...issueAnchor((detectionInvalid || rolesInvalid || cloudInvalid) && id)}
         data-fold="path"
         data-testid={id}
         className={`runbook-block relative rounded-sm border ${getStatusClasses(status)} mb-5 p-4`}

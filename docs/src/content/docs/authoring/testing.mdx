@@ -578,9 +578,11 @@ For an `<AzureAuth>` block, the test runner looks for a service principal in env
 
 The tenant and subscription come from the service principal's variables, then the block's `tenantId` and `subscriptionId` props, then `ARM_TENANT_ID` / `AZURE_TENANT_ID` and `ARM_SUBSCRIPTION_ID` / `AZURE_SUBSCRIPTION_ID`, then the Azure CLI's default account. `requiredRoles` isn't checked.
 
+`ARM_ENVIRONMENT` is set to the block's `cloud` (`public` by default). A `cloud` other than `public` or `usgovernment` fails the step.
+
 If neither is found, the step is skipped and every block that references it with `azureAuthId` is blocked.
 
-Unlike the app, the runner doesn't run `az login`: it uses an Azure CLI sign-in in place, sets no `AZURE_CONFIG_DIR` for a service principal, and doesn't set the `AZURE_PRINCIPAL_*` variables for a CLI sign-in.
+Unlike the app, the runner doesn't run `az login` or `az cloud set`: it uses an Azure CLI sign-in in place, in whichever cloud it's in, sets no `AZURE_CONFIG_DIR` for a service principal, and doesn't set the `AZURE_PRINCIPAL_*` variables for a CLI sign-in.
 
 ## Testing GitHubAuth blocks
 

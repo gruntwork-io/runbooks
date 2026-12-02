@@ -105,6 +105,7 @@ import {
 } from "./validation.ts"
 import { AUTH_BLOCK_TYPES, PR_BLOCK_TYPES } from "./blockTypes.ts"
 import { AZURE_AUTH_ENV_VARS } from "../../src/domain/exec/authEnv.ts"
+import { AZURE_CLOUDS, isAzureCloud } from "../../src/domain/azure/cloud.ts"
 import { unknownBlocksError } from "../../src/runbooks-version.ts"
 import type { ParsedComponent } from "../../src/domain/registry/executable.ts"
 import { errorMessage } from "../../src/errors/message.ts"
@@ -2282,6 +2283,15 @@ export class TestExecutor {
     const prefix = step.env_prefix ?? ""
     const creds: Record<string, string> = {}
 
+    const cloud = stringProp(block.props, "cloud") || "public"
+    if (!isAzureCloud(cloud)) {
+      result.passed = this.matchesExpectedStatus(step.expect, "fail")
+      result.actualStatus = "fail"
+      result.error = `cloud must be one of ${AZURE_CLOUDS.join(", ")}`
+      result.duration = Date.now() - start
+      return result
+    }
+
     const sp =
       this.findAzureServicePrincipal(prefix) ?? (prefix ? this.findAzureServicePrincipal("") : null)
     const cliDir = sp ? null : this.resolveAzureCliDir()
@@ -2335,6 +2345,7 @@ export class TestExecutor {
       creds["ARM_SUBSCRIPTION_ID"] = subscriptionId
       creds["AZURE_SUBSCRIPTION_ID"] = subscriptionId
     }
+    creds["ARM_ENVIRONMENT"] = cloud
 
     this.authBlockCredentials.set(block.id, creds)
 
