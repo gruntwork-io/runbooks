@@ -327,10 +327,11 @@ const openOverMcp =
       const home = yield* Effect.acquireRelease(Effect.sync(freshFolder), (made) =>
         Effect.sync(() => nodeFs.rmSync(made, { recursive: true, force: true })),
       )
+      const environment = { ...isolated(home), ...env }
       const transport = new StdioClientTransport({
         command: process.execPath,
         args: [MAIN, "mcp", folder],
-        env: { ...isolated(home), ...env },
+        env: environment,
         cwd: home,
         stderr: "pipe",
       })
@@ -358,5 +359,6 @@ const openOverMcp =
         client: mcpClientOf(mcp),
         session: opened.session,
         generated: path.join(working.value, opened.session, "generated"),
+        environment,
       })
     })

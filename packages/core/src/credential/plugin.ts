@@ -33,7 +33,7 @@
 import path from "node:path"
 import { Effect, Exit, Layer, Option, Redacted, Schema, Scope, Semaphore, Stream } from "effect"
 import { CredentialError, Requirement } from "@runbooks/blocks-core/contract"
-import { redactSecrets } from "../domain/vcs/redact.ts"
+import { MIN_SECRET_LENGTH, redactSecrets } from "../domain/vcs/redact.ts"
 import * as Wire from "../plugin/generated/credential.ts"
 import {
   type Method as WireMethod,
@@ -159,8 +159,6 @@ export const stringsIn = (value: unknown): ReadonlyArray<string> => {
   return found
 }
 
-/** A secret shorter than this is not looked for: so short a string turns up in ordinary text. */
-const MIN_SCANNED_SECRET = 8
 /** The most secrets one provider remembers to look for; the oldest go first. */
 const MAX_KNOWN_SECRETS = 256
 
@@ -253,7 +251,7 @@ export const openPluginProvider = (
     const name = `The ${plugin} credential plugin`
 
     const remember = (value: string) => {
-      if (value.length < MIN_SCANNED_SECRET) return
+      if (value.length < MIN_SECRET_LENGTH) return
       if (secrets.some((known) => Redacted.value(known) === value)) return
       secrets.push(Redacted.make(value))
       if (secrets.length > MAX_KNOWN_SECRETS) secrets.shift()

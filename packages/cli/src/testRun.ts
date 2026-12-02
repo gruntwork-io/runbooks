@@ -56,6 +56,7 @@ import {
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { GitClient } from "@runbooks/core/services/GitClient"
 import { errorMessage } from "@runbooks/core/errors/message"
+import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
 import type { AssertionReport, ExpectedStatus, StepReport, TestCaseReport } from "./contract.ts"
@@ -126,6 +127,8 @@ export interface CaseSession {
   readonly session: SessionId
   /** The session's `generated/` folder, where a file assertion's relative path resolves. */
   readonly generated: string
+  /** The environment the session's blocks read: the one its engine started with, the test case's `env` on top. */
+  readonly environment: Readonly<Record<string, string>>
 }
 
 /**
@@ -270,9 +273,13 @@ function waitingFor(blocker: Blocker): string {
 
 /**
  * What a block's status says it did, as a step's `actual`. `errors` are its
- * configuration's (`Session.configErrors`).
+ * configuration's (`Session.configErrors`); `environment` is the session's.
  */
-function endedAs(view: BlockView, errors: ReadonlyArray<string>): Ended {
+function endedAs(
+  view: BlockView,
+  errors: ReadonlyArray<string>,
+  environment: Session["environment"],
+): Ended {
   const { status } = view
   if (status === undefined)
     return errors.length > 0
@@ -310,7 +317,7 @@ function endedAs(view: BlockView, errors: ReadonlyArray<string>): Ended {
             view,
           }
         case "CredentialError":
-          return { actual: "fail", message: credentialFailure(error), view }
+          return { actual: "fail", message: credentialFailure(error, environment), view }
         case "TaskBlocked":
           return { actual: "blocked", message: `Waiting for ${error.by.join(", ")}`, view }
         case "PropError":
@@ -329,8 +336,14 @@ function endedAs(view: BlockView, errors: ReadonlyArray<string>): Ended {
  * outputs it reads), each value it reads is filled, its own form is, and
  * it shows. Otherwise what its status says keeps it from starting.
  */
-function readiness(view: BlockView, errors: ReadonlyArray<string>): Ended {
-  return view.actions.includes("run") ? { actual: "ready", view } : endedAs(view, errors)
+function readiness(
+  view: BlockView,
+  errors: ReadonlyArray<string>,
+  environment: Session["environment"],
+): Ended {
+  return view.actions.includes("run")
+    ? { actual: "ready", view }
+    : endedAs(view, errors, environment)
 }
 
 /**
@@ -376,6 +389,8 @@ interface Session {
   readonly invalidInputs: InvalidInputs
   /** Each block the test case's `inputs` name, given a value or left empty. */
   readonly named: ReadonlySet<BlockId>
+  /** CaseSession's: no credential error a step quotes shows a value of it. */
+  readonly environment: Readonly<Record<string, string>>
 }
 
 /**
@@ -463,7 +478,11 @@ const settleCredential = (s: Session, block: BlockId, millis: number) =>
  * bound, a block still looking for a login or checking one it found says
  * which, and the bound.
  */
-function credentialEnded({ view, why }: Settled, errors: ReadonlyArray<string>): Ended {
+function credentialEnded(
+  { view, why }: Settled,
+  errors: ReadonlyArray<string>,
+  environment: Session["environment"],
+): Ended {
   const state = view.credential?._tag
   const doing =
     why !== "timedOut"
@@ -473,7 +492,7 @@ function credentialEnded({ view, why }: Settled, errors: ReadonlyArray<string>):
         : state === "Confirming"
           ? "confirming the login it found"
           : undefined
-  if (doing === undefined) return endedAs(view, errors)
+  if (doing === undefined) return endedAs(view, errors, environment)
   return {
     actual: "running",
     message: `The block was still ${doing} at the end of the step's ${CREDENTIAL_WAIT_MILLIS / 1000}-second wait.`,
@@ -504,10 +523,12 @@ type CredentialFailure = Extract<
 
 /**
  * A credential block's error, as a step's message. The credential client
- * has taken out of it each secret it knows.
+ * scrubs only the secrets it was handed, and a provider may quote a value
+ * it read from the environment, so every value of the block's environment
+ * is redacted here too. A run's CI log is often public.
  */
-function credentialFailure(error: CredentialFailure): string {
-  return `${error.kind}: ${error.message}`
+function credentialFailure(error: CredentialFailure, environment: Session["environment"]): string {
+  return redactSecrets(`${error.kind}: ${error.message}`, Object.values(environment))
 }
 
 /**
@@ -532,11 +553,11 @@ function signedIn(ended: Ended, expect: ExpectedStatus): Ended {
  * `skip`. A login it found and passed over, as one its provider refused,
  * counts as none; the step's message says why it was passed over.
  */
-function noLogin(view: BlockView): Ended {
+function noLogin(view: BlockView, environment: Session["environment"]): Ended {
   const state = view.credential
   const why =
     state?._tag === "SignedOut" && state.lastError !== undefined
-      ? ` ${credentialFailure(state.lastError)}`
+      ? ` ${credentialFailure(state.lastError, environment)}`
       : ""
   return { actual: "skip", message: `No login was found to sign in with.${why}`, view }
 }
@@ -569,22 +590,25 @@ const runBlock = (
         if (after?._tag === "SignedOut" && after.lastError !== undefined)
           return {
             actual: "fail",
-            message: credentialFailure(after.lastError),
+            message: credentialFailure(after.lastError, s.environment),
             view: checked.view,
           } satisfies Ended
-        return signedIn(credentialEnded(checked, errors), expect)
+        return signedIn(credentialEnded(checked, errors, s.environment), expect)
       }
       // As today's runner: with no login to find, the step is skipped.
-      if (state === "SignedOut") return noLogin(looked.view)
-      return signedIn(credentialEnded(looked, errors), expect)
+      if (state === "SignedOut") return noLogin(looked.view, s.environment)
+      return signedIn(credentialEnded(looked, errors, s.environment), expect)
     }
     if (expect === "skip") return { actual: "skip" } satisfies Ended
     if (target?.kind === "display" || node?.class === "display")
-      return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors)
+      return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors, s.environment)
     // An external block never runs: its step, which expects blocked or ready, reads it.
     if (target?.kind === "external") {
       const shows = node?.class === "task" ? yield* showing(s, node, block, expect) : undefined
-      return shows ?? readiness(yield* s.client.GetBlock({ session: s.session, block }), errors)
+      return (
+        shows ??
+        readiness(yield* s.client.GetBlock({ session: s.session, block }), errors, s.environment)
+      )
     }
     if (step.set_outputs !== undefined) {
       const fieldOf = fieldOfOutput(s.registry, node)
@@ -612,7 +636,11 @@ const runBlock = (
     const result = yield* s.client.RunBlock({ session: s.session, block })
     switch (result._tag) {
       case "Submitted":
-        return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors)
+        return endedAs(
+          yield* s.client.GetBlock({ session: s.session, block }),
+          errors,
+          s.environment,
+        )
       case "AwaitingApproval":
         return { actual: "fail", message: "The run waits for an approval no one can give." }
       case "Refused": {
@@ -622,7 +650,11 @@ const runBlock = (
           case "Misconfigured":
             return { actual: "config_error", message: errors[0], view }
           case "Blocked":
-            return endedAs({ ...view, status: { _tag: "Blocked", by: reason.by } }, errors)
+            return endedAs(
+              { ...view, status: { _tag: "Blocked", by: reason.by } },
+              errors,
+              s.environment,
+            )
           case "NeedsInput":
             return { actual: "fail", message: `Needs input: ${reason.fields.join(", ")}`, view }
           case "NeedsReview":
@@ -635,7 +667,7 @@ const runBlock = (
             return { actual: "fail", message: "The block is already running.", view }
           // It passed, as a Finish with no final check does, and has nothing more to run.
           case "AlreadyDone":
-            return endedAs(view, errors)
+            return endedAs(view, errors, s.environment)
           // It hid after `showing` looked: as the app's, its button went before a click reached it.
           case "Hidden":
             return { actual: "hidden", message: "The block is hidden.", view }
@@ -646,7 +678,7 @@ const runBlock = (
       }
       case "Started": {
         const { view, why } = yield* settle(s, block, s.timeout)
-        const ended = endedAs(view, errors)
+        const ended = endedAs(view, errors, s.environment)
         if (why === "timedOut")
           return {
             ...ended,
@@ -1070,7 +1102,7 @@ const expandedEnv = (env: Readonly<Record<string, string>>, folder: string) =>
 const engineFor = <R extends Registry>(
   options: RunOptions<R>,
   folder: string,
-  env: Readonly<Record<string, string>>,
+  environment: Readonly<Record<string, string>>,
   envPrefixes: ReadonlyMap<BlockId, string>,
 ) =>
   serveEngine({
@@ -1078,7 +1110,7 @@ const engineFor = <R extends Registry>(
     appVersion: options.appVersion,
     workingFolders: path.join(folder, "working"),
     stateFolders: path.join(folder, "state"),
-    processEnvironment: { ...options.env, ...env },
+    processEnvironment: environment,
     // As today's runner: the test file's `timeout` setting, which `settle` keeps, limits every step.
     blockTimeLimits: "ignore",
     // As today's runner: a test's inputs reach each block that reads them, with no Submit.
@@ -1151,7 +1183,8 @@ const openInProcess =
       const folder = yield* Effect.acquireRelease(fs.mkdtemp("runbooks-test-"), (dir) =>
         Effect.ignore(fs.rm(dir, { recursive: true, force: true })),
       )
-      const engine = yield* Layer.build(engineFor(options, folder, env, envPrefixes))
+      const environment = { ...options.env, ...env }
+      const engine = yield* Layer.build(engineFor(options, folder, environment, envPrefixes))
       const client = yield* makeInProcessClient("person").pipe(Effect.provide(engine))
       const opened = yield* client.OpenSession({ path: loaded.file })
       if (opened._tag === "Invalid")
@@ -1178,6 +1211,7 @@ const openInProcess =
         client: caseClientOf(client),
         session,
         generated: path.join(folder, "working", session, "generated"),
+        environment,
       })
     })
 
@@ -1205,7 +1239,7 @@ export const runCase = <R extends Registry, E, Q>(
     if (Result.isFailure(env)) return yield* failedCase(test.name, started, env.failure)
     const opened = yield* open(env.success, envPrefixesOf(test))
     if (Result.isFailure(opened)) return yield* failedCase(test.name, started, opened.failure)
-    const { client, session, generated } = opened.success
+    const { client, session, generated, environment } = opened.success
     const configErrors = new Map(
       (yield* client.GetDocument({ session })).blocks.flatMap((block) =>
         block._tag === "Misconfigured"
@@ -1246,6 +1280,7 @@ export const runCase = <R extends Registry, E, Q>(
       named: new Set(
         Object.keys(test.inputs ?? {}).map((key) => toBlockId(key.slice(0, key.indexOf(".")))),
       ),
+      environment,
     }
 
     const implicit = test.steps === undefined || test.steps === null || test.steps.length === 0
