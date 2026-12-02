@@ -59,7 +59,7 @@ case "${1:-} ${2:-}" in
     ;;
   "pr create")
     shift 2
-    base=main head=""
+    base=main head="" title="" body=""
     while [ $# -gt 0 ]; do
       case "$1" in
         --base)
@@ -70,9 +70,22 @@ case "${1:-} ${2:-}" in
           head=$2
           shift 2
           ;;
+        --title)
+          title=given
+          shift 2
+          ;;
+        --body)
+          body=given
+          shift 2
+          ;;
         *) shift ;;
       esac
     done
+    # As gh with no terminal: it can't prompt for either.
+    if [ -z "$title" ] || [ -z "$body" ]; then
+      echo 'must provide `--title` and `--body` (or `--fill` or `fill-first` or `--fillverbose`) when not running interactively' >&2
+      exit 1
+    fi
     origin=$(git remote get-url origin)
     if ! git --git-dir="$origin" rev-parse -q --verify "refs/heads/$head" >/dev/null; then
       echo "pull request create failed: GraphQL: Head ref must be a branch (createPullRequest)" >&2
