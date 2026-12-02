@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import { useSyncExternalStore } from "react"
-import type { BlockView, FieldView } from "@runbooks/core/protocol"
+import { type BlockView, type FieldView, ValueLine } from "@runbooks/core/protocol"
 import type { FieldValue } from "./formView.tsx"
 import { installDom } from "./testDom.ts"
 
@@ -63,14 +63,16 @@ function lateEngine(first: ReadonlyArray<FieldView>, sections: ReadonlyArray<Sec
   let logged = 0
   const listeners = new Set<() => void>()
   const sent: Array<Readonly<Record<string, FieldValue>>> = []
+  const partsSent: Array<unknown> = []
   const waiting: Array<(effect: Effect.Effect<number | undefined>) => void> = []
   const subscribe = (listener: () => void) => {
     listeners.add(listener)
     return () => listeners.delete(listener)
   }
-  const enter = (values: Readonly<Record<string, FieldValue>>) =>
+  const enter = (values: Readonly<Record<string, FieldValue>>, parts?: unknown) =>
     Effect.callback<number | undefined>((resume) => {
-      sent.push(values)
+      if (parts === undefined) sent.push(values)
+      else partsSent.push(parts)
       waiting.push(resume)
     })
   function Page() {
@@ -92,6 +94,8 @@ function lateEngine(first: ReadonlyArray<FieldView>, sections: ReadonlyArray<Sec
     })
   return {
     sent,
+    /** What was typed over parts, each `SetValues.parts` sent. */
+    partsSent,
     waiting: () => waiting.length,
     page: () => render(<Page />),
     /** Answers the oldest `SetValues` not yet answered, with the event its values logged. */
@@ -899,7 +903,7 @@ describe("FormView's sections and resets", () => {
   })
 })
 
-describe("FormView's linked defaults", () => {
+describe("FormView's templates as today's chips", () => {
   /** A field that holds its linked default as written, as the engine sends it. */
   const linked = (
     name: string,
@@ -908,68 +912,160 @@ describe("FormView's linked defaults", () => {
     rest: Partial<Omit<FieldView, "name" | "type">> = {},
   ) => field(name, type, { default: written, linkedDefault: true, value: shown(written), ...rest })
   const group = (name: string) => screen.getByRole("group", { name })
+  /** A template's lines, as the engine sends them (`FieldView.parts`). */
+  const lines = (...each: ReadonlyArray<unknown>): NonNullable<FieldView["parts"]> =>
+    Schema.decodeUnknownSync(Schema.Array(ValueLine))(each)
+  const text = (value: string) => ({ _tag: "Text", text: value })
+  const part = (key: string, label: string, written: string, state: unknown) => ({
+    _tag: "Part",
+    key,
+    label,
+    written,
+    state,
+  })
+  const ready = (value: string) => ({ _tag: "Ready", value: { _tag: "Shown", value } })
+  const typedIn = (value: string) => ({ _tag: "Entered", value: { _tag: "Shown", value } })
+  const project = (state: unknown) =>
+    part("inputs.ProjectName", "Project Name", "{{ .ProjectName }}", state)
+  const BUCKET = "{{ .ProjectName }}-state"
+  const bucket = (state: unknown, rest: Partial<Omit<FieldView, "name" | "type">> = {}) =>
+    linked("BucketName", "string", BUCKET, {
+      parts: lines({ value: [project(state), text("-state")] }),
+      ...rest,
+    })
+  /** A chip: the button, link or box a part draws, by its look (`data-state`). */
+  const chips = (name: string) =>
+    Array.from(group(name).querySelectorAll("[data-state]"), (chip) => [
+      chip.getAttribute("data-state"),
+      chip instanceof HTMLInputElement ? chip.value : chip.textContent,
+    ])
 
-  it("draws what a linked default comes to, not its {{ }}, with the default as written below it", () => {
-    lateEngine([
-      linked("BucketName", "string", "{{ .ProjectName }}-state", {
-        resolvedValue: shown("acme-state"),
-      }),
-    ]).page()
-    const bucket = group("Bucket Name")
-    expect(bucket.textContent).toBe("acme-state")
+  it("draws a linked default's text and a grey chip for each part, with what it comes to, and the template on hover", () => {
+    lateEngine([bucket(ready("acme"))]).page()
+    const value = group("Bucket Name")
+    expect(value.textContent).toBe("acme-state")
+    expect(value.title).toBe(BUCKET)
+    expect(chips("Bucket Name")).toEqual([["linked", "acme"]])
+    const chip = inside(value).getByRole("button", { name: "Project Name: acme" })
+    expect(chip.title).toBe("Project Name: The value of Project Name. Click to enter a value.")
+    // Today's look: a mono chip with the link icon, in a box a text box's size.
+    expect(chip.className).toContain("font-mono")
+    expect(chip.className).toContain("bg-muted")
+    expect(chip.querySelector("svg")).not.toBeNull()
     expect(screen.queryByRole("textbox", { name: "Bucket Name" })).toBeNull()
-    // It describes the value, which a screen reader says on reaching it.
-    expect(
-      screen.getByRole("group", {
-        name: "Bucket Name",
-        description: "Default: {{ .ProjectName }}-state",
-      }),
-    ).toBe(bucket)
-    // In the page's text, after the value, where a keyboard or screen reader reaches it.
-    const written = screen.getByText("{{ .ProjectName }}-state")
-    expect(written.parentElement?.textContent).toBe("Default: {{ .ProjectName }}-state")
-    expect(bucket.compareDocumentPosition(written) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     // It holds its default, so it has no Reset.
     expect(screen.queryByRole("button", { name: "Reset Bucket Name to its default" })).toBeNull()
   })
 
-  it("draws what it waits for until it comes to a value", async () => {
-    const waiting = "Waits for create-account to run: the default reads its output account_id."
-    const written = "acme-{{ .outputs.create_account.account_id }}"
-    const engine = lateEngine([
-      linked("AccountAlias", "string", written, { unresolved: [waiting] }),
-    ])
+  it("draws a part that waits as a yellow chip naming the output it reads, then grey with its value", async () => {
+    const written = "acme-{{ .outputs.make_id.account_id }}"
+    const alias = (state: unknown) =>
+      linked("AccountAlias", "string", written, {
+        parts: lines({
+          value: [
+            text("acme-"),
+            part("outputs.make_id.account_id", "make_id.account_id", written.slice(5), state),
+          ],
+        }),
+      })
+    const engine = lateEngine([alias({ _tag: "Waiting", block: "make_id", key: "account_id" })])
     engine.page()
-    expect(group("Account Alias").textContent).toBe(waiting)
-    await engine.show([
-      linked("AccountAlias", "string", written, { resolvedValue: shown("acme-123456789012") }),
-    ])
-    expect(group("Account Alias").textContent).toBe("acme-123456789012")
+    expect(group("Account Alias").textContent).toBe("acme-make_id.account_id")
+    expect(chips("Account Alias")).toEqual([["waiting", "make_id.account_id"]])
+    const waiting = group("Account Alias").querySelector("[data-state=waiting]")
+    expect(waiting?.className).toContain("bg-warning-muted")
+    expect(waiting?.getAttribute("title")).toBe(
+      "make_id.account_id: Waiting for make_id to run. Click to enter a value.",
+    )
+    await engine.show([alias(ready("123456789012"))])
+    expect(chips("Account Alias")).toEqual([["linked", "123456789012"]])
   })
 
-  it("draws a list's items and a map's entries a line each, and a value that uses a sensitive one as hidden", () => {
+  it("types over one part, kept on Enter and shown at once, dropped on Escape; its reset links it again, and the field's Reset the whole value", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([bucket(ready("acme"))])
+    engine.page()
+    // Escape drops what was typed.
+    await user.click(
+      inside(group("Bucket Name")).getByRole("button", { name: "Project Name: acme" }),
+    )
+    const typing = box("Value for Project Name")
+    expect(globalThis.document.activeElement).toBe(typing)
+    await user.keyboard("zzz{Escape}")
+    expect(engine.partsSent).toEqual([])
+    expect(chips("Bucket Name")).toEqual([["linked", "acme"]])
+    // Enter keeps it: sent as that part's, and shown in its place before the engine answers.
+    await user.click(
+      inside(group("Bucket Name")).getByRole("button", { name: "Project Name: acme" }),
+    )
+    await user.keyboard("web{Enter}")
+    expect(engine.partsSent).toEqual([
+      { BucketName: [{ key: "inputs.ProjectName", value: "web" }] },
+    ])
+    expect(chips("Bucket Name")).toEqual([["entered", "web"]])
+    expect(box("Value for Project Name").className).toContain("bg-info-muted")
+    const fieldReset = () =>
+      screen.queryByRole("button", { name: "Reset Bucket Name to its default" })
+    expect(fieldReset()).not.toBeNull()
+    // A view from before the answer keeps it.
+    await engine.answer()
+    await engine.show([bucket(ready("acme"))])
+    expect(chips("Bucket Name")).toEqual([["entered", "web"]])
+    await engine.show([bucket(typedIn("web"))], 1)
+    expect(chips("Bucket Name")).toEqual([["entered", "web"]])
+    // Its own reset links the part again.
+    await user.click(screen.getByRole("button", { name: "Reset Project Name" }))
+    expect(engine.partsSent.at(-1)).toEqual({
+      BucketName: [{ key: "inputs.ProjectName", value: null }],
+    })
+    await engine.answer()
+    await engine.show([bucket(ready("acme"))], 2)
+    expect(chips("Bucket Name")).toEqual([["linked", "acme"]])
+    // The field's Reset links the whole value again, as its default as written.
+    await engine.show([bucket(typedIn("web"))], 2)
+    await user.click(fieldReset()!)
+    expect(engine.sent.at(-1)).toEqual({ BucketName: BUCKET })
+  })
+
+  it("draws a list's items and a map's entries a line each, and a part that reads a secret as its label, typed over in a box that starts empty", async () => {
+    const user = userEvent.setup()
     lateEngine([
-      linked("Repositories", "list", ["github.com/{{ .ProjectName }}/modules"], {
-        resolvedValue: shown(["github.com/acme/modules", "github.com/acme/live"]),
+      linked("Repositories", "list", ["github.com/{{ .ProjectName }}/modules", "shared"], {
+        parts: lines(
+          { value: [text("github.com/"), project(ready("acme")), text("/modules")] },
+          { value: [text("shared")] },
+        ),
       }),
       linked(
         "Tags",
         "map",
         { "{{ .ProjectName }}:Team": "DevOps" },
         {
-          resolvedValue: shown({ "acme:Team": "DevOps", Environment: "dev" }),
+          parts: lines({ key: [project(ready("acme")), text(":Team")], value: [text("DevOps")] }),
         },
       ),
       linked("Endpoint", "string", "https://ci:{{ .token }}@example.com", {
-        resolvedValue: { _tag: "Hidden" },
+        parts: lines({
+          value: [
+            text("https://ci:"),
+            part("inputs.token", "Token", "{{ .token }}", {
+              _tag: "Ready",
+              value: { _tag: "Hidden" },
+            }),
+            text("@example.com"),
+          ],
+        }),
       }),
     ]).page()
-    const lines = (name: string) =>
-      Array.from(group(name).querySelectorAll("span"), (line) => line.textContent)
-    expect(lines("Repositories")).toEqual(["github.com/acme/modules", "github.com/acme/live"])
-    expect(lines("Tags")).toEqual(["acme:Team: DevOps", "Environment: dev"])
-    expect(group("Endpoint").textContent).toBe("Hidden: it uses a sensitive value.")
-    expect(group("Endpoint").textContent).not.toContain("example.com")
+    const each = (name: string) =>
+      Array.from(group(name).firstElementChild?.children ?? [], (line) => line.textContent)
+    expect(each("Repositories")).toEqual(["github.com/acme/modules", "shared"])
+    expect(each("Tags")).toEqual(["acme:Team: DevOps"])
+    expect(group("Endpoint").textContent).toBe("https://ci:Token@example.com")
+    await user.click(inside(group("Endpoint")).getByRole("button", { name: /^Token: / }))
+    const secret = group("Endpoint").querySelector("input")
+    expect(secret?.type).toBe("password")
+    expect(secret?.value).toBe("")
   })
 
   it("holds a list's or a map's linked default when its value is an equal copy, as a decoded view gives it", () => {
@@ -980,13 +1076,13 @@ describe("FormView's linked defaults", () => {
         default: hosts,
         linkedDefault: true,
         value: shown([...hosts]),
-        resolvedValue: shown(["acme.example.com"]),
+        parts: lines({ value: [project(ready("acme")), text(".example.com")] }),
       }),
       field("Tags", "map", {
         default: tags,
         linkedDefault: true,
         value: shown({ ...tags }),
-        resolvedValue: shown({ "acme:Team": "DevOps" }),
+        parts: lines({ key: [project(ready("acme")), text(":Team")], value: [text("DevOps")] }),
       }),
     ]).page()
     expect(group("Hosts").textContent).toBe("acme.example.com")
@@ -995,14 +1091,71 @@ describe("FormView's linked defaults", () => {
     expect(screen.queryByRole("textbox", { name: "Tags" })).toBeNull()
   })
 
+  it("draws a value typed with {{ }} as chips once the person leaves its box, and keeps the box while they type; a list's keeps its editor", async () => {
+    const user = userEvent.setup()
+    const typed = "Hello {{ .Name | upper }}"
+    const greeting = (rest: Partial<Omit<FieldView, "name" | "type">> = {}) =>
+      field("Greeting", "string", rest)
+    const rendered = greeting({
+      value: shown(typed),
+      parts: lines({
+        value: [part(`=${typed}`, "Based on Name", typed, ready("Hello WORLD"))],
+      }),
+    })
+    const hosts = field("Hosts", "list", {
+      value: shown(["{{ .Name }}.example.com"]),
+      parts: lines({
+        value: [part("inputs.Name", "Name", "{{ .Name }}", ready("web")), text(".example.com")],
+      }),
+    })
+    const engine = lateEngine([greeting(), hosts])
+    engine.page()
+    expect(box("Hosts")).toBeDefined()
+    await user.click(box("Greeting"))
+    await user.paste(typed)
+    expect(engine.sent).toEqual([{ Greeting: typed }])
+    await engine.answer()
+    await engine.show([rendered, hosts], 1)
+    // Still in the box: it stays one.
+    expect(box("Greeting").value).toBe(typed)
+    await user.tab()
+    expect(group("Greeting").textContent).toBe("Hello WORLD")
+    expect(chips("Greeting")).toEqual([["linked", "Hello WORLD"]])
+    // Its X clears it for a value of the person's own, in a box.
+    await user.click(inside(group("Greeting")).getByRole("button", { name: "Clear linked value" }))
+    expect(engine.sent.at(-1)).toEqual({ Greeting: "" })
+    expect(box("Greeting").value).toBe("")
+  })
+
+  it("draws no part of the template a field held while its Reset waits for the engine", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([
+      field("BucketName", "string", {
+        default: BUCKET,
+        linkedDefault: true,
+        value: shown("{{ .ProjectName }}-own"),
+        parts: lines({ value: [project(ready("acme")), text("-own")] }),
+      }),
+    ])
+    engine.page()
+    expect(group("Bucket Name").textContent).toBe("acme-own")
+    await user.click(screen.getByRole("button", { name: "Reset Bucket Name to its default" }))
+    expect(engine.sent).toEqual([{ BucketName: BUCKET }])
+    expect(group("Bucket Name").textContent).toBe("")
+    await engine.answer()
+    await engine.show([bucket(ready("acme"))], 1)
+    expect(group("Bucket Name").textContent).toBe("acme-state")
+  })
+
   it("clears for a value of the person's own, and Reset links it again at once", async () => {
     const user = userEvent.setup()
-    const written = "{{ .ProjectName }}-state"
     const engine = lateEngine([
-      linked("BucketName", "string", written, { resolvedValue: shown("acme-state") }),
-      linked("Replicas", "int", "{{ .Count }}", { resolvedValue: shown(3) }),
+      bucket(ready("acme")),
+      linked("Replicas", "int", "{{ .Count }}", {
+        parts: lines({ value: [part("inputs.Count", "Count", "{{ .Count }}", ready("3"))] }),
+      }),
       linked("Hosts", "list", ["{{ .ProjectName }}.example.com"], {
-        resolvedValue: shown(["acme.example.com"]),
+        parts: lines({ value: [project(ready("acme")), text(".example.com")] }),
       }),
     ])
     engine.page()
@@ -1024,20 +1177,18 @@ describe("FormView's linked defaults", () => {
     expect(engine.sent.at(-1)).toEqual({ Hosts: [] })
     // The engine's view of the person's value: it comes to nothing linked.
     const own = field("BucketName", "string", {
-      default: written,
+      default: BUCKET,
       linkedDefault: true,
       value: shown("mine"),
     })
     const emptied = field("Replicas", "int", { default: "{{ .Count }}", linkedDefault: true })
     await engine.show([own, emptied])
     await user.click(screen.getByRole("button", { name: "Reset Bucket Name to its default" }))
-    expect(engine.sent.at(-1)).toEqual({ BucketName: written })
-    // Linked again before the engine answers, with nothing to show until its view does.
+    expect(engine.sent.at(-1)).toEqual({ BucketName: BUCKET })
+    // Linked again before the engine answers, with no part to draw until its view holds it.
     expect(screen.queryByRole("textbox", { name: "Bucket Name" })).toBeNull()
     expect(group("Bucket Name").textContent).toBe("")
-    await engine.show([
-      linked("BucketName", "string", written, { resolvedValue: shown("acme-state") }),
-    ])
+    await engine.show([bucket(ready("acme"))])
     expect(group("Bucket Name").textContent).toBe("acme-state")
   })
 
@@ -1101,12 +1252,24 @@ describe("FormView's linked defaults", () => {
       field("ProjectName", "string", { default: "acme", value: shown("acme") }),
       linked("Region", "string", "{{ .outputs.whoami.region }}", {
         readOnly: "locked",
-        resolvedValue: shown("eu-west-1"),
+        parts: lines({
+          value: [
+            part(
+              "outputs.whoami.region",
+              "whoami.region",
+              "{{ .outputs.whoami.region }}",
+              ready("eu-west-1"),
+            ),
+          ],
+        }),
       }),
     ]).page()
     expect(box("Bucket Name").value).toBe("mine")
     expect(box("Project Name").value).toBe("acme")
     expect(group("Region (locked)").textContent).toBe("eu-west-1")
     expect(screen.queryByRole("button", { name: "Clear linked value" })).toBeNull()
+    // Its chip can't be typed over.
+    expect(chips("Region (locked)")).toEqual([["linked", "eu-west-1"]])
+    expect(inside(group("Region (locked)")).queryByRole("button")).toBeNull()
   })
 })

@@ -399,10 +399,13 @@ export function BlockFrame({
           )
         }
   // As `ask`, for a form's values, which instruction mode takes too; it ends with the answer's sequence.
-  const enter = (values: Extract<ViewRequest, { readonly _tag: "SetValues" }>["values"]) =>
+  const enter = (
+    values: Extract<ViewRequest, { readonly _tag: "SetValues" }>["values"],
+    parts?: Extract<ViewRequest, { readonly _tag: "SetValues" }>["parts"],
+  ) =>
     block.id === undefined
       ? Effect.succeed(undefined)
-      : Effect.flatMap(following.enter(block.id, values), (entered) =>
+      : Effect.flatMap(following.enter(block.id, values, parts), (entered) =>
           Effect.sync(() => {
             setSaid(entered.said)
             return entered.sequence
