@@ -31,9 +31,10 @@ import {
   type SpawnSyncOptionsWithStringEncoding,
 } from "node:child_process"
 import nodePath from "node:path"
-import { Deferred, Effect, Option } from "effect"
+import { Effect, Option } from "effect"
 import type { PathNotRead } from "@runbooks/blocks-core/contract"
 import { errorMessage } from "@runbooks/core/errors/message"
+import { oneReadAtATime } from "./oneReadAtATime.ts"
 
 /** Names never overwritten: the Electron and Node runtime keep them. */
 const PROTECTED_KEYS = new Set<string>(["PWD", "OLDPWD", "SHLVL", "_"])
@@ -391,9 +392,6 @@ export interface LivePath {
   readonly runEnvironment: Effect.Effect<Readonly<Record<string, string | undefined>>>
 }
 
-/** What the askers of one read wait for: why PATH is the one from before, if it is. */
-type Answer = Deferred.Deferred<Option.Option<PathNotRead>>
-
 /**
  * Keeps `env`'s PATH current with the login shell's, as each ask reads it
  * (`readLoginShellPath`, unless a test gives `read`).
@@ -406,10 +404,6 @@ export function makeLivePath({
 }: ShellHost & { readonly read?: typeof readLoginShellPath }): LivePath {
   const log = (line: string) => write(`shell-env: ${line}`)
   let added = false
-  /** The read running, by what its askers wait for, if one is. */
-  let running: Answer | undefined
-  /** The read asked for while one runs, which starts when it ends, if one was. */
-  let queued: Answer | undefined
 
   /** One read: adds the folders it found to the end of `env`'s PATH, or keeps PATH and says why. */
   const readOnce = (): Promise<Option.Option<PathNotRead>> =>
@@ -435,35 +429,14 @@ export function makeLivePath({
       },
     )
 
-  /** Runs the read `answer`'s askers wait for, then the one queued during it, if one was. */
-  const start = (answer: Answer): void => {
-    running = answer
-    // readOnce never rejects: a failed read is an answer.
-    void readOnce().then((notRead) => {
-      Deferred.doneUnsafe(answer, Effect.succeed(notRead))
-      running = queued
-      queued = undefined
-      if (running !== undefined) start(running)
-    })
-  }
-
-  /** What an ask waits for: the read queued after the one running, or else one it starts. */
-  const ask = (): Answer => {
-    if (running === undefined) {
-      const answer: Answer = Deferred.makeUnsafe()
-      start(answer)
-      return answer
-    }
-    queued ??= Deferred.makeUnsafe()
-    return queued
-  }
+  // readOnce never rejects: a failed read is an answer.
+  const ask = oneReadAtATime(readOnce)
 
   return {
     refresh: () => {
       if (platform !== "win32") ask()
     },
-    freshPath:
-      platform === "win32" ? Effect.succeedNone : Effect.suspend(() => Deferred.await(ask())),
+    freshPath: platform === "win32" ? Effect.succeedNone : Effect.suspend(ask),
     runEnvironment: Effect.sync(() => (added ? { PATH: env.PATH } : {})),
   }
 }

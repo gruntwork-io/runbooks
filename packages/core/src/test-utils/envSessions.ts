@@ -58,6 +58,7 @@ import {
 } from "../engine/protocol.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { collectOutput, ProcessSpawner } from "../services/ProcessSpawner.ts"
+import { SystemTrust, type SystemTrustShape } from "../services/SystemTrust.ts"
 import { testCredentialProviders } from "./TestCredentialProviders.ts"
 import { testSettingsStore } from "./TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "./TestLayer.ts"
@@ -365,6 +366,8 @@ export const withEnvSession = <A>(
     readonly formValues?: FormValues
     /** The prefix each credential block asks the environment under first (`EngineOptions.envPrefixes`). */
     readonly envPrefixes?: ReadonlyMap<BlockId, string>
+    /** What reads the system's trust store again, as the app's main gives it: none, unless given. */
+    readonly systemTrust?: SystemTrustShape
   },
   use: UseEnvSession<A>,
 ): Promise<A> => {
@@ -461,6 +464,9 @@ export const withEnvSession = <A>(
           ...(setup.envPrefixes === undefined ? {} : { envPrefixes: setup.envPrefixes }),
         }),
       ),
+      setup.systemTrust === undefined
+        ? (effect) => effect
+        : Effect.provideService(SystemTrust, setup.systemTrust),
       Effect.provide(setup.providers ?? testCredentialProviders({}, [])),
       Effect.provide(setup.settings ?? testSettingsStore()),
       Effect.provide(makeTestBoilerplate()),

@@ -37,6 +37,7 @@ import { loadRunbook } from "../document/load.ts"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { GitClient } from "../services/GitClient.ts"
+import { SystemTrust } from "../services/SystemTrust.ts"
 import { Trash } from "../services/Trash.ts"
 import {
   AbsolutePath,
@@ -387,10 +388,25 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           if (kept === undefined) yield* store.forget(expired)
           else yield* Effect.logWarning(`Session ${expired} was kept: ${kept}`)
         }
-        const network = Effect.map(settings.get, ({ settings: { caBundleFile, proxy } }) => ({
-          caBundleFile: Option.fromNullOr(caBundleFile),
-          proxy: Option.fromNullOr(proxy),
-        }))
+        // Where the entry point reads the system's trust store again: the app's main.
+        const systemTrust = yield* Effect.serviceOption(SystemTrust)
+        const rereadTrust = Option.match(systemTrust, {
+          onNone: () => Effect.void,
+          onSome: ({ reread }) => Effect.asVoid(reread),
+        })
+        // A plugin gets main's file once a read found more to trust, else the setting's.
+        const network = Effect.gen(function* () {
+          const {
+            settings: { caBundleFile, proxy },
+          } = yield* settings.get
+          const found = Option.isSome(systemTrust)
+            ? yield* systemTrust.value.caBundleFile
+            : Option.none<string>()
+          return {
+            caBundleFile: Option.orElse(found, () => Option.fromNullOr(caBundleFile)),
+            proxy: Option.fromNullOr(proxy),
+          }
+        })
         const agents = Effect.map(
           settings.get,
           ({ settings: { agentAccess, confirmAgentRuns } }) => ({
@@ -703,6 +719,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             providerEnvironment: (envNames) =>
               providerEnvironment(base, options.processEnvironment, envNames),
             network,
+            rereadTrust,
             agents,
             resume: Option.map(saved, (found) => resumeOf(document, registry, found)),
             previousFinished: Option.map(previousFinished, (finished) => ({

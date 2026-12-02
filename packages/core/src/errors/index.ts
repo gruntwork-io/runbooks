@@ -63,6 +63,11 @@ export class GitHubApiError extends Data.TaggedError("GitHubApiError")<{
   readonly status: number
   readonly message: string
   readonly kind?: VcsTransportErrorKind | undefined
+  /**
+   * Why the system's trust store was not read again before this "tls"
+   * failure was given (`withTrustReread`), when the read failed.
+   */
+  readonly trustNotRead?: string | undefined
 }> {}
 
 // GitLab
@@ -70,6 +75,11 @@ export class GitLabApiError extends Data.TaggedError("GitLabApiError")<{
   readonly status: number
   readonly message: string
   readonly kind?: VcsTransportErrorKind | undefined
+  /**
+   * Why the system's trust store was not read again before this "tls"
+   * failure was given (`withTrustReread`), when the read failed.
+   */
+  readonly trustNotRead?: string | undefined
 }> {}
 
 // Git

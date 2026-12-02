@@ -18,13 +18,14 @@ import type { ForgeApiError, ForgeClientShape } from "../../services/ForgeClient
 import { GitHubClient } from "../../services/GitHubClient.ts"
 import { GitLabClient } from "../../services/GitLabClient.ts"
 import { ProcessSpawner } from "../../services/ProcessSpawner.ts"
+import { SystemTrust, type SystemTrustShape } from "../../services/SystemTrust.ts"
 import { detectCliCredentials, detectGhConfigHosts } from "../github/auth.ts"
 import {
   detectCliCredentialsForHost,
   detectConfigHosts,
   mayAutoSendGlabToken,
 } from "../gitlab/auth.ts"
-import { certificateFailureText, quoted } from "../vcs/forge-failure.ts"
+import { certificateFailureText, quoted, withTrustReread } from "../vcs/forge-failure.ts"
 import { type GitAuthServices, makeGitProvider, type TokenCheck } from "./provider.ts"
 import { cutHost, type GitProvider, PROVIDER_LABELS } from "./request.ts"
 
@@ -35,10 +36,16 @@ import { cutHost, type GitProvider, PROVIDER_LABELS } from "./request.ts"
  * device code polled with.
  */
 const refusalOf =
-  (provider: GitProvider, host: string, secret?: string) =>
+  (provider: GitProvider, host: string, trust: Option.Option<SystemTrustShape>, secret?: string) =>
   (error: ForgeApiError): CredentialError => {
     const at = `${PROVIDER_LABELS[provider]} at ${cutHost(host)}`
-    const certificate = certificateFailureText(error, at, "Check again or sign in again", secret)
+    const certificate = certificateFailureText(
+      error,
+      at,
+      "Check again or sign in again",
+      trust,
+      secret,
+    )
     if (certificate !== undefined)
       return new CredentialError({ kind: "tlsError", message: certificate })
     const said = quoted(error.message, secret)
@@ -69,7 +76,10 @@ const checked = (validation: {
 /**
  * The app's `git` provider: tokens checked over the network, GitHub's
  * device flow, and gh's and glab's logins, each CLI run with the
- * provider's environment, never the app's own.
+ * provider's environment, never the app's own. A call to the host that
+ * fails on a certificate no authority Runbooks trusts signed is tried once
+ * more after the system's trust store is read again, where the entry point
+ * gives `SystemTrust` (`withTrustReread`).
  */
 export const gitCredentialProvider: Effect.Effect<
   InProcessProvider,
@@ -81,6 +91,7 @@ export const gitCredentialProvider: Effect.Effect<
   const spawner = yield* ProcessSpawner
   const files = yield* FileSystem
   const { platform } = yield* Environment
+  const trust = yield* Effect.serviceOption(SystemTrust)
   /** The CLI readers' services: the app's spawner and files, and the provider's environment. */
   const asProvider = (environment: Readonly<Record<string, string>>) =>
     Layer.mergeAll(
@@ -95,22 +106,20 @@ export const gitCredentialProvider: Effect.Effect<
   const services: GitAuthServices = {
     check: (provider, host, token) => {
       const forge: ForgeClientShape<ForgeApiError> = provider === "github" ? github : gitlab
-      return forge
-        .validateToken(Redacted.value(token), host)
-        .pipe(
-          Effect.map(checked),
-          Effect.mapError(refusalOf(provider, host, Redacted.value(token))),
-        )
+      return withTrustReread(trust, forge.validateToken(Redacted.value(token), host)).pipe(
+        Effect.map(checked),
+        Effect.mapError(refusalOf(provider, host, trust, Redacted.value(token))),
+      )
     },
     deviceFlow: Option.some({
       start: (clientId, scopes, host) =>
-        github
-          .startOAuthDeviceFlow(clientId, [...scopes], host)
-          .pipe(Effect.mapError(refusalOf("github", host))),
+        withTrustReread(trust, github.startOAuthDeviceFlow(clientId, [...scopes], host)).pipe(
+          Effect.mapError(refusalOf("github", host, trust)),
+        ),
       poll: (clientId, deviceCode, host) =>
-        github
-          .pollOAuthToken(clientId, deviceCode, host)
-          .pipe(Effect.mapError(refusalOf("github", host, deviceCode))),
+        withTrustReread(trust, github.pollOAuthToken(clientId, deviceCode, host)).pipe(
+          Effect.mapError(refusalOf("github", host, trust, deviceCode)),
+        ),
     }),
     cliToken: (provider, host, environment) =>
       (provider === "github"

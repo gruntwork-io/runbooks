@@ -57,6 +57,7 @@ import type { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import type { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import type { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import type { SessionCipher } from "@runbooks/core/services/SessionCipher"
+import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/SystemTrust"
 import type { Trash } from "@runbooks/core/services/Trash"
 import { SessionStore } from "@runbooks/core/sessionStore"
 import { SettingsStore } from "@runbooks/core/settings"
@@ -105,6 +106,13 @@ export interface AppEngineOptions {
    * Absent: GetCustomCa reads the file the settings name.
    */
   readonly customCa?: Stream.Stream<CustomCaView>
+  /**
+   * What reads the OS trust store again: main's trust (`MainTrust`). The
+   * engine reads it on a sign-in block's Check again, and GitAuth's provider
+   * and the pull request blocks after a certificate failure. Absent: none
+   * reads it again.
+   */
+  readonly systemTrust?: SystemTrustShape
   /**
    * Whether the app is packaged: Electron's `app.isPackaged`, which no
    * environment changes. A packaged app's credential blocks sign in through
@@ -227,4 +235,8 @@ export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed |
     (engine) => (options.trash === undefined ? engine : Layer.provide(engine, options.trash)),
     (engine) =>
       options.remoteRunbooks === undefined ? engine : Layer.provide(engine, options.remoteRunbooks),
+    (engine) =>
+      options.systemTrust === undefined
+        ? engine
+        : Layer.provide(engine, Layer.succeed(SystemTrust, options.systemTrust)),
   )

@@ -17,22 +17,26 @@ import {
 } from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { Deferred, Effect, Fiber, Option, Stream } from "effect"
+import { Cause, Deferred, Effect, Fiber, Option, Schema, Stream } from "effect"
+import { BlockId } from "@runbooks/blocks-core/contract"
 import {
   CA_BUNDLE_ENV_VARS,
   MAX_CUSTOM_CA_BYTES,
   NO_CUSTOM_CA,
   parseCustomCa,
 } from "@runbooks/core/domain/system/customCa"
+import { SpawnError, SystemCaReadError } from "@runbooks/core/errors"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { appEngine } from "../engine.ts"
 import {
   BUNDLE_FILE,
+  type ColdRead,
   type MainTrust,
   makeMainTrust,
   NOTHING_TRUSTED,
+  PLUGIN_BUNDLE_PREFIX,
   serveCustomCa,
   trustedFrom,
   type TrustTls,
@@ -45,6 +49,7 @@ const CA = new X509Certificate(readFileSync(CA_FILE)).toString()
 const CA_NAME = "Runbooks TLS Test Fixture CA"
 const LEAF_FILE = path.join(FIXTURES, "localhost-cert.pem")
 const KEY_FILE = path.join(FIXTURES, "ca-key.pem")
+const LEAF_KEY_FILE = path.join(FIXTURES, "localhost-key.pem")
 /** Main trusting the fixture CA, read from its file. */
 const CA_TRUSTED = trustedFrom(CA_FILE, parseCustomCa(readFileSync(CA_FILE)))
 const DEFAULT = "-----BEGIN CERTIFICATE-----\nDEFAULT\n-----END CERTIFICATE-----\n"
@@ -72,10 +77,13 @@ const fakeTls = () => {
   return tls satisfies TrustTls
 }
 
-const trusting = (env: Record<string, string | undefined> = {}) => {
+/** A cold read for tests that never read the OS store again: it fails, as a read can. */
+const NO_COLD_READ: ColdRead = Effect.fail(new SystemCaReadError({ message: "no store here" }))
+
+const trusting = (env: Record<string, string | undefined> = {}, coldRead = NO_COLD_READ) => {
   const tls = fakeTls()
   const logged: string[] = []
-  const trust = makeMainTrust({ bundle, tls, env, log: (line) => logged.push(line) })
+  const trust = makeMainTrust({ bundle, tls, env, log: (line) => logged.push(line), coldRead })
   return { tls, logged, trust, env }
 }
 
@@ -364,5 +372,263 @@ describe("the custom CA setting", () => {
       `The custom CA ${key} is not trusted: The file has no certificates. Choose the CA's certificate, not a key.`,
     )
     expect(tls.installed).toEqual([DEFAULT, SYSTEM])
+  })
+})
+
+describe("the OS trust store, read again", () => {
+  /** A stand-in for the cold read of the OS store: what `store` holds when each read starts. */
+  const coldStore = (store: string[]) => {
+    const reads = { count: 0 }
+    const coldRead: ColdRead = Effect.sync(() => {
+      reads.count += 1
+      return [...store]
+    })
+    return { reads, coldRead }
+  }
+
+  it("trusts a certificate installed in the store after start, in main and in the bundle runs get", async () => {
+    const store = [SYSTEM]
+    const { coldRead } = coldStore(store)
+    const { tls, logged, trust } = trusting({}, coldRead)
+    trust.trustCustom(CA_TRUSTED)
+    store.push(CORP)
+    expect(tls.installed).toEqual([DEFAULT, SYSTEM, CA])
+    expect(await Effect.runPromise(trust.reread)).toEqual(Option.none())
+    expect(tls.installed).toEqual([DEFAULT, SYSTEM, CORP, CA])
+    expect(readFileSync(bundle, "utf8")).toContain(CORP.trim())
+    expect(logged).toContain("installSystemTrust: defaults=1 system=2 extra=1")
+  })
+
+  it("gives the credential plugins a file of what the reads found, with the custom CA's: a new one for each new set, none while they find nothing new", async () => {
+    const store = [SYSTEM]
+    const { trust } = trusting({}, coldStore(store).coldRead)
+    const forPlugins = () => Effect.runPromise(trust.caBundleFile)
+    const reread = () => Effect.runPromise(trust.reread)
+    expect(await forPlugins()).toEqual(Option.none())
+    await reread()
+    expect(await forPlugins()).toEqual(Option.none())
+    // No custom CA set: what the read found alone.
+    store.push(CORP)
+    await reread()
+    const first = Option.getOrThrow(await forPlugins())
+    expect(path.dirname(first)).toBe(path.dirname(bundle))
+    expect(readFileSync(first, "utf8")).toBe(`${CORP.trim()}\n`)
+    await reread()
+    expect(await forPlugins()).toEqual(Option.some(first))
+    trust.trustCustom(CA_TRUSTED)
+    const second = Option.getOrThrow(await forPlugins())
+    expect(second).not.toBe(first)
+    expect(readFileSync(second, "utf8")).toBe(`${CA.trim()}\n${CORP.trim()}\n`)
+    // Gone from the store: the plugins get the setting's file again.
+    store.pop()
+    await reread()
+    expect(await forPlugins()).toEqual(Option.none())
+  })
+
+  it("removes the plugins' files an earlier run wrote, and nothing else, at start", () => {
+    const folderOf = path.dirname(bundle)
+    const stale = path.join(folderOf, `${PLUGIN_BUNDLE_PREFIX}3.pem`)
+    const other = path.join(folderOf, `${PLUGIN_BUNDLE_PREFIX}notes.txt`)
+    writeFileSync(stale, CORP)
+    writeFileSync(other, "")
+    trusting()
+    expect(existsSync(stale)).toBe(false)
+    expect(existsSync(other)).toBe(true)
+  })
+
+  it("leaves the plugins the file they have when the set comes to more than they read", async () => {
+    const { trust, logged } = trusting({}, coldStore([SYSTEM, CORP]).coldRead)
+    const huge = `-----BEGIN CERTIFICATE-----\n${"A".repeat(MAX_CUSTOM_CA_BYTES)}\n-----END CERTIFICATE-----\n`
+    trust.trustCustom({ ...CA_TRUSTED, pems: [huge] })
+    await Effect.runPromise(trust.reread)
+    expect(await Effect.runPromise(trust.caBundleFile)).toEqual(Option.none())
+    expect(logged).toContain(
+      `The CA certificates for the credential plugins come to more than ${MAX_CUSTOM_CA_BYTES} bytes, which they refuse: they keep the ones they have.`,
+    )
+  })
+
+  it("keeps trusting what the store held at start, though a later read no longer finds it", async () => {
+    const store: string[] = []
+    const { tls, trust } = trusting({}, coldStore(store).coldRead)
+    expect(await Effect.runPromise(trust.reread)).toEqual(Option.none())
+    expect(tls.installed).toEqual([DEFAULT, SYSTEM])
+  })
+
+  it("runs one read at a time: the asks made while one runs share the one read queued after it", async () => {
+    const store = [SYSTEM]
+    const gates: Array<Deferred.Deferred<void>> = []
+    const coldRead: ColdRead = Effect.suspend(() => {
+      const gate = Deferred.makeUnsafe<void>()
+      gates.push(gate)
+      const held = [...store]
+      return Effect.as(Deferred.await(gate), held)
+    })
+    const { tls, trust } = trusting({}, coldRead)
+    const first = Effect.runFork(trust.reread)
+    expect(gates).toHaveLength(1)
+    // Installed while the first read runs, which may have missed it.
+    store.push(CORP)
+    const overlapping = [1, 2, 3].map(() => Effect.runFork(trust.reread))
+    expect(gates).toHaveLength(1)
+    await Effect.runPromise(Deferred.succeed(gates[0] as Deferred.Deferred<void>, undefined))
+    expect(await Effect.runPromise(Fiber.join(first))).toEqual(Option.none())
+    expect(tls.installed).toEqual([DEFAULT, SYSTEM])
+    expect(gates).toHaveLength(2)
+    await Effect.runPromise(Deferred.succeed(gates[1] as Deferred.Deferred<void>, undefined))
+    const answers = await Promise.all(
+      overlapping.map((fiber) => Effect.runPromise(Fiber.join(fiber))),
+    )
+    expect(answers).toEqual([Option.none(), Option.none(), Option.none()])
+    expect(gates).toHaveLength(2)
+    expect(tls.installed).toEqual([DEFAULT, SYSTEM, CORP])
+  })
+
+  it.each([
+    [
+      "fails",
+      new SystemCaReadError({ message: "cold system-CA read exited with code 1" }),
+      "cold system-CA read exited with code 1",
+    ],
+    ["doesn't finish in time", new Cause.TimeoutError(), "the read didn't finish in time"],
+    [
+      "can't start",
+      new SpawnError({ command: "/opt/Runbooks/runbooks", cause: new Error("spawn EACCES") }),
+      "Runbooks couldn't start itself to read it: spawn EACCES",
+    ],
+  ])("keeps the trust from before when the read %s, and says why", async (_, error, why) => {
+    const { tls, logged, trust } = trusting({}, Effect.fail(error))
+    trust.trustCustom(CA_TRUSTED)
+    const before = readFileSync(bundle, "utf8")
+    expect(await Effect.runPromise(trust.reread)).toEqual(Option.some({ message: why }))
+    expect(tls.installed).toEqual([DEFAULT, SYSTEM, CA])
+    expect(readFileSync(bundle, "utf8")).toBe(before)
+    expect(logged).toContain(`The system's trust store was not read again: ${why}`)
+  })
+
+  it("keeps the trust from before when Node refuses a certificate the read found, says so in words, and still trusts a custom CA after", async () => {
+    const BAD = "-----BEGIN CERTIFICATE-----\nBAD\n-----END CERTIFICATE-----\n"
+    const { tls, logged, trust } = trusting({}, Effect.succeed([SYSTEM, BAD]))
+    const setCAs = tls.setDefaultCACertificates
+    tls.setDefaultCACertificates = (certs) => {
+      if (certs.includes(BAD)) throw new Error("Invalid certificate")
+      setCAs(certs)
+    }
+    // An answer, not a rejection (which would throw here): Check again's call goes on to detect.
+    expect(await Effect.runPromise(trust.reread)).toEqual(
+      Option.some({ message: "a certificate in it couldn't be trusted: Invalid certificate" }),
+    )
+    expect(tls.installed).toEqual([DEFAULT, SYSTEM])
+    expect(logged).toContain(
+      "The system's trust store was not read again: a certificate in it couldn't be trusted: Invalid certificate",
+    )
+    trust.trustCustom(CA_TRUSTED)
+    expect(tls.installed).toEqual([DEFAULT, SYSTEM, CA])
+  })
+
+  /** The app's engine as main builds it, with `trust` as main's, over `environment`. */
+  const appEngineWith = (trust: MainTrust, environment: Record<string, string> = {}) =>
+    appEngine({
+      boilerplate: { path: "/app/resources/bin/boilerplate", whenMissing: "Reinstall." },
+      boilerplateWasm: {
+        folder: "/app/resources/wasm",
+        whenMissing: "Reinstall.",
+        worker: "/app/main/wasmWorker.js",
+      },
+      userData: path.join(folder, "user data"),
+      legacySettings: path.join(folder, "user data"),
+      appVersion: "0.31.0",
+      processEnvironment: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", ...environment },
+      customCa: trust.changes,
+      // As main gives it.
+      systemTrust: trust,
+      packaged: true,
+      plugins: {
+        binDir: "/app/resources/bin",
+        lockFile: "/app/resources/plugins.lock",
+        whenMissing: "Reinstall.",
+      },
+      sessionCipher: testSessionCipher({ key: 1 }),
+    })
+
+  // Its sign-in block reads only the APP_ variables, which the engine's environment hasn't unless given.
+  const PREFIXED = path.resolve(
+    import.meta.dir,
+    "../../../../blocks/git-auth/testdata/prefixed/runbook.mdx",
+  )
+
+  /** Opens and trusts `runbook`, then gives its `github` block's first state and how to act on it. */
+  const openedGithub = Effect.gen(function* () {
+    const person = yield* makeInProcessClient("person")
+    const opened = yield* person.OpenSession({ path: PREFIXED })
+    if (opened._tag !== "Opened") throw new Error(opened.errors.map((e) => e.message).join())
+    const { session, trust: runbookTrust } = opened.session
+    const block = { session, block: Schema.decodeSync(BlockId)("github") }
+    yield* person.TrustSession({ session, hash: runbookTrust.hash })
+    const first = yield* person.WaitForBlock({ ...block, timeoutMillis: 5000 })
+    return { person, block, first: first.block.credential }
+  })
+
+  it("is read again by a sign-in block's Check again, so main trusts a certificate installed since start", async () => {
+    const store = [SYSTEM]
+    const { reads, coldRead } = coldStore(store)
+    const { tls, trust } = trusting({}, coldRead)
+    const states = await Effect.runPromise(
+      Effect.gen(function* () {
+        const { person, block, first } = yield* openedGithub
+        store.push(CORP)
+        const readsBefore = reads.count
+        const acted = yield* person.ActOnCredential({ ...block, action: { _tag: "CheckAgain" } })
+        const again = yield* person.WaitForBlock({ ...block, timeoutMillis: 5000 })
+        return {
+          first: first?._tag,
+          acted,
+          again: again.block.credential?._tag,
+          readsBefore,
+        }
+      }).pipe(Effect.scoped, Effect.provide(appEngineWith(trust))),
+    )
+    expect(states).toEqual({
+      first: "SignedOut",
+      acted: { _tag: "Accepted" },
+      again: "SignedOut",
+      readsBefore: 0,
+    })
+    expect(reads.count).toBe(1)
+    expect(tls.installed).toEqual([DEFAULT, SYSTEM, CORP])
+  })
+
+  it("is read again by GitAuth's provider as appEngine builds it, when a token's check meets an untrusted certificate", async () => {
+    // A GitHub Enterprise API whose certificate no authority this process trusts.
+    const standIn = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      tls: { key: readFileSync(LEAF_KEY_FILE), cert: readFileSync(LEAF_FILE) },
+      fetch: () => Response.json({ login: "octocat" }),
+    })
+    try {
+      const { reads, coldRead } = coldStore([SYSTEM])
+      const { trust } = trusting({}, coldRead)
+      const state = await Effect.runPromise(
+        Effect.map(openedGithub, ({ first }) => first).pipe(
+          Effect.scoped,
+          Effect.provide(
+            appEngineWith(trust, {
+              APP_GH_HOST: standIn.url.host,
+              APP_GH_ENTERPRISE_TOKEN: "fake-github-token-0002",
+            }),
+          ),
+        ),
+      )
+      // One read, after the check's certificate failure, then the check once more, and the app's words.
+      expect(reads.count).toBe(1)
+      expect(state?._tag).toBe("SignedOut")
+      const lastError = state?._tag === "SignedOut" ? state.lastError : undefined
+      expect(lastError?.kind).toBe("tlsError")
+      expect(lastError?.message).toStartWith(
+        `GitHub at ${standIn.url.host}: its certificate isn't signed by an authority Runbooks trusts. Add your organization's CA certificate with Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux, or install it in the system's trust store, then Check again or sign in again. Error: unable to verify the first certificate (UNABLE_TO_VERIFY_LEAF_SIGNATURE)`,
+      )
+    } finally {
+      void standIn.stop(true)
+    }
   })
 })

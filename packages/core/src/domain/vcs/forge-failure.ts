@@ -2,11 +2,21 @@
  * A forge call's failure as the person reads it, wherever one is shown:
  * GitAuth's sign-in and the pull request block's request. `quoted` is the
  * error's own words, fit to show; `certificateFailureText` says what a
- * certificate failure means and how to fix it.
+ * certificate failure means and how to fix it, where it is read;
+ * `withTrustReread` tries a call that failed on an untrusted chain once
+ * more, after the system's trust store is read again.
+ *
+ * Where the words are read is told by `SystemTrust`, which only the app's
+ * main gives: the app, with its menus, its Check again and a trust store
+ * it reads again; or, with none, `runbooks test` and `runbooks mcp`, whose
+ * Bun reads NODE_EXTRA_CA_CERTS when it starts and has neither.
  */
+import { Effect, Option } from "effect"
 import { cutText } from "../../cut-text.ts"
 import { INVISIBLE_CHARACTER } from "../../document/invisible.ts"
+import { GitHubApiError, GitLabApiError } from "../../errors/index.ts"
 import type { ForgeApiError } from "../../services/ForgeClient.ts"
+import type { SystemTrustShape } from "../../services/SystemTrust.ts"
 import { redactSecrets } from "./redact.ts"
 
 /** The most of an error's own words a message quotes: a host's answer can be a whole page. */
@@ -79,28 +89,93 @@ export const CUSTOM_CA_ITEM =
   "Custom CA Certificate…, in the Runbooks menu on macOS or the Help menu on Windows and Linux"
 
 /**
+ * How `runbooks test` and `runbooks mcp` take a CA certificate: Bun reads
+ * NODE_EXTRA_CA_CERTS when it starts, and trusts the file's certificates
+ * beside its own roots (as Node does). They have no Custom CA setting, and
+ * no Check again.
+ */
+const HEADLESS_CA = "Set NODE_EXTRA_CA_CERTS to your organization's CA certificate file"
+
+/** The step that tries again in `runbooks test` and `runbooks mcp`. */
+const HEADLESS_RETRY = "run it again"
+
+/**
  * What a forge call that failed on the host's certificate means, and how
  * to fix it, for `classifyTlsError`'s two certificate kinds: "tls", a chain
  * no authority Runbooks trusts signed, which adding the authority fixes;
  * and "server-cert", a certificate that is itself wrong, which no added
- * authority fixes. `at` names the host, as "GitLab at gitlab.example.com",
- * and `retry` is the step that tries again once it is fixed, such as "run
- * this block again". The error's own words follow, `quoted` with `secret`,
- * what the call sent. Undefined for any other failure.
+ * authority fixes. `at` names the host, as "GitLab at gitlab.example.com".
+ *
+ * Where `trust` is the app's (`SystemTrust`), the authority goes in with
+ * the Custom CA setting or in the system's trust store, then `retry`, the
+ * app's step that tries again, such as "Check again or sign in again".
+ * When the store could not be read again before the failure was given
+ * (`trustNotRead`), a certificate installed there is trusted only after a
+ * restart, and the words say so. Where there is none (`runbooks test`,
+ * `runbooks mcp`), it goes in NODE_EXTRA_CA_CERTS, then "run it again":
+ * those words name no menu and no Check again.
+ *
+ * The error's own words follow, `quoted` with `secret`, what the call
+ * sent. Undefined for any other failure.
  */
 export const certificateFailureText = (
   error: ForgeApiError,
   at: string,
   retry: string,
+  trust: Option.Option<SystemTrustShape>,
   secret?: string,
 ): string | undefined => {
+  const said = quoted(error.message, secret)
+  const again = Option.isSome(trust) ? retry : HEADLESS_RETRY
   switch (error.kind) {
-    case "tls":
-      return `${at}: its certificate isn't signed by an authority Runbooks trusts. Add your organization's CA certificate with ${CUSTOM_CA_ITEM}, then ${retry}. Error: ${quoted(error.message, secret)}`
+    case "tls": {
+      const untrusted = `${at}: its certificate isn't signed by an authority Runbooks trusts.`
+      if (Option.isNone(trust)) return `${untrusted} ${HEADLESS_CA}, then ${again}. Error: ${said}`
+      return error.trustNotRead === undefined
+        ? `${untrusted} Add your organization's CA certificate with ${CUSTOM_CA_ITEM}, or install it in the system's trust store, then ${again}. Error: ${said}`
+        : `${untrusted} Add your organization's CA certificate with ${CUSTOM_CA_ITEM}, then ${again}. If you install it in the system's trust store instead, restart Runbooks: it couldn't read the store again (${quoted(error.trustNotRead, secret)}). Error: ${said}`
+    }
     case "server-cert":
-      return `${at}: its certificate is invalid: it has expired, isn't valid yet, was revoked or was issued for another host. Adding a CA certificate won't fix it: ask the host's administrator to fix its certificate, then ${retry}. Error: ${quoted(error.message, secret)}`
+      return `${at}: its certificate is invalid: it has expired, isn't valid yet, was revoked or was issued for another host. Adding a CA certificate won't fix it: ask the host's administrator to fix its certificate, then ${again}. Error: ${said}`
     case "network":
     case undefined:
       return undefined
   }
 }
+
+/** `error`, saying why the trust store was not read again before it was given. */
+const notReread = (error: ForgeApiError, trustNotRead: string): ForgeApiError => {
+  const fields = { status: error.status, message: error.message, kind: error.kind, trustNotRead }
+  return error._tag === "GitHubApiError" ? new GitHubApiError(fields) : new GitLabApiError(fields)
+}
+
+/**
+ * `call`, and once more if it fails on a chain no authority Runbooks
+ * trusts signed ("tls"), after `trust` reads the system's trust store
+ * again: a CA certificate installed there since Runbooks started is
+ * trusted then. A "tls" failure is the TLS handshake's, before the request
+ * was sent, so the second try repeats nothing the host saw. When the read
+ * failed, trust is as it was: the call isn't tried again, and its failure
+ * says why (`trustNotRead`). Any other failure, and every failure where
+ * nothing reads the store again (`trust` none: the CLI), is `call`'s own.
+ */
+export const withTrustReread = <A, R>(
+  trust: Option.Option<SystemTrustShape>,
+  call: Effect.Effect<A, ForgeApiError, R>,
+): Effect.Effect<A, ForgeApiError, R> =>
+  Option.match(trust, {
+    onNone: () => call,
+    onSome: ({ reread }) =>
+      call.pipe(
+        Effect.catchIf(
+          (error) => error.kind === "tls",
+          (error) =>
+            Effect.flatMap(reread, (notRead) =>
+              Option.match(notRead, {
+                onNone: () => call,
+                onSome: ({ message }) => Effect.fail(notReread(error, message)),
+              }),
+            ),
+        ),
+      ),
+  })

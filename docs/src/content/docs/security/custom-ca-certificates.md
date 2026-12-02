@@ -7,6 +7,8 @@ Some organizations sign their servers' certificates with a private certificate a
 
 Runbooks already trusts the CAs in your operating system's trust store. If your IT team installed the CA there, you don't need to do anything else. On macOS, the certificate must be set to **Always Trust** in Keychain Access. Add a custom CA certificate when you have the CA as a file instead.
 
+Runbooks reads the trust store when it starts, and again when you choose **Check again** on a sign-in block, or when a GitHub or GitLab sign-in, or a pull or merge request a block opens, fails on a certificate no authority it trusts signed, before it shows the error. So a CA installed there while Runbooks is running needs no restart. **Check again** on an AWS, Google Cloud or Azure sign-in block also reconnects the block with the CAs Runbooks found there. If Runbooks can't read the store again, the error says so, and a restart picks the CA up.
+
 ## Add a custom CA certificate
 
 1. Open **Custom CA Certificate…** from the **Runbooks** menu on macOS, or the **Help** menu on Windows and Linux. It is also in the **Menu** at the top right of the window, and you can type "certificate" in the command palette (<kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>K</kbd>).
@@ -21,6 +23,14 @@ Runbooks trusts the file's certificates in addition to the ones it already trust
 
 To stop trusting the certificate, open the dialog and click **Remove**.
 
+## `runbooks test` and `runbooks mcp`
+
+The `runbooks` command doesn't use the custom CA setting, and doesn't read the trust store again. Set `NODE_EXTRA_CA_CERTS` to your organization's CA certificate file in the environment you start it in: it trusts the file's certificates in addition to its own. A certificate error in `runbooks test` or `runbooks mcp` says so.
+
+```bash
+NODE_EXTRA_CA_CERTS=/path/to/corp-ca.pem runbooks test ./my-runbook
+```
+
 ## What uses it
 
 | Connection | Trusts the custom CA |
@@ -34,7 +44,7 @@ To stop trusting the certificate, open the dialog and click **Remove**.
 
 ## Environment variables for scripts
 
-While a custom CA certificate is set, Runbooks writes a bundle file with every certificate it trusts, yours included, to its app data directory. It points these variables at the bundle for every process it starts:
+While a custom CA certificate is set, Runbooks writes a bundle file with every certificate it trusts, yours included, to its app data directory, and writes it again when it reads the trust store again. It points these variables at the bundle for every process it starts:
 
 | Variable | Read by |
 |----------|---------|

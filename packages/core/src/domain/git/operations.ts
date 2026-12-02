@@ -14,11 +14,13 @@ import { GitHubClient } from "../../services/GitHubClient.ts"
 import { GitLabClient } from "../../services/GitLabClient.ts"
 import { Environment } from "../../services/Environment.ts"
 import { ProcessSpawner, wholeLines } from "../../services/ProcessSpawner.ts"
+import { SystemTrust } from "../../services/SystemTrust.ts"
 import { GitError, GitHubApiError, GitLabApiError } from "../../errors/index.ts"
 import { gitSpawnEnvIn } from "./env.ts"
 import { gitlabBaseUrlFromRemoteUrl } from "./gitlab-host.ts"
 import { gitCredentialUsername } from "./url.ts"
 import { gitRemoteOwnerRepo, parseGitRemoteUrl } from "./remote-url.ts"
+import { withTrustReread } from "../vcs/forge-failure.ts"
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -174,12 +176,16 @@ const toCommitIdentity = (user: {
  * machine has no git identity configured; never blocks PR creation. Any
  * failure (network, invalid token) resolves to undefined, and the commit
  * proceeds with whatever identity git already has. A GitLab token is checked
- * only at the instance origin names (gitlabInstanceForRepo).
+ * only at the instance origin names (gitlabInstanceForRepo). A check that
+ * fails on an untrusted certificate is tried once more after the system's
+ * trust store is read again (`withTrustReread`).
  */
 const resolveAuthor = (forge: ForgeClientShape<ForgeApiError>, token: string, host?: string) =>
-  forge.validateToken(token, host).pipe(
-    Effect.map((validation) => toCommitIdentity(validation.user)),
-    Effect.orElseSucceed(() => undefined),
+  Effect.flatMap(Effect.serviceOption(SystemTrust), (trust) =>
+    withTrustReread(trust, forge.validateToken(token, host)).pipe(
+      Effect.map((validation) => toCommitIdentity(validation.user)),
+      Effect.orElseSucceed(() => undefined),
+    ),
   )
 
 /**
@@ -412,7 +418,9 @@ const runGitSteps = (
  * Create a pull request by orchestrating: the shared git steps (branch, stage,
  * commit, push), then create the PR, with its labels, via the GitHub API.
  * Labels are best-effort: once the PR exists, GitHub's refusal of its labels
- * is reported as a progress warning and the PR is still returned.
+ * is reported as a progress warning and the PR is still returned. A create
+ * that fails on an untrusted certificate is tried once more after the
+ * system's trust store is read again (`withTrustReread`).
  */
 export const createPullRequest = (
   token: string,
@@ -444,7 +452,9 @@ export const createPullRequest = (
       labels: params.labels,
     }
 
-    const pr = yield* ghClient.createPullRequest(token, prParams, params.host).pipe(
+    const trust = yield* Effect.serviceOption(SystemTrust)
+    const created = ghClient.createPullRequest(token, prParams, params.host)
+    const pr = yield* withTrustReread(trust, created).pipe(
       Effect.mapError((e) =>
         e.status === 422 && /pull request already exists/i.test(e.message)
           ? new GitHubApiError({
@@ -466,7 +476,9 @@ export const createPullRequest = (
 /**
  * Create a merge request by orchestrating: the shared git steps (branch, stage,
  * commit, push), then create the MR via the GitLab API. Unlike GitHub, labels
- * are set inline on create (no separate add-labels call).
+ * are set inline on create (no separate add-labels call). A create that fails
+ * on an untrusted certificate is tried once more after the system's trust
+ * store is read again (`withTrustReread`).
  */
 export const createMergeRequest = (
   token: string,
@@ -501,7 +513,9 @@ export const createMergeRequest = (
       labels: params.labels,
     }
 
-    return yield* glClient.createPullRequest(token, mrParams, baseUrl).pipe(
+    const trust = yield* Effect.serviceOption(SystemTrust)
+    const created = glClient.createPullRequest(token, mrParams, baseUrl)
+    return yield* withTrustReread(trust, created).pipe(
       Effect.mapError((e) =>
         e.status === 409
           ? new GitLabApiError({

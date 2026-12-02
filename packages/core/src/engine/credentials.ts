@@ -43,6 +43,12 @@
  *   and keeps them while it is open: a settings change reopens nothing.
  *   CheckAgain opens it again if they have changed, as it does from
  *   Unavailable.
+ * - CheckAgain reads the system's trust store again first, where the entry
+ *   point reads it (`CredentialHost.rereadTrust`), in the call it starts,
+ *   then compares the CA bundle: a CA certificate installed there since the
+ *   app started is trusted by the detection after it, and a plugin whose
+ *   bundle the read changed (`SystemTrust.caBundleFile`) is opened again
+ *   with the new one.
  *
  * A provider call runs in a fiber of the session's scope, so closing the
  * session stops it, one at a time for each block. It moves the block only
@@ -174,8 +180,14 @@ export interface CredentialHost {
   /** What a provider runs with, for a block that declares `envNames` (`providerEnvironment`). */
   readonly environment: (envNames: ReadonlyArray<string>) => ProviderConfig["environment"]
   readonly store: CredentialStore
-  /** The CA bundle and proxy the settings hold now. */
+  /** The CA bundle and proxy a provider opens with now: the settings', or main's bundle after a read. */
   readonly network: Effect.Effect<ProviderNetwork>
+  /**
+   * Reads the system's trust store again, on CheckAgain (`SystemTrust`):
+   * nothing where the entry point gives none. It never fails: a read that
+   * failed left trust as it was.
+   */
+  readonly rereadTrust: Effect.Effect<void>
   /** A resumed session's saved logins, by block. */
   readonly resuming: ReadonlyMap<BlockId, SavedCredential>
 }
@@ -1021,9 +1033,15 @@ export function makeCredentials(
       return yield* lost
     })
 
-  const detect = (credential: Credential, open: OpenProvider) =>
+  /** Detects in a call of its own, after `before`: CheckAgain's trust read, and its reopen. */
+  const detect = (
+    credential: Credential,
+    open: OpenProvider,
+    before: Effect.Effect<void> = Effect.void,
+  ) =>
     start(credential, (turn) =>
       Effect.gen(function* () {
+        yield* before
         // Opened at the first call that needs it: a block waiting at its first source holds none.
         const opening = Effect.suspend(() => openFor(credential, open))
         const login = yield* resumed(credential, opening)
@@ -1324,25 +1342,38 @@ export function makeCredentials(
       return accepted
     })
 
+  /** Closes `credential`'s provider, if it has one open. */
+  const closeOpened = (credential: Credential) =>
+    Effect.suspend(() => {
+      const { opened } = credential
+      credential.opened = Option.none()
+      return Option.isSome(opened) ? Scope.close(opened.value.scope, Exit.void) : Effect.void
+    })
+
+  /**
+   * After the trust store is read again, closes `credential`'s provider if
+   * the CA bundle or proxy it opened with is no longer what one opens with:
+   * the detection after opens it again with them.
+   */
+  const reopenIfNetworkChanged = (credential: Credential) =>
+    Effect.gen(function* () {
+      yield* host.rereadTrust
+      const { opened } = credential
+      if (Option.isSome(opened) && !sameNetwork(opened.value.network, yield* host.network))
+        yield* closeOpened(credential)
+    })
+
   const checkAgain = (credential: Credential, open: OpenProvider) =>
     Effect.gen(function* () {
       yield* stop(credential)
-      const { opened } = credential
-      if (
-        Option.isSome(opened) &&
-        (credential.state?._tag === "Unavailable" ||
-          !sameNetwork(opened.value.network, yield* host.network))
-      ) {
-        yield* Scope.close(opened.value.scope, Exit.void)
-        credential.opened = Option.none()
-      }
+      if (credential.state?._tag === "Unavailable") yield* closeOpened(credential)
       yield* host.update((emit) => {
         const waited = credential.waiting !== undefined
         credential.waiting = undefined
         // A block that waited for a source's block is Detecting still: its walk starts over.
         if (!waited) move(credential, { _tag: "Detecting" }, emit)
       })
-      yield* detect(credential, open)
+      yield* detect(credential, open, reopenIfNetworkChanged(credential))
       return accepted
     })
 
