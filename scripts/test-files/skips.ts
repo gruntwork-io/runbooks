@@ -6,8 +6,9 @@
  *
  * - `writtenSkips` reads a test file and its runbook: each step that
  *   expects `skip` of a block whose class, in the registry, isn't
- *   "credential" is a problem. skips.test.ts runs it over every test file
- *   under testdata/ and blocks/<block>/testdata/.
+ *   "credential" is a problem. One a test never runs, such as a pull
+ *   request block, is expected `ready` or `blocked` instead. skips.test.ts
+ *   runs it over every test file under testdata/ and blocks/<block>/testdata/.
  * - `unwrittenSkips` reads a report of `runbooks test --output json`: a
  *   test with no steps runs each block once, and the runner skips a form
  *   the test's inputs don't name when it needs input, and an external
@@ -19,9 +20,9 @@
 import { readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
 import { Effect, Result } from "effect"
-import type { Registry } from "@runbooks/blocks-core/registry"
+import { type Registry, resolveNode } from "@runbooks/blocks-core/registry"
 import type { TestCaseReport } from "@runbooks/cli/contract"
-import { parseTestFile, type TestFile } from "@runbooks/cli/testFile"
+import { kindOf, parseTestFile, type TestFile } from "@runbooks/cli/testFile"
 import { configErrors } from "@runbooks/core/document/document"
 import { parseRunbook } from "@runbooks/core/document/parse"
 
@@ -40,6 +41,15 @@ export type SkipProblem =
       /** The block's tag, or undefined when the runbook has no such block. */
       readonly tag: string | undefined
     }
+  | {
+      /** A block a test never runs (`kindOf`'s "external"), such as a pull request block. */
+      readonly kind: "neverRuns"
+      readonly file: string
+      readonly test: string
+      readonly step: number
+      readonly block: string
+      readonly tag: string
+    }
   | { readonly kind: "unreadable"; readonly file: string; readonly why: string }
 
 /** What a problem says to the author, and what to change. */
@@ -52,6 +62,8 @@ export function skipMessage(problem: SkipProblem): string {
           : `<${problem.tag}> "${problem.block}", which isn't a sign-in block,`
       return `${problem.file}: test "${problem.test}", step ${problem.step}: expect: skip of ${what} doesn't run it and checks nothing. Run it with what it expects, leave it out of the steps, or, where it waits for a sign-in block that finds no login, expect blocked.`
     }
+    case "neverRuns":
+      return `${problem.file}: test "${problem.test}", step ${problem.step}: expect: skip of <${problem.tag}> "${problem.block}", which a test never runs, checks nothing. Expect ready, which checks that it would run, or, where it waits, blocked.`
     case "unreadable":
       return `${problem.file}: ${problem.why}`
   }
@@ -90,6 +102,18 @@ export function writtenSkips(
       // The block the runner runs for the step: the first with the id, as written or not.
       const node = blocks.find((b) => b.id === step.block || b.idAsWritten === step.block)
       if (node?.class === "credential") return []
+      const block = node === undefined ? undefined : resolveNode(registry, node)?.block
+      if (node !== undefined && block !== undefined && kindOf(block) === "external")
+        return [
+          {
+            kind: "neverRuns",
+            file,
+            test: test.name,
+            step: index + 1,
+            block: step.block,
+            tag: node.tag,
+          },
+        ]
       return [
         {
           kind: "notSignIn",
