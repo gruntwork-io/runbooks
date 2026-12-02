@@ -800,7 +800,7 @@ describe("Template's Generate", () => {
     expect(text).toBe('name = "main"\ncidr = "10.0.0.0/16"\n')
   })
 
-  it("reads the forms its inputsId names, then its own, which wins a name both have, and the outputs its files read, a sensitive one too", async () => {
+  it("reads the forms its inputsId names, then its own, a name both have the read form's, and the outputs its files read, a sensitive one too", async () => {
     const variables = await withSession(
       [
         '<Publish id="account" secret="s3cret" />',
@@ -822,14 +822,63 @@ describe("Template's Generate", () => {
         },
       },
     )
+    // net's own Environment is vpc's (the human's ruling of 2026-12-02, 2d: "the other block's value wins, read-only").
     expect(variables).toEqual({
       VpcName: "edge",
       CidrBlock: "10.0.0.0/16",
-      Environment: "dev",
-      inputs: { VpcName: "edge", CidrBlock: "10.0.0.0/16", Environment: "dev" },
+      Environment: "prod",
+      inputs: { VpcName: "edge", CidrBlock: "10.0.0.0/16", Environment: "prod" },
       // Not `account.account`: no file reads it.
       outputs: { account: { token: "s3cret" } },
     })
+  })
+
+  // The human's ruling of 2026-12-02 (2d): "Today's: the other block's value
+  // wins, read-only. Note: This is specifically to give the author of the
+  // runbook an ability to hard-wire values without an ability to overload by
+  // the operator."
+  it("shows a variable its form shares with a form its inputsId names as that form's value, read-only, and takes no value typed in it", async () => {
+    const [before, refused, after] = await withSession(
+      [
+        '<Template id="vpc" path="templates/vpc" />',
+        '<Template id="net" path="templates/net" inputsId="vpc" />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          const environment = (block: string) =>
+            Effect.map(s.view(block), ({ fields }) =>
+              fields?.find((field) => field.name === "Environment"),
+            )
+          yield* s.set("vpc", { Environment: "prod" })
+          const shown = yield* environment("net")
+          const typed = yield* s.client.SetValues({
+            session: s.session,
+            block: blockId("net"),
+            values: { Environment: "dev" },
+          })
+          yield* s.set("vpc", { Environment: "dev" })
+          return [shown, typed.rejected, yield* environment("net")] as const
+        }),
+      {
+        files: {
+          ...VPC,
+          "templates/net/boilerplate.yml":
+            "variables:\n  - name: Environment\n    default: staging\n",
+          "templates/net/net.tf": "{{ .Environment }}",
+        },
+      },
+    )
+    expect(before).toMatchObject({
+      value: { _tag: "Shown", value: "prod" },
+      readOnly: "inherited",
+      reviewed: true,
+    })
+    expect(before?.default).toBeUndefined()
+    expect(refused).toEqual({
+      Environment:
+        '"Environment" is read-only: its value comes from a form the block reads (`inputsId`).',
+    })
+    expect(after?.value).toEqual({ _tag: "Shown", value: "dev" })
   })
 
   it("fails with the renderer's reason, writing nothing, when the template cannot be rendered", async () => {

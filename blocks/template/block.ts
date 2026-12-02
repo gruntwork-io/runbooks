@@ -260,6 +260,8 @@ export const template = defineTask({
   effects: ["files"],
   outputs: () => ({}),
   fields: templateForm,
+  // A variable a form `inputsId` names has too is that form's, read-only (the human's ruling of 2026-12-02, 2d).
+  inheritsFields: true,
   paths: (p) => ({
     output:
       p.target === "worktree"

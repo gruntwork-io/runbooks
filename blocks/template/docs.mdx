@@ -62,7 +62,9 @@ resource "aws_vpc" "this" {
 
 {/* End of the props table. */}
 
-When a variable is in the template's own form and in a form `inputsId` names, the template's own form wins.
+{/* The human's ruling of 2026-12-02 (2d): "Today's: the other block's value wins, read-only. Note: This is specifically to give the author of the runbook an ability to hard-wire values without an ability to overload by the operator." */}
+
+When a variable is in the template's own form and in a form `inputsId` names, the other form's value wins: the template's field shows it read-only, marked "(inherited)", and that form shows its error. A runbook's author fixes a value this way, and the person changes it only in the form it comes from.
 
 The form's fields come from the `boilerplate.yml` in `path`'s folder, as an [Inputs](/authoring/blocks/inputs/) block's do. More on [what the template reads](#what-the-template-reads) (`inputsId`). [Blocks](/authoring/blocks/) covers `title`, `description` and `autoCollapse`, and [Show a block after another one's result](/authoring/blocks/showwhen/#show-a-block-after-another-ones-result) covers `showWhenBlock`.
 
@@ -127,7 +129,6 @@ The block shows the `boilerplate` command that renders the same files, with a `-
 - **A default that uses other values** uses only a value, an output, and `if`, `else if`, `else` and `end` with `eq` and `ne`, and shows what it comes to, as one value. The Inputs block's [list](/authoring/blocks/inputs/#whats-different-from-earlier-versions) has the rest.
 - **`target="worktree"` names its repository** with `repository`, rather than writing into the repository the page was showing.
 - **The template reads the outputs its files name**, and waits for them, rather than every output on the page.
-- **The template's own form wins** a variable it shares with a block `inputsId` names. Earlier versions showed the other block's value, read-only.
 - **A `boilerplate.yaml` works** as well as a `boilerplate.yml`.
 - **Files are text.** Runbooks reads a template's files as UTF-8 text, so a file's executable bit is lost, and a binary file doesn't come out as it went in.
 - **Update shows the files it removes.** Earlier versions removed a file an earlier Generate wrote that the next one didn't, without saying so. Now the block lists it as removed before Update removes it, and removes only a file its last run wrote.

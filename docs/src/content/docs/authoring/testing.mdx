@@ -282,7 +282,9 @@ The form is the app's: a value `prefilledVariables` gives, and a `default` built
 
 When a `<Template>` imports a block with `inputsId` and both define a variable, the app shows that variable read-only with the imported block's value, so the test gives it that value too. For example, setting `config.Environment` also sets `vpc.Environment` for `<Template id="vpc" inputsId="config" />`. With several `inputsId`s, the last one that has a value wins.
 
-A value the test sets always wins over one filled in this way.
+{/* The human's ruling of 2026-12-02 (2d): "Today's: the other block's value wins, read-only. Note: This is specifically to give the author of the runbook an ability to hard-wire values without an ability to overload by the operator." */}
+
+A value the test sets wins over one a `default` or `prefilledVariables` fills in. A variable a `<Template>` imports is the exception: it is read-only there, as in the app, so a test that sets it on the `<Template>`, such as `vpc.Environment`, fails, saying it is read-only. Set it on the imported block instead.
 
 #### Which blocks get a value
 

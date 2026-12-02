@@ -51,6 +51,14 @@ export interface FormSources {
   readonly field: LinkLookup["field"]
   /** An output its block gave; `notRun` while the block is not done; undefined once it is done without it. */
   readonly output: LinkLookup["output"]
+  /**
+   * The form is a task's own that inherits (`TaskBlock.inheritsFields`):
+   * each of its fields that a form its block reads has (`field`) is that
+   * form's value, read-only (`FieldView.readOnly` `inherited`), and that
+   * form shows its error. The human's ruling of 2026-12-02 (2d): "the other
+   * block's value wins, read-only".
+   */
+  readonly inherits: boolean
 }
 
 interface Entry {
@@ -77,8 +85,13 @@ const isSetByView = (field: Field): boolean => field.setBy === "view"
 /** A field with nothing for an agent to review: one nobody may change, or one an agent may not set. */
 const needsNoReview = (field: Field): boolean => isLocked(field) || field.setBy !== undefined
 
-/** Why `origin` may not put a value in `field`, or undefined when it may. */
-function refusalOf(field: Field, origin: Origin): string | undefined {
+/**
+ * Why `origin` may not put a value in `field`, or undefined when it may: an
+ * `inherited` one takes the value of a form its block reads.
+ */
+function refusalOf(field: Field, origin: Origin, inherited: boolean): string | undefined {
+  if (inherited)
+    return `"${field.name}" is read-only: its value comes from a form the block reads (\`inputsId\`).`
   if (isLocked(field)) return `"${field.name}" is read-only.`
   if (origin !== "agent") return undefined
   if (isSetByView(field))
@@ -300,6 +313,8 @@ const fieldError = (
 interface Checked extends Entry {
   /** Its `showWhen` holds, or it has none. A field it hides is not asked for, nor checked. */
   readonly asked: boolean
+  /** It is a task's own field that a form its block reads has (`FormSources.inherits`): it gives that form's value. */
+  readonly inherited: boolean
   /**
    * What its readers get, when it holds a value they may read: what it
    * holds, or what its linked default comes to; for a field not asked for,
@@ -373,14 +388,25 @@ function check(form: Form, sources: FormSources): ReadonlyArray<Checked> {
   const checked = new Map<string, Checked>()
   const linked = linksOf(form, sources, (entry) => readBy(checkedOf(entry)))
   /**
+   * What the form its block reads gives of the field `entry` inherits, as a
+   * linked default reads it, or undefined when it inherits none. That form
+   * shows its error and what it waits for: here the field has neither, and
+   * gives nothing while that form's does not, as a field with an error
+   * does, and a form that reads this one gets that form's.
+   */
+  const inheritedBy = (entry: Entry): Linked<Held<FieldValue>> | undefined =>
+    sources.inherits ? sources.field(entry.field.name) : undefined
+  /**
    * What `entry` gives while it is asked for: what it holds, or what its
    * linked default comes to while it follows it; and while it is not: its
-   * start, or what its linked default comes to.
+   * start, or what its linked default comes to. An inherited one gives what
+   * the form it comes from gives, either way.
    */
   const givenWhen = (entry: Entry, asked: boolean): Linked<Held<FieldValue> | undefined> =>
-    (asked ? followsLink(entry) : isLinkedDefault(entry.field))
+    inheritedBy(entry) ??
+    ((asked ? followsLink(entry) : isLinkedDefault(entry.field))
       ? (linked(entry.field) ?? { _tag: "Ready", value: undefined })
-      : { _tag: "Ready", value: asked ? entry.value : startHeld(entry.field) }
+      : { _tag: "Ready", value: asked ? entry.value : startHeld(entry.field) })
   const shows = showsOf(
     form.map((entry) => entry.field),
     (field, shown) => {
@@ -393,36 +419,40 @@ function check(form: Form, sources: FormSources): ReadonlyArray<Checked> {
     const known = checked.get(field.name)
     if (known !== undefined) return known
     const asked = shows(field)
+    const inherited = inheritedBy(entry) !== undefined
     const gives = givenWhen(entry, asked)
+    // An inherited field's options, and what it waits for, are the form's it comes from.
     const options: Linked<Options> =
-      field.optionsFrom === undefined
+      field.optionsFrom === undefined || inherited
         ? { _tag: "Ready", value: field }
         : linkedOptions(field.optionsFrom, sources.output)
     const optionsWaitFor = asked && options._tag === "Waiting" ? [...options.outputs.keys()] : []
     const waits = [
-      ...(gives._tag === "Waiting" ? waitMessages(gives.outputs, "default") : []),
+      ...(gives._tag === "Waiting" && !inherited ? waitMessages(gives.outputs, "default") : []),
       ...(asked && options._tag === "Waiting" ? waitMessages(options.outputs, "options") : []),
     ]
     const shownOptions = options._tag === "Ready" ? options.value : {}
-    const error = !asked
-      ? undefined
-      : gives._tag === "Failed"
-        ? gives.error
-        : options._tag === "Failed"
-          ? options.error
-          : gives._tag === "Waiting"
-            ? undefined
-            : fieldError(
-                field,
-                // Options still to come check nothing yet.
-                options._tag === "Waiting" ? undefined : shownOptions,
-                gives.value === undefined ? undefined : reveal(gives.value),
-              )
+    const error =
+      !asked || inherited
+        ? undefined
+        : gives._tag === "Failed"
+          ? gives.error
+          : options._tag === "Failed"
+            ? options.error
+            : gives._tag === "Waiting"
+              ? undefined
+              : fieldError(
+                  field,
+                  // Options still to come check nothing yet.
+                  options._tag === "Waiting" ? undefined : shownOptions,
+                  gives.value === undefined ? undefined : reveal(gives.value),
+                )
     const result = {
       ...entry,
       asked,
+      inherited,
       gives,
-      follows: followsLink(entry),
+      follows: !inherited && followsLink(entry),
       options: shownOptions,
       waits,
       optionsWaitFor,
@@ -457,8 +487,9 @@ const isShown = ({ asked, error, field }: Checked): boolean =>
 /**
  * Puts `values` in the fields they name. A value an agent enters is reviewed;
  * one a person changes is not, since the agent has not seen it. A field
- * nobody may change, one only the block's view sets that an agent sends,
- * or one the form lacks, keeps its value, and is rejected with the reason.
+ * nobody may change, an inherited one among them, one only the block's view
+ * sets that an agent sends, or one the form lacks, keeps its value, and is
+ * rejected with the reason.
  * A value that is a field's linked default as written puts the link back,
  * as a Reset does; any other is the value, `{{ }}` and all.
  */
@@ -469,11 +500,12 @@ export function enter(
   sources: FormSources,
 ): { readonly form: Form; readonly rejected: Record<string, string> } {
   const sent = new Map(Object.entries(values))
-  const shown = new Set(
-    check(form, sources)
-      .filter(isShown)
-      .map(({ field }) => field.name),
+  const checked = check(form, sources)
+  const shown = new Set(checked.filter(isShown).map(({ field }) => field.name))
+  const inherited = new Set(
+    checked.filter((entry) => entry.inherited).map(({ field }) => field.name),
   )
+  const refused = (field: Field) => refusalOf(field, origin, inherited.has(field.name))
   const settable = form
     .filter((entry) => !entry.field.hidden || shown.has(entry.field.name))
     .map((entry) => entry.field)
@@ -487,13 +519,13 @@ export function enter(
       const hint = near === undefined ? "" : ` Did you mean "${near}"?`
       return [[name, `The form has no field "${name}".${hint}`]]
     }
-    const refusal = refusalOf(field, origin)
+    const refusal = refused(field)
     return refusal === undefined ? [] : [[name, refusal]]
   })
   return {
     form: form.map((entry) => {
       const sentValue = sent.get(entry.field.name)
-      if (sentValue === undefined || refusalOf(entry.field, origin) !== undefined) return entry
+      if (sentValue === undefined || refused(entry.field) !== undefined) return entry
       const value = fill(entry.field, sentValue)
       const changed = !sameValue(revealed(entry), value === undefined ? undefined : reveal(value))
       return { ...entry, value, reviewed: reviewedAfter(entry, origin, changed) }
@@ -683,45 +715,63 @@ export function inputReader(
  */
 export const unreviewedOf = (form: Form, sources: FormSources): ReadonlyArray<string> =>
   check(form, sources)
-    .filter((checked) => isShown(checked) && !checked.reviewed && !needsNoReview(checked.field))
+    .filter(
+      (checked) =>
+        isShown(checked) &&
+        !checked.reviewed &&
+        !needsNoReview(checked.field) &&
+        !checked.inherited,
+    )
     .map(({ field }) => field.name)
 
-/** The fields a client is shown, sensitive values hidden. */
+/**
+ * The fields a client is shown, sensitive values hidden. An inherited one
+ * shows the value of the form it comes from (`Checked.gives`), read-only,
+ * and no default of its own.
+ */
 export const fieldViews = (form: Form, sources: FormSources): ReadonlyArray<FieldView> =>
   check(form, sources)
     .filter(isShown)
-    .map(({ field, description, value, reviewed, error, follows, gives, options, waits }) => ({
-      name: field.name,
-      type: field.type,
-      description,
-      required: field.required,
-      sensitive: field.sensitive,
-      ...(options.options === undefined ? {} : { options: options.options }),
-      ...(options.optionLabels === undefined ? {} : { optionLabels: options.optionLabels }),
-      ...(field.section === undefined ? {} : { section: field.section }),
-      ...(field.schema === undefined ? {} : { schema: field.schema }),
-      ...(field.schemaInstanceLabel === undefined
-        ? {}
-        : { schemaInstanceLabel: field.schemaInstanceLabel }),
-      ...(field.multiline === undefined ? {} : { multiline: field.multiline }),
-      ...(value === undefined ? {} : { value: visible(value) }),
-      ...(field.default === undefined || field.sensitive ? {} : { default: field.default }),
-      linkedDefault: !field.sensitive && isLinkedDefault(field),
-      ...(isLocked(field)
-        ? { readOnly: "locked" as const }
-        : isSetByView(field)
-          ? { readOnly: "view" as const }
-          : field.setBy === "person"
-            ? { setBy: "person" as const }
-            : {}),
-      ...(error === undefined ? {} : { error }),
-      validations: field.validations,
-      reviewed: reviewed || needsNoReview(field),
-      ...(follows && gives._tag === "Ready" && gives.value !== undefined
-        ? { resolvedValue: visible(gives.value) }
-        : {}),
-      unresolved: waits,
-    }))
+    .map((checked) => {
+      const { field, description, reviewed, error, follows, gives, options, waits } = checked
+      const { inherited } = checked
+      const value = inherited ? (gives._tag === "Ready" ? gives.value : undefined) : checked.value
+      const ownDefault = !inherited && field.default !== undefined && !field.sensitive
+      return {
+        name: field.name,
+        type: field.type,
+        description,
+        required: field.required,
+        sensitive: field.sensitive,
+        ...(options.options === undefined ? {} : { options: options.options }),
+        ...(options.optionLabels === undefined ? {} : { optionLabels: options.optionLabels }),
+        ...(field.section === undefined ? {} : { section: field.section }),
+        ...(field.schema === undefined ? {} : { schema: field.schema }),
+        ...(field.schemaInstanceLabel === undefined
+          ? {}
+          : { schemaInstanceLabel: field.schemaInstanceLabel }),
+        ...(field.multiline === undefined ? {} : { multiline: field.multiline }),
+        ...(value === undefined ? {} : { value: visible(value) }),
+        ...(ownDefault ? { default: field.default } : {}),
+        linkedDefault: !inherited && !field.sensitive && isLinkedDefault(field),
+        ...(inherited
+          ? { readOnly: "inherited" as const }
+          : isLocked(field)
+            ? { readOnly: "locked" as const }
+            : isSetByView(field)
+              ? { readOnly: "view" as const }
+              : field.setBy === "person"
+                ? { setBy: "person" as const }
+                : {}),
+        ...(error === undefined ? {} : { error }),
+        validations: field.validations,
+        reviewed: inherited || reviewed || needsNoReview(field),
+        ...(follows && gives._tag === "Ready" && gives.value !== undefined
+          ? { resolvedValue: visible(gives.value) }
+          : {}),
+        unresolved: waits,
+      }
+    })
 
 /**
  * What a block that reads the form gets of a field: what it holds, or what

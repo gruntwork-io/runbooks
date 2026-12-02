@@ -1322,7 +1322,6 @@ Choices of my own that need a ruling (not among the 18). All 85 built so far, ea
 | Finding 46: `runbooks open` isn't built; it waits on the packaging row, which decides how the CLI starts the app (#1104, #1108). The CLI reference says so, and what validate misses (#1111): when validate opens a session (#646's `DocumentView` row) or open is built, that page changes with it | the packaging row |
 | Finding 43 (a): testing.mdx drifts from the CLI; open.mdx lists `--verbose` for open and `RUNBOOKS_TELEMETRY_DISABLE`, which this CLI's open neither takes nor reads (#1108) | phase 6, the testing.mdx rewrite, with the CLI packaging row |
 | The other test.yml jobs have no timeout-minutes; their lengths differ, so each needs its own (#1114) | the next CI change |
-| Template's form shows no `inherited` field state, where today's shows a shared variable read-only with its source (BoilerplateInputsForm.tsx:266-267): the engine sends only `locked` (#901, a request) | a contract change |
 | GitAuth's old docs describe it as a detection source, which is now refused: a migration note (planned row 4m) | phase 6, the migration guide |
 | `templateActions` is quadratic in an unclosed `{{` (fill.ts `holdsReference`, `itemsOf`): 160 KB takes 37.5 s, under the 256 KB cap (runbooks-reviewer) | the next fill change |
 | `{{ with }}`, `{{ range }}` and `index` reads of `.outputs` are not found as references (runbooks-reviewer) | the next template-reference change |

@@ -2555,7 +2555,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /**
    * Where a block's values come from, in merge order, a later one's field
    * winning: each form its `inputsId` names, in order, each once
-   * (`inputsReadBy`), then its own place, a form's fields or a task's own.
+   * (`inputsReadBy`), then its own place, a form's fields or a task's own,
+   * whose fields it inherits give those forms' values
+   * (`TaskBlock.inheritsFields`).
    * A run's values (`valuesFor`), the forms an approval is checked against
    * (`formsReadBy`) and a fill (`fillSourcesOf`) all take them from here,
    * so what a block shows and what its run gets agree. A block without an
@@ -2575,6 +2577,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       }),
     )
 
+  /** Whether the block at `index` is a task whose own form inherits (`TaskBlock.inheritsFields`). */
+  const inheritsAt = (index: number): boolean => {
+    const node = document.blocks[index]
+    if (node === undefined || node.errors.length > 0) return false
+    const block: AnyBlock | undefined = resolveNode(registry, node)?.block
+    return block?.class === "task" && block.inheritsFields === true
+  }
+
   /**
    * What the form at `index` reads beyond its own fields (`FormSources`),
    * as a block that reads forms with `formAt` reads them: the fields of
@@ -2584,7 +2594,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * (`valueSourcesOf`); and each output as its block last published it,
    * `notRun` while the block is not done. The
    * parser refuses a loop of forms that read each other, so a form met
-   * again on the way reads nothing.
+   * again on the way reads nothing. A task's own form inherits the fields
+   * those forms have where the task says so (`TaskBlock.inheritsFields`).
    */
   const formSourcesOf = (
     index: number,
@@ -2592,6 +2603,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   ): FormSources => {
     const node = document.blocks[index]
     return {
+      inherits: inheritsAt(index),
       field: (name) => {
         if (node === undefined || reading.has(index)) return undefined
         return readingFrom(index, formAt, (read) => {
