@@ -45,7 +45,7 @@ Each method needs something set up first. The block's tabs don't show these step
 
 **Service Account Key**: a key from the Google Cloud console.
 
-1. Open [Service accounts](https://console.cloud.google.com/iam-admin/serviceaccounts) and select a project.
+1. In the Google Cloud console, open **IAM & Admin > Service accounts** and select a project. Google's guide: [Create and delete service account keys](https://cloud.google.com/iam/docs/keys-create-delete).
 2. Click the email address of the service account to use.
 3. On the **Keys** tab, click **Add key**, then **Create new key**.
 4. Select **JSON** and click **Create**. Keep the downloaded file safe: you can't download it again.
@@ -226,9 +226,9 @@ These are separate from `GOOGLE_APPLICATION_CREDENTIALS`, which holds the creden
 
 ### Creating an OAuth client
 
-1. Open the [project selector](https://console.cloud.google.com/projectselector2/home/dashboard) and select a project you administer, or create one.
-2. Turn on the [Cloud Resource Manager API](https://console.developers.google.com/apis/api/cloudresourcemanager.googleapis.com/overview) for that project. The block lists your projects through it after you sign in.
-3. Open [Branding](https://console.developers.google.com/auth/branding) and fill in the form:
+1. In the Google Cloud console, select a project you administer from the project picker, or create one. Google's guide: [Creating and managing projects](https://cloud.google.com/resource-manager/docs/creating-managing-projects).
+2. Open **APIs & Services > Library**, find the **Cloud Resource Manager API**, and click **Enable**. The block lists your projects through it after you sign in. Google's guide: [Enabling and disabling services](https://cloud.google.com/service-usage/docs/enable-disable).
+3. Open **Google Auth Platform > Branding** and fill in the form. Google's guide: [Configure the OAuth consent screen](https://developers.google.com/workspace/guides/configure-oauth-consent).
 
    | Field | What to enter |
    |-------|---------------|
@@ -238,14 +238,14 @@ These are separate from `GOOGLE_APPLICATION_CREDENTIALS`, which holds the creden
    | **Contact information** | Your email |
 
    Accept the policy and click **Create**.
-4. Open [Clients](https://console.developers.google.com/auth/clients), click **Create client**, choose **Desktop app**, enter a name such as `Runbooks desktop`, and click **Create**.
+4. Open **Google Auth Platform > Clients**, click **Create client**, choose **Desktop app**, enter a name such as `Runbooks desktop`, and click **Create**.
 5. Download the JSON file from the dialog that opens. Keep it safe: you can't download it again.
 6. Give the block the file: set `oauthClientFile` to its path, type the path into the **Google Sign-In** tab's **OAuth client file**, or set `GOOGLE_OAUTH_CLIENT_CREDENTIALS` to it before you start Runbooks.
 
 Choose **External** as the audience only if your project isn't in an organization. Then, before you create the client:
 
-1. Open [Audience](https://console.developers.google.com/auth/audience). Under **Test users**, add your own email. While the app is in **Testing**, only test users can sign in.
-2. Open [Data Access](https://console.developers.google.com/auth/scopes), click **Add or Remove Scopes**, add the scopes the block asks for, and click **Save**. Those are its `scopes`, or without them `https://www.googleapis.com/auth/cloud-platform`, `https://www.googleapis.com/auth/userinfo.email` and `openid`.
+1. Open **Google Auth Platform > Audience**. Under **Test users**, add your own email. While the app is in **Testing**, only test users can sign in.
+2. Open **Google Auth Platform > Data Access**, click **Add or Remove Scopes**, add the scopes the block asks for, and click **Save**. Those are its `scopes`, or without them `https://www.googleapis.com/auth/cloud-platform`, `https://www.googleapis.com/auth/userinfo.email` and `openid`.
 
 Google then warns that the app isn't verified, and you can continue past the warning. While the app is in **Testing**, a sign-in lasts 7 days, and then you sign in again.
 
