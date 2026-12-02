@@ -158,7 +158,7 @@ export function createMcpServer(): McpServer {
     "run_block",
     {
       title: "Run one block",
-      description: `Run one block and wait for it to finish, then return its status (success, warn, fail, timeout, skipped, blocked, error, config_error, valid, unsupported), exit code, logs, outputs and blocked_by. A blocked block, or one that can't run headless (pull request blocks), is not run and the result says why. Neither is a block that reads a form (Inputs or Template, itself included) whose values haven't all been set or confirmed: it returns status needs_review with that form's fields. ${RUNS_SCRIPTS}`,
+      description: `Run one block and wait for it to finish, then return its status (success, warn, fail, timeout, skipped, blocked, error, config_error, valid, unsupported, hidden), exit code, logs, outputs and blocked_by. A blocked block, one that can't run headless (pull request blocks), or one hidden by showWhenBlock or a ShowWhen is not run, and the result says why. Neither is a block that reads a form (Inputs or Template, itself included) whose values haven't all been set or confirmed: it returns status needs_review with that form's fields. ${RUNS_SCRIPTS}`,
       inputSchema: z.object({
         session_id: sessionId,
         block_id: z.string().describe("The block's id prop"),
@@ -188,7 +188,7 @@ export function createMcpServer(): McpServer {
     "run_all",
     {
       title: "Run blocks in order",
-      description: `Run blocks in document order, from from_block (default the first), one after another, skipping blocks that already succeeded or were skipped unless rerun is true. Stops at the first block that fails, times out, is blocked or errors, and says which. Also stops at each form (Inputs or Template) whose values, defaults included, haven't been set or confirmed, before anything that reads it runs, and returns the form's fields to review. Pull request blocks are not run and are reported as unsupported. ${RUNS_SCRIPTS} Prefer run_block when each step needs review.`,
+      description: `Run blocks in document order, from from_block (default the first), one after another, skipping blocks that already succeeded or were skipped unless rerun is true. Stops at the first block that fails, times out, is blocked or errors, and says which. Also stops at each form (Inputs or Template) whose values, defaults included, haven't been set or confirmed, before anything that reads it runs, and returns the form's fields to review. Pull request blocks are not run and are reported as unsupported. Blocks hidden by showWhenBlock or a ShowWhen are not run either; they are reported as hidden and the run carries on. ${RUNS_SCRIPTS} Prefer run_block when each step needs review.`,
       inputSchema: z.object({
         session_id: sessionId,
         from_block: z.string().optional().describe("Block id to start from"),

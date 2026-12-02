@@ -98,6 +98,7 @@ export type BlockStatus =
   | "valid"
   | "unsupported"
   | "needs_review"
+  | "hidden"
 
 interface BlockRecord {
   status: BlockStatus
@@ -448,8 +449,8 @@ export class RunbookSession {
   }
 
   /**
-   * Run block `id` once. Refuses, with the reasons, when the block is blocked
-   * or can't run headless; never runs a block another way than the app would.
+   * Run block `id` once. Refuses, with the reasons, when the block is hidden,
+   * blocked or can't run headless; never runs a block another way than the app would.
    */
   runBlock(id: string, opts: RunOptions = {}) {
     const block = this.block(id)
@@ -466,6 +467,13 @@ export class RunbookSession {
       }
     }
     const configError = this.executor.getBlockConfigError(block)
+    // Hidden comes before blocked, as in a test step. A hidden block that waits
+    // on another hidden block would otherwise stop run_all every time.
+    const hidden = configError ? "" : this.executor.getBlockHiddenReason(block)
+    if (hidden) {
+      this.store(id, { status: "hidden", error: hidden })
+      return this.getBlock(id, opts.logChars)
+    }
     const blocked = configError ? [] : this.executor.blockedReasons(id)
     if (blocked.length > 0) {
       this.store(id, { status: "blocked", error: blocked.join("\n") })
@@ -516,7 +524,8 @@ export class RunbookSession {
    * Run blocks in document order, from `fromId` (default the first), skipping
    * those that already succeeded unless `rerun`. Stops at the first block
    * that doesn't end in success, warn or valid. Pull request blocks are left
-   * unrun and reported, and the run carries on past them.
+   * unrun and reported, and so are blocks hidden by showWhenBlock or a
+   * <ShowWhen>; the run carries on past both.
    */
   runAll(opts: { fromId?: string; rerun?: boolean } = {}) {
     const blocks = this.executor.getBlocks()
@@ -549,7 +558,7 @@ export class RunbookSession {
         review = view.needs_review
         break
       }
-      if (!DONE.has(view.status)) {
+      if (view.status !== "hidden" && !DONE.has(view.status)) {
         stoppedAt = block.id
         break
       }

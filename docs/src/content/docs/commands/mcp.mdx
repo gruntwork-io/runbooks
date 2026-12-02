@@ -129,6 +129,8 @@ Its tools are `open_runbook` (a local path; runs nothing), `get_runbook`, `set_i
 
 Forms are reviewed as in the app: `run_block` and `run_all` stop at each `<Inputs>` or `<Template>` form whose values haven't been set with `set_inputs` (or `open_runbook`'s `inputs`) or accepted with `confirm_inputs`, before anything that reads it runs, and return the form's fields with their descriptions, defaults and validations.
 
+A block with a [`showWhenBlock`](/authoring/blocks/command/#showing-a-block-after-another-one-fails), or inside a [`<ShowWhen>`](/authoring/blocks/showwhen/), runs only while its condition holds, since the app shows it only then. Otherwise `run_block` doesn't run it and returns status `hidden`, with the reason in `error`. `run_all` records it the same way and moves on to the next block.
+
 `skip_block` marks a block skipped without running it or checking its configuration. It refuses:
 
 - auth blocks, since the blocks that use their credentials would stay blocked or run without them;
