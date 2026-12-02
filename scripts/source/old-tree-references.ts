@@ -3,13 +3,19 @@
  *
  * The old tree is today's app: electron/, src/, cli/, web/ and test/. Work
  * product 6.5 deletes it, so no other file may import, read or name a path
- * in it (old-tree-references.test.ts). A file names one in its code: in
- * TypeScript, JavaScript and JSON, a string, template or regex literal, or
- * the literals a `join(` or `resolve(` call takes in a row; in markdown, a
- * code span or block, a link's target, or a tag with its attributes; in a
- * config, script, workflow or other text file, anything but a comment.
- * Comments and markdown's prose don't count: they cite the old code a port
- * came from, which stays true once it is gone.
+ * in it but those old-tree-references.test.ts pins, each to the paths it
+ * may still name. A file names one in its code: in TypeScript, JavaScript
+ * and JSON, a string, template or regex literal, or the literals a `join(`
+ * or `resolve(` call takes in a row; in markdown, a code span or block, a
+ * link's target, or a tag with its attributes; in a config, script,
+ * workflow or other text file, anything but a comment. Comments and
+ * markdown's prose don't count: they cite the old code a port came from,
+ * which stays true once it is gone.
+ *
+ * The guard lives until 6.5 PR3, which deletes the old tree and this guard
+ * with it, and adds old-tree-gone.test.ts in their place. It guards the
+ * moves of PR1 and PR2, so the deletion breaks nothing that still reads
+ * the tree.
  */
 import path from "node:path"
 
@@ -73,6 +79,34 @@ export interface Reference {
   readonly line: number
   /** The path from the repo root, as the file names it: a glob stays one. */
   readonly path: string
+}
+
+/** The paths in the old tree a file may name, each with how many times. */
+export type Pins = Readonly<Record<string, number>>
+
+/**
+ * How `found`, the references in each tracked file, differs from
+ * `pinned`, the paths each file may name: one line for each path a file
+ * names more or fewer times than it is pinned to. A file `pinned` doesn't
+ * hold may name none.
+ */
+export function unpinned(
+  found: ReadonlyMap<string, ReadonlyArray<Reference>>,
+  pinned: Readonly<Record<string, Pins>>,
+): string[] {
+  const files = new Set([...found.keys(), ...Object.keys(pinned)])
+  return [...files].sort().flatMap((file) => {
+    const references = found.get(file) ?? []
+    const pins = pinned[file] ?? {}
+    const paths = new Set([...references.map((r) => r.path), ...Object.keys(pins)])
+    return [...paths].sort().flatMap((named) => {
+      const lines = references.filter((r) => r.path === named).map((r) => r.line)
+      const allowed = pins[named] ?? 0
+      if (lines.length === allowed) return []
+      const at = lines.length === 0 ? "" : ` (line ${lines.join(", ")})`
+      return [`${file}: ${named} named ${lines.length}${at}, pinned ${allowed}`]
+    })
+  })
 }
 
 /** Each place in `text`, the tracked file `file` (its path from the repo root), that names a path in the old tree. */
