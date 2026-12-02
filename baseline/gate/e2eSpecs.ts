@@ -1013,26 +1013,23 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         test: COMMAND_END_TO_END,
         asserts: 'await expect(fails.getByRole("button", { name: "Run" })).toBeVisible()',
       },
-    ],
-    uncovered: [
-      { what: "Mark step as done, and data-completed (:38-41)", row: ROWS.markDone },
       {
-        left: "no banner while the mode is off, and the menu's Instruction mode toggle: block-frame.spec.ts launches with the setting on (`settings: { instructionMode: true }`) and finds the banner",
-        cites: [
-          {
-            file: "e2e/block-frame.spec.ts",
-            test: INSTRUCTION_MODE,
-            asserts: [
-              "await expect(",
-              "page.getByText(",
-              '"Instruction mode: nothing here runs automatically. Each step shows the exact command to copy and run yourself.",',
-              "),",
-              ").toBeVisible()",
-            ].join("\n"),
-          },
-        ],
+        file: "e2e/block-frame.spec.ts",
+        test: "turns instruction mode on from the Menu: no banner while it is off, then the banner and a Command's command to copy in place of its Run",
+        asserts: "await expect(banner).toHaveCount(0)",
+      },
+      {
+        file: "e2e/block-frame.spec.ts",
+        test: "turns instruction mode on from the Menu: no banner while it is off, then the banner and a Command's command to copy in place of its Run",
+        asserts: "await expect(banner).toBeVisible()",
+      },
+      {
+        file: "e2e/block-frame.spec.ts",
+        test: "turns instruction mode on from the Menu: no banner while it is off, then the banner and a Command's command to copy in place of its Run",
+        asserts: "await expect(run).toHaveCount(0)",
       },
     ],
+    uncovered: [{ what: "Mark step as done, and data-completed (:38-41)", row: ROWS.markDone }],
   },
   "web/e2e/prerequisites.spec.ts": {
     covers: [
