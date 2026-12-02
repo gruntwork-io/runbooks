@@ -1491,8 +1491,13 @@
   .session-notice[data-tone="warning"] .session-notice-text > p + p + p {
     @apply mt-1;
   }
+  /* 8.12:1 on bg-warning-muted (light), where text-muted-foreground was 4.22, under AA's 4.5. */
+  .session-notice[data-tone="warning"] .session-notice-text {
+    @apply text-warning-foreground;
+  }
+  /* break-words: a long SHELL path in a reason wraps rather than overflow. */
   .session-notice-text {
-    @apply min-w-0 flex-1 text-muted-foreground;
+    @apply min-w-0 flex-1 break-words text-muted-foreground;
   }
   .session-notice-title {
     @apply font-medium text-foreground;
