@@ -99,7 +99,15 @@ import {
   SquareTerminal,
   XCircle,
 } from "lucide-react"
-import { createContext, createElement, Fragment, type ReactNode, useContext, useState } from "react"
+import {
+  createContext,
+  createElement,
+  Fragment,
+  type KeyboardEvent,
+  type ReactNode,
+  useContext,
+  useState,
+} from "react"
 import {
   type Hidden,
   type JsonViews,
@@ -349,6 +357,12 @@ export function BlockFrame({
   const act = (request: ViewRequest) => {
     Effect.runFork(ask(request))
   }
+  // As `ask`, ending with what the frame says of the answer: undefined when the engine took the
+  // request. For a view that waits on the answer; Body draws them, which instruction mode never does.
+  const tell = (request: ViewRequest): Effect.Effect<string | undefined> =>
+    block.id === undefined
+      ? Effect.succeed(undefined)
+      : Effect.tap(following.act(block.id, request), (line) => Effect.sync(() => setSaid(line)))
   // As `ask`, for a view that shows what the engine answered itself, so the frame says nothing of it.
   // Only Body's views take it, which instruction mode never draws.
   const answer = (request: ViewRequest): Effect.Effect<string | undefined> =>
@@ -505,6 +519,7 @@ export function BlockFrame({
                     view={view}
                     act={act}
                     answer={answer}
+                    tell={tell}
                     cancel={cancel}
                     hidden={hidden}
                     fields={fields}
@@ -906,6 +921,7 @@ function Body({
   view,
   act,
   answer,
+  tell,
   cancel,
   hidden,
   fields,
@@ -922,6 +938,8 @@ function Body({
   readonly act: (request: ViewRequest) => void
   /** As `act`, and gives what to tell the person of the answer, for a view that says it itself. */
   readonly answer: (request: ViewRequest) => Effect.Effect<string | undefined>
+  /** As `act`, ending with what the frame said of the answer: undefined when the engine took it. */
+  readonly tell: (request: ViewRequest) => Effect.Effect<string | undefined>
   /** Cancels a block it waits for, from the blockers it draws. */
   readonly cancel: Cancel | undefined
   /** What the person hid in the block's runbook, for its own view. */
@@ -1004,7 +1022,7 @@ function Body({
         <div className="block-body">
           {own}
           {fields}
-          <TaskView view={view} act={act} run={runLabel(view)} runbook={runbook} />
+          <TaskView view={view} act={act} tell={tell} run={runLabel(view)} runbook={runbook} />
         </div>
       )
     // views.ts requires a view for every display block: this is one the document sent no props for.
@@ -1159,11 +1177,14 @@ function lookOf(request: ViewRequest, form: boolean): ButtonLook {
 function TaskView({
   view,
   act,
+  tell,
   run,
   runbook,
 }: {
   readonly view: BlockView | undefined
   readonly act: (request: ViewRequest) => void
+  /** As `act`, ending with what the frame said of the answer, for the question about a folder. */
+  readonly tell: (request: ViewRequest) => Effect.Effect<string | undefined>
   /** Its run button's label (`runLabel`). */
   readonly run: string
   /** The runbook file, which its log's prompt for an LLM names. */
@@ -1174,7 +1195,13 @@ function TaskView({
       {view?.existingFolder === undefined ? (
         <Actions buttons={buttonsFor(view?.actions ?? [], { ...LABELS.task, run })} act={act} />
       ) : (
-        <ExistingFolderQuestion folder={view.existingFolder} run={runWords(view).run} act={act} />
+        // A question about another folder, or from another asker, starts over: open, and focused anew.
+        <ExistingFolderQuestion
+          key={`${view.existingFolder.origin} ${view.existingFolder.path}`}
+          folder={view.existingFolder}
+          run={runWords(view).run}
+          tell={tell}
+        />
       )}
       {view === undefined ? null : (
         <LogView block={view.block} page={view.log} status={view.status} runbook={runbook} />
@@ -1191,17 +1218,41 @@ function TaskView({
  * today's destructive red; Use existing runs with the folder as it is; and
  * Cancel withdraws the question, leaving the folder and the block as they
  * were. Each is the engine's: a run with `existingFolder`, or CancelBlock.
+ *
+ * It takes one answer at a time, as ApprovalRequest does: its buttons are
+ * off from a press until the engine answers, and stay off once the engine
+ * took the answer, until the question goes or another is asked. Escape is
+ * Cancel. The person's own question puts the focus on Cancel, the one
+ * answer that changes nothing; an agent's takes no focus, as the person
+ * may be typing elsewhere. The buttons keep today's order, which Tab
+ * follows, so from Cancel the destructive one is the furthest back.
  */
 function ExistingFolderQuestion({
   folder: { path, origin },
   run,
-  act,
+  tell,
 }: {
   readonly folder: ExistingFolder
   /** The block's word for its run, after Delete &. */
   readonly run: string
-  readonly act: (request: ViewRequest) => void
+  readonly tell: (request: ViewRequest) => Effect.Effect<string | undefined>
 }) {
+  const [answering, setAnswering] = useState<"open" | "asking" | "taken">("open")
+  const off = answering !== "open"
+  const send = (request: ViewRequest) => {
+    setAnswering("asking")
+    Effect.runFork(
+      Effect.flatMap(tell(request), (line) =>
+        Effect.sync(() => setAnswering(line === undefined ? "taken" : "open")),
+      ),
+    )
+  }
+  const cancel = () => send({ _tag: "CancelBlock" })
+  const escape = (event: KeyboardEvent) => {
+    if (event.key !== "Escape") return
+    event.preventDefault()
+    cancel()
+  }
   return (
     <section className="block-existing-folder" aria-label="A folder already there">
       <p>
@@ -1224,7 +1275,9 @@ function ExistingFolderQuestion({
           type="button"
           variant="destructive"
           size="sm"
-          onClick={() => act({ _tag: "RunBlock", existingFolder: { choice: "delete", path } })}
+          disabled={off}
+          onKeyDown={escape}
+          onClick={() => send({ _tag: "RunBlock", existingFolder: { choice: "delete", path } })}
         >
           Delete &amp; {run}
         </Button>
@@ -1232,7 +1285,9 @@ function ExistingFolderQuestion({
           type="button"
           variant="outline"
           size="sm"
-          onClick={() => act({ _tag: "RunBlock", existingFolder: { choice: "use", path } })}
+          disabled={off}
+          onKeyDown={escape}
+          onClick={() => send({ _tag: "RunBlock", existingFolder: { choice: "use", path } })}
         >
           Use existing
         </Button>
@@ -1240,7 +1295,10 @@ function ExistingFolderQuestion({
           type="button"
           variant="outline"
           size="sm"
-          onClick={() => act({ _tag: "CancelBlock" })}
+          disabled={off}
+          autoFocus={origin === "person"}
+          onKeyDown={escape}
+          onClick={cancel}
         >
           Cancel
         </Button>

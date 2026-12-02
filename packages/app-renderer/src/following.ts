@@ -353,7 +353,7 @@ const ask = (
               ? {}
               : { existingFolder: request.existingFolder }),
           }),
-          ran,
+          (result) => ran(result, request.existingFolder?.path !== undefined),
         )
       case "CancelBlock":
         return Effect.map(engine.CancelBlock({ session, block }), (answer) =>
@@ -421,8 +421,12 @@ const answered = <A>(
     catchUnlessInterrupted((cause) => Effect.succeed(failed(SAID.failed(cause)))),
   )
 
-/** What a run's answer says, when the run did not start. */
-function ran(result: RunResult): string | undefined {
+/**
+ * What a run's answer says, when the run did not start. `naming` says the
+ * run answered a question about a folder, naming it: asked again, the
+ * person is told why.
+ */
+function ran(result: RunResult, naming: boolean): string | undefined {
   switch (result._tag) {
     case "Started":
     case "Submitted":
@@ -433,7 +437,9 @@ function ran(result: RunResult): string | undefined {
       return refused(result.reason)
     // The block asks what to do with the folder, in place of its buttons.
     case "ExistingFolder":
-      return undefined
+      return naming
+        ? "It didn't run: the question you answered had changed or gone by then, so it asks again."
+        : undefined
     default: {
       const unhandled: never = result
       throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)

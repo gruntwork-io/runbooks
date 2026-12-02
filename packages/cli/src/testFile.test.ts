@@ -296,8 +296,8 @@ describe("runbook_test.yml", () => {
       expect(
         decode(withSteps(`- block: fresh\n  existing_folder: ${choice}`)).message,
       ).toBeUndefined()
-    expect(decode(withSteps("- block: fresh\n  existing_folder: keep")).message).toContain(
-      "tests[0].steps[0].existing_folder",
+    expect(decode(withSteps("- block: fresh\n  existing_folder: keep")).message).toBe(
+      'runbook_test.yml:6:9: tests[0].steps[0].existing_folder: Expected "delete" | "use", not "keep"',
     )
     expect(decode(withSteps("- block: build-it\n  existing_folder: use")).message).toBe(
       'runbook_test.yml:6:9: tests[0].steps[0].existing_folder: <Run> "build-it" never makes a folder anew, so it never asks what to do with one already there',
