@@ -5,10 +5,10 @@
  * is entered: an invalid one stays in the form, with its error, until someone
  * changes it, as it would in the window.
  *
- * A field that holds its linked default as written gives what it comes to
- * when the form is read, and a field's options from an output are read then
- * too (linked.ts), from what the form reads beyond its own fields
- * (`FormSources`).
+ * A field that holds a template gives what it comes to when the form is
+ * read: its linked default as written, or a value typed with `{{ }}` in it
+ * (linked.ts). A field's options from an output are read then too, from
+ * what the form reads beyond its own fields (`FormSources`).
  */
 import { Function, Redacted, Result, Schema } from "effect"
 import type { BlockId, FormOutputDecls, TaskValues } from "@runbooks/blocks-core/contract"
@@ -32,16 +32,17 @@ import {
   isLinked,
   type Linked,
   type LinkLookup,
-  linkedValue,
   linkedOptions,
   linkProblems,
   outputsReadBy,
   toBlockId,
+  readTemplate,
+  type TemplateRead,
   waitMessages,
 } from "./linked.ts"
 import type { FieldView, Origin } from "./protocol.ts"
 
-/** What a form reads beyond its own fields, for its linked defaults and its options from outputs. */
+/** What a form reads beyond its own fields, for its templates and its options from outputs. */
 export interface FormSources {
   /**
    * A field of the forms its block reads (`inputsId`), as a linked default
@@ -51,6 +52,8 @@ export interface FormSources {
   readonly field: LinkLookup["field"]
   /** An output its block gave; `notRun` while the block is not done; undefined once it is done without it. */
   readonly output: LinkLookup["output"]
+  /** What the boilerplate renderer made of a template the fill does not render, or undefined while it renders. */
+  readonly render: LinkLookup["render"]
 }
 
 interface Entry {
@@ -326,8 +329,14 @@ interface Checked extends Entry {
    * its default. Not `Ready` while that waits for a block, or can't be read.
    */
   readonly gives: Linked<Held<FieldValue> | undefined>
-  /** It holds its linked default as written: `gives` is what that comes to. */
-  readonly follows: boolean
+  /**
+   * The template it holds, which `gives` is what comes of: its linked
+   * default as written, or a value typed with `{{ }}` in it; undefined
+   * for one that holds none.
+   */
+  readonly template: Holds | undefined
+  /** What its template, while it holds one, came to as `readTemplate` read it. */
+  readonly read: TemplateRead | undefined
   readonly options: Options
   /** Why it is not read yet: each block its default or options wait for (`FieldView.unresolved`). */
   readonly waits: ReadonlyArray<string>
@@ -346,38 +355,62 @@ const followsLink = ({ field, value }: Entry): boolean =>
   value !== undefined &&
   sameValue(reveal(value), field.default)
 
+/** Which template a field holds: its linked default as written, or a value typed with `{{ }}` in it. */
+type Holds = "default" | "typed"
+
 /**
- * What the field's linked default comes to in `form`, with `sources`: a
- * field it reads by name is the form's own, as `readOwn` reads it, else one
- * of the forms its block reads. `linkProblems` refused a default that reads
- * itself, so a field met again on the way gives nothing.
+ * The template the entry holds while it is asked for: its linked default
+ * as written (`followsLink`), or a value typed with `{{ }}` in it, as
+ * today's app renders one (`resolveInputTemplates`). A sensitive field's
+ * typed value is taken as typed: a secret is text, and nobody sees what
+ * it would come to.
  */
-function linksOf(
+function holdsOf(entry: Entry): Holds | undefined {
+  if (followsLink(entry)) return "default"
+  const { field, value } = entry
+  return value !== undefined && !field.sensitive && isLinked(reveal(value)) ? "typed" : undefined
+}
+
+/**
+ * What a field's template comes to in `form`, with `sources`
+ * (`readTemplate`): its linked default, or the value typed in it. A field
+ * it reads by name is the form's own, as `readOwn` reads it, else one of
+ * the forms its block reads. `linkProblems` refused a default that reads
+ * itself, so a field met again on the way is one whose typed value reads
+ * itself, or a default through it: it fails, and the typed value stays as
+ * typed.
+ */
+function templatesOf(
   form: Form,
   sources: FormSources,
   readOwn: (entry: Entry) => Linked<Held<FieldValue>>,
-): (field: Field) => Linked<Held<FieldValue>> | undefined {
-  const done = new Map<string, Linked<Held<FieldValue>>>()
+): (entry: Entry, holds: Holds) => TemplateRead {
+  const done = new Map<string, TemplateRead>()
   const linking = new Set<string>()
-  const of = (field: Field): Linked<Held<FieldValue>> | undefined => {
-    if (field.default === undefined || !isLinked(field.default)) return undefined
-    const known = done.get(field.name)
-    if (known !== undefined) return known
-    if (linking.has(field.name)) return { _tag: "Failed", error: "The default reads itself." }
-    linking.add(field.name)
-    const linked = linkedValue(field, field.default, {
-      field: (name) => {
-        const own = form.find((entry) => entry.field.name === name)
-        if (own === undefined) return sources.field(name)
-        return readOwn(own)
-      },
-      output: sources.output,
-    })
-    linking.delete(field.name)
-    done.set(field.name, linked)
-    return linked
+  const lookup: LinkLookup = {
+    field: (name) => {
+      if (linking.has(name)) return { _tag: "Failed", error: "The default reads itself." }
+      const own = form.find((entry) => entry.field.name === name)
+      if (own === undefined) return sources.field(name)
+      return readOwn(own)
+    },
+    output: sources.output,
+    render: sources.render,
   }
-  return of
+  return (entry, holds) => {
+    const { field } = entry
+    const key = `${holds}:${field.name}`
+    const known = done.get(key)
+    if (known !== undefined) return known
+    linking.add(field.name)
+    const read =
+      holds === "default"
+        ? readTemplate(field, field.default!, lookup)
+        : readTemplate(field, reveal(entry.value!), lookup, { typed: true })
+    linking.delete(field.name)
+    done.set(key, read)
+    return read
+  }
 }
 
 /**
@@ -391,20 +424,34 @@ function linksOf(
 function check(form: Form, sources: FormSources): ReadonlyArray<Checked> {
   const entries = new Map(form.map((entry) => [entry.field.name, entry]))
   const checked = new Map<string, Checked>()
-  const linked = linksOf(form, sources, (entry) => readBy(checkedOf(entry)))
+  const templates = templatesOf(form, sources, (entry) => readBy(checkedOf(entry)))
   /**
-   * What `entry` gives while it is asked for: what it holds, or what its
-   * linked default comes to while it follows it; and while it is not: its
+   * What `entry` gives while it is asked for: what it holds, or what the
+   * template it holds comes to (`holdsOf`); and while it is not: its
    * start, or what its linked default comes to.
    */
-  const givenWhen = (entry: Entry, asked: boolean): Linked<Held<FieldValue> | undefined> =>
-    (asked ? followsLink(entry) : isLinkedDefault(entry.field))
-      ? (linked(entry.field) ?? { _tag: "Ready", value: undefined })
-      : { _tag: "Ready", value: asked ? entry.value : startHeld(entry.field) }
+  const givenWhen = (
+    entry: Entry,
+    asked: boolean,
+  ): Pick<Checked, "gives" | "template" | "read"> => {
+    const template = asked
+      ? holdsOf(entry)
+      : isLinkedDefault(entry.field)
+        ? ("default" as const)
+        : undefined
+    if (template === undefined)
+      return {
+        gives: { _tag: "Ready", value: asked ? entry.value : startHeld(entry.field) },
+        template,
+        read: undefined,
+      }
+    const read = templates(entry, template)
+    return { gives: read.value, template, read }
+  }
   const shows = showsOf(
     form.map((entry) => entry.field),
     (field, shown) => {
-      const gives = givenWhen(entries.get(field.name)!, shown)
+      const { gives } = givenWhen(entries.get(field.name)!, shown)
       return gives._tag === "Ready" && gives.value !== undefined ? reveal(gives.value) : undefined
     },
   )
@@ -413,14 +460,17 @@ function check(form: Form, sources: FormSources): ReadonlyArray<Checked> {
     const known = checked.get(field.name)
     if (known !== undefined) return known
     const asked = shows(field)
-    const gives = givenWhen(entry, asked)
+    const given = givenWhen(entry, asked)
+    const { gives } = given
     const options: Linked<Options> =
       field.optionsFrom === undefined
         ? { _tag: "Ready", value: field }
         : linkedOptions(field.optionsFrom, sources.output)
     const optionsWaitFor = asked && options._tag === "Waiting" ? [...options.outputs.keys()] : []
     const waits = [
-      ...(gives._tag === "Waiting" ? waitMessages(gives.outputs, "default") : []),
+      ...(gives._tag === "Waiting"
+        ? waitMessages(gives.outputs, given.template === "typed" ? "value" : "default")
+        : []),
       ...(asked && options._tag === "Waiting" ? waitMessages(options.outputs, "options") : []),
     ]
     const shownOptions = options._tag === "Ready" ? options.value : {}
@@ -430,7 +480,7 @@ function check(form: Form, sources: FormSources): ReadonlyArray<Checked> {
         ? gives.error
         : options._tag === "Failed"
           ? options.error
-          : gives._tag === "Waiting"
+          : gives._tag === "Waiting" || gives._tag === "Rendering"
             ? undefined
             : fieldError(
                 field,
@@ -440,9 +490,8 @@ function check(form: Form, sources: FormSources): ReadonlyArray<Checked> {
               )
     const result = {
       ...entry,
+      ...given,
       asked,
-      gives,
-      follows: followsLink(entry),
       options: shownOptions,
       waits,
       optionsWaitFor,
@@ -582,11 +631,14 @@ export const fieldErrors = (
 
 /**
  * Whether a block that reads the form may read it now: no field has an
- * error, and none waits for a block to run (`FieldView.unresolved`), so
- * each gives what it will.
+ * error, none waits for a block to run (`FieldView.unresolved`), and none
+ * waits for the boilerplate renderer, so each gives what it will.
  */
 export const isReadable = (form: Form, sources: FormSources): boolean =>
-  check(form, sources).every(({ error, waits }) => error === undefined && waits.length === 0)
+  check(form, sources).every(
+    ({ error, waits, gives }) =>
+      error === undefined && waits.length === 0 && gives._tag !== "Rendering",
+  )
 
 /**
  * Each block whose output the options of a field asked for wait on: the
@@ -686,7 +738,7 @@ export function inputReader(
     const given = givenOf(found)
     const { sensitive } = given
     const { asked, error, field, gives } = found
-    if (gives._tag === "Waiting" || (asked && error !== undefined))
+    if (gives._tag === "Waiting" || gives._tag === "Rendering" || (asked && error !== undefined))
       return { _tag: "Waiting", sensitive }
     const value = valueAt(reveal(given), keys)
     if (asked && isEmptyInput(field, keys, value)) return { _tag: "Waiting", sensitive }
@@ -710,32 +762,38 @@ export const unreviewedOf = (form: Form, sources: FormSources): ReadonlyArray<st
 export const fieldViews = (form: Form, sources: FormSources): ReadonlyArray<FieldView> =>
   check(form, sources)
     .filter(isShown)
-    .map(({ field, description, value, reviewed, error, follows, gives, options, waits }) => ({
-      name: field.name,
-      type: field.type,
-      description,
-      required: field.required,
-      sensitive: field.sensitive,
-      ...(options.options === undefined ? {} : { options: options.options }),
-      ...(options.optionLabels === undefined ? {} : { optionLabels: options.optionLabels }),
-      ...(field.section === undefined ? {} : { section: field.section }),
-      ...(field.schema === undefined ? {} : { schema: field.schema }),
-      ...(field.schemaInstanceLabel === undefined
-        ? {}
-        : { schemaInstanceLabel: field.schemaInstanceLabel }),
-      ...(field.multiline === undefined ? {} : { multiline: field.multiline }),
-      ...(value === undefined ? {} : { value: visible(value) }),
-      ...(field.default === undefined || field.sensitive ? {} : { default: field.default }),
-      linkedDefault: !field.sensitive && isLinkedDefault(field),
-      ...accessOf(field),
-      ...(error === undefined ? {} : { error }),
-      validations: field.validations,
-      reviewed: reviewed || needsNoReview(field),
-      ...(follows && gives._tag === "Ready" && gives.value !== undefined
-        ? { resolvedValue: visible(gives.value) }
-        : {}),
-      unresolved: waits,
-    }))
+    .map(
+      ({ field, description, value, reviewed, error, template, read, gives, options, waits }) => ({
+        name: field.name,
+        type: field.type,
+        description,
+        required: field.required,
+        sensitive: field.sensitive,
+        ...(options.options === undefined ? {} : { options: options.options }),
+        ...(options.optionLabels === undefined ? {} : { optionLabels: options.optionLabels }),
+        ...(field.section === undefined ? {} : { section: field.section }),
+        ...(field.schema === undefined ? {} : { schema: field.schema }),
+        ...(field.schemaInstanceLabel === undefined
+          ? {}
+          : { schemaInstanceLabel: field.schemaInstanceLabel }),
+        ...(field.multiline === undefined ? {} : { multiline: field.multiline }),
+        ...(value === undefined ? {} : { value: visible(value) }),
+        ...(field.default === undefined || field.sensitive ? {} : { default: field.default }),
+        linkedDefault: !field.sensitive && isLinkedDefault(field),
+        ...accessOf(field),
+        ...(error === undefined ? {} : { error }),
+        validations: field.validations,
+        reviewed: reviewed || needsNoReview(field),
+        ...(template !== undefined &&
+        read !== undefined &&
+        read.rendered &&
+        gives._tag === "Ready" &&
+        gives.value !== undefined
+          ? { resolvedValue: visible(gives.value) }
+          : {}),
+        unresolved: waits,
+      }),
+    )
 
 /**
  * What a block that reads the form gets of a field: what it holds, or what
@@ -824,11 +882,14 @@ export function outputsOf(
 }
 
 /**
- * Whether the form's fields read other blocks: a linked default, or options
- * from an output. Their views can then change with no change to the form.
+ * Whether the form's fields read other blocks, or the boilerplate
+ * renderer: a linked default, a template typed in a field, or options from
+ * an output. Their views can then change with no change to the form.
  */
 export const readsOthers = (form: Form): boolean =>
   form.some(
-    ({ field }) =>
-      field.optionsFrom !== undefined || (field.default !== undefined && isLinked(field.default)),
+    (entry) =>
+      entry.field.optionsFrom !== undefined ||
+      isLinkedDefault(entry.field) ||
+      holdsOf(entry) === "typed",
   )

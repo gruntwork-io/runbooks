@@ -1,0 +1,33 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: renders
+    inputs:
+      greet.Greeting: "Hello {{ .Name | upper }}"
+    steps:
+      - block: greet
+        expect: success
+      - block: say
+        expect: success
+        assertions:
+          - type: output_equals
+            block: say
+            output: said
+            value: Hello WORLD
+      - block: hello
+        expect: success
+  - name: kept-as-typed
+    inputs:
+      greet.Greeting: '{{ env "HOME" }}'
+    steps:
+      - block: greet
+        expect: success
+      - block: say
+        expect: success
+        assertions:
+          - type: output_equals
+            block: say
+            output: said
+            value: '{{ env "HOME" }}'

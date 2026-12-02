@@ -748,6 +748,25 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             firstSequence,
             formValues: options.formValues ?? "afterSubmit",
             envPrefixes: options.envPrefixes ?? new Map(),
+            // One over the most a value may hold, so a longer text is known by its length.
+            renderValue: (template, variables) =>
+              renderer
+                .renderPreview(template, variables, {
+                  timeLimitMillis: LIMITS.previewTimeLimitMillis,
+                  maxChars: LIMITS.maxValuesChars + 1,
+                })
+                .pipe(
+                  Effect.match({
+                    onSuccess: ({ text }) => ({ _tag: "Rendered" as const, text }),
+                    onFailure: (error) => ({
+                      _tag: "Failed" as const,
+                      error:
+                        error.tookTooLong === true
+                          ? `it took over ${LIMITS.previewTimeLimitMillis} ms`
+                          : error.message,
+                    }),
+                  }),
+                ),
             // For the session's lifetime. Opening its runbook again opens another
             // session, in its own mode, and changes nothing of this one's.
             ...watcherOf(file, watch),

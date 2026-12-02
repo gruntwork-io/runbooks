@@ -425,15 +425,22 @@ export const FieldView = Schema.Struct({
   /** An agent set or confirmed it. A default nobody looked at is unreviewed. */
   reviewed: Schema.Boolean,
   /**
-   * What a field that holds its linked default comes to now, as the form's
-   * readers get it. Absent while it comes to nothing yet (`unresolved`), or
-   * cannot (`error`), and for a field that holds another value.
+   * What a field that holds a template comes to now, as the form's readers
+   * get it: its linked default as written, or a value typed with `{{ }}`
+   * in it, which renders as today's app renders one, boilerplate's
+   * functions with `shell` off. `value` stays as typed: an agent sees both.
+   * Absent while it comes to nothing yet (`unresolved`, or the renderer
+   * still renders it), or cannot (`error`), for a typed value that can't
+   * render, or comes to text still holding a `{{ }}`, which the readers
+   * get as typed, and for a sensitive field's typed value, which is taken
+   * as typed.
    */
   resolvedValue: Schema.optionalKey(Visible(FieldValue)),
   /**
-   * What the field waits for, one message for each block: its linked
-   * default, or its options, read an output of a block that has not run.
-   * While a field waits, the form's readers wait for the form.
+   * What the field waits for, one message for each block: its template,
+   * linked default or typed, or its options, read an output of a block
+   * that has not run. While a field waits, the form's readers wait for the
+   * form.
    */
   unresolved: Schema.Array(Schema.String),
 })
@@ -3071,7 +3078,11 @@ const Values = Schema.Record(Schema.String, FieldValue).check(
   }),
 )
 
-/** Enters values in a form, or a task's own form, as if typed. Counts as reviewed for an agent. */
+/**
+ * Enters values in a form, or a task's own form, as if typed. Counts as
+ * reviewed for an agent. It answers once the renders the values need have
+ * ended (`FieldView.resolvedValue`), with the errors of what they came to.
+ */
 export class SetValues extends Rpc.make("SetValues", {
   payload: { ...block, values: Values },
   success: SetValuesResult,

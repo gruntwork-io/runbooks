@@ -87,6 +87,8 @@ interface ClientOptions {
   readonly remoteRunbooks?: Layer.Layer<RemoteRunbooks>
   /** What installs the `runbooks` command for the window. None unless given. */
   readonly cliInstaller?: CliInstaller["Service"]
+  /** The boilerplate WASM the repository vendors (`just fetch-boilerplate`), in place of none. */
+  readonly vendoredWasm?: boolean
 }
 
 /** The boilerplate CLI each engine here is given: a path in the test's folder, with nothing there. */
@@ -111,6 +113,7 @@ const withClient = <A>(
     trash,
     remoteRunbooks,
     cliInstaller,
+    vendoredWasm = false,
   } = options
   const program = Effect.scoped(Effect.flatMap(makeInProcessClient("person"), use)).pipe(
     Effect.provide(
@@ -118,7 +121,7 @@ const withClient = <A>(
         systemTrust: unchangedSystemTrust,
         boilerplate: { path: missingBoilerplate(), whenMissing: "Reinstall the test app." },
         boilerplateWasm: {
-          folder: missingWasm(),
+          folder: vendoredWasm ? VENDORED_WASM : missingWasm(),
           whenMissing: "Reinstall the test app.",
           worker: path.resolve(import.meta.dirname, "../../platform-node/src/layers/wasmWorker.ts"),
         },
@@ -146,6 +149,18 @@ const withClient = <A>(
         ),
   )
 }
+
+/** The boilerplate WASM the repository vendors: `just fetch-boilerplate` puts it there. */
+const VENDORED_WASM = path.resolve(import.meta.dirname, "../../../resources/wasm")
+
+/**
+ * Inputs' testdata: `greet` has a Name, "world" by default, and a
+ * Greeting, which `say` gives as its output `said` and `hello` previews.
+ */
+const TYPED_FIXTURE = path.resolve(
+  import.meta.dirname,
+  "../../../blocks/inputs/testdata/typed-values",
+)
 
 /** AwsAuth's testdata: `aws` looks in the environment for the fake's secret key. */
 const AWS_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/aws-auth/testdata/detect")
@@ -220,7 +235,95 @@ const reopen = (client: EngineClient) =>
     }
   })
 
+/**
+ * Types `value` in greet's Greeting and submits the form, then runs `say`,
+ * and gives the Greeting's view, what `say` said, and the text `hello`
+ * previews. The form and `say` are reset after.
+ */
+const echoGreeting = (client: EngineClient, session: SessionId, value: string) =>
+  Effect.gen(function* () {
+    const greet = { session, block: Schema.decodeSync(BlockId)("greet") }
+    const say = { session, block: Schema.decodeSync(BlockId)("say") }
+    yield* client.SetValues({ ...greet, values: { Greeting: value } })
+    yield* client.RunBlock(greet)
+    // A run waits for the value's render, which SetValues waited for already.
+    yield* client.RunBlock(say)
+    const ended = yield* client.WaitForBlock({ ...say, timeoutMillis: 10_000 })
+    const said = ended.block.outputs["said"]
+    const { fields } = yield* client.GetBlock(greet)
+    const view = fields?.find((field) => field.name === "Greeting")
+    const expected = said?._tag === "Shown" ? `Hi ${said.value}` : undefined
+    let preview: string | undefined
+    for (let tries = 0; preview !== expected && tries < 250; tries++) {
+      const { shown } = yield* client.GetSession({ session })
+      const hello = shown.find((block) => block.preview !== undefined)?.preview
+      preview = hello?._tag === "Rendered" ? hello.text.trimEnd() : undefined
+      if (preview !== expected) yield* Effect.sleep("20 millis")
+    }
+    yield* client.ResetBlock(say)
+    yield* client.ResetBlock(greet)
+    return {
+      said,
+      preview,
+      value: view?.value,
+      resolvedValue: view?.resolvedValue,
+      error: view?.error,
+    }
+  })
+
 describe("the app's engine", () => {
+  it("renders a value typed with `{{ }}` with boilerplate's functions and `shell` off, as today's app does, and keeps one that can't render as typed", async () => {
+    const typed = [
+      "Hello {{ .Name | upper }}",
+      '{{ env "HOME" "unset" }}',
+      '{{ shell "echo" "hi" }}',
+      '{{ env "HOME" }}',
+      "${{ secrets.TOKEN }}",
+      "{{ .Values.image.tag }}",
+    ]
+    const seen = await withClient(
+      (client) =>
+        Effect.gen(function* () {
+          const session = yield* openTrusted(client, TYPED_FIXTURE)
+          return yield* Effect.forEach(typed, (value) => echoGreeting(client, session, value))
+        }),
+      { vendoredWasm: true },
+    )
+    const shown = (value: string) => ({ _tag: "Shown" as const, value })
+    expect(seen).toEqual([
+      {
+        said: shown("Hello WORLD"),
+        preview: "Hi Hello WORLD",
+        value: shown("Hello {{ .Name | upper }}"),
+        resolvedValue: shown("Hello WORLD"),
+        error: undefined,
+      },
+      // The renderer reads no environment: today's has none either.
+      {
+        said: shown("unset"),
+        preview: "Hi unset",
+        value: shown('{{ env "HOME" "unset" }}'),
+        resolvedValue: shown("unset"),
+        error: undefined,
+      },
+      // With `shell` off, boilerplate puts its placeholder in place of what a shell would give.
+      {
+        said: shown("replace-me"),
+        preview: "Hi replace-me",
+        value: shown('{{ shell "echo" "hi" }}'),
+        resolvedValue: shown("replace-me"),
+        error: undefined,
+      },
+      ...typed.slice(3).map((value) => ({
+        said: shown(value),
+        preview: `Hi ${value}`,
+        value: shown(value),
+        resolvedValue: undefined,
+        error: undefined,
+      })),
+    ])
+  })
+
   it("opens a runbook from a URL with the RemoteRunbooks it is given, and none without", async () => {
     const asked: Array<string> = []
     const remoteRunbooks = Layer.succeed(
