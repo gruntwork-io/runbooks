@@ -1,19 +1,30 @@
 /**
  * AGENTS.md names only what is there. In its code (inline code and code
- * blocks), each repository path is a file or folder from the repository's
- * root, and each `just <recipe>` is a recipe the justfile has, as just itself
- * lists them (`just --summary`).
+ * blocks):
+ *
+ * - each repository path is a file or folder from the repository's root,
+ *   unless git ignores it: what a fetch or a build makes (`node_modules/`,
+ *   `resources/bin/`) one checkout has and another lacks;
+ * - each `just <recipe>` is a recipe the justfile has, as just itself lists
+ *   them (`just --summary`);
+ * - each code span that is one word in kebab case is a lint rule or plugin
+ *   .oxlintrc.json turns on (a rule of scripts/oxlint-plugin.ts is on there
+ *   as `runbooks/<rule>`), or a package package.json names. A rule defined
+ *   but not on enforces nothing, so it does not count. The packages are
+ *   there because the file names the SDKs a lint rule bans, some in kebab
+ *   case.
  *
  * A word of code is a path when it holds a `/` or is a file name with an
  * extension `FILE_NAME` knows. A `<name>` part stands for any one name, and
- * the path must then match at least one; a trailing `/...` is the CLI's
- * "every runbook under", and is dropped. Not paths: a relative module
- * specifier (`./`, `../`), which names a file from the file that imports it;
- * a package specifier (`@`); and a word holding `:`, `=`, `$`, `{` or `}`,
- * such as a URL, `node:path`, an assignment or a template.
+ * the path must then match at least one. Trailing punctuation goes, so the
+ * CLI's trailing `/...` ("every runbook under") leaves its folder. A
+ * trailing `/` stays, and names a folder. Not paths: a relative module
+ * specifier (`./`, `../`), which names a file from the file that imports
+ * it; a package specifier (`@`); and a word holding `:`, `=`, `$`, `{` or
+ * `}`, such as a URL, `node:path`, an assignment or a template.
  */
 import { describe, expect, it } from "bun:test"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, statSync } from "node:fs"
 import path from "node:path"
 
 const ROOT = path.resolve(import.meta.dir, "..")
@@ -21,6 +32,9 @@ const ROOT = path.resolve(import.meta.dir, "..")
 /** A file name with no folder: a stem, then an extension of the repository's files. */
 const FILE_NAME =
   /^[\w.-]*[\w-]\.(?:ts|tsx|js|mjs|cjs|json|jsonc|md|mdx|yml|yaml|toml|lock|patch|sh|css|html)$/u
+
+/** A code span that is one word in kebab case: a lint rule's name, or a package's. */
+const KEBAB = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/u
 
 /** Each piece of code in `markdown`: each inline code span, and each line of a code block. */
 function codeOf(markdown: string): ReadonlyArray<string> {
@@ -39,32 +53,44 @@ function pathOf(word: string): string | undefined {
   const bare = word.replace(/^[("'[]+|[)"',.;:\]]+$/gu, "")
   if (/^(?:\.\.?\/|@|\/|-)/u.test(bare) || /[:=${}]/u.test(bare)) return undefined
   if (!bare.includes("/") && !FILE_NAME.test(bare)) return undefined
-  return bare
-    .replace(/\/\.\.\.$/u, "")
-    .replace(/\/$/u, "")
-    .replaceAll(/<[^>/]+>/gu, "*")
+  return bare.replaceAll(/<[^>/]+>/gu, "*")
 }
 
-/** Whether `pattern`, a path from `root` or a glob, names a file or folder there. */
+/** Whether `pattern`, a path from `root` or a glob, names a file or folder there; a folder if it ends in `/`. */
 function existsIn(root: string, pattern: string): boolean {
   if (!pattern.includes("*")) return existsSync(path.join(root, pattern))
-  return new Bun.Glob(pattern).scanSync({ cwd: root, onlyFiles: false }).next().done === false
+  const folder = pattern.endsWith("/")
+  for (const found of new Bun.Glob(pattern).scanSync({ cwd: root, onlyFiles: false }))
+    if (!folder || statSync(path.join(root, found)).isDirectory()) return true
+  return false
 }
 
-/** Each problem with `markdown`: a path that is not under `root`, or a recipe not in `recipes`. */
+/** Whether git ignores `file`, a path from `root`. */
+const ignoredIn = (root: string, file: string) =>
+  Bun.spawnSync(["git", "check-ignore", "-q", file], { cwd: root }).exitCode === 0
+
+/**
+ * Each problem with `markdown`: a path that is not under `root` and git does
+ * not ignore, a recipe not in `recipes`, or a kebab-case word not in `names`.
+ */
 function problemsOf(
   markdown: string,
   root: string,
   recipes: ReadonlySet<string>,
+  names: ReadonlySet<string>,
 ): ReadonlyArray<string> {
   const problems = new Set<string>()
   for (const code of codeOf(markdown)) {
+    if (KEBAB.test(code) && !names.has(code))
+      problems.add(
+        `\`${code}\`: no lint rule or plugin .oxlintrc.json turns on, and no package package.json names`,
+      )
     for (const [, recipe = ""] of code.matchAll(/(?:^|[\s;&|(])just\s+([A-Za-z_][\w-]*)/gu))
       if (!recipes.has(recipe))
         problems.add(`\`just ${recipe}\`: the justfile has no recipe ${recipe} (\`just --list\`)`)
     for (const word of code.split(/\s+/u)) {
       const named = pathOf(word)
-      if (named !== undefined && !existsIn(root, named))
+      if (named !== undefined && !existsIn(root, named) && !ignoredIn(root, named))
         problems.add(
           `\`${word}\`: no file or folder ${named} from the repository's root. Write a path from the root, with <name> for a part that varies.`,
         )
@@ -82,16 +108,60 @@ function recipesOf(root: string): ReadonlySet<string> {
   return new Set(listed.stdout.toString().trim().split(/\s+/u))
 }
 
+interface Oxlintrc {
+  readonly rules?: Readonly<Record<string, unknown>>
+  readonly overrides?: ReadonlyArray<{ readonly rules?: Readonly<Record<string, unknown>> }>
+}
+
+/**
+ * The names a kebab-case word may be: each part of each rule key of
+ * `root`'s .oxlintrc.json, which names the rule and, before a `/`, its
+ * plugin (`runbooks/no-throw-in-blocks`), and each package its package.json
+ * names.
+ */
+function namesOf(root: string): ReadonlySet<string> {
+  const read = (file: string): unknown => JSON.parse(readFileSync(path.join(root, file), "utf8"))
+  const lint = read(".oxlintrc.json") as Oxlintrc
+  const packages = read("package.json") as Readonly<
+    Record<"dependencies" | "devDependencies", Readonly<Record<string, string>> | undefined>
+  >
+  const keys = [lint.rules, ...(lint.overrides ?? []).map(({ rules }) => rules)].flatMap((rules) =>
+    Object.keys(rules ?? {}),
+  )
+  return new Set([
+    ...keys.flatMap((key) => key.split("/")),
+    ...Object.keys(packages.dependencies ?? {}),
+    ...Object.keys(packages.devDependencies ?? {}),
+  ])
+}
+
 describe("AGENTS.md", () => {
-  it("names only paths that exist and recipes the justfile has", () => {
+  it("names only paths that exist, recipes the justfile has, and lint rules there are", () => {
     const agents = readFileSync(path.join(ROOT, "AGENTS.md"), "utf8")
-    expect(problemsOf(agents, ROOT, recipesOf(ROOT))).toEqual([])
+    expect(problemsOf(agents, ROOT, recipesOf(ROOT), namesOf(ROOT))).toEqual([])
+  })
+})
+
+describe("namesOf", () => {
+  it("knows each rule and plugin .oxlintrc.json turns on, and each package", () => {
+    const names = namesOf(ROOT)
+    const known = [
+      "no-throw-in-blocks",
+      "no-restricted-imports",
+      "react-compiler",
+      "runbooks",
+      "google-auth-library",
+      "canvas-confetti",
+    ]
+    expect(known.filter((name) => !names.has(name))).toEqual([])
+    expect(names.has("no-thrw-in-blocks")).toBe(false)
   })
 })
 
 describe("problemsOf", () => {
   const recipes = new Set(["lint", "gate-fixtures"])
-  const problems = (markdown: string) => problemsOf(markdown, ROOT, recipes)
+  const names = new Set(["no-throw-in-blocks", "react-compiler", "google-auth-library"])
+  const problems = (markdown: string) => problemsOf(markdown, ROOT, recipes, names)
 
   it("takes a path or recipe that is there, in inline code or a code block", () => {
     expect(
@@ -136,6 +206,36 @@ describe("problemsOf", () => {
     expect(found).toHaveLength(2)
     expect(found[0]).toContain("just nope")
     expect(found[1]).toContain("just gone")
+  })
+
+  it("takes a folder, and a <name> glob that matches only folders", () => {
+    expect(
+      problems(
+        "`blocks/command/`, `blocks/<name>/testdata`, `blocks/<name>/testdata/`, `blocks/command/testdata/...`",
+      ),
+    ).toEqual([])
+  })
+
+  it("names a file written as a folder, with a trailing /", () => {
+    expect(problems("`justfile/`")).toHaveLength(1)
+    expect(problems("`blocks/<name>/docs.mdx/`")).toHaveLength(1)
+    expect(problems("`blocks/<name>/docs.mdx`")).toEqual([])
+  })
+
+  it("passes a path git ignores, which one checkout has and another lacks", () => {
+    expect(problems("`node_modules/nope/AGENTS.md`, `resources/bin/nope`")).toEqual([])
+    expect(problems("`resources/nope`")).toHaveLength(1)
+  })
+
+  it("names a kebab-case word that is no lint rule, lint plugin or package", () => {
+    expect(
+      problems(
+        "Lint rule `no-throw-in-blocks`, the `react-compiler` rules, `google-auth-library`.",
+      ),
+    ).toEqual([])
+    const found = problems("Lint rule `no-thrw-in-blocks`.")
+    expect(found).toHaveLength(1)
+    expect(found[0]).toContain("no-thrw-in-blocks")
   })
 
   it("reads no prose, and no word of code that is not a repository path", () => {
