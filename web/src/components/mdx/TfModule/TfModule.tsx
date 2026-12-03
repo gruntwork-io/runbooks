@@ -159,6 +159,8 @@ function TfModule({ id, source, template, path, auth = NO_BINDING }: TfModulePro
     blockRef,
     boilerplateConfig: config,
     validationError,
+    // The runbook's error summary lists an auth prop that doesn't fit the module.
+    extraError: bindingError,
     alwaysSubmitted: false,
   })
 
