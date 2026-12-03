@@ -913,6 +913,40 @@ describe("reloading a session's runbook", () => {
     )
   })
 
+  it("ends a wait for a block whose approval a reload withdrew, though the block put at its old place then runs", () => {
+    const gate = makeGate()
+    return withEngine(
+      '<Run id="asked" command="kept" />',
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* opened
+        yield* rb.trust
+        const asked = yield* Effect.provideService(rb.start("asked"), Caller, { origin: "agent" })
+        expect(asked._tag).toBe("AwaitingApproval")
+        // Waiting before the reload, for the block at the place `first` takes.
+        const waiting = yield* Effect.forkChild(
+          engine.waitForBlock({
+            session: rb.view.session,
+            block: blockId("asked"),
+            timeoutMillis: 1_000,
+          }),
+          { startImmediately: true },
+        )
+        const reloaded = yield* rb.save(
+          runbookOf('<Run id="first" command="first" />', '<Run id="asked" command="kept" />'),
+        )
+        yield* rb.start("first")
+        yield* Deferred.await(gate.taken)
+        const waited = yield* Fiber.join(waiting)
+        yield* Deferred.succeed(gate.open, undefined)
+        expect(reloaded).toEqual({ _tag: "Reloaded" })
+        expect(waited.timedOut).toBe(false)
+        expect([waited.block.status, waited.block.approval]).toEqual([{ _tag: "Idle" }, undefined])
+      }),
+      { scripts: { ...SCRIPTS, first: gated(gate) }, settings: { agentAccess: true } },
+    )
+  })
+
   it("names the blocks still running as each ends", () => {
     const first = makeGate()
     const second = makeGate()
