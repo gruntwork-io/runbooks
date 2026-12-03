@@ -1033,7 +1033,8 @@ describe("GoogleAuth — required scopes", () => {
     ).toHaveLength(1)
     expect(screen.queryAllByText(/GOOGLE_OAUTH_CLIENT_CREDENTIALS/)).toHaveLength(0)
     expect(screen.queryAllByText(/unavailable in this build/)).toHaveLength(0)
-    expect(screen.queryAllByText(/OAuth client/)).toHaveLength(0)
+    // The directory scope is one Google blocks for gcloud's own app, so the command gets a note.
+    expect(screen.getByText(/Google blocks gcloud's own app/)).toBeInTheDocument()
     expect(screen.queryAllByRole("button", { name: "Sign in with required scopes" })).toHaveLength(
       0,
     )

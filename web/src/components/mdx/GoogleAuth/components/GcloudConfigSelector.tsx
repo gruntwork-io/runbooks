@@ -27,6 +27,8 @@ interface GcloudConfigSelectorProps {
   adcInfo: AdcInfo | null
   adcPrincipal: AdcPrincipalLookup
   requiredScopes: string[]
+  /** A Desktop OAuth client's JSON, for the gcloud commands to sign in with. */
+  oauthClientFile?: string | undefined
   hasOtherMethods: boolean
   pinnedProject: string | undefined
   defaultRegion: string | undefined
@@ -46,6 +48,7 @@ export function GcloudConfigSelector(props: GcloudConfigSelectorProps) {
         lookup={props.adcPrincipal}
         adcInfo={props.adcInfo}
         requiredScopes={props.requiredScopes}
+        oauthClientFile={props.oauthClientFile}
         hasOtherMethods={props.hasOtherMethods}
         onReload={props.onRefreshConfigs}
         reloadDisabled={props.loadingConfigs || isBusy}

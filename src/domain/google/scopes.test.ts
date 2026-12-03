@@ -4,6 +4,7 @@ import {
   evaluateRequiredGoogleScopes,
   expandGoogleScopes,
   formatGcloudAdcLoginCommand,
+  gcloudClientRefuses,
   insufficientScopesErrorMessage,
   missingGoogleScopes,
 } from "./scopes.ts"
@@ -113,6 +114,15 @@ describe("evaluateRequiredGoogleScopes", () => {
 })
 
 describe("formatGcloudAdcLoginCommand", () => {
+  it("signs in with a Desktop OAuth client's JSON when one is known", () => {
+    expect(formatGcloudAdcLoginCommand(["openid"], "~/keys/client.json")).toBe(
+      "gcloud auth application-default login --scopes=openid --client-id-file ~/keys/client.json",
+    )
+    expect(formatGcloudAdcLoginCommand([], "/Users/me/My Keys/client.json")).toBe(
+      "gcloud auth application-default login --client-id-file '/Users/me/My Keys/client.json'",
+    )
+  })
+
   it("is the plain login when no scopes were requested", () => {
     expect(formatGcloudAdcLoginCommand([])).toBe("gcloud auth application-default login")
   })
@@ -137,5 +147,22 @@ describe("insufficientScopesErrorMessage", () => {
         "If Google grants these scopes to gcloud's own OAuth client, you can instead run: " +
         `gcloud auth application-default login --scopes=${CLOUD_PLATFORM},${DIRECTORY}`,
     )
+  })
+})
+
+describe("gcloudClientRefuses", () => {
+  it("is true for the Workspace groups and directory scopes Google blocks for gcloud's own app", () => {
+    expect(
+      gcloudClientRefuses([
+        CLOUD_PLATFORM,
+        "https://www.googleapis.com/auth/cloud-identity.groups",
+      ]),
+    ).toBe(true)
+    expect(gcloudClientRefuses(["https://www.googleapis.com/auth/apps.groups.settings"])).toBe(true)
+    expect(gcloudClientRefuses([DIRECTORY])).toBe(true)
+  })
+
+  it("is false for the scopes gcloud's own app gets", () => {
+    expect(gcloudClientRefuses([CLOUD_PLATFORM, EMAIL, "openid"])).toBe(false)
   })
 })

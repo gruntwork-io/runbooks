@@ -1,15 +1,18 @@
 import { AlertTriangle, Copy, Loader2, LogIn } from "lucide-react"
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { formatGcloudAdcLoginCommand } from "../../../../../../src/domain/google/scopes"
 import type { DetectedGoogleCredentials } from "../types"
 import { getSourceLabel } from "../utils"
+import { GcloudBlockedNote } from "./GcloudBlockedNote"
 
 interface InsufficientScopesPromptProps {
   credentials: DetectedGoogleCredentials
   requiredScopes: string[]
   oauthUnavailable: boolean
   offersGcloud: boolean
+  /** A Desktop OAuth client's JSON, for the gcloud command to sign in with. */
+  oauthClientFile?: string | undefined
   recovering?: boolean
   onSignIn: () => void
   onReject: () => void
@@ -26,6 +29,7 @@ export function InsufficientScopesPrompt({
   requiredScopes,
   oauthUnavailable,
   offersGcloud,
+  oauthClientFile,
   recovering = false,
   onSignIn,
   onReject,
@@ -91,7 +95,8 @@ export function InsufficientScopesPrompt({
         ) : (
           <RecoveryWithoutBrowserSignIn
             offersGcloud={offersGcloud}
-            command={formatGcloudAdcLoginCommand(requiredScopes)}
+            command={formatGcloudAdcLoginCommand(requiredScopes, oauthClientFile)}
+            note={<GcloudBlockedNote scopes={requiredScopes} clientFile={oauthClientFile} />}
             onRetryDetection={onRetryDetection}
             onReject={onReject}
             disabled={recovering}
@@ -105,6 +110,7 @@ export function InsufficientScopesPrompt({
 function RecoveryWithoutBrowserSignIn(props: {
   offersGcloud: boolean
   command: string
+  note: ReactNode
   onRetryDetection: () => void
   onReject: () => void
   disabled: boolean
@@ -116,6 +122,7 @@ function RecoveryWithoutBrowserSignIn(props: {
     <div className="space-y-4">
       <AddScopesInTerminal
         command={props.command}
+        note={props.note}
         onRetryDetection={props.onRetryDetection}
         disabled={props.disabled}
       />
@@ -159,6 +166,7 @@ function SignInAnotherWay({ onReject, disabled }: { onReject: () => void; disabl
 
 function AddScopesInTerminal(props: {
   command: string
+  note: ReactNode
   onRetryDetection: () => void
   disabled: boolean
 }) {
@@ -166,6 +174,7 @@ function AddScopesInTerminal(props: {
     <div className="space-y-2">
       <AddScopesInstructions />
       <CopyableCommand command={props.command} />
+      {props.note}
       <Button onClick={props.onRetryDetection} disabled={props.disabled} size="sm">
         Check again
       </Button>

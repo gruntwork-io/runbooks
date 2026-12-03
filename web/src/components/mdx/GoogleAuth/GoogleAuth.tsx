@@ -149,6 +149,10 @@ function GoogleAuthInteractive({
     detectCredentials: plan.detectCredentials,
     defaultTab: plan.openingMethod,
   })
+  // The Desktop OAuth client the gcloud commands it shows sign in with: the
+  // author's, or the one chosen in the Sign-In tab. gcloud's own client is
+  // blocked for some scopes, such as the Workspace groups ones.
+  const clientFileForCommands = resolvedOauthClientFile || auth.oauthClientFilePath || undefined
 
   const expiresAt = auth.authStatus === "authenticated" ? auth.accountInfo?.expiresAt : undefined
   const expiry = useCredentialExpiry(expiresAt)
@@ -539,6 +543,7 @@ function GoogleAuthInteractive({
                   requiredScopes={signInScopes ?? scopes}
                   oauthUnavailable={auth.oauthUnavailable || !offersOAuth}
                   offersGcloud={offersGcloud}
+                  oauthClientFile={clientFileForCommands}
                   recovering={auth.authStatus === "authenticating"}
                   onSignIn={() => {
                     void auth.handleSignInWithRequiredScopes()
@@ -669,6 +674,7 @@ function GoogleAuthInteractive({
                     adcInfo={auth.adcInfo}
                     adcPrincipal={auth.adcPrincipal}
                     requiredScopes={scopes ?? []}
+                    oauthClientFile={clientFileForCommands}
                     hasOtherMethods={hasOtherMethods}
                     pinnedProject={resolvedProject}
                     defaultRegion={defaultRegion}
