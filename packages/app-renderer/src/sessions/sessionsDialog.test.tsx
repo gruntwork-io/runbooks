@@ -797,6 +797,36 @@ describe("Reset Session", () => {
     expect(asked(main, "ResumeSession")).toEqual([])
   })
 
+  it("starts over when asked again after the engine refused a reset", async () => {
+    let refuse = true
+    const { main, opened, requests } = await sessionsOf({
+      ResetSession: () =>
+        refuse
+          ? fails({ _tag: "RunbookUnreadable", path: DEPLOY, message: "It was deleted." })
+          : openedAs(FRESH),
+    })
+    act(() => requests.resetSession())
+    await screen.findByRole("alert")
+    refuse = false
+    act(() => requests.resetSession())
+    await waitFor(() => expect(opened).toEqual([FRESH]))
+    expect(asked(main, "ResetSession")).toEqual([{ session: SHOWN }, { session: SHOWN }])
+  })
+
+  it("starts over a session a reset replaced, once the window shows it again", async () => {
+    const { main, opened, requests, show } = await sessionsOf()
+    act(() => requests.resetSession())
+    await waitFor(() => expect(opened).toEqual([FRESH]))
+    // The window shows the new session, then the old one again, as opening the runbook
+    // resumes it once the new one is closed and deleted.
+    show({ ...current, session: FRESH })
+    show(current)
+    act(() => requests.resetSession())
+    await waitFor(() =>
+      expect(asked(main, "ResetSession")).toEqual([{ session: SHOWN }, { session: SHOWN }]),
+    )
+  })
+
   it("asks nothing with no session shown", async () => {
     const { main, requests } = await sessionsOf({}, null)
     act(() => requests.resetSession())

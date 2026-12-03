@@ -21,6 +21,8 @@
  * start the session the window shows over, in a new session in its place
  * (`ResetSession`). A switch or a reset closes that session, which stops a
  * script running in it, so either asks first while the engine says one is.
+ * It sends one switch or reset of the shown session at a time: another,
+ * asked before the window shows the session the first opened, does nothing.
  * What the engine says instead of opening one shows here: in the dialog,
  * or above the runbook for a reset.
  */
@@ -92,6 +94,15 @@ export function Sessions({
   // Counts the list's closes: a switch's answer that switched nothing is
   // not shown once the list it was asked from closed.
   const asked = useRef(0)
+  // The shown session a reset or a switch is replacing, from its ask until
+  // the window shows another: a second reset or switch of it meanwhile, as
+  // a double click sends, does nothing. The engine would refuse it, and the
+  // window would say the session closed.
+  const beingReplaced = useRef<SessionId | undefined>(undefined)
+
+  useEffect(() => {
+    beingReplaced.current = undefined
+  }, [current?.session])
 
   useEffect(() => requests.onSwitchSession(() => setOpen(true)), [requests])
 
@@ -103,11 +114,13 @@ export function Sessions({
   }
 
   const switchTo = (target: SavedSessionSummary, stop: boolean) => {
+    const replacing = current?.session
+    if (replacing !== undefined && beingReplaced.current === replacing) return
+    beingReplaced.current = replacing
     const at = asked.current
     const from = document.activeElement
     setSaid(undefined)
     setSwitching(target.session)
-    const replacing = current?.session
     const ask = Effect.gen(function* () {
       if (!stop && replacing !== undefined && (yield* scriptRunning(engine, replacing)))
         return "running" as const
@@ -121,6 +134,7 @@ export function Sessions({
             close()
             return onOpened(result.session)
           }
+          if (beingReplaced.current === replacing) beingReplaced.current = undefined
           if (at !== asked.current) return
           setSwitching(undefined)
           if (result === "running") return setStopping({ _tag: "Switch", target, from })
@@ -131,8 +145,9 @@ export function Sessions({
   }
 
   const reset = (stop: boolean) => {
-    if (current === undefined) return
+    if (current === undefined || beingReplaced.current === current.session) return
     const { session } = current
+    beingReplaced.current = session
     setResetSaid(undefined)
     const ask = Effect.gen(function* () {
       if (!stop && (yield* scriptRunning(engine, session))) return "running" as const
@@ -141,9 +156,10 @@ export function Sessions({
     Effect.runFork(
       Effect.flatMap(ask, (result) =>
         Effect.sync(() => {
+          if (result !== "running" && result._tag === "Switched") return onOpened(result.session)
+          if (beingReplaced.current === session) beingReplaced.current = undefined
           if (result === "running") return setStopping({ _tag: "Reset" })
-          if (result._tag === "Said") return setResetSaid(result.message)
-          onOpened(result.session)
+          setResetSaid(result.message)
         }),
       ),
     )
