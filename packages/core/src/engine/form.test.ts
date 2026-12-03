@@ -406,6 +406,29 @@ describe("a form's problems", () => {
     ])
   })
 
+  // A block's code builds its spec, so no YAML parse checked these: the
+  // validator would skip each, and the field would take any value.
+  it("are a validation whose arguments the validator can't use: a length without two numbers, a regex without a pattern that compiles", () => {
+    const spec = toyFormSpec([
+      field("zip", { validations: [{ kind: "regex", args: ["[0-9"] }] }),
+      field("name", { validations: [{ kind: "length", args: [3] }] }),
+      field("code", { validations: [{ kind: "regex" }, { kind: "length", args: ["a", 9] }] }),
+      field("ok", {
+        validations: [
+          { kind: "regex", args: ["^[a-z]+$"] },
+          { kind: "length", args: ["1", 20] },
+          { kind: "email" },
+        ],
+      }),
+    ])
+    expect(problemsOf(spec)).toEqual([
+      `The regex validation of the field "zip" has a pattern that isn't a valid regular expression.`,
+      `The length validation of the field "name" needs two numbers in its args, its least and greatest length.`,
+      `The regex validation of the field "code" needs a pattern in its args.`,
+      `The length validation of the field "code" needs two numbers in its args, its least and greatest length.`,
+    ])
+  })
+
   it("are a description nested too deep for the window to draw", () => {
     const spec = toyFormSpec([
       field("region", { description: `${"> ".repeat(MAX_NESTING - 1)}x` }),
