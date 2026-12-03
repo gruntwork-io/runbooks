@@ -7,7 +7,7 @@
  * - Its fields are read once, when the runbook opens, before trust, by the
  *   shared boilerplate reader (`formSpec.ts`), in the form's order. Each
  *   malformed setting is a configuration error naming the field, at its
- *   line, and the block never runs (H2).
+ *   line, and the block never runs.
  * - `path` names the config itself, or a folder: its `boilerplate.yml`, or
  *   else its `boilerplate.yaml`. The file is the one the engine read and
  *   hashed when the runbook opened, never read again.
@@ -15,7 +15,7 @@
  *   defaults: what a field starts with and what its Reset puts back. A name
  *   the form lacks is a configuration error.
  * - Until its first Submit its readers get each field's starting value;
- *   from then on, each valid change, live (H1). Inside a task it has no
+ *   from then on, each valid change, live. Inside a task it has no
  *   Submit, so its values are always live. The engine keeps both rules.
  * - It publishes no outputs: its values reach other blocks as values.
  */

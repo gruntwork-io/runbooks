@@ -191,16 +191,14 @@ const schemeAndHost = (written: string): string | undefined => {
 }
 
 /**
- * The human's ruling 10 (2026-12-02): "Plain-http GitLab instances: Refuse
- * http:// unless the runbook explicitly opts in". A GitLab instance the
- * block pins over http:// gets the token unencrypted, so it needs
- * `allowPlainHttp`. A GitHub host is reached over https whatever its
- * scheme. The scheme is read as the prop has it: one that reads a value
- * with its scheme written, such as `http://{{ .inputs.Host }}`, is refused
- * as written; one whose scheme is the value's, such as
- * `{{ .inputs.Url }}`, is checked once filled. The issue names the
- * instance, as it reads, so a filled one says which: normalized, or for
- * one that reads a value, its scheme and host alone (`schemeAndHost`).
+ * A GitLab instance the block pins over http:// gets the token unencrypted,
+ * so the runbook has to opt in with `allowPlainHttp`. A GitHub host is
+ * reached over https whatever its scheme. The scheme is read as the prop has
+ * it: one that reads a value with its scheme written, such as
+ * `http://{{ .inputs.Host }}`, is refused as written; one whose scheme is the
+ * value's, such as `{{ .inputs.Url }}`, is checked once filled. The issue
+ * names the instance, as it reads, so a filled one says which: normalized,
+ * or for one that reads a value, its scheme and host alone (`schemeAndHost`).
  */
 const plainHttpIssues = (
   p: Written & { readonly allowPlainHttp?: boolean },
@@ -328,8 +326,7 @@ const isOneValue = (text: string): boolean => {
 }
 
 /**
- * The human's ruling 5 (2026-12-02): "Let GitAuth take its provider from
- * an input? A. Port it". `provider`: "github" or "gitlab", or one value
+ * `provider`, as today's app takes it: "github" or "gitlab", or one value
  * that names one, `{{ .inputs.GitProvider }}`, checked once filled, as
  * `host` is. Anything else is refused, naming it: as written, a
  * configuration error; filled, the block's PropError, a value that itself

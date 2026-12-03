@@ -587,8 +587,6 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
     expect(nodeFs.readdirSync(home)).toEqual([])
   })
 
-  // The human's ruling 11 (2026-12-02) asks: "When we clone from a local copy- are we properly
-  // recording origin as the underlying upstream repo?"
   it("points the clone's origin at the checkout's remote that names Git URL's repository, not at its origin when that is a path on disk or another host", async () => {
     const origins = {
       path: nodePath.join(folder, "mirror-on-disk"),
@@ -709,8 +707,7 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
     expect(out).not.toContain(SECRET)
   })
 
-  // The human's ruling 11 (2026-12-02): "Adopt Checkout refuses Ubuntu 24.04's git B. Clone with
-  // --no-local and drop the version check". A local clone copies objects/ as it finds it; one
+  // Adopt Checkout clones with --no-local. A local clone copies objects/ as it finds it; one
   // through upload-pack reads objects the refs reach, and writes a pack of its own.
   it("clones a checkout that borrows its objects from another repository and holds a symbolic link among them: the clone borrows nothing, and the link's folder never reaches it", async () => {
     // A checkout whose objects are another repository's (`objects/info/alternates`).
