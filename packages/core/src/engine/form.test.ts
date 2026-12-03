@@ -424,9 +424,9 @@ describe("a form's problems", () => {
     ])
     expect(problemsOf(spec)).toEqual([
       `The regex validation of the field "zip" has a pattern that isn't a valid regular expression.`,
-      `The length validation of the field "name" needs two numbers in its args, its least and greatest length.`,
+      `The length validation of the field "name" needs two finite numbers in its args, its least and greatest length.`,
       `The regex validation of the field "code" needs a pattern in its args.`,
-      `The length validation of the field "code" needs two numbers in its args, its least and greatest length.`,
+      `The length validation of the field "code" needs two finite numbers in its args, its least and greatest length.`,
     ])
   })
 
@@ -437,6 +437,15 @@ describe("a form's problems", () => {
     ])
     expect(problemsOf(spec)).toEqual([
       `The length validation of the field "size" puts its least length, 10, above its greatest, 5, so no value fits.`,
+    ])
+  })
+
+  it("are a length validation with an infinite bound", () => {
+    const spec = toyFormSpec([
+      field("open", { validations: [{ kind: "length", args: [0, Number.POSITIVE_INFINITY] }] }),
+    ])
+    expect(problemsOf(spec)).toEqual([
+      `The length validation of the field "open" needs two finite numbers in its args, its least and greatest length.`,
     ])
   })
 

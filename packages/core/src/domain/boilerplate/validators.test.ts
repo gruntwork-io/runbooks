@@ -166,6 +166,15 @@ describe("unusableArguments", () => {
     }
   })
 
+  // The validator reads an infinite bound, but would name it in its message.
+  it("refuses an infinite length bound", () => {
+    expect(unusableArguments("length", [0, Number.POSITIVE_INFINITY])).toBeDefined()
+    expect(unusableArguments("length", [Number.NEGATIVE_INFINITY, 5])).toBeDefined()
+    expect(validate("length", [3, Number.POSITIVE_INFINITY], "ab")).toBe(
+      "Must be between 3 and Infinity characters",
+    )
+  })
+
   it("refuses a length whose least is above its greatest, which the validator refuses every value with", () => {
     expect(unusableArguments("length", [10, 5])).toBeDefined()
     expect(unusableArguments("length", ["6", "5"])).toBeDefined()
