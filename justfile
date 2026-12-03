@@ -4,14 +4,12 @@ default:
 
 # --- Development ---
 
-# Fail fast if web/ or cli/ holds packages from an old per-directory install.
-# Neither directory has a package.json any more; all dependencies come from the
-# root node_modules. A leftover web/node_modules or cli/node_modules would still
-# shadow the root tree for imports from that directory, silently giving stale
-# versions or two copies of react/effect. Dot-directories (.vite, .tmp) are tool
-# caches, not packages, and are allowed. The check lives in
-# scripts/no-nested-node-modules.ts, which web/vitest.config.ts and
-# web/playwright.config.ts also call.
+# Fail fast if a folder at the repo root with no package.json of its own holds
+# packages from an old per-folder install. All dependencies come from the root
+# node_modules, and a leftover <folder>/node_modules would shadow it for imports
+# from that folder, silently giving stale versions or two copies of
+# react/effect. Dot-directories (.vite, .tmp) are tool caches, not packages, and
+# are allowed. The check lives in scripts/no-nested-node-modules.ts.
 _no-nested-node-modules:
     @mise x bun -- bun scripts/no-nested-node-modules.ts
 

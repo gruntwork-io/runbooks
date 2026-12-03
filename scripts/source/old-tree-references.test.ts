@@ -28,7 +28,6 @@ const SELF = path.relative(REPO, import.meta.path)
  * ends with it.
  */
 type RemovedBy =
-  | "6.5 PR2, build and CI"
   | "6.5 PR3, the deletion"
   | "6.5 PR4, docs"
   | "the baseline's retirement"
@@ -48,32 +47,6 @@ interface Allowed {
 
 /** The files that may name the old tree, the paths each may name, and why. */
 const ALLOWED: Readonly<Record<string, Allowed>> = {
-  "scripts/no-nested-node-modules.ts": {
-    why: "Refuses a web/node_modules or cli/node_modules, which only the old tree's folders hold; package.json's scripts, the justfile and the old configs call it.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "cli/node_modules": 1,
-      "web/node_modules": 1,
-    },
-  },
-  "scripts/no-nested-node-modules.test.ts": {
-    why: "Tests scripts/no-nested-node-modules.ts.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "cli/": 1,
-      "cli/node_modules": 3,
-      "cli/node_modules/.cache": 1,
-      "cli/node_modules/@effect/platform": 1,
-      "cli/node_modules/effect": 1,
-      "web/": 1,
-      "web/node_modules": 7,
-      "web/node_modules/.tmp": 1,
-      "web/node_modules/.vite-temp": 1,
-      "web/node_modules/.vite/deps": 1,
-      "web/node_modules/react": 3,
-      "web/src": 2,
-    },
-  },
   ".gitattributes": {
     why: "Keeps electron/main/cli-launcher/* LF in every checkout while the files are there.",
     until: "6.5 PR3, the deletion",
@@ -118,14 +91,14 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     },
   },
   "AGENTS.md": {
-    why: "Names the old tree's folders, which 6.5 deletes, the old specs baseline/ maps, and the file that reads the old tree until PR2. agents-md.test.ts fails on these once the folders are gone, so the deletion rewrites them.",
+    why: "Names the old tree's folders, which 6.5 deletes, and the old specs baseline/ maps. agents-md.test.ts fails on these once the folders are gone, so the deletion rewrites them.",
     until: "6.5 PR3, the deletion",
     names: {
-      "cli/": 3,
+      "cli/": 2,
       "electron/": 2,
       "src/": 2,
       "test/": 2,
-      "web/": 3,
+      "web/": 2,
     },
   },
   "docs/src/content/docs/development/workflow.md": {
