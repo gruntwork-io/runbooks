@@ -245,7 +245,7 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
         expect(file.hash).not.toBe(folder.hash)
       })
 
-      // Review of rebuild/main at ea085423, finding 22: leaving out every
+      // Leaving out every
       // dotfile, or only `.git`, failed no test.
       it("gives a run each file's text under its path, dotfiles too, and leaves out each version control folder", async () => {
         const kept = {
@@ -458,7 +458,7 @@ export function runbookFilesContract(name: string, subject: RunbookFilesSubject)
       })
 
       // A link to itself can't be followed (ELOOP): something is there, so it
-      // is not missing (API audit B7).
+      // is not missing.
       it("a path that can't be followed is refused as unreadable, never as missing", async () => {
         refused(
           await load(

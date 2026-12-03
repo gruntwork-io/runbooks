@@ -248,7 +248,6 @@ describe("the session the window shows", () => {
 })
 
 describe("engine protocol", () => {
-  // Review of rebuild/main at ea085423, finding 36.
   it("refuses a run as blocked only with at least one blocker", () => {
     expect(() => Schema.decodeUnknownSync(Refusal)({ _tag: "Blocked", by: [] })).toThrow(
       /at \["by"\]/,
@@ -1695,7 +1694,7 @@ describe("engine protocol", () => {
     expectTypeOf<Exclude<Approval["action"], "run">>().toExtend<CredentialAction["_tag"]>()
   })
 
-  // Review of #1097 at 1e95cd57: a credential action added later did not
+  // A credential action added later did not
   // wait for an agent's approval, and nothing failed the build.
   it("puts each credential action in one of the lists, waits for approval or never waits, and none in both", () => {
     type Waits = (typeof APPROVED_CREDENTIAL_ACTIONS)[number]
@@ -2805,7 +2804,7 @@ describe("a task's next run, which a window draws before Run", () => {
     expect(JSON.stringify(decode(holding(fill))).length).toBe(LIMITS.maxNextRunChars)
     expect(() => decode(holding(`${fill}x`))).toThrow(/at most 65536 characters as JSON, got 65537/)
 
-    // The reviewer's probe: 70 variables of one 131,072-character value each,
+    // The probe: 70 variables of one 131,072-character value each,
     // 9.18 million characters in one ShownChanged.
     const probe = next({
       env: Array.from({ length: 70 }, (_, index) => ({

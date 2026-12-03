@@ -1,6 +1,6 @@
 /**
- * Where the boilerplate CLI writes, checked before it runs (audit 2026-11-19,
- * "a dependency's `output-folder: ../x` escapes the output folder"). The CLI
+ * Where the boilerplate CLI writes, checked before it runs: a dependency's
+ * `output-folder: ../x` escapes the output folder. The CLI
  * renders each dependency's `output-folder`, and each file's and folder's
  * path in a template, as a template, joins it to the output folder and
  * writes there, so a dependency, or a value that is a `../` path in a name,

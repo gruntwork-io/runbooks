@@ -1,5 +1,5 @@
 /**
- * The two `git` providers the entry points serve (the lead's R1):
+ * The two `git` providers the entry points serve:
  *
  * - `gitCredentialProvider`, for the app and `runbooks mcp`: it checks a
  *   token against its host's API (GitHubClient, GitLabClient), signs in

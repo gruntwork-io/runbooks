@@ -55,7 +55,7 @@ tests:
       - block: deploy
         expect: blocked
   # An answer that itself holds {{ }} is no provider: the block fails, and
-  # never signs in with the one token there is (review of #1768, finding 2).
+  # never signs in with the one token there is.
   - name: an answer that holds a template
     inputs:
       where.GitProvider: "{{x}}"

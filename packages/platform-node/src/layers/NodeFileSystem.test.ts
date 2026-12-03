@@ -138,7 +138,7 @@ describe("isSymbolicLink", () => {
   })
 })
 
-// API audit B7: every failure of these three was a FileNotFoundError.
+// Every failure of these three was a FileNotFoundError.
 describe("stat, realpath and isSymbolicLink", () => {
   /** What each of the three fails with at `at`: its tag, and its cause's code for a read error. */
   const failures = (at: string) =>
@@ -168,7 +168,7 @@ describe("stat, realpath and isSymbolicLink", () => {
     )
   })
 
-  // Review of #1162: a folder the user can't search is the commonest case,
+  // A folder the user can't search is the commonest case,
   // and CI runs as a user other than root, whom no mode stops.
   it("fail with a read error, its cause kept, in a folder the user can't search", async () => {
     if (process.getuid?.() === 0) return // root searches any folder
@@ -209,7 +209,7 @@ describe("walk", () => {
     expect(Result.isFailure(walked) && walked.failure._tag).toBe("FileReadError")
   })
 
-  // runbooks-reviewer on #634: a file removed between readdir and lstat
+  // A file removed between readdir and lstat
   // failed the whole walk. The reader removes it at that point.
   it("skips a file removed after its folder was read, and a folder removed before its own read", async () => {
     nodeFs.mkdirSync(nodePath.join(root, "gone-folder", "inner"), { recursive: true })
@@ -232,7 +232,7 @@ describe("walk", () => {
     ])
   })
 
-  // runbooks-reviewer on #1376: a folder replaced by a file mid-walk failed
+  // A folder replaced by a file mid-walk failed
   // the walk with ENOTDIR. The reader replaces each at its point.
   it("skips what was in a folder replaced by a file, before its own read or its entries' lstat; a file as the folder walked still fails", async () => {
     for (const folder of ["swapped", "swapped-later"]) {

@@ -518,7 +518,7 @@ describe("GitAuth's props, as the parser reports them", () => {
     expect(String(filled)).toContain("it names http://gitlab.lab.example:8080, a GitLab instance")
   })
 
-  // Review of #1727: the refusal of http:// before a value named the prop
+  // The refusal of http:// before a value named the prop
   // as written, and with it a credential the author wrote there, which
   // reached the configuration error, the log, MCP and the window.
   it("names an http:// instance that reads a value by its scheme and host alone, never a user, password, path, query or fragment written with it", () => {
@@ -556,7 +556,7 @@ describe("GitAuth's props, as the parser reports them", () => {
     for (const { message } of errors) expect(message).not.toContain(SECRET)
   })
 
-  // Review of #1727: allowPlainHttp beside an https:// instance allowed
+  // allowPlainHttp beside an https:// instance allowed
   // nothing, silently, as it did on a block that pins none (60b63ec33).
   it("refuses allowPlainHttp where it would allow nothing: on a block that pins no GitLab instance, or beside one written over https://", () => {
     const errors = errorsIn(
@@ -636,7 +636,7 @@ describe("GitAuth's props, as the parser reports them", () => {
     ).toEqual([])
   })
 
-  // Review of #1168 at 8f7ac935: this host passed validate, and the
+  // This host passed validate, and the
   // instruction mode's glab login command, copied, ran what it held.
   it("refuses an instance URL whose host holds a shell's characters or a user, as a GitHub host's", () => {
     const errors = errorsIn(
@@ -746,7 +746,7 @@ describe("GitAuth's props, as the parser reports them", () => {
     ])
   })
 
-  // Review of #1768, finding 2: each of these filled unchanged, and the
+  // Each of these filled unchanged, and the
   // block then pinned no provider, hideProviderSelect or not.
   it("refuses, as written, a provider whose {{ }} is not one value alone: a typo, a function, text beside it", () => {
     const errors = errorsIn(
@@ -775,7 +775,7 @@ describe("GitAuth's props, as the parser reports them", () => {
     })
   })
 
-  // Review of #1774 against #1768: as written, the provider a locked block reads isn't known.
+  // As written, the provider a locked block reads isn't known.
   it("leaves methods' GitLab rule for the fill on a block locked to a provider that reads a value, and refuses one the person may switch to GitLab", () => {
     const locked = 'inputsId="where" provider="{{ .inputs.GitProvider }}" hideProviderSelect'
     const errors = errorsIn(
@@ -879,7 +879,7 @@ describe("GitAuth's props, as the parser reports them", () => {
   })
 })
 
-// Review of #1630, finding 1: before sign-in no approval is asked, so an
+// Before sign-in no approval is asked, so an
 // agent that chose a host would have sent the person's pending token there.
 describe("an agent at GitAuth's host level, through the engine and the git provider", () => {
   it("refuses a host the block does not list, asking no host about the token the person typed", async () => {
@@ -1007,7 +1007,6 @@ describe("GitAuth's provider from a value", () => {
     })
   })
 
-  // Review of #1768, round 2, findings 2 and 3.
   it("cuts the value it names on a character's boundary, and writes each invisible character as its escape", () => {
     const messageOf = (answer: string) => {
       const result = filledWith(answer)
@@ -1025,7 +1024,7 @@ describe("GitAuth's provider from a value", () => {
     )
   })
 
-  // Review of #1768, round 2, finding 4: an output reference, as an input one.
+  // An output reference, as an input one.
   it("reads an output as it reads an input: `{{ .outputs.<block>.<key> }}`, filled, pins the provider it names", () => {
     const fromOutput = (value: string | undefined) =>
       fillProps(gitAuth.props, props({ ...READS, provider: "{{ .outputs.mint.provider }}" }), {
@@ -1046,7 +1045,7 @@ describe("GitAuth's provider from a value", () => {
     })
   })
 
-  // Review of #1768, finding 2: `{{x}}` filled in passed as a provider
+  // `{{x}}` filled in passed as a provider
   // still to come, and the block pinned none.
   it("resolving to a value that itself holds {{ }}, refuses it at provider, naming it", () => {
     const result = filledWith("{{x}}")
@@ -1074,7 +1073,7 @@ describe("GitAuth's provider from a value", () => {
     ).toBe("Success")
   })
 
-  // Review of #1774 against #1768: methods' GitLab rule, on a provider from a value.
+  // methods' GitLab rule, on a provider from a value.
   it("checks methods' GitLab rule once filled on a block locked to the provider it reads: oauth alone, pat alone, both", () => {
     const refusal = (answer: string, methods: ReadonlyArray<string>) => {
       const result = filledWith(answer, { methods })

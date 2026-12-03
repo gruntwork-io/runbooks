@@ -1112,7 +1112,7 @@ describe("a block's frame, as the engine has the block", () => {
     }
   })
 
-  // Review of rebuild/main at ea085423, finding 23: the fold button's
+  // The fold button's
   // click failed no test.
   it("opens a folded block on Open, folds it on Fold, and folds it again each time it is done", async () => {
     const user = userEvent.setup()

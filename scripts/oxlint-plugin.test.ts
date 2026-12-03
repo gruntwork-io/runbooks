@@ -547,8 +547,8 @@ describe("no-throw-in-blocks", () => {
     expect(found[3]?.message).toContain("fail an Effect, or return a Result")
   })
 
-  // Review of rebuild/main at ea085423, finding 14, with the plan's own
-  // list (JSON.parse, new URL, decodeURIComponent).
+  // Block code called these and passed the lint, as did those the index
+  // listed (JSON.parse, new URL, decodeURIComponent).
   it("reports JSON.parse, new URL, the URI coders, RegExp, BigInt, Effect.die and orDie in block code, and not URL.parse, a regex literal or String", () => {
     const code = [
       'import { Effect } from "effect"',
@@ -589,7 +589,7 @@ describe("no-throw-in-blocks", () => {
     expect(found[9]?.message).toStartWith("die ends the Effect with a defect")
   })
 
-  // Review of #1091 at 4afcb09d: dropping encodeURI from THROWING_CALLS
+  // Dropping encodeURI from THROWING_CALLS
   // left this file green, and nothing probed JSON["parse"]. Each global here
   // and in the plugin's sets is probed, so one dropped from a set fails,
   // and so does one added to a set and not here.
@@ -675,7 +675,7 @@ describe("blocks-core-imports-only-effect", () => {
 })
 
 describe("no-import-meta-in-core-or-blocks", () => {
-  // Review of #1089 at 20225939: `import.meta.require("node:fs")` in the
+  // `import.meta.require("node:fs")` in the
   // core passed the lint, bun check and scripts/import-graph.test.ts, and
   // loads node:fs under Bun.
   it("reports import.meta, in any form, in the core's and the blocks' code, and not in their tests, other packages, or new.target", () => {
@@ -716,7 +716,7 @@ describe("no-import-meta-in-core-or-blocks", () => {
 })
 
 describe("no-test-import-in-core-or-blocks", () => {
-  // Review of #1119 at bea931e4: `export const fsx =
+  // `export const fsx =
   // import.meta.require("node:fs")` in packages/core/src/zz.test.ts,
   // imported from a file beside it, passed the lint and
   // scripts/import-graph.test.ts, and read /etc/hosts.
@@ -766,9 +766,9 @@ describe(".oxlintrc.json", () => {
 
   /**
    * The globals the core and the blocks may not use: those that reach the
-   * OS (under Bun, `self` is `globalThis`), the page, or a timer. Review of
-   * rebuild/main at ea085423, finding 11: `window.fetch`,
-   * `navigator.sendBeacon` and a timer passed the lint in block code.
+   * OS (under Bun, `self` is `globalThis`), the page, or a timer.
+   * `window.fetch`, `navigator.sendBeacon` and a timer passed the lint in
+   * block code.
    */
   const REACHES_THE_OS = [
     "fetch",
@@ -794,7 +794,7 @@ describe(".oxlintrc.json", () => {
   const REACHES_THE_PAGE = ["window", "document", "location"]
   const KEEPS_TIME = ["setTimeout", "setInterval", "setImmediate"]
 
-  // Review of #1089 at 20225939: dropping setInterval and setImmediate from
+  // Dropping setInterval and setImmediate from
   // the core's list left this green. Each file is probed with every name
   // here and every name a list in .oxlintrc.json denies, so a name dropped
   // from a list fails, and so does one added to a list and not here.
@@ -850,7 +850,7 @@ describe(".oxlintrc.json", () => {
     )
   })
 
-  // Review of #1119 at bea931e4: `(0, eval)("process")` and
+  // `(0, eval)("process")` and
   // `new Function("return Bun")()` in the core were warnings, which
   // `oxlint .` passes, and reach process and Bun under Bun.
   it("refuses eval, the Function constructor and a string a timer would run, as errors, in the core's and the blocks' code and their tests, and not in the layers", () => {
@@ -909,7 +909,7 @@ describe(".oxlintrc.json", () => {
     )
   })
 
-  // Review of rebuild/main at ea085423, finding 13: no lint stopped a
+  // No lint stopped a
   // hand-written useMemo or useCallback in the window or a block's view.
   it("keeps hand-written useMemo, useCallback and memo, and React's default and namespace imports, out of the window and the blocks, their tests too, and not ui", () => {
     const code = [
