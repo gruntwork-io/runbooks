@@ -1,0 +1,38 @@
+import path from "node:path"
+import { defineConfig } from "@playwright/test"
+import base from "./playwright.config.ts"
+
+/**
+ * The specs tagged @packaged, run against the app `just app-package` packages
+ * for this host in out/, unsigned, rather than the build in app-out/. A
+ * packaged app refuses the fake credential providers, the agent test port and
+ * Linux's hardcoded session key whatever its environment says, and loads no
+ * start gate (fixtures.ts), so a spec that needs one of those, or main's
+ * output from before the fixture listens, runs only unpackaged.
+ */
+export default defineConfig<{ readonly packagedApp: string | undefined }>({
+  ...base,
+  grep: /@packaged\b/,
+  use: { ...base.use, packagedApp: packagedExecutable() },
+})
+
+/** The executable electron-builder's `--dir` writes for this host. */
+function packagedExecutable(): string {
+  const out = path.join(import.meta.dirname, "..", "out")
+  const arm = process.arch === "arm64"
+  switch (process.platform) {
+    case "darwin":
+      return path.join(
+        out,
+        arm ? "mac-arm64" : "mac",
+        "Runbooks.app",
+        "Contents",
+        "MacOS",
+        "Runbooks",
+      )
+    case "win32":
+      return path.join(out, arm ? "win-arm64-unpacked" : "win-unpacked", "Runbooks.exe")
+    default:
+      return path.join(out, arm ? "linux-arm64-unpacked" : "linux-unpacked", "runbooks")
+  }
+}

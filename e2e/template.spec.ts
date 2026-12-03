@@ -28,38 +28,39 @@ const filesNamed = (userData: string, name: string) =>
     .filter((file) => path.basename(file) === name)
 
 test.describe("Template in the window", () => {
-  test("shows the template's variables as its form, and renders them into the generated folder on Generate, not before", async ({
-    launch,
-    userDataDir,
-  }) => {
-    const { page } = await launch({ args: [GENERATE] })
-    await expectCleanRunbook(page)
-    const vpc = page.locator("#runbook-block-vpc")
-    await trust(page)
+  test(
+    "shows the template's variables as its form, and renders them into the generated folder on Generate, not before",
+    { tag: "@packaged" },
+    async ({ launch, userDataDir }) => {
+      const { page } = await launch({ args: [GENERATE] })
+      await expectCleanRunbook(page)
+      const vpc = page.locator("#runbook-block-vpc")
+      await trust(page)
 
-    const name = vpc.getByRole("textbox", { name: "Vpc Name" })
-    await expect(name).toHaveValue("main")
-    await expect(vpc.getByRole("textbox", { name: "Cidr Block" })).toHaveValue("10.0.0.0/16")
-    await name.fill("edge")
-    await expect(vpc.locator(".block-status")).toHaveText("Ready")
-    expect(filesNamed(userDataDir, "main.tf")).toEqual([])
+      const name = vpc.getByRole("textbox", { name: "Vpc Name" })
+      await expect(name).toHaveValue("main")
+      await expect(vpc.getByRole("textbox", { name: "Cidr Block" })).toHaveValue("10.0.0.0/16")
+      await name.fill("edge")
+      await expect(vpc.locator(".block-status")).toHaveText("Ready")
+      expect(filesNamed(userDataDir, "main.tf")).toEqual([])
 
-    await vpc.getByRole("button", { name: "Generate" }).click()
-    await expect(vpc).toHaveAttribute("data-status", "Done")
-    await expect(vpc).toHaveAttribute("data-outcome", "success")
-    const written = filesNamed(userDataDir, "main.tf")
-    expect(written).toEqual([
-      expect.stringMatching(/^v0\/sessions\/dirs\/[\w-]+\/generated\/main\.tf$/),
-    ])
-    const generated = path.join(userDataDir, path.dirname(written[0]!))
-    expect(fs.readFileSync(path.join(generated, "main.tf"), "utf8")).toContain(
-      'Name        = "edge"',
-    )
-    expect(fs.readFileSync(path.join(generated, "README.md"), "utf8")).toBe(
-      "# edge\n\nA VPC for dev, on 10.0.0.0/16.\n",
-    )
-    expect(fs.readdirSync(generated).sort()).toEqual(["README.md", "main.tf"])
-  })
+      await vpc.getByRole("button", { name: "Generate" }).click()
+      await expect(vpc).toHaveAttribute("data-status", "Done")
+      await expect(vpc).toHaveAttribute("data-outcome", "success")
+      const written = filesNamed(userDataDir, "main.tf")
+      expect(written).toEqual([
+        expect.stringMatching(/^v0\/sessions\/dirs\/[\w-]+\/generated\/main\.tf$/),
+      ])
+      const generated = path.join(userDataDir, path.dirname(written[0]!))
+      expect(fs.readFileSync(path.join(generated, "main.tf"), "utf8")).toContain(
+        'Name        = "edge"',
+      )
+      expect(fs.readFileSync(path.join(generated, "README.md"), "utf8")).toBe(
+        "# edge\n\nA VPC for dev, on 10.0.0.0/16.\n",
+      )
+      expect(fs.readdirSync(generated).sort()).toEqual(["README.md", "main.tf"])
+    },
+  )
 
   test("renders nothing when a session it generated in comes back", async ({
     launch,

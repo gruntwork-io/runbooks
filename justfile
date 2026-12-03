@@ -280,3 +280,22 @@ app-dev *args: _electron-binary fetch-boilerplate
 [doc("Build the rebuilt app and run its Playwright specs (e2e/)")]
 app-test-e2e: app-build fetch-boilerplate
     mise x bun -- bunx playwright test --config e2e/playwright.config.ts
+
+# Package the rebuilt app for this host into out/, unsigned and as a folder
+# (electron-builder --dir): app-out/, and in resources/bin the compiled CLI,
+# the boilerplate CLI and the plugins resources/plugins.lock pins, beside
+# resources/wasm. No installer, signing or notarizing: release.yml makes those.
+# Its executable is out/linux-unpacked/runbooks on Linux and
+# out/mac-arm64/Runbooks.app/Contents/MacOS/Runbooks on Apple silicon.
+[doc("Package the rebuilt app for this host into out/, unsigned, as a folder")]
+app-package: app-build fetch-boilerplate fetch-plugins cli-build
+    CSC_IDENTITY_AUTO_DISCOVERY=false mise x node -- npx electron-builder --dir --publish never
+
+# Run the Playwright specs tagged @packaged against the app `just app-package`
+# packaged (e2e/playwright.packaged.config.ts). It doesn't package the app
+# itself: on Linux, Chromium's sandbox needs the package's chrome-sandbox
+# owned by root with mode 4755 first, as CI's Packaged E2E Tests sets it
+# between the two. `just check-packaged-cli` runs the package's CLI.
+[doc("Run the specs tagged @packaged against the app app-package packaged")]
+app-test-e2e-packaged:
+    mise x bun -- bunx playwright test --config e2e/playwright.packaged.config.ts

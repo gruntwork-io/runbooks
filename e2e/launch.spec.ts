@@ -96,40 +96,48 @@ function leftInClones(userDataDir: string): string[] {
 }
 
 test.describe("launching the rebuilt app", () => {
-  test("with no runbook, shows a welcome screen that says how to open one, with today's Open Runbook, Open from URL and Install buttons", async ({
-    launch,
-  }) => {
-    const { page } = await launch()
-    const welcome = page.getByRole("region", { name: "Open a runbook" })
-    await expect(welcome).toContainText("on the command line")
-    await expect(welcome).toContainText("runbook.mdx")
-    // The header's Menu shows outside it, as today's does. Main runs Open
-    // Runbook and Install (system.spec.ts), and Open from URL opens the
-    // window's dialog (system/openFromUrl.test.tsx): it holds no other
-    // button.
-    await expect(welcome.getByRole("button")).toHaveText([
-      /^Open Runbook/,
-      /^Open from URL/,
-      /^Install command line tool/,
-    ])
-    expect(await openRunbooks(page)).toEqual([])
-  })
+  test(
+    "with no runbook, shows a welcome screen that says how to open one, with today's Open Runbook, Open from URL and Install buttons",
+    { tag: "@packaged" },
+    async ({ launch }) => {
+      const { page } = await launch()
+      const welcome = page.getByRole("region", { name: "Open a runbook" })
+      await expect(welcome).toContainText("on the command line")
+      await expect(welcome).toContainText("runbook.mdx")
+      // The header's Menu shows outside it, as today's does. Main runs Open
+      // Runbook and Install (system.spec.ts), and Open from URL opens the
+      // window's dialog (system/openFromUrl.test.tsx): it holds no other
+      // button.
+      await expect(welcome.getByRole("button")).toHaveText([
+        /^Open Runbook/,
+        /^Open from URL/,
+        /^Install command line tool/,
+      ])
+      expect(await openRunbooks(page)).toEqual([])
+    },
+  )
 
-  test("with a runbook file's path, opens that runbook", async ({ launch }) => {
-    const runbook = path.join(WALK, "runbook.mdx")
-    const { page } = await launch({ args: [runbook] })
-    await expectCleanRunbook(page)
-    await expect(page.getByRole("heading", { level: 1, name: "Walk the document" })).toBeVisible()
-    expect(await openRunbooks(page)).toEqual([runbook])
-  })
+  test(
+    "with a runbook file's path, opens that runbook",
+    { tag: "@packaged" },
+    async ({ launch }) => {
+      const runbook = path.join(WALK, "runbook.mdx")
+      const { page } = await launch({ args: [runbook] })
+      await expectCleanRunbook(page)
+      await expect(page.getByRole("heading", { level: 1, name: "Walk the document" })).toBeVisible()
+      expect(await openRunbooks(page)).toEqual([runbook])
+    },
+  )
 
-  test("with a relative path, opens the runbook in the folder it names from where it started", async ({
-    launch,
-  }) => {
-    const { page } = await launch({ args: ["walk"], cwd: RUNBOOKS })
-    await expect(page.getByRole("heading", { level: 1, name: "Walk the document" })).toBeVisible()
-    expect(await openRunbooks(page)).toEqual([path.join(WALK, "runbook.mdx")])
-  })
+  test(
+    "with a relative path, opens the runbook in the folder it names from where it started",
+    { tag: "@packaged" },
+    async ({ launch }) => {
+      const { page } = await launch({ args: ["walk"], cwd: RUNBOOKS })
+      await expect(page.getByRole("heading", { level: 1, name: "Walk the document" })).toBeVisible()
+      expect(await openRunbooks(page)).toEqual([path.join(WALK, "runbook.mdx")])
+    },
+  )
 
   test("with a path to nothing, says so and shows the welcome screen", async ({ launch }) => {
     const missing = path.join(RUNBOOKS, "missing")
@@ -207,52 +215,56 @@ test.describe("launching the rebuilt app", () => {
     expect(fs.existsSync(path.join(userDataDir, "v0", "clones"))).toBe(false)
   })
 
-  test("again with a runbook's path, from another folder, shows that runbook in the first window", async ({
-    launch,
-    launchAgain,
-  }) => {
-    const { app, page } = await launch({ args: [RUNBOOK_FOLDER] })
-    await expect(page.getByRole("heading", { level: 1, name: "Command, end to end" })).toBeVisible()
+  test(
+    "again with a runbook's path, from another folder, shows that runbook in the first window",
+    { tag: "@packaged" },
+    async ({ launch, launchAgain }) => {
+      const { app, page } = await launch({ args: [RUNBOOK_FOLDER] })
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Command, end to end" }),
+      ).toBeVisible()
 
-    const second = await launchAgain(["walk"], { cwd: RUNBOOKS })
+      const second = await launchAgain(["walk"], { cwd: RUNBOOKS })
 
-    expect(second.code, second.output).toBe(0)
-    await expect(page.getByRole("heading", { level: 1, name: "Walk the document" })).toBeVisible()
-    expect(app.windows()).toHaveLength(1)
-    expect(await openRunbooks(page)).toEqual([
-      path.join(RUNBOOK_FOLDER, "runbook.mdx"),
-      path.join(WALK, "runbook.mdx"),
-    ])
-  })
+      expect(second.code, second.output).toBe(0)
+      await expect(page.getByRole("heading", { level: 1, name: "Walk the document" })).toBeVisible()
+      expect(app.windows()).toHaveLength(1)
+      expect(await openRunbooks(page)).toEqual([
+        path.join(RUNBOOK_FOLDER, "runbook.mdx"),
+        path.join(WALK, "runbook.mdx"),
+      ])
+    },
+  )
 
-  test("again with no runbook focuses the first window and opens nothing", async ({
-    launch,
-    launchAgain,
-  }) => {
-    const { app, page } = await launch()
-    await runInMain(
-      app,
-      ({ BrowserWindow }) => {
-        const [appWindow] = BrowserWindow.getAllWindows()
-        if (!appWindow) throw new Error("the app has no window")
-        const focused: string[] = []
-        Object.assign(globalThis, { focused })
-        const focus = appWindow.focus.bind(appWindow)
-        appWindow.focus = () => {
-          focused.push("focus")
-          focus()
-        }
-      },
-      undefined,
-    )
+  test(
+    "again with no runbook focuses the first window and opens nothing",
+    { tag: "@packaged" },
+    async ({ launch, launchAgain }) => {
+      const { app, page } = await launch()
+      await runInMain(
+        app,
+        ({ BrowserWindow }) => {
+          const [appWindow] = BrowserWindow.getAllWindows()
+          if (!appWindow) throw new Error("the app has no window")
+          const focused: string[] = []
+          Object.assign(globalThis, { focused })
+          const focus = appWindow.focus.bind(appWindow)
+          appWindow.focus = () => {
+            focused.push("focus")
+            focus()
+          }
+        },
+        undefined,
+      )
 
-    const second = await launchAgain([])
+      const second = await launchAgain([])
 
-    expect(second.code, second.output).toBe(0)
-    await expect
-      .poll(() => readFromMain(app, () => Reflect.get(globalThis, "focused"), undefined))
-      .toEqual(["focus"])
-    expect(app.windows()).toHaveLength(1)
-    expect(await openRunbooks(page)).toEqual([])
-  })
+      expect(second.code, second.output).toBe(0)
+      await expect
+        .poll(() => readFromMain(app, () => Reflect.get(globalThis, "focused"), undefined))
+        .toEqual(["focus"])
+      expect(app.windows()).toHaveLength(1)
+      expect(await openRunbooks(page)).toEqual([])
+    },
+  )
 })

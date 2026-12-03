@@ -7,6 +7,9 @@
  * (`MOCK_KEYCHAIN`), so the app's safeStorage never opens the macOS
  * Keychain, whose prompt would block main. Each launch holds the app's start
  * until the fixture reads main's output (`START_GATE`).
+ *
+ * With `packagedApp` set (e2e/playwright.packaged.config.ts), each launch is
+ * that packaged executable's instead, on the same switches.
  */
 import { execFileSync, spawn } from "node:child_process"
 import fs from "node:fs"
@@ -114,6 +117,14 @@ const CONSOLE_CHECK =
 
 export const test = base.extend<{
   /**
+   * The packaged app's executable to launch in place of the build in
+   * app-out/, from a config's `use`; none unless set. A packaged app loads
+   * no `-r` module, so its launches have no start gate: `output` holds
+   * what main writes once the fixture listens, and the window's first page
+   * may log before the fixture hears it.
+   */
+  packagedApp: string | undefined
+  /**
    * The errors the window logs on purpose in this test, each a pattern its
    * text matches, set with `test.use({ consoleErrors: { named: [...] } })`
    * in a describe of the test's own; none unless set. After the test, each
@@ -139,6 +150,7 @@ export const test = base.extend<{
    */
   launchAgain: (args: ReadonlyArray<string>, options?: { readonly cwd?: string }) => Promise<Ended>
 }>({
+  packagedApp: [undefined, { option: true }],
   consoleErrors: CONSOLE_ERRORS_OPTION,
   userDataDir: async ({}, use, testInfo) => {
     const made = testInfo.outputPath("user-data")
@@ -148,7 +160,7 @@ export const test = base.extend<{
     await use(dir)
     fs.rmSync(dir, { recursive: true, force: true })
   },
-  launch: async ({ userDataDir, consoleErrors }, use) => {
+  launch: async ({ userDataDir, consoleErrors, packagedApp }, use) => {
     const named = namedIn(consoleErrors)
     const open = new Set<ElectronApplication>()
     const logged: LoggedError[] = []
@@ -163,11 +175,14 @@ export const test = base.extend<{
         )
       }
       const added = { ...defaultUserData?.env, ...env }
+      const switches = defaultUserData
+        ? [MOCK_KEYCHAIN, ...args]
+        : [MOCK_KEYCHAIN, `--user-data-dir=${userDataDir}`, ...args]
       // On Linux, Playwright adds --no-sandbox unless it's told to keep Chromium's sandbox.
       const app = await electron.launch({
-        args: defaultUserData
-          ? ["-r", START_GATE, MAIN, MOCK_KEYCHAIN, ...args]
-          : ["-r", START_GATE, MAIN, MOCK_KEYCHAIN, `--user-data-dir=${userDataDir}`, ...args],
+        ...(packagedApp === undefined
+          ? { args: ["-r", START_GATE, MAIN, ...switches] }
+          : { executablePath: packaged(packagedApp), args: switches }),
         ...(Object.keys(added).length > 0 && { env: { ...definedEnvironment(), ...added } }),
         ...(cwd !== undefined && { cwd }),
         chromiumSandbox: true,
@@ -204,15 +219,21 @@ export const test = base.extend<{
       }
       app.process().stdout?.on("data", keep)
       app.process().stderr?.on("data", keep)
-      await runInMain(
-        app,
-        () => {
-          const start: unknown = Reflect.get(globalThis, "runbooksE2eStart")
-          if (typeof start !== "function") throw new Error("start-gate.mjs did not load")
-          start()
-        },
-        undefined,
+      if (packagedApp === undefined)
+        await runInMain(
+          app,
+          () => {
+            const start: unknown = Reflect.get(globalThis, "runbooksE2eStart")
+            if (typeof start !== "function") throw new Error("start-gate.mjs did not load")
+            start()
+          },
+          undefined,
+        )
+      if (
+        packagedApp !== undefined &&
+        !(await readFromMain(app, ({ app: electronApp }) => electronApp.isPackaged, undefined))
       )
+        throw new Error(`${packagedApp} started an app that is not packaged.`)
       const page = await app.firstWindow()
       await expectFirstDraw(page)
       return { app, page, output: () => output, errors: () => ofTheApp(heard) }
@@ -232,14 +253,15 @@ export const test = base.extend<{
     for (const app of open) await app.close()
     expect(verdict, CONSOLE_CHECK).toEqual({ unexpected: [], unmatched: [] })
   },
-  launchAgain: async ({ userDataDir }, use) => {
+  launchAgain: async ({ userDataDir, packagedApp }, use) => {
     await use(
       (args, options = {}) =>
         new Promise((resolve, reject) => {
+          const switches = [MOCK_KEYCHAIN, `--user-data-dir=${userDataDir}`, ...args]
           // Chromium's sandbox stays on: nothing here passes --no-sandbox.
           const child = spawn(
-            electronBinary(),
-            [MAIN, MOCK_KEYCHAIN, `--user-data-dir=${userDataDir}`, ...args],
+            packagedApp === undefined ? electronBinary() : packaged(packagedApp),
+            packagedApp === undefined ? [MAIN, ...switches] : switches,
             {
               stdio: ["ignore", "pipe", "pipe"],
               env: definedEnvironment(),
@@ -262,6 +284,13 @@ export const test = base.extend<{
     )
   },
 })
+
+/** `executable`, a packaged app's, once it is there. */
+function packaged(executable: string): string {
+  if (!fs.existsSync(executable))
+    throw new Error(`No packaged app at ${executable}: \`just app-package\` makes it.`)
+  return executable
+}
 
 /** The Electron binary, as Playwright finds it: the electron package's main export. */
 function electronBinary(): string {

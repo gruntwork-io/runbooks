@@ -35,91 +35,94 @@ const filesNamed = (userData: string, name: string) =>
     .filter((file) => path.basename(file) === name)
 
 test.describe("TemplateInline in the window", () => {
-  test("renders each file once trusted, again as the form's values change, and writes one only on Generate", async ({
-    launch,
-    userDataDir,
-  }) => {
-    const { page } = await launch({ args: [PREVIEW] })
-    await expectCleanRunbook(page)
-    const [shown, generated] = [
-      page.locator(".template-inline").first(),
-      page.locator("#runbook-block-config"),
-    ]
-    await expect(shown).toHaveText("Trust this runbook to see this file rendered.")
-    await expect(generated.locator(".template-inline")).toHaveText(
-      "Trust this runbook to see this file rendered.",
-    )
-    await trust(page)
+  test(
+    "renders each file once trusted, again as the form's values change, and writes one only on Generate",
+    { tag: "@packaged" },
+    async ({ launch, userDataDir }) => {
+      const { page } = await launch({ args: [PREVIEW] })
+      await expectCleanRunbook(page)
+      const [shown, generated] = [
+        page.locator(".template-inline").first(),
+        page.locator("#runbook-block-config"),
+      ]
+      await expect(shown).toHaveText("Trust this runbook to see this file rendered.")
+      await expect(generated.locator(".template-inline")).toHaveText(
+        "Trust this runbook to see this file rendered.",
+      )
+      await trust(page)
 
-    await expect(shown.locator(".truncate")).toHaveText("api.env")
-    await expect(shown.getByLabel("File text", { exact: true })).toContainText("SERVICE_NAME=api")
-    await expect(generated.locator(".truncate")).toHaveText("config/api.yaml")
-    await expect(generated.getByLabel("File text", { exact: true })).toContainText("public: true")
+      await expect(shown.locator(".truncate")).toHaveText("api.env")
+      await expect(shown.getByLabel("File text", { exact: true })).toContainText("SERVICE_NAME=api")
+      await expect(generated.locator(".truncate")).toHaveText("config/api.yaml")
+      await expect(generated.getByLabel("File text", { exact: true })).toContainText("public: true")
 
-    const service = page.locator("#runbook-block-service")
-    await service.getByRole("textbox", { name: "Service Name" }).fill("web")
-    await service.getByRole("button", { name: "Submit" }).click()
-    await expect(shown.locator(".truncate")).toHaveText("web.env")
-    await expect(shown.getByLabel("File text", { exact: true })).toContainText("SERVICE_NAME=web")
-    await expect(generated.locator(".truncate")).toHaveText("config/web.yaml")
-    await expect(generated.getByLabel("File text", { exact: true })).not.toContainText(
-      "public: true",
-    )
-    expect(filesNamed(userDataDir, "web.yaml")).toEqual([])
-    expect(filesNamed(userDataDir, "web.env")).toEqual([])
+      const service = page.locator("#runbook-block-service")
+      await service.getByRole("textbox", { name: "Service Name" }).fill("web")
+      await service.getByRole("button", { name: "Submit" }).click()
+      await expect(shown.locator(".truncate")).toHaveText("web.env")
+      await expect(shown.getByLabel("File text", { exact: true })).toContainText("SERVICE_NAME=web")
+      await expect(generated.locator(".truncate")).toHaveText("config/web.yaml")
+      await expect(generated.getByLabel("File text", { exact: true })).not.toContainText(
+        "public: true",
+      )
+      expect(filesNamed(userDataDir, "web.yaml")).toEqual([])
+      expect(filesNamed(userDataDir, "web.env")).toEqual([])
 
-    await generated.getByRole("button", { name: "Generate" }).click()
-    await expect(generated).toHaveAttribute("data-status", "Done")
-    await expect(generated).toHaveAttribute("data-outcome", "success")
-    const written = filesNamed(userDataDir, "web.yaml")
-    expect(written).toEqual([
-      expect.stringMatching(/^v0\/sessions\/dirs\/[\w-]+\/generated\/config\/web\.yaml$/),
-    ])
-    expect(fs.readFileSync(path.join(userDataDir, written[0]!), "utf8")).toBe(
-      "service:\n  name: web\n  port: 8080\n",
-    )
-    // The preview alone writes nothing.
-    expect(filesNamed(userDataDir, "web.env")).toEqual([])
-  })
+      await generated.getByRole("button", { name: "Generate" }).click()
+      await expect(generated).toHaveAttribute("data-status", "Done")
+      await expect(generated).toHaveAttribute("data-outcome", "success")
+      const written = filesNamed(userDataDir, "web.yaml")
+      expect(written).toEqual([
+        expect.stringMatching(/^v0\/sessions\/dirs\/[\w-]+\/generated\/config\/web\.yaml$/),
+      ])
+      expect(fs.readFileSync(path.join(userDataDir, written[0]!), "utf8")).toBe(
+        "service:\n  name: web\n  port: 8080\n",
+      )
+      // The preview alone writes nothing.
+      expect(filesNamed(userDataDir, "web.env")).toEqual([])
+    },
+  )
 
   // The renderer renders one template at a time. A preview's time limit
   // starts once its render has the renderer, so the second file, queued
   // behind the endless one, renders when that one is stopped.
-  test("says a template that never ends took too long, and renders the file queued behind it", async ({
-    launch,
-  }, testInfo) => {
-    const runbook = testInfo.outputPath("endless", "runbook.mdx")
-    fs.mkdirSync(path.dirname(runbook), { recursive: true })
-    fs.writeFileSync(
-      runbook,
-      [
-        "<TemplateInline>",
-        "```text",
-        "{{ range until 20000 }}{{ range until 20000 }}x{{ end }}{{ end }}",
-        "```",
-        "</TemplateInline>",
-        "",
-        '<TemplateInline outputPath="after.txt">',
-        "```text",
-        'still {{ "renders" }}',
-        "```",
-        "</TemplateInline>",
-        "",
-      ].join("\n"),
-    )
-    const { page } = await launch({ args: [runbook] })
-    await trust(page)
-    const [endless, after] = [
-      page.locator(".template-inline").first(),
-      page.locator(".template-inline").nth(1),
-    ]
-    await expect(endless).toContainText("Error: The template took too long to render.", {
-      timeout: 15_000,
-    })
-    await expect(after.locator(".truncate")).toHaveText("after.txt")
-    await expect(after.getByLabel("File text", { exact: true })).toContainText("still renders")
-    await expect(after).not.toContainText("took too long")
-  })
+  test(
+    "says a template that never ends took too long, and renders the file queued behind it",
+    { tag: "@packaged" },
+    async ({ launch }, testInfo) => {
+      const runbook = testInfo.outputPath("endless", "runbook.mdx")
+      fs.mkdirSync(path.dirname(runbook), { recursive: true })
+      fs.writeFileSync(
+        runbook,
+        [
+          "<TemplateInline>",
+          "```text",
+          "{{ range until 20000 }}{{ range until 20000 }}x{{ end }}{{ end }}",
+          "```",
+          "</TemplateInline>",
+          "",
+          '<TemplateInline outputPath="after.txt">',
+          "```text",
+          'still {{ "renders" }}',
+          "```",
+          "</TemplateInline>",
+          "",
+        ].join("\n"),
+      )
+      const { page } = await launch({ args: [runbook] })
+      await trust(page)
+      const [endless, after] = [
+        page.locator(".template-inline").first(),
+        page.locator(".template-inline").nth(1),
+      ]
+      await expect(endless).toContainText("Error: The template took too long to render.", {
+        timeout: 15_000,
+      })
+      await expect(after.locator(".truncate")).toHaveText("after.txt")
+      await expect(after.getByLabel("File text", { exact: true })).toContainText("still renders")
+      await expect(after).not.toContainText("took too long")
+    },
+  )
 
   // Instruction mode shows no trust prompt, so a session trusted before is
   // the one whose files it shows.

@@ -38,6 +38,6 @@
     "config": ["electron.vite.app.config.ts"]
   },
   "playwright": {
-    "config": ["e2e/playwright.config.ts"]
+    "config": ["e2e/playwright.config.ts", "e2e/playwright.packaged.config.ts"]
   }
 }
