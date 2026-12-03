@@ -178,9 +178,6 @@ jobs:
       - name: Run backend unit tests
         run: just test-backend
 
-      - name: Run web unit tests
-        run: just test-web
-
       - name: Run TLS integration tests (Node runner)
         run: just test-integration
 

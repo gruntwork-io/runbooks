@@ -68,12 +68,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     },
   },
   justfile: {
-    why: "The old app's recipes: build, test-web, compile-test-cli and the like.",
+    why: "The old app's recipes, build and compile-test-cli among them, and test-backend's ignores of web/ and test/.",
     until: "6.5 PR2, build and CI",
     names: {
       "cli/index.ts": 1,
       "test/**": 1,
-      web: 1,
       "web/**": 1,
     },
   },
@@ -84,7 +83,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "electron/": 2,
       "src/": 2,
       "test/**": 2,
-      web: 2,
       "web/**": 2,
     },
   },
@@ -153,13 +151,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     names: {
       "cli/**/*": 1,
       "src/**/*": 1,
-    },
-  },
-  "vitest.config.ts": {
-    why: "Runs the old renderer's unit tests (web/vitest.config.ts).",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "web/vitest.config.ts": 1,
     },
   },
   "vitest.integration.config.ts": {

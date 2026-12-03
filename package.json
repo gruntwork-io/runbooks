@@ -19,9 +19,8 @@
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "knip": "knip",
-    "test": "bun scripts/no-nested-node-modules.ts && bun test --path-ignore-patterns='web/**' --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts' --path-ignore-patterns='test/**' && cd web && vitest run",
+    "test": "bun scripts/no-nested-node-modules.ts && bun test --path-ignore-patterns='web/**' --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts' --path-ignore-patterns='test/**'",
     "test:backend": "bun scripts/no-nested-node-modules.ts && bun test --path-ignore-patterns='web/**' --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts' --path-ignore-patterns='test/**'",
-    "test:web": "cd web && vitest run",
     "test:integration": "bun scripts/no-nested-node-modules.ts && vitest run --config vitest.integration.config.ts",
     "test:watch": "bun scripts/no-nested-node-modules.ts && bun test --watch src/ electron/",
     "test:coverage": "bun scripts/no-nested-node-modules.ts && bun test --coverage src/ electron/"

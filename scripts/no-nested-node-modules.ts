@@ -8,7 +8,7 @@
 // .tmp) are tool caches, not packages, so they are allowed.
 //
 // Called from electron.vite.config.ts, web/vitest.config.ts and
-// web/playwright.config.ts, so `bun run dev|build|test:web` and a bare
+// web/playwright.config.ts, so `bun run dev|build` and a bare
 // `bunx electron-vite`/`bunx vitest`/`bunx playwright` on web/ are guarded.
 // Run directly (`bun scripts/no-nested-node-modules.ts`) by the justfile's
 // _no-nested-node-modules recipe and by every other package.json script that

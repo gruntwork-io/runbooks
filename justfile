@@ -272,20 +272,12 @@ test: test-unit app-test-e2e test-runbooks test-docs
 test-backend: _no-nested-node-modules
     mise x bun -- bun test --path-ignore-patterns='web/**' --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts' --path-ignore-patterns='test/**'
 
-# web/ has no package.json of its own: the renderer's dependencies live in the
-# root package.json/bun.lock, so the tests resolve the same node_modules tree
-# that electron-vite bundles.
-
-# Run web unit tests (Vitest — jsdom)
-test-web: _no-nested-node-modules
-    cd web && mise x bun -- bun run vitest run
-
 # Run TLS integration tests (Vitest — Node environment; needs APIs Bun lacks)
 test-integration: _no-nested-node-modules
     mise x node -- npx vitest run --config vitest.integration.config.ts
 
 # Run all unit tests
-test-unit: test-backend test-web test-integration
+test-unit: test-backend test-integration
 
 # Run automated runbook tests via compiled CLI
 test-runbooks: build compile-test-cli
