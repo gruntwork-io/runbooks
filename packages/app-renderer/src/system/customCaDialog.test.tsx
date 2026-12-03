@@ -154,8 +154,9 @@ describe("the Custom CA Certificate dialog", () => {
         : null,
     )
     main.stream("WatchSettings", [settings(null)])
-    await until(() => screen.queryByRole("button", { name: "Choose File…" }) !== null)
-    await user.click(screen.getByRole("button", { name: "Choose File…" }))
+    const choose = () => screen.getByRole("button", { name: "Choose File…" })
+    await until(() => !choose().hasAttribute("disabled"))
+    await user.click(choose())
     await until(() => screen.queryByRole("alert") !== null)
     expect(screen.getByRole("alert").textContent).toContain("so nothing changed")
   })
