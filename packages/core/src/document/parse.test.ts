@@ -669,6 +669,44 @@ describe("parseRunbook", () => {
       })
     })
 
+    describe("a value an alias locks that its block refuses", () => {
+      const Counted = Schema.Struct({ count: Schema.optionalKey(Schema.NumberFromString) })
+      const count = defineDisplay({
+        name: "Count",
+        since: "0.1.0",
+        class: "display",
+        props: Counted,
+        children: { kind: "none" },
+        references: {},
+        runbookFiles: () => [],
+        provides: [],
+        effects: [],
+      })
+      const lockedErrors = (locked: Readonly<Record<string, unknown>>) =>
+        configErrors(
+          parseRunbook(
+            "Some words.\n\n<CountThree />\n",
+            {
+              Count: count,
+              CountThree: { name: "CountThree", since: "0.1.0", of: "Count", locked },
+            },
+            { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+          ),
+        )
+
+      it("is the alias's fault, not the author's: the error names the alias, at its element", () => {
+        // `3` is `count` decoded, and the parser decodes a lock as written.
+        const found = lockedErrors({ count: 3 })
+        expect(found[0]?.message).toStartWith(
+          "<CountThree> sets `count` itself, to a value <Count> refuses: ",
+        )
+        expect(found[0]?.message).toEndWith("use <Count> and set `count` yourself.")
+        expect(
+          found.map((e) => [e.code, e.location.prop, e.location.span.start, e.received]),
+        ).toEqual([["badProp", "count", { line: 3, column: 1 }, "a number"]])
+      })
+    })
+
     it("refuses YAML children its schema refuses with an error for each problem, at its own line", () => {
       const found = errors(
         [
