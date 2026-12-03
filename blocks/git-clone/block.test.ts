@@ -951,6 +951,28 @@ describe("a clone", () => {
     })
   })
 
+  it("never shows the token it sends where git's words echo it, in the log or the failure", async () => {
+    // A host's `remote:` line may echo the token, or the header that carried it.
+    const basic = btoa(`x-access-token:${TOKEN}`)
+    const echo = `remote: refused ${TOKEN}, sent as Authorization: Basic ${basic}`
+    const [ended, log] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="https://github.com/acme/missing" env={${JSON.stringify({ GITHUB_TOKEN: TOKEN })}} />`,
+      (s) =>
+        Effect.gen(function* () {
+          const end = yield* s.run("c")
+          return [end, (yield* s.view("c")).log?.lines.map((l) => l.text) ?? []] as const
+        }),
+      { cloneError: echo },
+    )
+    const redacted = "remote: refused [REDACTED], sent as Authorization: Basic [REDACTED]"
+    expect(JSON.stringify([ended, log])).not.toContain(TOKEN)
+    expect(JSON.stringify([ended, log])).not.toContain(basic)
+    expect(log).toContain(redacted)
+    expect(ended).toMatchObject({
+      error: { message: expect.stringContaining(`(exit 128): ${redacted}`) },
+    })
+  })
+
   it("fails a Local Path that leaves the working folder, is it, or names a folder git reads as .git, with no git run", async () => {
     for (const localPath of ["../elsewhere", "/etc", ".", ".GIT", "infra/.git"]) {
       const [ended, spawns] = await withSession(
