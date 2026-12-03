@@ -30,6 +30,17 @@ tests:
         expect: success
       - block: deploy
         expect: success
+  # No answer: git waits for one ("Waiting for a value for GitProvider in
+  # where"), looks for no login, and gives deploy nothing.
+  - name: no answer
+    env:
+      GITHUB_TOKEN: fake-github-token-0001
+      GITLAB_TOKEN: fake-gitlab-token-0001
+    steps:
+      - block: git
+        expect: blocked
+      - block: deploy
+        expect: blocked
   # No provider: the block fails, naming the value, and gives deploy no token.
   - name: not a provider
     inputs:
