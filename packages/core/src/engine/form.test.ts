@@ -430,6 +430,24 @@ describe("a form's problems", () => {
     ])
   })
 
+  // A block may build its pattern from its props, so the pattern is the
+  // author's text: a message keeps its start, and shows control characters
+  // escaped instead of writing them to a terminal.
+  it("are a regex whose pattern doesn't compile, quoted short and escaped", () => {
+    const long = "(" + "a".repeat(10_000)
+    const spec = toyFormSpec([
+      field("long", { validations: [{ kind: "regex", args: [long] }] }),
+      field("odd", { validations: [{ kind: "regex", args: ["(\u001b[31m\n"] }] }),
+    ])
+    const [cut, escaped] = problemsOf(spec)
+    expect(cut).toBe(
+      `The regex validation of the field "long" has a pattern, "${long.slice(0, 60)}", that isn't a valid regular expression.`,
+    )
+    expect(escaped).toBe(
+      'The regex validation of the field "odd" has a pattern, "(\\u001b[31m\\n", that isn\'t a valid regular expression.',
+    )
+  })
+
   it("are a length validation whose least is above its greatest, which no value fits", () => {
     const spec = toyFormSpec([
       field("size", { validations: [{ kind: "length", args: [10, 5] }] }),
