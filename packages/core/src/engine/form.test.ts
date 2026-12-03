@@ -423,7 +423,7 @@ describe("a form's problems", () => {
       }),
     ])
     expect(problemsOf(spec)).toEqual([
-      `The regex validation of the field "zip" has a pattern that isn't a valid regular expression.`,
+      `The regex validation of the field "zip" has a pattern, "[0-9", that isn't a valid regular expression.`,
       `The length validation of the field "name" needs two finite numbers in its args, its least and greatest length.`,
       `The regex validation of the field "code" needs a pattern in its args.`,
       `The length validation of the field "code" needs two finite numbers in its args, its least and greatest length.`,

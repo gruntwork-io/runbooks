@@ -2401,7 +2401,7 @@ describe("Engine values", () => {
   // The toy form's fields are its block's own, not a boilerplate parse, as
   // a block's hand-built form is: once loaded, the validator would skip
   // the rule, and the field would take any value.
-  it("refuses at load a form whose regex validation's pattern doesn't compile, naming the field", async () => {
+  it("refuses at load a form whose regex validation's pattern doesn't compile, naming the field and the pattern", async () => {
     await withEngine(
       withFields('<Form id="config">', [
         "- name: zip",
@@ -2421,7 +2421,7 @@ describe("Engine values", () => {
           [
             "badProp",
             "config",
-            `The regex validation of the field "zip" has a pattern that isn't a valid regular expression.`,
+            `The regex validation of the field "zip" has a pattern, "[0-9", that isn't a valid regular expression.`,
           ],
         ])
         expect((yield* rb.block("config")).status).toEqual({ _tag: "Misconfigured" })
