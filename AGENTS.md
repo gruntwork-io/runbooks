@@ -127,7 +127,7 @@ Iframe and TemplateInline are choosers (`defineChooser`): their props pick the c
 
 ### Adding a block
 
-The toy block (`baseline/gate/toy-block.patch`) is the smallest block the gate proves a developer can add: a task with one described prop, its view, its docs page with the props table, one fixture with its test file, and one line in each of `blocks/index.ts` and `blocks/views.ts`.
+The toy blocks (`baseline/gate/toys/`, a patch each) are the smallest blocks the gate proves a developer can add, one of each class but credential: `Toy`, a task with one described prop and its view; `ToyFollow`, a task with no view that names another block in its `references` and gives an output; `ToyForm`, a form with no view; `ToyDisplay`, a display block and its view. Each has its docs page with the props table, one fixture with its test file, its line in `blocks/index.ts`, and, with a view, its line in `blocks/views.ts`. A credential block also needs its provider, outside its folder (step 9), so the gate has no toy of that class (`NO_TOY` in `baseline/gate/toyBlock.ts` says why).
 
 The baseline freezes the old app's 22 tags and their props (`baseline/props.json`). A new tag adds nothing there: `baseline/baseline.test.ts` checks only that the 22 stay documented, each with its frozen props.
 
@@ -147,7 +147,7 @@ Outside its folder, a block changes only its line in each registry file, its lin
 - `blocks/views.test.ts` and the typecheck (`blocks/viewMap.ts`): each `blocks/<name>/View.tsx` has its line in `blocks/views.ts`, and each display block has a view.
 - `scripts/docs/coverage.test.ts`: the docs page has the props table its schema gives, and each prop has a description.
 - `baseline/step3Fixtures.test.ts`: each fixture passes through `runbooks test` and `runbooks mcp`. `e2e/step-3-fixtures.spec.ts`: each passes in the window.
-- CI (`.github/workflows/test.yml`) runs these in its lint, unit, e2e and docs jobs. Its baseline gate job checks the toy block: `just gate-toy-block-count` (at most two lines outside its folder) and `just gate-toy-block`. That adds the toy's folder and appends its two registry lines to the files' ends, runs the checks, the unit tests that read every block (`UNIT_TESTS` in `baseline/gate/toyBlock.ts`), `runbooks test`, `runbooks mcp` and the window, then takes out exactly what it added.
+- CI (`.github/workflows/test.yml`) runs these in its lint, unit, e2e and docs jobs. Its baseline gate job checks the toy blocks: `just gate-toy-block-count` (at most two lines outside each one's folder) and `just gate-toy-block`. That adds each toy's folder and appends its registry lines to the files' ends, runs the checks, the unit tests that read every block (`UNIT_TESTS` in `baseline/gate/toyBlock.ts`), `runbooks test`, `runbooks mcp` and the window over every toy's fixtures, then takes out exactly what it added. `baseline/gate/toyBlock.test.ts` checks that there is a toy of each class but those `NO_TOY` names, and a task that names another block and gives outputs.
 
 ## Testing
 
