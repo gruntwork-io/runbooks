@@ -138,12 +138,14 @@ clean:
 # Run all tests
 test: test-unit app-test-e2e gate-fixtures test-docs
 
-# Run the unit tests: every bun test file in packages/, blocks/, baseline/,
-# scripts/ and e2e/. e2e/'s *.spec.ts are Playwright's; its *.test.ts are unit
-# tests. The folders are named because Bun would also take the released
-# app's Vitest suites as its own; a test file in another folder doesn't run.
+# Run the unit tests: every bun test file in the repository but the old
+# tree's, docs/'s (`just test-docs` runs those) and an e2e folder's
+# *.spec.ts, which are Playwright's (its *.test.ts are unit tests). A new
+# folder's tests run with no change here. 6.5's PR3 drops the old tree's
+# ignores.
+[doc("Run the unit tests: every bun test file but the old tree's and docs/'s")]
 test-unit: _no-nested-node-modules
-    mise x bun -- bun test ./packages ./blocks ./baseline ./scripts ./e2e --path-ignore-patterns='**/e2e/**/*.spec.ts'
+    mise x bun -- bun test --path-ignore-patterns='electron/**' --path-ignore-patterns='src/**' --path-ignore-patterns='cli/**' --path-ignore-patterns='web/**' --path-ignore-patterns='test/**' --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts'
 
 # Map each of the old app's e2e specs the baseline names to the specs in
 # e2e/ that cover it (baseline/gate/e2eSpecs.ts). Exits 1, naming each, while

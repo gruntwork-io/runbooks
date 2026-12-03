@@ -73,6 +73,28 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "web/**": 1,
     },
   },
+  justfile: {
+    why: "`just test-unit` runs every bun test file but the old tree's, docs/'s and Playwright's specs, so a new folder's tests run with no change. The deletion drops the old tree's ignores.",
+    until: "6.5 PR3, the deletion",
+    names: {
+      "cli/**": 1,
+      "electron/**": 1,
+      "src/**": 1,
+      "test/**": 1,
+      "web/**": 1,
+    },
+  },
+  "package.json": {
+    why: "Its `test` script runs what `just test-unit` runs, with the same ignores, which the deletion drops.",
+    until: "6.5 PR3, the deletion",
+    names: {
+      "cli/**": 1,
+      "electron/**": 1,
+      "src/**": 1,
+      "test/**": 1,
+      "web/**": 1,
+    },
+  },
   "knip.json": {
     why: "The old tree's entries, project globs and test configs. knip reads the old tree until the deletion, so the dependencies only it imports count as used until PR3 removes them.",
     until: "6.5 PR3, the deletion",
