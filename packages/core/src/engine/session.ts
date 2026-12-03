@@ -271,6 +271,7 @@ import {
   savedLogOf,
   type SavedFiles,
   type SavedOutputs,
+  type SavedReview,
   type SavedRun,
   type SessionSaver,
 } from "./sessionStore.ts"
@@ -1750,6 +1751,12 @@ export interface Session {
    */
   readonly unwatched: (message: string) => Effect.Effect<void, UnknownSession>
   /**
+   * Saves what the person reviewed of the generated files, which the engine
+   * keeps, with the rest of what the session saves: one the database
+   * refuses is saved again on the session's next update.
+   */
+  readonly saveReview: (saved: SavedReview) => Effect.Effect<void>
+  /**
    * Takes the files `block` names, at the bytes its `filesOnDisk` shows at
    * `hash`: what `filesChanged` was given, never read again. The session
    * parses the runbook it holds with them, and reloads (`reload`).
@@ -2254,6 +2261,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** Where a form block is: never submitted, submitted, or reset after a Submit. */
   const submitStateOf = (index: number): SubmitState => submits.get(index) ?? "never"
 
+  /** What the person reviewed of the generated files, as the engine last gave it (`saveReview`). */
+  let review: SavedReview | undefined
+  /** The review last saved. */
+  let savedReview: SavedReview | undefined
   /** Whether that the session finished is saved. */
   let savedFinish = false
   /** The runbook hash the saver records: the one the session opened with, until it reloads. */
@@ -2301,8 +2312,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   }
 
   /**
-   * Saves the trust, and each block's form, submit, run and credential,
-   * that changed since the last save. Each write marks what it saved once
+   * Saves the trust, the finish, the name, the review, and each block's
+   * form, submit, run and credential, that changed since the last save. Each write marks what it saved once
    * the database has it, so one the database refused is made again on the
    * next update. It runs to its end, so each write it starts ends.
    */
@@ -2330,6 +2341,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           const name = sessionName
           write(saver.rename(name), () => {
             savedName = name
+          })
+        }
+        if (review !== undefined && review !== savedReview) {
+          const reviewed = review
+          write(saver.review(reviewed), () => {
+            savedReview = reviewed
           })
         }
         for (const slot of slots) {
@@ -5429,6 +5446,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           }),
         ),
       ),
+
+    saveReview: (saved) =>
+      Effect.suspend(() => {
+        review = saved
+        return persist
+      }),
 
     reloadFiles: (block, hash) =>
       lock.withPermit(
