@@ -89,7 +89,8 @@ interface Remote {
 /** A checkout already in the working folder, by its path from there. */
 interface Checkout {
   readonly commits?: boolean
-  readonly files?: ReadonlyArray<string>
+  /** What `git ls-files` lists, a file a line; "hangs" for a listing that never ends. */
+  readonly files?: ReadonlyArray<string> | "hangs"
   /** The branch checked out, `""` for a detached HEAD; main when not given. */
   readonly branch?: string
   /**
@@ -288,7 +289,10 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
           : repo.changes === "hangs"
             ? { ...answer([]), silent: true as const }
             : answer(repo.changes ?? [])
-      if (rest === "ls-files") return answer(repo.files ?? [])
+      if (rest === "ls-files")
+        return repo.files === "hangs"
+          ? { ...answer([]), silent: true as const }
+          : answer(repo.files ?? [])
       // git config exits 1 when no key matches.
       if (
         rest ===
@@ -2252,6 +2256,23 @@ describe("a local checkout", () => {
       }),
     )
     expect(fine).toBeUndefined()
+  })
+
+  it("stops the git that counts its files when its run is stopped", async () => {
+    const counts = (args: ReadonlyArray<string>) => args[2] === "ls-files" && args.length === 3
+    const [ended, killed] = await withSession(
+      LOCAL,
+      (s) =>
+        Effect.gen(function* () {
+          yield* made(s)
+          yield* s.start("c")
+          while (!s.spawns.some((g) => counts(g.args))) yield* Effect.sleep(5)
+          return [yield* s.stop("c"), s.killed()] as const
+        }),
+      { checkouts: { "infra-live": { files: "hangs" } } },
+    )
+    expect(ended).toMatchObject({ _tag: "Failed", error: { _tag: "TaskCancelled" } })
+    expect(killed.filter(counts)).toHaveLength(1)
   })
 })
 
