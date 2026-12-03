@@ -47,7 +47,7 @@ describe("redactSecrets — shape regexes", () => {
   })
 })
 
-// Review of #1767, finding 3: a host may echo the request's headers, and a
+// A host may echo the request's headers, and a
 // Basic header holds the token base64-encoded, where no value matches it.
 describe("redactSecrets: an Authorization header's credentials", () => {
   it.each([

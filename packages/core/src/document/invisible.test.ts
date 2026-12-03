@@ -107,7 +107,7 @@ describe("where a text's invisible characters are", () => {
     ])
   })
 
-  // Review of #1731: the scan looked for the next line break from each
+  // The scan looked for the next line break from each
   // character it found, so 1 MiB of them on one line took 16 s. A script
   // file holds up to LIMITS.maxScriptChars.
   it("reads a long line of them once, so the last of 1 MiB on one line is found within a test's time", () => {

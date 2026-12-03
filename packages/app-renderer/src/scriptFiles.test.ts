@@ -205,15 +205,16 @@ describe("the window reading a block's script files for its source view", () => 
   })
 
   it("drops a read of a runbook the page does not draw, and shows the read of the one it draws next", async () => {
-    // The engine reloaded the runbook before the window read the event that says so.
     const engine: Engine = {
-      document: documentOf(RELOADED),
+      document: documentOf(DRAWN),
       files: filesOf(RELOADED, "echo v2\n"),
     }
     const main = mainFor(engine)
     await watching(main, ({ following, until, asked }) =>
       Effect.gen(function* () {
         yield* until((drawn) => drawn === DRAWN)
+        // The engine reloads the runbook once the window drew it, before the window reads the event that says so.
+        engine.document = documentOf(RELOADED)
         following.scriptFiles.open(GREET)
         while (asked().length === 0) yield* settle
         yield* settle

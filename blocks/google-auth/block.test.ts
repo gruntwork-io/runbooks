@@ -529,7 +529,7 @@ describe("GoogleAuth's instruction", () => {
     })
   })
 
-  // Review of #1772, round 2, finding 5: the hint joined scopes with ", " and the command with ",",
+  // The hint joined scopes with ", " and the command with ",",
   // so three scopes of 4,094 characters gave the command its flag and the hint "left out".
   it("keeps scopes in, or leaves them out of, the hint and the command alike, at 4096 characters joined", () => {
     const shown = (joined: number) => {

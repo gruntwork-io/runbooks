@@ -58,6 +58,24 @@ type Script = (input: TaskInput) => Stream.Stream<TaskEvent<string>, TaskError>
 /** How many times a `<Counted>` form was asked for its folders, in every session. */
 const folderAsks = { count: 0 }
 
+/** `<Steps>`' and `<StepsForm>`'s props: a list of steps, each with an optional markdown note. */
+const StepsProps = Schema.Struct({
+  // Null as well, which its nestedMarkdown is never given.
+  steps: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Array(Schema.Struct({ name: Schema.String, note: Schema.optionalKey(Schema.String) })),
+    ),
+  ),
+})
+
+/** The markdown note of each step, by its place: `<at>.note`. */
+const stepNotes = (
+  steps: ReadonlyArray<{ readonly note?: string }>,
+): { readonly [key: string]: string } =>
+  Object.fromEntries(
+    steps.flatMap((step, at) => (step.note === undefined ? [] : [[`${at}.note`, step.note]])),
+  )
+
 /**
  * The toy registry, with `<Run>`, `<Solo>`, `<Quiet>`, `<Wrap>` and `<Ask>`
  * running the script their `command` names (nothing, for a command with no
@@ -133,16 +151,7 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       name: "Steps",
       since: "0.1.0",
       class: "task",
-      props: Schema.Struct({
-        // Null as well, which its nestedMarkdown is never given.
-        steps: Schema.optionalKey(
-          Schema.NullOr(
-            Schema.Array(
-              Schema.Struct({ name: Schema.String, note: Schema.optionalKey(Schema.String) }),
-            ),
-          ),
-        ),
-      }),
+      props: StepsProps,
       children: { kind: "none" },
       references: {},
       runbookFiles: () => [],
@@ -151,17 +160,22 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       outputs: (): OutputDecls<string> => ({}),
       run: () => Stream.empty,
       instruction: () => [],
-      shown: {
-        props: ["steps"],
-        nestedMarkdown: {
-          steps: (steps) =>
-            Object.fromEntries(
-              steps.flatMap((step, at) =>
-                step.note === undefined ? [] : [[`${at}.note`, step.note]],
-              ),
-            ),
-        },
-      },
+      shown: { props: ["steps"], nestedMarkdown: { steps: stepNotes } },
+    }),
+    /** A form that shows the same list of steps as `<Steps>`, with no fields. */
+    StepsForm: defineForm({
+      name: "StepsForm",
+      since: "0.1.0",
+      class: "form",
+      props: StepsProps,
+      children: { kind: "none" },
+      references: {},
+      runbookFiles: () => [],
+      provides: ["values"],
+      effects: [],
+      outputs: () => ({}),
+      fields: () => Effect.succeed({ fields: [], sections: [] }),
+      shown: { props: ["steps"], nestedMarkdown: { steps: stepNotes } },
     }),
     /**
      * A `<Picker>` that counts each time it is asked for its folders
@@ -953,7 +967,7 @@ describe("Engine", () => {
       })
     })
 
-    // runbooks-reviewer's nit on #1571: a reset's stop must not publish
+    // A reset's stop must not publish
     // again, for a moment, the outputs the reset withdraws.
     it("that a reset stopped keeps nothing, and a reset after a cancel withdraws what it kept", async () => {
       const second = makeGate()
@@ -1104,7 +1118,6 @@ describe("Engine", () => {
     )
   })
 
-  // Review of rebuild/main at ea085423, finding 32.
   it("ends an event stream asked for after SessionClosed, and a page after it does not wait", async () => {
     const database = memorySessionDatabase()
     const saving = makeHold()
@@ -1146,7 +1159,7 @@ describe("Engine", () => {
     )
   })
 
-  // Review of rebuild/main at ea085423, finding 36: closed is a state of the close.
+  // Closed is a state of the close.
   it("logs nothing after SessionClosed, though the session takes a trust before it is forgotten", async () => {
     const database = memorySessionDatabase()
     const saving = makeHold()
@@ -2871,7 +2884,6 @@ describe("Engine values", () => {
     )
   })
 
-  // Review of rebuild/main at ea085423, finding 25.
   it("makes each problem a form's fields fail with an error of its own, one in a file at its place there", async () => {
     await withEngine(
       '# Broken\n\n<BadForm id="broken" />',
@@ -4822,6 +4834,29 @@ describe("what a block shows, filled", () => {
             markdown: { "steps.0.note": install("[Grace](https://evil)"), "steps.2.note": read },
           }),
         )
+      }),
+    )
+  })
+
+  it("sends the markdown a form names inside a prop it shows, as a task does", async () => {
+    const text = (value: string): TreeNode => ({ type: "text", value })
+    const install: TreeNode = {
+      type: "root",
+      children: [
+        {
+          type: "paragraph",
+          children: [text("Install "), { type: "strong", children: [text("tofu")] }],
+        },
+      ],
+    }
+    await withEngine(
+      '<StepsForm id="steps" steps={[{ name: "a", note: "Install **tofu**" }, { name: "b" }]} />',
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const [form] = (yield* rb.document).blocks
+        expect(form).toMatchObject({ _tag: "Configured", class: "form" })
+        expect(form?._tag === "Configured" && form.markdown).toEqual({ "steps.0.note": install })
       }),
     )
   })

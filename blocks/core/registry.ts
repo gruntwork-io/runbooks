@@ -251,12 +251,16 @@ function blockProblems(tag: string, block: AnyBlock): ReadonlyArray<string> {
         `${tag}: maps its values to a git credential, but does not provide git-credential`,
       )
   }
-  if (
-    (block.class === "form" || block.class === "task") &&
-    block.shown !== undefined &&
-    !isStruct(block.props)
-  )
-    problems.push(`${tag}: shows props, but its props schema is no struct to pick them from`)
+  switch (block.class) {
+    case "form":
+    case "task":
+      if (block.shown !== undefined && !isStruct(block.props))
+        problems.push(`${tag}: shows props, but its props schema is no struct to pick them from`)
+      break
+    case "display":
+    case "credential":
+      break
+  }
   for (const prop of isStruct(block.props) ? Object.keys(block.props.fields) : [])
     if (prop.includes("."))
       problems.push(`${tag}: ${prop} has a dot, as a nested markdown key does`)

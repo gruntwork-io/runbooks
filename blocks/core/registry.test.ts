@@ -326,9 +326,16 @@ describe("registryProblems", () => {
     const broken = {
       Shows: shows,
       Unpicked: { ...shows, name: "Unpicked", props: Schema.Union([ShellProps]) },
+      UnpickedForm: {
+        ...pickAsked,
+        name: "UnpickedForm",
+        props: Schema.Union([PickProps]),
+        shown: { props: ["keys"] },
+      },
     } satisfies Registry
     expect(registryProblems(broken)).toEqual([
       "Unpicked: shows props, but its props schema is no struct to pick them from",
+      "UnpickedForm: shows props, but its props schema is no struct to pick them from",
     ])
   })
 

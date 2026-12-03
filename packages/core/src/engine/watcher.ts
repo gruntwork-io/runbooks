@@ -18,8 +18,12 @@
  * batch at a time, so a reload's reads come after every read before them.
  * It watches through the `FileSystem` service, in the session's scope, and
  * watches again what a reload names, however the reload came: from a save,
- * or held back until a run ended. A watch the system refuses ends the
- * watching, and the session says why and what to do (`Session.unwatched`).
+ * or held back until a run ended. It learns of a reload from its
+ * `DocumentChanged`, or from a jump in `sequence`, which shows events the
+ * session dropped before the watcher took them: on either, it watches again
+ * if the session names other paths now. A watch the system refuses ends
+ * the watching, and the session says why and what to do
+ * (`Session.unwatched`).
  */
 import path from "node:path"
 import { Duration, Effect, Option, Stream } from "effect"
@@ -203,12 +207,15 @@ export const watchSession = (
         Stream.debounce(WATCH_DEBOUNCE),
         Stream.as("take" as const),
       )
-      const renamed = Stream.filter(
-        watched.events(after),
-        (envelope) =>
-          envelope.event._tag === "DocumentChanged" &&
-          keyOf(watchSetOf(watched.runbook, watched.files())) !== keyOf(set),
-      ).pipe(Stream.as("watchAgain" as const))
+      let nextSequence = after === undefined ? 0 : after + 1
+      const renamed = Stream.filter(watched.events(after), (envelope) => {
+        const dropped = envelope.sequence !== nextSequence
+        nextSequence = envelope.sequence + 1
+        return (
+          (dropped || envelope.event._tag === "DocumentChanged") &&
+          keyOf(watchSetOf(watched.runbook, watched.files())) !== keyOf(set)
+        )
+      }).pipe(Stream.as("watchAgain" as const))
       return Stream.merge(saves, renamed).pipe(
         Stream.mapEffect((next) =>
           next === "take" ? Effect.as(take, false) : Effect.succeed(true),

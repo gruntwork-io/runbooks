@@ -37,7 +37,6 @@ const json = (body: unknown, status = 200) =>
 const withClient = <A, E>(effect: Effect.Effect<A, E, GitHubClient>) =>
   effect.pipe(Effect.provide(GitHubHttpClientLive))
 
-// Review of rebuild/main at ea085423, finding 34.
 describe("GitHubHttpClient bounds", () => {
   const REPO = {
     id: 42,
@@ -145,7 +144,7 @@ describe("GitHubHttpClient bounds", () => {
     expect(pages).toBe(FORGE_HTTP.maxPages)
   })
 
-  // Review of rebuild/main at ea085423, finding 34 (follow-up): a refused
+  // A refused
   // answer's body went whole, up to 8 MiB, into the error's message.
   it("quotes a refused answer's body as ERROR_TEXT_BOUNDS keeps a failure's text", async () => {
     const lines = Array.from({ length: 200 }, (_, i) => `${i}:${"x".repeat(5_000)}`)
@@ -195,7 +194,7 @@ describe("GitHubHttpClient bounds", () => {
     expect(asked).toBe(pages)
   })
 
-  // Review of rebuild/main at ea085423, finding 34 (follow-up): 100 pages of 8 MiB each.
+  // 100 pages of 8 MiB each.
   it("fails a list whose pages hold more than FORGE_HTTP.maxListBytes, having read no more", async () => {
     const page = JSON.stringify(
       Array.from({ length: 100 }, (_, i) => ({ name: `${i}`.padEnd(75_000, "x") })),
@@ -476,9 +475,9 @@ describe("GitHubHttpClient listRepos owner resolution", () => {
 })
 
 describe("GitHubHttpClient pull requests", () => {
-  // Review of #1716: a rate limit's 403 is not the token's fault. Review
-  // of #1727: an empty retry-after still counts, its name being the
-  // forge's word (rl6), and one point left is no rate limit (rl9).
+  // A rate limit's 403 is not the token's fault. An empty retry-after
+  // still counts, its name being the forge's word, and one point left is
+  // no rate limit.
   it("says a refusal is a rate limit for a 429, and for a 403 with GitHub's rate-limit headers, and not for a plain 403", async () => {
     const answers: ReadonlyArray<readonly [number, Record<string, string>]> = [
       [429, {}],
@@ -522,7 +521,7 @@ describe("GitHubHttpClient pull requests", () => {
     ])
   })
 
-  // Review of #1727: "Wait" said no more, though the headers said how
+  // "Wait" said no more, though the headers said how
   // long. The wait is measured with the Clock, a TestClock here, set far
   // from the real time so that Date.now() would give other waits.
   it("says how long a rate limit's headers say to wait, by the Clock, and nothing for a time past or more than a day off", async () => {
@@ -721,7 +720,7 @@ describe("GitHubHttpClient.findOpenPullRequest", () => {
     ])
   })
 
-  // Review of #1767: a first page full of other repositories' requests
+  // A first page full of other repositories' requests
   // from a branch of the same name hides the one on the second.
   it("reads the next page after a full one, and finds the pull request there", async () => {
     const pages: Array<string | null> = []
@@ -1313,7 +1312,7 @@ describe("GitHubHttpClient host routing", () => {
     })
   })
 
-  // Review of #1069 at 427d8f5d: the owner and the repository went into the
+  // The owner and the repository went into the
   // request's path as given, so a clone whose origin was
   // git@github.com:../../user/keys.git sent its pull request, token and all,
   // to /user/keys/pulls.
@@ -1543,7 +1542,7 @@ describe("GitHubHttpClient over a replaced endpoint resolver", () => {
   })
 })
 
-// Review of #1630, finding 3: fetch followed a redirect anywhere. GitHub's
+// fetch followed a redirect anywhere. GitHub's
 // client sends only Authorization, which Bun and Node drop at another
 // origin, but the request went there all the same, and over http.
 describe("GitHubHttpClient over a redirect, at a TLS stand-in", () => {
@@ -1561,7 +1560,7 @@ describe("GitHubHttpClient over a redirect, at a TLS stand-in", () => {
   const redirect = (status: number, location: string) =>
     new Response(null, { status, headers: { location } })
 
-  // Review of #1727, survivor r-4: a check of scheme and host alone
+  // A check of scheme and host alone
   // passed, as no redirect here went to another port on the same host.
   it("sends nothing where a host redirects its API: not over http, nor to another host or port", async () => {
     globalThis.fetch = trustingTestCa(originalFetch)
@@ -1595,7 +1594,7 @@ describe("GitHubHttpClient over a redirect, at a TLS stand-in", () => {
     expect([overHttp.got, otherHost.got]).toEqual([[], []])
   })
 
-  // Review of #1712, survivor r-3: the same host and port over http is
+  // The same host and port over http is
   // another origin, though not another host.
   it("follows no redirect to http:// at its own host and port", async () => {
     globalThis.fetch = trustingTestCa(originalFetch)

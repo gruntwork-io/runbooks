@@ -23,6 +23,7 @@
       "@runbooks/blocks": ["./blocks/index.ts"],
       "@runbooks/blocks/viewMap": ["./blocks/viewMap.ts"],
       "@runbooks/blocks/fakes": ["./blocks/fakes.ts"],
+      "@runbooks/blocks/inProcess": ["./blocks/inProcess.ts"],
 
       // core: packages/core
       "@runbooks/core/credential/*": ["./packages/core/src/credential/*.ts"],

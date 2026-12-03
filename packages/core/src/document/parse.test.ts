@@ -59,7 +59,7 @@ const brief = (problems: ReadonlyArray<ConfigError | ConfigWarning>) =>
   problems.map((p) => [p.code, p.location.span.start.line, p.message] as const)
 
 describe("parseRunbook", () => {
-  // Review of #1727: GitAuth's allowPlainHttp beside a literal https://
+  // GitAuth's allowPlainHttp beside a literal https://
   // instance allows nothing, but beside a value it allows one that fills
   // to http://. Only the props as written tell the two apart.
   describe("a block's checks of its props as written (`writtenChecks`)", () => {
@@ -1000,7 +1000,7 @@ describe("parseRunbook", () => {
     })
 
     it("refuses a runbook nested deeper than the parser's own walks could go, without running out of stack", () => {
-      // runbooks-reviewer on #650: Electron main ran out of stack on 500
+      // Electron main ran out of stack on 500
       // nested blockquotes. Under Bun the MDX parser reads 10000 nested
       // elements, and the walks after it ran out of stack on them.
       const source = inElements(10_000)
