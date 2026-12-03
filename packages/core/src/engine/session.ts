@@ -2340,7 +2340,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     saving.withPermit(
       Effect.suspend(() => {
         const problems = new Set<string>()
-        const refused = (error: SessionDatabaseError) =>
+        const warnOfRefusal = (error: SessionDatabaseError) =>
           Effect.suspend(() => {
             const problem = problemOf(error)
             const told = refusalsWarned.has(problem) || problems.has(problem)
@@ -2349,7 +2349,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           })
         const writes: Array<Effect.Effect<void>> = []
         const write = (save: Effect.Effect<void, SessionDatabaseError>, done: () => void) =>
-          writes.push(save.pipe(Effect.andThen(Effect.sync(done)), Effect.catch(refused)))
+          writes.push(save.pipe(Effect.andThen(Effect.sync(done)), Effect.catch(warnOfRefusal)))
         const record = saved
         // First, so each state saved after a reload records the runbook it was saved against.
         let runbookChanged: Effect.Effect<void> = Effect.void
@@ -2438,7 +2438,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         return runbookChanged.pipe(
           Effect.andThen(saver.saveRow),
           Effect.matchEffect({
-            onFailure: refused,
+            onFailure: warnOfRefusal,
             onSuccess: () => Effect.all(writes, { discard: true }),
           }),
           Effect.andThen(
