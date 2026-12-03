@@ -570,7 +570,7 @@ describe("useGoogleAuth — detection", () => {
 })
 
 describe("useGoogleAuth — the hint after a failed sign-in", () => {
-  it("asks to fix the credentials rather than saying none were found", async () => {
+  it("says the sign-in failed rather than that no credentials were found", async () => {
     installApi({
       "google:env-credentials": () => ({ found: false }),
       "google:validate-credentials": () => ({
@@ -588,7 +588,9 @@ describe("useGoogleAuth — the hint after a failed sign-in", () => {
       result.current.handleServiceAccountSubmit()
     })
     await waitFor(() => expect(result.current.authStatus).toBe("failed"))
-    expect(result.current.manualHint).toBe("Fix the credentials, or sign in below.")
+    expect(result.current.manualHint).toBe(
+      "Sign-in failed. Fix what the error above says, or sign in again below.",
+    )
   })
 })
 

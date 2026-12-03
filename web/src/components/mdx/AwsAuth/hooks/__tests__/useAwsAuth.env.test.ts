@@ -34,6 +34,7 @@ function installApi(replies: {
     "aws:env-credentials-confirm": () => replies.confirm ?? { valid: false },
     "session:set-env": () => ({ ok: true }),
     "aws:check-region": () => ({ enabled: true }),
+    "aws:validate": () => ({ valid: false, error: "InvalidClientTokenId" }),
   })
 }
 
@@ -116,6 +117,27 @@ describe("useAwsAuth — env credential detection", () => {
       "AWS credentials in environment are invalid or expired",
     )
     expect(result.current.manualHint).toBe("Fix the credentials, or sign in below.")
+  })
+
+  it("says the sign-in failed, not that nothing was found, until Check again", async () => {
+    installApi({ detect: { found: false } })
+
+    const { result } = renderAwsAuth()
+    await waitFor(() => expect(result.current.detectionStatus).toBe("done"))
+    act(() => {
+      result.current.setAccessKeyId("AKIAEXAMPLE")
+      result.current.setSecretAccessKey("secret")
+    })
+    act(() => result.current.handleCredentialsSubmit())
+
+    await waitFor(() => expect(result.current.authStatus).toBe("failed"))
+    expect(result.current.manualHint).toBe(
+      "Sign-in failed. Fix what the error above says, or sign in again below.",
+    )
+
+    act(() => result.current.handleRetryDetection())
+    await waitFor(() => expect(result.current.detectionStatus).toBe("done"))
+    expect(result.current.manualHint).toBe("No existing credentials found. Sign in below.")
   })
 
   it("'Check again' re-runs detection", async () => {

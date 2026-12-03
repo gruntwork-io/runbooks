@@ -10,10 +10,13 @@ describe("signInHint", () => {
     )
   })
 
-  it("asks to fix the credentials after a failed sign-in, even when detection found nothing", () => {
+  it("says the sign-in failed, even when detection found nothing", () => {
     expect(signInHint({ ...none, nothingDetected: true, signInFailed: true })).toBe(
-      "Fix the credentials, or sign in below.",
+      "Sign-in failed. Fix what the error above says, or sign in again below.",
     )
+  })
+
+  it("asks to fix detected credentials that don't validate", () => {
     expect(signInHint({ ...none, invalidDetected: true })).toBe(
       "Fix the credentials, or sign in below.",
     )
