@@ -144,6 +144,36 @@ const CITED = [
   "// runbooks-reviewer on #831: a cloned repository is no one's.",
   "// The reviewer's probe: 70 variables of one value each.",
   "// survivor m13b: the block a client links to.",
+  // One line for each branch and gap of a form that no line above holds alone.
+  "// From the review of rebuild/main at ea085423.",
+  "// Pinned by the review of  #1716.",
+  "// From #770's  review.",
+  "// The  reviewer's swap found it.",
+  "// As the  lead's choice says.",
+  "// Kept as (R2b) says.",
+  "// Kept as (the contract suite's doc,  R4).",
+  "// Fixed in round 2, as the hint showed.",
+  "// Found in round 3: the card cut the names.",
+  "// Fixed in round 2; the hint joined them.",
+  "// Fixed in round 2.",
+  "// Fixed in round  2.",
+  "// Found in round 3 : the card cut the names.",
+  "// The host echoed the token: finding  3.",
+  "// The host echoed the token: finding #3.",
+  "// The host echoed the token: finding 3b.",
+  "// Fixed as finding 3: the host echoed the token.",
+  "// Fixed as finding 3; the host echoed the token.",
+  "// Fixed as finding 36.",
+  "// The host echoed the token (finding 3).",
+  "// The host echoed the token: finding 3 (follow-up).",
+  "// The host echoed the token, as in finding 3",
+  "// Kept as the API audit's B7 says.",
+  "// API audit  B7: the stat failed.",
+  "// or `include` any file (audit 2026-11-19).",
+  "// API audit B7a: the stat failed.",
+  "// Kept as the platform audit's  4 says.",
+  "// survivor  m13b: the block a client links to.",
+  "// survivor r-4: a check of scheme and host alone.",
 ]
 
 /** Plain English and plain records, which cite nothing. */
@@ -166,6 +196,7 @@ const PLAIN = [
   'const survivor = frame(page, "survivor")',
   "const both = Effect.zip(r1, r2)",
   "type Call<A, R2> = Effect.Effect<R2, never, A>",
+  "// The retry waits longer from round 2 on.",
 ]
 
 describe("citations of rulings, decisions, reviews and audits", () => {
@@ -186,14 +217,17 @@ describe("citations of rulings, decisions, reviews and audits", () => {
     ])
   })
 
-  it("are found wrapped across two lines, once, on the line they start on", () => {
-    expect(citationsIn("/**\n * Kept as decision\n * 12 says.\n */")).toEqual([
-      "2: * Kept as decision",
-    ])
-    expect(citationsIn("// The setting, from the\n// lead's choice.")).toEqual([
-      "1: // The setting, from the",
-    ])
-    expect(citationsIn("# Kept as API audit\n# B7 says.")).toEqual(["1: # Kept as API audit"])
+  // A case for each leader the next line's may be.
+  it.each([
+    ["/**\n * Kept as decision\n * 12 says.\n */", "2: * Kept as decision"],
+    ["// The setting, from the\n// lead's choice.", "1: // The setting, from the"],
+    ["# Kept as API audit\n# B7 says.", "1: # Kept as API audit"],
+    ["/** Kept as decision\n * 12 says. */", "1: /** Kept as decision"],
+    ["{/* Kept as decision\n * 12 says. */}", "1: {/* Kept as decision"],
+    ["<!-- Kept as decision\n<!-- 12 says. -->", "1: <!-- Kept as decision"],
+    ["> Kept as decision\n> 12 says.", "1: > Kept as decision"],
+  ])("are found wrapped across two lines, once, on the line they start on: %p", (text, found) => {
+    expect(citationsIn(text)).toEqual([found])
   })
 
   it("aren't found where the next line makes the words plain", () => {
