@@ -404,11 +404,14 @@ export const spanOf = (code: Code, span: Span | undefined): Code =>
  * Where the test case `name` is in `code`: from its call, after its
  * first letter, to the parenthesis that closes the call (`closing`), so
  * neither a describe nor a helper after it is in it. Its title is looked
- * for outside a comment, its end in the code.
+ * for outside a comment, its end in the code. The title may start on the
+ * line after the call's `(`, as oxfmt prints a call that passes details
+ * (`{ tag: "@packaged" }`) between the title and the test.
  */
 export function caseIn(code: Code, name: string): Span | undefined {
-  const start = [`it("${name}"`, `test("${name}"`]
-    .map((opening) => code.text.indexOf(opening))
+  const title = name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
+  const start = [`it\\(\\s*"${title}"`, `test\\(\\s*"${title}"`]
+    .map((opening) => code.text.search(new RegExp(opening, "u")))
     .find((at) => at >= 0)
   if (start === undefined) return undefined
   return { start: start + 1, end: closing(code.code, code.code.indexOf("(", start)) }

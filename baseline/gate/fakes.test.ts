@@ -167,6 +167,25 @@ describe("the fakes gate's proofs", () => {
     )
   })
 
+  it("hold in a test case whose title starts on the line after its call, before its details", () => {
+    const tagged = [
+      "test(",
+      '  "trusts the CA (the system one)",',
+      '  { tag: "@packaged" },',
+      "  async ({ launch }) => {",
+      "    expect(on(true)).toBe(false)",
+      "  },",
+      ")",
+      "",
+      'test("removes it", async () => {',
+      "  expect(on(false)).toBe(true)",
+      "})",
+    ].join("\n")
+    const title = "trusts the CA (the system one)"
+    expect(proofHolds(proof(title, "expect(on(true)).toBe(false)"), () => tagged)).toBe(true)
+    expect(proofHolds(proof(title, "expect(on(false)).toBe(true)"), () => tagged)).toBe(false)
+  })
+
   it("don't hold for a line after the test case's call closes: a describe's hook after it", () => {
     const followed = [
       'test.describe("the engine", () => {',
