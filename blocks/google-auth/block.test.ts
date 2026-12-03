@@ -287,7 +287,7 @@ describe("GoogleAuth's instruction", () => {
       {
         kind: "text",
         markdown:
-          "- Scopes: `https://www.googleapis.com/auth/cloud-platform, https://www.googleapis.com/auth/userinfo.email, openid`",
+          "- Scopes: `https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email,openid`",
       },
       { kind: "code", language: "bash", code: "gcloud auth application-default login" },
     ])
@@ -309,7 +309,7 @@ describe("GoogleAuth's instruction", () => {
           "- Project: `fake-project-prod`",
           "- Region: `us-central1`",
           "- gcloud configuration: `production`",
-          "- Scopes: `https://www.googleapis.com/auth/cloud-platform, openid`",
+          "- Scopes: `https://www.googleapis.com/auth/cloud-platform,openid`",
         ].join("\n"),
       },
       {
@@ -468,6 +468,29 @@ describe("GoogleAuth's instruction", () => {
     expect(login).toMatchObject({
       code: `gcloud auth application-default login --scopes='it'\\''s; rm -rf ~'`,
     })
+  })
+
+  // Review of #1772, round 2, finding 5: the hint joined scopes with ", " and the command with ",",
+  // so three scopes of 4,094 characters gave the command its flag and the hint "left out".
+  it("keeps scopes in, or leaves them out of, the hint and the command alike, at 4096 characters joined", () => {
+    const shown = (joined: number) => {
+      const third = Math.floor((joined - 2) / 3)
+      const all = steps({
+        scopes: ["a".repeat(third), "b".repeat(third), "c".repeat(joined - 2 - 2 * third)],
+      })
+      const hint = all
+        .flatMap((step) => (step.kind === "text" ? step.markdown.split("\n") : []))
+        .find((line) => line.startsWith("- Scopes:"))
+      const login = all.find(
+        (step) => step.kind === "code" && step.code.includes("application-default login"),
+      )
+      return {
+        hint: hint?.includes("left out") === true ? "left out" : "kept",
+        command: login?.kind === "code" && login.code.includes("--scopes=") ? "kept" : "left out",
+      }
+    }
+    expect(shown(4096)).toEqual({ hint: "kept", command: "kept" })
+    expect(shown(4097)).toEqual({ hint: "left out", command: "left out" })
   })
 })
 
