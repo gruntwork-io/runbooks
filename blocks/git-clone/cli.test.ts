@@ -384,7 +384,7 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
     // Cloned through upload-pack, which can't pack the object the checkout lacks.
     expect(said.lacking).toContain(`git could not clone ${checkouts.lacking} (exit 128)`)
     expect(said.lacking).toContain(
-      "The checkout lacks an object its commits name, as a partial clone does, or can't read it: the log names it. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL.",
+      "fatal: fetch-pack: invalid index-pack output. The likely cause: the checkout lacks an object its commits name, as a partial clone does, or can't read one, which the log then names. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL.",
     )
     expect(nodeFs.readdirSync(marks)).toEqual([])
     expect(nodeFs.readdirSync(home)).toEqual([])

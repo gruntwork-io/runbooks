@@ -1613,7 +1613,7 @@ describe("a clone", () => {
         _tag: "TaskFailed",
         exitCode: 128,
         message:
-          "git could not clone https://github.com/acme/missing (exit 128): fatal: repository 'https://github.com/acme/missing' not found",
+          "git could not clone https://github.com/acme/missing (exit 128): fatal: repository 'https://github.com/acme/missing' not found.",
       },
     })
     expect(left).toBe(false)

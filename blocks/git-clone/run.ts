@@ -140,9 +140,10 @@ const log = (line: string): Event => ({ _tag: "Log", stream: "stdout", line })
 
 /**
  * A git command that streams what it prints to the log, and fails the run
- * if git exits other than 0, with git's last line on standard error. Each
- * line is `unsecret`ed first: a host's `remote:` lines can echo the token
- * the clone sent. Git is stopped, with what it started, when the run is.
+ * if git exits other than 0, with git's last line on standard error and
+ * what `hint` makes of it. Each line is `unsecret`ed first: a host's
+ * `remote:` lines can echo the token the clone sent. Git is stopped, with
+ * what it started, when the run is.
  */
 const gitStep = (
   args: ReadonlyArray<string>,
@@ -182,9 +183,11 @@ const gitStep = (
           const code = yield* running.exitCode
           if (code === 0) return Stream.empty
           const stderr = yield* Ref.get(lastError)
+          // git's line, ended as a sentence, so a hint after it reads as the next one.
+          const said = stderr === "" ? "." : `: ${stderr}${/[.!?]$/.test(stderr) ? "" : "."}`
           return Stream.fail(
             new TaskFailed({
-              message: `git could not ${what} (exit ${code})${stderr ? `: ${stderr}` : "."}${hint(stderr)}`,
+              message: `git could not ${what} (exit ${code})${said}${hint(stderr)}`,
               exitCode: code,
             }),
           )
@@ -355,20 +358,22 @@ const shellWord = (word: string): string =>
   /^[A-Za-z0-9._:-]+$/.test(word) ? word : shellQuote(word)
 
 /**
+ * What to do when the clone of an adopted checkout fails as git packs its
+ * objects. The likely cause is that the checkout's upload-pack couldn't
+ * read an object its commits name, which the log names, as in a partial
+ * clone with no sign of one; any failure to index the pack ends the same
+ * way, so the hint says likely.
+ */
+const lackingHint = (stderr: string) =>
+  /index-pack|early EOF|repository corruption/i.test(stderr)
+    ? " The likely cause: the checkout lacks an object its commits name, as a partial clone does, or can't read one, which the log then names. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL."
+    : ""
+
+/**
  * ssh's "Host key verification failed." gives no remedy, so the failure
  * says how to trust the host, as today's app does. The URL's host is
  * whatever was typed, so the command quotes it.
  */
-/**
- * What to do when the clone of an adopted checkout fails as git packs its
- * objects: the checkout's upload-pack couldn't read one its commits name,
- * which the log names, as in a partial clone with no sign of one.
- */
-const lackingHint = (stderr: string) =>
-  /index-pack|early EOF|repository corruption/i.test(stderr)
-    ? " The checkout lacks an object its commits name, as a partial clone does, or can't read it: the log names it. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL."
-    : ""
-
 const hostKeyHint = (url: string) => (stderr: string) => {
   if (!/host key verification failed/i.test(stderr)) return ""
   const remote = parseGitRemoteUrl(url)
