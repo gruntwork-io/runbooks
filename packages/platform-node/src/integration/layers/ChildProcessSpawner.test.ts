@@ -144,7 +144,7 @@ describe("the spawner, on real processes", () => {
     expect(code).toBe(0)
   }, 30_000)
 
-  // Review of rebuild/main at ea085423, finding 20: the pause, and the
+  // The pause, and the
   // limit it pauses at, failed no test.
   it("makes a child wait once its reader has 8 MB of lines yet to take, and not before", async () => {
     const folder = mkdtempSync(path.join(os.tmpdir(), "runbooks-spawn-pause-"))
@@ -189,7 +189,7 @@ describe("the spawner, on real processes", () => {
   }, 30_000)
 
   // #594: once the child ended, what was left of a log file was read in one go.
-  // #1377's review: nothing held exitCode to every line being in output.
+  // Nothing held exitCode to every line being in output.
   it("reads a log file the child filled before it ended no further ahead of its reader than the pause allows, and gives the exit code once it is all in output", async () => {
     const folder = mkdtempSync(path.join(os.tmpdir(), "runbooks-spawn-log-"))
     const log = path.join(folder, "log")

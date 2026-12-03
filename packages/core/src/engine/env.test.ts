@@ -1049,7 +1049,7 @@ describe("a credential source", () => {
     })
   })
 
-  // Review of #1773, round 3, N2: the status marked these; the run's failure drew them raw.
+  // The status marked these; the run's failure drew them raw.
   it("marks each invisible or control character in the provider's words, as the block's status does", async () => {
     const hostile = new CredentialError({
       kind: "network",

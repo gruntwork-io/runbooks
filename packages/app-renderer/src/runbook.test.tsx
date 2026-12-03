@@ -199,7 +199,9 @@ describe("the runbook page", () => {
           })
         : tag === "GetBlock"
           ? greet
-          : undefined,
+          : tag === "GetDocument"
+            ? Schema.encodeSync(DocumentView)(opened)
+            : undefined,
     )
     const { before, read } = await Effect.runPromise(
       Effect.scoped(

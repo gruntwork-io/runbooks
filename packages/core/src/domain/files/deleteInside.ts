@@ -20,7 +20,7 @@ export const parentOf = (file: string): string =>
  * for a link after the check, at any time until the whole recursive delete
  * ends, still leads the rest of the delete out: Node has no `unlinkat`, so
  * no delete that holds a folder open and refuses to follow a link on the
- * way. The reviewer's swap mid-delete, on 6000 files, deleted 1890 or 5433
+ * way. A swap mid-delete, on 6000 files, deleted 1890 or 5433
  * lookalike files outside under Node 24.22, and all of them under Bun.
  * Only a process of the same user, that may write in `container`, can
  * swap one, so it gains no privilege it didn't have.

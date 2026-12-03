@@ -41,7 +41,6 @@ const validate = (token: string, host?: string) =>
     return yield* client.validateToken(token, host)
   }).pipe(Effect.provide(GitLabHttpClientLive))
 
-// Review of rebuild/main at ea085423, finding 34.
 describe("GitLabHttpClient bounds", () => {
   const listLabels = Effect.gen(function* () {
     const client = yield* GitLabClient
@@ -140,7 +139,7 @@ describe("GitLabHttpClient bounds", () => {
     expect(pages).toBe(FORGE_HTTP.maxPages)
   })
 
-  // Review of rebuild/main at ea085423, finding 34 (follow-up): a refused
+  // A refused
   // answer's body went whole, up to 8 MiB, into the error's message.
   it("quotes a refused answer's body as ERROR_TEXT_BOUNDS keeps a failure's text", async () => {
     const lines = Array.from({ length: 200 }, (_, i) => `${i}:${"x".repeat(5_000)}`)
@@ -166,7 +165,7 @@ describe("GitLabHttpClient bounds", () => {
     expect(bare).toMatchObject({ _tag: "GitLabApiError", status: 502, message: "502" })
   })
 
-  // Review of rebuild/main at ea085423, finding 34 (follow-up): 100 pages of 8 MiB each.
+  // 100 pages of 8 MiB each.
   it("fails a list whose pages hold more than FORGE_HTTP.maxListBytes, having read no more", async () => {
     const page = JSON.stringify(
       Array.from({ length: 100 }, (_, i) => ({ name: `${i}`.padEnd(75_000, "x") })),
@@ -571,8 +570,8 @@ describe("GitLabHttpClient.createPullRequest", () => {
       return yield* client.createPullRequest(token, params)
     }).pipe(Effect.provide(GitLabHttpClientLive))
 
-  // Review of #1716: a rate limit is not the token's fault; GitLab's 403 is.
-  // Review of #1727: GitLab's Retry-After says how long to wait.
+  // A rate limit is not the token's fault; GitLab's 403 is.
+  // GitLab's Retry-After says how long to wait.
   it("says a 429 is a rate limit, with the wait its Retry-After gives, and a 403 is not", async () => {
     const refusals = []
     for (const [status, headers] of [
@@ -733,7 +732,7 @@ describe("GitLabHttpClient.findOpenPullRequest", () => {
     expect(Option.map(await find(), (found) => found.number)).toEqual(Option.some(7))
   })
 
-  // Review of #1767: a first page full of forks' requests from a branch of
+  // A first page full of forks' requests from a branch of
   // the same name hides the one on the second.
   it("follows x-next-page after a full page, and finds the merge request there", async () => {
     const pages: Array<string | null> = []
@@ -1142,7 +1141,7 @@ describe("GitLabHttpClient — repository browser", () => {
     ])
   })
 
-  // A path of "..", escaped whole, was the dot segment ".." (review of #1117).
+  // A path of "..", escaped whole, was the dot segment "..".
   it.each([
     ["..", "..", "..%2F.."],
     [".", "", ".%2F"],
@@ -1201,7 +1200,7 @@ describe("GitLabHttpClient over a replaced origin resolver", () => {
   })
 })
 
-// Review of #1630, finding 3: fetch followed a redirect anywhere, and Bun
+// fetch followed a redirect anywhere, and Bun
 // and Node send PRIVATE-TOKEN on to the new origin, so a host answering 401
 // and then 302 to http://127.0.0.1 got the token there in plaintext.
 describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
@@ -1224,7 +1223,7 @@ describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
   const redirect = (status: number, location: string) =>
     new Response(null, { status, headers: { location } })
 
-  // Review of #1727, survivor r-4: a check of scheme and host alone
+  // A check of scheme and host alone
   // passed, as no redirect here went to another port on the same host.
   it("sends the token nowhere a 401's PRIVATE-TOKEN retry is redirected: not over http, nor to another host or port", async () => {
     globalThis.fetch = trustingTestCa(originalFetch)
@@ -1264,7 +1263,7 @@ describe("GitLabHttpClient over a redirect, at a TLS stand-in", () => {
     expect([overHttp.got, otherHost.got]).toEqual([[], []])
   })
 
-  // Review of #1712, survivor r-3: the same host and port over http is
+  // The same host and port over http is
   // another origin, though not another host.
   it("sends the PRIVATE-TOKEN retry nowhere it is redirected to http:// at its own host and port", async () => {
     globalThis.fetch = trustingTestCa(originalFetch)

@@ -676,7 +676,7 @@ describe("an exit", () => {
     "",
   ].join("\n")
 
-  // Review of rebuild/main at ea085423, finding 31: the credential client
+  // The credential client
   // asks before each call, and starts another plugin when this is false.
   it("with no call open leaves the session not open, though its child holds standard output", async () => {
     writeFileSync(path.join(bin, BINARY), EXITS_IDLE)

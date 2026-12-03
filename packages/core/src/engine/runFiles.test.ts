@@ -391,14 +391,14 @@ describe("the generated files", () => {
     expect(Object.keys(gen)).toHaveLength(LIMITS.maxRunFiles + 1)
   })
 
-  // Row 4u (runbooks-reviewer on #831): a repository cloned into the
+  // Row 4u: a repository cloned into the
   // generated folder is no one's review, and a link it holds could lead a
   // copied file into its `.git`, as config or as a hook git runs.
   it("refuses a file that a link in the generated folder leads into a repository's .git, and one named into a .git, copying neither", async () => {
     for (const [written, links] of [
       ["repo/x/config", { "/gen/repo/x": "/gen/repo/.git" }],
       ["new/.git/hooks/post-commit", {}],
-      // A link to a hook that isn't there yet: hooks don't exist by default (runbooks-reviewer on #931).
+      // A link to a hook that isn't there yet: hooks don't exist by default.
       ["repo/main.tf", { "/gen/repo/main.tf": "/gen/repo/.git/hooks/pre-commit" }],
     ] as const) {
       const files: Record<string, string> = {

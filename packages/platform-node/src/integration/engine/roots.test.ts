@@ -151,7 +151,7 @@ describe("the engine's roots, on the real filesystem", () => {
     )
   })
 
-  // Row 4u (runbooks-reviewer on #831): a link a cloned repository holds
+  // Row 4u: a link a cloned repository holds
   // can lead a path a block names into the repository's `.git`, where a file
   // written becomes config, or a hook git runs at the next commit.
   it("rejects a path in a repository that a link it holds leads into its .git, the file there or not yet", async () => {

@@ -60,7 +60,7 @@ describe("invisible format characters in source", () => {
     expect(invisibleIn("\u200a\u2010\u2029\u2030\ufefe\uff00 \u00e9 \u2764\ufe0f")).toEqual([])
   })
 
-  // Review of #1126 at 2adbfdfe: a U+202E in
+  // A U+202E in
   // .github/scripts/release/merge-mac-latest.mjs or e2e/start-gate.mjs
   // passed, as the scan read only .ts, .tsx, .mdx, .json and .yml files.
   it("are found in every tracked text file, a script's or a page's too, and not in a binary or an untracked file", () => {
