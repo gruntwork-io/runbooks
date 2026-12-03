@@ -10,11 +10,9 @@
 // starting with "." (.vite, .vite-temp, .tmp) are tool caches, not packages,
 // so they are allowed.
 //
-// Called from web/vitest.config.ts and web/playwright.config.ts, so a `bunx
-// vitest` or `bunx playwright` on web/ is guarded. Run directly (`bun
-// scripts/no-nested-node-modules.ts`) by the justfile's _no-nested-node-modules
-// recipe and by package.json's typecheck and test, so every entry point asks
-// for the same one-time cleanup.
+// Run (`bun scripts/no-nested-node-modules.ts`) by the justfile's
+// _no-nested-node-modules recipe and by package.json's typecheck and test, so
+// every entry point asks for the same one-time cleanup.
 import { existsSync, readdirSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
