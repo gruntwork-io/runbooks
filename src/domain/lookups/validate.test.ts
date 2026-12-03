@@ -121,8 +121,8 @@ lookups:
     ])
   })
 
-  it("holds only the lookups a form reaches to its inputs", () => {
-    const yaml = `
+  it("holds its own lookups, and only the included ones it reaches, to its inputs", () => {
+    const include = `
 lookups:
   aws:
     auth: AwsAuth
@@ -133,11 +133,19 @@ lookups:
       request: { url: "https://iam.amazonaws.com/?Action=ListRoles&G={{ .inputs.group }}" }
       fields: { value: id }
 `
-    const use = { where: "variables.name.lookup", use: { from: "aws.used", with: {} } }
-    expect(problemsOf(yaml, [use], ["name"])).toEqual([])
-    expect(problemsOf(yaml, [{ ...use, use: { from: "aws.unused", with: {} } }], ["name"])).toEqual(
-      [expect.stringContaining(".inputs.group isn't one of the form's inputs")],
-    )
+    const problems = (from: string) => {
+      const merged = load("x-unused: 1\n", include)
+      return checkDefinitions(merged.definitions, {
+        lookups: [{ where: "variables.name.lookup", use: { from, with: {} } }],
+        preflight: [],
+        inputs: ["name"],
+        source: "runbook_block.yml",
+      }).map((p) => p.message)
+    }
+    expect(problems("aws.used")).toEqual([])
+    expect(problems("aws.unused")).toEqual([
+      expect.stringContaining(".inputs.group isn't one of the form's inputs"),
+    ])
   })
 
   it("rejects lookups that chain in a circle", () => {
