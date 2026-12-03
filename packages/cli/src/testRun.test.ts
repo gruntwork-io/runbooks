@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Clock, DateTime, Deferred, Effect, Result, Schema, Stream } from "effect"
+import { TestClock } from "effect/testing"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import {
   BlockView,
@@ -568,6 +569,11 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     readonly lines: ReadonlyArray<string>
   }
 
+  /** Every fiber's turn, a few times over. */
+  const settle = Effect.gen(function* () {
+    for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow
+  })
+
   /** A `LogLines` event of `block`'s run `run`, its lines from place `offset`. */
   const logged = (block: string, run: string, offset: number, lines: ReadonlyArray<string>) => ({
     _tag: "LogLines",
@@ -625,92 +631,144 @@ describe("--verbose's log, when a block's lines miss its events", () => {
       0,
     )
 
+  /** What a fake session does besides keeping `events` and holding its blocks' logs. */
+  interface Fake {
+    /** The events it logs once closed, before SessionClosed. */
+    readonly closing?: ReadonlyArray<unknown>
+    /** Whether a block's log can be read while the session is open. */
+    readonly readable?: boolean
+    /** The sequence `GetSession` gives: by default, the last of `events`. */
+    readonly sequence?: number
+    /** Whether its events stop, with an error, after `events`. */
+    readonly fails?: boolean
+    /**
+     * Events it logs once the log starts a read of lines. The read answers
+     * once the log has them in hand, and every fiber has had its turn.
+     */
+    readonly duringRead?: ReadonlyArray<readonly [number, unknown]>
+  }
+
   /**
-   * What the log prints, as `block | text`, of a session that kept `events`
-   * (each with its sequence: one left out was dropped) and logs `closing`
-   * and then SessionClosed once it is closed, whose blocks hold `held`.
-   * `readable` says whether a block's log can be read, and the session's
-   * can't once it is closed. `reads` counts the reads that asked for lines.
-   * A read the engine's schema refuses kills the log, as it does over the
-   * in-process client.
+   * A fake engine's session for the log: it kept `events` (each with its
+   * sequence: one left out was dropped), and logs `closing` and then
+   * SessionClosed once it is closed; its blocks hold `held`, and a closed
+   * session's can't be read. `reads` counts the reads that asked for
+   * lines. A read the engine's schema refuses kills the log, as it does
+   * over the in-process client.
    */
+  const fakeSession = (
+    events: ReadonlyArray<readonly [number, unknown]>,
+    held: Readonly<Record<string, Held>>,
+    fake: Fake = {},
+  ) =>
+    Effect.gen(function* () {
+      const closed = yield* Deferred.make<void>()
+      const reading = yield* Deferred.make<void>()
+      const inHand = yield* Deferred.make<void>()
+      const envelopesOf = (kept: ReadonlyArray<readonly [number, unknown]>) =>
+        kept.map(([sequence, event]) => envelopeOf({ session: SESSION, sequence, at: AT, event }))
+      const last = [...events, ...(fake.duringRead ?? [])].at(-1)?.[0] ?? 0
+      const late = [...(fake.closing ?? []), { _tag: "SessionClosed" }].map((event, at) =>
+        envelopeOf({ session: SESSION, sequence: last + 1 + at, at: AT, event }),
+      )
+      const summary = (block: string) => ({
+        block,
+        tag: "Run",
+        class: "task",
+        status: { _tag: "Done", outcome: "success" },
+        actions: [],
+      })
+      let reads = 0
+      const kept = Stream.fromIterable(envelopesOf(events))
+      const whileReading = Stream.unwrap(
+        Effect.as(
+          Deferred.await(reading),
+          Stream.fromIterable(envelopesOf(fake.duringRead ?? [])).pipe(
+            Stream.tap(() => Deferred.succeed(inHand, undefined)),
+          ),
+        ),
+      )
+      // As over a transport, the events after the close come on a later turn than the close's answer.
+      const closing = Stream.unwrap(
+        Deferred.await(closed).pipe(
+          Effect.andThen(Effect.yieldNow),
+          Effect.as(Stream.fromIterable(late)),
+        ),
+      )
+      const client = {
+        Events: () =>
+          fake.fails === true
+            ? Stream.concat(kept, Stream.fail(new UnknownSession({ session: SESSION })))
+            : fake.duringRead === undefined
+              ? Stream.concat(kept, closing)
+              : kept.pipe(Stream.concat(whileReading), Stream.concat(closing)),
+        GetSession: () =>
+          Effect.succeed(
+            sessionViewOf({
+              session: SESSION,
+              name: "rb",
+              path: FILE,
+              sequence: fake.sequence ?? events.at(-1)?.[0] ?? 0,
+              trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
+              blocks: Object.keys(held).map(summary),
+              shown: [],
+              warnings: [],
+            }),
+          ),
+        GetBlock: (payload: unknown) =>
+          Effect.gen(function* () {
+            const {
+              block,
+              logOffset = 0,
+              logLimit = LIMITS.defaultLogLimit,
+            } = Schema.decodeUnknownSync(GetBlock.payloadSchema)(payload)
+            if (logLimit > 0) {
+              reads++
+              if (fake.duringRead !== undefined) {
+                yield* Deferred.succeed(reading, undefined)
+                yield* Deferred.await(inHand)
+                yield* settle
+              }
+            }
+            if (fake.readable === false || (yield* Deferred.isDone(closed)))
+              return yield* new UnknownSession({ session: SESSION })
+            const log = held[block]!
+            const from = Math.max(logOffset, log.start)
+            return blockViewOf({
+              ...summary(block),
+              outputs: {},
+              log: {
+                run: log.run,
+                offset: from,
+                total: log.start + log.lines.length,
+                lines: log.lines
+                  .slice(from - log.start, from - log.start + logLimit)
+                  .map((text) => ({ stream: "stdout", text })),
+              },
+            })
+          }),
+        CloseSession: () => Deferred.succeed(closed, undefined),
+      }
+      return { client, reads: () => reads }
+    })
+
+  /** What the log printed, as `block | text`, of a `fakeSession` by the time its close ended. */
   const printedOf = (
     events: ReadonlyArray<readonly [number, unknown]>,
     held: Readonly<Record<string, Held>>,
-    options: { readonly closing?: ReadonlyArray<unknown>; readonly readable?: boolean } = {},
+    fake: Fake = {},
   ) =>
     Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const closed = yield* Deferred.make<void>()
-          const last = events.at(-1)?.[0] ?? 0
-          const late = [...(options.closing ?? []), { _tag: "SessionClosed" }].map((event, at) =>
-            envelopeOf({ session: SESSION, sequence: last + 1 + at, at: AT, event }),
-          )
-          const summary = (block: string) => ({
-            block,
-            tag: "Run",
-            class: "task",
-            status: { _tag: "Done", outcome: "success" },
-            actions: [],
-          })
-          let reads = 0
-          const client = {
-            Events: () =>
-              Stream.concat(
-                Stream.fromIterable(
-                  events.map(([sequence, event]) =>
-                    envelopeOf({ session: SESSION, sequence, at: AT, event }),
-                  ),
-                ),
-                Stream.unwrap(Effect.as(Deferred.await(closed), Stream.fromIterable(late))),
-              ),
-            GetSession: () =>
-              Effect.succeed(
-                sessionViewOf({
-                  session: SESSION,
-                  name: "rb",
-                  path: FILE,
-                  sequence: last,
-                  trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
-                  blocks: Object.keys(held).map(summary),
-                  shown: [],
-                  warnings: [],
-                }),
-              ),
-            GetBlock: (payload: unknown) =>
-              Effect.gen(function* () {
-                const {
-                  block,
-                  logOffset = 0,
-                  logLimit = LIMITS.defaultLogLimit,
-                } = Schema.decodeUnknownSync(GetBlock.payloadSchema)(payload)
-                if (logLimit > 0) reads++
-                if (options.readable === false || (yield* Deferred.isDone(closed)))
-                  return yield* new UnknownSession({ session: SESSION })
-                const log = held[block]!
-                const from = Math.max(logOffset, log.start)
-                return blockViewOf({
-                  ...summary(block),
-                  outputs: {},
-                  log: {
-                    run: log.run,
-                    offset: from,
-                    total: log.start + log.lines.length,
-                    lines: log.lines
-                      .slice(from - log.start, from - log.start + logLimit)
-                      .map((text) => ({ stream: "stdout", text })),
-                  },
-                })
-              }),
-            CloseSession: () => Deferred.succeed(closed, undefined),
-          }
+          const { client, reads } = yield* fakeSession(events, held, fake)
           const printed: string[] = []
           const log = yield* streamLogs(client, SESSION, (block, text) =>
             Effect.sync(() => printed.push(`${block} | ${text}`)),
           )
           yield* log.close
-          return { printed, reads }
+          // What it printed by the time the close ended: its fiber ends with the scope.
+          return { printed: [...printed], reads: reads() }
         }),
       ),
     )
@@ -868,6 +926,92 @@ describe("--verbose's log, when a block's lines miss its events", () => {
       { closing: [logged("setup", "r1", 1, ["b"])] },
     )
     expect(printed).toEqual(["setup | a", "deploy | x", "setup | b"])
+  })
+
+  it("prints or counts each of a burst's lines in order, reading the block's in pages, when events are dropped", async () => {
+    // 30,000 lines; the block keeps the newest 10,000. The log takes three of the events: the
+    // gap before the second ends before the block's oldest line, and the block holds more of
+    // the gap before the third than one read takes.
+    const { printed } = await printedOf(
+      [
+        [0, logged("deploy", "r1", 0, linesFrom(0, 100))],
+        [2, logged("deploy", "r1", 1000, linesFrom(1000, 100))],
+        [6, logged("deploy", "r1", 29_000, linesFrom(29_000, 1000))],
+      ],
+      { deploy: { run: "r1", start: 20_000, lines: linesFrom(20_000, 10_000) } },
+    )
+    const segments = segmentsOf(printed)
+    expect(29_000 - 20_000).toBeGreaterThan(LIMITS.maxLogLimit)
+    expect({ segments, total: totalOf(segments) }).toEqual({
+      segments: [
+        { lines: [0, 99] },
+        { dropped: 900 },
+        { lines: [1000, 1099] },
+        { dropped: 18_900 },
+        { lines: [20_000, 29_999] },
+      ],
+      total: 30_000,
+    })
+  })
+
+  it("says how many lines are missing where the block ran again since, and prints none of the later run's in their place", async () => {
+    const { printed } = await printedOf(
+      [
+        [0, logged("deploy", "r1", 0, ["one"])],
+        [2, logged("deploy", "r1", 2, ["three"])],
+      ],
+      { deploy: { run: "r2", start: 0, lines: ["again", "and again"] } },
+    )
+    expect(printed).toEqual([
+      "deploy | one",
+      expect.stringMatching(/^deploy \| \[.*\b1 line\b.*kept only its newest\]$/),
+      "deploy | three",
+      "deploy | again",
+      "deploy | and again",
+    ])
+  })
+
+  it("prints no line twice that it reads before the session closes as the line's event comes", async () => {
+    const { printed } = await printedOf(
+      [
+        [0, logged("setup", "r1", 0, ["a"])],
+        [2, logged("deploy", "r2", 0, ["x"])],
+      ],
+      {
+        setup: { run: "r1", start: 0, lines: ["a", "b"] },
+        deploy: { run: "r2", start: 0, lines: ["x"] },
+      },
+      { duringRead: [[3, logged("setup", "r1", 1, ["b"])]] },
+    )
+    expect(printed).toEqual(["setup | a", "deploy | x", "setup | b"])
+  })
+
+  it("prints, before the close ends, the lines of events the session logs as it closes", async () => {
+    const { printed } = await printedOf(
+      [[0, logged("deploy", "r1", 0, ["one"])]],
+      { deploy: { run: "r1", start: 0, lines: ["one", "two"] } },
+      { closing: [logged("deploy", "r1", 1, ["two"])] },
+    )
+    expect(printed).toEqual(["deploy | one", "deploy | two"])
+  })
+
+  it("closes with no time passing when its events stop before the session's last", async () => {
+    const closed = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { client } = yield* fakeSession(
+            [[0, logged("deploy", "r1", 0, ["one"])]],
+            { deploy: { run: "r1", start: 0, lines: ["one"] } },
+            { sequence: 3, fails: true },
+          )
+          const log = yield* streamLogs(client, SESSION, () => Effect.void)
+          const closing = yield* Effect.forkChild(log.close)
+          yield* settle
+          return closing.pollUnsafe() !== undefined
+        }),
+      ).pipe(Effect.provide(TestClock.layer())),
+    )
+    expect(closed).toBe(true)
   })
 
   it("says lines of a block's earlier run may be missing when its next run starts after a drop", async () => {
