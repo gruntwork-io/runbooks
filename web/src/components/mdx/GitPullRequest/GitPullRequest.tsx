@@ -475,12 +475,16 @@ function GitPullRequestInteractive({
     // The next request starts from a blank form, and from no request.
     editedFieldsRef.current = {}
     history.record(id, "inputs", { values: {}, submitted: false } satisfies SavedForm)
-    const none: SavedPullRequest = { status: "none" }
+    // The repository stays on the set-aside request's branch.
+    const none: SavedPullRequest = prResult
+      ? { status: "none", prUrl: prResult.prUrl, branchName: prResult.branchName }
+      : { status: "none" }
     lastSavedRequestRef.current = JSON.stringify(none)
     history.record(id, "pull-request", none)
   }, [
     history,
     id,
+    prResult,
     reset,
     resolvedTitle,
     resolvedDescription,

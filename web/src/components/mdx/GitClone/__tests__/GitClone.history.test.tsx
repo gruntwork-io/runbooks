@@ -243,6 +243,37 @@ describe("GitClone in a session", () => {
     expect(screen.getByText("Clone complete")).toBeInTheDocument()
   })
 
+  it("still turns red on a branch another repository's pull request opened", async () => {
+    mockIpc(() => ({ ...CHECKOUT, ref: "runbook/1796280818" }))
+
+    render(
+      <Session
+        saved={SAVED_CLONE}
+        others={[
+          {
+            blockId: "pr",
+            kind: "pull-request",
+            payload: {
+              status: "created",
+              result: {
+                prUrl: "https://github.com/acme/app/pull/3",
+                prNumber: 3,
+                branchName: "runbook/1796280818",
+              },
+              outputs: {},
+            },
+          },
+        ]}
+      >
+        <GitClone id="test-clone" />
+      </Session>,
+    )
+
+    expect(
+      await screen.findByText("This repository is on runbook/1796280818, not main"),
+    ).toBeInTheDocument()
+  })
+
   it("turns red, and leaves the repository alone, when it is on another branch than the session saved", async () => {
     mockIpc(() => ({ ...CHECKOUT, ref: "feature-x" }))
 

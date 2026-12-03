@@ -115,8 +115,15 @@ export function parseSavedClone(payload: unknown): SavedClone | undefined {
 // ---------------------------------------------------------------------------
 
 const SavedPullRequestSchema = z.discriminatedUnion("status", [
-  /** The user set the request aside to open another */
-  z.object({ status: z.literal("none") }),
+  /**
+   * The user set the request aside to open another. The repository stays on
+   * the set-aside request's branch, so its URL and branch are kept.
+   */
+  z.object({
+    status: z.literal("none"),
+    prUrl: z.string().optional(),
+    branchName: z.string().optional(),
+  }),
   z.object({
     status: z.literal("created"),
     result: z.object({
@@ -135,6 +142,37 @@ export type SavedPullRequest = z.infer<typeof SavedPullRequestSchema>
 export function parseSavedPullRequest(payload: unknown): SavedPullRequest | undefined {
   const parsed = SavedPullRequestSchema.safeParse(payload)
   return parsed.success ? parsed.data : undefined
+}
+
+/**
+ * The branches pull request blocks in the session opened in the repository
+ * at `remoteUrl`, from their `pull-request` events: the runbook moved the
+ * repository to them, so a clone found on one hasn't been moved by hand.
+ */
+export function pullRequestBranches(payloads: unknown[], remoteUrl: string): string[] {
+  const repo = repositoryOf(remoteUrl)
+  if (!repo) return []
+  return payloads.flatMap((payload) => {
+    const request = parseSavedPullRequest(payload)
+    const opened =
+      request?.status === "created"
+        ? { url: request.result.prUrl, branch: request.result.branchName }
+        : request?.prUrl && request.branchName
+          ? { url: request.prUrl, branch: request.branchName }
+          : undefined
+    return opened && repositoryOf(opened.url) === repo ? [opened.branch] : []
+  })
+}
+
+/**
+ * A repository's host and path, lowercased, from its clone URL (HTTPS or
+ * SSH) or the URL of one of its pull or merge requests.
+ */
+export function repositoryOf(url: string): string | undefined {
+  const match = /^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^/:]+)[/:](.+?)(?:\.git)?\/?$/i.exec(
+    url.trim().replace(/\/(?:-\/)?(?:pull|merge_requests)\/\d+.*$/, ""),
+  )
+  return match ? `${match[1]}/${match[2]}`.toLowerCase() : undefined
 }
 
 // ---------------------------------------------------------------------------

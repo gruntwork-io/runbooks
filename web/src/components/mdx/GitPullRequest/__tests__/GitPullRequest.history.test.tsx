@@ -259,7 +259,10 @@ describe("GitPullRequest in a session", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Create another" }))
 
     expect(await screen.findByRole("button", { name: "Submit" })).toBeInTheDocument()
-    expect(recorded("pull-request")).toEqual([{ status: "none" }])
+    // The repository stays on that request's branch, so the event keeps it.
+    expect(recorded("pull-request")).toEqual([
+      { status: "none", prUrl: PR_URL, branchName: "runbook/1" },
+    ])
     expect(recorded("inputs")).toEqual([{ values: {}, submitted: false }])
   })
 

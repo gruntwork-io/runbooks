@@ -13,6 +13,8 @@ import {
   fileReviewChanged,
   parseSavedFileReview,
   parseSavedForm,
+  pullRequestBranches,
+  repositoryOf,
   restoreEnteredValues,
   restoreFileReview,
   restoreRun,
@@ -317,5 +319,44 @@ describe("the generated files left to review", () => {
     const now = files({ "main.tf": "m\n" })
     expect(restoreFileReview(undefined, now)).toEqual(new Map([["main.tf", "m\n"]]))
     expect(parseSavedFileReview({ files: [{ path: "main.tf", status: "gone" }] })).toBeUndefined()
+  })
+})
+
+describe("pullRequestBranches", () => {
+  const created = (prUrl: string, branchName: string) => ({
+    status: "created",
+    result: { prUrl, prNumber: 1, branchName },
+    outputs: {},
+  })
+
+  it("names the branches of this repository's requests, opened or set aside", () => {
+    expect(
+      pullRequestBranches(
+        [
+          created("https://github.com/Acme/Infra/pull/88", "runbook/1"),
+          {
+            status: "none",
+            prUrl: "https://github.com/acme/infra/pull/80",
+            branchName: "runbook/0",
+          },
+          created("https://github.com/acme/app/pull/3", "runbook/2"),
+          { status: "none" },
+          "junk",
+        ],
+        "git@github.com:acme/infra.git",
+      ),
+    ).toEqual(["runbook/1", "runbook/0"])
+  })
+
+  it("reads HTTPS and SSH clone URLs and GitLab merge requests alike", () => {
+    expect(repositoryOf("https://github.com/acme/infra.git")).toBe("github.com/acme/infra")
+    expect(repositoryOf("ssh://git@github.com/acme/infra")).toBe("github.com/acme/infra")
+    expect(repositoryOf("https://gitlab.com/group/sub/proj/-/merge_requests/4")).toBe(
+      "gitlab.com/group/sub/proj",
+    )
+    expect(repositoryOf("git@gitlab.com:group/sub/proj.git")).toBe("gitlab.com/group/sub/proj")
+    expect(pullRequestBranches([created("https://github.com/acme/infra/pull/1", "b")], "")).toEqual(
+      [],
+    )
   })
 })

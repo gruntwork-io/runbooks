@@ -3,7 +3,7 @@ import { z } from "zod"
 import { useApi } from "@/contexts/ApiContext"
 import { useRunbookContext } from "@/contexts/useRunbook"
 import { useSessionHistory } from "@/contexts/useSessionHistory"
-import { parseSavedPullRequest } from "@/lib/sessionHistory"
+import { pullRequestBranches } from "@/lib/sessionHistory"
 import { normalizeBlockId } from "@/lib/utils"
 import { revealOutput, revealOutputs } from "@/lib/outputValues"
 import { cleanIpcErrorMessage } from "@/lib/ipcError"
@@ -152,10 +152,10 @@ export function useGitClone({ id, authId, restored, onReady, onRestoreLost }: Us
           const current = check.ref ?? ""
           // A pull request block in the session moved it to its branch: that's
           // where the runbook left it, not a change made outside it.
-          const openedBranches = history.savedOfKind("pull-request").flatMap((payload) => {
-            const request = parseSavedPullRequest(payload)
-            return request?.status === "created" ? [request.result.branchName] : []
-          })
+          const openedBranches = pullRequestBranches(
+            history.savedOfKind("pull-request"),
+            check.remoteUrl ?? "",
+          )
           if (saved && current !== saved && !openedBranches.includes(current)) {
             setRefMismatch({ saved, current })
           }
