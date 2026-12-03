@@ -29,7 +29,9 @@
  *   level's target is the pin: the engine checks, not only the provider.
  * - Every move goes through `move`, which refuses one `TRANSITIONS` does
  *   not list and keeps the credential store to its rule: it holds a
- *   block's values exactly while the block is Ready.
+ *   block's values exactly while the block is Ready. It cuts the
+ *   provider's words in the state (`providerWordsIn`), so every client
+ *   gets the same bounded text.
  * - A person or agent moves the block with an action (`act`). `TAKEN_IN`
  *   says which states take which action; anything else is NotAllowed, and
  *   a method, level or target the state does not offer is NotOffered.
@@ -86,6 +88,7 @@ import {
   Record as Rec,
   Redacted,
   Result,
+  Schema,
   Scope,
   Stream,
 } from "effect"
@@ -105,6 +108,7 @@ import {
   type CredentialState,
   type CredentialStateTag,
   type MethodView,
+  providerWords,
   TRANSITIONS,
 } from "../credential/lifecycle.ts"
 import type {
@@ -515,6 +519,47 @@ const stillTakes = (opened: Opened, request: CredentialRequest, source: string):
     }
   })
 
+const encodeError = Schema.encodeSync(CredentialError)
+const decodeError = Schema.decodeSync(CredentialError)
+
+/** `error` with its message as every client gets it (`providerWordsIn`), and every other field as it was. */
+const errorShown = (error: CredentialError): CredentialError =>
+  decodeError({ ...encodeError(error), message: providerWords(error.message) })
+
+/**
+ * `next` with the provider's words in it as every client gets them: each
+ * error's message and a RequirementNotMet's, and each method's reason it
+ * can't be used, cut to MAX_PROVIDER_WORDS (`providerWords`). A plugin's
+ * line may be a megabyte, and a block's state and its status each carry
+ * its words.
+ */
+function providerWordsIn(next: Move): Move {
+  switch (next._tag) {
+    case "SignedOut":
+      return {
+        ...next,
+        methods: next.methods.map((method) =>
+          method.unavailable === undefined
+            ? method
+            : { ...method, unavailable: errorShown(method.unavailable) },
+        ),
+        ...(next.lastError === undefined ? {} : { lastError: errorShown(next.lastError) }),
+      }
+    case "Unavailable":
+      return { ...next, error: errorShown(next.error) }
+    case "RequirementNotMet":
+      return next.message === undefined ? next : { ...next, message: providerWords(next.message) }
+    case "Detecting":
+    case "Found":
+    case "Confirming":
+    case "SigningIn":
+    case "ChoosingTarget":
+    case "Ready":
+    case "Expired":
+      return next
+  }
+}
+
 /** The error a call that stopped with `cause` ended with: a defect is the provider's failure. */
 function errorOf(cause: Cause.Cause<CredentialError>): CredentialError {
   const error = Cause.findErrorOption(cause)
@@ -692,8 +737,9 @@ export function makeCredentials(
     return credential.request
   }
 
-  /** The one place a block's state changes. */
-  const move = (credential: Credential, next: Move, emit: (event: EngineEvent) => void) => {
+  /** The one place a block's state changes, and where the provider's words in it are made fit to show. */
+  const move = (credential: Credential, moved: Move, emit: (event: EngineEvent) => void) => {
+    const next = providerWordsIn(moved)
     const from = credential.state
     const allowed =
       from === undefined ? next._tag === "Detecting" : TRANSITIONS[from._tag].includes(next._tag)

@@ -15,6 +15,7 @@ import {
   Requirement,
 } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
+import { cutText } from "../cut-text.ts"
 import { Identity, Level, Method, Target } from "./provider.ts"
 
 /**
@@ -25,6 +26,35 @@ import { Identity, Level, Method, Target } from "./provider.ts"
  * so a change here is a protocol change.
  */
 export const EXPIRY_WARNING_MILLIS = 5 * 60_000
+
+/**
+ * The most of a provider's words, such as an error's message, that a
+ * client is given or draws, in UTF-16 code units, the cut's note
+ * included: a page, well below the plugin's 1,048,576-byte line.
+ */
+export const MAX_PROVIDER_WORDS = 2_000
+
+const COUNT = new Intl.NumberFormat("en-US")
+
+/** Each character past U+FFFF, which takes two UTF-16 code units. */
+const ASTRAL = /[\u{10000}-\u{10FFFF}]/gu
+
+/** What cut words end with: how long they were, in characters (code points). */
+const cutNote = (text: string): string =>
+  `… cut here: the provider's text is ${COUNT.format(text.length - (text.match(ASTRAL)?.length ?? 0))} characters long.`
+
+/**
+ * A provider's words as every client gets them: `text` whole when it
+ * fits MAX_PROVIDER_WORDS, else its start and a note of how long it was,
+ * in MAX_PROVIDER_WORDS in all, never ending in half a character
+ * (`cutText`). Words it gave back come back unchanged, so the engine and
+ * a window that both cut agree.
+ */
+export function providerWords(text: string): string {
+  if (text.length <= MAX_PROVIDER_WORDS) return text
+  const note = cutNote(text)
+  return cutText(text, MAX_PROVIDER_WORDS - note.length) + note
+}
 
 /** A sign-in method as the view draws it: the provider's method with the block's defaults filled in. */
 export const MethodView = Schema.Struct({
