@@ -59,10 +59,9 @@ import { RUNBOOKS_VERSION } from "../src/runbooks-version.ts"
 import {
   AGENT_REFUSED,
   BLOCK_TESTDATA,
-  blockFolderOf,
   LEFT_OUT,
-  NOT_DRIVEN,
   NOT_OVER_MCP,
+  notDrivenProblems,
   STEP_3_FIXTURES,
 } from "./step3.ts"
 
@@ -133,32 +132,47 @@ describe("step 3's fixtures", () => {
   // Review of #1768, finding 1: provider-from-input was missing here, and
   // only the e2e spec's own check, which runs in CI alone, saw it.
   it("name each fixture of a block the window's spec does not drive: opened by its spec, or with why not", () => {
-    const fixturesOf = (block: string) =>
-      RUNBOOKS.filter((runbook) => blockFolderOf(runbook) === block)
-        .map((runbook) => path.basename(runbook))
-        .sort()
-    expect(
-      Object.fromEntries(
-        Object.entries(NOT_DRIVEN).map(([block, { opens, unopened }]) => [
-          block,
-          [...opens, ...Object.keys(unopened ?? {})].sort(),
-        ]),
-      ),
-    ).toEqual(
-      Object.fromEntries(Object.keys(NOT_DRIVEN).map((block) => [block, fixturesOf(block)])),
+    expect(notDrivenProblems()).toEqual([])
+  })
+
+  // Review of #1768, round 2, finding 6: the spec's check and this one
+  // were two copies, and differed; each rule, on a list that breaks it.
+  it("say what is wrong with a list that breaks each rule", () => {
+    const fixtures = ["a", "b", "c"].map(
+      (name) => `blocks/chapter/testdata/${name}/runbook_test.yml`,
     )
-    const unnamed = Object.entries(NOT_DRIVEN).flatMap(([block, { spec, opens, unopened }]) => {
-      const text = nodeFs.readFileSync(path.join(ROOT, "e2e", spec), "utf8")
-      return [
-        ...opens
-          .filter((name) => !text.includes(JSON.stringify(name)))
-          .map((name) => `e2e/${spec} does not open blocks/${block}/testdata/${name}`),
-        ...Object.entries(unopened ?? {})
-          .filter(([, why]) => why.length === 0)
-          .map(([name]) => `blocks/${block}/testdata/${name} is unopened with no why`),
-      ]
-    })
-    expect(unnamed).toEqual([])
+    expect(
+      notDrivenProblems(
+        {
+          chapter: {
+            spec: "chapter.spec.ts",
+            // "chapters" is a string the spec holds, "a" is not.
+            opens: ["a", "b"],
+            how: "",
+            unopened: { b: "why", gone: "why", c: " " },
+          },
+          ghost: { spec: "chapter.spec.ts", opens: [], how: "" },
+        },
+        fixtures,
+      ),
+    ).toEqual([
+      "blocks/chapter/testdata/b is in both opens and unopened",
+      "blocks/chapter/testdata/gone is named, and is no fixture step 3 runs",
+      "e2e/chapter.spec.ts does not open blocks/chapter/testdata/a",
+      "e2e/chapter.spec.ts does not open blocks/chapter/testdata/b",
+      "blocks/chapter/testdata/c is unopened with no why",
+      "blocks/ghost has no fixture step 3 runs",
+    ])
+    expect(
+      notDrivenProblems({ chapter: { spec: "chapter.spec.ts", opens: ["chapters"], how: "" } }, [
+        ...fixtures,
+        "blocks/chapter/testdata/chapters/runbook_test.yml",
+      ]),
+    ).toEqual(
+      ["a", "b", "c"].map(
+        (name) => `blocks/chapter/testdata/${name} is in neither opens nor unopened`,
+      ),
+    )
   })
 
   it("expect an agent refused only in test cases they run", () => {

@@ -33,7 +33,7 @@ import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
 import YAML from "yaml"
-import { blockFolderOf, NOT_DRIVEN, STEP_3_FIXTURES } from "../baseline/step3.ts"
+import { blockFolderOf, NOT_DRIVEN, notDrivenProblems, STEP_3_FIXTURES } from "../baseline/step3.ts"
 import { expect, FIRST_DRAW, test, trust } from "./fixtures.ts"
 
 const ROOT = path.join(import.meta.dirname, "..")
@@ -417,30 +417,7 @@ async function everyBlock(page: Page): Promise<ReadonlyArray<Step>> {
 
 test("drives each block's fixtures, or names each in NOT_DRIVEN, opened by a spec or with why not", () => {
   // Each block folder not in NOT_DRIVEN is in DRIVEN, so a block is driven or named here.
-  const folders = [...new Set(STEP_3_FIXTURES.flatMap((fixture) => blockFolderOf(fixture) ?? []))]
-  expect(Object.keys(NOT_DRIVEN).filter((folder) => !folders.includes(folder))).toEqual([])
-  const fixturesOf = (folder: string) =>
-    STEP_3_FIXTURES.filter((fixture) => blockFolderOf(fixture) === folder)
-      .map((fixture) => path.basename(path.dirname(fixture)))
-      .sort()
-  expect(
-    Object.fromEntries(
-      Object.entries(NOT_DRIVEN).map(([folder, { opens, unopened }]) => [
-        folder,
-        [...opens, ...Object.keys(unopened ?? {})].sort(),
-      ]),
-    ),
-  ).toEqual(
-    Object.fromEntries(Object.keys(NOT_DRIVEN).map((folder) => [folder, fixturesOf(folder)])),
-  )
-  expect(
-    Object.entries(NOT_DRIVEN).flatMap(([folder, { spec, opens }]) => {
-      const text = fs.readFileSync(path.join(ROOT, "e2e", spec), "utf8")
-      return opens
-        .filter((name) => !text.includes(JSON.stringify(name)))
-        .map((name) => `e2e/${spec} does not open blocks/${folder}/testdata/${name}`)
-    }),
-  ).toEqual([])
+  expect(notDrivenProblems()).toEqual([])
 })
 
 const DRIVEN = STEP_3_FIXTURES.filter((fixture) => {

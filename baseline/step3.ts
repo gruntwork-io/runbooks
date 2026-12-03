@@ -205,3 +205,43 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
 /** The block folder a fixture is in (blocks/<folder>/testdata/...), if any. */
 export const blockFolderOf = (fixture: string): string | undefined =>
   /^blocks\/([^/]+)\//u.exec(fixture)?.[1]
+
+/**
+ * What is wrong with `notDriven` (NOT_DRIVEN), read against `fixtures`
+ * and the specs it names, one line each, or none: a block with no fixture step 3 runs; a
+ * fixture its entry names in neither `opens` nor `unopened`, or in both;
+ * a name that is no such fixture; a name in `opens` its spec does not
+ * hold as a string; an unopened fixture with no why. The spec and
+ * step3Fixtures.test.ts both check this one list of rules.
+ */
+export function notDrivenProblems(
+  notDriven: Readonly<Record<string, NotDriven>> = NOT_DRIVEN,
+  fixtures: ReadonlyArray<string> = STEP_3_FIXTURES,
+): ReadonlyArray<string> {
+  return Object.entries(notDriven).flatMap(([folder, { spec, opens, unopened = {} }]) => {
+    const at = (name: string) => `blocks/${folder}/testdata/${name}`
+    const have = fixtures
+      .filter((fixture) => blockFolderOf(fixture) === folder)
+      .map((fixture) => path.basename(path.dirname(fixture)))
+    const named = [...opens, ...Object.keys(unopened)]
+    const text = fs.readFileSync(path.join(ROOT, "e2e", spec), "utf8")
+    return [
+      ...(have.length === 0 ? [`blocks/${folder} has no fixture step 3 runs`] : []),
+      ...have
+        .filter((name) => !named.includes(name))
+        .map((name) => `${at(name)} is in neither opens nor unopened`),
+      ...opens
+        .filter((name) => Object.hasOwn(unopened, name))
+        .map((name) => `${at(name)} is in both opens and unopened`),
+      ...named
+        .filter((name) => !have.includes(name))
+        .map((name) => `${at(name)} is named, and is no fixture step 3 runs`),
+      ...opens
+        .filter((name) => !text.includes(JSON.stringify(name)))
+        .map((name) => `e2e/${spec} does not open ${at(name)}`),
+      ...Object.entries(unopened)
+        .filter(([, why]) => why.trim() === "")
+        .map(([name]) => `${at(name)} is unopened with no why`),
+    ]
+  })
+}
