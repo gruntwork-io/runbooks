@@ -6,8 +6,8 @@ import { useRunbookContext } from "@/contexts/useRunbook"
 import { useComponentIdRegistry, type BlockComponentType } from "@/contexts/ComponentIdRegistry"
 import { SimulationContext, type SimulationContextValue } from "@/contexts/SimulationContext.types"
 import type { RunbookContextType } from "@/contexts/RunbookContext"
-import type { TerragruntPreflight } from "../../../../../../electron/shared/channels"
-import type { PlanResult } from "../../../../../../src/domain/terragrunt/run"
+import type { StackUnits, TerragruntPreflight } from "../../../../../../electron/shared/channels"
+import type { ApplyResult, PlanResult } from "../../../../../../src/domain/terragrunt/run"
 import type { TfModuleSpec } from "../../../../../../src/domain/tf-module/types"
 import TerragruntApply from "../TerragruntApply"
 
@@ -30,13 +30,23 @@ vi.mock("@/contexts/useGitWorkTree", () => ({
 
 let preflight: TerragruntPreflight
 let planResult: PlanResult = { resources: [] }
+/** A stack's plans by unit name, when a test sets them. */
+let unitPlans: Record<string, PlanResult> = {}
+let stackUnits: StackUnits = { units: [], removed: [] }
+let applyResult: ApplyResult = { resources: [], outputs: [] }
+let unitsError: string | undefined
 let checkState = "ENABLED"
-const invoke = vi.fn((channel: string, _params?: unknown): Promise<unknown> => {
+const invoke = vi.fn((channel: string, params?: unknown): Promise<unknown> => {
+  const unit = (params as { unit?: string } | undefined)?.unit
   switch (channel) {
     case "terragrunt-apply:preflight":
       return Promise.resolve(preflight)
+    case "terragrunt-apply:units":
+      return unitsError ? Promise.reject(new Error(unitsError)) : Promise.resolve(stackUnits)
     case "terragrunt-apply:plan":
-      return Promise.resolve(planResult)
+      return Promise.resolve(unit && unitPlans[unit] ? unitPlans[unit] : planResult)
+    case "terragrunt-apply:apply":
+      return Promise.resolve(applyResult)
     case "aws:send":
     case "simulation:respond":
       return Promise.resolve({
@@ -160,6 +170,10 @@ describe("TerragruntApply", () => {
     checkState = "ENABLED"
     preflight = { kind: "ready", tools: TOOLS, inputs: {} }
     planResult = { resources: [] }
+    unitPlans = {}
+    stackUnits = { units: [], removed: [] }
+    applyResult = { resources: [], outputs: [] }
+    unitsError = undefined
     invoke.mockClear()
   })
 
@@ -342,5 +356,107 @@ describe("TerragruntApply", () => {
     await waitFor(() => expect(calls("terragrunt-apply:plan")).toHaveLength(1))
     expect(calls("simulation:respond")[0]![1]).toMatchObject({ id: "aws.enabled" })
     expect(calls("aws:send")).toHaveLength(0)
+  })
+
+  it("takes path or stack, and unit only with stack", async () => {
+    const { unmount } = renderBlock({ stack: "live/dev" })
+    expect(await screen.findByText(/takes 'path' or 'stack', not both/)).toBeInTheDocument()
+    unmount()
+    const second = renderBlock({ path: "" })
+    expect(await screen.findByText(/requires a 'path' or a 'stack' prop/)).toBeInTheDocument()
+    second.unmount()
+    renderBlock({ unit: "budget" })
+    expect(await screen.findByText(/'unit' prop needs a 'stack' prop/)).toBeInTheDocument()
+  })
+
+  it("plans a unit of a stack by its name, and shows the stack and unit", async () => {
+    preflight = { kind: "ready", tools: TOOLS, inputs: {}, removed: ["old-budget"] }
+    renderBlock({ path: "", stack: "accounts/dev", unit: "account/budget" })
+    await signIn()
+    expect(await screen.findByText("accounts/dev")).toBeInTheDocument()
+    expect(screen.getByText("account/budget")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Plan" }))
+    await waitFor(() => expect(calls("terragrunt-apply:plan")).toHaveLength(1))
+    expect(calls("terragrunt-apply:plan")[0]![1]).toMatchObject({
+      stack: "accounts/dev",
+      unit: "account/budget",
+    })
+    expect(calls("terragrunt-apply:plan")[0]![1]).not.toHaveProperty("path")
+    expect(await screen.findByText("A unit left the stack")).toBeInTheDocument()
+    expect(screen.getByText("old-budget")).toBeInTheDocument()
+  })
+
+  describe("a whole stack", () => {
+    const change = (address: string) => ({
+      address,
+      type: "aws_x",
+      name: "x",
+      action: "create" as const,
+      properties: {},
+    })
+    beforeEach(() => {
+      stackUnits = {
+        units: [
+          { name: "group", dependencies: [] },
+          { name: "account", dependencies: ["group"] },
+        ],
+        removed: ["old"],
+      }
+      unitPlans = {
+        group: { resources: [change("aws_x.group")] },
+        account: { resources: [change("aws_x.account")] },
+      }
+    })
+
+    const renderStack = () => renderBlock({ path: "", stack: "accounts/dev" })
+
+    it("plans every unit in the order they apply, and applies a unit only after the units it reads", async () => {
+      renderStack()
+      await signIn()
+      fireEvent.click(await screen.findByRole("button", { name: "Plan" }))
+      await waitFor(() => expect(calls("terragrunt-apply:plan")).toHaveLength(2))
+      expect(calls("terragrunt-apply:plan").map(([, p]) => (p as { unit: string }).unit)).toEqual([
+        "group",
+        "account",
+      ])
+      expect(calls("terragrunt-apply:units")[0]![1]).toMatchObject({ stack: "accounts/dev" })
+      expect(await screen.findByText("A unit left the stack")).toBeInTheDocument()
+      expect(await screen.findByText(/Apply "group" first/)).toBeInTheDocument()
+      expect(screen.getAllByRole("button", { name: "Apply" })).toHaveLength(1)
+      expect(
+        screen.getByText(/0 of 2 units match the stack; 2 have plans to apply/),
+      ).toBeInTheDocument()
+    })
+
+    it("plans the units that depend on an applied unit again, and publishes outputs by unit", async () => {
+      applyResult = {
+        resources: [],
+        outputs: [{ name: "group_id", value: "g-123", sensitive: false }],
+      }
+      renderStack()
+      await signIn()
+      fireEvent.click(await screen.findByRole("button", { name: "Plan" }))
+      const apply = await screen.findByRole("button", { name: "Apply" })
+      unitPlans.account = { resources: [] }
+      fireEvent.click(apply)
+      await waitFor(() => expect(calls("terragrunt-apply:apply")).toHaveLength(1))
+      expect(calls("terragrunt-apply:apply")[0]![1]).toMatchObject({ unit: "group" })
+      // The account is planned again after the group's apply, and now changes nothing.
+      await waitFor(() => expect(calls("terragrunt-apply:plan")).toHaveLength(3))
+      expect((calls("terragrunt-apply:plan")[2]![1] as { unit: string }).unit).toBe("account")
+      expect(await screen.findByText("Every unit matches the stack.")).toBeInTheDocument()
+      expect(ctx!.blockOutputs["apply_budget"]!.values.group__group_id).toBe("g-123")
+      expect(screen.getByRole("region", { name: "Outputs by unit" })).toBeInTheDocument()
+    })
+
+    it("says what went wrong when the stack doesn't generate", async () => {
+      unitsError = "There's no terragrunt.stack.hcl in accounts/dev."
+      renderStack()
+      await signIn()
+      fireEvent.click(await screen.findByRole("button", { name: "Plan" }))
+      expect(await screen.findByText("Couldn't generate the stack")).toBeInTheDocument()
+      expect(screen.getByText(/no terragrunt.stack.hcl in accounts\/dev/)).toBeInTheDocument()
+      expect(calls("terragrunt-apply:plan")).toHaveLength(0)
+    })
   })
 })

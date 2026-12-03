@@ -17,12 +17,14 @@ export interface SimulationAnswers {
 }
 
 /**
- * Whether the <TerragruntApply> block `blockId` answers from the scenario.
- * Every unit does unless the scenario runs what it doesn't answer for real,
- * so a unit it forgot fails instead of running.
+ * Whether the <TerragruntApply> block `blockId` answers from the scenario:
+ * under its id, or, for a block that runs a whole stack, under
+ * `<block id>/<unit>`. Every unit does unless the scenario runs what it
+ * doesn't answer for real, so a unit it forgot fails instead of running.
  */
 export const simulatesUnit = (answers: SimulationAnswers, blockId: string) =>
-  !answers.runUnanswered || answers.units.includes(blockId)
+  !answers.runUnanswered ||
+  answers.units.some((unit) => unit === blockId || unit.startsWith(`${blockId}/`))
 
 /** Whether the lookup or check `id` answers from the scenario, on the same terms as a unit. */
 export const simulatesLookup = (answers: SimulationAnswers, id: string) =>

@@ -26,7 +26,11 @@ import type {
   ResourceAction,
   RunEvent,
 } from "../../../src/domain/terragrunt/run.ts"
-import type { TerragruntApplyRequest, TerragruntPreflight } from "../../shared/channels.ts"
+import type {
+  StackUnits,
+  TerragruntApplyRequest,
+  TerragruntPreflight,
+} from "../../shared/channels.ts"
 
 const fail = (message: string) => new SimulationError({ message })
 
@@ -35,14 +39,26 @@ interface SimulatedRun {
   readonly send: (event: RunEvent) => void
 }
 
-/** The active scenario's unit for the block, and its inputs, or an error saying what to add. */
+/** Where the scenario answers one unit of a block that runs a whole stack: `<block id>/<unit>`. */
+const stackUnitKey = (blockId: string, unit: string) => `${blockId}/${unit}`
+
+/**
+ * The active scenario's unit for the block, and its inputs, or an error
+ * saying what to add. A unit of a stack is answered under
+ * `<block id>/<unit>`, or else under the block's id.
+ */
 const unitFor = (request: TerragruntApplyRequest) =>
   Effect.gen(function* () {
     const scenario = yield* activeSimulationScenario
-    const unit = scenario.units[request.blockId]
+    const keys = [
+      ...(request.unit ? [stackUnitKey(request.blockId, request.unit)] : []),
+      request.blockId,
+    ]
+    const key = keys.find((candidate) => scenario.units[candidate])
+    const unit = key ? scenario.units[key] : undefined
     if (!unit) {
       return yield* fail(
-        `Simulation: scenario "${scenario.name}" in ${SIMULATION_FILE} has no answer for this block. Add one under units.${request.blockId}.`,
+        `Simulation: scenario "${scenario.name}" in ${SIMULATION_FILE} has no answer for this block. Add one under units.${keys[0]}.`,
       )
     }
     return { unit, inputs: simulatedInputs(unit, request.blockInputs ?? {}) }
@@ -60,6 +76,25 @@ const moduleOf = (unit: SimulatedUnit) =>
         ),
       )
     : Effect.succeed({})
+
+/**
+ * A stack's units, for a block that runs every unit: the scenario's units
+ * under `<block id>/`, in the order it lists them, each with its `dependsOn`.
+ */
+export const simulatedUnits = (request: TerragruntApplyRequest) =>
+  Effect.gen(function* (): Effect.fn.Return<StackUnits, SimulationError, FileSystem> {
+    const scenario = yield* activeSimulationScenario
+    const prefix = stackUnitKey(request.blockId, "")
+    const units = Object.entries(scenario.units)
+      .filter(([key]) => key.startsWith(prefix))
+      .map(([key, unit]) => ({ name: key.slice(prefix.length), dependencies: [...unit.dependsOn] }))
+    if (units.length === 0) {
+      return yield* fail(
+        `Simulation: scenario "${scenario.name}" in ${SIMULATION_FILE} has no units for this stack. Add each under units.${prefix}<unit>.`,
+      )
+    }
+    return { units, removed: [] }
+  })
 
 export const simulatedPreflight = (request: TerragruntApplyRequest) =>
   Effect.gen(function* (): Effect.fn.Return<TerragruntPreflight, SimulationError, FileSystem> {

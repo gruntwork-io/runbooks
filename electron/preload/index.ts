@@ -31,6 +31,7 @@ const INVOKE_CHANNELS = {
   "tf-module:read": true,
   "tf-module:generate": true,
   "terragrunt-apply:preflight": true,
+  "terragrunt-apply:units": true,
   "terragrunt-apply:plan": true,
   "terragrunt-apply:apply": true,
   "terragrunt-apply:cancel": true,

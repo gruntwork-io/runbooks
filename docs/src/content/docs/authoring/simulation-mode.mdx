@@ -114,6 +114,21 @@ The unit's inputs are the inputs of the block `inputsFrom` names, such as the `<
 
 A resource with `before`, its values now, exists already, so the plan updates it and keeps its `computed` values; `action: delete` removes it, and `action: replace` replaces it. That's how a scenario shows a plan that changes resources rather than creating them.
 
+A block that runs every unit of a stack, with `stack` and no `unit`, reads each unit under `<block id>/<unit>`, in the order `units` lists them. `dependsOn` names the stack's units each one depends on, so the block applies them in order and plans a unit again after the units it reads are applied:
+
+```yaml title="simulation.yml"
+units:
+  apply-account/root-email-group:
+    resources:
+      - address: google_cloud_identity_group.group
+  apply-account/aws-account:
+    dependsOn: [root-email-group]
+    resources:
+      - address: aws_organizations_account.account
+```
+
+A block with `stack` and `unit` reads `<block id>/<unit>` when the scenario has it, and its own id otherwise.
+
 ## Commands and checks
 
 `scripts` answers a `<Command>` or `<Check>` block by its id, in place of running its script, so the blocks after it, such as ones that read its outputs, can run in a simulation too:
