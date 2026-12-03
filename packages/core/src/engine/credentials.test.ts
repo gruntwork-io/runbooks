@@ -1837,7 +1837,7 @@ describe("walking a credential block's detection sources in order", () => {
         }),
       { processEnvironment: { CLOUD_TOKEN: TOKEN } },
     )
-    const first = `[REDACTED]${"s".repeat(MAX_UNMET_NAME - "[REDACTED]".length)}…`
+    const first = `[REDACTED]${"s".repeat(MAX_UNMET_NAME - 1 - "[REDACTED]".length)}…`
     expect(state).toMatchObject({
       _tag: "RequirementNotMet",
       // 20 of the 26 names; the five other scopes and the role are counted.
@@ -1846,6 +1846,41 @@ describe("walking a credential block's detection sources in order", () => {
       ],
     })
     expect(JSON.stringify(state).length).toBeLessThan(MAX_UNMET_NAMES * (MAX_UNMET_NAME + 10) + 500)
+  })
+
+  /** The state a detection the provider refuses as lacking `unmet` leaves the block in. */
+  const refusedLacking = async (unmet: NonNullable<CredentialError["unmet"]>) => {
+    let state: unknown
+    await withCloud(
+      '<CloudLogin id="cloud" scopes={["repo"]} sources={["env"]} />',
+      {
+        cloud: cloud({
+          detect: () =>
+            Effect.fail(credentialError("requirementNotMet", "Lacks scopes.", { unmet })),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          state = yield* rb.until("cloud", "RequirementNotMet")
+        }),
+    )
+    return state
+  }
+
+  // Review of #1773, round 3: mcp.mdx said each name is at most 200; the ellipsis made a cut one 201.
+  it("keeps a name of MAX_UNMET_NAME whole, and cuts a longer one to MAX_UNMET_NAME, its ellipsis included", async () => {
+    expect(
+      await refusedLacking([
+        { kind: "scopes", scopes: ["s".repeat(MAX_UNMET_NAME), "t".repeat(MAX_UNMET_NAME + 1)] },
+      ]),
+    ).toMatchObject({
+      unmet: [
+        {
+          kind: "scopes",
+          scopes: ["s".repeat(MAX_UNMET_NAME), `${"t".repeat(MAX_UNMET_NAME - 1)}…`],
+        },
+      ],
+    })
   })
 
   it("is RequirementNotMet with what the first source's login lacks, when no source's login meets what the block requires", async () => {

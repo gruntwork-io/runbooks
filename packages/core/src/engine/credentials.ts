@@ -553,7 +553,7 @@ const refusedWords = (text: string, secrets: ReadonlyArray<string>): string =>
 /** The most names of what a login lacks that a block's state keeps; the rest are counted. */
 export const MAX_UNMET_NAMES = 20
 
-/** The most of each such name it keeps, in UTF-16 code units, before an ellipsis. */
+/** The longest such name it keeps, in UTF-16 code units: a longer one is cut to fit with an ellipsis. */
 export const MAX_UNMET_NAME = 200
 
 type Unmet = NonNullable<CredentialError["unmet"]>
@@ -569,8 +569,7 @@ type Unmet = NonNullable<CredentialError["unmet"]>
 const shownUnmet = (unmet: Unmet, secrets: ReadonlyArray<string>): Unmet => {
   const name = (text: string) => {
     const whole = redactSecrets(text, secrets)
-    const kept = cutText(whole, MAX_UNMET_NAME)
-    return kept.length < whole.length ? `${kept}…` : kept
+    return whole.length <= MAX_UNMET_NAME ? whole : `${cutText(whole, MAX_UNMET_NAME - 1)}…`
   }
   let room = MAX_UNMET_NAMES
   let more = 0
