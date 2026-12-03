@@ -1,8 +1,8 @@
 /**
  * The layout of the app's user data folder, `APP_USER_DATA`, which it
- * shares with today's app: today's settings files are there, which the
- * first start imports (`appEngine`'s `legacySettings`), and today's
- * sessions.
+ * shares with today's app: today's settings files are there, which a
+ * start with no settings file imports (`appEngine`'s `legacySettings`),
+ * and today's sessions.
  */
 
 /**

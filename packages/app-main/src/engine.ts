@@ -4,7 +4,7 @@
  * goes in the app's user data folder, which the entry point passes in, and
  * where today's app keeps its own data too:
  *
- * - `settings.json`, the settings store's file. On the first start with no
+ * - `settings.json`, the settings store's file. On a start with no
  *   settings file, the store keeps what today's app's own files hold: the
  *   theme, the custom CA and agent access (`legacySettings`, below). It
  *   writes none of today's files.
@@ -91,8 +91,8 @@ export interface AppEngineOptions {
   readonly userData: string
   /**
    * The folder today's app's settings files are in: the app's user data
-   * folder, which today's app shares. On the first start with no settings
-   * file, the settings store keeps what today's files there hold: the
+   * folder, which today's app shares. On a start with no settings file,
+   * the settings store keeps what today's files there hold: the
    * theme, the custom CA and agent access (`legacySettings.ts`).
    */
   readonly legacySettings: string
