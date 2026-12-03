@@ -1969,7 +1969,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   const valueRendersRunning = new Map<string, number>()
   /**
-   * Each field's renders, by its form's index and its name
+   * Each field's renders, by its form's index, then its name
    * (`fieldRendersOf`): the time the renders it started since a step last
    * moved a value or an output (`movePlace`) have had the renderer, at
    * most `LIMITS.previewTimeLimitMillis` between them, as one preview's
@@ -1981,18 +1981,21 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * started. So between two moves the session's renders take the renderer
    * for at most that time for each field that holds a template, besides
    * one already running for each: the runbook's author writes the fields,
-   * and neither a person nor an agent adds one.
+   * and neither a person nor an agent adds one. A reload moves a form's
+   * with the form, if it keeps the form: one that starts over has fields
+   * of its own.
    */
   const fieldRenders = new Map<
-    string,
-    { spentMillis: number; held: number; readonly lock: Semaphore.Semaphore }
+    number,
+    Map<string, { spentMillis: number; held: number; readonly lock: Semaphore.Semaphore }>
   >()
   const fieldRendersOf = (index: number, field: string) => {
-    const at = JSON.stringify([index, field])
-    const known = fieldRenders.get(at)
+    const form = fieldRenders.get(index)
+    const known = form?.get(field)
     if (known !== undefined) return known
     const made = { spentMillis: 0, held: 0, lock: Semaphore.makeUnsafe(1) }
-    fieldRenders.set(at, made)
+    if (form === undefined) fieldRenders.set(index, new Map([[field, made]]))
+    else form.set(field, made)
     return made
   }
   /** A render the field's time ran out for: the field's error until a value or an output moves. */
@@ -3047,9 +3050,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const movePlace = (at: number) => {
     movedPlaces.add(at)
     moves += 1
-    for (const [field, queue] of fieldRenders)
-      if (queue.held === 0) fieldRenders.delete(field)
-      else queue.spentMillis = 0
+    for (const [index, form] of fieldRenders) {
+      for (const [field, queue] of form)
+        if (queue.held === 0) form.delete(field)
+        else queue.spentMillis = 0
+      if (form.size === 0) fieldRenders.delete(index)
+    }
   }
 
   /** Notes the place of the block whose outputs `event` publishes or withdraws, if it does. */
@@ -5043,6 +5049,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           }
           moveTo(runs, before, nextSlots, isKept)
           for (const block of gone.keys()) if (!isKept(block)) gone.delete(block)
+          moveTo(fieldRenders, before, nextSlots, isKept)
           forms.clear()
           for (const [index, form] of nextForms) forms.set(index, form)
           starts.clear()
