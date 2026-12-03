@@ -130,7 +130,7 @@ Its run gets the Azure variables the sign-in holds, of these:
 | `AZURE_TENANT_ID` | The tenant |
 | `AZURE_SUBSCRIPTION_ID`, `ARM_SUBSCRIPTION_ID` | The subscription, when there is one |
 | `ARM_USE_CLI` | `true`, unless the sign-in is a service principal with a client secret: `azurerm` and `azuread` use the Azure CLI's sign-in |
-| `ARM_ENVIRONMENT` | The cloud the sign-in is in, as `az cloud show` names it after signing in: `public` or `usgovernment`. The `azurerm`, `azuread` and `azapi` providers and the `azurerm` state backend read it. Not set for a cloud the block can't name, such as Azure China |
+| `ARM_ENVIRONMENT` | The cloud the sign-in is in, as `az cloud show` names it after signing in: `public` or `usgovernment`. The `azurerm`, `azuread` and `azapi` providers and the `azurerm` state backend read it. Not set for a cloud the block can't name, such as Azure China: a run's environment never inherits it from the app's |
 | `ARM_CLIENT_ID`, `AZURE_CLIENT_ID` | A service principal's client (app) ID |
 | `ARM_CLIENT_SECRET`, `AZURE_CLIENT_SECRET`, `ARM_TENANT_ID` | A service principal's client secret, and the tenant, for a sign-in with one |
 | `AZURE_CLIENT_CERTIFICATE_PATH` | A copy of a service principal's certificate, for a sign-in with one. `azurerm` reads certificates only as PKCS#12, so it uses the Azure CLI's sign-in |
@@ -200,11 +200,11 @@ Before it signs in, the block runs `az cloud set --name AzureUSGovernment` in it
 
 The block reads a detected `az login` from a copy of your Azure CLI directory set to the block's cloud, so it finds only a sign-in to that cloud: for `usgovernment`, an `az login` you ran after `az cloud set --name AzureUSGovernment`. Your own `~/.azure` keeps its active cloud. If `AZURE_CLOUD_NAME` in the environment Runbooks started in names another cloud, `az` stays in that cloud, and the block refuses to sign in, naming both clouds: unset it.
 
-Without `cloud`, the block runs no `az cloud set`: a detected `az login` is used in whichever cloud you last chose with `az cloud set`, and any other sign-in is to the public cloud. `ARM_ENVIRONMENT` names the cloud `az` signed in to, and isn't set for one the block can't name, such as Azure China.
+Without `cloud`, the block runs no `az cloud set`: a detected `az login` is used in whichever cloud you last chose with `az cloud set`, and any other sign-in is to the public cloud. `ARM_ENVIRONMENT` names the cloud `az` signed in to. For one the block can't name, such as Azure China, it isn't set, and a value of your own is removed from the environment a run inherits.
 
 `cloud` can read a form's field, as `cloud="{{ .inputs.Cloud }}"`. The block waits for it, as for any value its props read, and fails on a value other than `public` or `usgovernment`.
 
-A federated token is requested for the audience `api://AzureADTokenExchange` in every cloud. A federated credential in Azure Government set up for `api://AzureADTokenExchangeUSGov` needs a request URL that names that audience. See [Workload identity federation](#workload-identity-federation).
+A federated token is requested for the audience `api://AzureADTokenExchange` in every cloud, unless the request URL names another. See [Workload identity federation](#workload-identity-federation).
 
 ## Pinning the tenant and subscription
 

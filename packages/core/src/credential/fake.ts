@@ -9,7 +9,8 @@
  *
  * It answers as the real plugins do: nothing but `notConfigured` before
  * `configure`; `invalidParams` for a setting's value its script doesn't
- * list, and for a bad method, field, pin or requirement before it does
+ * list (a setting its script doesn't name is ignored, where each real
+ * plugin refuses one), and for a bad method, field, pin or requirement before it does
  * anything else; `notSignedIn` for `env`, `targets` and
  * `select` before a sign-in; a credential that expires by `Clock`, so a
  * test moves it with `TestClock`, and that `env` refreshes within 5 minutes

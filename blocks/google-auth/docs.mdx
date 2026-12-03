@@ -222,7 +222,7 @@ With `project`, the block uses only credentials that reach that project. Credent
 />
 ```
 
-**Google Sign-In** asks for them, and the block refuses a user's credentials that don't grant every one, as the [Application Default Credentials](#credential-detection) often don't. A [workforce identity pool](#workforce-identity-federation) sign-in is a user's: the block takes the scopes Google's Security Token Service (STS) reports for its token, and refuses it when STS reports none. A service account key, and credentials that impersonate a service account, are exempt: their tokens are minted for the scopes a run asks for. Without `scopes`, **Google Sign-In** asks for `https://www.googleapis.com/auth/cloud-platform`, `https://www.googleapis.com/auth/userinfo.email` and `openid`, and the block requires none.
+**Google Sign-In** asks for them, and the block refuses a user's credentials that don't grant every one, as the [Application Default Credentials](#credential-detection) often don't. A [workforce identity pool](#workforce-identity-federation) sign-in is a user's: the block takes the scopes Google's Security Token Service (STS) reports for its token, and, when the block sets `scopes`, refuses it when STS reports none. A service account key, and credentials that impersonate a service account, are exempt: their tokens are minted for the scopes a run asks for. Without `scopes`, **Google Sign-In** asks for `https://www.googleapis.com/auth/cloud-platform`, `https://www.googleapis.com/auth/userinfo.email` and `openid`, and the block requires none.
 
 ## Your own OAuth client
 
