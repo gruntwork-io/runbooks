@@ -64,7 +64,7 @@ const PACKAGED = [
   "window.spec.ts: opens a mailto link it follows in the mail app, and stays on its page",
   "window.spec.ts: denies the page every permission it asks for",
   "window.spec.ts: keeps nothing in localStorage across a restart",
-  "window.spec.ts: keeps its user data in runbooks-rebuild, in the app data folder, when no folder is named",
+  "window.spec.ts: keeps its user data in runbooks, today's app's folder, in the app data folder, when no folder is named",
   "window.spec.ts: keeps its user data in the folder --user-data-dir names",
   "window.spec.ts: refuses to run a string as code: eval, Function and an inline script, under the one policy main sends, which has no 'unsafe-eval'",
   "window.spec.ts: styles its page from its own stylesheet, and refuses an inline one",

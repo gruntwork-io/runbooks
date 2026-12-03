@@ -273,10 +273,13 @@ check-packaged-cli $bin_dir:
 # `just app-dev --watch <path>` opens it in watch mode, which reloads it on each save
 # (watchModeOf). A path that starts with `-` reads as a switch: write it as ./-x. An empty
 # argument is dropped, so `just app-dev ""` opens no runbook, as `just app-dev` does.
+# It keeps its data in runbooks-app-dev in the temp folder ($TMPDIR, else /tmp), not in the
+# installed app's `runbooks`: there it would write into that app's data, and while that app
+# runs it would hand it its arguments and quit. `--user-data-dir=<folder>` picks another.
 [positional-arguments]
-[doc("Start the rebuilt app in dev mode; arguments go to the app: a runbook, --watch")]
+[doc("Start the rebuilt app in dev mode, its data in $TMPDIR/runbooks-app-dev; arguments go to the app: a runbook, --watch")]
 app-dev *args: _electron-binary fetch-boilerplate
-    for arg; do shift; if [ -n "$arg" ]; then set -- "$@" "$arg"; fi; done; mise x node -- npx electron-vite dev -c electron.vite.app.config.ts --entry app-out/main/index.js -- "$@"
+    data="${TMPDIR:-/tmp}"; data="${data%/}/runbooks-app-dev"; for arg; do shift; case "$arg" in "") ;; --user-data-dir=*) data=; set -- "$@" "$arg" ;; *) set -- "$@" "$arg" ;; esac; done; mise x node -- npx electron-vite dev -c electron.vite.app.config.ts --entry app-out/main/index.js -- ${data:+"--user-data-dir=$data"} "$@"
 
 # Build the rebuilt app and run its Playwright specs (e2e/). It fetches the
 # vendored boilerplate first, which Template and TemplateInline render with.

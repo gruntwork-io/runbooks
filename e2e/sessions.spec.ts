@@ -138,7 +138,7 @@ test.describe("Saved sessions", () => {
     tmpDir = fs.realpathSync(made)
     runbookDir = path.join(tmpDir, "runbook")
     userDataDir = path.join(tmpDir, "user data")
-    sessionDirs = path.join(userDataDir, "v0", "sessions", "dirs")
+    sessionDirs = path.join(userDataDir, "v1", "sessions", "dirs")
     trashDir = path.join(tmpDir, "trash")
     fs.mkdirSync(runbookDir)
     fs.mkdirSync(trashDir)

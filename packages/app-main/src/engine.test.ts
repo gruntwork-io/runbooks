@@ -13,6 +13,7 @@ import {
 import { createServer } from "node:net"
 import os from "node:os"
 import path from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId } from "@runbooks/blocks-core/contract"
@@ -68,7 +69,7 @@ const runStuck = (client: EngineClient, blocks: ReadonlyArray<BlockId>) =>
 
 /** The files the close fixture's traps wrote in `session`'s folder, one for each stopped script. */
 const stoppedIn = (session: string) =>
-  readdirSync(path.join(userData(), "v0", "sessions", "dirs", session)).filter((file) =>
+  readdirSync(path.join(userData(), "v1", "sessions", "dirs", session)).filter((file) =>
     file.startsWith("stopped-"),
   )
 
@@ -507,6 +508,39 @@ describe("the app's engine", () => {
     })
   })
 
+  it("keeps a credential block's state, and the copy of its plugin each start makes, under v1 in the user data folder, and nothing in v0", async () => {
+    const signIn = (options: ClientOptions) =>
+      withClient(
+        (client) =>
+          Effect.gen(function* () {
+            const session = yield* openTrusted(client, AWS_FIXTURE)
+            const target = { session, block: Schema.decodeSync(BlockId)("aws") }
+            for (;;) {
+              const { block } = yield* client.WaitForBlock({ ...target, timeoutMillis: 1_000 })
+              if (block.status?._tag !== "Running") return { session, credential: block.credential }
+            }
+          }),
+        options,
+      )
+    const env = { AWS_SECRET_ACCESS_KEY: "fake-aws-secret-0001", RUNBOOKS_FAKE_CREDENTIALS: "1" }
+    // In dev mode the fake signs it in, in the state folder the engine makes for the block.
+    const { session, credential } = await signIn({ env, packaged: false })
+    expect(credential).toMatchObject({ _tag: "Found" })
+    // One folder for each of its two credential blocks, each named for its id.
+    expect(readdirSync(path.join(userData(), "v1", "sessions", "state", session)).sort()).toEqual([
+      expect.stringMatching(/^aws-[0-9a-f]{12}$/),
+      expect.stringMatching(/^prod-[0-9a-f]{12}$/),
+    ])
+    // Packaged, the transport owner copies the plugin into a folder of the start's own
+    // before it runs it, here to find no binary to copy.
+    mkdirSync(pluginBin())
+    expect((await signIn({ env, packaged: true })).credential).toMatchObject({
+      _tag: "Unavailable",
+    })
+    expect(readdirSync(path.join(userData(), "v1", "plugins"))).toEqual([])
+    expect(existsSync(path.join(userData(), "v0"))).toBe(false)
+  })
+
   it("opens GitAuth's provider in process: at face value in dev mode, and otherwise the one that checks with the host", async () => {
     // Every request goes to a proxy here that notes it and refuses it.
     const proxy = await refusingProxy()
@@ -605,7 +639,7 @@ describe("the app's engine", () => {
     expect(file).toMatchObject({ settings: { theme: "dark", caBundleFile: ca } })
   })
 
-  it("keeps a session in v0/sessions/db/sessions.db, and resumes it, trusted and with its values, once the engine starts again", async () => {
+  it("keeps a session in v1/sessions/db/sessions.db, nothing in v0, and resumes it, trusted and with its values, once the engine starts again", async () => {
     const before = await withClient((client) =>
       Effect.gen(function* () {
         const session = yield* openTrusted(client, INPUTS_FIXTURE)
@@ -613,7 +647,9 @@ describe("the app's engine", () => {
         return session
       }),
     )
-    expect(existsSync(path.join(userData(), "v0", "sessions", "db", "sessions.db"))).toBe(true)
+    expect(existsSync(path.join(userData(), "v1", "sessions", "db", "sessions.db"))).toBe(true)
+    // Today's app keeps its sessions in v0, which this app leaves alone: it makes nothing there.
+    expect(existsSync(path.join(userData(), "v0"))).toBe(false)
     expect(await withClient(reopen)).toEqual({
       session: before,
       trusted: true,
@@ -629,6 +665,50 @@ describe("the app's engine", () => {
     })
   })
 
+  it("keeps and resumes its sessions in a user data folder that holds today's app's sessions.db, and leaves that file as it was", async () => {
+    // Today's app's database as its first start leaves it: its schema at
+    // version 1, in WAL mode (src/domain/session/store.ts at v0.34.0).
+    const todays = path.join(userData(), "v0", "sessions", "db", "sessions.db")
+    mkdirSync(path.dirname(todays), { recursive: true })
+    const db = new DatabaseSync(todays)
+    db.exec(`PRAGMA journal_mode = WAL;
+      CREATE TABLE sessions (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, runbook_path TEXT NOT NULL,
+        remote_source TEXT, dir TEXT NOT NULL, working_dir TEXT NOT NULL, launch_dir TEXT,
+        env BLOB, active_worktree TEXT NOT NULL, execution_count INTEGER NOT NULL,
+        created_at TEXT NOT NULL, last_launched_at TEXT NOT NULL,
+        last_activity_at TEXT NOT NULL, vcs_bindings TEXT NOT NULL, finished_at TEXT
+      ) STRICT;
+      CREATE TABLE session_worktrees (
+        session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+        position INTEGER NOT NULL, path TEXT NOT NULL, PRIMARY KEY (session_id, position)
+      ) STRICT;
+      CREATE TABLE session_events (
+        seq INTEGER PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+        at TEXT NOT NULL, block_id TEXT NOT NULL, kind TEXT NOT NULL, payload BLOB NOT NULL
+      ) STRICT;
+      CREATE INDEX session_events_by_session ON session_events (session_id, seq);
+      PRAGMA user_version = 1;`)
+    db.close()
+    const before = readFileSync(todays)
+
+    const saved = await withClient((client) =>
+      Effect.gen(function* () {
+        const session = yield* openTrusted(client, INPUTS_FIXTURE)
+        yield* client.SetValues({ session, block: CONFIG, values: { Name: "web" } })
+        return session
+      }),
+    )
+    expect(await withClient(reopen)).toEqual({
+      session: saved,
+      trusted: true,
+      problems: [],
+      name: { _tag: "Shown", value: "web" },
+    })
+    expect(readFileSync(todays)).toEqual(before)
+  })
+
   it("drops a session unused for MAX_SESSION_AGE_MILLIS, with its working folder, when the engine starts", async () => {
     const before = await withClient((client) =>
       Effect.gen(function* () {
@@ -639,7 +719,7 @@ describe("the app's engine", () => {
         return session
       }),
     )
-    const working = path.join(userData(), "v0", "sessions", "dirs", before)
+    const working = path.join(userData(), "v1", "sessions", "dirs", before)
     expect(readdirSync(working)).toContain("generated")
     const after = await withClient(
       (client) =>
@@ -685,10 +765,10 @@ describe("the app's engine", () => {
     })
     expect(readdirSync(trash).sort()).toEqual([found.first, found.second].sort())
     expect(readdirSync(path.join(trash, found.second))).toContain("generated")
-    expect(readdirSync(path.join(userData(), "v0", "sessions", "dirs"))).toEqual([])
+    expect(readdirSync(path.join(userData(), "v1", "sessions", "dirs"))).toEqual([])
   })
 
-  it("runs a session's tasks in its working folder, under v0/sessions/dirs in the user data folder", async () => {
+  it("runs a session's tasks in its working folder, under v1/sessions/dirs in the user data folder", async () => {
     const opened = await withClient((client) =>
       Effect.gen(function* () {
         const result = yield* client.OpenSession({ path: path.join(FIXTURE, "runbook.mdx") })
@@ -703,7 +783,7 @@ describe("the app's engine", () => {
       }),
     )
     expect(opened.status).toEqual({ _tag: "Done", outcome: "success" })
-    const working = path.join(userData(), "v0", "sessions", "dirs", opened.id)
+    const working = path.join(userData(), "v1", "sessions", "dirs", opened.id)
     expect(readFileSync(path.join(working, "generated", "made-by-setup.txt"), "utf8")).toBe(
       "made\n",
     )
@@ -724,7 +804,7 @@ describe("the app's engine", () => {
           )
           while (!(yield* started)) yield* Effect.sleep("20 millis")
           yield* client.CancelBlock(target)
-          const trapRan = path.join(userData(), "v0", "sessions", "dirs", session, "trap-ran")
+          const trapRan = path.join(userData(), "v1", "sessions", "dirs", session, "trap-ran")
           return {
             trapRan,
             ended: existsSync(trapRan),

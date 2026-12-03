@@ -357,7 +357,7 @@ describe("the notice of how the session opened", () => {
 })
 
 describe("the copy buttons", () => {
-  const FOLDER = `/data/v0/sessions/${SESSION}`
+  const FOLDER = `/data/v1/sessions/${SESSION}`
   /** The clipboard the window writes to: jsdom has none. Each write takes `answer`. */
   const clipboardOf = (answer: () => Promise<void> = () => Promise.resolve()) => {
     const written: string[] = []

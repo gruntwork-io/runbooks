@@ -278,7 +278,7 @@ export interface EngineOptions<R extends Registry> {
   readonly appVersion: string
   /**
    * The folder that holds each session's working folder, named by the
-   * session's id: the app's `<userData>/v0/sessions/dirs`. Only the entry
+   * session's id: the app's `<userData>/v1/sessions/dirs`. Only the entry
    * point sets it; no protocol command names a root. A session retention
    * drops, or the person deletes, goes with its folder: to the trash where
    * the engine is given one (`Trash`), so its files can be taken back, and
@@ -287,7 +287,7 @@ export interface EngineOptions<R extends Registry> {
   readonly workingFolders: string
   /**
    * The folder that holds each session's credential provider state, by
-   * session id and then block id: the app's `<userData>/v0/sessions/state`.
+   * session id and then block id: the app's `<userData>/v1/sessions/state`.
    * Only the entry point sets it. A session retention drops, or the person
    * deletes, goes with its folder, deleted for good: it holds sign-ins.
    */

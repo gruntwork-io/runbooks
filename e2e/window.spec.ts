@@ -334,7 +334,7 @@ test.describe("the rebuilt app's window", { tag: "@packaged" }, () => {
     expect(await second.page.evaluate(() => localStorage.getItem("probe"))).toBeNull()
   })
 
-  test("keeps its user data in runbooks-rebuild, in the app data folder, when no folder is named", async ({
+  test("keeps its user data in runbooks, today's app's folder, in the app data folder, when no folder is named", async ({
     launch,
     userDataDir,
   }) => {
@@ -353,7 +353,7 @@ test.describe("the rebuilt app's window", { tag: "@packaged" }, () => {
     )
     expect(folders).toEqual({
       appData: userDataDir,
-      userData: path.join(userDataDir, "runbooks-rebuild"),
+      userData: path.join(userDataDir, "runbooks"),
     })
   })
 

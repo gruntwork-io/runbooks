@@ -132,6 +132,11 @@ describe("Validate Release in release.yml: the released app's data folder", () =
     expect({ code, out }).toEqual({ code: 0, out: expect.stringContaining(SHA) })
   })
 
+  it("passes this checkout's contract.ts, so a change that moves the folder fails here before a release", () => {
+    const { code, out } = guard(contract)
+    expect({ code, out }).toEqual({ code: 0, out: expect.stringContaining(SHA) })
+  })
+
   it("refuses a commit whose app keeps its data in another folder, at its line, saying what to change and why", () => {
     const text = withFolder("runbooks-rebuild")
     const { code, out } = guard(text)
@@ -139,14 +144,10 @@ describe("Validate Release in release.yml: the released app's data folder", () =
     expect(out).toStartWith(`::error file=${CONTRACT},line=${lineOf(text)}::`)
     for (const part of [
       'export const APP_USER_DATA = "runbooks-rebuild"',
-      "sessions or settings",
+      "imports each user's settings from there",
       'Set APP_USER_DATA to "runbooks"',
       "e2e/window.spec.ts",
       "docs/src/content/docs/commands/mcp.mdx",
-      "In the same pull request, remove the notes that say every release stops here",
-      ".claude/skills/release/SKILL.md",
-      "release.yml's header",
-      '"Blocks a release" line in row 6.6 of .more9s/rebuild.md',
     ])
       expect({ part, found: out.includes(part) }).toEqual({ part, found: true })
   })

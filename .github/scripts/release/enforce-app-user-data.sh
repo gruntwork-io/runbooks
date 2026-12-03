@@ -3,9 +3,9 @@
 set -euo pipefail
 
 # Script to refuse a release whose app keeps its data in another folder than
-# the released app's, `runbooks` in the OS's app data folder. That folder
-# holds each user's sessions and settings, and an app that reads another
-# starts every user who updates with none of them.
+# the released app's, `runbooks` in the OS's app data folder. The app
+# imports each user's settings from the released app's files there, so an
+# app with another folder starts every user who updates with none of them.
 #
 # It reads APP_USER_DATA from packages/platform-node/src/mcp/contract.ts at
 # the release's commit, through GitHub's API: the job's checkout is the ref
@@ -62,7 +62,7 @@ function main {
 		location="file=$CONTRACT,line=${defs%%:*}"
 		what="$CONTRACT:${defs%%:*} has \`${text//$'\r'/\\r}\`"
 	fi
-	echo "::error $location::No release: at $ref, $what. The release needs \`$RELEASED\` as the one line of $CONTRACT that starts \`export const APP_USER_DATA\`, exactly: the released app keeps its data in \`runbooks\`, and users who update would start with none of their sessions or settings. Set APP_USER_DATA to \"runbooks\", with the user data folder test in e2e/window.spec.ts and the folder table in docs/src/content/docs/commands/mcp.mdx. In the same pull request, remove the notes that say every release stops here: the data folder check in .claude/skills/release/SKILL.md, the sentence on it in release.yml's header, and the \"Blocks a release\" line in row 6.6 of .more9s/rebuild.md. Then draft the release on a commit that holds them."
+	echo "::error $location::No release: at $ref, $what. The release needs \`$RELEASED\` as the one line of $CONTRACT that starts \`export const APP_USER_DATA\`, exactly: the released app keeps its data in \`runbooks\`, and the app imports each user's settings from there, so with another folder users who update would start with none of them. Set APP_USER_DATA to \"runbooks\", with the user data folder test in e2e/window.spec.ts and the folder table in docs/src/content/docs/commands/mcp.mdx."
 	exit 1
 }
 

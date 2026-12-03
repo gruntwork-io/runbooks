@@ -645,7 +645,7 @@ const launchesOf = (
   first,
   later,
   watch,
-  clones: path.join(folder, "user data", "v0", "clones"),
+  clones: path.join(folder, "user data", "v1", "clones"),
   log: (line) => logged.push(line),
   show: () => shown.push("shown"),
 })

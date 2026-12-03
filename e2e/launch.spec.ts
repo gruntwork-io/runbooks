@@ -91,7 +91,7 @@ function githubOnDisk(testInfo: TestInfo): GitHubOnDisk {
 
 /** What is left in the clones folder of `userDataDir`. */
 function leftInClones(userDataDir: string): string[] {
-  const clones = path.join(userDataDir, "v0", "clones")
+  const clones = path.join(userDataDir, "v1", "clones")
   return fs.existsSync(clones) ? fs.readdirSync(clones) : []
 }
 
@@ -161,7 +161,7 @@ test.describe("launching the rebuilt app", () => {
     await expect(page.getByRole("heading", { level: 1, name: "Walk the document" })).toBeVisible()
     const [clone] = leftInClones(userDataDir)
     expect(await openRunbooks(page)).toEqual([
-      path.join(userDataDir, "v0", "clones", String(clone), "runbooks", "walk", "runbook.mdx"),
+      path.join(userDataDir, "v1", "clones", String(clone), "runbooks", "walk", "runbook.mdx"),
     ])
   })
 
@@ -211,7 +211,7 @@ test.describe("launching the rebuilt app", () => {
     userDataDir,
   }, testInfo) => {
     const { env } = githubOnDisk(testInfo)
-    const left = path.join(userDataDir, "v0", "clones", "left-by-a-crash", "runbooks")
+    const left = path.join(userDataDir, "v1", "clones", "left-by-a-crash", "runbooks")
     fs.mkdirSync(left, { recursive: true })
     fs.writeFileSync(path.join(left, "runbook.mdx"), "# Left behind\n")
 
@@ -225,7 +225,7 @@ test.describe("launching the rebuilt app", () => {
     expect(cloned).not.toContain("left-by-a-crash")
 
     await app.close()
-    expect(fs.existsSync(path.join(userDataDir, "v0", "clones"))).toBe(false)
+    expect(fs.existsSync(path.join(userDataDir, "v1", "clones"))).toBe(false)
   })
 
   test(
