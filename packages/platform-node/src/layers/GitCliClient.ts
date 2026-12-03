@@ -241,6 +241,16 @@ function clearSkipWorktreeOfPresentFiles(spawner: ProcessSpawnerShape, repoPath:
 }
 
 /**
+ * How long checkIgnored waits on `git check-ignore` before it stops it and
+ * fails: 5 seconds. The repository panel waits on it to show a folder of at
+ * most LIMITS.maxRepositoryEntries (1,000) entries, which git checks in
+ * about 30 ms in this checkout. A git that reads a FIFO a checkout's
+ * `core.excludesFile` names never ends; past this the panel shows the
+ * folder with no entry marked ignored.
+ */
+export const CHECK_IGNORE_DEADLINE_MS = 5_000
+
+/**
  * How often cloneSimple measures its folder against CLONE_MAX_BYTES and
  * CLONE_MAX_FILES while git runs: each second. A clone that writes 100 MB/s
  * overshoots the bound by about 100 MB before it is stopped; each measure

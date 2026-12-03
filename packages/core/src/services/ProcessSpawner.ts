@@ -96,6 +96,16 @@ export const scopedSpawner = (start: StartProcess): ProcessSpawnerShape => ({
 })
 
 /**
+ * The longest line, in characters, `wholeLines` joins from its pieces
+ * unless its caller gives another: 65,536. Its readers parse each line: a
+ * path git lists, at most PATH_MAX (4,096 bytes on Linux, 1,024 on macOS)
+ * and at most four times that where git quotes a byte (`\\303`); a token; a
+ * version. It is also the longest line ChildProcessSpawner gives in one
+ * piece (MAX_LINE_LENGTH), so a line it had to split is none of those.
+ */
+export const MAX_WHOLE_LINE_CHARS = 64 * 1024
+
+/**
  * `output` with each line that came in pieces joined, for a reader that
  * parses what the process wrote. A whole line comes when its last piece
  * does, so it may follow lines from the other source that came between its
@@ -167,6 +177,31 @@ export const linesCut = <E, R>(
       { onHalt: (started) => [...started.values()] },
     ),
   )
+
+/**
+ * How much of a process's output `collectOutput` holds, stdout and stderr
+ * together: `chars` characters, each line counting one more for its break,
+ * and `lines` lines.
+ */
+export interface OutputBounds {
+  readonly chars: number
+  readonly lines: number
+}
+
+/**
+ * What `collectOutput` holds of a process unless its caller gives other
+ * bounds: 4,194,304 characters (4 MiB) and 100,000 lines.
+ *
+ *  - 4 MiB: the longest output its callers collect is git's config list,
+ *    which gitSpawnEnvIn reads before each git in a repository. It grows
+ *    with the branches that track a remote: this checkout's lists 536
+ *    entries, 520 of them for its 260 tracking branches, in 35,830
+ *    characters; this is 117 times that. gh's and glab's answers and a
+ *    version are under 2 KiB.
+ *  - 100,000 lines: a line of no characters still costs its record, so
+ *    lines have a bound of their own. That config list is a line an entry.
+ */
+export const COLLECTED_OUTPUT_BOUNDS: OutputBounds = { chars: 4 * 1024 ** 2, lines: 100_000 }
 
 /** Everything a short-lived process wrote, in arrival order, plus its exit code. */
 export interface CollectedOutput {
