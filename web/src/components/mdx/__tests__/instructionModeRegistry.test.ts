@@ -56,11 +56,19 @@ const ALIAS_SOURCE: Record<string, string> = {
 
 // Blocks intentionally identical in both modes:
 // - Inputs is the user's way to supply substitution values (spec §6.5.1).
+// - GitCommitPush is experimental, with no instructions to show in its place yet.
 // - Admonition is already a static callout.
 // - Iframe only displays a page.
 // - Chapter only groups other blocks, which flatten as themselves.
 // - ShowWhen shows every case, each with its condition, as nothing runs to decide.
-const PASSTHROUGH_BLOCKS = ["Inputs", "Admonition", "Chapter", "ShowWhen", "Iframe"] as const
+const PASSTHROUGH_BLOCKS = [
+  "Inputs",
+  "GitCommitPush",
+  "Admonition",
+  "Chapter",
+  "ShowWhen",
+  "Iframe",
+] as const
 
 // Non-block element overrides (not runbook blocks).
 // - `input` makes GFM task-list checkboxes interactive (no instruction-mode behavior).

@@ -104,7 +104,7 @@ function createEmittingApi(cfg: PRProviderConfig) {
       const request = ofPush(n)
       emit("git:log", { line: "Push complete.", timestamp: "2026-01-01T00:00:01Z", ...request })
       emit("git:status", { status: "success", exitCode: 0, ...request })
-      pushCall(n).resolve({ ok: true })
+      pushCall(n).resolve({ ok: true, branch: "feature", committed: true })
     },
     /** The git:push handler on failure: error, status, then return. */
     pushFails(n: number, message: string) {

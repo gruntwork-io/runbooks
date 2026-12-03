@@ -39,6 +39,7 @@ const AGENT_BLOCKS = [
   "ShowWhen",
   "TfModule",
   "TerragruntApply",
+  "GitCommitPush",
 ] as const
 
 // Blocks whose adapter lives in a file other than `<Block>/<Block>.tsx`.

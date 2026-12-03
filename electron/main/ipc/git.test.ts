@@ -749,7 +749,7 @@ describe("remote URL handling (real git, stand-in ssh)", () => {
       ])
       expect(sent).toContainEqual([
         "git:outputs",
-        { outputs: { PR_ID: "5", PR_URL: MR_URL }, requestId: "req-5" },
+        { outputs: { PR_ID: "5", PR_URL: MR_URL, BRANCH: "runbook/change" }, requestId: "req-5" },
       ])
       expect(sent).toContainEqual([
         "git:status",

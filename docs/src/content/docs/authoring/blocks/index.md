@@ -40,6 +40,7 @@ These are all the blocks a runbook can use. A component that isn't listed here, 
 - [`<GitPullRequest>`](/authoring/blocks/gitpullrequest) commits the changes in a cloned repository and opens a GitHub pull request or a GitLab merge request.
 - [`<GitHubPullRequest>`](/authoring/blocks/githubpullrequest) is `<GitPullRequest>` locked to GitHub.
 - [`<GitLabMergeRequest>`](/authoring/blocks/gitlabmergerequest) is `<GitPullRequest>` locked to GitLab.
+- [`<GitCommitPush>`](/authoring/blocks/gitcommitpush) commits the changed files the user chooses and pushes them, to an open pull request or the branch a clone is on. Experimental.
 - [`<TerragruntApply>`](/authoring/blocks/terragruntapply) plans and applies a Terragrunt unit in a cloned repository, after a preflight. Experimental.
 
 ### Show content
@@ -55,10 +56,11 @@ Interactive blocks take an `id` prop, a unique identifier for the block. When on
 
 - `inputsId` uses the values collected by an `<Inputs>`, `<Template>` or `<TfModule>` block. See [Wiring blocks with `inputsId`](/authoring/inputs-and-outputs/#wiring-blocks-with-inputsid).
 - `awsAuthId`, `azureAuthId`, `googleAuthId`, `gitAuthId` and `githubAuthId` choose which auth block's credentials a block uses.
-- `dependsOn` names the `<Command>` or `<Check>` blocks that must succeed before a `<Command>`, `<Check>` or `<Finish>` can run. A `<Check>` that ends with a warning counts too. See [Run order](/authoring/blocks/command/#run-order).
+- `dependsOn` names the `<Command>`, `<Check>`, `<Prerequisites>` or `<GitCommitPush>` blocks that must succeed before a `<Command>`, `<Check>` or `<Finish>` can run. A `<Check>` or `<Prerequisites>` that ends with a warning counts too. See [Run order](/authoring/blocks/command/#run-order).
 - `showWhenBlock` shows a `<Command>`, `<Check>` or `<Finish>` only while another block's latest run ended a certain way. See [Showing a block after another one fails](/authoring/blocks/command/#showing-a-block-after-another-one-fails).
 - `<ShowWhen output="<block_id>.<OUTPUT_NAME>">` shows its content only while another block's output has a given value. See [`<ShowWhen>`](/authoring/blocks/showwhen/).
 - `gitCloneId` roots a `<DirPicker>` in the repository a `<GitClone>` block cloned, and names the clone a `<TerragruntApply>` or pull request block works in when it isn't the nearest one above it.
+- `pullRequestId` names the pull request block whose pull request a `<GitCommitPush>` block commits to.
 - `auth` lists the auth blocks a `<TerragruntApply>` block runs Terragrunt with, and, as a map, binds each lookup group of a `<TfModule>` block to an auth block.
 - `{{ .outputs.<block_id>.<output_name> }}` reads the outputs of a block that has already run. In template syntax, write any hyphens in the ID as underscores. See [Block outputs](/authoring/inputs-and-outputs/#block-outputs).
 
@@ -87,6 +89,7 @@ Each block the user acts on is a step. It is done once the block shows it's done
 | `<AzureAuth>` | It is signed in. |
 | `<GitClone>` | It cloned or found its repository, which is still on the session's branch. |
 | `<GitPullRequest>`, `<GitHubPullRequest>` and `<GitLabMergeRequest>` | It opened its pull or merge request. |
+| `<GitCommitPush>` | It pushed at least once, or, with `allowPullRequestMerge`, its pull request is merged. |
 | `<TerragruntApply>` | Its unit, or every unit of its stack, is applied or planned with nothing to change, for the code as it is now. |
 | `<DirPicker>` | It has a path. |
 
