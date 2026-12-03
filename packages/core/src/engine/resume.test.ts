@@ -72,7 +72,7 @@ import {
   type OpenResult,
   type ResumeResult,
   type RunbookUnreadable,
-  type SessionBusy,
+  SessionBusy,
   SessionId,
   SessionsUnreadable,
   UnknownSession,
@@ -2211,7 +2211,7 @@ describe("the saved sessions", () => {
         }),
       )
       expect(found.open).toEqual([found.opened])
-      expect(found.refused).toEqual(new UnknownSession({ session: found.shown }))
+      expect(found.refused).toEqual(new SessionBusy({ session: found.shown }))
     })
 
   it("lets a session a reset or a switch failed to replace be replaced once it has failed", async () => {
@@ -2329,7 +2329,7 @@ describe("the saved sessions", () => {
         return { outcomes, open: (yield* opens).length }
       }),
     )
-    expect([...found.outcomes].sort()).toEqual(["Opened", "UnknownSession"])
+    expect([...found.outcomes].sort()).toEqual(["Opened", "SessionBusy"])
     expect(found.open).toBe(1)
   })
 
@@ -2403,7 +2403,7 @@ describe("the saved sessions", () => {
           Effect.match({ onFailure: (error) => error, onSuccess: (result) => result._tag }),
         ),
       )
-      expect(found.answered).toEqual(new UnknownSession({ session: found.fresh }))
+      expect(found.answered).toEqual(new SessionBusy({ session: found.fresh }))
       expect(found.started).toBe(found.fresh)
       const expected = [found.fresh, ...(first === "open" ? [found.shown] : [])]
       expect([...found.open].sort()).toEqual(expected.sort())
@@ -2460,8 +2460,8 @@ describe("the saved sessions", () => {
           }
         }),
       )
-      expect(found.alone).toEqual(new UnknownSession({ session: found.shown }))
-      expect(found.inPlaceOfOther).toEqual(new UnknownSession({ session: found.shown }))
+      expect(found.alone).toEqual(new SessionBusy({ session: found.shown }))
+      expect(found.inPlaceOfOther).toEqual(new SessionBusy({ session: found.shown }))
       expect([...found.open].sort()).toEqual([found.other, found.replaced].sort())
     })
 
