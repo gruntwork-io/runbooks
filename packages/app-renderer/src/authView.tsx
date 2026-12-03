@@ -50,7 +50,7 @@ import {
   useState,
 } from "react"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
-import { type BlockView, MAX_TYPED_TARGET } from "@runbooks/core/protocol"
+import { type BlockView, MAX_TYPED_TARGET, providerWords } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { BlockLink } from "./blockLink.tsx"
 import { linkTarget } from "./markdown.tsx"
@@ -637,31 +637,16 @@ const labelOf = (method: Method, name: string) =>
 const targetName = (target: { readonly id: string; readonly name: string }) =>
   target.name === target.id ? target.id : `${target.name} (${target.id})`
 
-const COUNT = new Intl.NumberFormat("en-US")
-
-/** The most of a provider's message the card draws: a page, well below the plugin's 1,048,576-byte line. */
-const MAX_PROVIDER_WORDS = 2_000
-
 /**
  * A provider's message, which may hold text the runbook gave it, drawn as
  * plain text: no markup or link, each invisible character marked where it
- * is (`ScriptText`), cut past `MAX_PROVIDER_WORDS` characters, saying so.
+ * is (`ScriptText`), cut to a page as the engine cuts it (`providerWords`),
+ * saying so.
  */
 function ProviderWords({ text }: { readonly text: string }) {
-  // Not inside a pair of UTF-16 units: a cut there would draw half a character.
-  const lead = text.charCodeAt(MAX_PROVIDER_WORDS - 1)
-  const end =
-    text.length <= MAX_PROVIDER_WORDS
-      ? text.length
-      : lead >= 0xd800 && lead <= 0xdbff
-        ? MAX_PROVIDER_WORDS - 1
-        : MAX_PROVIDER_WORDS
   return (
     <p className="auth-provider-words">
-      <ScriptText text={text.slice(0, end)} />
-      {end === text.length ? null : (
-        <span className="next-run-cut">{`… cut here: the message is ${COUNT.format(text.length)} characters long.`}</span>
-      )}
+      <ScriptText text={providerWords(text)} />
     </p>
   )
 }

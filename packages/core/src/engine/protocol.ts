@@ -85,6 +85,12 @@ export { SESSION_NAME_MAX_LENGTH, sessionNameProblem } from "../domain/sessions/
 export { MAX_TYPED_TARGET } from "../credential/provider.ts"
 
 /**
+ * A provider's words cut to a page, as the engine keeps them in a
+ * credential block's state: the window cuts what it draws the same way.
+ */
+export { providerWords } from "../credential/lifecycle.ts"
+
+/**
  * The characters a window marks in a script it draws, by their code points,
  * and never draws: the rule a next run lists them with
  * (`NextRunScript.invisible`), so the window marks each one past the
