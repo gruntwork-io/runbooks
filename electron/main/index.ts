@@ -36,6 +36,7 @@ import { resolveRemoteRunbook, cleanupTempClones } from "./remote.ts"
 import { cleanupGoogleCredentialFiles } from "./ipc/google-credentials.ts"
 import { cleanupAzureConfigDirs } from "./ipc/azure-config-dirs.ts"
 import { cancelAllExecutions } from "./ipc/exec.ts"
+import { removeTerragruntWorkFolders, stopTerragruntRuns } from "./ipc/terragrunt-apply.ts"
 import { initAgentAccess, stopAgentAccess } from "./ipc/agent.ts"
 import { resolveRunbookAssetPath, runbookAssetHost } from "./ipc/path-guard.ts"
 import { byteRangeResponse } from "./asset-range.ts"
@@ -560,7 +561,7 @@ app
     // it.
     mainWindow.webContents.on("did-start-navigation", (details) => {
       if (!details.isMainFrame || details.isSameDocument) return
-      cancelAllExecutions().catch((err: unknown) => {
+      Promise.all([cancelAllExecutions(), stopTerragruntRuns()]).catch((err: unknown) => {
         log.error("Error cancelling executions:", err)
       })
     })
@@ -631,7 +632,7 @@ app.on("will-quit", (event) => {
   // file disappears. The wait is capped at 1 s so that cleanup still runs
   // inside the safety timeout.
   Promise.race([
-    Promise.all([cancelAllExecutions(), stopAgentAccess()]),
+    Promise.all([cancelAllExecutions(), stopTerragruntRuns(), stopAgentAccess()]),
     new Promise<void>((resolve) => {
       setTimeout(resolve, 1000)
     }),
@@ -645,6 +646,9 @@ app.on("will-quit", (event) => {
 
       // Shred the credential files materialised for Google Cloud auth
       cleanupGoogleCredentialFiles()
+
+      // Saved plans can hold secrets
+      void removeTerragruntWorkFolders()
 
       cleanupAzureConfigDirs()
 

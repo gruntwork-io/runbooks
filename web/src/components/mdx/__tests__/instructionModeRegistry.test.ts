@@ -35,6 +35,7 @@ const INTERACTIVE_BLOCKS = [
   "GitHubPullRequest",
   "GitLabMergeRequest",
   "DirPicker",
+  "TerragruntApply",
 ] as const
 
 // Blocks whose instruction-mode wiring (useInstructionMode) lives in a file

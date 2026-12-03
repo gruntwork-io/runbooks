@@ -1,0 +1,129 @@
+---
+title: <TerragruntApply>
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+<Aside type="caution" title="Experimental">
+`<TerragruntApply>` is an experiment, like [`<TfModule>`](/authoring/blocks/tfmodule/). Its name and props may change.
+</Aside>
+
+The `<TerragruntApply>` block plans and applies one Terragrunt unit, a unit of a [stack](#stacks), or every unit of a stack, in the repository a [`<GitClone>`](/authoring/blocks/gitclone/) block cloned. It takes the code that's there, whoever wrote it: a [`<TfModule>`](/authoring/blocks/tfmodule/) block, a [`<Template>`](/authoring/blocks/template/) block, or a person.
+
+Before it plans, it runs a [preflight](#preflight): the tools, a check that the clone's changes are pushed, and the checks the unit's module lists. Then it shows the plan resource by resource, applies it, and publishes the unit's outputs as its own.
+
+## Basic usage
+
+```mdx
+<GitHubAuth id="github-auth" />
+<GoogleAuth id="workspace" />
+<AwsAuth id="prod" />
+
+<GitClone id="infra-live" githubAuthId="github-auth" prefilledUrl="https://github.com/acme/infra-live" />
+
+<TfModule
+  id="group"
+  source="git::https://github.com/acme/infra-catalog.git//modules/google-group?ref=v1.4.0"
+  template="templates/google-group"
+  path="google-groups/{{ .id }}"
+  auth={{ google: "workspace" }}
+/>
+
+<GitHubPullRequest id="pr" githubAuthId="github-auth" />
+
+<TerragruntApply
+  id="apply-group"
+  path="{{ .outputs.group.CODE_PATH }}"
+  auth={["workspace", "prod"]}
+/>
+```
+
+Here Terragrunt runs with Google's credentials for the group, and the `prod` AWS account's for the bucket that holds the unit's state.
+
+## Props
+
+| Prop | Type | Default | Description |
+|------|------|---------|-------------|
+| `id` | `string` | required | Unique identifier for this block. Its outputs, after an apply or a plan with no changes, are the unit's outputs |
+| `path` | `string` | none | The unit's folder, relative to the clone's root. A template, so it can read another block's output, such as a `<TfModule>` block's `CODE_PATH`, or be written out, such as `aws/prod/global/budget`. Set `path` or `stack` |
+| `stack` | `string` | none | A stack's folder, the one with its `terragrunt.stack.hcl`, relative to the clone's root. A template, like `path`. See [Stacks](#stacks) |
+| `unit` | `string` | none | The unit of `stack` to run, by its path in the stack, such as `account/budget`. Without it, the block runs every unit of the stack. A template |
+| `gitCloneId` | `string` | none | The `<GitClone>` block whose clone holds the unit. Needed only when the runbook has more than one |
+| `auth` | `string[]` | none | The auth blocks Terragrunt runs with, at most one of each kind: `<AwsAuth>`, `<GoogleAuth>`, `<GitHubAuth>`, `<GitLabAuth>` or `<GitAuth>`. Their credentials go on top of the session's environment |
+| `title` | `string` | `Apply with Terragrunt` | The block's heading. Supports inline markdown |
+| `description` | `string` | none | A line under the heading. Supports inline markdown |
+
+A block with both `path` and `stack`, neither, or `unit` without `stack`, a runbook with no `<GitClone>` block, several and no `gitCloneId`, or an `auth` list that names something other than an auth block, or two of one kind, shows an error in place of the block.
+
+The block waits for every output `path`, `stack` and `unit` read, so it stays disabled until, for example, the `<TfModule>` block has generated its code. It also waits until each block in `auth` is signed in. Above the plan, it shows who the run uses: for AWS, the account and region, and for Google, the account and project.
+
+## Preflight
+
+**Plan** runs the preflight first, and plans only when it passes:
+
+1. **Tools.** Terragrunt, and OpenTofu or Terraform, must be on your `PATH`. A missing one shows with a link to install it.
+2. **Pushed.** Nothing is applied that isn't on the clone's remote. While the clone has changes that aren't committed, or a commit that isn't on any branch of its remote, the block says so and doesn't plan. Push them with the pull request block first. The `.terraform.lock.hcl` a plan writes beside the unit doesn't count; push it with the next change.
+3. **The module's checks.** The block reads the unit's `terraform.source` with `terragrunt render --format=json`, fetches that module, and runs the checks its `runbook_block.yml` lists under `preflight`. See [Lookups and Checks](/authoring/lookups/#a-check). Each check's group is sent by the block in `auth` of the kind the group needs, and reads the unit's inputs as `.inputs`. A unit written by hand or by a `<Template>` block gets its module's checks too.
+
+A failed check shows its message and fix, and the block doesn't plan. A group with no block of its kind in `auth`, or a block without the group's scopes, is a failure too: the block learns its module only here, so it can't say so when the runbook loads. A check that couldn't run, or a source Runbooks can't fetch, such as a registry module, shows why and offers **Plan anyway**.
+
+Rendering evaluates the unit as a plan does, including any `run_cmd` and its dependencies' outputs, so it runs only when you start the plan, with the same credentials.
+
+## Plan and apply
+
+1. **Plan** lists each resource it would create, change, or delete. Each opens to show its properties, with the values OpenTofu can't know yet marked *known after apply*, and a changed resource's values before and after. A filter above the list searches the properties, and narrows them to the known ones or the changed ones.
+2. **Apply** applies that saved plan, so OpenTofu refuses it if the state changed since, and shows each resource as OpenTofu works on it. If a file in the unit's folder, or a `.hcl` file in a folder above it, changed since the plan, or a bound auth block signed in again or as someone else, the block asks for a new plan instead. A plan with nothing to change counts as applied, and the block publishes the unit's outputs from its state, so blocks below don't wait for an apply.
+3. When it's done, the block lists the resources in the state and the unit's outputs, and publishes the outputs as its own, for `{{ .outputs.<id>.<output> }}`, with this block's `id`, its hyphens written as underscores. A sensitive output stays hidden until you show it. The module's [`runbook_block.yml`](/authoring/blocks/tfmodule/#runbook_blockyml) can label an output and show it as a link. Outputs whose names start with `runbooks_` are there for the runbook rather than for the module's callers, such as a link to the new resource in a console. The block shows them apart, above the others.
+
+**Stop** asks Terragrunt and OpenTofu to stop, and the block shows **Stopping…** until they've exited, so OpenTofu can release the state lock. If they haven't exited 5 seconds later (1 second when Runbooks quits), they're killed, even in the middle of a slow resource. A killed apply can leave the state locked, or a resource it created outside the state. A later plan then says it can't acquire the lock and gives the lock's ID; run `terragrunt force-unlock` with that ID in the unit's folder, once nothing else is running there. A stopped plan changes nothing; a stopped or failed apply shows how far each resource got, and **Plan again** shows what's left. Quitting Runbooks, reloading it, or switching to another session stops a running plan or apply the same way.
+
+A block runs one plan or apply at a time: nothing else starts in its unit until the running one ends.
+
+The unit runs in the clone, under the repository's own `root.hcl`. The saved plan, which can hold secrets, and what Terragrunt downloads stay in a temporary folder outside the clone. The plan is deleted once it's applied, when a plan fails or stops, and when Runbooks quits.
+
+## Stacks
+
+For a [stack](https://docs.terragrunt.com/features/stacks/explicit), set `stack` to the folder with its `terragrunt.stack.hcl`. Keep `.terragrunt-stack/` in the repository's `.gitignore`: the generated units aren't code to push.
+
+### One unit
+
+```mdx
+<TerragruntApply
+  id="apply-budget"
+  stack="aws/management/global/accounts/{{ .inputs.name }}"
+  unit="account/budget"
+  auth={["management"]}
+/>
+```
+
+`unit` is the unit's path in the stack, without the `.terragrunt-stack` folders: `account/budget` is the `budget` unit of a nested stack at `account`, which Terragrunt generates at `.terragrunt-stack/account/.terragrunt-stack/budget`. Before the preflight and the plan, the block generates the stack from its code as it is now, finds its units with `terragrunt find`, and runs the one `unit` names, so each unit's plan is reviewed before its apply. A `unit` the stack doesn't have is an error that lists the units it does have. An apply runs in the unit its plan was made in, without generating again.
+
+### Every unit
+
+```mdx
+<TerragruntApply
+  id="apply-account"
+  stack="aws/management/global/accounts/{{ .inputs.name }}"
+  auth={["workspace", "management"]}
+/>
+```
+
+Without `unit`, **Plan stack** generates the stack and runs each unit's preflight and plan in the order they apply, like `terragrunt stack run plan`. Each unit gets a row with its steps and where it is, such as `1 to create` or `Up to date`; open a row to see its plan and logs. Planning stops at the first unit whose preflight or plan doesn't go through, and opens it.
+
+Once every unit is planned, you can apply them two ways:
+
+- **Apply stack**, like `terragrunt stack run apply`: each unit applies the plan you reviewed, once the units it depends on are applied, and units that don't depend on each other apply at the same time. A unit whose dependency was applied in this run is planned again first, since its plan read that unit's mock or old outputs. If the new plan changes other resources, or the same ones in another way, the stack's apply stops at that unit and opens it for you to review. A unit that fails stops the units that depend on it, and no others.
+- **One unit at a time**: open a unit and use its **Apply**. A unit whose dependencies aren't applied yet can't be applied. Once a unit is applied, the block plans the units that depend on it again, so you review plans made from its real outputs.
+
+Each unit's outputs show under **Outputs**, grouped by unit, and the block publishes them as `{{ .outputs.<id>.<unit>__<output> }}`, with each run of characters in the unit's path that aren't letters, digits or `_` written as one `_`: the `group_id` output of `account/root-email-group` is `account_root_email_group__group_id`. They come from each unit's `tofu output -json`, not `terragrunt stack output`, which shows sensitive values in the clear.
+
+### Generating
+
+- **Units taken out of the stack.** `terragrunt stack generate` alone leaves a removed unit's folder in `.terragrunt-stack`. The block generates with `--source-update`, which starts from a clean folder, so a removed unit is gone. Its resources aren't: they still exist, in the unit's state. The block names a unit that its generation removed, since one generated before is no longer there. Destroy a unit's resources before you take it out of a stack.
+- **Only when the stack changed.** The block generates again only when the stack's own files, or a `.hcl` file in a folder above it, changed since the last time, or nothing is generated yet.
+- **Generating runs alone.** Generating replaces the folders units run in, so it waits for every preflight, plan and apply in that stack, from any block, and they wait for it. Runs in different units of a stack go at the same time.
+- **What a plan is for.** A plan is for the stack's files as they were when it was made. If they changed since, the block asks for a new plan.
+
+## Testing
+
+`runbooks test` doesn't plan or apply this block: a test step that names it must use `expect: skip`. See [Testing TerragruntApply blocks](/authoring/testing/#testing-terragruntapply-blocks).
