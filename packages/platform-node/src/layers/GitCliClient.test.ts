@@ -1284,6 +1284,19 @@ describe("GitCliClientLive.checkIgnored's bounds", () => {
       ),
     )
   })
+
+  it("counts none of git's warnings on standard error as its answer", async () => {
+    const answered = await whileChecking(["a"], (check, checking) =>
+      Effect.gen(function* () {
+        checking.finish(0, [
+          { line: "warning: unable to access 'excludes': Permission denied", source: "stderr" },
+          { line: "a\x00", source: "stdout" },
+        ])
+        return yield* endOf(check)
+      }),
+    )
+    expect(answered).toEqual(Result.succeed(new Set(["a"])))
+  })
 })
 
 describe("GitCliClientLive.cloneSimple's bounds", () => {
