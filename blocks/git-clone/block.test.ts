@@ -2087,7 +2087,7 @@ describe("adopting a checkout", () => {
       `Adopting the checkout at ${MINE}, a checkout of ${REPO_URL}: cloning its commits into ${folder}, with no network. 2 files changed or not tracked there aren't cloned: they stay there.`,
     )
     expect(log).toContain(
-      "Pointing the clone's origin at https://github.com/acme/infra, as the checkout's.",
+      "Pointing the clone's origin at https://github.com/acme/infra, the checkout's remote origin.",
     )
     expect(log).toContain("Clone complete: 2 files.")
     // No token, though the run has one for github.com: the clone reaches no host.
@@ -2175,11 +2175,13 @@ describe("adopting a checkout", () => {
     )
   })
 
-  it("points the clone's origin at the checkout's origin, wherever it leads, or else at the remote that names Git URL's repository", async () => {
+  it("points the clone's origin at the remote that names Git URL's repository, the checkout's origin first, never at another the checkout's origin names", async () => {
     const pointed = []
     for (const remotes of [
       { origin: "https://github.com/you/infra", upstream: "git@github.com:acme/infra.git" },
       { fork: "https://github.com/you/infra", upstream: "git@github.com:acme/infra.git" },
+      { origin: "/home/me/src/mirror", upstream: "git@github.com:acme/infra.git" },
+      { upstream: "git@github.com:acme/infra.git", origin: "https://github.com/acme/infra" },
     ]) {
       const [, spawns] = await withSession(
         ADOPT,
@@ -2188,7 +2190,12 @@ describe("adopting a checkout", () => {
       )
       pointed.push(spawns.find((args) => args.includes("set-url"))?.at(-1))
     }
-    expect(pointed).toEqual(["https://github.com/you/infra", "git@github.com:acme/infra.git"])
+    expect(pointed).toEqual([
+      "git@github.com:acme/infra.git",
+      "git@github.com:acme/infra.git",
+      "git@github.com:acme/infra.git",
+      "https://github.com/acme/infra",
+    ])
   })
 
   it("refuses a checkout whose path's links it can't follow, as it can't tell the clone stays out of it", async () => {

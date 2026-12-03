@@ -332,7 +332,7 @@ test.describe("GitClone in the window", () => {
         "with no network. 2 files changed or not tracked there aren't cloned: they stay there.",
       )
       await expect(log).toContainText(
-        "Pointing the clone's origin at https://git.example.com/acme/infra.git, as the checkout's.",
+        "Pointing the clone's origin at https://git.example.com/acme/infra.git, the checkout's remote origin.",
       )
       await expect(log).toContainText("Clone complete: 2 files.")
       await expect(adopt.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([

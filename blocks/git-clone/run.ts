@@ -572,16 +572,18 @@ const clone = (
           { concurrency: 1 },
         ),
       )
-      // Pushes and pull requests go where the adopted checkout's go, not to the checkout on disk.
+      // Pushes and pull requests go to Git URL's repository, not to the checkout on disk.
       const pointed =
         adopted === undefined
           ? Stream.empty
           : Stream.concat(
               Stream.make(
-                log(`Pointing the clone's origin at ${adopted.origin}, as the checkout's.`),
+                log(
+                  `Pointing the clone's origin at ${adopted.origin.url}, the checkout's remote ${adopted.origin.name}.`,
+                ),
               ),
               gitStep(
-                ["-C", folder, "remote", "set-url", "--", "origin", adopted.origin],
+                ["-C", folder, "remote", "set-url", "--", "origin", adopted.origin.url],
                 env,
                 "point the clone's origin",
                 unsecret,
@@ -628,10 +630,12 @@ const clone = (
  * - a remote, as its own config stores it, that names Git URL's
  *   repository (`sameRepository`), as Use existing asks.
  *
- * It gives the git environment for the checkout, the URL the clone's
- * origin takes (the checkout's own origin, or else the remote that names
- * the repository, credentials left out), and how many files `git status`
- * lists there, which the clone leaves behind.
+ * It gives the git environment for the checkout, the remote the clone's
+ * origin takes: the checkout's remote that names Git URL's repository, its
+ * origin when that one does, with its URL's credentials left out, never
+ * another remote of the checkout's, which may be a path on disk or another
+ * host; and how many files `git status` lists there, which the clone
+ * leaves behind.
  */
 const adoptable = (input: TaskInput<"clone">, source: string, folder: string, url: string) =>
   Effect.gen(function* () {
@@ -667,7 +671,9 @@ const adoptable = (input: TaskInput<"clone">, source: string, folder: string, ur
         `${source} is a partial clone, such as a sparse clone, that lacks files its commits name, and a clone of it would lack them too. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL.`,
       )
     const remotes = yield* storedRemotes(source, env)
-    const named = remotes.find((remote) => sameRepository(remote.url, url))
+    // Its origin when that names the repository, as it usually does.
+    const naming = remotes.filter((remote) => sameRepository(remote.url, url))
+    const named = naming.find((remote) => remote.name === "origin") ?? naming[0]
     if (named === undefined) {
       const urls = remotes.map((remote) => stripUrlCredentials(remote.url))
       const found =
@@ -678,10 +684,9 @@ const adoptable = (input: TaskInput<"clone">, source: string, folder: string, ur
         `${source} isn't a checkout of ${shown}: ${found}. Adopt a checkout of the repository Git URL names, or empty Adopt Checkout to clone from Git URL.`,
       )
     }
-    const origin = remotes.find((remote) => remote.name === "origin") ?? named
     return {
       env,
-      origin: stripUrlCredentials(origin.url),
+      origin: { name: named.name, url: stripUrlCredentials(named.url) },
       changes: yield* changedFiles(source, env),
     }
   })

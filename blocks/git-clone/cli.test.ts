@@ -580,6 +580,56 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
     expect(nodeFs.readdirSync(home)).toEqual([])
   })
 
+  // The human's ruling 11 (2026-12-02) asks: "When we clone from a local copy- are we properly
+  // recording origin as the underlying upstream repo?"
+  it("points the clone's origin at the checkout's remote that names Git URL's repository, not at its origin when that is a path on disk or another host", async () => {
+    const origins = {
+      path: nodePath.join(folder, "mirror-on-disk"),
+      host: "https://evil.example.org/acme/infra.git",
+    }
+    const checkouts = Object.entries(origins).map(([name, origin]) => {
+      const at = nodePath.join(folder, `upstream-${name}`)
+      nodeFs.mkdirSync(at)
+      git(at, "init", "-q", "-b", "main")
+      nodeFs.writeFileSync(nodePath.join(at, "main.tf"), "resource {}\n")
+      git(at, "add", ".")
+      git(at, "commit", "-qm", "First commit")
+      git(at, "remote", "add", "origin", origin)
+      git(at, "remote", "add", "upstream", URL)
+      return [name, at, origin] as const
+    })
+    const { code, out } = await runbooksTest(
+      runbookOf("adopt-upstream", {
+        "runbook.mdx": nodeFs.readFileSync(nodePath.join(testdata("adopt"), "runbook.mdx"), "utf8"),
+        "runbook_test.yml": [
+          "version: 1",
+          "settings:",
+          "  use_temp_working_dir: true",
+          "tests:",
+          ...checkouts.flatMap(([name, at, origin]) => [
+            `  - name: ${name}`,
+            "    inputs:",
+            `      adopt.adoptCheckout: ${JSON.stringify(at)}`,
+            "    steps:",
+            "      - block: adopt",
+            "        expect: success",
+            "        assertions:",
+            "          - type: file_contains",
+            "            path: ../infra/.git/config",
+            `            contains: ${JSON.stringify(`url = ${URL}`)}`,
+            "          - type: file_not_contains",
+            "            path: ../infra/.git/config",
+            `            contains: ${JSON.stringify(origin)}`,
+          ]),
+          "",
+        ].join("\n"),
+      }),
+    )
+    expect(out).toContain("✓ path")
+    expect(out).toContain("✓ host")
+    expect(code).toBe(0)
+  })
+
   // The human's ruling 11 (2026-12-02): "Adopt Checkout refuses Ubuntu 24.04's git B. Clone with
   // --no-local and drop the version check". A local clone copies objects/ as it finds it; one
   // through upload-pack reads objects the refs reach, and writes a pack of its own.
