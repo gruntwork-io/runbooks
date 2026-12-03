@@ -135,7 +135,7 @@ The check runs only when the user clicks **Check the tools**, or **Check again**
 
 The check runs no script of the runbook's. Bash looks the tools up with a script of Runbooks' own, which takes the tool names as its arguments, then runs each tool at the path it found with the tool's `versionArgs` as its arguments, and nothing else. So it runs only what the tool list says, which is part of the runbook you trust. The block shows each tool's version command, such as `kubectl version --client`, before you trust the runbook, and the [trust prompt](/authoring/opening-runbooks/#trusting-a-runbook) lists each Prerequisites block among the blocks that may run commands and scripts on your computer.
 
-A tool's `versionArgs` can run more than a version check: `name: bash` with `versionArgs: [-c, "…"]` runs that script. The block shows it as `bash -c '…'`, so read the commands it shows before you trust a runbook.
+A tool's `versionArgs` can run more than a version check: `name: bash` with `versionArgs: [-c, "…"]` runs that script. The block shows it as `bash -c '…'`, each of the script's lines on a line of its own, so read the commands it shows before you trust a runbook.
 
 ### The log
 
