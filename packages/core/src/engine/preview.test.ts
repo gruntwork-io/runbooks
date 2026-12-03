@@ -639,6 +639,34 @@ describe("a block's preview", () => {
       { testClock: true },
     )
   })
+
+  it("renders nothing again for a block a reload keeps in place or moves, when it asks for what it asked", async () => {
+    const a = snippet('id="a" file="a.txt"', "AAA")
+    const b = snippet('id="b" file="b.txt"', "BBB")
+    await withPreviews(
+      [a, b].join("\n\n"),
+      (calls) =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* settle
+          const asked = calls.length
+          // Text after the blocks, then the blocks swapped.
+          for (const text of [`${a}\n\n${b}\n\nSome text after.`, `${b}\n\n${a}`]) {
+            expect(yield* rb.reload(text)).toEqual({ _tag: "Reloaded" })
+            yield* TestClock.adjust(4 * LIMITS.previewEveryMillis)
+            yield* settle
+          }
+          expect([asked, calls.length]).toEqual([2, 2])
+          expect([yield* rb.preview(0), yield* rb.preview(1)]).toEqual([
+            rendered("b.txt", "BBB"),
+            rendered("a.txt", "AAA"),
+          ])
+        }),
+      undefined,
+      { testClock: true },
+    )
+  })
 })
 
 describe("renderPreview", () => {
