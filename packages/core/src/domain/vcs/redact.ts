@@ -3,13 +3,15 @@
  * to all logged CLI stdout/stderr, every error message crossing IPC, and
  * makeLogger output.
  *
- * Three layers, applied in order:
+ * Four layers, applied in order:
  *  1. Exact-match removal of registered token VALUES (session-env tokens and
  *     the ambient token env vars) — the only safe way to catch GitLab's
  *     unprefixed 64-hex OAuth tokens. The values a caller passes go too,
  *     longest first: `secretValues` picks an environment's.
  *  2. The git URL credential scrubber ((x-access-token|oauth2):<secret>@).
- *  3. Token shape regexes (the gh_, github_pat_, and glpat- prefix families).
+ *  3. An Authorization header's credentials, as a host echoes a request's
+ *     headers: a Basic one holds a token encoded, which layer 1 can't see.
+ *  4. Token shape regexes (the gh_, github_pat_, and glpat- prefix families).
  */
 
 /**
@@ -54,13 +56,22 @@ export function clearRegisteredSecrets(): void {
 }
 
 const URL_CREDENTIAL_PATTERN = /(?:x-access-token|oauth2):[^@\s]+@/g
+/**
+ * An Authorization or Proxy-Authorization header's credentials, in a
+ * header line or a JSON echo of one, as a string (`"authorization":"Bearer
+ * …"`) or as a list of them, as Go writes an http.Header: the name and the
+ * scheme, when there is one, stay.
+ */
+const AUTHORIZATION_PATTERN =
+  /((?:proxy-)?authorization["']?\s*[:=]\s*(?:\[\s*)?["']?(?:[A-Za-z][\w-]*[ \t]+)?)[^\s"',;\]]+/gi
 const SHAPE_PATTERNS = [/gh[pousr]_[A-Za-z0-9_]{20,}/g, /github_pat_\w{20,}/g, /glpat-[\w-]{15,}/g]
 
 /**
  * `input` with each registered value and each of `values` at least
- * MIN_SECRET_LENGTH long replaced by `[REDACTED]`, then the URL credentials
- * and token shapes. The longest value goes first, so one that holds a
- * shorter one is taken out whole, not left with its tail showing.
+ * MIN_SECRET_LENGTH long replaced by `[REDACTED]`, then the URL credentials,
+ * an Authorization header's credentials and token shapes. The longest value
+ * goes first, so one that holds a shorter one is taken out whole, not left
+ * with its tail showing.
  */
 export function redactSecrets(input: string, values: Iterable<string> = []): string {
   const secrets = [...knownSecrets, ...values]
@@ -71,6 +82,7 @@ export function redactSecrets(input: string, values: Iterable<string> = []): str
     output = output.replaceAll(secret, "[REDACTED]")
   }
   output = output.replace(URL_CREDENTIAL_PATTERN, "[REDACTED]@")
+  output = output.replace(AUTHORIZATION_PATTERN, "$1[REDACTED]")
   for (const pattern of SHAPE_PATTERNS) {
     output = output.replace(pattern, "[REDACTED]")
   }
