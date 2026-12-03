@@ -242,11 +242,12 @@ app-build:
 # `just app-dev testdata/sample-runbooks/my-first-runbook` opens that runbook, a path from the
 # repo's root or a URL, as the app opens the one it is launched with (launchArgument), and
 # `just app-dev --watch <path>` opens it in watch mode, which reloads it on each save
-# (watchModeOf). A path that starts with `-` reads as a switch: write it as ./-x.
+# (watchModeOf). A path that starts with `-` reads as a switch: write it as ./-x. An empty
+# argument is dropped, so `just app-dev ""` opens no runbook, as `just app-dev` does.
 [positional-arguments]
 [doc("Start the rebuilt app in dev mode; arguments go to the app: a runbook, --watch")]
 app-dev *args: _electron-binary fetch-boilerplate
-    mise x node -- npx electron-vite dev -c electron.vite.app.config.ts --entry app-out/main/index.js -- "$@"
+    for arg; do shift; if [ -n "$arg" ]; then set -- "$@" "$arg"; fi; done; mise x node -- npx electron-vite dev -c electron.vite.app.config.ts --entry app-out/main/index.js -- "$@"
 
 # Build the rebuilt app and run its Playwright specs (e2e/). It fetches the
 # vendored boilerplate first, which Template and TemplateInline render with.
