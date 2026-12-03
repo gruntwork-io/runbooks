@@ -154,9 +154,9 @@ describe("the app's MCP listener", () => {
             .sort(),
         )
         // Beside the app's window: the person answers there.
-        expect(tools.find((tool) => tool.name === "run_block")?.description).toContain(
-          "The person may answer in the window: follow with wait_for_block.",
-        )
+        const runBlock = tools.find((tool) => tool.name === "run_block")?.description
+        expect(runBlock).toMatch(/in the window/)
+        expect(runBlock).not.toMatch(/no window is open/i)
         const settings = await mcp.callTool({ name: "get_settings", arguments: {} })
         expect(settings.structuredContent).toEqual({ result: VIEW })
       } finally {

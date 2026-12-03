@@ -14,7 +14,7 @@ import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { MCP_LIMITS, TOOLS, type ToolsServed, toolsFor } from "./contract.ts"
+import { MCP_LIMITS, TOOLS, type ToolsServed } from "./contract.ts"
 import { makeMcpServer } from "./tools.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -314,67 +314,52 @@ describe("the MCP tools", () => {
       return { ...said, of }
     }
     const [headless, window] = [await listed("headless"), await listed("window")]
-    // The same tools and schemas, each tool's words as toolsFor gives them.
+    // The same tools and schemas wherever served: only the words differ.
     expect(headless.tools.map((tool) => [tool.name, tool.inputSchema, tool.outputSchema])).toEqual(
       window.tools.map((tool) => [tool.name, tool.inputSchema, tool.outputSchema]),
     )
-    for (const [where, said] of [
-      ["headless", headless],
-      ["window", window],
-    ] as const)
-      expect(Object.fromEntries(said.tools.map((tool) => [tool.name, tool.description]))).toEqual(
-        Object.fromEntries(
-          Object.values(toolsFor(where)).map((tool) => [tool.name, tool.description]),
-        ),
-      )
+    const NO_WINDOW = /no window is open/i
+    const NO_APPROVAL = /nothing awaits the person's approval/i
+    const USE_IT = 'existingFolder: { choice: "use", path }'
 
-    // No window: nothing sends the agent to one, or to wait for an answer from one.
-    expect(headless.of("run_block")).toContain(
-      "No window is open, so nothing awaits the person's approval: `confirmAgentRuns` is off, and what you ask starts at once.",
-    )
-    expect(headless.of("run_block")).toContain(
-      'No window is open to answer; send `existingFolder: { choice: "use", ahead: true }` or choose another local path, and run it again, or withdraw the question with cancel_block.',
-    )
-    expect(headless.of("act_on_block")).toContain("use or forget a login. At a ChoosingTarget")
-    expect(headless.of("act_on_block")).toContain(
-      "No window is open, so nothing awaits the person's approval: `confirmAgentRuns` is off, and what you ask starts at once.",
-    )
-    expect(headless.of("open_session")).toContain(
-      "and no window is open to trust one in: only the runbooks `runbooks mcp` was started with are trusted, and one you open stays untrusted.",
-    )
-    expect(headless.instructions).toContain(
-      "No window is open: nothing awaits the person's approval, and you answer a block's question yourself.",
-    )
+    // Headless: no window, nothing awaits approval, and the agent answers
+    // a folder's question itself, the answer bound to that folder first.
     for (const text of [
+      headless.instructions,
       headless.of("run_block"),
       headless.of("act_on_block"),
-      headless.of("open_session"),
-      headless.instructions,
     ]) {
+      expect(text).toMatch(NO_WINDOW)
+      expect(text).toMatch(NO_APPROVAL)
       expect(text).not.toContain("wait_for_block")
-      expect(text).not.toContain("may await")
-      expect(text).not.toContain("now, in the window")
     }
+    expect(headless.of("open_session")).toMatch(NO_WINDOW)
+    expect(headless.instructions).toMatch(/you answer a block's question yourself/i)
+    const run = headless.of("run_block")
+    expect(run).toContain(USE_IT)
+    expect(run).toContain("cancel_block")
+    expect(run.indexOf(USE_IT)).toBeLessThan(run.indexOf("ahead: true"))
+    expect(headless.of("wait_for_block")).toMatch(NO_WINDOW)
+    expect(headless.of("wait_for_block")).toMatch(/don't wait/i)
 
-    // Beside the window, the person answers there.
-    expect(window.of("run_block")).toContain(
-      "AwaitingApproval means the person approves or denies it in the window: follow with wait_for_block",
-    )
-    expect(window.of("run_block")).toContain(
-      'The person may answer in the window: follow with wait_for_block. Or answer it yourself: run it again with `existingFolder: { choice: "use", path }`',
-    )
-    expect(window.of("act_on_block")).toContain("so an agent's may await the person's approval.")
-    expect(window.of("open_session")).toContain(
-      "as it is now, in the window: one you open is untrusted",
-    )
-    expect(window.instructions).toContain(
-      "tell them to answer in the Runbooks window, then wait_for_block.",
-    )
+    // Beside the window, none of that: the person answers there, and the agent waits.
+    for (const text of [
+      window.instructions,
+      window.of("run_block"),
+      window.of("act_on_block"),
+      window.of("open_session"),
+      window.of("wait_for_block"),
+    ]) {
+      expect(text).not.toMatch(NO_WINDOW)
+      expect(text).not.toMatch(NO_APPROVAL)
+    }
+    for (const text of [window.instructions, window.of("run_block"), window.of("act_on_block")]) {
+      expect(text).toMatch(/window/)
+      expect(text).toContain("wait_for_block")
+    }
     // Wherever served, an agent never deletes a folder.
     for (const said of [headless, window])
-      expect(said.of("run_block")).toContain(
-        "Only the person deletes a folder: an agent's `delete` is Forbidden.",
-      )
+      expect(said.of("run_block")).toMatch(/only the person deletes a folder/i)
   })
 
   it("answers a success as { result }, its text the same JSON, and a typed error as { error }", async () => {

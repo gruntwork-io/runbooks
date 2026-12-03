@@ -117,6 +117,8 @@ const WORDS: {
     readonly awaitingApproval: string
     /** Who answers a question about a folder already there, and how. */
     readonly existingFolder: string
+    /** What wait_for_block waits for of that question, after its own words: nothing more, or that no one answers. */
+    readonly heldQuestion: string
   }
 } = {
   window: {
@@ -127,6 +129,7 @@ const WORDS: {
       "AwaitingApproval means the person approves or denies it in the window: follow with wait_for_block, or read_events for its ApprovalResolved.",
     existingFolder:
       'The person may answer in the window: follow with wait_for_block. Or answer it yourself: run it again with `existingFolder: { choice: "use", path }`, to use the folder as it is, or withdraw the question with cancel_block.',
+    heldQuestion: "",
   },
   headless: {
     trust:
@@ -135,7 +138,9 @@ const WORDS: {
     awaitingApproval:
       "No window is open, so nothing awaits the person's approval: `confirmAgentRuns` is off, and what you ask starts at once.",
     existingFolder:
-      'No window is open to answer; send `existingFolder: { choice: "use", ahead: true }` or choose another local path, and run it again, or withdraw the question with cancel_block. `existingFolder: { choice: "use", path }`, the folder the block asks about, uses that folder only.',
+      'No window is open to answer, so you do: run it again with `existingFolder: { choice: "use", path }`, the folder the block asks about, to use it as it is, or choose another local path, or withdraw the question with cancel_block.',
+    heldQuestion:
+      " No window is open to answer a block's question about a folder already there, so don't wait for an answer: give one with run_block, or withdraw the question with cancel_block.",
   },
 }
 
@@ -234,7 +239,8 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "wait_for_block",
       title: "Wait for a block",
       description:
-        "Waits until a block is neither running, awaiting approval, nor waiting for the person to say what to do with an existing folder, or `timeoutMillis` pass (at most 120000, 30000 if not given), then returns it as get_block does, with `timedOut`. Call it again while `timedOut` is true, with `logOffset` past the lines you have.",
+        "Waits until a block is neither running, awaiting approval, nor waiting for the person to say what to do with an existing folder, or `timeoutMillis` pass (at most 120000, 30000 if not given), then returns it as get_block does, with `timedOut`. Call it again while `timedOut` is true, with `logOffset` past the lines you have." +
+        words.heldQuestion,
       hints: READ,
     },
     GetOutputs: {

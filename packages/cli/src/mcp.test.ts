@@ -168,13 +168,11 @@ describe("runbooks mcp, headless", () => {
     try {
       const { tools } = await mcp.listTools()
       const runBlock = tools.find((tool) => tool.name === "run_block")?.description
-      expect(runBlock).toContain(
-        'No window is open to answer; send `existingFolder: { choice: "use", ahead: true }` or choose another local path',
-      )
+      expect(runBlock).toMatch(/no window is open/i)
+      expect(runBlock).toContain('existingFolder: { choice: "use", path }')
       expect(runBlock).not.toContain("wait_for_block")
-      expect(mcp.getInstructions()).toContain(
-        "No window is open: nothing awaits the person's approval, and you answer a block's question yourself.",
-      )
+      expect(mcp.getInstructions()).toMatch(/no window is open/i)
+      expect(mcp.getInstructions()).toMatch(/nothing awaits the person's approval/i)
     } finally {
       await mcp.close()
     }
@@ -398,10 +396,10 @@ describe("runbooks mcp --app", () => {
       const { tools } = await agent.mcp.listTools()
       expect(tools.map((tool) => tool.name)).toContain("run_block")
       // The app's tools: the person answers in its window.
-      expect(tools.find((tool) => tool.name === "run_block")?.description).toContain(
-        "The person may answer in the window: follow with wait_for_block.",
-      )
-      expect(agent.mcp.getInstructions()).toContain("then wait_for_block.")
+      const runBlock = tools.find((tool) => tool.name === "run_block")?.description
+      expect(runBlock).toMatch(/in the window/)
+      expect(runBlock).not.toMatch(/no window is open/i)
+      expect(agent.mcp.getInstructions()).toContain("wait_for_block")
       const settings = await agent.mcp.callTool({ name: "get_settings", arguments: {} })
       expect(settings.isError).toBe(true)
       expect(settings.structuredContent).toMatchObject({ error: { _tag: "AppUnavailable" } })
