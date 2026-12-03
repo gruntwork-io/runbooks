@@ -93,8 +93,13 @@ interface Checkout {
    * FIFO `core.excludesFile` names doesn't.
    */
   readonly changes?: ReadonlyArray<string> | "fails" | "hangs"
-  /** The partial clone's keys and values the config git reads there holds, as `git config --get-regexp` lists them. */
-  readonly promisor?: ReadonlyArray<string>
+  /**
+   * The partial clone's keys and values the config git reads there holds,
+   * as `git config --get-regexp` lists them, each `remote.<name>.promisor`
+   * read as a boolean (`--type=bool`): `true` or `false`. "unreadable" for a
+   * promisor value git reads as neither, `maybe`, or `{ unreadable }` naming it.
+   */
+  readonly promisor?: ReadonlyArray<string> | "unreadable" | { readonly unreadable: string }
   /** Its remotes, by name. */
   readonly remotes?: Readonly<Record<string, string>>
   /**
@@ -128,7 +133,8 @@ interface World {
   /** A clone that never ends on its own: it waits to be stopped. */
   readonly hangs?: boolean
   /** What a clone prints on standard error when it fails, for a URL no remote has. */
-  readonly cloneError?: string
+  /** git's lines on standard error as the clone fails, after "Cloning into …". */
+  readonly cloneError?: string | ReadonlyArray<string>
 }
 
 interface GitSpawn {
@@ -187,7 +193,9 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         if (remote === undefined)
           return answer([], 128, [
             `Cloning into '${dest}'...`,
-            world.cloneError ?? `fatal: repository '${url}' not found`,
+            ...(typeof world.cloneError === "string"
+              ? [world.cloneError]
+              : (world.cloneError ?? [`fatal: repository '${url}' not found`])),
           ])
         for (const file of remote.files ?? [])
           yield* fs.writeFile(`${dest}/${file}`, file).pipe(Effect.orDie)
@@ -260,8 +268,36 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
             : answer(repo.changes ?? [])
       if (rest === "ls-files") return answer(repo.files ?? [])
       // git config exits 1 when no key matches.
-      if (rest === "config --get-regexp ^(extensions\\.partialclone|remote\\..*\\.promisor)$")
-        return repo.promisor === undefined ? answer([], 1) : answer(repo.promisor)
+      if (
+        rest ===
+        "config --get-regexp ^(extensions\\.partialclone|remote\\..*\\.partialclonefilter)$"
+      ) {
+        const named =
+          repo.promisor === undefined ||
+          typeof repo.promisor === "string" ||
+          "unreadable" in repo.promisor
+            ? []
+            : repo.promisor
+        const found = named.filter(
+          (line) =>
+            line.startsWith("extensions.partialclone ") ||
+            /^remote\..*\.partialclonefilter /.test(line),
+        )
+        return answer(found, found.length === 0 ? 1 : 0)
+      }
+      if (rest === "config --type=bool --get-regexp ^remote\\..*\\.promisor$") {
+        if (
+          repo.promisor === "unreadable" ||
+          (typeof repo.promisor === "object" && "unreadable" in repo.promisor)
+        ) {
+          const value = repo.promisor === "unreadable" ? "maybe" : repo.promisor.unreadable
+          return answer([], 128, [
+            `fatal: bad boolean config value '${value}' for 'remote.lazy.promisor'`,
+          ])
+        }
+        const found = (repo.promisor ?? []).filter((line) => /^remote\..*\.promisor /.test(line))
+        return answer(found, found.length === 0 ? 1 : 0)
+      }
       if (rest === "remote") return answer(Object.keys(repo.remotes ?? {}))
       // The URLs as the checkout's config stores them: git exits 1 when there are none.
       if (rest === "config --local --get-regexp ^remote\\..*\\.url$") {
@@ -1590,17 +1626,46 @@ describe("a clone", () => {
         _tag: "TaskFailed",
         exitCode: 128,
         message:
-          "git could not clone https://github.com/acme/missing (exit 128): fatal: repository 'https://github.com/acme/missing' not found",
+          "git could not clone https://github.com/acme/missing (exit 128): fatal: repository 'https://github.com/acme/missing' not found.",
       },
     })
     expect(left).toBe(false)
+  })
+
+  // What git 2.54 prints on standard error when ssh doesn't know the host's key: ssh's line,
+  // then git's own, so ssh's is not the last.
+  const HOST_KEY_FAILURE = [
+    "Host key verification failed.",
+    "fatal: Could not read from remote repository.",
+    "",
+    "Please make sure you have the correct access rights",
+    "and the repository exists.",
+  ]
+
+  it("quotes git's last line with no control or bidi character, cut, and reads the lines before it for a hint", async () => {
+    const ended = await withSession(
+      '<GitClone id="c" title="Clone" prefilledUrl="git@git.example.com:acme/infra.git" />',
+      (s) => s.run("c"),
+      {
+        cloneError: [
+          ...HOST_KEY_FAILURE,
+          `remote: \u001b[31mdone\u0007 \u202eevil\u200b ${"y".repeat(400)}`,
+        ],
+      },
+    )
+    expect(ended).toMatchObject({ _tag: "Failed" })
+    const message = ended?._tag === "Failed" ? messageOf(ended) : ""
+    expect(message).toContain("(exit 128): remote: [31mdone evil ")
+    expect(message).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+    expect(message).not.toContain("y".repeat(250))
+    expect(message).toContain("Add it to known_hosts")
   })
 
   it("says how to trust an SSH host whose key isn't known", async () => {
     const ended = await withSession(
       '<GitClone id="c" title="Clone" prefilledUrl="git@git.example.com:acme/infra.git" />',
       (s) => s.run("c"),
-      { cloneError: "Host key verification failed." },
+      { cloneError: HOST_KEY_FAILURE },
     )
     expect(ended).toMatchObject({
       error: {
@@ -1615,7 +1680,7 @@ describe("a clone", () => {
     const ended = await withSession(
       '<GitClone id="c" title="Clone" prefilledUrl="git@$(id):acme/infra.git" />',
       (s) => s.run("c"),
-      { cloneError: "Host key verification failed." },
+      { cloneError: HOST_KEY_FAILURE },
     )
     expect(ended).toMatchObject({
       error: { message: expect.stringContaining("ssh-keyscan '$(id)' >> ~/.ssh/known_hosts") },
@@ -2029,8 +2094,7 @@ describe("adopting a checkout", () => {
     expect(spawns.find((g) => g.args[0] === "clone")?.args).toEqual([
       "clone",
       "--progress",
-      "--local",
-      "--no-hardlinks",
+      "--no-local",
       "--origin",
       "origin",
       "--no-checkout",
@@ -2065,7 +2129,7 @@ describe("adopting a checkout", () => {
       `Adopting the checkout at ${MINE}, a checkout of ${REPO_URL}: cloning its commits into ${folder}, with no network. 2 files changed or not tracked there aren't cloned: they stay there.`,
     )
     expect(log).toContain(
-      "Pointing the clone's origin at https://github.com/acme/infra, as the checkout's.",
+      "Pointing the clone's origin at https://github.com/acme/infra, the checkout's remote origin.",
     )
     expect(log).toContain("Clone complete: 2 files.")
     // No token, though the run has one for github.com: the clone reaches no host.
@@ -2092,7 +2156,7 @@ describe("adopting a checkout", () => {
         lastValue(g.env, "filter.planted.required") ?? "",
       ]),
     ).toEqual([
-      ["clone --progress --local --no-hardlinks", "true"],
+      ["clone --progress --no-local --origin", ""],
       [`-C ${folder} sparse-checkout init`, ""],
       [`-C ${folder} sparse-checkout set`, ""],
       [`-C ${folder} rev-parse --verify`, ""],
@@ -2153,11 +2217,13 @@ describe("adopting a checkout", () => {
     )
   })
 
-  it("points the clone's origin at the checkout's origin, wherever it leads, or else at the remote that names Git URL's repository", async () => {
+  it("points the clone's origin at the remote that names Git URL's repository, the checkout's origin first, never at another the checkout's origin names", async () => {
     const pointed = []
     for (const remotes of [
       { origin: "https://github.com/you/infra", upstream: "git@github.com:acme/infra.git" },
       { fork: "https://github.com/you/infra", upstream: "git@github.com:acme/infra.git" },
+      { origin: "/home/me/src/mirror", upstream: "git@github.com:acme/infra.git" },
+      { upstream: "git@github.com:acme/infra.git", origin: "https://github.com/acme/infra" },
     ]) {
       const [, spawns] = await withSession(
         ADOPT,
@@ -2166,7 +2232,12 @@ describe("adopting a checkout", () => {
       )
       pointed.push(spawns.find((args) => args.includes("set-url"))?.at(-1))
     }
-    expect(pointed).toEqual(["https://github.com/you/infra", "git@github.com:acme/infra.git"])
+    expect(pointed).toEqual([
+      "git@github.com:acme/infra.git",
+      "git@github.com:acme/infra.git",
+      "git@github.com:acme/infra.git",
+      "https://github.com/acme/infra",
+    ])
   })
 
   it("refuses a checkout whose path's links it can't follow, as it can't tell the clone stays out of it", async () => {
@@ -2188,7 +2259,7 @@ describe("adopting a checkout", () => {
     expect(spawns).toBe(0)
   })
 
-  it("runs the clone, the one git that reads the checkout, with no hook, filter or credential helper the checkout's config names, and the rest in the clone without them", async () => {
+  it("runs each git in the checkout with no hook, filter or credential helper its config names, and the clone, and each git in it, as a clone from Git URL's", async () => {
     const [[end], spawns, working] = await withSession(
       ADOPT,
       (s) => Effect.all([adopt(s), Effect.succeed(s.spawns), Effect.succeed(s.working)]),
@@ -2205,7 +2276,7 @@ describe("adopting a checkout", () => {
     const read = spawns.findIndex((g) => g.args[0] === "config")
     expect(spawns[read]?.cwd).toBe(MINE)
     expect(read).toBeLessThan(spawns.findIndex((g) => g.args[1] === MINE))
-    const reading = spawns.filter((g) => g.args[1] === MINE || g.args[0] === "clone")
+    const reading = spawns.filter((g) => g.args[1] === MINE)
     expect(reading.length).toBeGreaterThanOrEqual(6)
     for (const { args, env } of reading) {
       expect(lastValue(env, "core.fsmonitor"), args.join(" ")).toBe("false")
@@ -2214,16 +2285,22 @@ describe("adopting a checkout", () => {
       expect(lastValue(env, "filter.planted.required"), args.join(" ")).toBe("true")
       expect(lastValue(env, "credential.helper"), args.join(" ")).toBe("")
     }
-    // In the clone, a file the planted filter names checks out as a clone from Git URL's would.
-    const inClone = spawns.filter((g) => g.args[1] === `${working}/infra`)
-    expect(inClone.length).toBeGreaterThanOrEqual(3)
-    for (const { args, env } of inClone) {
+    // The clone gets none of it: its upload-pack in the checkout would not see it (cli.test runs
+    // it on a checkout whose config names a command for each). In the clone, a file the planted
+    // filter names checks out as a clone from Git URL's would.
+    const asClone = spawns.filter((g) => g.args[0] === "clone" || g.args[1] === `${working}/infra`)
+    expect(asClone.length).toBeGreaterThanOrEqual(4)
+    for (const { args, env } of asClone) {
       expect(lastValue(env, "core.fsmonitor"), args.join(" ")).toBe("false")
+      expect(lastValue(env, "core.hooksPath"), args.join(" ")).toBeUndefined()
       expect(lastValue(env, "filter.planted.required"), args.join(" ")).toBeUndefined()
+      expect(lastValue(env, "credential.helper"), args.join(" ")).toBeUndefined()
     }
   })
 
-  it("takes each series' first git with the fix for local clones, and refuses the release before it, before any git looks at the checkout", async () => {
+  // The human's ruling 11 (2026-12-02): "Adopt Checkout refuses Ubuntu
+  // 24.04's git B. Clone with --no-local and drop the version check".
+  it("takes any git that honours safe.bareRepository, Ubuntu 24.04's 2.43.0 among them, as every use of a checkout on disk does, and refuses an older one before any git looks at the checkout", async () => {
     /** Whether a run whose git says `said`, and exits `exit`, adopts: Done, or the failure's message. */
     const adoptsWith = async (said: string, exit = 0) => {
       const [[end], spawns] = await withSession(
@@ -2236,32 +2313,20 @@ describe("adopting a checkout", () => {
       expect(spawns, said).toEqual([["--version"]])
       return messageOf(end)
     }
-    // Each series' boundary, both sides of it; 2.43.0 is Ubuntu 24.04's, which may hold the fix
-    // backported, and is refused all the same.
+    // The releases the version floor refused before, Ubuntu 24.04's 2.43.0 first, and 2.38's edge.
     const table: ReadonlyArray<readonly [string, boolean]> = [
-      ["2.38.5", false],
-      ["2.39.3", false],
-      ["2.39.4", true],
-      ["2.40.1", false],
-      ["2.40.2", true],
-      ["2.41.0", false],
-      ["2.41.1", true],
-      ["2.42.1", false],
-      ["2.42.2", true],
-      ["2.43.0", false],
-      ["2.43.3", false],
-      ["2.43.4", true],
-      ["2.44.0", false],
-      ["2.44.1", true],
-      ["2.45.0", false],
-      ["2.45.1", true],
-      ["2.46.0", true],
+      ["2.37.9", false],
+      ["2.38.0", true],
+      ["2.39.3", true],
+      ["2.43.0", true],
+      ["2.44.0", true],
+      ["2.45.0", true],
       ["3.0.0", true],
       // Apple's and Windows' suffixes: the version before them is what counts.
-      ["2.39.3 (Apple Git-146)", false],
-      ["2.39.5 (Apple Git-154)", true],
-      ["2.44.0.windows.1", false],
-      ["2.45.1.windows.1", true],
+      ["2.37.1 (Apple Git-137.1)", false],
+      ["2.39.3 (Apple Git-146)", true],
+      ["2.37.3.windows.1", false],
+      ["2.44.0.windows.1", true],
     ]
     const ends: Array<readonly [string, string]> = []
     for (const [version] of table) ends.push([version, await adoptsWith(`git version ${version}`)])
@@ -2273,15 +2338,9 @@ describe("adopting a checkout", () => {
         end === "Done" ? end : end.includes(found(version)) ? "refused" : end,
       ]),
     ).toEqual(table.map(([version, takes]) => [version, takes ? "Done" : "refused"]))
-    const refused = ends.find(([version]) => version === "2.43.0")?.[1] ?? ""
-    for (const part of [
-      "Adopting a checkout needs Git 2.45.1 or later, or 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4 or 2.44.1 in its series",
-      "cloning a checkout made to do so, may link any file you can read into the clone, or run a command.",
-      "It may have the fix backported",
-      "Runbooks can tell only its version.",
-      "Update Git, or empty Adopt Checkout to clone from Git URL.",
-    ])
-      expect(refused).toContain(part)
+    expect(ends.find(([version]) => version === "2.37.9")?.[1]).toBe(
+      "Adopting a checkout needs Git 2.38 or later: older ones ignore the setting that keeps a folder's own config from running commands. Found Git 2.37.9. Update Git and try again.",
+    )
     // A version it can't read: words that aren't one, nothing at all, or a git that fails.
     for (const [said, exit] of [
       ["git version nonsense", 0],
@@ -2331,29 +2390,51 @@ describe("adopting a checkout", () => {
     }
   })
 
-  it("reads a promisor remote, or an older git's partialClone extension, as a partial clone, and a promisor set false as none", async () => {
+  // Which spellings git reads as true is git's to say: cli.test, with a real git, has them.
+  it("reads a promisor remote git reads as true, a remote's partial clone filter, or an older git's partialClone extension, as a partial clone, a promisor git reads as false as none, and fails one git can't read", async () => {
     const ends = []
     for (const promisor of [
       ["extensions.partialclone origin"],
-      ["remote.origin.promisor"],
-      ["remote.origin.promisor Yes"],
+      ["remote.lazy.partialclonefilter blob:none"],
+      ["remote.origin.promisor true"],
+      ["remote.origin.promisor false", "remote.lazy.promisor true"],
       ["remote.origin.promisor false"],
+      "unreadable" as const,
     ]) {
       const [[end]] = await withSession(
         ADOPT,
         (s) => Effect.all([adopt(s)]),
         adoptable({ promisor }),
       )
-      ends.push(
-        end?._tag === "Failed" ? messageOf(end).split(" ").slice(1, 5).join(" ") : end?._tag,
-      )
+      ends.push(end?._tag === "Failed" ? messageOf(end).replace(MINE, "<mine>") : end?._tag)
     }
-    expect(ends).toEqual([
+    expect(ends.map((end) => end?.split(" ").slice(1, 5).join(" "))).toEqual([
       "is a partial clone,",
       "is a partial clone,",
       "is a partial clone,",
-      "Done",
+      "is a partial clone,",
+      "",
+      "could not read the",
     ])
+    expect(ends[4]).toBe("Done")
+    // git's own words for the value it can't read.
+    expect(ends[5]).toBe(
+      "git could not read the config of <mine> (exit 128): fatal: bad boolean config value 'maybe' for 'remote.lazy.promisor'.",
+    )
+  })
+
+  it("quotes git's words about a config value it can't read with no control or bidi character, and cut", async () => {
+    const value = `maybe\u001b[2J\u0007\u202e${"x".repeat(400)}`
+    const [[end]] = await withSession(
+      ADOPT,
+      (s) => Effect.all([adopt(s)]),
+      adoptable({ promisor: { unreadable: value } }),
+    )
+    expect(end?._tag).toBe("Failed")
+    const message = end?._tag === "Failed" ? messageOf(end) : ""
+    expect(message).toContain("(exit 128): fatal: bad boolean config value 'maybe[2J")
+    expect(message).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+    expect(message).not.toContain("x".repeat(250))
   })
 
   it("deletes nothing, and clones nothing, when its folder appears while it reads the checkout: the reviewer's probe, another block's work stays", async () => {
@@ -2367,12 +2448,6 @@ describe("adopting a checkout", () => {
         Effect.gen(function* () {
           working = s.working
           const ran = yield* adopt(s)
-          console.log(
-            "DBG",
-            made,
-            JSON.stringify(ran[0]),
-            s.spawns.map((g) => g.args.join(" ")).join(" | "),
-          )
           return [
             ran,
             s.spawns.map((g) => g.args[0]),

@@ -31,7 +31,13 @@ setDefaultTimeout(60_000)
  */
 const runbooksTest = (
   runbook: string,
-  options: { home?: string; forge?: string; flags?: ReadonlyArray<string> } = {},
+  options: {
+    home?: string
+    forge?: string
+    flags?: ReadonlyArray<string>
+    /** Variables added to its environment, each as NAME=value. */
+    env?: ReadonlyArray<string>
+  } = {},
 ) => {
   const home = options.home ?? nodeFs.mkdtempSync(nodePath.join(folder, "home-"))
   const tmp = nodeFs.mkdtempSync(nodePath.join(folder, "tmp-"))
@@ -39,23 +45,31 @@ const runbooksTest = (
     "/bin/bash",
     [
       "-c",
-      'exec env -i PATH="$PATH" HOME="$1" TMPDIR="$4" FORGE="$5" GIT_CONFIG_NOSYSTEM=1 BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 bun "$2" test "$3" "${@:6}"',
+      'exec env -i PATH="$PATH" HOME="$1" TMPDIR="$4" FORGE="$5" GIT_CONFIG_NOSYSTEM=1 BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 $6 bun "$2" test "$3" "${@:7}"',
       "-",
       home,
       MAIN,
       runbook,
       tmp,
       options.forge ?? "",
+      (options.env ?? []).join(" "),
       ...(options.flags ?? []),
     ],
     { timeout: 60_000 },
   )
   let out = ""
-  child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()))
-  child.stderr.on("data", (chunk: Buffer) => (out += chunk.toString()))
-  return new Promise<{ code: number | null; out: string; home: string }>((resolve) => {
-    child.on("close", (code) => resolve({ code, out, home }))
+  let stdout = ""
+  child.stdout.on("data", (chunk: Buffer) => {
+    out += chunk.toString()
+    stdout += chunk.toString()
   })
+  child.stderr.on("data", (chunk: Buffer) => (out += chunk.toString()))
+  // `out` is both streams, `stdout` its own: the report, with --verbose's log on standard error.
+  return new Promise<{ code: number | null; out: string; stdout: string; home: string }>(
+    (resolve) => {
+      child.on("close", (code) => resolve({ code, out, stdout, home }))
+    },
+  )
 }
 
 /** A runbook folder holding `files`, under the test's folder. */
@@ -260,9 +274,11 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
     expect(nodeFs.readdirSync(home)).toEqual([])
   })
 
-  it("refuses a partial clone however it says so, and fails a clone that lacks objects with no sign of one, cloning nothing that stays", async () => {
+  it("refuses a partial clone however it says so, and fails a clone that lacks objects with no sign of one, cloning nothing that stays, and running no command its config names to fetch what it lacks", async () => {
     // A repository on disk that serves partial clones, and a sparse partial clone of it, which
     // lacks mod/m.txt's object: checking it out would fetch it from its promisor remote.
+    const marks = nodePath.join(folder, "partial-marks")
+    nodeFs.mkdirSync(marks)
     const served = nodePath.join(folder, "served")
     nodeFs.mkdirSync(nodePath.join(served, "mod"), { recursive: true })
     git(served, "init", "-q", "-b", "main")
@@ -287,6 +303,13 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
       git(at, "config", "--unset", "remote.origin.promisor")
       git(at, "config", "--unset", "remote.origin.partialclonefilter")
       git(at, "remote", "set-url", "origin", URL)
+      // The command a fetch of what it lacks would run: CVE-2024-32004's way in.
+      git(
+        at,
+        "config",
+        "remote.origin.uploadpack",
+        `touch ${JSON.stringify(nodePath.join(marks, name))}; git-upload-pack`,
+      )
       say(at)
       return at
     }
@@ -310,6 +333,13 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
       worktree: partial("partial-worktree", (at) => {
         git(at, "config", "extensions.worktreeConfig", "true")
         git(at, "config", "--worktree", "remote.origin.promisor", "true")
+        unmarked(at)
+      }),
+      // Only a filter for its remote, which makes that remote a promisor to git all the same: an
+      // unpatched git 2.43.0 ran its uploadpack, an empty filter or `promisor = false` beside it.
+      filter: partial("partial-filter", (at) => {
+        git(at, "config", "remote.origin.partialclonefilter", "")
+        git(at, "config", "remote.origin.promisor", "false")
         unmarked(at)
       }),
       // No promisor in any config: only the packs it fetched say so.
@@ -349,11 +379,119 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
       (report.runbooks[0]?.tests ?? []).map((test) => [test.name, test.steps[0]?.message ?? ""]),
     )
     expect(report.outcome).toBe("passed")
-    for (const name of ["included", "worktree", "packs"] as const)
+    for (const name of ["included", "worktree", "filter", "packs"] as const)
       expect(said[name], name).toContain(`${checkouts[name]} is a partial clone`)
+    // Cloned through upload-pack, which can't pack the object the checkout lacks.
+    expect(said.lacking).toContain(`git could not clone ${checkouts.lacking} (exit 128)`)
     expect(said.lacking).toContain(
-      `The clone of ${checkouts.lacking} lacks 1 file its commits name`,
+      "fatal: fetch-pack: invalid index-pack output. The likely cause: the checkout lacks an object its commits name, as a partial clone does, or can't read one, which the log then names. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL.",
     )
+    expect(nodeFs.readdirSync(marks)).toEqual([])
+    expect(nodeFs.readdirSync(home)).toEqual([])
+  })
+
+  it("reads a promisor remote's value as git does: each spelling git takes as true is a partial clone, refused before any clone, and each it takes as false adopts, running no command its config names", async () => {
+    // The reviewer's probe: a remote `lazy` whose promisor value is a spelling of true, packs
+    // unmarked. On unpatched git 2.43.0 a clone of it ran remote.lazy.uploadpack.
+    const marks = nodePath.join(folder, "spelling-marks")
+    nodeFs.mkdirSync(marks)
+    const served = nodePath.join(folder, "served-spellings")
+    nodeFs.mkdirSync(nodePath.join(served, "mod"), { recursive: true })
+    git(served, "init", "-q", "-b", "main")
+    git(served, "config", "uploadpack.allowFilter", "true")
+    nodeFs.writeFileSync(nodePath.join(served, "a.txt"), "a\n")
+    nodeFs.writeFileSync(nodePath.join(served, "mod", "m.txt"), "m\n")
+    git(served, "add", ".")
+    git(served, "commit", "-qm", "First commit")
+    // git reads a boolean as true for true, yes and on in any case, and for any number but 0.
+    const truths = ["2", "01", "0x1", "+1", "-1", "100", "TRUE", "On", "1"]
+    const falsehoods = ["false", "0", "no", "off", ""]
+    /** A checkout of `served` at `name`, partial or full, its `lazy` remote's promisor `value`. */
+    const spelled = (name: string, value: string, partial: boolean) => {
+      const at = nodePath.join(folder, name)
+      git(
+        folder,
+        "clone",
+        "-q",
+        "--no-local",
+        ...(partial ? ["--filter=blob:none", "--sparse"] : []),
+        `file://${served}`,
+        at,
+      )
+      git(at, "config", "--rename-section", "remote.origin", "remote.lazy")
+      git(at, "config", "--replace-all", "remote.lazy.promisor", value)
+      git(
+        at,
+        "config",
+        "remote.lazy.uploadpack",
+        `touch ${JSON.stringify(nodePath.join(marks, name))}; git-upload-pack`,
+      )
+      git(at, "remote", "add", "origin", URL)
+      const packs = nodePath.join(at, ".git", "objects", "pack")
+      for (const file of nodeFs.readdirSync(packs))
+        if (file.endsWith(".promisor")) nodeFs.rmSync(nodePath.join(packs, file))
+      return at
+    }
+    const refused = truths.map(
+      (value, i) => [`true-${i}`, value, spelled(`spelled-true-${i}`, value, true)] as const,
+    )
+    const adopted = falsehoods.map(
+      (value, i) => [`false-${i}`, value, spelled(`spelled-false-${i}`, value, false)] as const,
+    )
+    const { out, home } = await runbooksTest(
+      runbookOf("adopt-spellings", {
+        "runbook.mdx": nodeFs.readFileSync(nodePath.join(testdata("adopt"), "runbook.mdx"), "utf8"),
+        "runbook_test.yml": [
+          "version: 1",
+          "settings:",
+          "  use_temp_working_dir: true",
+          "tests:",
+          ...[...refused, ...adopted].flatMap(([name, , at]) => [
+            `  - name: ${name}`,
+            "    inputs:",
+            `      adopt.adoptCheckout: ${JSON.stringify(at)}`,
+            "    steps:",
+            "      - block: adopt",
+            ...(name.startsWith("true")
+              ? [
+                  "        expect: fail",
+                  "        assertions:",
+                  "          - type: dir_not_exists",
+                  "            path: ../infra",
+                ]
+              : [
+                  "        expect: success",
+                  "        assertions:",
+                  "          - type: file_equals",
+                  "            path: ../infra/mod/m.txt",
+                  '            value: "m\\n"',
+                ]),
+          ]),
+          "",
+        ].join("\n"),
+      }),
+      { flags: ["--output", "json"] },
+    )
+    const report = JSON.parse(out) as {
+      runbooks: Array<{
+        tests: Array<{ name: string; outcome: string; steps: Array<{ message?: string }> }>
+      }>
+    }
+    const tests = new Map((report.runbooks[0]?.tests ?? []).map((test) => [test.name, test]))
+    /** "refused" as a partial clone, "adopted", or what the run said instead. */
+    const verdict = (name: string, at: string) => {
+      const test = tests.get(name)
+      const message = test?.steps[0]?.message ?? ""
+      if (message.includes(`${at} is a partial clone`)) return "refused"
+      return test?.outcome === "passed" && name.startsWith("false") ? "adopted" : message
+    }
+    expect([...refused, ...adopted].map(([name, value, at]) => [value, verdict(name, at)])).toEqual(
+      [
+        ...truths.map((value) => [value, "refused"]),
+        ...falsehoods.map((value) => [value, "adopted"]),
+      ],
+    )
+    expect(nodeFs.readdirSync(marks)).toEqual([])
     expect(nodeFs.readdirSync(home)).toEqual([])
   })
 
@@ -447,5 +585,226 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
     expect(nodeFs.readdirSync(marks)).toEqual([])
     expect(snapshot(mine)).toEqual(before)
     expect(nodeFs.readdirSync(home)).toEqual([])
+  })
+
+  // The human's ruling 11 (2026-12-02) asks: "When we clone from a local copy- are we properly
+  // recording origin as the underlying upstream repo?"
+  it("points the clone's origin at the checkout's remote that names Git URL's repository, not at its origin when that is a path on disk or another host", async () => {
+    const origins = {
+      path: nodePath.join(folder, "mirror-on-disk"),
+      host: "https://evil.example.org/acme/infra.git",
+    }
+    const checkouts = Object.entries(origins).map(([name, origin]) => {
+      const at = nodePath.join(folder, `upstream-${name}`)
+      nodeFs.mkdirSync(at)
+      git(at, "init", "-q", "-b", "main")
+      nodeFs.writeFileSync(nodePath.join(at, "main.tf"), "resource {}\n")
+      git(at, "add", ".")
+      git(at, "commit", "-qm", "First commit")
+      git(at, "remote", "add", "origin", origin)
+      git(at, "remote", "add", "upstream", URL)
+      return [name, at, origin] as const
+    })
+    const { code, out } = await runbooksTest(
+      runbookOf("adopt-upstream", {
+        "runbook.mdx": nodeFs.readFileSync(nodePath.join(testdata("adopt"), "runbook.mdx"), "utf8"),
+        "runbook_test.yml": [
+          "version: 1",
+          "settings:",
+          "  use_temp_working_dir: true",
+          "tests:",
+          ...checkouts.flatMap(([name, at, origin]) => [
+            `  - name: ${name}`,
+            "    inputs:",
+            `      adopt.adoptCheckout: ${JSON.stringify(at)}`,
+            "    steps:",
+            "      - block: adopt",
+            "        expect: success",
+            "        assertions:",
+            "          - type: file_contains",
+            "            path: ../infra/.git/config",
+            `            contains: ${JSON.stringify(`url = ${URL}`)}`,
+            "          - type: file_not_contains",
+            "            path: ../infra/.git/config",
+            `            contains: ${JSON.stringify(origin)}`,
+          ]),
+          "",
+        ].join("\n"),
+      }),
+    )
+    expect(out).toContain("✓ path")
+    expect(out).toContain("✓ host")
+    expect(code).toBe(0)
+  })
+
+  it("logs and writes no secret a checkout's remote URL carries: an ssh password, an https user or password, a query or a fragment, and the failure for another repository's remote names none", async () => {
+    const SECRET = "FAKESECRET1234"
+    const remotes = {
+      "ssh-password": `ssh://git:${SECRET}@git.example.com/acme/infra.git`,
+      "https-password": `https://oauth2:${SECRET}@git.example.com/acme/infra.git`,
+      "https-query": `https://git.example.com/acme/infra.git?private_token=${SECRET}`,
+      "https-fragment": `https://git.example.com/acme/infra.git#${SECRET}`,
+      "another-repository": `https://git.example.com/acme/other.git?private_token=${SECRET}`,
+    }
+    const checkouts = Object.entries(remotes).map(([name, remote]) => {
+      const at = nodePath.join(folder, `secret-${name}`)
+      nodeFs.mkdirSync(at)
+      git(at, "init", "-q", "-b", "main")
+      nodeFs.writeFileSync(nodePath.join(at, "main.tf"), "resource {}\n")
+      git(at, "add", ".")
+      git(at, "commit", "-qm", "First commit")
+      git(at, "remote", "add", "origin", remote)
+      return [name, at] as const
+    })
+    const { code, out, stdout } = await runbooksTest(
+      runbookOf("adopt-secrets", {
+        "runbook.mdx": nodeFs.readFileSync(nodePath.join(testdata("adopt"), "runbook.mdx"), "utf8"),
+        "runbook_test.yml": [
+          "version: 1",
+          "settings:",
+          "  use_temp_working_dir: true",
+          "tests:",
+          ...checkouts.flatMap(([name, at]) => [
+            `  - name: ${name}`,
+            "    inputs:",
+            `      adopt.adoptCheckout: ${JSON.stringify(at)}`,
+            "    steps:",
+            "      - block: adopt",
+            ...(name === "another-repository"
+              ? ["        expect: fail"]
+              : [
+                  "        expect: success",
+                  "        assertions:",
+                  "          - type: file_not_contains",
+                  "            path: ../infra/.git/config",
+                  `            contains: ${SECRET}`,
+                ]),
+          ]),
+          "",
+        ].join("\n"),
+      }),
+      // Every step's log, the successful ones' too, and every step's message.
+      { flags: ["--verbose", "--output", "json"] },
+    )
+    expect(code).toBe(0)
+    const report = JSON.parse(stdout) as {
+      outcome: string
+      runbooks: Array<{
+        tests: Array<{ name: string; steps: Array<{ message?: string; log?: string }> }>
+      }>
+    }
+    expect(report.outcome).toBe("passed")
+    const step = (name: string) =>
+      report.runbooks[0]?.tests.find((test) => test.name === name)?.steps[0]
+    // The log and the failure name each URL, with its secret left out.
+    expect(step("ssh-password")?.log).toContain(
+      "Pointing the clone's origin at ssh://git@git.example.com/acme/infra.git, the checkout's remote origin.",
+    )
+    expect(step("https-query")?.log).toContain(
+      "Pointing the clone's origin at https://git.example.com/acme/infra.git, the checkout's remote origin.",
+    )
+    expect(step("another-repository")?.message).toContain(
+      "its remote is https://git.example.com/acme/other.git.",
+    )
+    expect(out).not.toContain(SECRET)
+  })
+
+  // The human's ruling 11 (2026-12-02): "Adopt Checkout refuses Ubuntu 24.04's git B. Clone with
+  // --no-local and drop the version check". A local clone copies objects/ as it finds it; one
+  // through upload-pack reads objects the refs reach, and writes a pack of its own.
+  it("clones a checkout that borrows its objects from another repository and holds a symbolic link among them: the clone borrows nothing, and the link's folder never reaches it", async () => {
+    // A checkout whose objects are another repository's (`objects/info/alternates`).
+    const lender = nodePath.join(folder, "lender")
+    nodeFs.mkdirSync(lender)
+    git(lender, "init", "-q", "-b", "main")
+    nodeFs.writeFileSync(nodePath.join(lender, "main.tf"), "resource {}\n")
+    git(lender, "add", ".")
+    git(lender, "commit", "-qm", "First commit")
+    const mine = nodePath.join(folder, "linked")
+    git(folder, "clone", "-q", "--shared", lender, mine)
+    git(mine, "remote", "set-url", "origin", URL)
+    expect(nodeFs.existsSync(nodePath.join(mine, ".git", "objects", "info", "alternates"))).toBe(
+      true,
+    )
+    const secret = nodePath.join(folder, "secret.txt")
+    nodeFs.writeFileSync(secret, "SECRET-THE-CLONE-NEVER-HOLDS-7c1e\n")
+    // A loose object no ref reaches, a link to the file: `git clone --local` refuses the checkout.
+    nodeFs.mkdirSync(nodePath.join(mine, ".git", "objects", "ab"), { recursive: true })
+    nodeFs.symlinkSync(
+      secret,
+      nodePath.join(mine, ".git", "objects", "ab", "cdef0123456789abcdef0123456789abcdef01"),
+    )
+    const { code, out } = await runbooksTest(
+      runbookOf("adopt-linked", {
+        "runbook.mdx": nodeFs.readFileSync(nodePath.join(testdata("adopt"), "runbook.mdx"), "utf8"),
+        // The link's folder isn't in the clone: its objects are packs git wrote, of what the refs reach.
+        "runbook_test.yml": [
+          "version: 1",
+          "settings:",
+          "  use_temp_working_dir: true",
+          "tests:",
+          "  - name: adopted",
+          "    inputs:",
+          `      adopt.adoptCheckout: ${JSON.stringify(mine)}`,
+          "    steps:",
+          "      - block: adopt",
+          "        expect: success",
+          "        assertions:",
+          "          - type: file_contains",
+          "            path: ../infra/main.tf",
+          '            contains: "resource {}"',
+          "          - type: dir_exists",
+          "            path: ../infra/.git/objects/pack",
+          "          - type: dir_not_exists",
+          "            path: ../infra/.git/objects/ab",
+          "          - type: file_not_exists",
+          "            path: ../infra/.git/objects/info/alternates",
+          "",
+        ].join("\n"),
+      }),
+    )
+    expect(out).toContain("✓ adopted")
+    expect(code).toBe(0)
+  })
+
+  it("refuses a checkout another user owns, before any clone, as git does", async () => {
+    const mine = nodePath.join(folder, "theirs")
+    nodeFs.mkdirSync(mine)
+    git(mine, "init", "-q", "-b", "main")
+    nodeFs.writeFileSync(nodePath.join(mine, "main.tf"), "resource {}\n")
+    git(mine, "add", ".")
+    git(mine, "commit", "-qm", "First commit")
+    git(mine, "remote", "add", "origin", URL)
+    const { out } = await runbooksTest(
+      runbookOf("adopt-theirs", {
+        "runbook.mdx": nodeFs.readFileSync(nodePath.join(testdata("adopt"), "runbook.mdx"), "utf8"),
+        "runbook_test.yml": [
+          "version: 1",
+          "settings:",
+          "  use_temp_working_dir: true",
+          "tests:",
+          "  - name: theirs",
+          "    inputs:",
+          `      adopt.adoptCheckout: ${JSON.stringify(mine)}`,
+          "    steps:",
+          "      - block: adopt",
+          "        expect: fail",
+          "        assertions:",
+          "          - type: dir_not_exists",
+          "            path: ../infra",
+          "",
+        ].join("\n"),
+      }),
+      // git's own switch: every repository reads as another user's.
+      { env: ["GIT_TEST_ASSUME_DIFFERENT_OWNER=1"], flags: ["--output", "json"] },
+    )
+    const report = JSON.parse(out) as {
+      outcome: string
+      runbooks: Array<{ tests: Array<{ steps: Array<{ message?: string }> }> }>
+    }
+    expect(report.outcome).toBe("passed")
+    expect(report.runbooks[0]?.tests[0]?.steps[0]?.message).toBe(
+      `${mine} belongs to another user, and git won't run in it: it says "detected dubious ownership". Use a checkout you own.`,
+    )
   })
 })
