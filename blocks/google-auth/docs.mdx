@@ -101,7 +101,7 @@ To sign in as another account, run `gcloud auth application-default login` again
 | `defaultRegion` | `string` | No |  | No | The region a run gets, such as `us-central1`, over the one the credentials name, as `GOOGLE_CLOUD_REGION`, `CLOUDSDK_COMPUTE_REGION` and `GOOGLE_REGION`. |
 | `defaultZone` | `string` | No |  | No | The zone a run gets, such as `us-central1-a`, over the one the credentials name, as `CLOUDSDK_COMPUTE_ZONE` and `GOOGLE_ZONE`. |
 | `gcloudConfiguration` | `string` | No |  | No | Fills in the gcloud Config tab's configuration. The `"gcloud"` detection source reads the active configuration, not this one. |
-| `defaultTab` | `string` | No | `"service_account"` | No | The tab the block opens on: "service_account" (Service Account Key), "oauth" (Google Sign-In) or "gcloud" (gcloud Config). |
+| `defaultTab` | `string` | No | `"service_account"` | No | The tab the block opens on: "service_account" (Service Account Key), "oauth" (Google Sign-In) or "gcloud" (gcloud Config). With `methods`, one it lists; without this prop, the first it lists. |
 | `methods` | `string[]` | No |  | No | The sign-in methods the block offers, in the order its tabs show them: "service_account" (Service Account Key), "oauth" (Google Sign-In) or "gcloud" (gcloud Config). Without it, every one. |
 | `oauthClientId` | `string` | No |  | No | The ID of the Desktop app OAuth client Google Sign-In uses. It needs `oauthClientSecret`. |
 | `oauthClientSecret` | `string` | No |  | No | The secret of the OAuth client `oauthClientId` names. It needs `oauthClientId`. |

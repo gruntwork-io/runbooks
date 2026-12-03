@@ -433,7 +433,7 @@ const GitAuthProps = Schema.Struct({
   defaultTab: Schema.optionalKey(
     methodTab(LABELS).annotate({
       description:
-        'The tab the block opens on: "oauth" (Sign in with GitHub) or "pat" (Personal Access Token). Without it, Sign in with GitHub when the block starts on GitHub and has an app for its host (`github.com`, or an enterprise `host` with an `oauthClientId`), and Personal Access Token otherwise, as for GitLab or an `instanceUrl`.',
+        'The tab the block opens on: "oauth" (Sign in with GitHub) or "pat" (Personal Access Token). With `methods`, one it lists. Without it, the first method the block offers that can start: Sign in with GitHub when the block starts on GitHub and has an app for its host (`github.com`, or an enterprise `host` with an `oauthClientId`), and Personal Access Token otherwise, as for GitLab or an `instanceUrl`.',
     }),
   ),
 }).check(
@@ -552,7 +552,7 @@ const gitLabIssues = (
  * only on GitHub with an app for its host (`offersOAuth`); a block that
  * offers it alone opens on it, which then says why it can't start.
  */
-const openingMethod = (p: GitAuthProps): string => {
+const startingMethod = (p: GitAuthProps): string => {
   const offered = p.methods ?? [METHODS.oauth, METHODS.pat]
   const starts = (method: string) =>
     method !== METHODS.oauth || (offersOAuth(p) && startOf(p) === "github")
@@ -627,7 +627,7 @@ export const request = (p: GitAuthProps): CredentialRequest => {
       ...clientIdSettings(p),
     },
     methods: requestMethods(p.methods),
-    defaultMethod: Option.some(openingMethod(p)),
+    defaultMethod: Option.some(startingMethod(p)),
     methodDefaults: {},
   }
 }
