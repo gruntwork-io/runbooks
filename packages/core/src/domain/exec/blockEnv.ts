@@ -130,7 +130,12 @@ export function shellPath(path: string): string {
   return `~/${rest === "" ? "" : shellWord(rest)}`
 }
 
-/** The longest word a command a person copies takes: PATH_MAX on Linux, and far more than a list of scopes needs. */
+/**
+ * The longest word a block puts in a command a person reads, then pastes:
+ * a choice for a command that can still be read, not a shell's or a
+ * kernel's limit, which are far above it. It is Linux's PATH_MAX, so any
+ * path Linux opens fits, and far more than a list of scopes needs.
+ */
 export const MAX_SHELL_WORD = 4096
 
 /** A line break, which only a word that is text, such as a pull request's body, may hold. */
@@ -146,8 +151,9 @@ const LINE_BREAK = /\n/g
  * tab, the carriage return and U+FE0F that it lets pass in a text. A line
  * break is refused too, unless `lines`: in single quotes it is text in
  * every shell, pasted or not, and a pull request's body holds them. A word
- * over `MAX_SHELL_WORD` characters fails as the command runs (E2BIG). The
- * caller leaves the word's flag out of the command and says why.
+ * over `MAX_SHELL_WORD` characters is refused as one nobody reads before
+ * pasting it; it would run. The caller leaves the word's flag out of the
+ * command and says why.
  */
 export function unsafeShellWord(
   word: string,
