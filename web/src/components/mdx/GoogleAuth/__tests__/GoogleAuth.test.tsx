@@ -22,6 +22,8 @@ vi.mock("@/contexts/useSession", () => ({
 }))
 
 import GoogleAuth from "../GoogleAuth"
+import { DEFAULT_GOOGLE_SCOPES } from "../constants"
+import { useScopeRequests } from "@/contexts/ScopeRequests"
 
 let testApi: TestApi
 let invoke: TestApi["invoke"]
@@ -937,6 +939,81 @@ describe("GoogleAuth — required scopes", () => {
     expect(await screen.findByText(/Waiting for browser sign-in/i)).toBeInTheDocument()
   })
 
+  /** Stands in for a block whose lookups need scopes from the GoogleAuth block it binds. */
+  function NeedsScopes({ scopes }: { scopes: Record<string, readonly string[]> }) {
+    useScopeRequests(scopes)
+    return null
+  }
+
+  it("signs in with the scopes the page's other blocks need, on top of its own", async () => {
+    installApi({
+      "google:oauth-available": () => ({ available: true }),
+      "google:oauth-start": () => ({
+        flowId: "flow-derived",
+        authUrl: "https://accounts.google.com/o/oauth2/v2/auth",
+      }),
+      "google:oauth-poll": () => ({ status: "pending" }),
+    })
+
+    renderBlock(
+      <>
+        <GoogleAuth id="gcp" detectCredentials={false} defaultTab="oauth" />
+        <NeedsScopes scopes={{ gcp: [DIRECTORY] }} />
+        <NeedsScopes scopes={{ gcp: [DIRECTORY, CLOUD_PLATFORM], other: ["openid"] }} />
+      </>,
+    )
+
+    fireEvent.click(await screen.findByRole("button", { name: /Sign in with Google/ }))
+
+    await waitFor(() => expect(callsTo("google:oauth-start")).toHaveLength(1))
+    expect(testApi.invoke).toHaveBeenCalledWith("google:oauth-start", {
+      scopes: [...new Set([...DEFAULT_GOOGLE_SCOPES, DIRECTORY])],
+    })
+  })
+
+  it("keeps the default scopes in the gcloud tab's command, since the login replaces the machine's", async () => {
+    installApi({
+      "google:env-credentials": () => insufficient,
+      "google:gcloud-configurations": () => ({
+        configurations: [],
+        configRoot: "/home/u/.config/gcloud",
+        adc: {
+          path: "/home/u/.config/gcloud/application_default_credentials.json",
+          type: "authorized_user",
+          clientEmail: "admin@example.com",
+        },
+      }),
+    })
+
+    renderBlock(
+      <>
+        <GoogleAuth id="gcp" detectCredentials={false} />
+        <NeedsScopes scopes={{ gcp: [DIRECTORY] }} />
+      </>,
+    )
+    fireEvent.click(await screen.findByRole("button", { name: "gcloud Config" }))
+
+    const command = await screen.findByText(/gcloud auth application-default login --scopes=/)
+    expect(command.textContent).toContain(CLOUD_PLATFORM)
+    expect(command.textContent).toContain(DIRECTORY)
+  })
+
+  it("requires only the scopes the page's other blocks need of an ambient credential", async () => {
+    installApi({ "google:env-credentials": () => ({ found: false }) })
+
+    renderBlock(
+      <>
+        <GoogleAuth id="gcp" detectCredentials={["env"]} />
+        <NeedsScopes scopes={{ gcp: [DIRECTORY] }} />
+      </>,
+    )
+
+    // Looking again once the other blocks have asked sends what they need, without the defaults.
+    fireEvent.click(await screen.findByRole("button", { name: "Check again" }))
+    await waitFor(() => expect(callsTo("google:env-credentials")).toHaveLength(2))
+    expect(callsTo("google:env-credentials")[1]).toMatchObject({ scopes: [DIRECTORY] })
+  })
+
   it("sends the reader to another sign-in method, with a command that runs as copied, when Sign-In has no client", async () => {
     installApi({
       "google:oauth-available": () => ({ available: false }),
@@ -953,7 +1030,8 @@ describe("GoogleAuth — required scopes", () => {
     ).toHaveLength(1)
     expect(screen.queryAllByText(/GOOGLE_OAUTH_CLIENT_CREDENTIALS/)).toHaveLength(0)
     expect(screen.queryAllByText(/unavailable in this build/)).toHaveLength(0)
-    expect(screen.queryAllByText(/OAuth client/)).toHaveLength(0)
+    // The directory scope is one Google blocks for gcloud's own app, so the command gets a note.
+    expect(screen.getByText(/Google blocks gcloud's own app/)).toBeInTheDocument()
     expect(screen.queryAllByRole("button", { name: "Sign in with required scopes" })).toHaveLength(
       0,
     )

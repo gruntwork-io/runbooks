@@ -3,12 +3,15 @@ import { AlertTriangle, Loader2, RefreshCw, User } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { formatGcloudAdcLoginCommand } from "../../../../../../src/domain/google/scopes"
 import type { AdcInfo, AdcPrincipalLookup, SignedInAdcPrincipal } from "../types"
+import { GcloudBlockedNote } from "./GcloudBlockedNote"
 import { GcloudLoginSteps } from "./GcloudLoginSteps"
 
 interface AdcPrincipalCardProps {
   lookup: AdcPrincipalLookup
   adcInfo: AdcInfo | null
   requiredScopes: string[]
+  /** A Desktop OAuth client's JSON, for the gcloud command to sign in with. */
+  oauthClientFile?: string | undefined
   hasOtherMethods: boolean
   onReload: () => void
   reloadDisabled: boolean
@@ -96,6 +99,7 @@ function ProblemDetails(props: AdcPrincipalCardProps) {
       <MissingScopes
         missing={lookup.missingScopes}
         required={props.requiredScopes}
+        clientFile={props.oauthClientFile}
         hasOtherMethods={hasOtherMethods}
       />
     )
@@ -131,10 +135,11 @@ function UnconfirmedLogin({ reason }: { reason: string }) {
 interface MissingScopesProps {
   missing: string[]
   required: string[]
+  clientFile: string | undefined
   hasOtherMethods: boolean
 }
 
-function MissingScopes({ missing, required, hasOtherMethods }: MissingScopesProps) {
+function MissingScopes({ missing, required, clientFile, hasOtherMethods }: MissingScopesProps) {
   return (
     <>
       <div className="font-medium text-foreground">
@@ -144,7 +149,8 @@ function MissingScopes({ missing, required, hasOtherMethods }: MissingScopesProp
       <p className="text-muted-foreground">
         To add them, run this command in a terminal. Then click <strong>Reload</strong>.
       </p>
-      <CommandLine command={formatGcloudAdcLoginCommand(required)} />
+      <CommandLine command={formatGcloudAdcLoginCommand(required, clientFile)} />
+      <GcloudBlockedNote scopes={required} clientFile={clientFile} />
       {hasOtherMethods && (
         <p className="text-muted-foreground">
           Alternatively, or if Google shows "This app is blocked", sign in with another method.
