@@ -67,13 +67,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "web/src": 1,
     },
   },
-  justfile: {
-    why: "The old app's recipes, build and compile-test-cli among them.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "cli/index.ts": 1,
-    },
-  },
   "scripts/no-nested-node-modules.ts": {
     why: "Refuses a web/node_modules or cli/node_modules, which only the old tree's folders hold; package.json's scripts, the justfile and the old configs call it.",
     until: "6.5 PR2, build and CI",
