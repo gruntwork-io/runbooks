@@ -750,10 +750,7 @@ describe("the common auth view", () => {
     // Review of #1773, round 3: the card cut the joined names to a page, so 20 long ones hid the count after them.
     it("draws every name of what a login lacks, so the count of the rest at the end shows", () => {
       const names = Array.from({ length: 20 }, (_, at) => `${at}`.padEnd(MAX_UNMET_NAME, "s"))
-      drawn({
-        _tag: "RequirementNotMet",
-        unmet: [{ kind: "scopes", scopes: [...names, "and 6 more"] }],
-      })
+      drawn({ _tag: "RequirementNotMet", unmet: [{ kind: "scopes", scopes: names }], unmetMore: 6 })
       expect(screen.getByRole("alert").textContent).toBe(
         `The login lacks what the block requires: scopes ${names.join(", ")}, and 6 more.`,
       )

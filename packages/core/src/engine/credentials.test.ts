@@ -1811,11 +1811,12 @@ describe("walking a credential block's detection sources in order", () => {
   })
 
   // Review of #1773, round 3, N3: a 1,040,000-character scope made get_block 2,080,468 characters.
-  it("keeps at most MAX_UNMET_NAMES of what a login lacks, each redacted and cut, and counts the rest", async () => {
+  it("keeps at most MAX_UNMET_NAMES of what a login lacks, each redacted and cut, and counts the rest in unmetMore", async () => {
     const TOKEN = "tok-unmet-SECRET-0042"
     const huge = `${TOKEN}${"s".repeat(1_040_000)}`
     const others = Array.from({ length: 24 }, (_, at) => `scope${at + 1}`)
     let state: unknown
+    let status: unknown
     await withCloud(
       '<CloudLogin id="cloud" scopes={["repo"]} sources={["env"]} />',
       {
@@ -1834,17 +1835,18 @@ describe("walking a credential block's detection sources in order", () => {
       (rb) =>
         Effect.gen(function* () {
           state = yield* rb.until("cloud", "RequirementNotMet")
+          status = (yield* rb.view("cloud")).status
         }),
       { processEnvironment: { CLOUD_TOKEN: TOKEN } },
     )
     const first = `[REDACTED]${"s".repeat(MAX_UNMET_NAME - 1 - "[REDACTED]".length)}…`
-    expect(state).toMatchObject({
-      _tag: "RequirementNotMet",
-      // 20 of the 26 names; the five other scopes and the role are counted.
-      unmet: [
-        { kind: "scopes", scopes: [first, ...others.slice(0, MAX_UNMET_NAMES - 1), "and 6 more"] },
-      ],
-    })
+    // 20 of the 26 names, and a count of the five other scopes and the role, which no name is.
+    const kept = {
+      unmet: [{ kind: "scopes", scopes: [first, ...others.slice(0, MAX_UNMET_NAMES - 1)] }],
+      unmetMore: 6,
+    }
+    expect(state).toEqual({ _tag: "RequirementNotMet", message: "Lacks scopes.", ...kept })
+    expect(status).toMatchObject({ _tag: "Failed", error: { kind: "requirementNotMet", ...kept } })
     expect(JSON.stringify(state).length).toBeLessThan(MAX_UNMET_NAMES * (MAX_UNMET_NAME + 10) + 500)
   })
 

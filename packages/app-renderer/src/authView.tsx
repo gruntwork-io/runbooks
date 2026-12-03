@@ -165,7 +165,8 @@ export function AuthView({
         <>
           <p className="form-error" role="alert">
             {"The login lacks what the block requires: "}
-            <ScriptText text={state.unmet.map(unmetWords).join("; ")} />.
+            <ScriptText text={state.unmet.map(unmetWords).join("; ")} />
+            {state.unmetMore === undefined ? "" : `, and ${state.unmetMore} more`}.
           </p>
           {state.message === undefined ? null : <ProviderWords text={state.message} />}
           {state.identity === undefined ? null : <IdentityCard identity={state.identity} />}

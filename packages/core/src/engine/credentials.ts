@@ -555,23 +555,26 @@ export const MAX_UNMET_NAMES = 20
 
 type Unmet = NonNullable<CredentialError["unmet"]>
 
+/** What a login lacks as a client gets it: the scopes and roles named, and how many more (`unmetMore`). */
+type Lacks = Pick<CredentialError, "unmetMore"> & { readonly unmet: Unmet }
+
 /**
  * What a login lacks as every client gets it: at most MAX_UNMET_NAMES
- * scopes and roles, the rest counted in a last "and 3 more", each name
- * redacted of `secrets` and cut (`unmetName`). The names come from the
- * provider, and from the author's `scopes` or `requiredRoles`: one name a
- * megabyte long, or many, would make a block's state, and an agent's
- * `get_block`, too large. Only the names a client shows are kept.
+ * scopes and roles, the rest counted in `unmetMore`, each name redacted of
+ * `secrets` and cut (`unmetName`). The names come from the provider, and
+ * from the author's `scopes` or `requiredRoles`: one name a megabyte long,
+ * or many, would make a block's state, and an agent's `get_block`, too
+ * large. Only the names a client shows are kept.
  */
-const shownUnmet = (unmet: Unmet, secrets: ReadonlyArray<string>): Unmet => {
+const shownUnmet = (all: Unmet, secrets: ReadonlyArray<string>): Lacks => {
   const name = (text: string) => unmetName(redactSecrets(text, secrets))
   let room = MAX_UNMET_NAMES
   let more = 0
-  const kept = unmet.flatMap((requirement): Array<Unmet[number]> => {
-    const all = requirement.kind === "scopes" ? requirement.scopes : requirement.roles
-    const taken = Math.min(room, all.length)
+  const unmet = all.flatMap((requirement): Array<Unmet[number]> => {
+    const names = requirement.kind === "scopes" ? requirement.scopes : requirement.roles
+    const taken = Math.min(room, names.length)
     room -= taken
-    more += all.length - taken
+    more += names.length - taken
     if (taken === 0) return []
     return requirement.kind === "scopes"
       ? [{ kind: "scopes" as const, scopes: requirement.scopes.slice(0, taken).map(name) }]
@@ -588,22 +591,14 @@ const shownUnmet = (unmet: Unmet, secrets: ReadonlyArray<string>): Unmet => {
           },
         ]
   })
-  const last = kept.at(-1)
-  if (more === 0 || last === undefined) return kept
-  const counted = `and ${more} more`
-  return [
-    ...kept.slice(0, -1),
-    last.kind === "scopes"
-      ? { ...last, scopes: [...last.scopes, counted] }
-      : { ...last, roles: [...last.roles, { role: counted }] },
-  ]
+  return more === 0 ? { unmet } : { unmet, unmetMore: more }
 }
 
 /** `error` with the provider's words in it as every client gets them (`shownWords`, `shownUnmet`). */
 const shownError = (error: CredentialError, secrets: ReadonlyArray<string>): CredentialError =>
   withWords(error, {
     message: shownWords(error.message, secrets),
-    ...(error.unmet === undefined ? {} : { unmet: shownUnmet(error.unmet, secrets) }),
+    ...(error.unmet === undefined ? {} : shownUnmet(error.unmet, secrets)),
   })
 
 /**
@@ -631,7 +626,7 @@ function providerWordsIn(next: Move, secrets: ReadonlyArray<string>): Move {
     case "RequirementNotMet":
       return {
         ...next,
-        unmet: shownUnmet(next.unmet, secrets),
+        ...shownUnmet(next.unmet, secrets),
         ...(next.message === undefined ? {} : { message: words(next.message) }),
       }
     case "Detecting":

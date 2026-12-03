@@ -12,6 +12,7 @@ import { Schema } from "effect"
 import {
   CredentialError,
   type CredentialRequest,
+  LeftOut,
   Requirement,
 } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
@@ -126,6 +127,8 @@ export const CredentialState = Schema.Union([
      */
     identity: Schema.optionalKey(Identity),
     unmet: Schema.Array(Requirement),
+    /** How many scopes and roles it lacks that `unmet` leaves out (the engine's `shownUnmet`). */
+    unmetMore: Schema.optionalKey(LeftOut),
     /**
      * The provider's `requirementNotMet` message, in its words: what the
      * login lacks, such as the scopes it names. Text it was given may be in
@@ -196,17 +199,12 @@ const decodeError = Schema.decodeSync(CredentialError)
 
 /**
  * `error` with the provider's words in place of its own: `message`, and
- * `unmet` when given; every other field as it was.
+ * `unmet` and `unmetMore` when given; every other field as it was.
  */
 export const withWords = (
   error: CredentialError,
-  words: { readonly message: string; readonly unmet?: CredentialError["unmet"] },
-): CredentialError =>
-  decodeError({
-    ...encodeError(error),
-    message: words.message,
-    ...(words.unmet === undefined ? {} : { unmet: words.unmet }),
-  })
+  words: Pick<CredentialError, "message"> & Partial<Pick<CredentialError, "unmet" | "unmetMore">>,
+): CredentialError => decodeError({ ...encodeError(error), ...words })
 
 /** What a RequirementNotMet's status says in the engine's own words. */
 const LACKS = "The signed-in identity does not hold what the block requires."
@@ -245,6 +243,7 @@ export function statusOf(state: CredentialState): BlockStatus {
               ? LACKS
               : `${LACKS} The provider said: ${markedInvisible(state.message)}`,
           unmet: state.unmet,
+          ...(state.unmetMore === undefined ? {} : { unmetMore: state.unmetMore }),
         }),
       }
     case "Expired":
