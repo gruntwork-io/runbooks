@@ -543,6 +543,34 @@ describe("TemplateInline's Generate", () => {
     })
   })
 
+  it("decides a bare `if` in its path as its template does: an unticked box is false", async () => {
+    const OPTS = [
+      '<Form id="opts">',
+      "```yaml",
+      "- name: Debug",
+      "  type: bool",
+      "```",
+      "</Form>",
+    ].join("\n")
+    const written = await withSession(
+      [
+        OPTS,
+        inline(
+          'id="gen" inputsId="opts" outputPath="{{ if .inputs.Debug }}debug{{ else }}release{{ end }}.yaml" generateFile',
+          "debug: {{ .inputs.Debug }}",
+        ),
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("gen")
+          return (yield* s.view("gen")).files
+        }),
+    )
+    expect(written).toEqual([
+      { path: expect.stringMatching(/\/generated\/release\.yaml$/), change: "created" },
+    ])
+  })
+
   it("says a file it wrote again is modified, and names one with no outputPath template.txt", async () => {
     const changes = await withSession(inline('id="gen" generateFile', "a"), (s) =>
       Effect.gen(function* () {

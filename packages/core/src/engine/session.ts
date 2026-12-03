@@ -2782,7 +2782,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const held = name === undefined ? undefined : values.get(name)
         const value = held === undefined ? undefined : valueAt(reveal(held), keys)
         if (held === undefined || value === undefined) return undefined
-        return held.sensitive ? Redacted.make(templateText(value)) : templateText(value)
+        return held.sensitive ? Redacted.make(value) : value
       },
       output: (block, key) => {
         const slot = slots.find((candidate) => candidate.id === block)

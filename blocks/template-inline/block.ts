@@ -37,7 +37,6 @@ import {
   type TaskReads,
   writtenTrue,
 } from "@runbooks/blocks-core/contract"
-import { templateText } from "@runbooks/blocks-core/form"
 import { templateVariables, withoutValues } from "@runbooks/blocks-core/template"
 import { joinedPath } from "@runbooks/core/domain/boilerplate/formSpec"
 import { gitFolderPart, gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
@@ -209,8 +208,7 @@ const failed = (message: string) => new TaskFailed({ message })
 const runSources = (reads: TaskReads): FillSources => ({
   input: ([name, ...keys]) => {
     const held = name === undefined ? undefined : reads.values.get(name)
-    const value = held === undefined ? undefined : valueAt(Redacted.value(held), keys)
-    return value === undefined ? undefined : templateText(value)
+    return held === undefined ? undefined : valueAt(Redacted.value(held), keys)
   },
   output: (block, key) => {
     const value = reads.outputs.get(block)?.get(key)

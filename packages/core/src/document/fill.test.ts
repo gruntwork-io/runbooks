@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Redacted, Result, Schema } from "effect"
 import { BlockId } from "@runbooks/blocks-core/contract"
+import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { OutputValue } from "../domain/exec/outputValues.ts"
 import type { TreeNode } from "./tree.ts"
 import {
@@ -19,7 +20,7 @@ import { MAX_NESTING } from "./mdx.ts"
  * `block.key`. A `Redacted` value is a sensitive one.
  */
 const sources = (
-  inputs: Readonly<Record<string, OutputValue>> = {},
+  inputs: Readonly<Record<string, FieldValue | Redacted.Redacted<FieldValue>>> = {},
   outputs: Readonly<Record<string, OutputValue>> = {},
 ): FillSources => ({
   input: (path) => inputs[path.join(".")],
@@ -58,6 +59,43 @@ describe("a fill", () => {
     )
     expect(filled('{{ if eq .inputs.token "<redacted>" }}set{{ end }}', from)).toBe("set")
     expect(filled("{{ if .inputs.blank }}set{{ else }}empty{{ end }}", from)).toBe("empty")
+  })
+
+  it("decides a bare reference as a template's `if` does: false, 0, and an empty text, list or map are false", () => {
+    const branch = (value: FieldValue | Redacted.Redacted<FieldValue>) =>
+      filled("{{ if .inputs.v }}set{{ else }}unset{{ end }}", sources({ v: value }))
+    const cases: ReadonlyArray<
+      readonly [string, FieldValue | Redacted.Redacted<FieldValue>, string]
+    > = [
+      ["false", false, "unset"],
+      ["0", 0, "unset"],
+      ["empty text", "", "unset"],
+      ["empty list", [], "unset"],
+      ["empty map", {}, "unset"],
+      ["sensitive false", Redacted.make<FieldValue>(false), "unset"],
+      ["sensitive empty list", Redacted.make<FieldValue>([]), "unset"],
+      ["true", true, "set"],
+      ["1", 1, "set"],
+      ['text "false"', "false", "set"],
+      ['text "0"', "0", "set"],
+      ["a list", ["a"], "set"],
+      ["a map", { a: "b" }, "set"],
+      ["sensitive true", Redacted.make<FieldValue>(true), "set"],
+    ]
+    expect(cases.map(([name, value]) => [name, branch(value)])).toEqual(
+      cases.map(([name, , taken]) => [name, taken]),
+    )
+    // A value prints, and `eq` and `ne` compare it, as its text.
+    const from = sources({ on: false, n: 0, list: ["a"], tags: { k: "v" } })
+    expect(
+      filled(
+        '{{ .inputs.on }} {{ .inputs.n }} {{ .inputs.list }} {{ .inputs.tags }} {{ if eq .inputs.on "false" }}eq{{ end }}{{ if ne .inputs.n "0" }}ne{{ end }}',
+        from,
+      ),
+    ).toBe('false 0 ["a"] {"k":"v"} eq')
+    expect(filled("[{{ .inputs.on }}]", sources({ on: Redacted.make<FieldValue>(false) }))).toBe(
+      "[<redacted>]",
+    )
   })
 
   it("chooses its text with if, else if, else and end, nested, as today's app does", () => {

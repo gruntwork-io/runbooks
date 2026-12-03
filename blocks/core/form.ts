@@ -187,3 +187,15 @@ export function templateText(value: FieldValue): string {
   if (typeof value === "number" || typeof value === "boolean") return String(value)
   return JSON.stringify(value)
 }
+
+/**
+ * Whether a template's `if` takes its branch on `value`, as Go's
+ * text/template decides, which renders a `<Template>`: false, 0, and an
+ * empty text, list or map are false; every other value is true.
+ */
+export function isTemplateTrue(value: FieldValue): boolean {
+  if (typeof value === "boolean") return value
+  if (typeof value === "number") return value !== 0
+  if (typeof value === "string") return value !== ""
+  return Array.isArray(value) ? value.length > 0 : Object.keys(value).length > 0
+}

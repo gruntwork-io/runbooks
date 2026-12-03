@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Cause, Exit, Schema } from "effect"
-import { Field, FieldValue, MAX_VALUE_DEPTH } from "./form.ts"
+import { Field, FieldValue, isTemplateTrue, MAX_VALUE_DEPTH } from "./form.ts"
 
 /** `leaf` inside `depth` lists, or maps when `inMaps`. */
 function nested(depth: number, leaf: FieldValue = "x", inMaps = false): FieldValue {
@@ -75,5 +75,32 @@ describe("Field's multiline", () => {
     expect(
       Exit.isFailure(Schema.decodeUnknownExit(Field)({ ...description, multiline: false })),
     ).toBe(true)
+  })
+})
+
+describe("isTemplateTrue", () => {
+  // Go's text/template, which renders a <Template>: false, 0, and an empty
+  // string, list or map are false; every other value is true.
+  const CASES: ReadonlyArray<readonly [FieldValue, boolean]> = [
+    [false, false],
+    [0, false],
+    [-0, false],
+    ["", false],
+    [[], false],
+    [{}, false],
+    [true, true],
+    [1, true],
+    [-1, true],
+    [0.5, true],
+    ["false", true],
+    ["0", true],
+    [" ", true],
+    [[""], true],
+    [[false], true],
+    [{ a: "" }, true],
+  ]
+
+  it("decides each value as Go's `if` does", () => {
+    expect(CASES.map(([value]) => [value, isTemplateTrue(value)] as const)).toEqual([...CASES])
   })
 })
