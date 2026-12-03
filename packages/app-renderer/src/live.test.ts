@@ -334,6 +334,31 @@ describe("the window following a session", () => {
     )
   })
 
+  it("takes no event again that the view it read after a jump reflects, so it never shows an older state", async () => {
+    let session: Record<string, unknown> = {}
+    const engine: Engine = { greet: task("greet") }
+    const main = fakeMain((tag, payload) => answering(engine, session)(tag, payload))
+    await following(main, (next) =>
+      Effect.gen(function* () {
+        expect((yield* next).name).toBe("deploy")
+        // 5 and 6 were dropped; 8 and 9 renamed the session before the window read its view again.
+        session = { sequence: 9, name: "prod-deploy-2" }
+        nextEventIs(7)
+        main.stream("Events", [
+          event({ _tag: "BlockStatusChanged", block: "greet", status: { _tag: "Idle" } }),
+        ])
+        expect((yield* next).name).toBe("prod-deploy-2")
+        main.stream("Events", [event({ _tag: "SessionRenamed", name: "prod-deploy" })])
+        expect((yield* next).name).toBe("prod-deploy-2")
+        main.stream("Events", [event({ _tag: "SessionRenamed", name: "prod-deploy-2" })])
+        expect((yield* next).name).toBe("prod-deploy-2")
+        // Neither is taken as a jump, nor reads anything.
+        expect(main.asked.filter(({ tag }) => tag === "GetSession")).toHaveLength(2)
+        expect(blocksRead(main)).toEqual(["greet", "greet"])
+      }),
+    )
+  })
+
   it("moves a block from Ready to Running to Done as its events say it changed", async () => {
     const engine: Engine = { greet: task("greet"), other: task("other") }
     const main = fakeMain(answering(engine))
