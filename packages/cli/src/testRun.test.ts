@@ -80,16 +80,30 @@ const clockOf = (nanos: () => bigint, sleep: Clock.Clock["sleep"]): Clock.Clock 
   }
 }
 
-/** The report of a test case of one step, `block` of `mdx`, over `client`, on Effect's clock or `clock`. */
-const caseReport = (mdx: string, block: string, client: CaseClient, clock?: Clock.Clock) => {
+/**
+ * The report of a test case of one step, `block` of `mdx`, over `client`,
+ * on Effect's clock or `clock`, stopped as Ctrl-C stops it when `stop` is
+ * done.
+ */
+const caseReport = (
+  mdx: string,
+  block: string,
+  client: CaseClient,
+  clock?: Clock.Clock,
+  stop?: Deferred.Deferred<void>,
+) => {
   const report = Effect.gen(function* () {
     const loaded = yield* loadedOf(
       mdx,
       `version: 1\ntests:\n  - name: race\n    steps:\n      - block: ${block}\n`,
     )
-    const stop = yield* Deferred.make<void>()
     return yield* runCase(
-      { registry: TOY_REGISTRY, verbose: false, stop, fuzzSeed: "race" },
+      {
+        registry: TOY_REGISTRY,
+        verbose: false,
+        stop: stop ?? (yield* Deferred.make<void>()),
+        fuzzSeed: "race",
+      },
       loaded,
       loaded.testFile.tests[0]!,
       () =>
@@ -450,6 +464,27 @@ describe("a sign-in step, as the engine answers", () => {
       ["cloud", "idle", "Expected success, got idle: The block did not run."],
     ])
     expect({ now, reads: reads.length }).toEqual({ now: 30_000, reads: 30 })
+  })
+
+  it("ends at once on Ctrl-C or SIGTERM while it waits on the engine's events, and stops reading them", async () => {
+    const stop = Effect.runSync(Deferred.make<void>())
+    let interrupted = false
+    // Ctrl-C comes while the read waits, and no event ever does.
+    const client = startingOverClient(Effect.succeed(startingOver), () =>
+      Deferred.succeed(stop, undefined).pipe(
+        Effect.andThen(Effect.never),
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            interrupted = true
+          }),
+        ),
+      ),
+    )
+    const report = await caseReport(CLOUD, "cloud", client, still, stop)
+    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
+      ["cloud", "idle", "Expected success, got idle: The block did not run."],
+    ])
+    expect(interrupted).toBe(true)
   })
 
   it("did not run after 30 seconds of the block starting over, if the engine logs nothing that moves it", async () => {
