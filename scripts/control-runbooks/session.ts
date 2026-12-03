@@ -27,7 +27,6 @@ export interface Session {
   readonly recorderStarted?: string | undefined
   readonly port: number
   readonly runbook: string
-  readonly simulate: boolean
   readonly startedAt: string
   readonly stateDir: string
   readonly evidenceDir: string
@@ -51,7 +50,7 @@ export function requireSession(instance: string): Session {
   if (!session) {
     throw new UsageError(
       `No app is running as instance "${instance}".`,
-      "Start one: control-runbooks up testdata/feature-demos/tf-module --simulate",
+      "Start one: control-runbooks up testdata/feature-demos/tf-module",
     )
   }
   return session
@@ -146,7 +145,6 @@ export async function connect(session: Session): Promise<{ browser: Browser; pag
 export interface UpOptions {
   readonly instance: string
   readonly runbook: string
-  readonly simulate: boolean
   readonly realHome: boolean
   readonly build: boolean
 }
@@ -194,7 +192,6 @@ export async function up(options: UpOptions): Promise<Session & { built: boolean
     "--use-mock-keychain",
     `--user-data-dir=${path.join(dir, "user-data")}`,
     ...(process.getuid?.() === 0 ? ["--no-sandbox"] : []),
-    ...(options.simulate ? ["--simulate"] : []),
     runbook,
   ]
   // Without a display (a container or CI), a virtual one hosts the window.
@@ -222,7 +219,6 @@ export async function up(options: UpOptions): Promise<Session & { built: boolean
     pidStarted: startTime(child.pid!) ?? "",
     port,
     runbook: path.relative(REPO, runbook),
-    simulate: options.simulate,
     startedAt,
     stateDir: dir,
     evidenceDir,
@@ -322,12 +318,6 @@ export async function doctor(instance: string) {
       add("window", true, `${await page.title()} at ${page.url()}`)
       const trust = await page.getByRole("button", { name: "I trust this Runbook" }).count()
       state.trusted = trust === 0 ? "yes" : "no: run control-runbooks setup trust"
-      const simulation = await page.getByTestId("simulation-bar").count()
-      add(
-        "simulation",
-        simulation > 0 === session.simulate,
-        session.simulate ? "simulation bar showing" : "no simulation",
-      )
     } finally {
       await browser.close()
     }

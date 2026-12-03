@@ -7,7 +7,6 @@ import {
   type BlockComponentType,
 } from "@/contexts/ComponentIdRegistry"
 import { useGitWorkTree } from "@/contexts/useGitWorkTree"
-import { useSimulation } from "@/contexts/useSimulation"
 import { useTheme } from "@/contexts/useTheme"
 import { normalizeBlockId } from "@/lib/utils"
 import { sensitiveOutput } from "@/lib/outputValues"
@@ -212,7 +211,6 @@ function TerragruntApply({
   const authList = Array.isArray(auth) ? auth : NO_AUTH
   const authBlocks = useAuthBlocks(authList)
   const clone = useCloneId(gitCloneId)
-  const simulating = useSimulation().state.enabled
   const { workTrees } = useGitWorkTree()
   const workTree = clone.cloneId
     ? workTrees.find((tree) => normalizeBlockId(tree.id) === normalizeBlockId(clone.cloneId!))
@@ -260,8 +258,7 @@ function TerragruntApply({
       />,
     )
   }
-  // A simulated unit runs nowhere, so it needs no clone.
-  if (!simulating && (!clone.cloneId || !workTree)) {
+  if (!clone.cloneId || !workTree) {
     return waiting(
       <Waiting>
         Clone the repository in the{" "}
@@ -276,17 +273,15 @@ function TerragruntApply({
         <StackRun
           id={id}
           header={header}
-          worktreePath={workTree?.localPath ?? ""}
+          worktreePath={workTree.localPath}
           stack={resolved.stack}
           auth={authBlocks.blocks}
-          simulating={simulating}
         />
       ) : (
         <Runner
           id={id}
           header={header}
-          worktreePath={workTree?.localPath ?? ""}
-          simulating={simulating}
+          worktreePath={workTree.localPath}
           target={
             resolved.stack
               ? { stack: resolved.stack, unit: resolved.unit }
@@ -305,14 +300,12 @@ interface RunnerProps {
   worktreePath: string
   target: UnitTarget
   auth: readonly BoundBlock[]
-  /** simulation.yml answers for the unit, so nobody needs to sign in. */
-  simulating: boolean
 }
 
 /** The preflight, the plan and the apply, once the block knows its unit and clone. */
-function Runner({ id, header, worktreePath, target, auth, simulating }: RunnerProps) {
+function Runner({ id, header, worktreePath, target, auth }: RunnerProps) {
   const { registerOutputs } = useRunbookContext()
-  const unitRun = useUnitRun(id, worktreePath, target, auth, simulating)
+  const unitRun = useUnitRun(id, worktreePath, target, auth)
   const { envs, signedOut, run, preflight, moduleOutputs, allOutputs } = unitRun
 
   const publish = (outputs: readonly ModuleOutputValue[]) =>
@@ -427,7 +420,7 @@ function Runner({ id, header, worktreePath, target, auth, simulating }: RunnerPr
               ]
         }
       >
-        <RunsAs envs={envs} allOutputs={allOutputs} simulating={simulating} />
+        <RunsAs envs={envs} allOutputs={allOutputs} />
       </WhatItRuns>
       {preflight.state.kind === "ready" && preflight.state.removed && (
         <div className="mb-4">

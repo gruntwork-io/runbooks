@@ -67,14 +67,10 @@ const ACT_FLAGS: readonly FlagSpec[] = [
 export const COMMANDS: readonly CommandSpec[] = [
   {
     name: "up",
-    usage: "up <runbook-path> [--simulate] [--real-home] [--no-build]",
+    usage: "up <runbook-path> [--real-home] [--no-build]",
     summary: "Build if stale, launch the app on a runbook, and wait until it's usable",
-    example: "control-runbooks up testdata/feature-demos/tf-module --simulate",
+    example: "control-runbooks up testdata/feature-demos/tf-module",
     flags: [
-      {
-        name: "simulate",
-        help: "open with --simulate, so simulation.yml answers lookups and runs",
-      },
       { name: "real-home", help: "keep your HOME, so saved GitHub and cloud sign-ins apply" },
       { name: "no-build", help: "launch dist/ as it is, even when sources are newer" },
     ],
@@ -145,7 +141,7 @@ export const COMMANDS: readonly CommandSpec[] = [
     name: "select",
     usage: "select <option> [target flags]",
     summary: "Pick an option of a <select> by its label or value",
-    example: 'control-runbooks select "Group exists already" --label "Simulation scenario"',
+    example: 'control-runbooks select "Squash and merge" --label "Merge method"',
     flags: [...TARGET_FLAGS, ...ACT_FLAGS],
     targeted: true,
     acts: true,

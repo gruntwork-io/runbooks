@@ -69,7 +69,6 @@ async function dispatch(p: Parsed): Promise<Result> {
       const session = await up({
         instance,
         runbook,
-        simulate: p.flags.simulate === true,
         realHome: p.flags["real-home"] === true,
         build: p.flags["no-build"] !== true,
       })

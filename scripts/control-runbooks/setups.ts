@@ -42,46 +42,6 @@ export const SEQUENCES: readonly Sequence[] = [
     steps: () => [trustStep],
   },
   {
-    name: "scenario",
-    usage: "setup scenario <name-or-label>",
-    endState:
-      "The simulation bar's Scenario picker shows the scenario, and its description shows below.",
-    steps: ([name]) => {
-      if (!name)
-        throw new UsageError("Name a scenario.", "control-runbooks setup scenario group-exists")
-      const picker = (page: Page) => page.getByLabel("Simulation scenario")
-      return [
-        {
-          does: `Pick "${name}" in the simulation bar's Scenario picker`,
-          leaves: `The picker shows ${name}`,
-          act: async (page) => {
-            const options = await picker(page)
-              .locator("option")
-              .evaluateAll((els) =>
-                els.map((el) => ({
-                  value: (el as HTMLOptionElement).value,
-                  label: el.textContent ?? "",
-                })),
-              )
-            const match = options.find((o) => o.value === name || o.label === name)
-            if (!match) {
-              throw new UsageError(
-                `simulation.yml has no scenario "${name}".`,
-                `Scenarios: ${options.map((o) => `${o.value} (${o.label})`).join(", ")}`,
-              )
-            }
-            await picker(page).selectOption(match.value)
-          },
-          check: async (page) => {
-            const value = await picker(page).inputValue()
-            const label = await picker(page).locator("option:checked").textContent()
-            return value === name || label === name
-          },
-        },
-      ]
-    },
-  },
-  {
     name: "group-form",
     usage: "setup group-form [block-id]",
     endState:

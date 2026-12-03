@@ -27,7 +27,7 @@ import type {
   PlannedResource,
 } from "../../../../../../src/domain/terragrunt/run"
 import type { StackUnit } from "../../../../../../electron/shared/channels"
-import { simulatedBlockInputs, useAuthEnv, useUnitRun, type UnitPlan } from "../hooks/useUnitRun"
+import { useAuthEnv, useUnitRun, type UnitPlan } from "../hooks/useUnitRun"
 import { running, type RunPhase, type RunStatus } from "../runMachine"
 import { restoreStack, restoreUnitRun, restoredOutputs, stackUnitHistoryId } from "../savedRun"
 import type { PreflightState } from "../preflight"
@@ -192,8 +192,6 @@ interface StackRunProps {
   worktreePath: string
   stack: string
   auth: readonly BoundBlock[]
-  /** simulation.yml answers for the units, so nobody needs to sign in. */
-  simulating: boolean
 }
 
 /**
@@ -202,10 +200,10 @@ interface StackRunProps {
  * applies once the units it depends on are applied, and an apply plans the
  * units that depend on it again, so their plans read its real outputs.
  */
-export function StackRun({ id, header, worktreePath, stack, auth, simulating }: StackRunProps) {
+export function StackRun({ id, header, worktreePath, stack, auth }: StackRunProps) {
   const api = useApi()
-  const { registerOutputs, blockInputs } = useRunbookContext()
-  const { envs, signedOut, env, allOutputs } = useAuthEnv(auth, simulating)
+  const { registerOutputs } = useRunbookContext()
+  const { envs, signedOut, env, allOutputs } = useAuthEnv(auth)
   const history = useSessionHistory()
   // A resumed session starts from the units the stack last listed, and the
   // outputs of each unit's run that it kept (see savedRun).
@@ -298,7 +296,6 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
         worktreePath,
         stack,
         env,
-        ...(simulating ? { blockInputs: simulatedBlockInputs(blockInputs) } : {}),
       })
     } catch (err) {
       setListing({
@@ -462,7 +459,7 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
           },
         ]}
       >
-        <RunsAs envs={envs} allOutputs={allOutputs} simulating={simulating} />
+        <RunsAs envs={envs} allOutputs={allOutputs} />
       </WhatItRuns>
       {signedOut.length > 0 ? (
         <Waiting>
@@ -564,7 +561,6 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
                           stack={stack}
                           unit={unit}
                           auth={auth}
-                          simulating={simulating}
                           othersBusy={
                             sequencing === "applying" || (busy && !summaries[unit.name]?.busy)
                           }
@@ -789,7 +785,6 @@ interface StackUnitRunProps {
   stack: string
   unit: StackUnit
   auth: readonly BoundBlock[]
-  simulating: boolean
   /** Whether another unit is running, or the stack is applying, so this one can't start. */
   othersBusy: boolean
   /** The units it depends on that aren't applied yet. */
@@ -813,7 +808,6 @@ function StackUnitRun({
   stack,
   unit,
   auth,
-  simulating,
   othersBusy,
   waitsOn,
   note,
@@ -822,7 +816,7 @@ function StackUnitRun({
   onPlanned,
   onApplied,
 }: StackUnitRunProps) {
-  const unitRun = useUnitRun(blockId, worktreePath, { stack, unit: unit.name }, auth, simulating)
+  const unitRun = useUnitRun(blockId, worktreePath, { stack, unit: unit.name }, auth)
   const { run, preflight, moduleOutputs } = unitRun
   const { phase } = run.state
   const isBusy = running(phase) || preflight.state.kind === "running"
