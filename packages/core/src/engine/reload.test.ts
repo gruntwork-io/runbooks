@@ -1369,6 +1369,45 @@ describe("reloading a session's runbook", () => {
     expect(saved).toBe(true)
   })
 
+  it("says the session is saved again once a reload leaves nothing the database refused, though it saves nothing", async () => {
+    const database = memorySessionDatabase()
+    const notes = (text: string) => `# Notes\n\n${text}`
+    const found = await withEngine(
+      notes("Before."),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        database.failing.add("putSession")
+        yield* rb.trust
+        const refused = (yield* rb.session).notSaved
+        database.failing.delete("putSession")
+        // The watcher's reload: a trust the person did not choose for this text is not saved.
+        yield* rb.save(notes("After."))
+        return { refused, after: (yield* rb.session).notSaved }
+      }),
+      { database },
+    )
+    expect(found.refused).toEqual({ message: expect.stringContaining("could not putSession") })
+    expect(found.after).toBeUndefined()
+  })
+
+  it("says the session is saved again once a reload removes the block whose save the database refused", async () => {
+    const database = memorySessionDatabase()
+    const found = await withEngine(
+      runbookOf(formOf("form", ["region"]), "Done."),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        database.failing.add("putEvent")
+        yield* rb.set("form", { region: "eu-west-1" })
+        const refused = (yield* rb.session).notSaved
+        yield* rb.save("Done.")
+        return { refused, after: (yield* rb.session).notSaved }
+      }),
+      { database },
+    )
+    expect(found.refused).toEqual({ message: expect.stringContaining("could not putEvent") })
+    expect(found.after).toBeUndefined()
+  })
+
   it("saves a block it keeps against the new runbook when a save against the old one ends after the reload", async () => {
     const gate = makeGate()
     const database = memorySessionDatabase()
