@@ -2466,9 +2466,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           Effect.andThen(
             Effect.suspend(() => {
               refusalsWarned = problems
-              return writes.length === 0 && lastRefusal === undefined
-                ? Effect.void
-                : sayNotSaved(lastRefusal === undefined ? undefined : notSavedOf(lastRefusal))
+              // A save with nothing to write says so too: what was refused may need no save now.
+              return sayNotSaved(lastRefusal === undefined ? undefined : notSavedOf(lastRefusal))
             }),
           ),
         )
