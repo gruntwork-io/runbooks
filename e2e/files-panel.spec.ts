@@ -537,6 +537,13 @@ async function dividerBox(page: Page): Promise<{ x: number; width: number }> {
   return box
 }
 
+/** The Files panel's own box, which the divider's 16px reach into past its 6px stripe. */
+async function panelBox(page: Page): Promise<{ x: number; width: number }> {
+  const box = await page.getByRole("complementary", { name: "Files" }).boundingBox()
+  if (!box) throw new Error("The Files panel isn't on screen")
+  return box
+}
+
 /** Where the divider is across the window, in pixels. */
 async function dividerX(page: Page): Promise<number> {
   return (await dividerBox(page)).x
@@ -554,6 +561,8 @@ test("the divider between the runbook and the panel drags, keeps its place acros
   let { app, page } = await open(launch)
   await showFiles(page)
   const defaultX = await dividerX(page)
+  // The divider takes the layout its stripe's 6px: the panel starts there.
+  expect((await panelBox(page)).x - defaultX).toBeCloseTo(6, 1)
 
   await dragBy(page, divider(page), 120)
   await expect.poll(async () => Math.abs((await dividerX(page)) - (defaultX + 120))).toBeLessThan(1)
@@ -566,8 +575,9 @@ test("the divider between the runbook and the panel drags, keeps its place acros
 
   // The panel keeps at least 25rem (400px): the divider stops short of it.
   await dragBy(page, divider(page), WINDOW_WIDTH)
-  const box = await dividerBox(page)
-  expect(WINDOW_WIDTH - (box.x + box.width)).toBeGreaterThanOrEqual(400)
+  const panel = await panelBox(page)
+  expect(panel.width).toBeGreaterThanOrEqual(400)
+  expect(panel.x - (await dividerX(page))).toBeCloseTo(6, 1)
 
   await divider(page).dblclick()
   await expect.poll(async () => Math.abs((await dividerX(page)) - defaultX)).toBeLessThan(1)
