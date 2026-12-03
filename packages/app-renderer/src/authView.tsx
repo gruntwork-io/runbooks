@@ -117,7 +117,10 @@ export function AuthView({
       return (
         <>
           {state.lastError === undefined ? null : (
-            <p className="form-error" role="alert">{`Not signed in: ${state.lastError.message}`}</p>
+            <p className="form-error" role="alert">
+              {"Not signed in: "}
+              <ProviderText text={state.lastError.message} />
+            </p>
           )}
           <div className="auth-check-again">
             <button type="button" onClick={() => send({ _tag: "CheckAgain" })}>
@@ -161,7 +164,8 @@ export function AuthView({
       return (
         <>
           <p className="form-error" role="alert">
-            {`The login lacks what the block requires: ${state.unmet.map(unmetWords).join("; ")}.`}
+            {"The login lacks what the block requires: "}
+            <ProviderText text={state.unmet.map(unmetWords).join("; ")} />.
           </p>
           {state.message === undefined ? null : <ProviderWords text={state.message} />}
           {state.identity === undefined ? null : <IdentityCard identity={state.identity} />}
@@ -201,7 +205,10 @@ export function AuthView({
     case "Unavailable":
       return (
         <>
-          <p className="form-error" role="alert">{`Can't sign in: ${state.error.message}`}</p>
+          <p className="form-error" role="alert">
+            {"Can't sign in: "}
+            <ProviderText text={state.error.message} />
+          </p>
           {state.error.tool === undefined ? null : (
             <ToolLink name={state.error.tool.name} url={state.error.tool.installUrl} />
           )}
@@ -373,7 +380,7 @@ function Targets({
             />
             {refused === undefined ? null : (
               <p id={`${id}-refused`} className="form-error" role="alert">
-                {refused}
+                <ProviderText text={refused} />
               </p>
             )}
           </div>
@@ -485,7 +492,10 @@ function SignIn({
             </Button>
           </div>
         ) : (
-          <p className="form-error">{`${method.label} can't be used: ${method.unavailable.message}`}</p>
+          <p className="form-error">
+            {`${method.label} can't be used: `}
+            <ProviderText text={method.unavailable.message} />
+          </p>
         )}
       </form>
     </>
@@ -638,15 +648,21 @@ const targetName = (target: { readonly id: string; readonly name: string }) =>
   target.name === target.id ? target.id : `${target.name} (${target.id})`
 
 /**
- * A provider's message, which may hold text the runbook gave it, drawn as
+ * A provider's words, which may hold text the runbook gave it, drawn as
  * plain text: no markup or link, each invisible character marked where it
- * is (`ScriptText`), cut to a page as the engine cuts it (`providerWords`),
- * saying so.
+ * is (`ScriptText`), cut to a page as the engine cuts them
+ * (`providerWords`), saying so. Every place the card draws them, inside a
+ * sentence of its own or alone.
  */
+function ProviderText({ text }: { readonly text: string }) {
+  return <ScriptText text={providerWords(text)} />
+}
+
+/** A provider's message under the card's own sentence, its line breaks kept (`ProviderText`). */
 function ProviderWords({ text }: { readonly text: string }) {
   return (
     <p className="auth-provider-words">
-      <ScriptText text={providerWords(text)} />
+      <ProviderText text={text} />
     </p>
   )
 }
