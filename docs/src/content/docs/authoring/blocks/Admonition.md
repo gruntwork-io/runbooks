@@ -165,7 +165,8 @@ An admonition with an `id` and `confirmationText`:
 - needs a `confirmationText` that isn't blank, the label of the button that confirms it. If its template resolves to nothing, the button reads "Confirm";
 - can't be `closable` or use `allowPermanentHide`, since a closed or hidden admonition could never be confirmed;
 - stays shown once confirmed, with a "Confirmed" mark in place of the button, and stays confirmed when the user resumes the session;
-- needs an id no other block on the page has.
+- needs an id no other block on the page has;
+- stands for the user's own check, so an AI agent driving the app asks the user before it confirms, and a headless agent session (`runbooks-cli mcp`) stops its `run_all` before it. `runbooks test` confirms it, as a test stands in for the user.
 
 ### Block outputs
 

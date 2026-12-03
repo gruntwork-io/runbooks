@@ -296,8 +296,8 @@ function Callout({
         ? [
             {
               name: "confirm",
-              description: `Press the note's "${resolvedConfirmationText}" button.`,
-              changes: false,
+              description: `Press the note's "${resolvedConfirmationText}" button, which stands for the user's own check, so it asks the user first.`,
+              changes: true,
               ...(done ? { unavailable: "Already confirmed." } : {}),
             },
           ]
