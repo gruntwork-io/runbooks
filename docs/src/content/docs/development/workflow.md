@@ -66,9 +66,25 @@ To test one runbook, run `runbooks test` from source: `bun packages/cli/src/main
 ```bash
 # Build the app (electron-vite build) into app-out/
 just app-build
+
+# Compile the runbooks CLI into resources/bin/runbooks-test, for this machine or another platform
+just cli-build
+just cli-build darwin amd64
+
+# Package the app for this machine into out/, unsigned and as a folder (electron-builder --dir).
+# Builds the app, fetches the boilerplate CLI and the plugin binaries, and compiles the CLI first.
+just app-package
+
+# Run the Playwright specs tagged @packaged against that package
+just app-test-e2e-packaged
+
+# Run the package's runbooks-test on fixtures that use the bin and wasm folders beside it
+just check-packaged-cli out/mac-arm64/Runbooks.app/Contents/Resources/bin
 ```
 
-Nothing packages the app yet, and the release workflow stops before it builds anything, until packaging is ported to the rebuilt app.
+`just app-package` makes no installer and signs nothing. The package's `bin/runbooks-test` is the `runbooks` CLI, compiled with `bun build --compile`: it runs without Bun, and finds the boilerplate CLI, the WASM and the plugins in the package beside it. On Linux, Chromium's sandbox needs the package's `chrome-sandbox` owned by root with mode 4755 before `just app-test-e2e-packaged` launches the app, as CI sets it.
+
+The release workflow (`.github/workflows/release.yml`) makes the installers. For each platform it builds the app, fetches and checks the boilerplate CLI and the plugin binaries, compiles the CLI, and packages them with electron-builder, which signs and notarizes the macOS app. It then checks the packaged plugins and runs `check-packaged-cli` on the package. On every pull request, CI's Packaged E2E Tests job packages the app on Linux and runs the specs tagged `@packaged` and `check-packaged-cli` against it.
 
 ### Boilerplate pins
 

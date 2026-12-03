@@ -7,8 +7,6 @@ description: Cut a Runbooks release - uptick package.json, create the draft GitH
 
 A release is a draft GitHub release that pins one commit, plus a manually run workflow (`.github/workflows/release.yml`) that builds that commit and attaches the installers to the draft. A maintainer publishes the draft by hand; publishing creates the tag.
 
-**Release builds wait on the packaging row (6.6) of `.more9s/rebuild.md`. Until it lands, stop before step 1 and tell the user why.** Steps 1 to 3 open the uptick PR and create the draft release, and then step 4's run fails: the first step of `release.yml`'s `validate` job exits 1. The build in [media.md](media.md) fails too. Its `npx electron-vite build` names no config, and with the old app's `electron.vite.config.ts` deleted, electron-vite stops with "An entry point is required in the electron vite main config". Its launch names `dist/main/index.js`, which nothing builds: `just app-build` builds the rebuilt app into `app-out/`.
-
 Work through the steps in order. Steps 1 to 4 are quick; step 5 fills the roughly 30 minutes the build takes.
 
 **Ask before each outward-facing action**: opening the uptick PR, creating the draft, starting the workflow, and writing notes into the draft. Never publish the release, and never merge the uptick PR. Those are the maintainer's.

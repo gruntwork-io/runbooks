@@ -62,9 +62,12 @@ bun install
 
 # Build the app into app-out/
 just app-build
+
+# Package it for this machine into out/, unsigned and as a folder
+just app-package
 ```
 
-Nothing packages the app for distribution yet, until packaging is ported to the rebuilt app.
+The release workflow (`.github/workflows/release.yml`) builds the signed installers.
 
 ## Development
 

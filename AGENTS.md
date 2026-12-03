@@ -37,7 +37,7 @@ The other folders:
 
 ## The old tree
 
-The released app's folders, electron, src, cli, web and test at the repository's root, are deleted (work product 6.5 in [the rebuild's index](.more9s/rebuild.md)). The new tree's TLS tests read their fixtures from `testdata/test-fixtures/tls/`, which `scripts/gen-tls-fixtures.sh` writes. A release run stops at once until the packaging row (6.6) of the rebuild's index packages the rebuilt app (`.github/workflows/release.yml`).
+The released app's folders, electron, src, cli, web and test at the repository's root, are deleted (work product 6.5 in [the rebuild's index](.more9s/rebuild.md)). The new tree's TLS tests read their fixtures from `testdata/test-fixtures/tls/`, which `scripts/gen-tls-fixtures.sh` writes.
 
 `baseline/` names old tests and code: each old spec with the new specs that cover it (`baseline/gate/e2eSpecs.ts`; `baseline/baseline.ts` and `baseline/gate/e2eSpecs.test.ts` name the old specs too), each old security test with the new test that ports it (`baseline/security-tests.ts`), and each behaviour the rebuild changed (`baseline/behaviour-changes.ts`, with its patches in `baseline/behaviour-changes/`). Their old paths are data there, naming what was ported. A comment may cite where a port came from.
 
@@ -70,6 +70,9 @@ Read `node_modules/effect/AGENTS.md` before writing Effect code.
 | `just app-dev` | Start the rebuilt app, its page from Vite's dev server |
 | `just app-build` | Build the rebuilt app into app-out |
 | `just app-test-e2e` | Build the rebuilt app and run its Playwright specs |
+| `just cli-build` | Compile the `runbooks` CLI into `resources/bin/runbooks-test` |
+| `just app-package` | Package the rebuilt app for this host into out/, unsigned, as a folder |
+| `just app-test-e2e-packaged`, `just check-packaged-cli <bin_dir>` | Run the specs tagged `@packaged`, and the package's compiled CLI, against that package: CI's Packaged E2E Tests |
 | `just test-unit` | Run every bun test file but `docs/`'s and Playwright's specs: CI's unit tests |
 | `bun packages/cli/src/main.ts test <path>` | Run a runbook's tests; `<path>/...` runs every runbook under a folder |
 | `just gate-fixtures` | Run the baseline's fixtures through the rebuilt `runbooks test` |
