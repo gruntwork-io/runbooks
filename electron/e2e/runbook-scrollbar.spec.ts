@@ -31,7 +31,7 @@ import * as os from "os"
 import * as path from "path"
 import { fileURLToPath } from "url"
 import { MOCK_KEYCHAIN } from "./launch.ts"
-import { resizeMainWindow } from "./main-process.ts"
+import { ignoreOsPointer, resizeMainWindow } from "./main-process.ts"
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const MAIN_ENTRY = path.join(ROOT, "dist/main/index.js")
@@ -183,6 +183,7 @@ test.describe("runbook scrollbar", () => {
       env: { ...process.env, ELECTRON_NO_UPDATER: "1", RUNBOOKS_TELEMETRY_DISABLE: "1" },
     })
     const page = await app.firstWindow()
+    await ignoreOsPointer(app)
     await page.waitForLoadState("domcontentloaded")
     await expect(page.getByRole("heading", { name: "Scrollbar" })).toBeVisible({ timeout: 60_000 })
     return page
