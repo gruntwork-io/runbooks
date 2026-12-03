@@ -25,7 +25,6 @@
 import { Clock, Context, DateTime, Effect, Layer, Option, Redacted, Schema } from "effect"
 import { type BlockId, TaskError } from "@runbooks/blocks-core/contract"
 import { FieldValue } from "@runbooks/blocks-core/form"
-import { type Registry, resolveNode } from "@runbooks/blocks-core/registry"
 import { Outcome } from "@runbooks/blocks-core/status"
 import { Target } from "../credential/provider.ts"
 import type { RunbookDocument } from "../document/document.ts"
@@ -417,16 +416,14 @@ export interface Resume {
  */
 export function fileHashesOf(
   document: RunbookDocument,
-  registry: Registry,
 ): ReadonlyMap<BlockId, Readonly<Record<string, string>>> {
   const seen = new Set<BlockId>()
   return new Map(
     document.blocks.flatMap((node) => {
       if (node.id === undefined || seen.has(node.id)) return []
       seen.add(node.id)
-      const block = node.errors.length > 0 ? undefined : resolveNode(registry, node)?.block
       // Each the parser named, further ones too (`runbookFilesFrom`), as the document hashed them.
-      const files = block === undefined ? [] : node.files
+      const files = node._tag === "Misconfigured" ? [] : node.files
       const hashes = files.flatMap((file) => {
         const hash = document.hash.files[file]
         return hash === undefined ? [] : [[file, hash] as const]
@@ -460,12 +457,8 @@ export const sameRecord = (
  * with against its own (`Session.trust`). A trusted session whose content
  * changed is `RunbookChanged`, so a client can say why it asks again.
  */
-export function resumeOf(
-  document: RunbookDocument,
-  registry: Registry,
-  saved: SavedSession,
-): Resume {
-  const files = fileHashesOf(document, registry)
+export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume {
+  const files = fileHashesOf(document)
   const ids = new Map<string, BlockId>(
     document.blocks.flatMap((node) => (node.id === undefined ? [] : [[node.id, node.id] as const])),
   )
