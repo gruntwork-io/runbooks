@@ -50,7 +50,8 @@ import {
 import { resolveTemplateReferences } from "@/lib/templateUtils"
 import { normalizeBlockId } from "@/lib/utils"
 import type { AppError } from "@/types/error"
-import { useCommitPush } from "./hooks/useCommitPush"
+import { SavedPushSchema, useCommitPush, type SavedPush } from "./hooks/useCommitPush"
+import { useSessionHistory } from "@/contexts/useSessionHistory"
 import { usePullRequestTarget } from "./hooks/usePullRequestTarget"
 import { startsSelected, suggestCommitMessage } from "./selection"
 import type { GitCommitPushProps } from "./types"
@@ -138,8 +139,28 @@ function GitCommitPush({
   const [typedMessage, setTypedMessage] = useState<string>()
   const message = typedMessage ?? resolvedMessage ?? suggestCommitMessage(chosen)
 
-  const commitPush = useCommitPush()
+  // The last push, from the session's history, so a resumed session has its outputs.
+  const history = useSessionHistory()
+  const [restored] = useState(() => {
+    const parsed = SavedPushSchema.safeParse(history.saved(id, "run"))
+    return parsed.success ? parsed.data : undefined
+  })
+  const commitPush = useCommitPush(
+    restored && {
+      branch: restored.branch,
+      commitSha: restored.commitSha,
+      committed: restored.committed,
+    },
+  )
   const pushed = commitPush.pushed
+  useEffect(() => {
+    if (!restored) return
+    registerOutputs(id, {
+      BRANCH: restored.branch,
+      ...(restored.commitSha ? { COMMIT_SHA: restored.commitSha } : {}),
+      ...(restored.prUrl ? { PR_URL: restored.prUrl } : {}),
+    })
+  }, [restored, registerOutputs, id])
 
   // Merging the pull request, when the runbook allows it
   const mergeEnabled = allowPullRequestMerge && provider === "github" && !!pullRequestId
@@ -151,8 +172,10 @@ function GitCommitPush({
     !!workTree &&
     prRepo.owner.toLowerCase() === workTree.gitInfo.repoOwner.toLowerCase() &&
     prRepo.repo.toLowerCase() === workTree.gitInfo.repoName.toLowerCase()
+  // Asked of GitHub for any GitHub pull request, so a merge made elsewhere stops pushes too.
+  const watchesPr = provider === "github" && !!pullRequestId
   const prRef =
-    mergeEnabled && target.pr && prRepo && prOnClone && workTree
+    watchesPr && target.pr && prRepo && prOnClone && workTree
       ? {
           worktreePath: workTree.localPath,
           owner: prRepo.owner,
@@ -215,6 +238,13 @@ function GitCommitPush({
       ...(done.commitSha ? { COMMIT_SHA: done.commitSha } : {}),
       ...(target.pr ? { PR_URL: target.pr.url } : {}),
     })
+    history.record(id, "run", {
+      kind: "pushed",
+      branch: done.branch,
+      committed: done.committed,
+      ...(done.commitSha ? { commitSha: done.commitSha } : {}),
+      ...(target.pr ? { prUrl: target.pr.url } : {}),
+    } satisfies SavedPush)
     // The next commit starts from the files that change after this one.
     setChoices(new Map())
     setTypedMessage(undefined)
@@ -228,6 +258,7 @@ function GitCommitPush({
     invalidateGitFileTree,
     prMerge,
     registerOutputs,
+    history,
     id,
   ])
 
@@ -292,12 +323,15 @@ function GitCommitPush({
   // it's done: its pull request merged, when the block can merge it, or else
   // its files pushed.
   const blockRuns = useContext(BlockRunsContext)
+  // Done once merged, when the block can merge; else once pushed. A merge
+  // settles it even after a failed push, since the branch takes no more.
+  const finished = mergeEnabled ? merged : pushed !== undefined || merged
   const runStatus: BlockRunStatus = commitPush.running
     ? "running"
-    : commitPush.error
-      ? "fail"
-      : (mergeEnabled ? merged : pushed !== undefined)
-        ? "success"
+    : finished
+      ? "success"
+      : commitPush.error
+        ? "fail"
         : "pending"
   const registerRun = blockRuns?.registerBlock
   const reportRun = blockRuns?.reportRun
@@ -309,14 +343,7 @@ function GitCommitPush({
   useAgentBlock(id, {
     type: "GitCommitPush",
     title,
-    status: () =>
-      commitPush.running
-        ? "running"
-        : commitPush.error
-          ? "fail"
-          : pushed !== undefined
-            ? "success"
-            : "pending",
+    status: () => runStatus,
     blockedBy: agentBlockedBy,
     detail: (logOffset, logLimit) => {
       const page = commitPush.logs.slice(logOffset, logOffset + logLimit).map((entry) => entry.line)
@@ -423,7 +450,7 @@ function GitCommitPush({
       data-testid={id}
       className={`runbook-block relative rounded-sm border ${statusClasses} mb-5 p-4`}
     >
-      <ProgressStep done={done} />
+      <ProgressStep done={finished} />
       <div className="absolute top-3 right-3 z-20 flex items-center gap-1">
         <BlockIdLabel id={id} size="large" />
       </div>
@@ -497,7 +524,7 @@ function GitCommitPush({
                 Commits to{" "}
                 <code className="bg-muted px-1 py-0.5 rounded font-mono">{target.pr.branch}</code>
               </div>
-              {prRef ? (
+              {prRef && mergeEnabled ? (
                 <MergeControl
                   merge={prMerge}
                   {...(mergeBlockedBy ? { blockedBy: mergeBlockedBy } : {})}
@@ -576,7 +603,17 @@ function GitCommitPush({
                 </Button>
                 {!target.pr && (
                   <span className="text-xs text-muted-foreground">
-                    to the branch the clone is on
+                    {workTree?.gitInfo.ref ? (
+                      <>
+                        to{" "}
+                        <code className="bg-muted px-1 py-0.5 rounded font-mono">
+                          {workTree.gitInfo.ref}
+                        </code>
+                        , the branch the clone is on
+                      </>
+                    ) : (
+                      "to the branch the clone is on"
+                    )}
                   </span>
                 )}
               </div>

@@ -413,8 +413,29 @@ describe("commitAndPush", () => {
       commitAndPush("tok", "github", { ...pushParams, paths: [] }).pipe(Effect.provide(layer)),
     )
 
-    expect(steps).toEqual(["stagePaths ", "push runbook/123"])
+    expect(steps).toEqual(["push runbook/123"])
     expect(result.committed).toBe(false)
+  })
+
+  it("leaves a chosen embedded git repo out, rather than staging it as a broken gitlink", async () => {
+    const steps: string[] = []
+    const logs: string[] = []
+    const layer = makeTestLayer({
+      files: { "/repo/vendor/lib/.git": "gitdir: ..." },
+      git: recordingGit(steps, "runbook/123", [
+        { path: "a.tf", status: "A" },
+        { path: "vendor/lib/", status: "??" },
+      ]),
+    })
+
+    await Effect.runPromise(
+      commitAndPush("tok", "github", { ...pushParams, paths: ["a.tf", "vendor/lib/"] }, (l) =>
+        logs.push(l),
+      ).pipe(Effect.provide(layer)),
+    )
+
+    expect(steps).toEqual(["stagePaths a.tf", "commit More changes -- a.tf", "push runbook/123"])
+    expect(logs.some((l) => /Skipping 1 embedded git repository.*vendor\/lib/.test(l))).toBe(true)
   })
 
   it("commits a chosen path staged as a rename together with the path it came from", async () => {

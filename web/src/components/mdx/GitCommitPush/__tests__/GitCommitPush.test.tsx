@@ -11,6 +11,7 @@ import { useRunbookContext } from "@/contexts/useRunbook"
 import { useBlockRuns } from "@/contexts/useBlockRuns"
 import type { WorkspaceFileChange } from "@/contexts/WorkspaceGitDataContext.types"
 import type { MergeState } from "../../../../../../src/domain/git/merge"
+import { SessionHistoryContext } from "@/contexts/SessionHistoryContext.types"
 import GitCommitPush from "../GitCommitPush"
 
 // The real block, file list and Merge button. The mock boundaries are the
@@ -70,6 +71,8 @@ const invoke = vi.fn((channel: string, _params?: unknown): Promise<unknown> => {
       return Promise.resolve(pushResult)
     case "git:pr-merge-state":
       return Promise.resolve(mergeStates.shift() ?? { state: "closed" })
+    case "git:commits-ahead":
+      return Promise.resolve({ count: 0 })
     default:
       return Promise.resolve(undefined)
   }
@@ -321,6 +324,53 @@ describe("GitCommitPush", () => {
       </TestWrapper>,
     )
     await waitFor(() => expect(runStatus()).toBe("success"))
+  })
+
+  it("takes no more pushes once the pull request is merged elsewhere, even without Merge", async () => {
+    mergeStates = [{ state: "merged", sha: "0123456789" }]
+    renderBlock({ pullRequestId: "pr" })
+
+    expect(
+      await screen.findByText("The pull request is merged, so its branch takes no more pushes."),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /merge/i })).not.toBeInTheDocument()
+  })
+
+  it("names the branch it pushes to without a pull request", () => {
+    renderBlock({ gitCloneId: "live" })
+    expect(screen.getByText("main")).toBeInTheDocument()
+    expect(screen.getByText(/, the branch the clone is on/)).toBeInTheDocument()
+  })
+
+  it("comes back pushed from the session's history, with its outputs", async () => {
+    const history = {
+      saved: vi.fn(() => ({
+        kind: "pushed",
+        branch: "runbook/1",
+        commitSha: "abc1234def",
+        committed: true,
+        prUrl: PR_OUTPUTS.PR_URL,
+      })),
+      record: vi.fn(),
+      finish: vi.fn(),
+    }
+    let outputs: Record<string, string> | undefined
+    function Outputs() {
+      const { blockOutputs } = useRunbookContext()
+      outputs = blockOutputs.commit?.values
+      return null
+    }
+    render(
+      <TestWrapper>
+        <SessionHistoryContext.Provider value={history}>
+          <GitCommitPush id="commit" />
+          <RunProbe />
+          <Outputs />
+        </SessionHistoryContext.Provider>
+      </TestWrapper>,
+    )
+    await waitFor(() => expect(runStatus()).toBe("success"))
+    expect(outputs).toMatchObject({ BRANCH: "runbook/1", COMMIT_SHA: "abc1234def" })
   })
 
   it("is not done before it pushes", () => {

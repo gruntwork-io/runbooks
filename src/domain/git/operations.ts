@@ -513,17 +513,36 @@ export const commitAndPush = (
     }
     const branch = current
 
+    // Embedded git repos stay out, chosen or not: staged, each would be a
+    // broken submodule pointer, left in the index for the next commit.
+    const embedded = yield* detectEmbeddedRepos(params.repoPath)
+    const under = (p: string, dir: string) => {
+      const rel = p.replace(/\/+$/, "")
+      return rel === dir || rel.startsWith(`${dir}/`)
+    }
+    const paths = params.paths?.filter((p) => !embedded.some((dir) => under(p, dir)))
+    const skipped =
+      params.paths === undefined
+        ? embedded
+        : embedded.filter((dir) => params.paths!.some((p) => under(p, dir)))
+    if (skipped.length > 0) {
+      yield* report(
+        `Skipping ${skipped.length} embedded git ${
+          skipped.length === 1 ? "repository" : "repositories"
+        } (cloned into the workspace; not committed as submodules): ${skipped.join(", ")}`,
+      )
+    }
     yield* report("Staging changes…")
-    if (params.paths === undefined) {
-      yield* gitClient.stageAll(params.repoPath, yield* detectEmbeddedRepos(params.repoPath))
-    } else {
-      yield* gitClient.stagePaths(params.repoPath, params.paths)
+    if (paths === undefined) {
+      yield* gitClient.stageAll(params.repoPath, embedded)
+    } else if (paths.length > 0) {
+      yield* gitClient.stagePaths(params.repoPath, paths)
     }
 
     // The chosen paths that now differ from HEAD, with the old path of each
     // one staged as a rename, so the commit takes the rename whole.
     const staged = (yield* gitClient.status(params.repoPath)).filter((e) => e.status !== "??")
-    const chosen = params.paths === undefined ? undefined : new Set(params.paths)
+    const chosen = paths === undefined ? undefined : new Set(paths)
     const toCommit =
       chosen === undefined
         ? undefined

@@ -39,7 +39,7 @@ Here the block shows the pull request, starts with only the bucket's unit chosen
 The block works in one of two ways:
 
 - **With `pullRequestId`**, it commits onto the branch of the pull request that block opened, in the clone that block works in. It shows the pull request with a link to it, and waits until the pull request is open. The pull request block can be a [`<GitPullRequest>`](/authoring/blocks/gitpullrequest/), [`<GitHubPullRequest>`](/authoring/blocks/githubpullrequest/) or [`<GitLabMergeRequest>`](/authoring/blocks/gitlabmergerequest/).
-- **Without it**, it commits onto the branch a [`<GitClone>`](/authoring/blocks/gitclone/) block's clone is on: the one `gitCloneId` names, or else the runbook's only one or the nearest one above the block, as for the pull request blocks.
+- **Without it**, it commits onto the branch a [`<GitClone>`](/authoring/blocks/gitclone/) block's clone is on: the one `gitCloneId` names, or else the runbook's only one or the nearest one above the block, as for the pull request blocks. The block names that branch next to the button. A clone is usually on its default branch, so this pushes straight to it, without review.
 
 Either way, it refuses when the clone isn't where it should be: on the pull request's branch with `pullRequestId`, or on any branch at all without it. Nothing is committed then.
 
@@ -65,11 +65,11 @@ Without `commitMessage`, the message says what the chosen files are, such as "Ad
 
 The button says what it will do, such as **Commit and push 2 files**. With no files chosen, it reads **Push**, and pushes only the commits already made, such as ones a `<Command>` block made with `git commit`.
 
-After a push, the block shows the branch and the commit it pushed, and the file list starts again from the files that change next. The block can commit and push as many times as the user needs.
+After a push, the block shows the branch and the commit it pushed, and the file list starts again from the files that change next. The block can commit and push as many times as the user needs. A chosen path that is or lies in an embedded git repository, such as one a `<GitClone>` cloned into the workspace, is left out of the commit, as for the pull request blocks.
 
 ## Merging
 
-With `pullRequestId` and `allowPullRequestMerge`, the block shows a **Merge** button under the pull request, which works as on the [pull request block](/authoring/blocks/githubpullrequest/#merging), with the same [merge conditions](/authoring/blocks/gitpullrequest/#merge-conditions). Once the pull request is merged, the block takes no more pushes.
+With `pullRequestId` and `allowPullRequestMerge`, the block shows a **Merge** button under the pull request, which works as on the [pull request block](/authoring/blocks/githubpullrequest/#merging), with the same [merge conditions](/authoring/blocks/gitpullrequest/#merge-conditions). For a GitHub pull request, the block asks GitHub whether it's merged even without `allowPullRequestMerge`, so once it's merged, here or elsewhere, the block takes no more pushes.
 
 ```mdx
 <GitCommitPush
@@ -106,6 +106,12 @@ After a push, the block produces these outputs:
 | `BRANCH` | The branch it pushed | `runbook/1731500000` |
 | `COMMIT_SHA` | The commit the branch is at after the push | `3f9c2a1e…` |
 | `PR_URL` | The pull request's URL, with `pullRequestId` | `https://github.com/acme/infra-live/pull/42` |
+
+## Blocks that depend on it
+
+A `<Command>`, `<Check>` or `<Finish>` can name the block in `dependsOn`. It counts as done once it has pushed, or, with `allowPullRequestMerge`, once its pull request is merged. Its [progress](/authoring/blocks/#progress) step ticks at the same time.
+
+A resumed session brings back the block's last push, with its outputs.
 
 ## Instruction mode and tests
 

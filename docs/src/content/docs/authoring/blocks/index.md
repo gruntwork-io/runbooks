@@ -56,7 +56,7 @@ Interactive blocks take an `id` prop, a unique identifier for the block. When on
 
 - `inputsId` uses the values collected by an `<Inputs>`, `<Template>` or `<TfModule>` block. See [Wiring blocks with `inputsId`](/authoring/inputs-and-outputs/#wiring-blocks-with-inputsid).
 - `awsAuthId`, `azureAuthId`, `googleAuthId`, `gitAuthId` and `githubAuthId` choose which auth block's credentials a block uses.
-- `dependsOn` names the `<Command>` or `<Check>` blocks that must succeed before a `<Command>`, `<Check>` or `<Finish>` can run. A `<Check>` that ends with a warning counts too. See [Run order](/authoring/blocks/command/#run-order).
+- `dependsOn` names the `<Command>`, `<Check>`, `<Prerequisites>` or `<GitCommitPush>` blocks that must succeed before a `<Command>`, `<Check>` or `<Finish>` can run. A `<Check>` or `<Prerequisites>` that ends with a warning counts too. See [Run order](/authoring/blocks/command/#run-order).
 - `showWhenBlock` shows a `<Command>`, `<Check>` or `<Finish>` only while another block's latest run ended a certain way. See [Showing a block after another one fails](/authoring/blocks/command/#showing-a-block-after-another-one-fails).
 - `<ShowWhen output="<block_id>.<OUTPUT_NAME>">` shows its content only while another block's output has a given value. See [`<ShowWhen>`](/authoring/blocks/showwhen/).
 - `gitCloneId` roots a `<DirPicker>` in the repository a `<GitClone>` block cloned, and names the clone a `<TerragruntApply>` or pull request block works in when it isn't the nearest one above it.
@@ -89,7 +89,7 @@ Each block the user acts on is a step. It is done once the block shows it's done
 | `<AzureAuth>` | It is signed in. |
 | `<GitClone>` | It cloned or found its repository, which is still on the session's branch. |
 | `<GitPullRequest>`, `<GitHubPullRequest>` and `<GitLabMergeRequest>` | It opened its pull or merge request. |
-| `<GitCommitPush>` | It committed and pushed, or pushed, at least once. |
+| `<GitCommitPush>` | It pushed at least once, or, with `allowPullRequestMerge`, its pull request is merged. |
 | `<TerragruntApply>` | Its unit, or every unit of its stack, is applied or planned with nothing to change, for the code as it is now. |
 | `<DirPicker>` | It has a path. |
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
+import { z } from "zod"
 import { useApi } from "@/contexts/ApiContext"
 import { cleanIpcErrorMessage } from "@/lib/ipcError"
 import type { LogEntry } from "@/hooks/useApiExec"
@@ -15,6 +16,16 @@ export interface Pushed {
   readonly committed: boolean
 }
 
+/** The last push as the session's history keeps it, with the pull request it went to. */
+export const SavedPushSchema = z.object({
+  kind: z.literal("pushed"),
+  branch: z.string(),
+  commitSha: z.string().optional(),
+  committed: z.boolean(),
+  prUrl: z.string().optional(),
+})
+export type SavedPush = z.infer<typeof SavedPushSchema>
+
 export interface CommitPush {
   readonly running: boolean
   readonly logs: LogEntry[]
@@ -25,19 +36,20 @@ export interface CommitPush {
 }
 
 /** Commits and pushes a clone's changes, keeping the log of the last run. */
-export function useCommitPush(): CommitPush {
+export function useCommitPush(restored?: Pushed): CommitPush {
   const api = useApi()
   const [running, setRunning] = useState(false)
   const [logs, setLogs] = useState<LogEntry[]>([])
-  const [pushed, setPushed] = useState<Pushed>()
+  const [pushed, setPushed] = useState<Pushed | undefined>(restored)
   const [error, setError] = useState<string>()
   const mounted = useRef(true)
-  useEffect(
-    () => () => {
+  // Set again on mount too, since StrictMode and Fast Refresh run the cleanup and mount again.
+  useEffect(() => {
+    mounted.current = true
+    return () => {
       mounted.current = false
-    },
-    [],
-  )
+    }
+  }, [])
 
   const run = useCallback(
     async (request: CommitPushRequest) => {
