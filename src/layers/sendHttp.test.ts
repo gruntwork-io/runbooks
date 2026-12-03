@@ -2,7 +2,7 @@ import { describe, it, expect, spyOn, afterEach } from "bun:test"
 import { Effect } from "effect"
 import { MAX_REPLY_BYTES, sendHttp } from "./sendHttp.ts"
 import { AwsSdkClientLive } from "./AwsSdkClient.ts"
-import { GoogleSdkClientLive } from "./GoogleSdkClient.ts"
+import { GoogleSdkClientLive, sendFailureMessage } from "./GoogleSdkClient.ts"
 import { AwsClient } from "../services/AwsClient.ts"
 import { GoogleClient } from "../services/GoogleClient.ts"
 
@@ -95,5 +95,20 @@ describe("GoogleSdkClient.sendAuthorized", () => {
     const headers = headersOf(fetched[0]!.init)
     expect(headers.authorization).toBe("Bearer ya29.token")
     expect(headers["x-goog-user-project"]).toBe("quota-project")
+  })
+})
+
+describe("sendFailureMessage", () => {
+  const url = "https://serviceusage.googleapis.com/v1/services"
+  const adc = { kind: "authorized_user", adcJson: "{}" } as const
+  it("says to sign in again when the sign-in has expired", () => {
+    const message = sendFailureMessage(new Error("invalid_grant"), adc, url)
+    expect(message).toContain("gcloud auth application-default login")
+    expect(message).toContain("authenticate again")
+  })
+  it("names the host for any other failure", () => {
+    expect(sendFailureMessage(new Error("socket hang up"), adc, url)).toBe(
+      "Couldn't send the request to serviceusage.googleapis.com: socket hang up",
+    )
   })
 })
