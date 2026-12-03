@@ -57,6 +57,16 @@ describe("awsSendable", () => {
     ).toMatchObject({ signing: { service: "lambda", region: "us-east-1" } })
   })
 
+  it("refuses an Action parameter on a REST path, which the API would ignore", () => {
+    expect(
+      refusal({
+        method: "POST",
+        url: "https://lambda.us-east-1.amazonaws.com/2015-03-31/functions/f/invocations?Action=GetX",
+        headers: {},
+      }),
+    ).toContain("root path")
+  })
+
   it("refuses writes", () => {
     expect(
       refusal(
