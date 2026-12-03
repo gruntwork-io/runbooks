@@ -160,7 +160,8 @@ export function ChapterPager() {
     <nav
       aria-label="Chapter pages"
       {...findIgnore}
-      className="mt-10 flex gap-3 border-t border-border pt-6"
+      // mb-10: blocks after the chapter, outside any chapter, sit clear of it
+      className="mt-10 mb-10 flex gap-3 border-t border-border pt-6"
     >
       {previous === undefined ? (
         <span className="flex-1" />
