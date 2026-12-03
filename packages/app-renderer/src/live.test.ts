@@ -931,8 +931,9 @@ describe("the window following a session", () => {
       later: task("later"),
     }
     let held = documentOf(HASH, "Before", ["greet", "later"])
+    let session: Record<string, unknown> = {}
     const main = fakeMain((tag, payload) =>
-      tag === "GetDocument" ? held : answering(engine)(tag, payload),
+      tag === "GetDocument" ? held : answering(engine, session)(tag, payload),
     )
     await following(main, (next) =>
       Effect.gen(function* () {
@@ -946,6 +947,7 @@ describe("the window following a session", () => {
         })
         engine.added = task("added")
         held = documentOf(RELOADED, "After", ["greet", "added"])
+        session = { trust: { trusted: true, hash: RELOADED } }
         main.stream("Events", [
           event({ _tag: "DocumentChanged", hash: RELOADED }),
           event({ _tag: "TrustChanged", trust: { trusted: true, hash: RELOADED } }),
