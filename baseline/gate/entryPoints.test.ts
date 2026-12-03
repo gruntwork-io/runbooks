@@ -13,7 +13,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { importGraph } from "../../scripts/import-graph.ts"
 import { E2E_COUNTERPARTS, proofsOf } from "./e2eSpecs.ts"
-import { ENTRIES, GUARDED } from "./fakes.ts"
+import { ENTRIES, GUARDED, SWITCHES } from "./fakes.ts"
 
 /**
  * The gates run as `just` runs them: `bun baseline/gate/<gate>.ts`, a
@@ -202,9 +202,13 @@ describe("bun baseline/gate/fakes.ts", () => {
   it(
     "exits 1 for an entry that imports the fake provider past no guard, naming the entry and the fake, with no other fault",
     async () => {
-      const loaded = [...ENTRIES, ...Object.values(GUARDED).map(({ proof }) => proof.file)].flatMap(
-        (file) => importGraph(ROOT, file).files.map(({ name }) => name),
-      )
+      const loaded = [
+        ...ENTRIES,
+        ...[...Object.values(GUARDED), ...Object.values(SWITCHES)].flatMap(({ entry, proof }) => [
+          ...entry.map(({ file }) => file),
+          proof.file,
+        ]),
+      ].flatMap((file) => importGraph(ROOT, file).files.map(({ name }) => name))
       const root = treeFor(GATE, [...loaded, ...PROOFS_READ])
       const cli = "packages/cli/src/main.ts"
       write(root, {

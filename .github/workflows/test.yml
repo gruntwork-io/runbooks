@@ -304,6 +304,71 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
+  # The rebuilt app as a release packages it, unsigned and as a folder (`just
+  # app-package`): the Playwright specs tagged @packaged against its
+  # executable, and its runbooks-test on fixtures that use the bin and wasm
+  # folders beside it. A packaged app refuses the fake credential providers,
+  # the agent test port, Linux's hardcoded session key and the test trash
+  # folder, so the specs that need them run only in E2E Tests
+  # (e2e/playwright.packaged.config.ts).
+  test-e2e-packaged:
+    name: Packaged E2E Tests
+    needs: stack-tip
+    if: needs.stack-tip.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    # app-package's fetch-boilerplate and fetch-plugins ask for each file up
+    # to 4 times, 5 minutes a try. electron-builder asks for Electron up to
+    # 4 times, 10 minutes a try, again on a 5xx or the CDN's 618, so the job
+    # needs no retry of its own as E2E Tests' install.js does. apt has no
+    # time limit of its own.
+    timeout-minutes: 40
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Package the rebuilt app
+        run: just app-package
+
+      # The specs keep Chromium's sandbox on (e2e/fixtures.ts), and an
+      # unpacked package's chrome-sandbox is the runner user's.
+      - name: Fix the package's chrome-sandbox permissions
+        run: |
+          sudo chown root:root out/linux-unpacked/chrome-sandbox
+          sudo chmod 4755 out/linux-unpacked/chrome-sandbox
+
+      # The libraries Chromium needs, which Electron needs too.
+      - name: Install Playwright system deps
+        timeout-minutes: 10
+        run: bunx playwright install-deps chromium
+
+      - name: Install Xvfb
+        timeout-minutes: 5
+        run: sudo apt-get install -y xvfb
+
+      - name: Run the specs tagged @packaged against the package
+        # As E2E Tests runs them: without -noreset, Xvfb resets when its last
+        # client leaves and closes a launch still connecting (e2e/x-server.ts).
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24 -noreset" just app-test-e2e-packaged
+
+      - name: Run the package's runbooks-test on fixtures
+        if: ${{ !cancelled() }}
+        run: just check-packaged-cli out/linux-unpacked/resources/bin
+
+      - name: Upload Playwright report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-packaged-results
+          path: |
+            e2e/test-results/
+          retention-days: 30
+          if-no-files-found: ignore
+
   # The rebuilt `runbooks test` over every fixture in testdata/, through the
   # baseline gate's fixture runner (baseline/gate/fixtures.ts): it applies the
   # behaviour-change patches to a copy of testdata/ and runs packages/cli from
@@ -506,6 +571,7 @@ jobs:
         test-build,
         test-plugins,
         test-e2e,
+        test-e2e-packaged,
         test-runbooks,
         test-runbooks-app-token,
         baseline-gate,
@@ -524,6 +590,7 @@ jobs:
           BUILD_RESULT: ${{ needs.test-build.result }}
           PLUGINS_RESULT: ${{ needs.test-plugins.result }}
           E2E_RESULT: ${{ needs.test-e2e.result }}
+          PACKAGED_E2E_RESULT: ${{ needs.test-e2e-packaged.result }}
           RUNBOOKS_RESULT: ${{ needs.test-runbooks.result }}
           RUNBOOKS_APP_RESULT: ${{ needs.test-runbooks-app-token.result }}
           BASELINE_GATE_RESULT: ${{ needs.baseline-gate.result }}
@@ -542,7 +609,7 @@ jobs:
             echo "CI failed: the Stack tip job gave run='$TESTED', neither true nor false with a covered-by line."
             exit 1
           fi
-          for result in "$LINT_RESULT" "$UNIT_RESULT" "$BUILD_RESULT" "$PLUGINS_RESULT" "$E2E_RESULT" "$RUNBOOKS_RESULT" "$RUNBOOKS_APP_RESULT" "$BASELINE_GATE_RESULT" "$DOCS_RESULT"; do
+          for result in "$LINT_RESULT" "$UNIT_RESULT" "$BUILD_RESULT" "$PLUGINS_RESULT" "$E2E_RESULT" "$PACKAGED_E2E_RESULT" "$RUNBOOKS_RESULT" "$RUNBOOKS_APP_RESULT" "$BASELINE_GATE_RESULT" "$DOCS_RESULT"; do
             # Each test job runs on run=true alone, so a skipped one is a failure too.
             if [ "$result" != "success" ]; then
               echo "CI failed!"

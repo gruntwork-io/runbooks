@@ -1,0 +1,378 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
+
+/**
+ * release.yml, the workflow that builds a release: what its steps run, and
+ * with which environment, read from the workflow and run with bash.
+ */
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
+/** `value`'s `key`, when `value` is a map. */
+const at = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined)
+
+const ROOT = path.join(import.meta.dir, "..")
+const workflow: unknown = Bun.YAML.parse(
+  readFileSync(path.join(ROOT, ".github/workflows/release.yml"), "utf8"),
+)
+const jobs = at(workflow, "jobs")
+
+/** A job's steps. */
+const stepsOf = (job: string): ReadonlyArray<unknown> => {
+  const steps = at(at(jobs, job), "steps")
+  return Array.isArray(steps) ? steps : []
+}
+
+let scratch = ""
+beforeEach(() => {
+  scratch = mkdtempSync(path.join(tmpdir(), "release-workflow-"))
+})
+afterEach(() => {
+  rmSync(scratch, { recursive: true, force: true })
+})
+
+/** Writes an executable bash script into `dir`. */
+const writeTool = (dir: string, name: string, body: string) => {
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(path.join(dir, name), `#!/usr/bin/env bash\n${body}\n`)
+  chmodSync(path.join(dir, name), 0o755)
+}
+
+describe("Validate Release in release.yml: the released app's data folder", () => {
+  const SCRIPT = ".github/scripts/release/enforce-app-user-data.sh"
+  const CONTRACT = "packages/platform-node/src/mcp/contract.ts"
+  const SHA = "0123456789abcdef0123456789abcdef01234567"
+  const contract = readFileSync(path.join(ROOT, CONTRACT), "utf8")
+  /** contract.ts as it is, with APP_USER_DATA's line set to `value`'s. */
+  const withFolder = (value: string) =>
+    contract.replace(
+      /^export const APP_USER_DATA = .*$/mu,
+      `export const APP_USER_DATA = "${value}"`,
+    )
+  const lineOf = (text: string) =>
+    text.split("\n").findIndex((line) => line.startsWith("export const APP_USER_DATA = ")) + 1
+
+  /**
+   * The guard's script, run as the step runs it, with a `gh` that answers
+   * the API with `answer` (or fails when it is undefined) and records what
+   * it was asked.
+   */
+  const guard = (answer: string | undefined) => {
+    const bin = path.join(scratch, "bin")
+    writeTool(bin, "gh", 'printf \'%s\\n\' "$@" > "$GH_ASKED"\ncat "$GH_ANSWER"')
+    if (answer !== undefined) writeFileSync(path.join(scratch, "answer"), answer)
+    const result = Bun.spawnSync(["bash", path.join(ROOT, SCRIPT), SHA], {
+      cwd: scratch,
+      env: {
+        PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+        GH_TOKEN: "token",
+        GITHUB_REPOSITORY: "o/r",
+        GH_ASKED: path.join(scratch, "asked"),
+        GH_ANSWER: path.join(scratch, "answer"),
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    let asked: ReadonlyArray<string> = []
+    try {
+      asked = readFileSync(path.join(scratch, "asked"), "utf8").trimEnd().split("\n")
+    } catch {
+      // gh was never run.
+    }
+    return { code: result.exitCode, out: result.stdout.toString(), asked }
+  }
+
+  it("runs on the release's commit after its SHA is enforced, and every other job waits on it", () => {
+    const steps = stepsOf("validate")
+    const names = steps.map((step) => at(step, "name"))
+    const index = steps.findIndex((step) => {
+      const run = at(step, "run")
+      return typeof run === "string" && run.includes(SCRIPT)
+    })
+    const step = steps[index]
+    expect({
+      after: index > names.indexOf("Enforce commit SHA target"),
+      ref: at(at(step, "env"), "REF"),
+      token: at(at(step, "env"), "GH_TOKEN"),
+      run: at(step, "run"),
+    }).toEqual({
+      after: true,
+      ref: "${{ steps.resolve.outputs.ref }}",
+      token: "${{ secrets.GITHUB_TOKEN }}",
+      run: `${SCRIPT} "$REF"`,
+    })
+    const needsValidate = Object.entries(isRecord(jobs) ? jobs : {})
+      .filter(([name]) => name !== "validate")
+      .map(([name, job]) => {
+        const needs = at(job, "needs")
+        return {
+          name,
+          waits: needs === "validate" || (Array.isArray(needs) && needs.includes("validate")),
+        }
+      })
+    expect(needsValidate.length).toBeGreaterThan(0)
+    expect(needsValidate.filter(({ waits }) => !waits)).toEqual([])
+  })
+
+  it("reads contract.ts at the release's commit, from GitHub, not the checkout", () => {
+    const { asked } = guard(withFolder("runbooks"))
+    expect(asked).toEqual([
+      "api",
+      "-H",
+      "Accept: application/vnd.github.raw",
+      `repos/o/r/contents/${CONTRACT}?ref=${SHA}`,
+    ])
+  })
+
+  it("passes a commit whose app keeps its data in runbooks, the released app's folder", () => {
+    expect(contract.match(/^export const APP_USER_DATA = "[^"]*"$/gmu)?.length).toBe(1)
+    const { code, out } = guard(withFolder("runbooks"))
+    expect({ code, out }).toEqual({ code: 0, out: expect.stringContaining(SHA) })
+  })
+
+  it("refuses a commit whose app keeps its data in another folder, at its line, saying what to change and why", () => {
+    const text = withFolder("runbooks-rebuild")
+    const { code, out } = guard(text)
+    expect(code).toBe(1)
+    expect(out).toStartWith(`::error file=${CONTRACT},line=${lineOf(text)}::`)
+    for (const part of [
+      'export const APP_USER_DATA = "runbooks-rebuild"',
+      "sessions or settings",
+      'Set APP_USER_DATA to "runbooks"',
+      "e2e/window.spec.ts",
+      "docs/src/content/docs/commands/mcp.mdx",
+      "In the same pull request, remove the notes that say every release stops here",
+      ".claude/skills/release/SKILL.md",
+      "release.yml's header",
+      '"Blocks a release" line in row 6.6 of .more9s/rebuild.md',
+    ])
+      expect({ part, found: out.includes(part) }).toEqual({ part, found: true })
+  })
+
+  it("refuses when it can't read contract.ts, or contract.ts names no APP_USER_DATA", () => {
+    const unread = guard(undefined)
+    expect({ code: unread.code, out: unread.out }).toEqual({
+      code: 1,
+      out: expect.stringContaining(`::error::Could not read ${CONTRACT} at ${SHA}`),
+    })
+    const none = guard(contract.replace(/^export const APP_USER_DATA = .*$/mu, ""))
+    expect({ code: none.code, out: none.out }).toEqual({
+      code: 1,
+      out: expect.stringContaining(
+        `::error file=${CONTRACT}::No release: at ${SHA}, ${CONTRACT} has no line that starts \`export const APP_USER_DATA\``,
+      ),
+    })
+  })
+
+  it("refuses a contract.ts whose one line that starts `export const APP_USER_DATA` isn't the released line exactly", () => {
+    const released = withFolder("runbooks")
+    const line = lineOf(released)
+    const refused = {
+      // A copy of the released line in a comment, the definition another folder.
+      "two lines, one in a comment": `/*\nexport const APP_USER_DATA = "runbooks"\n*/\n${withFolder("runbooks-rebuild")}`,
+      "trailing text": withFolder('runbooks" + "-rebuild'),
+      "a trailing comment": released.replace(
+        'export const APP_USER_DATA = "runbooks"',
+        'export const APP_USER_DATA = "runbooks" // the released folder',
+      ),
+      CRLF: released.replaceAll("\n", "\r\n"),
+      indentation: released.replace(
+        'export const APP_USER_DATA = "runbooks"',
+        '  export const APP_USER_DATA = "runbooks"',
+      ),
+    }
+    const results = Object.entries(refused).map(([name, text]) => {
+      const { code, out } = guard(text)
+      return { name, code, out }
+    })
+    expect(
+      results.map(({ name, code, out }) => ({ name, code, error: out.split("::")[1] })),
+    ).toEqual([
+      { name: "two lines, one in a comment", code: 1, error: `error file=${CONTRACT},line=2` },
+      { name: "trailing text", code: 1, error: `error file=${CONTRACT},line=${line}` },
+      { name: "a trailing comment", code: 1, error: `error file=${CONTRACT},line=${line}` },
+      { name: "CRLF", code: 1, error: `error file=${CONTRACT},line=${line}` },
+      { name: "indentation", code: 1, error: `error file=${CONTRACT}` },
+    ])
+    const said = Object.fromEntries(results.map(({ name, out }) => [name, out]))
+    expect(said["two lines, one in a comment"]).toContain(
+      `has 2 lines that start \`export const APP_USER_DATA\` (lines 2, ${line + 3})`,
+    )
+    expect(said.CRLF).toContain(
+      `${CONTRACT}:${line} has \`export const APP_USER_DATA = "runbooks"\\r\``,
+    )
+    expect(said.indentation).toContain("has no line that starts `export const APP_USER_DATA`")
+  })
+})
+
+describe("Build macOS in release.yml: the signing and notarizing secrets", () => {
+  const PACKAGE = "Package for macOS"
+  const step = stepsOf("build-macos").find((each) => at(each, "name") === PACKAGE)
+  const runOf = at(step, "run")
+  const script = typeof runOf === "string" ? runOf : ""
+  const envOf = at(step, "env")
+  /** The step's env names whose value is a secret. */
+  const SECRETS = Object.entries(isRecord(envOf) ? envOf : {})
+    .filter(([, value]) => typeof value === "string" && value.includes("secrets."))
+    .map(([name]) => name)
+  const fake = (name: string) => `fake-${name}-5f3a`
+
+  /** What electron-builder reads: each signing variable it was given. */
+  const SIGNING = [
+    "CSC_LINK",
+    "CSC_KEY_PASSWORD",
+    "CSC_IDENTITY_AUTO_DISCOVERY",
+    "APPLE_ID",
+    "APPLE_APP_SPECIFIC_PASSWORD",
+    "APPLE_TEAM_ID",
+  ]
+
+  /**
+   * The step's script, run with bash in a folder of its own, its secrets set to
+   * fakes (MACOS_CERTIFICATE to `certificate`), and `just`, `mise` and `env`
+   * standing in to record each call: its arguments and its environment.
+   * `env` then runs the real one on its arguments, so a command it starts
+   * reaches the stand-ins too.
+   */
+  const packageFor = (certificate: string) => {
+    const run = mkdtempSync(path.join(scratch, "run-"))
+    const calls = path.join(run, "calls")
+    const bin = path.join(run, "bin")
+    mkdirSync(calls)
+    mkdirSync(path.join(run, "out"))
+    writeFileSync(path.join(run, "out", "latest-mac.yml"), "version: 0.0.0\n")
+    const record = [
+      'n=$(( $(cat "$CALLS/n" 2>/dev/null || echo 0) + 1 ))',
+      'echo "$n" > "$CALLS/n"',
+      'printf \'%s\\0\' "$(basename "$0")" "$@" > "$CALLS/$n.argv"',
+      '/usr/bin/env > "$CALLS/$n.env"',
+    ].join("\n")
+    writeTool(bin, "just", record)
+    writeTool(bin, "mise", record)
+    writeTool(bin, "env", `${record}\nexec /usr/bin/env "$@"`)
+    const result = Bun.spawnSync(["bash", "-e", "-c", script], {
+      cwd: run,
+      env: {
+        PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+        CALLS: calls,
+        ...Object.fromEntries(SECRETS.map((name) => [name, fake(name)])),
+        MACOS_CERTIFICATE: certificate,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    expect({ code: result.exitCode, err: result.stderr.toString() }).toEqual({ code: 0, err: "" })
+    const count = Number(readFileSync(path.join(calls, "n"), "utf8"))
+    return Array.from({ length: count }, (_, index) => {
+      const argv = readFileSync(path.join(calls, `${index + 1}.argv`), "utf8").split("\0")
+      const env = new Map(
+        readFileSync(path.join(calls, `${index + 1}.env`), "utf8")
+          .split("\n")
+          .flatMap((line) => {
+            const equals = line.indexOf("=")
+            return equals > 0 ? [[line.slice(0, equals), line.slice(equals + 1)] as const] : []
+          }),
+      )
+      const args = argv.slice(0, -1)
+      return { call: args.join(" "), args, env }
+    })
+  }
+
+  /** The step's secrets whose fake value a call's environment holds. */
+  const heldBy = (env: ReadonlyMap<string, string>) =>
+    SECRETS.filter((name) => [...env.values()].some((value) => value.includes(fake(name))))
+  const signingIn = (env: ReadonlyMap<string, string>) =>
+    Object.fromEntries(SIGNING.flatMap((name) => (env.has(name) ? [[name, env.get(name)]] : [])))
+  const isBuilder = (call: string) =>
+    call.startsWith("mise ") && call.includes("npx electron-builder")
+
+  it("holds the signing and notarizing secrets, and no other build step holds one", () => {
+    expect([...SECRETS].sort()).toEqual([
+      "APPLE_APP_SPECIFIC_PASSWORD",
+      "APPLE_ID",
+      "APPLE_TEAM_ID",
+      "MACOS_CERTIFICATE",
+      "MACOS_CERTIFICATE_PASSWORD",
+    ])
+    const holding = ["build-macos", "build-linux", "build-windows"].flatMap((job) =>
+      stepsOf(job)
+        .filter((each) => JSON.stringify(at(each, "env") ?? {}).includes("secrets."))
+        .map((each) => `${job}: ${String(at(each, "name"))}`),
+    )
+    expect(holding).toEqual([`build-macos: ${PACKAGE}`])
+  })
+
+  it("gives them to electron-builder alone, so cli-build and every other command runs without them", () => {
+    const calls = packageFor(fake("MACOS_CERTIFICATE"))
+    expect(calls.filter(({ call }) => call.startsWith("just cli-build")).length).toBe(2)
+    expect(
+      calls
+        .filter(({ call }) => !isBuilder(call))
+        .map(({ call, env }) => ({ call, held: heldBy(env) }))
+        .filter(({ held }) => held.length > 0),
+    ).toEqual([])
+    const builder = calls.filter(({ call }) => isBuilder(call))
+    expect(builder.length).toBe(2)
+    for (const { env } of builder)
+      expect(signingIn(env)).toEqual({
+        CSC_LINK: fake("MACOS_CERTIFICATE"),
+        CSC_KEY_PASSWORD: fake("MACOS_CERTIFICATE_PASSWORD"),
+        APPLE_ID: fake("APPLE_ID"),
+        APPLE_APP_SPECIFIC_PASSWORD: fake("APPLE_APP_SPECIFIC_PASSWORD"),
+        APPLE_TEAM_ID: fake("APPLE_TEAM_ID"),
+      })
+  })
+
+  it("passes no secret as a command's argument, which any process on the runner could read in the process list", () => {
+    for (const certificate of [fake("MACOS_CERTIFICATE"), ""]) {
+      const calls = packageFor(certificate)
+      expect(calls.filter(({ call }) => isBuilder(call)).length).toBe(2)
+      expect(
+        calls
+          .map(({ call, args }) => ({
+            call,
+            held: SECRETS.filter((name) => args.some((arg) => arg.includes(fake(name)))),
+          }))
+          .filter(({ held }) => held.length > 0),
+      ).toEqual([])
+    }
+  })
+
+  it("with no certificate, has electron-builder sign nothing and still hands no other command a secret", () => {
+    const calls = packageFor("")
+    expect(
+      calls
+        .filter(({ call }) => !isBuilder(call))
+        .map(({ call, env }) => ({ call, held: heldBy(env) }))
+        .filter(({ held }) => held.length > 0),
+    ).toEqual([])
+    for (const { env } of calls.filter(({ call }) => isBuilder(call)))
+      expect(signingIn(env)).toEqual({
+        CSC_IDENTITY_AUTO_DISCOVERY: "false",
+        APPLE_ID: fake("APPLE_ID"),
+        APPLE_APP_SPECIFIC_PASSWORD: fake("APPLE_APP_SPECIFIC_PASSWORD"),
+        APPLE_TEAM_ID: fake("APPLE_TEAM_ID"),
+      })
+  })
+
+  it("runs each package's runbooks-test in a step with no secret, the macOS one on the arm64 package the runner can run", () => {
+    const checks = Object.keys(isRecord(jobs) ? jobs : {}).flatMap((job) =>
+      stepsOf(job).flatMap((each) => {
+        const run = at(each, "run")
+        if (typeof run !== "string" || !/\bjust check-packaged-cli\b/u.test(run)) return []
+        return [{ job, env: at(each, "env"), run }]
+      }),
+    )
+    expect(checks.map(({ job }) => job).sort()).toEqual([
+      "build-linux",
+      "build-macos",
+      "build-windows",
+    ])
+    for (const { job, env } of checks) expect({ job, env }).toEqual({ job, env: undefined })
+    expect(checks.find(({ job }) => job === "build-macos")?.run).toContain(
+      "just check-packaged-cli out/mac-arm64/",
+    )
+  })
+})

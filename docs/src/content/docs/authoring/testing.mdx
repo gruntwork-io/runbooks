@@ -7,7 +7,7 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
 
 A runbook test runs the runbook's blocks from the command line and checks their results. You describe the test cases in a `runbook_test.yml` file next to `runbook.mdx`, then run `runbooks test /path/to/runbook`, or `runbooks test ./...` for every runbook under the current directory. Tests run locally or in CI.
 
-`runbooks test` runs each test case on the engine the app runs, in its own process. From a checkout of the [Runbooks repository](https://github.com/gruntwork-io/runbooks), run `bun install` and `just fetch-boilerplate` once, then run it from source with `bun packages/cli/src/main.ts test`. This page writes it as `runbooks test`. A `runbooks-test` name for it is planned, once a build compiles it: today nothing compiles `packages/cli`. The [command line reference](/commands/cli-reference/#runbooks-test) lists its flags and variables.
+`runbooks test` runs each test case on the engine the app runs, in its own process. From a checkout of the [Runbooks repository](https://github.com/gruntwork-io/runbooks), run `bun install`, `just fetch-boilerplate` and `just fetch-plugins` once, then run it from source with `bun packages/cli/src/main.ts test`. This page writes it as `runbooks test`. `just cli-build` compiles it into `resources/bin/runbooks-test`, which runs without Bun. A packaged app holds that file in its `bin` folder, such as `Runbooks.app/Contents/Resources/bin/runbooks-test` on macOS, and `runbooks-test test` there is `runbooks test`. The [command line reference](/commands/cli-reference/#runbooks-test) lists its flags and variables.
 
 ## Quick start
 

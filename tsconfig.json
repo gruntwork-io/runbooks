@@ -5,6 +5,7 @@
     { "path": "./baseline" },
     { "path": "./scripts/plugins" },
     { "path": "./scripts/boilerplate" },
+    { "path": "./scripts/cli" },
     { "path": "./scripts/docs" },
     { "path": "./scripts/source" },
     { "path": "./scripts/test-files" },

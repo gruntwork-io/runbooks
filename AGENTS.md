@@ -37,7 +37,7 @@ The other folders:
 
 ## The old tree
 
-The released app's folders, electron, src, cli, web and test at the repository's root, are deleted (work product 6.5 in [the rebuild's index](.more9s/rebuild.md)). The new tree's TLS tests read their fixtures from `testdata/test-fixtures/tls/`, which `scripts/gen-tls-fixtures.sh` writes. A release run stops at once until the packaging row (6.6) of the rebuild's index packages the rebuilt app (`.github/workflows/release.yml`).
+The released app's folders, electron, src, cli, web and test at the repository's root, are deleted (work product 6.5 in [the rebuild's index](.more9s/rebuild.md)). The new tree's TLS tests read their fixtures from `testdata/test-fixtures/tls/`, which `scripts/gen-tls-fixtures.sh` writes.
 
 `baseline/` names old tests and code: each old spec with the new specs that cover it (`baseline/gate/e2eSpecs.ts`; `baseline/baseline.ts` and `baseline/gate/e2eSpecs.test.ts` name the old specs too), each old security test with the new test that ports it (`baseline/security-tests.ts`), and each behaviour the rebuild changed (`baseline/behaviour-changes.ts`, with its patches in `baseline/behaviour-changes/`). Their old paths are data there, naming what was ported. A comment may cite where a port came from.
 
@@ -70,6 +70,9 @@ Read `node_modules/effect/AGENTS.md` before writing Effect code.
 | `just app-dev` | Start the rebuilt app, its page from Vite's dev server |
 | `just app-build` | Build the rebuilt app into app-out |
 | `just app-test-e2e` | Build the rebuilt app and run its Playwright specs |
+| `just cli-build` | Compile the `runbooks` CLI into `resources/bin/runbooks-test` |
+| `just app-package` | Package the rebuilt app for this host into out/, unsigned, as a folder |
+| `just app-test-e2e-packaged`, `just check-packaged-cli <bin_dir>` | Run the specs tagged `@packaged`, and the package's compiled CLI, against that package: CI's Packaged E2E Tests |
 | `just test-unit` | Run every bun test file but `docs/`'s and Playwright's specs: CI's unit tests |
 | `bun packages/cli/src/main.ts test <path>` | Run a runbook's tests; `<path>/...` runs every runbook under a folder |
 | `just gate-fixtures` | Run the baseline's fixtures through the rebuilt `runbooks test` |
@@ -152,6 +155,7 @@ Maximize real code paths. Mock only at true boundaries. Prioritize coverage by r
 
 - **Unit**: `just test-unit` runs `just fetch-boilerplate`, then every bun test file but `docs/`'s (`just test-docs`) and Playwright's specs, as CI's unit job does, so a new folder's tests run with no change. For one folder: `bun test blocks/command`. A test that runs the vendored boilerplate, such as the template blocks' or `baseline/step3Fixtures.test.ts`, needs `just fetch-boilerplate` to have run once: `bun test scripts baseline` on a fresh clone fails 8 tests without it. The window's and the kit's tests run under bun with a page from `packages/ui/src/test-dom.ts`.
 - **E2E**: `just app-test-e2e` builds the app and runs `e2e/` with `e2e/playwright.config.ts`. A spec runs against the build, not the source: after a change, `just app-build` before `bunx playwright test --config e2e/playwright.config.ts <spec>`.
+- **Packaged E2E**: `just app-package`, then `just app-test-e2e-packaged`, runs the specs tagged `@packaged` or `@packaged-only` against the package (`e2e/playwright.packaged.config.ts`), as CI's Packaged E2E Tests does. Tag a test or a describe with `{ tag: "@packaged" }` to run it there as well as in E2E Tests, or `{ tag: "@packaged-only" }` for what only a packaged app does, which E2E Tests leaves out. A packaged app ignores the fake credential providers, `RUNBOOKS_TEST_AGENT_PORT`, `RUNBOOKS_TEST_INSECURE_SESSION_KEY` and `RUNBOOKS_TEST_TRASH_DIR`, and its launch's `output()` throws, so a test that needs one of those stays untagged. `e2e/packagedSelection.test.ts` lists the tagged tests: add a new one there.
 - **Runbook tests**: `bun packages/cli/src/main.ts test <path>`. Each block's testdata runs in the unit and e2e tests above; `just gate-fixtures` runs the baseline's fixtures, as CI's runbook test job does. Credential blocks sign in through the plugins `just fetch-plugins` fetches.
 - **Test files**: every runbook under `blocks/<name>/testdata/` has its test file, which `blocks/index.test.ts` checks. `testdata/` holds the baseline's 39 fixtures, 38 frozen and kitchen-sink: `baseline/baseline.test.ts` fails when one is gone or a test file appears anywhere else under `testdata/`. No check requires a runbook there to have one, and five have none. A new fixture goes in its block's testdata.
 - **Baseline gate**: `just gate-e2e-specs`, `just gate-fakes`, `just gate-toy-block-count` and `just gate-toy-block`, in CI's baseline gate job.

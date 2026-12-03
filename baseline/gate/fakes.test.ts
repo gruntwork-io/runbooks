@@ -19,6 +19,7 @@ import {
   proofRuns,
   realPickersOf,
   staleLinesOf,
+  SWITCHES,
   testCaseIn,
   verdictOf,
 } from "./fakes.ts"
@@ -165,6 +166,32 @@ describe("the fakes gate's proofs", () => {
     expect(proofHolds(proof("trusts the CA", "expect(on(false)).toBe(true)"), () => wrapped)).toBe(
       false,
     )
+  })
+
+  it("hold in a test case whose title starts on the line after its call, before its details", () => {
+    const tagged = [
+      "test(",
+      '  "trusts the CA (the system one)",',
+      '  { tag: "@packaged" },',
+      "  async ({ launch }) => {",
+      "    expect(on(true)).toBe(false)",
+      "  },",
+      ")",
+      "",
+      'test("removes it", async () => {',
+      "  expect(on(false)).toBe(true)",
+      "})",
+    ].join("\n")
+    const title = "trusts the CA (the system one)"
+    expect(proofHolds(proof(title, "expect(on(true)).toBe(false)"), () => tagged)).toBe(true)
+    expect(proofHolds(proof(title, "expect(on(false)).toBe(true)"), () => tagged)).toBe(false)
+    // bun's it( too.
+    const itTagged = tagged
+      .replace("test(\n", "it(\n")
+      .replace('test("removes it"', 'it("removes it"')
+    expect(itTagged).toStartWith("it(\n")
+    expect(proofHolds(proof(title, "expect(on(true)).toBe(false)"), () => itTagged)).toBe(true)
+    expect(proofHolds(proof(title, "expect(on(false)).toBe(true)"), () => itTagged)).toBe(false)
   })
 
   it("don't hold for a line after the test case's call closes: a describe's hook after it", () => {
@@ -420,7 +447,7 @@ describe("the fakes gate's scanner", () => {
   it("reads every file the gates read, each TypeScript, not TSX, with no fault", () => {
     const files = [
       ...new Set([
-        ...Object.values(GUARDED).flatMap((guard) => [
+        ...[...Object.values(GUARDED), ...Object.values(SWITCHES)].flatMap((guard) => [
           ...guard.entry.map((entry) => entry.file),
           guard.proof.file,
         ]),
@@ -480,7 +507,7 @@ describe("the fakes gate's verdict", () => {
     "unread.ts": 'engine({\n  dev: isDev,\n  at: "open\n})',
   }
 
-  it("names an importer past no guard, an entry with no real provider, a computed import and each stale line, a proof made twice among them", () => {
+  it("names an importer past no guard, an entry with no real provider, a computed import and each stale line, a proof made twice among them, and each stale switch, which no importer need load", () => {
     const verdict = verdictOf(
       {
         importers: [
@@ -517,6 +544,11 @@ describe("the fakes gate's verdict", () => {
           "unread.ts": { ...guard, entry: [{ ...guard.entry[0]!, file: "unread.ts" }] },
           "gone.ts": guard,
         },
+        switches: {
+          "on.ts": guard,
+          "told-switch.ts": { ...guard, entry: [{ ...guard.entry[0]!, file: "told.ts" }] },
+          "named-switch.ts": { ...guard, proof: { ...guard.proof, file: "named.test.ts" } },
+        },
         computed: { "wasm.ts": "the wasm", "old.ts": "was here" },
       },
       (file) => texts[file] ?? "",
@@ -549,6 +581,13 @@ describe("the fakes gate's verdict", () => {
         },
         { file: "gone.ts", why: "no entry loads a fake through it" },
       ],
+      staleSwitches: [
+        { file: "told-switch.ts", why: "told.ts's engine(…) no longer passes `dev: isDev,`" },
+        {
+          file: "named-switch.ts",
+          why: 'named.test.ts\'s "is dev only" no longer asserts `expect(devOn(true)).toBe(false)`',
+        },
+      ],
       noReal: ["cli.ts"],
       computed: ["new.ts: import(where)"],
       staleComputed: ["old.ts"],
@@ -557,7 +596,14 @@ describe("the fakes gate's verdict", () => {
 })
 
 describe("the fakes gate's exit and stale lines", () => {
-  const none = { unguarded: [], staleGuards: [], noReal: [], computed: [], staleComputed: [] }
+  const none = {
+    unguarded: [],
+    staleGuards: [],
+    staleSwitches: [],
+    noReal: [],
+    computed: [],
+    staleComputed: [],
+  }
 
   it("exits 1 on a failure of each kind alone, and 0 with none", () => {
     expect(exitCodeOf(none)).toBe(0)
@@ -566,22 +612,25 @@ describe("the fakes gate's exit and stale lines", () => {
       [
         { unguarded: [importer] },
         { staleGuards: [{ file: "a.ts", why: "no entry loads a fake through it" }] },
+        { staleSwitches: [{ file: "a.ts", why: "main.ts no longer passes `on: isDev,`" }] },
         { noReal: ["main.ts"] },
         { computed: ["a.ts: import(where)"] },
         { staleComputed: ["a.ts"] },
       ].map((one) => exitCodeOf({ ...none, ...one })),
-    ).toEqual([1, 1, 1, 1, 1])
+    ).toEqual([1, 1, 1, 1, 1, 1])
   })
 
-  it("prints each stale guard, then each stale computed import, on a line of its own", () => {
+  it("prints each stale guard, then each stale switch, then each stale computed import, on a line of its own", () => {
     expect(
       staleLinesOf({
         ...none,
         staleGuards: [{ file: "engine.ts", why: "no entry loads a fake through it" }],
+        staleSwitches: [{ file: "trash.ts", why: "main.ts no longer passes `on: isDev,`" }],
         staleComputed: ["loader.ts"],
       }),
     ).toEqual([
       "STALE GUARD engine.ts: no entry loads a fake through it",
+      "STALE SWITCH trash.ts: main.ts no longer passes `on: isDev,`",
       "STALE COMPUTED loader.ts: no entry loads it with a computed import()",
     ])
   })
@@ -601,7 +650,7 @@ describe("the fakes in this tree", () => {
     const all = ENTRIES.flatMap((entry) => importersOf(ROOT, entry, fakes))
     const verdict = verdictOf(
       { importers: all, real: {}, computed: {} },
-      { guarded: GUARDED, computed: {} },
+      { guarded: GUARDED, switches: {}, computed: {} },
       textIn(ROOT),
       (proof) => proofRuns(ROOT, proof),
     )
@@ -609,11 +658,26 @@ describe("the fakes in this tree", () => {
     expect(verdict.staleGuards).toEqual([])
   })
 
+  it("leave the app's test-only switches off in a packaged app: main passes each `app.isPackaged`, and each proof holds and runs", () => {
+    expect(Object.values(SWITCHES).map(({ guard }) => guard)).toEqual([
+      "insecureSessionKeyOn",
+      "agentPort",
+      "testTrashFolderOn",
+    ])
+    const verdict = verdictOf(
+      { importers: [], real: {}, computed: {} },
+      { guarded: {}, switches: SWITCHES, computed: {} },
+      textIn(ROOT),
+      (proof) => proofRuns(ROOT, proof),
+    )
+    expect(verdict.staleSwitches).toEqual([])
+  })
+
   it("leave each entry no computed import() but those COMPUTED names", () => {
     const computed = Object.assign({}, ...ENTRIES.map((entry) => computedIn(ROOT, entry)))
     const verdict = verdictOf(
       { importers: [], real: {}, computed },
-      { guarded: {}, computed: COMPUTED },
+      { guarded: {}, switches: {}, computed: COMPUTED },
       textIn(ROOT),
       () => true,
     )

@@ -62,9 +62,12 @@ bun install
 
 # Build the app into app-out/
 just app-build
+
+# Package it for this machine into out/, unsigned and as a folder
+just app-package
 ```
 
-Nothing packages the app for distribution yet, until packaging is ported to the rebuilt app.
+The release workflow (`.github/workflows/release.yml`) builds the installers: macOS's, signed and notarized when its `MACOS_CERTIFICATE` secret is set, and Linux's and Windows', which aren't signed.
 
 ## Development
 

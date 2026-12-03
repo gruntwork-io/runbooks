@@ -917,8 +917,11 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/launch.spec.ts",
         test: "again with a runbook's path, from another folder, shows that runbook in the first window",
-        asserts:
-          'await expect(page.getByRole("heading", { level: 1, name: "Command, end to end" })).toBeVisible()',
+        asserts: [
+          "await expect(",
+          'page.getByRole("heading", { level: 1, name: "Command, end to end" }),',
+          ").toBeVisible()",
+        ].join("\n"),
       },
     ],
     uncovered: [

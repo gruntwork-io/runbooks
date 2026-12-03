@@ -30,6 +30,12 @@
  *   proof doesn't say which, or doesn't run as exactly one test that
  *   passes (`bun test -t`); or the scanner can't read the entry's file or
  *   the proof's as the parser would (`faultsOf`).
+ *
+ * It holds the app's other test-only switches (`SWITCHES`: the session
+ * key, the agent port and the trash folder, each read from the environment
+ * only in an app that is not packaged) the same way, failing while main no
+ * longer passes one `app.isPackaged` as it says, or the proof that a
+ * packaged app ignores the environment no longer holds or runs.
  */
 import { spawnSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
@@ -136,6 +142,64 @@ export const GUARDED: Readonly<Record<string, Guard>> = {
       asserts: "expect(await describeAws(providersOf(runbooks)[command])).toMatchObject({",
     },
     why: "as the app's dev mode: only a runbooks run from source by Bun, not compiled, with RUNBOOKS_FAKE_CREDENTIALS=1, for the tests whose runbooks sign in with the fakes' logins",
+  },
+}
+
+/**
+ * The app's other test-only switches, each by the file that defines its
+ * guard: each reads a variable from the environment only in an app that
+ * is not packaged, deciding from what main passes it. As with GUARDED, no
+ * test runs main, so a main that passes `false` would pass every test and
+ * turn the switch on in a shipped app.
+ */
+export const SWITCHES: Readonly<Record<string, Guard>> = {
+  "packages/app-main/src/sessionCipher.ts": {
+    guard: "insecureSessionKeyOn",
+    entry: [
+      {
+        file: "packages/app-main/src/main.ts",
+        passes: ["const insecureKey = insecureSessionKeyOn(app.isPackaged, processEnvironment)"],
+      },
+    ],
+    proof: {
+      file: "packages/app-main/src/sessionCipher.test.ts",
+      test: "asks for the hardcoded key only unpackaged, when RUNBOOKS_TEST_INSECURE_SESSION_KEY=1 asks",
+      asserts: "expect(insecureSessionKeyOn(true, on)).toBe(false)",
+    },
+    why: "RUNBOOKS_TEST_INSECURE_SESSION_KEY=1 encrypts sessions with the key Chromium hardcodes where Linux has no secret service, so Linux CI's e2e can resume one",
+  },
+  "packages/app-main/src/agentAccess.ts": {
+    guard: "agentPort",
+    entry: [
+      {
+        file: "packages/app-main/src/main.ts",
+        call: "serveAgentAccess",
+        passes: ["port: agentPort(app.isPackaged, processEnvironment),"],
+      },
+    ],
+    proof: {
+      file: "packages/app-main/src/agentAccess.test.ts",
+      test: "is DEFAULT_PORT in a packaged app, whatever its environment names",
+      asserts: 'expect(agentPort(true, { [TEST_PORT_VARIABLE]: "0" })).toBe(DEFAULT_PORT)',
+    },
+    why: "RUNBOOKS_TEST_AGENT_PORT moves agent access off its port, so tests on one machine don't collide",
+  },
+  "packages/app-main/src/sessions/trash.ts": {
+    guard: "testTrashFolderOn",
+    entry: [
+      {
+        file: "packages/app-main/src/main.ts",
+        call: "appTrash",
+        passes: ["testTrashFolderOn(app.isPackaged, processEnvironment),"],
+      },
+    ],
+    proof: {
+      file: "packages/app-main/src/sessions/trash.test.ts",
+      test: "is RUNBOOKS_TEST_TRASH_DIR only in an app that is not packaged",
+      asserts:
+        'expect(testTrashFolderOn(true, { RUNBOOKS_TEST_TRASH_DIR: "/tmp/trash" })).toBeUndefined()',
+    },
+    why: "RUNBOOKS_TEST_TRASH_DIR takes a deleted session's folders in place of the system's trash, for e2e runs",
   },
 }
 
@@ -404,11 +468,14 @@ export const spanOf = (code: Code, span: Span | undefined): Code =>
  * Where the test case `name` is in `code`: from its call, after its
  * first letter, to the parenthesis that closes the call (`closing`), so
  * neither a describe nor a helper after it is in it. Its title is looked
- * for outside a comment, its end in the code.
+ * for outside a comment, its end in the code. The title may start on the
+ * line after the call's `(`, as oxfmt prints a call that passes details
+ * (`{ tag: "@packaged" }`) between the title and the test.
  */
 export function caseIn(code: Code, name: string): Span | undefined {
-  const start = [`it("${name}"`, `test("${name}"`]
-    .map((opening) => code.text.indexOf(opening))
+  const title = name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
+  const start = [`it\\(\\s*"${title}"`, `test\\(\\s*"${title}"`]
+    .map((opening) => code.text.search(new RegExp(opening, "u")))
     .find((at) => at >= 0)
   if (start === undefined) return undefined
   return { start: start + 1, end: closing(code.code, code.code.indexOf("(", start)) }
@@ -604,6 +671,8 @@ export interface Verdict {
   readonly unguarded: ReadonlyArray<Importer>
   /** GUARDED files whose guard no longer stands, and why (`staleness`). */
   readonly staleGuards: ReadonlyArray<{ readonly file: string; readonly why: string }>
+  /** SWITCHES files whose guard no longer stands, and why (`staleness`). */
+  readonly staleSwitches: ReadonlyArray<{ readonly file: string; readonly why: string }>
   /** Entries that pick no real provider. */
   readonly noReal: ReadonlyArray<string>
   /** Computed `import()`s COMPUTED does not name, as "file: argument". */
@@ -620,6 +689,7 @@ export function verdictOf(
   },
   allowed: {
     readonly guarded: Readonly<Record<string, Guard>>
+    readonly switches: Readonly<Record<string, Guard>>
     readonly computed: Readonly<Record<string, string>>
   },
   textOf: (file: string) => string,
@@ -630,6 +700,11 @@ export function verdictOf(
     staleGuards: Object.entries(allowed.guarded).flatMap(([file, guard]) => {
       const loaded = found.importers.some(({ importer }) => importer === file)
       const why = staleness(guard, loaded, textOf, ran)
+      return why === undefined ? [] : [{ file, why }]
+    }),
+    // main passes each switch its guard's decision, so no import graph says whether it is loaded.
+    staleSwitches: Object.entries(allowed.switches).flatMap(([file, guard]) => {
+      const why = staleness(guard, true, textOf, ran)
       return why === undefined ? [] : [{ file, why }]
     }),
     noReal: Object.entries(found.real)
@@ -648,6 +723,7 @@ export function verdictOf(
 const failuresOf = (verdict: Verdict): number =>
   verdict.unguarded.length +
   verdict.staleGuards.length +
+  verdict.staleSwitches.length +
   verdict.noReal.length +
   verdict.computed.length +
   verdict.staleComputed.length
@@ -655,15 +731,23 @@ const failuresOf = (verdict: Verdict): number =>
 /** The gate's exit code: 1 with any failure in the verdict, of any of its kinds, and 0 with none. */
 export const exitCodeOf = (verdict: Verdict): 0 | 1 => (failuresOf(verdict) === 0 ? 0 : 1)
 
-/** The lines the gate prints for each GUARDED and COMPUTED file that no longer stands. */
+/** The lines the gate prints for each GUARDED, SWITCHES and COMPUTED file that no longer stands. */
 export const staleLinesOf = (verdict: Verdict): ReadonlyArray<string> => [
   ...verdict.staleGuards.map(({ file, why }) => `STALE GUARD ${file}: ${why}`),
+  ...verdict.staleSwitches.map(({ file, why }) => `STALE SWITCH ${file}: ${why}`),
   ...verdict.staleComputed.map(
     (file) => `STALE COMPUTED ${file}: no entry loads it with a computed import()`,
   ),
 ]
 
 const chainOf = ({ via, importer }: Importer) => [...via, importer].join(" > ")
+const passesOf = (guard: Guard) =>
+  guard.entry
+    .map(
+      (entry) =>
+        `${entry.file}${entry.call === undefined ? "" : `'s ${entry.call}(…)`} passes ${entry.passes.map((text) => `\`${text}\``).join(", ")}`,
+    )
+    .join("; ")
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 function main(): number {
@@ -674,15 +758,18 @@ function main(): number {
     real: Object.fromEntries(ENTRIES.map((entry) => [entry, realPickersOf(ROOT, entry, fakes)])),
     computed: Object.assign({}, ...ENTRIES.map((entry) => computedIn(ROOT, entry))),
   }
-  const verdict = verdictOf(found, { guarded: GUARDED, computed: COMPUTED }, textOf, (proof) =>
-    proofRuns(ROOT, proof),
+  const verdict = verdictOf(
+    found,
+    { guarded: GUARDED, switches: SWITCHES, computed: COMPUTED },
+    textOf,
+    (proof) => proofRuns(ROOT, proof),
   )
   for (const importer of found.importers) {
     const guard = GUARDED[importer.importer]
     console.log(
       guard === undefined
         ? `UNGUARDED ${importer.entry} loads ${importer.fakes.join(", ")} through ${chainOf(importer)}`
-        : `GUARDED ${importer.entry} loads ${importer.fakes.join(", ")} through ${chainOf(importer)}, behind ${guard.guard}: ${guard.why} (${guard.entry.map((entry) => `${entry.file}${entry.call === undefined ? "" : `'s ${entry.call}(…)`} passes ${entry.passes.map((text) => `\`${text}\``).join(", ")}`).join("; ")}; ${guard.proof.file}: "${guard.proof.test}")`,
+        : `GUARDED ${importer.entry} loads ${importer.fakes.join(", ")} through ${chainOf(importer)}, behind ${guard.guard}: ${guard.why} (${passesOf(guard)}; ${guard.proof.file}: "${guard.proof.test}")`,
     )
   }
   for (const [entry, pickers] of Object.entries(found.real))
@@ -691,12 +778,16 @@ function main(): number {
         ? `NO REAL PROVIDERS ${entry}: no file it loads, but the fakes, picks ${REAL.name} (${REAL.module})`
         : `REAL ${entry} picks ${REAL.name} in ${pickers.join(", ")}`,
     )
+  for (const [file, guard] of Object.entries(SWITCHES))
+    console.log(
+      `SWITCH ${file}'s ${guard.guard}: ${guard.why}; off in a packaged app (${passesOf(guard)}; ${guard.proof.file}: "${guard.proof.test}")`,
+    )
   for (const line of verdict.computed)
     console.log(`COMPUTED IMPORT ${line}: the import graph can't follow it`)
   for (const line of staleLinesOf(verdict)) console.log(line)
   const failures = failuresOf(verdict)
   console.log(
-    `${ENTRIES.length} entries that run blocks: ${count(new Set(verdict.unguarded.map(({ entry }) => entry)).size, "loads", "load")} a fake past no guard, ${count(verdict.noReal.length, "picks", "pick")} no real provider; ${failures} failures in all.`,
+    `${ENTRIES.length} entries that run blocks: ${count(new Set(verdict.unguarded.map(({ entry }) => entry)).size, "loads", "load")} a fake past no guard, ${count(verdict.noReal.length, "picks", "pick")} no real provider; ${count(Object.keys(SWITCHES).length, "test-only switch", "test-only switches")}, ${verdict.staleSwitches.length} stale; ${failures} failures in all.`,
   )
   return exitCodeOf(verdict)
 }

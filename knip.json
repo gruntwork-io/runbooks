@@ -3,6 +3,7 @@
   "entry": [
     "scripts/*.ts",
     "scripts/plugins/lock.ts",
+    "scripts/cli/compile.ts",
     "scripts/docs/write-props-tables.ts",
     "scripts/docs/site-pages.ts",
     ".github/scripts/**/*.mjs",
@@ -37,6 +38,6 @@
     "config": ["electron.vite.app.config.ts"]
   },
   "playwright": {
-    "config": ["e2e/playwright.config.ts"]
+    "config": ["e2e/playwright.config.ts", "e2e/playwright.packaged.config.ts"]
   }
 }

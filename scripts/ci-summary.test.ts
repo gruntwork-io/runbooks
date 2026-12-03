@@ -155,7 +155,7 @@ describe("CI Summary in test.yml", () => {
   })
 
   it("fails a tested run when any one job failed, was cancelled or was skipped", () => {
-    expect(RESULTS.length).toBe(9)
+    expect(RESULTS.length).toBe(10)
     for (const name of RESULTS)
       // Skipped too: each test job's only condition is run=true, so a tested run skips none.
       for (const result of ["failure", "cancelled", "skipped"])
@@ -206,5 +206,51 @@ describe("Baseline Gate in test.yml", () => {
           if: at(step, "if"),
           continueOnError: at(step, "continue-on-error"),
         }).toEqual({ gate, if: "${{ !cancelled() }}", continueOnError: undefined })
+  })
+})
+
+describe("Packaged E2E Tests in test.yml", () => {
+  const job = at(at(workflow, "jobs"), "test-e2e-packaged")
+  const stepsOfJob = at(job, "steps")
+  const steps: ReadonlyArray<unknown> = Array.isArray(stepsOfJob) ? stepsOfJob : []
+  const specs = steps.findIndex((step) => {
+    const command = at(step, "run")
+    return (
+      typeof command === "string" && /(?:^|\s)just app-test-e2e-packaged(?![\w-])/mu.test(command)
+    )
+  })
+
+  it("runs the specs under xvfb, its X server kept from resetting as E2E Tests' is", () => {
+    const command = String(at(steps[specs], "run"))
+    expect({
+      wrapper: command.split(" ")[0],
+      serverArgs: (/--server-args="([^"]*)"/u.exec(command)?.[1] ?? "").split(" "),
+    }).toEqual({ wrapper: "xvfb-run", serverArgs: expect.arrayContaining(["-noreset"]) })
+  })
+
+  it("runs the package's runbooks-test and uploads the report even when the specs failed", () => {
+    expect(specs).toBeGreaterThan(0)
+    const after = steps.slice(specs + 1)
+    expect(after.map((step) => String(at(step, "run") ?? at(step, "uses")))).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/^just check-packaged-cli /u),
+        expect.stringMatching(/^actions\/upload-artifact@/u),
+      ]),
+    )
+    for (const step of after)
+      expect({ step: at(step, "name"), if: at(step, "if") }).toEqual({
+        step: at(step, "name"),
+        if: "${{ !cancelled() }}",
+      })
+  })
+
+  it("fails the job, and so CI Summary, when any step fails: no step or job continues on error", () => {
+    expect(at(job, "continue-on-error")).toBeUndefined()
+    expect(steps.length).toBeGreaterThan(specs)
+    for (const step of steps)
+      expect({ step: at(step, "name"), continueOnError: at(step, "continue-on-error") }).toEqual({
+        step: at(step, "name"),
+        continueOnError: undefined,
+      })
   })
 })

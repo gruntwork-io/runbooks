@@ -178,8 +178,11 @@ gate-toy-block *flags: fetch-boilerplate
     mise x bun -- bun baseline/gate/toyBlock.ts run {{flags}}
 
 # Check that each entry that runs blocks picks the real credential providers
-# and loads the fake ones only behind a guard (baseline/gate/fakes.ts).
-# Exits 1, naming each entry and the imports to the file, while one does not.
+# and loads the fake ones only behind a guard, and that the app's main
+# process passes `app.isPackaged` to its test-only switches (the session key,
+# the agent port, the trash folder), so a packaged app ignores them
+# (baseline/gate/fakes.ts). Exits 1, naming each entry and the imports to the
+# file, or the switch, while one does not.
 gate-fakes:
     mise x bun -- bun baseline/gate/fakes.ts
 
@@ -236,6 +239,32 @@ check: lint fmt-check knip typecheck
 app-build:
     mise x node -- npx electron-vite build -c electron.vite.app.config.ts
 
+# Compile the `runbooks` CLI (packages/cli) into one executable that runs
+# without Bun, resources/bin/runbooks-test (runbooks-test.exe for Windows),
+# with scripts/cli/compile.ts. electron-builder's extraResources ships it in
+# the packaged app's bin folder, beside the boilerplate CLI and the plugins
+# it runs. Defaults to the host os/arch; the release cross-compiles, as
+# fetch-boilerplate takes them: `just cli-build darwin amd64`.
+#
+# Compile the `runbooks` CLI into resources/bin/runbooks-test
+cli-build $target_os="" $target_arch="":
+    mise x bun -- bun scripts/cli/compile.ts ${target_os:+--os "$target_os"} ${target_arch:+--arch "$target_arch"}
+
+# The compiled CLI's file name in a bin folder (cli-build).
+runbooks_test := "runbooks-test" + if os() == "windows" { ".exe" } else { "" }
+
+# Run a packaged app's `runbooks`, runbooks-test in its bin folder (bin_dir,
+# such as out/linux-unpacked/resources/bin), on fixtures that need what the
+# package holds beside it: Template's and TemplateInline's render with the
+# boilerplate CLI and the WASM worker, and AwsAuth's "nothing to find" runs
+# the AWS plugin, here with no AWS_ variable to find. Exits 1 when a test
+# fails. A compiled `runbooks` never signs in against the fakes.
+#
+# Run a packaged app's runbooks-test on fixtures that use its bin and wasm folders
+check-packaged-cli $bin_dir:
+    "$bin_dir/{{runbooks_test}}" test blocks/template/testdata/generate blocks/template-inline/testdata/preview
+    env $(env | sed -n 's/^\(AWS_[A-Za-z0-9_]*\)=.*/-u \1/p') "$bin_dir/{{runbooks_test}}" test --test "nothing to find" blocks/aws-auth/testdata/detect
+
 # Start the rebuilt app in dev mode, its page from Vite's dev server (HMR), under the window's CSP.
 # It fetches the vendored boilerplate first, which Template and TemplateInline render with.
 # Its arguments are the app's command line, each passed as one argument ("$@"):
@@ -254,3 +283,22 @@ app-dev *args: _electron-binary fetch-boilerplate
 [doc("Build the rebuilt app and run its Playwright specs (e2e/)")]
 app-test-e2e: app-build fetch-boilerplate
     mise x bun -- bunx playwright test --config e2e/playwright.config.ts
+
+# Package the rebuilt app for this host into out/, unsigned and as a folder
+# (electron-builder --dir): app-out/, and in resources/bin the compiled CLI,
+# the boilerplate CLI and the plugins resources/plugins.lock pins, beside
+# resources/wasm. No installer, signing or notarizing: release.yml makes those.
+# Its executable is out/linux-unpacked/runbooks on Linux and
+# out/mac-arm64/Runbooks.app/Contents/MacOS/Runbooks on Apple silicon.
+[doc("Package the rebuilt app for this host into out/, unsigned, as a folder")]
+app-package: app-build fetch-boilerplate fetch-plugins cli-build
+    CSC_IDENTITY_AUTO_DISCOVERY=false mise x node -- npx electron-builder --dir --publish never
+
+# Run the Playwright specs tagged @packaged against the app `just app-package`
+# packaged (e2e/playwright.packaged.config.ts). It doesn't package the app
+# itself: on Linux, Chromium's sandbox needs the package's chrome-sandbox
+# owned by root with mode 4755 first, as CI's Packaged E2E Tests sets it
+# between the two. `just check-packaged-cli` runs the package's CLI.
+[doc("Run the specs tagged @packaged against the app app-package packaged")]
+app-test-e2e-packaged:
+    mise x bun -- bunx playwright test --config e2e/playwright.packaged.config.ts

@@ -7,7 +7,7 @@ Recordings and screenshots come from the built app, driven by a Playwright scrip
 1. Add a worktree at the release commit.
 2. `mise trust`, then `mise exec -- bun install --frozen-lockfile`.
 3. `mise exec -- just fetch-boilerplate`. Without it every script block fails. Don't copy `resources/` from another checkout: it may hold a different boilerplate version.
-4. `mise x node -- npx electron-vite build`. The app lands in `dist/main/index.js`.
+4. `mise exec -- just app-build`. The app lands in `app-out/main/index.js`.
 5. If `node_modules/electron/dist` is missing, run `mise exec -- just _electron-binary`.
 
 ## Launch
@@ -15,7 +15,7 @@ Recordings and screenshots come from the built app, driven by a Playwright scrip
 Run a `.mjs` script with `mise x node -- node`. Load Playwright from the worktree (`createRequire(<worktree>/package.json)("@playwright/test")._electron`) and launch with:
 
 ```
-args: [<worktree>/dist/main/index.js, "--use-mock-keychain", "--hide-scrollbars",
+args: [<worktree>/app-out/main/index.js, "--use-mock-keychain", "--hide-scrollbars",
        "--user-data-dir=<temp dir>", <temp copy of the runbook dir>]
 ```
 
@@ -53,4 +53,4 @@ Keep a clip to one feature and under about 20 seconds.
 
 ## Blocks that need an account
 
-To show an auth block signed in without a real account, launch a wrapper entry instead of `index.js`. Copy it next to `dist/main/index.js`; it patches `globalThis.fetch` (GitHub and GitLab validation) and `https.request` for `*.googleapis.com` to answer from an in-process stub, then does `await import("./index.js")`. GitLab detection reads `GLAB_CONFIG_DIR/config.yml` when `glab` isn't on PATH.
+To show an auth block signed in without a real account, launch a wrapper entry instead of `index.js`. Copy it next to `app-out/main/index.js`; it patches `globalThis.fetch` (GitHub and GitLab validation) and `https.request` for `*.googleapis.com` to answer from an in-process stub, then does `await import("./index.js")`. GitLab detection reads `GLAB_CONFIG_DIR/config.yml` when `glab` isn't on PATH.

@@ -8,6 +8,8 @@
  * Each test launches it through the shared fixture (fixtures.ts).
  */
 import fs from "node:fs"
+import http from "node:http"
+import type { AddressInfo } from "node:net"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import type { ElectronApplication } from "@playwright/test"
@@ -51,7 +53,7 @@ async function rendererConfinement(
   return { confinement: { type, seccomp }, seen }
 }
 
-test.describe("the rebuilt app's window", () => {
+test.describe("the rebuilt app's window", { tag: "@packaged" }, () => {
   test("shows the renderer's page", async ({ launch }) => {
     const { page } = await launch()
     expect(page.url()).toBe(PAGE)
@@ -209,6 +211,34 @@ test.describe("the rebuilt app's window", () => {
       })
     })
   })
+
+  test(
+    "loads its own page, never the dev server ELECTRON_RENDERER_URL names, once packaged",
+    { tag: "@packaged-only" },
+    async ({ launch }) => {
+      const asked: string[] = []
+      const devServer = http.createServer((request, response) => {
+        asked.push(request.url ?? "")
+        response.end("<title>Not the app</title>")
+      })
+      await new Promise<void>((resolve) => {
+        devServer.listen(0, "127.0.0.1", resolve)
+      })
+      try {
+        const { port } = devServer.address() as AddressInfo
+        // An app that loads the dev server's page fails in launch(), whose
+        // wait for the app's first draw times out, before the assertions
+        // below: they name what a packaged app loads when launch() returns.
+        const { page } = await launch({
+          env: { ELECTRON_RENDERER_URL: `http://127.0.0.1:${port}/` },
+        })
+        await expect(page).toHaveTitle("Runbooks")
+        expect({ url: page.url(), asked }).toEqual({ url: PAGE, asked: [] })
+      } finally {
+        devServer.close()
+      }
+    },
+  )
 
   test("has no require or process", async ({ launch }) => {
     const { page } = await launch()

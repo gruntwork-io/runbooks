@@ -28,26 +28,31 @@ export function vendoredBoilerplate(
 }
 
 /**
+ * The boilerplate WASM's worker module, by its path from the repository's
+ * root. A compiled `runbooks` embeds it at the same path from the root of
+ * its embedded files (scripts/cli/compile.ts compiles it as a second entry
+ * point, with `--root` the repository's).
+ */
+export const WASM_WORKER = "packages/platform-node/src/layers/wasmWorker.ts"
+
+/**
  * The vendored boilerplate WASM for `runbooks`, from the
  * CLI's release: the wasm folder beside the bin folder a compiled `runbooks`
  * is in, as resources/ holds both, or `repository`'s resources/wasm when Bun
- * runs main.ts. Its worker's script (`worker`) is main.ts's to name.
+ * runs main.ts. Its worker is `WASM_WORKER` in the compiled `runbooks`'s
+ * embedded files, beside its entry module, or in `repository`.
  */
-export function vendoredWasm(
-  runbooks: Runbooks,
-  repository: string,
-  worker: string,
-): BoilerplateWasm {
+export function vendoredWasm(runbooks: Runbooks, repository: string): BoilerplateWasm {
   return !isCompiled(runbooks)
     ? {
         folder: path.join(repository, "resources", "wasm"),
         whenMissing: "Run `just fetch-boilerplate` in the repository, which puts it there.",
-        worker,
+        worker: path.join(repository, WASM_WORKER),
       }
     : {
         folder: path.join(path.dirname(runbooks.execPath), "..", "wasm"),
         whenMissing:
           "Runbooks is installed with it in the wasm folder beside runbooks' own: reinstall Runbooks.",
-        worker,
+        worker: path.join(path.dirname(runbooks.main), WASM_WORKER),
       }
 }

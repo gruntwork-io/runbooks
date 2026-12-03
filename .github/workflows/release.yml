@@ -7,7 +7,12 @@ name: Build and Release
 #   2. They run this workflow via "Run workflow", passing that version.
 #   3. `validate` confirms the draft exists, the tag is strict semver, and the
 #      draft targets a full commit SHA (so no new commits can slip in between
-#      draft creation and publishing).
+#      draft creation and publishing). It also refuses a commit whose app keeps
+#      its data in another folder than the released app's, `runbooks`: users
+#      who update would start with none of their sessions or settings. The
+#      rebuilt app's is `runbooks-rebuild` (APP_USER_DATA in
+#      packages/platform-node/src/mcp/contract.ts), so every release stops
+#      there until a pull request of its own moves it.
 #   4. The per-platform `build-*` jobs build and package from that exact commit.
 #   5. `upload-assets` attaches the binaries + checksums to the draft release.
 #   6. The maintainer publishes the draft from the Releases page when ready.
@@ -33,15 +38,6 @@ jobs:
       version: ${{ steps.resolve.outputs.version }}
       ref: ${{ steps.resolve.outputs.ref }}
     steps:
-      # The build jobs package dist/ (package.json's `main` and `build.files`),
-      # the released app's build, which no recipe makes any more. The packaging
-      # row (6.6) of .more9s/rebuild.md points them at the rebuilt app; until it lands
-      # every release run stops here.
-      - name: No release build until the packaging row lands
-        run: |
-          echo "::error::No release build: the rebuilt app is not packaged until the packaging row (6.6) of .more9s/rebuild.md lands."
-          exit 1
-
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -62,6 +58,14 @@ jobs:
           REF: ${{ steps.resolve.outputs.ref }}
         run: .github/scripts/release/enforce-commit-sha.sh "$REF"
 
+      # Read at the release's commit: the checkout is the ref the workflow was
+      # started from.
+      - name: Enforce the released app's data folder
+        env:
+          REF: ${{ steps.resolve.outputs.ref }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/scripts/release/enforce-app-user-data.sh "$REF"
+
   build-macos:
     name: Build macOS
     needs: validate
@@ -77,6 +81,11 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # app-out/, which package.json's `main` and `build.files` name. Both
+      # arches package the same build: it is JavaScript.
+      - name: Build the app
+        run: just app-build
+
       # Build both arches in a single job, one arch at a time. This must NOT be
       # a matrix and must NOT be a single `electron-builder --mac` that emits
       # both arches at once, because:
@@ -84,6 +93,8 @@ jobs:
       #      (fetch-boilerplate deletes the alternate). Each arch must be
       #      packaged with its matching boilerplate, so we re-fetch between
       #      passes — a both-at-once build would bundle the wrong-arch CLI.
+      #      So is `resources/bin/runbooks-test`, which cli-build compiles
+      #      again for each pass.
       #      The plugin binaries are arch-specific too: fetch-plugins
       #      replaces them per pass, and check-plugins refuses the pass if
       #      resources/bin, or the built app, holds any plugin binary that
@@ -107,16 +118,28 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.MACOS_AC_PROVIDER }}
         run: |
           set -euo pipefail
+          # electron-builder alone gets the signing and notarizing secrets:
+          # every other command here runs the repository's code, cli-build's
+          # Bun among them. They move out of the environment into `signing`,
+          # which `package` exports in a subshell that runs only
+          # electron-builder: exported, not passed as arguments, so they never
+          # show in the process list.
+          signing=(
+            APPLE_ID="$APPLE_ID"
+            APPLE_APP_SPECIFIC_PASSWORD="$APPLE_APP_SPECIFIC_PASSWORD"
+            APPLE_TEAM_ID="$APPLE_TEAM_ID"
+          )
           # Only enable code signing when a certificate is actually configured.
           # An empty CSC_LINK is treated by electron-builder as a file path that
           # resolves to the project root, failing with "<projectDir> not a file".
           if [ -n "$MACOS_CERTIFICATE" ]; then
-            export CSC_LINK="$MACOS_CERTIFICATE"
-            export CSC_KEY_PASSWORD="$MACOS_CERTIFICATE_PASSWORD"
+            signing+=(CSC_LINK="$MACOS_CERTIFICATE" CSC_KEY_PASSWORD="$MACOS_CERTIFICATE_PASSWORD")
           else
             echo "No MACOS_CERTIFICATE secret set; building an unsigned macOS app."
-            export CSC_IDENTITY_AUTO_DISCOVERY=false
+            signing+=(CSC_IDENTITY_AUTO_DISCOVERY=false)
           fi
+          unset MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+          package() { (export "${signing[@]}" && mise x node -- npx electron-builder "$@"); }
 
           # arm64 pass (boilerplate arch arm64). `--publish never`: the
           # upload-assets job is the sole uploader; electron-builder must not
@@ -125,7 +148,8 @@ jobs:
           just fetch-boilerplate darwin arm64
           just fetch-plugins darwin-arm64
           just check-plugins darwin-arm64
-          mise x node -- npx electron-builder --mac --arm64 --publish never
+          just cli-build darwin arm64
+          package --mac --arm64 --publish never
           # Signing must leave the plugin binaries as their release signed
           # them (mac.signIgnore), or their pinned hashes no longer match.
           just check-plugins darwin-arm64 out/mac-arm64/Runbooks.app/Contents/Resources/bin
@@ -140,7 +164,17 @@ jobs:
           just fetch-boilerplate darwin amd64
           just fetch-plugins darwin-amd64
           just check-plugins darwin-amd64
-          mise x node -- npx electron-builder --mac --x64 --publish never
+          # Bun downloads its x64 runtime to compile for it on this runner.
+          # The cross-compiled CLI keeps a signature codesign calls invalid
+          # ("code or signature have been modified"), where the arm64 one is
+          # ad-hoc linker-signed: electron-builder's signing replaces it, so
+          # only a signed release's Intel CLI has a valid one. Bun's x64
+          # runtime, here as on Linux and Windows, needs SSE4.2 (Intel Nehalem
+          # or AMD Bulldozer, or newer) and runs AVX2 code only on a CPU that
+          # has it, as Bun 1.4.3's docs say (bun-types' docs/installation.mdx);
+          # not tried on a CPU without AVX2.
+          just cli-build darwin amd64
+          package --mac --x64 --publish never
           just check-plugins darwin-amd64 out/mac/Runbooks.app/Contents/Resources/bin
 
           # Merge the arm64 entries back into the now-x64-only latest-mac.yml so
@@ -154,6 +188,13 @@ jobs:
           mise x node -- node .github/scripts/release/merge-mac-latest.mjs \
             out/latest-mac.yml out/latest-mac-arm64.yml out/latest-mac.yml
           rm -f out/latest-mac-arm64.yml
+
+      # The packaged CLI finds the boilerplate CLI, the WASM and the plugins
+      # beside it. It passes its environment to the scripts it runs, so this
+      # step holds no secret. The runner is arm64, so only the arm64 pass's
+      # CLI runs; the x64 pass writes out/mac and leaves out/mac-arm64.
+      - name: Check the packaged CLI
+        run: just check-packaged-cli out/mac-arm64/Runbooks.app/Contents/Resources/bin
 
       # Fail the build loudly if any artifact is corrupt, instead of shipping a
       # bad file with a matching checksum (the original failure mode).
@@ -194,6 +235,10 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # app-out/, which package.json's `main` and `build.files` name.
+      - name: Build the app
+        run: just app-build
+
       - name: Fetch boilerplate
         run: just fetch-boilerplate linux amd64
 
@@ -204,12 +249,19 @@ jobs:
       - name: Check plugins before packaging
         run: just check-plugins linux-amd64
 
+      - name: Compile the CLI
+        run: just cli-build linux amd64
+
       # `--publish never`: the upload-assets job is the sole uploader.
       - name: Package for Linux
         run: mise x node -- npx electron-builder --linux --publish never
 
       - name: Check the packaged plugins
         run: just check-plugins linux-amd64 out/linux-unpacked/resources/bin
+
+      # It finds the boilerplate CLI, the WASM and the plugins beside it.
+      - name: Check the packaged CLI
+        run: just check-packaged-cli out/linux-unpacked/resources/bin
 
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -236,6 +288,11 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # app-out/, which package.json's `main` and `build.files` name.
+      - name: Build the app
+        shell: bash
+        run: just app-build
+
       - name: Fetch boilerplate
         shell: bash
         run: just fetch-boilerplate windows amd64
@@ -249,6 +306,10 @@ jobs:
         shell: bash
         run: just check-plugins windows-amd64
 
+      - name: Compile the CLI
+        shell: bash
+        run: just cli-build windows amd64
+
       # `--publish never`: the upload-assets job is the sole uploader.
       - name: Package for Windows
         run: mise x node -- npx electron-builder --win --publish never
@@ -256,6 +317,11 @@ jobs:
       - name: Check the packaged plugins
         shell: bash
         run: just check-plugins windows-amd64 out/win-unpacked/resources/bin
+
+      # It finds the boilerplate CLI, the WASM and the plugins beside it.
+      - name: Check the packaged CLI
+        shell: bash
+        run: just check-packaged-cli out/win-unpacked/resources/bin
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
