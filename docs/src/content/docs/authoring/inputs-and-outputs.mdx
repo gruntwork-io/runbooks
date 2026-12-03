@@ -192,6 +192,7 @@ Runbooks hands a sensitive output's real value only to what uses it:
 - A Command, Check or Finish script that references it in a template runs with the real value.
 - A [`<Template>`](/authoring/blocks/template/), or a [`<TemplateInline>`](/authoring/blocks/templateinline/) with `generateFile`, writes the real value into the file it generates.
 - An auth block's `detectCredentials` block source reads the real value.
+- An `<AwsAuth>` block's [sign-in props](/authoring/blocks/awsauth/#values-from-other-blocks) (`ssoStartUrl`, the other `sso*` props and `defaultRegion`) get the real value, and the SSO tab shows the start URL.
 - The copy button on the output's row in **View Outputs** copies the real value.
 - The [test CLI](/authoring/testing/)'s `output_equals` and `output_matches` assertions compare the real value.
 
@@ -200,7 +201,7 @@ Everywhere Runbooks only shows the value, it masks it:
 - **View Outputs** shows `••••••••`, and **Copy JSON** writes `"<redacted>"`.
 - The script view of a Command or Check that references the output shows `<redacted>` in its place, though the script runs with the real value.
 - A `<TemplateInline>` without `generateFile` shows `<redacted>` in its preview.
-- A block prop that references the output, such as a title, a description, a clone URL or a pull request's title and body, gets `<redacted>`.
+- A display prop that references the output, such as a title, a description, a clone URL or a pull request's title and body, gets `<redacted>`.
 - The test CLI prints `<redacted>` in its `--verbose` output, in the rendered output of a `<TemplateInline>` and in the message of a failed `output_equals` or `output_matches` assertion.
 
 An empty sensitive output reveals nothing, so wherever `<redacted>` would stand in for it, it stays empty. An `{{ if }}` on it then takes the same branch in the script view as when the script runs.
