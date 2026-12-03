@@ -96,12 +96,12 @@ export const scopedSpawner = (start: StartProcess): ProcessSpawnerShape => ({
 })
 
 /**
- * The longest line, in characters, `wholeLines` joins from its pieces
- * unless its caller gives another: 65,536. Its readers parse each line: a
- * path git lists, at most PATH_MAX (4,096 bytes on Linux, 1,024 on macOS)
- * and at most four times that where git quotes a byte (`\\303`); a token; a
- * version. It is also the longest line ChildProcessSpawner gives in one
- * piece (MAX_LINE_LENGTH), so a line it had to split is none of those.
+ * The longest line, in characters, `wholeLines` joins from its pieces:
+ * 65,536. Its readers take each line for a path git lists, at most
+ * PATH_MAX (4,096 bytes on Linux, 1,024 on macOS) and at most four times
+ * that where git quotes a byte (`\\303`). It is also the longest line
+ * ChildProcessSpawner gives in one piece (MAX_LINE_LENGTH), so a line it
+ * had to split is no such path.
  */
 export const MAX_WHOLE_LINE_CHARS = 64 * 1024
 
@@ -112,22 +112,21 @@ const counted = (count: number) => count.toLocaleString("en-US")
  * `output` with each line that came in pieces joined, for a reader that
  * parses what the process wrote. A whole line comes when its last piece
  * does, so it may follow lines from the other source that came between its
- * pieces. A line longer than `maxLineChars` fails it with OutputTooLarge,
- * once its pieces pass that and before they are joined.
+ * pieces. A line longer than MAX_WHOLE_LINE_CHARS fails it with
+ * OutputTooLarge, once its pieces pass that and before they are joined.
  */
 export const wholeLines = <E, R>(
   output: Stream.Stream<OutputLine, E, R>,
-  maxLineChars: number = MAX_WHOLE_LINE_CHARS,
 ): Stream.Stream<OutputLine, E | OutputTooLarge, R> =>
   output.pipe(
     Stream.mapAccumEffect(
       (): ReadonlyMap<OutputLine["source"], string> => new Map(),
       (started, piece) => {
         const before = started.get(piece.source) ?? ""
-        if (before.length + piece.line.length > maxLineChars)
+        if (before.length + piece.line.length > MAX_WHOLE_LINE_CHARS)
           return Effect.fail(
             new OutputTooLarge({
-              message: `it printed a line of more than ${counted(maxLineChars)} characters`,
+              message: `it printed a line of more than ${counted(MAX_WHOLE_LINE_CHARS)} characters`,
             }),
           )
         const next = new Map(started)
@@ -193,9 +192,9 @@ export const linesCut = <E, R>(
   )
 
 /**
- * How much of a process's output `collectOutput` holds, stdout and stderr
- * together: `chars` characters, each line counting one more for its break,
- * and `lines` lines.
+ * How much of a process's stdout a reader holds (`stdoutWithin`): `chars`
+ * characters, each line counting one more for its break, and `lines`
+ * lines.
  */
 export interface OutputBounds {
   readonly chars: number
@@ -203,10 +202,10 @@ export interface OutputBounds {
 }
 
 /**
- * What `collectOutput` holds of a process unless its caller gives other
- * bounds: 4,194,304 characters (4 MiB) and 100,000 lines.
+ * What `collectOutput` holds of a process's stdout unless its caller gives
+ * other bounds: 4,194,304 characters (4 MiB) and 100,000 lines.
  *
- *  - 4 MiB: the longest output its callers collect is git's config list,
+ *  - 4 MiB: the longest stdout its callers collect is git's config list,
  *    which gitSpawnEnvIn reads before each git in a repository. It grows
  *    with the branches that track a remote: this checkout's lists 536
  *    entries, 520 of them for its 260 tracking branches, in 35,830
@@ -217,21 +216,55 @@ export interface OutputBounds {
  */
 export const COLLECTED_OUTPUT_BOUNDS: OutputBounds = { chars: 4 * 1024 ** 2, lines: 100_000 }
 
-/** Everything a short-lived process wrote, in arrival order, plus its exit code. */
-export interface CollectedOutput {
+/**
+ * `output`, failing with OutputTooLarge once its stdout passes `bounds`,
+ * counted as its pieces come, so no more of it is held. stderr and log
+ * lines pass uncounted: with `drainOutput`, for a caller that reads stdout
+ * as data and only quotes stderr, a flood of stderr costs a bounded amount
+ * and fails nothing.
+ */
+export const stdoutWithin = <E, R>(
+  output: Stream.Stream<OutputLine, E, R>,
+  bounds: OutputBounds,
+): Stream.Stream<OutputLine, E | OutputTooLarge, R> =>
+  output.pipe(
+    Stream.mapAccumEffect(
+      () => ({ chars: 0, lines: 0 }),
+      (held, piece) => {
+        if (piece.source !== "stdout") return Effect.succeed([held, [piece]] as const)
+        const chars = held.chars + piece.line.length + (piece.continues ? 0 : 1)
+        const lines = held.lines + (piece.continues ? 0 : 1)
+        return chars > bounds.chars
+          ? Effect.fail(
+              new OutputTooLarge({
+                message: `it printed more than ${counted(bounds.chars)} characters`,
+              }),
+            )
+          : lines > bounds.lines
+            ? Effect.fail(
+                new OutputTooLarge({
+                  message: `it printed more than ${counted(bounds.lines)} lines`,
+                }),
+              )
+            : Effect.succeed([{ chars, lines }, [piece]] as const)
+      },
+    ),
+  )
+
+/** What `collectOutput` gives: what `drainOutput` keeps of a short-lived process, and its exit code. */
+export interface CollectedOutput extends DrainedOutput {
   readonly exitCode: number
-  readonly lines: OutputLine[]
 }
 
 /**
- * Drain a spawned process's combined output, then await its exit code, each
- * bounded by `timeoutMs`, holding no more than `bounds`. Its pieces are
- * counted as they come, so output past `bounds` fails it with
- * OutputTooLarge before more is held, and a reader takes none of it for an
- * answer. A process that runs past `timeoutMs` or prints past `bounds` is
- * killed as its scope closes, as every spawned process is. Callers keep
- * their own spawn (argv, env) and error mapping; filter `lines` by `source`
- * to split stdout from stderr.
+ * Drains a spawned process's output, then awaits its exit code, each
+ * bounded by `timeoutMs`: its stdout whole, within `bounds`, and its
+ * stderr as a failure quotes it (`drainOutput`), which no amount of stderr
+ * can make fail. stdout is counted as it comes, so stdout past `bounds`
+ * fails it with OutputTooLarge before more is held, and a reader takes
+ * none of it for an answer. A process that runs past `timeoutMs` or prints
+ * past `bounds` is killed as its scope closes, as every spawned process
+ * is. Callers keep their own spawn (argv, env) and error mapping.
  */
 export const collectOutput = (
   proc: SpawnedProcess,
@@ -239,33 +272,11 @@ export const collectOutput = (
   bounds: OutputBounds = COLLECTED_OUTPUT_BOUNDS,
 ): Effect.Effect<CollectedOutput, Cause.TimeoutError | OutputTooLarge> =>
   Effect.gen(function* () {
-    const lines: OutputLine[] = []
-    let chars = 0
-    let ended = 0
-    const bounded = Stream.mapEffect(proc.output, (piece) => {
-      chars += piece.line.length + (piece.continues ? 0 : 1)
-      if (!piece.continues) ended += 1
-      return chars > bounds.chars
-        ? Effect.fail(
-            new OutputTooLarge({
-              message: `it printed more than ${counted(bounds.chars)} characters`,
-            }),
-          )
-        : ended > bounds.lines
-          ? Effect.fail(
-              new OutputTooLarge({
-                message: `it printed more than ${counted(bounds.lines)} lines`,
-              }),
-            )
-          : Effect.succeed(piece)
-    })
-    // No line is longer than all of them: `bounds.chars` stops one first.
-    yield* wholeLines(bounded, bounds.chars).pipe(
-      Stream.runForEach((line) => Effect.sync(() => lines.push(line))),
+    const drained = yield* drainOutput(stdoutWithin(proc.output, bounds)).pipe(
       Effect.timeout(timeoutMs),
     )
     const exitCode = yield* proc.exitCode.pipe(Effect.timeout(timeoutMs))
-    return { exitCode, lines }
+    return { ...drained, exitCode }
   })
 
 /**
@@ -350,7 +361,8 @@ export interface DrainedOutput {
  * `bounds.lineChars` as its pieces come, so stderr of any size costs a
  * bounded amount. Lines from a log channel are dropped. For a caller whose
  * stdout is the data it asked for and whose stderr is text a failure
- * quotes.
+ * quotes. It holds all of stdout: `stdoutWithin` bounds it, as
+ * `collectOutput` does.
  */
 export const drainOutput = <E, R>(
   output: Stream.Stream<OutputLine, E, R>,

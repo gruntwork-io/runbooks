@@ -387,9 +387,10 @@ const parseGitlinks = (text: string): string[] => [
 
 /**
  * The exit code and output of git with `args` in `cwd` (or the process's
- * own cwd), run with gitSpawnEnv. A SpawnError when git can't start there,
- * a GitError when it doesn't finish within CONFIG_READ_TIMEOUT_MS or
- * prints past `bounds`. `command` names it in the error.
+ * own cwd), run with gitSpawnEnv: its stdout, and its stderr as a failure
+ * quotes it (collectOutput). A SpawnError when git can't start there, a
+ * GitError when it doesn't finish within CONFIG_READ_TIMEOUT_MS or its
+ * stdout passes `bounds`. `command` names it in the error.
  */
 const runGit = (
   inherited: Readonly<Record<string, string | undefined>>,
@@ -405,13 +406,8 @@ const runGit = (
   Effect.gen(function* () {
     const spawner = yield* ProcessSpawner
     const proc = yield* spawner.spawn("git", [...args], { cwd, env: gitSpawnEnv(inherited) })
-    const { exitCode, lines } = yield* collectOutput(proc, CONFIG_READ_TIMEOUT_MS, bounds)
-    const from = (source: "stdout" | "stderr") =>
-      lines
-        .filter((l) => l.source === source)
-        .map((l) => l.line)
-        .join("\n")
-    return { exitCode, stdout: from("stdout"), stderr: from("stderr") }
+    const { exitCode, stdout, stderr } = yield* collectOutput(proc, CONFIG_READ_TIMEOUT_MS, bounds)
+    return { exitCode, stdout: stdout.join("\n"), stderr: stderr.join("\n") }
   }).pipe(
     Effect.scoped,
     Effect.catchTag("TimeoutError", () =>

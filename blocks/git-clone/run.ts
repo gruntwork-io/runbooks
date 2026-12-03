@@ -209,11 +209,11 @@ const gitQuery = (args: ReadonlyArray<string>, env: GitEnv) =>
   Effect.gen(function* () {
     const spawner = yield* ProcessSpawner
     const proc = yield* spawner.spawn("git", [...args], { env })
-    const { exitCode, lines } = yield* collectOutput(proc, QUERY_TIMEOUT_MS)
+    const { exitCode, stdout, stderr } = yield* collectOutput(proc, QUERY_TIMEOUT_MS)
     return {
       exitCode,
-      stdout: lines.filter((l) => l.source === "stdout").map((l) => l.line.trim()),
-      stderr: lines.filter((l) => l.source === "stderr").map((l) => l.line.trim()),
+      stdout: stdout.map((line) => line.trim()),
+      stderr: stderr.map((line) => line.trim()),
     }
   }).pipe(Effect.scoped)
 

@@ -32,8 +32,8 @@ const runForOutput = (
     const result = yield* Effect.result(
       Effect.gen(function* () {
         const proc = yield* spawner.spawn(command, args, env ? { env } : undefined)
-        const { exitCode, lines } = yield* collectOutput(proc, PROBE_TIMEOUT_MS)
-        return { exitCode, output: lines.map((line) => line.line).join("\n") }
+        const { exitCode, stdout, stderr } = yield* collectOutput(proc, PROBE_TIMEOUT_MS)
+        return { exitCode, output: [...stdout, ...stderr].join("\n") }
       }).pipe(Effect.scoped),
     )
     return result._tag === "Failure" ? undefined : result.success

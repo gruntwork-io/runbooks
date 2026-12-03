@@ -118,7 +118,7 @@ describe("the spawner, on real processes", () => {
     })
     const value = build(3000)
     expect(JSON.stringify(value).length).toBeGreaterThan(2 * MAX_LINE_LENGTH)
-    const { exitCode, lines } = await Effect.runPromise(
+    const { exitCode, stdout } = await Effect.runPromise(
       Effect.gen(function* () {
         const spawner = yield* ProcessSpawner
         const proc = yield* spawner.spawn(process.execPath, [
@@ -129,7 +129,6 @@ describe("the spawner, on real processes", () => {
       }).pipe(Effect.scoped, Effect.provide(ChildProcessSpawnerLive)),
     )
     expect(exitCode).toBe(0)
-    const stdout = lines.filter((l) => l.source === "stdout").map((l) => l.line)
     expect(JSON.parse(stdout.join("\n"))).toEqual(value)
   })
 
