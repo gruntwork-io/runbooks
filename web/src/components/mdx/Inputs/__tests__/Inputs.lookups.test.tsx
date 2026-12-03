@@ -170,4 +170,24 @@ describe("Inputs lookups", () => {
       request: expect.objectContaining({ url: `${DIRECTORY}/users?query=bo` }),
     })
   })
+
+  // A locked field nobody can type in still takes its x-prefill: the value
+  // comes from the sign-in, not the person. (A hidden field is locked too.)
+  it("prefills a locked field", async () => {
+    const base = withLookups()
+    config = {
+      ...base,
+      variables: [{ name: "owner", type: "string", description: "Owner", locked: true }],
+      lookups: {
+        ...base.lookups!,
+        inputs: {
+          owner: { prefill: { from: "google.me", with: {} } },
+        },
+      },
+    }
+    renderInputs({ google: "workspace" })
+    await signIn()
+
+    await waitFor(() => expect(screen.getByLabelText(/^Owner/)).toHaveValue("ana@example.com"))
+  })
 })
