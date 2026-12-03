@@ -65,11 +65,14 @@ const task = (block: string, fields: Record<string, unknown> = {}) => ({
   ...fields,
 })
 
+/** The last event the session's view reflects, unless a test says otherwise. */
+const VIEW_SEQUENCE = 4
+
 const sessionView = (engine: Engine, fields: Record<string, unknown> = {}) => ({
   session: SESSION,
   name: "deploy",
   path: "/runbooks/deploy/runbook.mdx",
-  sequence: 4,
+  sequence: VIEW_SEQUENCE,
   trust: { trusted: true, hash: HASH },
   blocks: [
     ...Object.values(engine).map(({ block, tag, class: kind, status, actions }) => ({
@@ -107,7 +110,12 @@ const answering =
     }
   }
 
-let sequence = 4
+/** The sequence of the last event `event` gave: each test starts at its view's (`following`). */
+let sequence = VIEW_SEQUENCE
+/** The next event `event` gives is `next`: past a jump, events main dropped. */
+const nextEventIs = (next: number) => {
+  sequence = next - 1
+}
 /** An event as main sends it, with the next sequence. */
 const event = (value: Record<string, unknown>) => ({
   session: SESSION,
@@ -144,8 +152,9 @@ const following = (
     settings = makeSettingsStore(undefined),
     shown: onShow = () => {},
   }: { readonly settings?: SettingsStore; readonly shown?: (live: Live) => void } = {},
-) =>
-  Effect.runPromise(
+) => {
+  sequence = VIEW_SEQUENCE
+  return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const engine = yield* makeEngineClient(main.bridge)
@@ -161,6 +170,7 @@ const following = (
       }),
     ).pipe(Effect.timeout("2 seconds")),
   )
+}
 
 const statusOf = (live: Live, block: string) => live.blocks.get(block)?.status?._tag
 
@@ -220,14 +230,87 @@ describe("the window following a session", () => {
     expect(askedWhenShown[0]).toContain("Events")
   })
 
-  it("reads every event a session logged when its view reflects none", async () => {
-    const main = fakeMain(answering({ greet: task("greet") }, { sequence: undefined }))
+  it("reads every event a session logged when its view reflects none, from the first, 0", async () => {
+    const engine: Engine = { greet: task("greet") }
+    const main = fakeMain(answering(engine, { sequence: undefined }))
     await following(main, (next) =>
       Effect.gen(function* () {
         yield* next
         expect(main.asked.filter(({ tag }) => tag === "Events")).toEqual([
           { tag: "Events", payload: { session: SESSION } },
         ])
+        engine.greet = task("greet", { status: { _tag: "Running" }, actions: ["cancel"] })
+        nextEventIs(0)
+        main.stream("Events", [
+          event({ _tag: "BlockStatusChanged", block: "greet", status: { _tag: "Running" } }),
+        ])
+        expect(statusOf(yield* next, "greet")).toBe("Running")
+        // The first event follows the view: nothing was dropped, so the session is not read again.
+        expect(main.asked.filter(({ tag }) => tag === "GetSession")).toHaveLength(1)
+      }),
+    )
+  })
+
+  it("reads the session again, whole, when its events jump past ones it dropped, and follows on from the jump", async () => {
+    const engine: Engine = { deploy: task("deploy"), other: task("other") }
+    let document = documentOf(HASH, "Before", ["deploy", "other"])
+    let session: Record<string, unknown> = {}
+    const main = fakeMain((tag, payload) =>
+      tag === "GetDocument" ? document : answering(engine, session)(tag, payload),
+    )
+    const approval = { approval: "a-1", block: "deploy", action: "run" }
+    const running = { _tag: "Running", blocks: ["other"] }
+    const message = "Runbooks could not watch /runbooks/deploy/runbook.mdx for changes."
+    await following(main, (next) =>
+      Effect.gen(function* () {
+        expect((yield* next).blocks.get("deploy")?.approval).toBeUndefined()
+        // What events 5 and 6 said, which main dropped: the session reloaded its
+        // runbook, was renamed, held a reload back, stopped watching, showed a
+        // block hidden, and an agent's request waits on deploy.
+        document = documentOf(RELOADED, "After", ["deploy", "other"])
+        engine.deploy = task("deploy", { approval, actions: ["run", "cancel"] })
+        engine.other = task("other", { status: { _tag: "Running" }, actions: ["cancel"] })
+        session = {
+          sequence: 7,
+          name: "prod-deploy",
+          trust: { trusted: true, hash: RELOADED },
+          reloadHeld: running,
+          unwatched: { message },
+          shown: [{ index: 1, hidden: true }],
+        }
+        nextEventIs(7)
+        main.stream("Events", [
+          event({ _tag: "BlockStatusChanged", block: "other", status: { _tag: "Running" } }),
+        ])
+        const caught = yield* next
+        expect(caught.blocks.get("deploy")?.approval).toEqual(
+          Schema.decodeUnknownSync(Approval)(approval),
+        )
+        expect(statusOf(caught, "other")).toBe("Running")
+        expect<unknown>(caught.document?.hash).toBe(RELOADED)
+        expect<unknown>(caught.trust).toEqual({ trusted: true, hash: RELOADED })
+        expect(caught.name).toBe("prod-deploy")
+        expect<unknown>(caught.reloadHeld).toEqual(running)
+        expect(caught.unwatched).toEqual({ message })
+        expect<unknown>([...(caught.shown ?? new Map()).values()]).toEqual([
+          { index: 1, hidden: true },
+        ])
+        expect(caught.ended).toBeUndefined()
+        // Event 8 follows 7: the window reads the block it names, and the session no more.
+        engine.other = task("other", {
+          status: { _tag: "Done", outcome: "success" },
+          actions: ["run"],
+        })
+        main.stream("Events", [
+          event({
+            _tag: "BlockStatusChanged",
+            block: "other",
+            status: { _tag: "Done", outcome: "success" },
+          }),
+        ])
+        expect(statusOf(yield* next, "other")).toBe("Done")
+        expect(main.asked.filter(({ tag }) => tag === "GetSession")).toHaveLength(2)
+        expect(blocksRead(main)).toEqual(["deploy", "other", "deploy", "other", "other"])
       }),
     )
   })
