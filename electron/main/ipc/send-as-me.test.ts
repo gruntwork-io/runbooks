@@ -74,7 +74,7 @@ describe("aws:send", () => {
 })
 
 describe("google:send", () => {
-  it("sends with the named block's credential, billed to its project", async () => {
+  it("sends with the named block's credential, and doesn't bill a bare token to its project", async () => {
     setActiveCredential("workspace", {
       ref: { kind: "access_token", accessToken: "ya29.token" },
       principal: "admin@example.com",
@@ -90,7 +90,10 @@ describe("google:send", () => {
       },
     })
     const init = fetchSpy.mock.calls.at(-1)?.[1] as RequestInit
-    expect((init.headers as Record<string, string>)["x-goog-user-project"]).toBe("runbooks-project")
+    const headers = init.headers as Record<string, string>
+    expect(headers["authorization"] ?? headers["Authorization"]).toBe("Bearer ya29.token")
+    // Only a user's sign-in is billed to the block's project; a bare token bills its own.
+    expect(headers["x-goog-user-project"]).toBeUndefined()
   })
 
   it("rejects a block that hasn't signed in", async () => {
