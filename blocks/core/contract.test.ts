@@ -472,6 +472,12 @@ describe("what the compiler rejects", () => {
     expectTypeOf<{ source: "run"; after: "run" }>().not.toExtend<Refs>()
     expectTypeOf<{ repository: "repository"; after: "run" }>().not.toExtend<Refs>()
     expectTypeOf<{ repository: "repository"; source: "run" }>().not.toExtend<Refs>()
+    // One it must list may give a nested reference instead of the capability alone.
+    expectTypeOf<{
+      repository: NestedReference<BlockId>
+      source: "run"
+      after: "run"
+    }>().toExtend<Refs>()
     expectTypeOf<{
       references: { source: "run"; after: "run" }
     }>().not.toExtend<Pick<TaskBlock<typeof Props.Type, never, never>, "references">>()
