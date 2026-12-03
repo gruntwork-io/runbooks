@@ -1063,7 +1063,7 @@ describe("resuming a saved session", () => {
     })
   })
 
-  it("keeps an older version's values and credentials and drops its runs (open decision 6)", async () => {
+  it("keeps an older version's values and credentials and drops its runs", async () => {
     const document = await documentOf(RESUMED_RUNBOOK)
     const resume = resumeOf(
       document,

@@ -449,8 +449,7 @@ export const sameRecord = (
 }
 
 /**
- * What a resumed session of `document` takes back from `saved`, by open
- * decision 6's recommendation:
+ * What a resumed session of `document` takes back from `saved`:
  * - Form values and credentials, saved by this version or an older one.
  * - A run or submit only if this version saved it, for the runbook as it
  *   is now and the files its block names as they are now.

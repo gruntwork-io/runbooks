@@ -243,8 +243,8 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
 describe("the base environment", () => {
   // Today's electron/main/ipc/session-env.test.ts guard "strips inherited AWS
   // credentials for a runbook with <AwsAuth>, and only for it". Ambient
-  // credentials are now stripped for every runbook (ruled 2026-11-23), so
-  // "and only for it" no longer holds and the name says what does.
+  // credentials are now stripped for every runbook, so "and only for it"
+  // no longer holds and the name says what does.
   it("strips inherited credentials for every runbook, with a credential block or without one", async () => {
     const withLogin = '<GitLogin id="git" />\n\n<Run id="a" command="a" />'
     const without = '<Run id="a" command="a" />'
@@ -467,8 +467,8 @@ describe("a run's environment", () => {
     )
   })
 
-  // Ruling 7c's note (2026-12-02): a run that fails for a token it read
-  // from its environment names the block that gave it.
+  // A run that fails for a token it read from its environment names the
+  // block that gave it, so the window can link to it.
   it("tells the run which block gave each variable a source gave, and no block for the base environment's or the block's own", async () => {
     const runbook = [
       '<Run id="first" command="first" args={["X=one", "Y=1", "OWN=first"]} />',
@@ -1018,8 +1018,8 @@ describe("a credential source", () => {
     expect(Result.isSuccess(result) && result.success.env).toEqual({ GITHUB_TOKEN: "t" })
   })
 
-  // Ruling 7c's note (2026-12-02): "we need a special error or similar when
-  // a git auth expires to tell the user what just happened".
+  // An expired sign-in gets its own words, so the person knows what
+  // happened and which block to sign in again at.
   it("fails the run for an expired sign-in in plain words, naming the block and the kind", async () => {
     const expired = new CredentialError({ kind: "expired", message: "The token has expired." })
     const result = await build({

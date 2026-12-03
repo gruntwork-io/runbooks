@@ -14,7 +14,7 @@
  * (a status, so a screen reader reads it), and Approve does nothing: it
  * stays focusable, `aria-disabled` and described by that line, so a
  * keyboard reaches it and hears why. The engine withdraws a request whose
- * next run changed, and the agent can ask again (contract decision #2).
+ * next run changed, and the agent can ask again.
  *
  * It shows on a block folded once done too, since nothing else answers it.
  * Instruction mode runs nothing, so there it offers Deny alone and says to

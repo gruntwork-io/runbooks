@@ -283,9 +283,7 @@ const checkedOutEvents = (branch: string | undefined): ReadonlyArray<Event> =>
 /**
  * The branch `folder`'s checkout is on, as the run says it (`CheckedOut`),
  * which the blocks that name its repository get: a GitPullRequest's empty
- * Base Branch is it, as today's was the ref the clone checked out. The
- * human's ruling 9 (2026-12-02): "GitPullRequest's base branch when Base
- * Branch is empty: Today's: the checked-out branch".
+ * Base Branch is it, as today's was the ref the clone checked out.
  */
 const branchCheckedOut = (folder: string, env: GitEnv) =>
   Effect.map(branchOf(folder, env), checkedOutEvents)

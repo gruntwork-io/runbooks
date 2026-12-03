@@ -8,8 +8,10 @@
  * The old app's electron/e2e/theme.spec.ts has two tests, ported here
  * ("from the Header menu"): Dark picked from the Header menu draws dark,
  * across a reload, and Light after; and main's native theme is Dark at
- * the next launch. No ruling changes what they test, so they have no
- * behaviour-change patch. What differs:
+ * the next launch. No behaviour-change patch applies to them: the one
+ * change in their area, `themeInSettings` (baseline/behaviour-changes.ts),
+ * changes only where the choice is kept and read back, the first
+ * difference below. What differs:
  *
  * - The old spec read the choice back from the window's localStorage and
  *   main's theme.json. The rebuilt window keeps nothing: the theme is a

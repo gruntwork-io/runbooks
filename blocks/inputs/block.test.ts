@@ -350,7 +350,7 @@ describe("Inputs", () => {
     ])
   })
 
-  it("refuses a `prefilledVariables` name the form lacks (H2)", async () => {
+  it("refuses a `prefilledVariables` name the form lacks", async () => {
     const prefilled = 'prefilledVariables={{ Regoin: "eu-west-1" }}'
     const said =
       'the `prefilledVariables` prop of <Inputs>: "Regoin" is no field of the form (did you mean "Region"?)'
@@ -364,7 +364,7 @@ describe("Inputs", () => {
     ).toEqual([["config", [["badProp", 1, said]]]])
   })
 
-  it("refuses each malformed setting, at its own line, naming the field (H2)", async () => {
+  it("refuses each malformed setting, at its own line, naming the field", async () => {
     const yaml = [
       "variables:",
       "  - name: Region",
@@ -493,7 +493,7 @@ describe("Inputs", () => {
     ])
   })
 
-  it("gives its readers its starting values until its first Submit, then each change, live (H1)", async () => {
+  it("gives its readers its starting values until its first Submit, then each change, live", async () => {
     const runbook = [CONFIG, '<Echo id="deploy" inputsId="config" />'].join("\n\n")
     const runs = await withSession(runbook, (s) =>
       Effect.gen(function* () {

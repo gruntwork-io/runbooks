@@ -1450,7 +1450,7 @@ describe("parseRunbook", () => {
       }
     })
 
-    // The human's ruling of 2026-11-30: `githubAuthId` is the old name of `gitAuthId`, so it names any git sign-in.
+    // `githubAuthId` is the old name of `gitAuthId`, so it names any git sign-in.
     it("reads githubAuthId as gitAuthId, its old name, on a block that takes envFrom", () => {
       const doc = parsed(
         '<Run id="a" command="ls" githubAuthId="git-auth" />\n\n<GitLogin id="git-auth" />',

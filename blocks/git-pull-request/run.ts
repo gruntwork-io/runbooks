@@ -111,12 +111,12 @@ const TOKEN_VARIABLES = {
 const failed = (message: string) => new TaskFailed({ message })
 
 /**
- * A failure for the token `source` gave the run, `kind` saying why, which
- * the window links to that block (`TaskFailed.credential`). The human's
- * ruling 7c's note (2026-12-02): "clone/push blocks need the ability to
- * click a link to go to the gitauth block that it relies on if it errors".
- * A token no block gave, the base environment's or the block's own `env`,
- * links to none.
+ * A failure for the token `source` gave the run, `kind` saying why, which the
+ * window links to that block (`TaskFailed.credential`), the login the run
+ * relied on: for `accessDenied` the person signs in again there, and for
+ * `pinMismatch` the message says how to give the run a token for the
+ * repository's host instead. A token no block gave, the base
+ * environment's or the block's own `env`, links to none.
  */
 const credentialFailed = (
   message: string,
@@ -479,8 +479,7 @@ const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: strin
         `This repository's origin, ${remoteUrl}, names no repository on GitHub. ${notOnGitHub} Point origin at the repository on ${credential.host}, then run this block again.`,
       )
 
-    // The human's ruling 9 (2026-12-02): "GitPullRequest's base branch when
-    // Base Branch is empty: Today's: the checked-out branch".
+    // An empty Base Branch is the branch the clone checked out, as in today's app.
     const base = textOf(values, names.baseBranch) || Option.getOrUndefined(repository.branch)
     if (base === undefined)
       return yield* failed(

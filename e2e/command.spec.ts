@@ -8,9 +8,8 @@
  * packages/cli/src/main.test.ts's: it stops the run, here with Cancel.
  *
  * The suite's command-preview runbook (e2e/runbooks) checks what a Command
- * shows of its next run before Run, as the human ruled on 2026-11-30 ("add
- * the command preview"): its script, its env as a run would get it,
- * following the form it reads; Run runs what it shows; and a sensitive
+ * shows of its next run before Run: its script, its env as a run would get
+ * it, following the form it reads; Run runs what it shows; and a sensitive
  * value never shows.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.

@@ -337,10 +337,9 @@ const hostTarget = (host: string): Target => ({ id: host, name: shownHost(host) 
 
 /**
  * Whether a source's GitLab host is an instance over plain http://, in any
- * case of the scheme. The human's ruling 10 (2026-12-02): "Plain-http
- * GitLab instances: Refuse http:// unless the runbook explicitly opts in".
- * A source gives no token for one: a block's values only at the instance
- * the block pins, which it can over http:// only with `allowPlainHttp`; the
+ * case of the scheme. A token sent there goes unencrypted, so a source
+ * gives no token for one: a block's values only at the instance the block
+ * pins, which it can over http:// only with `allowPlainHttp`; the
  * environment's never, as it goes only over https. Neither is upgraded to
  * https://: that reaches a server the source didn't name.
  */

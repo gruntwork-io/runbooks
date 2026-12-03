@@ -2167,10 +2167,10 @@ describe("walking a credential block's detection sources in order", () => {
 })
 
 // ---------------------------------------------------------------------------
-// Decision 7: no click when the pins match
+// No click when the pins match
 // ---------------------------------------------------------------------------
 
-describe("a detected login the block pins (open decision 7)", () => {
+describe("a detected login the block pins", () => {
   // useAwsAuth.sso.test.ts
   it("signs straight in when the block pins the account and role", async () => {
     await withCloud(
@@ -4726,7 +4726,7 @@ describe("a run that names the block in envFrom", () => {
           Effect.gen(function* () {
             yield* rb.until("cloud", "Ready")
             yield* rb.start("deploy")
-            // Ruling 7c's note (2026-12-02): an expired sign-in says so, and where.
+            // An expired sign-in says so, and where to sign in again.
             expect(yield* rb.wait("deploy")).toMatchObject({
               _tag: "Failed",
               error: {
@@ -4920,8 +4920,8 @@ describe("a task that names the block for its git credential", () => {
     )
   })
 
-  // Ruling 7c's note (2026-12-02): a clone that fails for its GitAuth's
-  // expired sign-in says so, and names the block to sign in again at.
+  // A clone that fails for its GitAuth's expired sign-in says so, and names
+  // the block to sign in again at.
   it("fails the run for an expired sign-in in plain words, naming the block, which is Expired", async () => {
     let envCalls = 0
     const expiring = Effect.suspend(() =>

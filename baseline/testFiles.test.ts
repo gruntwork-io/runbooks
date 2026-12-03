@@ -82,7 +82,7 @@ function runbookAsRun(fixture: string): string {
  * Each output an assertion in `fixture` reads from a block the real registry
  * has, and that the block does not declare in the runbook as the gate runs
  * it, its patches applied. The new tree keeps only a block's declared
- * outputs (decision 8), so the assertion would fail.
+ * outputs, so the assertion would fail.
  */
 function undeclaredAssertedOutputs(fixture: string): string[] {
   const runbook = path.join(ROOT, path.dirname(fixture), "runbook.mdx")

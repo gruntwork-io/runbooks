@@ -45,8 +45,8 @@ tests:
         expect: skip
       - block: deploy
         expect: blocked
-  # The human's ruling 10 (2026-12-02): "Plain-http GitLab instances:
-  # Refuse http:// unless the runbook explicitly opts in". mint_lab's
+  # A token sent over http:// goes unencrypted, so only a block that pins
+  # the instance and sets allowPlainHttp gets one there. mint_lab's
   # outputs name an instance over http://, in any case, which lab doesn't
   # pin, so lab finds no token.
   - name: an instance over plain http

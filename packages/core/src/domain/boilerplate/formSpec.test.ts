@@ -228,7 +228,7 @@ describe("a boilerplate config's form", () => {
     ])
   })
 
-  it("finds each malformed setting, at its path, naming the field (H2)", () => {
+  it("finds each malformed setting, at its path, naming the field", () => {
     const { problems } = read(
       [
         "x-sections:",
@@ -356,7 +356,7 @@ describe("a boilerplate config's form", () => {
     ])
   })
 
-  it("finds each setting that would do nothing: a validation it can't check, options where the type takes none, an enum with no options (H2)", () => {
+  it("finds each setting that would do nothing: a validation it can't check, options where the type takes none, an enum with no options", () => {
     const { problems } = read(
       [
         "variables:",

@@ -809,7 +809,7 @@ describe("GitPullRequest's run", () => {
       expect(result.failure).toBe(
         "`gitAuthId` names signin, which signs in to GitLab, but this block opens a pull request on GitHub. Name a block that signs in to GitHub in `gitAuthId`.",
       )
-      // Ruling 7c's note (2026-12-02): the window links to the block it relies on.
+      // It names the block it relies on, which the window links to.
       expect(result.failedFor).toEqual({ block: "signin", kind: "pinMismatch" })
       expect([...result.steps, ...result.pushes, ...result.opened]).toEqual([])
     })
@@ -833,9 +833,8 @@ describe("GitPullRequest's run", () => {
     })
   })
 
-  // The human's ruling 7c's note (2026-12-02): "clone/push blocks need the
-  // ability to click a link to go to the gitauth block that it relies on if
-  // it errors".
+  // A refused token's failure links to the block that gave it, where the
+  // person signs in again.
   describe("when the host refuses the token", () => {
     const refusing = (status: number) => (): Effect.Effect<never, GitHubApiError> =>
       Effect.fail(new GitHubApiError({ status, message: "Bad credentials" }))
@@ -1181,8 +1180,8 @@ describe("GitPullRequest's run", () => {
     }
   })
 
-  // The human's ruling 9 (2026-12-02): "GitPullRequest's base branch when
-  // Base Branch is empty: Today's: the checked-out branch".
+  // 0.34.0 opens the request into the branch the clone checked out, and an
+  // empty Base Branch keeps that.
   it("merges into the branch the clone checked out when Base Branch is empty: the default branch, or the branch its ref named", async () => {
     for (const checkedOut of ["main", "release/1.2"]) {
       const result = await run(
@@ -1261,8 +1260,8 @@ describe("GitPullRequest's run", () => {
     expect(later.opened).toHaveLength(1)
   })
 
-  // The human's ruling 4 (2026-12-02): "Adopt a pull request or merge
-  // request that's already open? A. Port it".
+  // Since 0.34.0 (main's #1602) the app takes the request already open
+  // from the branch, so the rebuild does too.
   const alreadyThere = () =>
     Effect.fail(
       new GitHubApiError({
@@ -1902,9 +1901,9 @@ describe("GitPullRequest's run", () => {
 // Two requests on one page, in a session of the engine. Before main's #669,
 // its second PR/MR block showed the first one's log, error, status and
 // request, and registered its outputs: the blocks shared one IPC channel.
-// The human's ruling (2026-12-02): "3. Two PR blocks on one page: drop
-// main's fix once a test proves the rebuild is fine? A. Write the test; drop
-// main's fix if it passes".
+// The rebuild's page talks to the engine over one channel too, but each
+// event names its block, and a log line its run, so the rebuild carries
+// none of #669's fix: these tests show each block keeps its own.
 // ---------------------------------------------------------------------------
 
 describe("Two GitPullRequest blocks on one page", () => {

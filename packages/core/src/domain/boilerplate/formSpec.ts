@@ -9,8 +9,7 @@
  * the YAML can give the line, and each problem names the field it is on. A
  * problem is a configuration error, and the form is not made: today's app
  * warned about some of these and ignored the setting, and passed others
- * through (the human's ruling of 2026-11-27, H2, made the rule for every
- * setting).
+ * through.
  *
  * What the docs say the form takes leniently, it still takes: a missing or
  * unknown type, in any case, is `string`, and an unknown validation is

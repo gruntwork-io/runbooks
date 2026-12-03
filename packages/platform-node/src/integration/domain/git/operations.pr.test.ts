@@ -304,8 +304,8 @@ describe("head branch with an open PR/MR", () => {
     headBranch: "runbook/123",
   }
 
-  // The human's ruling 4 (2026-12-02): "Adopt a pull request or merge
-  // request that's already open? A. Port it".
+  // Since 0.34.0 (main's #1602) the app takes the request already open
+  // from the branch, so the rebuild does too.
   it("gives the pull request open from the branch, found on the PR's own host, its labels as they are", async () => {
     const steps: string[] = []
     const logs: string[] = []

@@ -1,10 +1,10 @@
 /**
- * A run's environment, built per run from what its block names (ruled
- * 2026-11-23): the base environment, then each `envFrom` source in the
- * order written, then the block's own `env`, a later layer winning. No
- * layer sets a name Runbooks sets for every run. Nothing else reaches a
- * run: not another block's environment, not what an earlier run exported,
- * not what a source got from its own sources.
+ * A run's environment, built per run from what its block names: the base
+ * environment, then each `envFrom` source in the order written, then the
+ * block's own `env`, a later layer winning. No layer sets a name Runbooks
+ * sets for every run. Nothing else reaches a run: not another block's
+ * environment, not what an earlier run exported, not what a source got from
+ * its own sources.
  *
  * Every value is `Redacted` from the moment it enters until the block hands
  * the environment to its process. A message here names variables, never
@@ -40,10 +40,9 @@ export const variableBytes = (name: string, value: string): number =>
 export type BaseEnvironment = ReadonlyMap<string, Redacted.Redacted<string>>
 
 /**
- * Whether the base environment leaves `name` out: a name a credential
- * block in `registry` declares (ambient credentials do not load, ruled
- * 2026-11-23), or a reserved one, which a process started from a run would
- * otherwise carry.
+ * Whether the base environment leaves `name` out: a name a credential block
+ * in `registry` declares (ambient credentials do not load), or a reserved
+ * one, which a process started from a run would otherwise carry.
  */
 export function leftOutOfBase(registry: Registry): (name: string) => boolean {
   const credentialNames = new Set(
@@ -142,16 +141,14 @@ export interface CredentialHandle {
 /**
  * A run's failure for the credential `block` could not give it, `error`
  * saying why, with the block and the kind for a client to name and link to
- * (`TaskFailed.credential`). The human's ruling 7c's note (2026-12-02):
- * "we need a special error or similar when a git auth expires to tell the
- * user what just happened". So an expired login, within the engine's
- * five minutes before its expiry or past it, says so in plain words, and
- * where to sign in again; any other kind keeps the provider's words, each
- * invisible or control character marked as the block's status marks it
- * (`markedInvisible`), since a status line and a CI log draw it raw. These
- * are the words every client shows: the window's frame adds only the link
- * (app-renderer's `credentialFailure`). `what` is what the run wanted of
- * the block.
+ * (`TaskFailed.credential`). An expired login, within the engine's five
+ * minutes before its expiry or past it, says so in plain words, and where to
+ * sign in again, so the person knows what happened; any other kind keeps the
+ * provider's words, each invisible or control character marked as the block's
+ * status marks it (`markedInvisible`), since a status line and a CI log draw
+ * it raw. These are the words every client shows: the window's frame adds
+ * only the link (app-renderer's `credentialFailure`). `what` is what the run
+ * wanted of the block.
  */
 export const credentialFailed = (
   block: BlockId,

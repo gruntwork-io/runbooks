@@ -3,7 +3,7 @@
  * names, and the guard on each path a task names inside one. They are those
  * of today's app: the runbook's folder; the session's own folder, where a run
  * starts and a clone goes; `generated` in it. `cd` does not carry from one
- * block to the next (ruled 2026-11-23), so the working folder never moves.
+ * block to the next, so the working folder never moves.
  */
 import path from "node:path"
 import { Effect, Option } from "effect"

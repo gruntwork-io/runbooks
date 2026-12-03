@@ -224,6 +224,8 @@ With `project`, the block uses only credentials that reach that project. Credent
 
 **Google Sign-In** asks for them, and the block refuses a user's credentials that don't grant every one, as the [Application Default Credentials](#credential-detection) often don't. A [workforce identity pool](#workforce-identity-federation) sign-in is a user's: the block takes the scopes Google's Security Token Service (STS) reports for its token, and, when the block sets `scopes`, refuses it when STS reports none. A service account key, and credentials that impersonate a service account, are exempt: their tokens are minted for the scopes a run asks for. Without `scopes`, **Google Sign-In** asks for `https://www.googleapis.com/auth/cloud-platform`, `https://www.googleapis.com/auth/userinfo.email` and `openid`, and the block requires none.
 
+When the credentials it finds lack a scope, the block says which and offers **Check again** and **Sign out**. Run `gcloud auth application-default login --scopes=SCOPE,...` with every scope in the block's `scopes`, as `--scopes` replaces gcloud's own, and choose **Check again**. Or choose **Sign out** and sign in on the **Google Sign-In** tab, which asks for them and needs an OAuth client: see [Your own OAuth client](#your-own-oauth-client). Google refuses some scopes to gcloud's own client: for those, use **Google Sign-In**.
+
 ## Your own OAuth client
 
 **Google Sign-In** needs a Google Cloud OAuth client of the **Desktop app** type, and Runbooks builds include none. The block's tab takes one, and its props fill it in:
@@ -283,7 +285,7 @@ By default, the block looks for credentials in the standard Google environment v
 | `'env'` | The standard Google environment variables: `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CREDENTIALS`, `GOOGLE_OAUTH_ACCESS_TOKEN` and `CLOUDSDK_AUTH_ACCESS_TOKEN` for the credentials, and the project variables |
 | `{ env: { prefix: 'PROD_' } }` | The same variables under a prefix: `PROD_GOOGLE_APPLICATION_CREDENTIALS`, and so on |
 | `'adc'` | The Application Default Credentials file that `gcloud auth application-default login` writes, under the gcloud configuration directory (`~/.config/gcloud`, `%APPDATA%\gcloud` on Windows, or `$CLOUDSDK_CONFIG`) |
-| `'gcloud'` | The active gcloud configuration's account, project, region and zone, with those Application Default Credentials |
+| `'gcloud'` | The active gcloud configuration's project, region and zone, with those Application Default Credentials. For a user's login, a configuration set up for another user is refused, with a message naming both: list `'adc'` to take the credentials without the configuration's settings |
 | `{ block: 'block-id' }` | The outputs of a block that runs, such as a Command that creates a key. Not an Inputs form or a sign-in block: see [A source must run](#a-source-must-run). One per GoogleAuth block |
 
 `detectCredentials={false}` turns detection off: the user always signs in.

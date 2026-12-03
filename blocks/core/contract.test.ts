@@ -324,8 +324,8 @@ describe("what the compiler rejects", () => {
     expectTypeOf<() => Stream.Stream<TaskEvent<"status">, never, never>>().toExtend<Run>()
   })
 
-  // The human's ruling 9 (2026-12-02): an empty Base Branch merges into
-  // the branch the clone checked out, so the clone's run says which.
+  // An empty Base Branch merges into the branch the clone checked out, so
+  // the clone's run says which.
   it("a branch a run checks out that is no text, or a repository that holds none", () => {
     type Run = TaskBlock<object, never, never>["run"]
     type CheckedOut = { readonly _tag: "CheckedOut"; readonly branch: string }

@@ -1,5 +1,4 @@
-# The kitchen sink as a frozen fixture (item 13 of the form of 2026-12-02,
-# "Kitchen-sink as a 39th frozen fixture"; the human: "Add it").
+# The kitchen sink as a frozen fixture.
 # Its tests run on a copy with baseline/behaviour-changes/kitchen-sink.patch
 # applied, as the baseline gate and e2e/kitchen-sink.spec.ts run it: the
 # patch gives verify-env its envFrom, pr-test the `repository` it now

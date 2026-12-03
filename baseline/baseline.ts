@@ -1,9 +1,7 @@
 /**
- * The frozen baseline: what the rebuilt app must still do. Open decision 3,
- * built as recommended: today's behaviour, with the ten ruled changes
- * applied to the fixtures and specs that rely on the old behaviour
- * (`behaviour-changes.ts`). Under the alternative, today's behaviour
- * exactly, that file and its patches go.
+ * The frozen baseline: what the rebuilt app must still do. It is today's
+ * behaviour, with the rebuild's behaviour changes applied to the fixtures
+ * and specs that rely on the old behaviour (`behaviour-changes.ts`).
  *
  * The baseline gate (phase 6) runs every fixture and e2e spec here on the
  * new tree, checks every frozen prop against the registry, and serves every
@@ -37,9 +35,7 @@ export const RUNBOOK_TEST_YML = {
 
 /**
  * Every runbook fixture, by its `runbook_test.yml`: the 38 frozen with the
- * baseline, and kitchen-sink, which item 13 of the form of 2026-12-02
- * ("Kitchen-sink as a 39th frozen fixture") adds; the human's answer:
- * "Add it".
+ * baseline, and kitchen-sink, a 39th, as it exercises every feature.
  */
 export const FIXTURES = [
   "testdata/feature-demos/admonition/runbook_test.yml",

@@ -123,15 +123,14 @@ export function startParse(
 const FURTHER_ROUNDS = 16
 
 /**
- * The props named `<cloud>AuthId` that `envFrom` replaces (open decision 5),
- * each with the scope of the credential block it names
- * (`CredentialBlock.scope`). On a block that takes `envFrom` and has no prop
- * of that name, each is read as one more `envFrom` source, after
- * `envFrom`'s own, with a warning. Today's app gave a run only each one's
- * own variables, from whatever block it named, so one that names a block of
- * another kind is a configuration error: as a source, it would give the run
- * all of that block's. `githubAuthId`, the old name of `gitAuthId`, has its
- * scope.
+ * The props named `<cloud>AuthId` that `envFrom` replaces, each with the
+ * scope of the credential block it names (`CredentialBlock.scope`). On a
+ * block that takes `envFrom` and has no prop of that name, each is read as
+ * one more `envFrom` source, after `envFrom`'s own, with a warning. Today's
+ * app gave a run only each one's own variables, from whatever block it named,
+ * so one that names a block of another kind is a configuration error: as a
+ * source, it would give the run all of that block's. `githubAuthId`, the old
+ * name of `gitAuthId`, has its scope.
  */
 const ENV_FROM_ALIASES: ReadonlyMap<string, string> = new Map([
   ["awsAuthId", "aws"],
@@ -142,10 +141,10 @@ const ENV_FROM_ALIASES: ReadonlyMap<string, string> = new Map([
 ])
 
 /**
- * The old name of `gitAuthId` (the human's ruling of 2026-11-30), read as
- * `gitAuthId` wherever that is read, with a warning: as the block's own
- * `git-credential` prop on a block that has one, else as an `envFrom`
- * source. A block that has both is a configuration error.
+ * The old name of `gitAuthId`, read as `gitAuthId` wherever that is read,
+ * with a warning: as the block's own `git-credential` prop on a block that
+ * has one, else as an `envFrom` source. A block that has both is a
+ * configuration error.
  */
 const GIT_AUTH_ID_ALIAS = "githubAuthId"
 const GIT_AUTH_ID = "gitAuthId"

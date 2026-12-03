@@ -249,8 +249,8 @@ describe("a clone's target", () => {
     )
   })
 
-  // The human's ruling 9 (2026-12-02): "GitPullRequest's base branch when
-  // Base Branch is empty: Today's: the checked-out branch".
+  // A GitPullRequest's empty Base Branch is the branch its clone checked out,
+  // as in today's app.
   it("gives a task that names it the branch its latest run said it checked out, and none when it said none", async () => {
     const runbook = [
       '<Clone id="clone" label="clone" localPath="infra" branch="release/1.2" />',

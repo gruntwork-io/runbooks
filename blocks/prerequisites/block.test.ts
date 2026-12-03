@@ -674,7 +674,7 @@ describe("PATH read again before each check", () => {
 })
 
 describe("beside an exclusive task", () => {
-  it("waits while one runs, and holds one back while it runs (#679 decision 1)", async () => {
+  it("waits while one runs, and holds one back while it runs, as a task that runs processes does", async () => {
     // The stand-in's processes take 300ms to end, so the check is still running when `seed` is asked.
     const runbook = [
       '<Solo id="migrate" />',

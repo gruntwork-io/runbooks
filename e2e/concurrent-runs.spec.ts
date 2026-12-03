@@ -111,8 +111,8 @@ test.describe("blocks running at once", () => {
     await expect(consumer.getByRole("button", { name: "Run", exact: true })).toHaveCount(0)
 
     await cancelProducer.click()
-    // The human's ruling on #1571 (2026-12-01): the producer is no longer
-    // done, but keeps its first run's output, which the consumer can run with.
+    // The producer is no longer done, but keeps its first run's output, which
+    // the consumer can run with.
     await expect(producer).toHaveAttribute("data-status", "Failed")
     await expect(status(producer)).toHaveText(
       "Cancelled. Blocks that read this one still use its earlier outputs, and the cancelled run may have changed things.",

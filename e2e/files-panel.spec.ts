@@ -2,9 +2,9 @@
  * The Files panel beside the runbook, end to end: the old app's
  * electron/e2e/files-panel.spec.ts as
  * baseline/behaviour-changes/e2e-files-panel.patch rewrites it for the
- * rulings (a TemplateInline and a Template write on Generate, a block that
- * edits a repository names it, and GitClone's local checkout is a folder in
- * the session's working folder, which a Command makes).
+ * behaviour changes (a TemplateInline and a Template write on Generate, a
+ * block that edits a repository names it, and GitClone's local checkout is a
+ * folder in the session's working folder, which a Command makes).
  *
  * Launches the app on a runbook written at test time: a Template, a
  * TemplateInline and a Command generate files; a Command checks out a

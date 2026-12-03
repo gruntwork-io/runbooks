@@ -337,7 +337,7 @@ describe("credential lifecycle", () => {
     })
   })
 
-  it("asks to confirm a detected login only when the block pins nothing (decision 7)", () => {
+  it("asks to confirm a detected login only when the block pins nothing", () => {
     expect(confirmsDetected({ pins: {} })).toBe(true)
     expect(confirmsDetected({ pins: { account: "123456789012" } })).toBe(false)
   })
