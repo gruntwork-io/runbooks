@@ -68,7 +68,7 @@ The block clones the repository once while Runbooks runs, and reads the module f
 A runbook and the modules it uses should come from the same release, so the form, the template and the module always match. So the code the block writes into a repository always points at a tag:
 
 - **A remote `source`** is written as given, and its `?ref=` must be a tag.
-- **A folder `source`** is written as the runbook's repository at the tag the runbook was opened at, such as `git::https://github.com/acme/infra-catalog.git//modules/google-group?ref=v1.4.0`. Open a remote runbook with `?ref=` set to a tag, or a local checkout that's exactly at one, with no uncommitted changes to the module.
+- **A folder `source`** is written as the runbook's repository at the newest tag whose copy of the module is the one on disk, such as `git::https://github.com/acme/infra-catalog.git//modules/google-group?ref=v1.4.0`. That's the tag the runbook was opened at, or, when it was opened at a branch such as `main`, the module's last release, as long as the module hasn't changed since. If the module has changes no release holds, committed or not, the block warns when it reads the module and won't generate code into a repository until a release includes them.
 
 Otherwise you can fill in the form, but **Generate** refuses to write the code, and says which ref it found. A runbook on a branch therefore can't write code that points at a module by accident: you open the runbook at the release you mean to use.
 
