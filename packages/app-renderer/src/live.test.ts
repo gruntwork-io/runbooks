@@ -44,13 +44,9 @@ const documentOf = (hash: string, heading: string, ids: ReadonlyArray<string> = 
   warnings: [],
 })
 
-/** The runbook the window opened, whose hash the session's view has. */
-const OPENED = Schema.decodeUnknownSync(DocumentView)({
-  hash: HASH,
-  tree: { type: "root", children: [] },
-  blocks: [],
-  warnings: [],
-})
+/** The runbook the window opened, as `GetDocument` gives it: the session's, unless a test says. */
+const OPENED_JSON = { hash: HASH, tree: { type: "root", children: [] }, blocks: [], warnings: [] }
+const OPENED = Schema.decodeUnknownSync(DocumentView)(OPENED_JSON)
 
 /** What the engine holds of each block, which `GetBlock` answers and a test changes. */
 type Engine = Record<string, Record<string, unknown>>
@@ -95,6 +91,8 @@ const answering =
     switch (tag) {
       case "GetSession":
         return sessionView(engine, session)
+      case "GetDocument":
+        return OPENED_JSON
       case "GetBlock": {
         const { block, logOffset = 0 } = payload as { block: string; logOffset?: number }
         const view = engine[block]
@@ -959,7 +957,10 @@ describe("the window following a session", () => {
     await following(main, (next) =>
       Effect.gen(function* () {
         const before = yield* next
-        expect(before.document).toBe(OPENED)
+        expect<unknown>(before.document?.blocks.map((block) => block.id)).toEqual([
+          "greet",
+          "later",
+        ])
         expect([...before.blocks.keys()].sort()).toEqual(["greet", "later"])
         // The reload keeps greet, whose instruction reads a prop that changed, drops later and adds added.
         delete engine.later
@@ -1023,16 +1024,6 @@ describe("the window following a session", () => {
             tag === "GetSession" || tag === "GetDocument" ? [tag] : [],
           ),
         ).toEqual(["GetSession", "GetDocument"])
-      }),
-    )
-  })
-
-  it("reads the runbook only once, the window's own read, when the session still holds it", async () => {
-    const main = fakeMain(answering({ greet: task("greet") }))
-    await following(main, (next) =>
-      Effect.gen(function* () {
-        expect((yield* next).document).toBe(OPENED)
-        expect(main.asked.filter(({ tag }) => tag === "GetDocument")).toEqual([])
       }),
     )
   })

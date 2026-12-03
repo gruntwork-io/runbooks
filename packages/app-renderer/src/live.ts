@@ -48,10 +48,10 @@
  *   the batch's events say, as the view is the later. A block the runbook
  *   no longer has goes, and every other block is read again, since a
  *   block that starts over may keep its status, and what each block shows
- *   is the session's again, as places moved. At the start, a session whose
- *   hash is not the opened runbook's reloaded it between the two reads,
- *   which logs no event after its view, so the window reads it again then
- *   too.
+ *   is the session's again, as places moved. At the start the window
+ *   reads the runbook again too, after the session's view: a reload
+ *   between its first read and the view logs no event after the view, and
+ *   the hash can't tell, as a reload can keep it.
  * - A block the engine no longer has when the window reads it went with a
  *   reload after the event that named it, so the window drops it: the
  *   reload's `DocumentChanged` follows.
@@ -344,7 +344,7 @@ export const follow = (
       ...(view.previousFinished === undefined ? {} : { previousFinished: view.previousFinished }),
       ...(view.finished === undefined ? {} : { finished: view.finished }),
     }
-    if (view.trust.hash !== document.hash) document = yield* engine.GetDocument({ session })
+    document = yield* engine.GetDocument({ session })
     yield* read(withLifecycle(view))
     const events = yield* Queue.bounded<Stream.Success<Events>, Stream.Error<Events> | Cause.Done>(
       EVENTS_AHEAD,

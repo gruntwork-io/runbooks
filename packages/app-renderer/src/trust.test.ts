@@ -50,25 +50,30 @@ const ADDED = {
 
 /**
  * A main whose session is untrusted for the hash `trusting` gives, SHOWN
- * unless a test says, and which answers the rest with `answer`.
+ * unless a test says, and which answers the rest with `answer`, but for the
+ * window's first read of the runbook, as it starts following: that gives
+ * the runbook the session's view has.
  */
 const untrusted = (
   answer: (tag: string, payload: unknown) => unknown,
   trusting: () => string = () => SHOWN,
-) =>
-  fakeMain((tag, payload) =>
-    tag === "GetSession"
-      ? {
-          session: SESSION,
-          name: "deploy",
-          path: "/runbooks/deploy/runbook.mdx",
-          trust: { trusted: false, hash: trusting() },
-          blocks: [],
-          shown: [],
-          warnings: [],
-        }
-      : answer(tag, payload),
-  )
+) => {
+  let documentReads = 0
+  return fakeMain((tag, payload) => {
+    if (tag === "GetSession")
+      return {
+        session: SESSION,
+        name: "deploy",
+        path: "/runbooks/deploy/runbook.mdx",
+        trust: { trusted: false, hash: trusting() },
+        blocks: [],
+        shown: [],
+        warnings: [],
+      }
+    if (tag === "GetDocument" && documentReads++ === 0) return held(trusting())
+    return answer(tag, payload)
+  })
+}
 
 /** The runbook as `GetDocument` gives it with `hash`, holding `blocks`. */
 const held = (hash: string, blocks: ReadonlyArray<unknown> = []) => ({
