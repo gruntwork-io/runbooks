@@ -150,13 +150,13 @@ A resumed session's **Generated** panel lists the files its blocks wrote, and hi
 
 ## Where sessions are stored
 
-Sessions live in the `v1/sessions` folder of the app's data directory:
+Sessions live in the `v1/sessions` folder of the app's data directory. Earlier versions keep theirs in `v0/sessions`, in the same directory: each version keeps and resumes its own, and doesn't read the other's.
 
 | OS | Path |
 |----|------|
-| macOS | `~/Library/Application Support/Runbooks/v1/sessions` |
-| Linux | `~/.config/Runbooks/v1/sessions` |
-| Windows | `%APPDATA%\Runbooks\v1\sessions` |
+| macOS | `~/Library/Application Support/runbooks/v1/sessions` |
+| Linux | `~/.config/runbooks/v1/sessions` |
+| Windows | `%APPDATA%\runbooks\v1\sessions` |
 
 <FileTree>
 - sessions/

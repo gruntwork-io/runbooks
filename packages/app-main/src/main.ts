@@ -134,7 +134,6 @@ import { serveApplicationMenu } from "./system/applicationMenu.ts"
 import { cliActions } from "./system/cliInstallDialogs.ts"
 import { chooseCustomCa } from "./system/customCaChoice.ts"
 import { askToOpenRunbook, closeRunbook } from "./system/systemMenu.ts"
-import { todaysUserDataFolder } from "./system/userData.ts"
 import { makeLivePath, populateShellEnv } from "./system/shellEnvironment.ts"
 import { serveTheme, windowBackground } from "./system/theme.ts"
 import { BUNDLE_FILE, makeMainTrust, serveCustomCa } from "./system/trust.ts"
@@ -171,16 +170,10 @@ const BOILERPLATE = appBoilerplate(
   path.join(import.meta.dirname, "wasmWorker.js"),
 )
 
-/** Today's app's user data folder, whose settings files the first start imports. */
-const todaysUserData = todaysUserDataFolder({
-  userDataDirGiven: app.commandLine.hasSwitch("user-data-dir"),
-  // Read before the line below moves the app's own.
-  userData: app.getPath("userData"),
-  appData: app.getPath("appData"),
-})
-
-// The app's user data folder, in the OS's app data folder: APP_USER_DATA.
-// The old app's is `runbooks`. An app Electron starts from a file, as
+// The app's user data folder, in the OS's app data folder: APP_USER_DATA,
+// today's app's folder too. A user who updates keeps today's settings,
+// which the first start imports from it, and each app keeps its own
+// sessions there (`LAYOUT_FOLDER`). An app Electron starts from a file, as
 // electron-vite and Playwright start this one, is named "Electron", and
 // every such app would share that name's folder. `--user-data-dir` still
 // chooses another.
@@ -496,7 +489,7 @@ if (firstInstance)
               Layer.mergeAll(
                 appEngine({
                   userData: app.getPath("userData"),
-                  legacySettings: todaysUserData,
+                  legacySettings: app.getPath("userData"),
                   appVersion: __RUNBOOKS_VERSION__,
                   processEnvironment,
                   liveEnvironment: {

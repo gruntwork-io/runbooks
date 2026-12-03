@@ -319,9 +319,11 @@ export const ENDPOINT_FILE = "agent-mcp.json"
 /**
  * The app's user data folder, in the OS's app data folder, unless it was
  * started with `--user-data-dir`: where `runbooks mcp --app` looks for
- * `ENDPOINT_FILE`. Today's app's is `runbooks`.
+ * `ENDPOINT_FILE`. It is today's app's folder, so a user who updates keeps
+ * today's settings; release.yml's validate refuses a release where it is
+ * not (.github/scripts/release/enforce-app-user-data.sh).
  */
-export const APP_USER_DATA = "runbooks-rebuild"
+export const APP_USER_DATA = "runbooks"
 
 /**
  * `ENDPOINT_FILE`: the URL the app listens on, and the headers a request

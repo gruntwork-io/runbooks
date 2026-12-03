@@ -1,12 +1,13 @@
 /**
  * The engine the window drives: `serveEngine` over the blocks' registry and
  * the Node layers, as the CLI's entry points build theirs. What it keeps
- * goes in the app's user data folder, which the entry point passes in:
+ * goes in the app's user data folder, which the entry point passes in, and
+ * where today's app keeps its own data too:
  *
  * - `settings.json`, the settings store's file. On the first start with no
  *   settings file, the store keeps what today's app's own files hold: the
  *   theme, the custom CA and agent access (`legacySettings`, below). It
- *   writes nothing in today's folder.
+ *   writes none of today's files.
  * - `v1/sessions/db/sessions.db`, the sessions database
  *   (`nodeSessionDatabase`): what each session saves, so that opening its
  *   runbook again resumes it. Each payload is encrypted with the cipher the
@@ -89,9 +90,10 @@ export interface AppEngineOptions {
   /** The app's user data folder. */
   readonly userData: string
   /**
-   * Today's app's data folder. On the first start with no settings file,
-   * the settings store keeps what today's files there hold: the theme,
-   * the custom CA and agent access (`legacySettings.ts`).
+   * The folder today's app's settings files are in: the app's user data
+   * folder, which today's app shares. On the first start with no settings
+   * file, the settings store keeps what today's files there hold: the
+   * theme, the custom CA and agent access (`legacySettings.ts`).
    */
   readonly legacySettings: string
   /** Checked against a runbook's `runbooks:` requirement. */

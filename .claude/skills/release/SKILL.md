@@ -7,13 +7,6 @@ description: Cut a Runbooks release - uptick package.json, create the draft GitH
 
 A release is a draft GitHub release that pins one commit, plus a manually run workflow (`.github/workflows/release.yml`) that builds that commit and attaches the installers to the draft. A maintainer publishes the draft by hand; publishing creates the tag.
 
-**Check the app's data folder before step 1.** `release.yml`'s `validate` refuses a commit whose `APP_USER_DATA` (`packages/platform-node/src/mcp/contract.ts`) isn't `"runbooks"`, the released app's data folder: users who update would start with none of their sessions or settings. The rebuilt app's is `runbooks-rebuild` until a pull request of its own moves it. If this prints nothing, stop before step 1 and tell the user why:
-
-```bash
-git fetch origin main
-git show origin/main:packages/platform-node/src/mcp/contract.ts | grep -x 'export const APP_USER_DATA = "runbooks"'
-```
-
 Work through the steps in order. Steps 1 to 4 are quick; step 5 fills the roughly 30 minutes the build takes.
 
 **Ask before each outward-facing action**: opening the uptick PR, creating the draft, starting the workflow, and writing notes into the draft. Never publish the release, and never merge the uptick PR. Those are the maintainer's.
