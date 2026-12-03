@@ -41,14 +41,16 @@ export function toolLog(line: string): RunEvent | undefined {
   }
 }
 
-const spawnFailure = (err: SpawnError) => {
+const spawnFailure = (err: SpawnError, name: string) => {
   const cause = err.cause as NodeJS.ErrnoException | undefined
   if (cause?.code === "ENOENT") {
     return fail(
-      `Runbooks runs this Terragrunt unit with Terragrunt, which isn't on your PATH. Install it: ${TERRAGRUNT_INSTALL}`,
+      name === "Terragrunt"
+        ? `Runbooks runs this Terragrunt unit with Terragrunt, which isn't on your PATH. Install it: ${TERRAGRUNT_INSTALL}`
+        : `Runbooks reads this unit's plan with ${name}, which isn't on your PATH.`,
     )
   }
-  return fail(`Couldn't run Terragrunt: ${cause instanceof Error ? cause.message : String(cause)}`)
+  return fail(`Couldn't run ${name}: ${cause instanceof Error ? cause.message : String(cause)}`)
 }
 
 /**
@@ -56,18 +58,39 @@ const spawnFailure = (err: SpawnError) => {
  * it exits with anything but 0, a signal included. Returns stdout when
  * there's no `onEvent`. Terragrunt initializes as it goes.
  */
-export const runTerragrunt = (subcommand: readonly string[], run: ToolRun) =>
+export const runTerragrunt = (subcommand: readonly string[], run: ToolRun) => {
+  const args = [...subcommand, "--non-interactive", "--no-color"]
+  if (run.downloadDir) args.push("--download-dir", run.downloadDir)
+  return runTool("terragrunt", "Terragrunt", args, run)
+}
+
+/**
+ * Runs OpenTofu (or Terraform) itself in the working folder Terragrunt
+ * initialized, for commands that only read what's there. Unlike Terragrunt,
+ * it doesn't resolve the unit's dependencies first, so it works for a unit
+ * whose dependencies have no outputs yet.
+ */
+export const runOpenTofu = (
+  binary: string,
+  subcommand: readonly string[],
+  run: Omit<ToolRun, "downloadDir">,
+) =>
+  runTool(
+    binary,
+    binary === "terraform" ? "Terraform" : "OpenTofu",
+    [...subcommand, "-no-color"],
+    run,
+  )
+
+const runTool = (command: string, name: string, args: readonly string[], run: ToolRun) =>
   Effect.gen(function* () {
     const spawner = yield* ProcessSpawner
-    const command = "terragrunt"
-    const args = [...subcommand, "--non-interactive", "--no-color"]
-    if (run.downloadDir) args.push("--download-dir", run.downloadDir)
     // The command first, so a run that prints nothing for a while still shows
     // what it's waiting on, in a form that can be run again in a terminal.
     run.onLog?.({ kind: "log", line: commandLine(run.cwd, command, args) })
     const proc = yield* spawner
-      .spawn(command, args, { cwd: run.cwd, env: run.env })
-      .pipe(Effect.mapError(spawnFailure))
+      .spawn(command, [...args], { cwd: run.cwd, env: run.env })
+      .pipe(Effect.mapError((err) => spawnFailure(err, name)))
 
     let stdout = ""
     const errors: string[] = []
@@ -94,7 +117,7 @@ export const runTerragrunt = (subcommand: readonly string[], run: ToolRun) =>
       Effect.onInterrupt(() => Effect.andThen(proc.kill, toExit.pipe(Effect.ignore))),
     )
     if (code !== 0) {
-      return yield* fail(errors.slice(-3).join(" ") || `Terragrunt exited with code ${code}.`)
+      return yield* fail(errors.slice(-3).join(" ") || `${name} exited with code ${code}.`)
     }
     return stdout
   })
