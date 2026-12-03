@@ -2113,6 +2113,44 @@ describe("the saved sessions", () => {
     expect(found.still).toBe(found.old)
   })
 
+  it("resets a session that closed and opened again while a reset of it started over, as the first reset leaves it open", async () => {
+    const on = machine(FORM)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const old = (yield* open).view.session
+        // The first reset waits in its new session's first save.
+        const held = makeHold()
+        on.database.holding.set("putSession", held)
+        const resetting = yield* Effect.forkChild(
+          engineDo((engine) => engine.resetSession({ session: old })),
+        )
+        yield* Deferred.await(held.reached)
+        on.database.holding.delete("putSession")
+        // Meanwhile the old one closes, the window opens it again, and resets that.
+        yield* engineDo((engine) => engine.closeSession({ session: old }))
+        yield* engineDo((engine) => engine.resumeSession({ session: old }))
+        const second = yield* engineDo((engine) => engine.resetSession({ session: old })).pipe(
+          Effect.match({
+            onFailure: ({ _tag }): string => _tag,
+            onSuccess: (result): string =>
+              result._tag === "Opened" ? result.session.session : result._tag,
+          }),
+        )
+        yield* Deferred.succeed(held.release, undefined)
+        const first = yield* Fiber.join(resetting)
+        return {
+          old,
+          second,
+          first: first._tag === "Opened" ? first.session.session : first._tag,
+          open: (yield* opens).map(({ session }): string => session),
+        }
+      }),
+    )
+    expect(found.second).not.toBe("UnknownSession")
+    expect([...found.open].sort()).toEqual([found.first, found.second].sort())
+  })
+
   /** What replaces the open session `shown`: a reset of it, or a switch to the saved session `target`. */
   const replacements: Record<
     "reset" | "switch",
