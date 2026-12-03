@@ -27,7 +27,7 @@ import {
 } from "@runbooks/blocks-core/contract"
 import type { Field, FormSpec } from "@runbooks/blocks-core/form"
 import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
-import { shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
+import { namedWord, shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { branchProblem } from "./branch.ts"
 import { fieldsFor, formNoun, PROVIDERS, unescapeNewlines } from "./fields.ts"
 import { DEFAULT_COMMIT_MESSAGE, OUTPUTS, runPullRequest } from "./run.ts"
@@ -181,7 +181,8 @@ export const formOf = (p: GitPullRequestProps): FormSpec => {
  * What instruction mode shows: `gh pr create` or `glab mr create`, from the
  * props as written. A value that can't be pasted (`unsafeShellWord`; the
  * title and body may hold line breaks) gives way to a placeholder, or its
- * label is left out, and a step says why.
+ * label is left out, and a step says why, naming the label in code
+ * (`namedWord`): it is the author's text, which would draw as markdown.
  */
 export const instructionOf = (p: GitPullRequestProps): Instruction => {
   const noun = formNoun(p.provider)
@@ -209,7 +210,7 @@ export const instructionOf = (p: GitPullRequestProps): Instruction => {
     ...(p.prefilledPullRequestLabels ?? [])
       .filter((label) => label.trim() !== "")
       .flatMap((label) => {
-        const kept = pasted(`the label ${JSON.stringify(label.slice(0, 40))}`, label)
+        const kept = pasted(`the label ${inlineCode(namedWord(label, 40))}`, label)
         return kept === undefined ? [] : [`--label ${shellQuote(kept)}`]
       }),
   ].join(" \\\n  ")
