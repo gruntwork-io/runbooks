@@ -515,30 +515,36 @@ type GenerationState =
       readonly last?: TfModuleGenerated | undefined
     }
 
+type GenerateRequest = {
+  blockId: string
+  source: string
+  template: string
+  values: Record<string, unknown>
+  repo?: TfModuleRepo | undefined
+}
+
 /**
  * Writes the block's code, one generate at a time: each one replaces the
- * files the last one wrote, except ones changed since, and a generate that
- * finishes after a newer one started is dropped.
+ * files the last one wrote, except ones changed since. A generate asked for
+ * while one runs waits for it, and only the newest one waiting runs, so two
+ * never replace the same files and the record of what's written stays whole.
  */
 function useGenerator(api: ReturnType<typeof useApi>) {
   const [state, setState] = useState<GenerationState>({ kind: "idle" })
   // The files the last generate wrote, which the next one removes before writing its own.
   const written = useRef<string[]>([])
-  const seq = useRef(0)
+  const running = useRef(false)
+  // The newest generate asked for while one ran, and the callers waiting on it.
+  const waiting = useRef<
+    | { request: GenerateRequest; resolvers: ((r: TfModuleGenerated | undefined) => void)[] }
+    | undefined
+  >(undefined)
   // The request the last generate was for, so the same one isn't written twice.
   const [lastKey, setLastKey] = useState<string | undefined>(undefined)
   const lastResult = (s: GenerationState) =>
     s.kind === "generated" ? s.result : s.kind === "idle" ? undefined : s.last
 
-  const run = async (request: {
-    blockId: string
-    source: string
-    template: string
-    values: Record<string, unknown>
-    repo?: TfModuleRepo | undefined
-  }): Promise<TfModuleGenerated | undefined> => {
-    const mine = ++seq.current
-    setLastKey(JSON.stringify(request))
+  const generateOnce = async (request: GenerateRequest): Promise<TfModuleGenerated | undefined> => {
     setState((s) => ({ kind: "generating", last: lastResult(s) }))
     try {
       const result = await api.invoke("tf-module:generate", {
@@ -546,15 +552,40 @@ function useGenerator(api: ReturnType<typeof useApi>) {
         replaces: written.current,
       })
       if (result.written.length > 0) written.current = result.written
-      if (mine !== seq.current) return undefined
+      // A newer request waiting will write over this, so it isn't shown.
+      if (waiting.current) return undefined
       setState({ kind: "generated", result, inputs: inputsKey(request.values) })
       return result
     } catch (err) {
-      if (mine !== seq.current) return undefined
+      if (waiting.current) return undefined
       const error = cleanIpcErrorMessage(err instanceof Error ? err.message : String(err))
       setState((s) => ({ kind: "failed", error, last: lastResult(s) }))
       return undefined
     }
+  }
+
+  const run = (request: GenerateRequest): Promise<TfModuleGenerated | undefined> => {
+    setLastKey(JSON.stringify(request))
+    if (running.current) {
+      return new Promise((resolve) => {
+        const resolvers = waiting.current?.resolvers ?? []
+        // An older waiting request is dropped: its callers get the newest one's result.
+        waiting.current = { request, resolvers: [...resolvers, resolve] }
+      })
+    }
+    running.current = true
+    const drain = async (first: GenerateRequest) => {
+      let result = await generateOnce(first)
+      while (waiting.current) {
+        const next = waiting.current
+        waiting.current = undefined
+        result = await generateOnce(next.request)
+        for (const resolve of next.resolvers) resolve(result)
+      }
+      running.current = false
+      return result
+    }
+    return drain(request)
   }
 
   return { state, run, lastKey }
