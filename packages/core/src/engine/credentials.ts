@@ -40,7 +40,8 @@
  *   does not list goes to the provider's `targets` as `typed`, within the
  *   action and bounded as any call: the one target it answers is chosen,
  *   and its error, or any other answer, is a NotOffered with its words,
- *   which leaves the block as it was. Only the person types: an agent's
+ *   redacted, cut and marked (`refusedWords`), which leaves the block as
+ *   it was. Only the person types: an agent's
  *   id the level does not list is NotOffered, whatever the block's state,
  *   before any call about it. Text over MAX_TYPED_TARGET, or with
  *   a lone surrogate, is refused before any call. A NotOffered for a typed
@@ -136,6 +137,7 @@ import type { CredentialStore } from "./credentialStore.ts"
 import type { SavedCredential } from "./sessionStore.ts"
 import type { CredentialHandle } from "./env.ts"
 import { redactSecrets, secretValues } from "../domain/vcs/redact.ts"
+import { markedInvisible } from "../document/invisible.ts"
 import { type Held, hold, redacted } from "./held.ts"
 import type { ActResult, EngineEvent, Origin } from "./protocol.ts"
 
@@ -535,6 +537,14 @@ const stillTakes = (opened: Opened, request: CredentialRequest, source: string):
  */
 const shownWords = (text: string, secrets: ReadonlyArray<string>): string =>
   providerWords(redactSecrets(text, secrets))
+
+/**
+ * A provider's error as a NotOffered's message: its words as every client
+ * gets them (`shownWords`), each invisible character marked, since an
+ * agent gets the action's answer as it is.
+ */
+const refusedWords = (text: string, secrets: ReadonlyArray<string>): string =>
+  markedInvisible(shownWords(text, secrets))
 
 /** `error` with its message as every client gets it (`shownWords`). */
 const shownError = (error: CredentialError, secrets: ReadonlyArray<string>): CredentialError =>
@@ -1393,6 +1403,7 @@ export function makeCredentials(
     parent: Option.Option<string>,
     typed: string,
     offered: ReadonlyArray<string>,
+    secrets: ReadonlyArray<string>,
   ): Effect.Effect<{ readonly refused: ActResult } | { readonly option: Target }> =>
     bounded(opened.provider.targets(level.name, parent, Option.some(typed))).pipe(
       Effect.map((answer) => {
@@ -1404,7 +1415,9 @@ export function makeCredentials(
             )
           : { option: only }
       }),
-      Effect.catch((error) => Effect.succeed(typedRefused(offered, error.message))),
+      Effect.catch((error) =>
+        Effect.succeed(typedRefused(offered, refusedWords(error.message, secrets))),
+      ),
     )
 
   /**
@@ -1559,6 +1572,7 @@ export function makeCredentials(
           parentOf(opened.info.levels, state.level, state.chosen, pins),
           choice.typed,
           state.options.map((candidate) => candidate.id),
+          secretsOf(credential),
         )
         const moved = movedSince(credential, state)
         if (moved !== undefined) return moved
@@ -1601,18 +1615,20 @@ export function makeCredentials(
     parent: Option.Option<string>,
     id: string,
     origin: Origin,
+    secrets: ReadonlyArray<string>,
   ): Effect.Effect<{ readonly refused: ActResult } | { readonly option: Target }> =>
     Effect.gen(function* () {
       const listed = yield* Effect.result(
         bounded(opened.provider.targets(level.name, parent, Option.none())),
       )
-      if (Result.isFailure(listed)) return typedRefused([], listed.failure.message)
+      if (Result.isFailure(listed))
+        return typedRefused([], refusedWords(listed.failure.message, secrets))
       const offered = listed.success.map((candidate) => candidate.id)
       const option = listed.success.find((candidate) => candidate.id === id)
       if (option !== undefined) return { option }
       const choice = unlisted(level, id, offered, origin)
       if ("refused" in choice) return choice
-      return yield* typedTarget(opened, level, parent, choice.typed, offered)
+      return yield* typedTarget(opened, level, parent, choice.typed, offered, secrets)
     })
 
   /**
@@ -1644,7 +1660,14 @@ export function makeCredentials(
       )
       const parent = parentOf(levels, level, before, pins)
       if (id !== null && level.typed !== undefined) {
-        const checked = yield* listedOrTyped(opened, level, parent, id, origin)
+        const checked = yield* listedOrTyped(
+          opened,
+          level,
+          parent,
+          id,
+          origin,
+          secretsOf(credential),
+        )
         const moved = movedSince(credential, state)
         if (moved !== undefined) return moved
         if ("refused" in checked) return checked.refused

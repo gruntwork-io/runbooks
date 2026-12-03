@@ -2679,6 +2679,36 @@ describe("signing in", () => {
       },
     )
 
+    it("gives the provider's words for an id it refuses before sign-in redacted of its environment's secrets, cut and marked", async () => {
+      const TOKEN = "ghp-typed-SECRET-0042"
+      let acted: unknown
+      await withCloud(
+        '<GitLogin id="git" />',
+        {
+          git: typedGit(() =>
+            Effect.fail(
+              credentialError("providerFailed", `Refused ${TOKEN}\u202e ${"x".repeat(1_048_000)}`),
+            ),
+          ),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("git", "SignedOut")
+            yield* rb.act("git", TOKEN_SIGN_IN)
+            yield* rb.until("git", "ChoosingTarget")
+            acted = yield* rb.act("git", choose("not a host"))
+          }),
+        { processEnvironment: { GITHUB_TOKEN: TOKEN } },
+      )
+      const message =
+        acted !== null && typeof acted === "object" && "message" in acted
+          ? String(acted.message)
+          : ""
+      expect(message.startsWith("Refused [REDACTED][U+202E] xxx")).toBe(true)
+      // Cut to a page, then the one invisible character marked: "[U+202E]" for one character.
+      expect(message.length).toBe(MAX_PROVIDER_WORDS + "[U+202E]".length - 1)
+    })
+
     it("leaves a defect in the provider's check a defect: the id is not answered as refused, and the block stays where it was", async () => {
       await withCloud(
         '<GitLogin id="git" />',
@@ -2998,6 +3028,45 @@ describe("signing in", () => {
           expect(movesOf("cloud")).toEqual(["Detecting", "Ready", "Expired"])
         },
       )
+
+      describe("the provider's words in a refusal", () => {
+        const TOKEN = "tok-typed-SECRET-0042"
+        const HOSTILE = `Refused ${TOKEN}\u202e ${"x".repeat(1_048_000)}\u001b`
+        it.each([
+          ["its check", { check: () => Effect.fail(credentialError("invalidParams", HOSTILE)) }],
+          [
+            "its listing",
+            {
+              check: () => Effect.succeed(ROLES),
+              targets: () => Effect.fail(credentialError("providerFailed", HOSTILE)),
+            },
+          ],
+        ] as const)(
+          "are redacted of its environment's secrets, cut and marked when %s refuses an id",
+          async (_, { check, ...script }) => {
+            let acted: unknown
+            await withCloud(
+              '<CloudLogin id="cloud" account="111" />',
+              { cloud: typedCloud(check, script) },
+              (rb) =>
+                Effect.gen(function* () {
+                  yield* rb.until("cloud", "Ready")
+                  acted = yield* rb.act("cloud", role("Nope"))
+                }),
+              { processEnvironment: { CLOUD_TOKEN: TOKEN } },
+            )
+            expect(acted).toMatchObject({ _tag: "NotOffered", field: "id", value: null })
+            const message =
+              acted !== null && typeof acted === "object" && "message" in acted
+                ? String(acted.message)
+                : ""
+            expect(message.startsWith("Refused [REDACTED][U+202E] xxx")).toBe(true)
+            // Cut to a page, then the one invisible character marked: "[U+202E]" for one character.
+            expect(message.length).toBe(MAX_PROVIDER_WORDS + "[U+202E]".length - 1)
+            expect(message).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+          },
+        )
+      })
 
       it.each([
         ["the provider's check", { check: () => Effect.die(new Error("the check broke")) }],
