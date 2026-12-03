@@ -175,9 +175,8 @@ export type RunbookPath = typeof RunbookPath.Type
 /**
  * The text of each file a block names, in `runbookFiles` or as a script
  * (`TaskBlock.scripts`), as the engine read and hashed it when the runbook
- * opened. A file is keyed by the path as the
- * block named it; each file in a named folder, by its path joined to the
- * folder's.
+ * opened. A file is keyed by the path as the block named it; each file in
+ * a named folder, by its path joined to the folder's.
  */
 export type RunbookTexts = ReadonlyMap<string, string>
 
@@ -243,9 +242,10 @@ export type References<P> = {
  * Where a task's script is: a prop that holds its text, or a file in the
  * runbook's folder, which the engine reads, hashes and watches as one of
  * the block's files, as it does each one `runbookFiles` names. A block need
- * not name it there too. A script runs as written and reads values only from its
- * environment, so the parser reads no `{{ }}` in it as a reference: it makes
- * no edge, and the text is another tool's, such as docker's `{{.Names}}`.
+ * not name it there too. A script runs as written and reads values only
+ * from its environment, so the parser reads no `{{ }}` in it as a
+ * reference: it makes no edge, and the text is another tool's, such as
+ * docker's `{{.Names}}`.
  */
 export type ScriptSource<P> =
   | { readonly _tag: "Prop"; readonly prop: StringPropOf<P> }
@@ -404,10 +404,9 @@ interface BlockBase<P> {
    * Files and folders the block reads from the runbook's folder, such as its
    * template, besides its script files, which the engine takes from
    * `TaskBlock.scripts`. The document hashes each, and trust is keyed by the
-   * hashes.
-   * The parser calls it while it parses, so it must not throw: a prop that
-   * names a file decodes as `RunbookPath` in `props`, and a bad one is a
-   * `badProp` error at its line.
+   * hashes. The parser calls it while it parses, so it must not throw: a
+   * prop that names a file decodes as `RunbookPath` in `props`, and a bad
+   * one is a `badProp` error at its line.
    */
   readonly runbookFiles: (p: P) => ReadonlyArray<RunbookPath>
   /**
@@ -425,9 +424,9 @@ interface BlockBase<P> {
   /**
    * What the files it names are, in `runbookFiles` or as scripts, in the
    * words of the error that says one doesn't exist: "script file",
-   * "template directory". Today's app
-   * said "Script file not found", and a runbook test's `error_contains` may
-   * hold those words. Absent: the error says the path doesn't exist.
+   * "template directory". Today's app said "Script file not found", and a
+   * runbook test's `error_contains` may hold those words. Absent: the error
+   * says the path doesn't exist.
    */
   readonly runbookFileNoun?: string
 }
