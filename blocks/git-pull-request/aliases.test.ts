@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { labelsOf } from "@runbooks/blocks-core/contract"
-import { registryProblems, resolveNode } from "@runbooks/blocks-core/registry"
+import { registryProblems } from "@runbooks/blocks-core/registry"
 import { configErrors } from "@runbooks/core/document/document"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
@@ -30,9 +30,8 @@ const blockOf = (tag: string) => {
   const parsed = parse(`${CLONE}<${tag} id="pr" title="Open" repository="infra" />`)
   if (parsed._tag !== "Parsed") throw new Error(`${tag} did not parse`)
   const node = parsed.document.blocks.find((b) => b.id === "pr")
-  const block = node && resolveNode(REGISTRY, node)?.block
-  if (node?.props === undefined || block === undefined) throw new Error(`${tag} has no block`)
-  return { block, props: node.props as GitPullRequestProps }
+  if (node?._tag !== "Configured") throw new Error(`${tag} has no block`)
+  return { block: node.block, props: node.props as GitPullRequestProps }
 }
 
 describe("GitHubPullRequest and GitLabMergeRequest", () => {

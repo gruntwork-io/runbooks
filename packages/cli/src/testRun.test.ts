@@ -18,7 +18,7 @@ const loadedOf = (mdx: string, yaml: string) =>
   Effect.gen(function* () {
     const parsed = parseRunbook(mdx, TOY_REGISTRY, { file: FILE, appVersion: "0.31.0" })
     if (parsed._tag !== "Parsed") return yield* Effect.die("the runbook did not parse")
-    const targets = targetsOf(parsed.document, TOY_REGISTRY)
+    const targets = targetsOf(parsed.document)
     const testFile = yield* parseTestFile("/rb/runbook_test.yml", yaml, boundTestFile(targets))
     const loaded: Loaded = { file: FILE, label: FILE, document: parsed.document, targets, testFile }
     return loaded

@@ -21,6 +21,7 @@ import {
   scopedSpawner,
   type OutputLine,
 } from "@runbooks/core/services/ProcessSpawner"
+import { propsOf } from "@runbooks/core/test-utils/blockNode"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
@@ -606,7 +607,7 @@ describe("GitClone's props", () => {
     expect(warnings(named)).toEqual([])
     const old = clone('githubAuthId="gh"')
     expect(configErrors(old)).toEqual([])
-    expect(old._tag === "Parsed" ? old.document.blocks[2]?.props : undefined).toMatchObject({
+    expect(old._tag === "Parsed" ? propsOf(old.document.blocks[2]) : undefined).toMatchObject({
       gitAuthId: "gh",
     })
     expect(warnings(old)).toEqual([

@@ -25,6 +25,7 @@ import type {
   PullRequestResult,
 } from "@runbooks/core/services/ForgeClient"
 import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/SystemTrust"
+import { propsOf } from "@runbooks/core/test-utils/blockNode"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
@@ -108,7 +109,7 @@ describe("GitPullRequest's props", () => {
       expect(warnings(named), tag).toEqual([])
       const old = request('githubAuthId="gh"')
       expect(configErrors(old), tag).toEqual([])
-      expect(old._tag === "Parsed" ? old.document.blocks[3]?.props : undefined).toMatchObject({
+      expect(old._tag === "Parsed" ? propsOf(old.document.blocks[3]) : undefined).toMatchObject({
         gitAuthId: "gh",
       })
       expect(warnings(old), tag).toEqual([

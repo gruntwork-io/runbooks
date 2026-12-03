@@ -130,7 +130,8 @@ function undeclaredWrites(runbook: string): string[] {
   if (parsed._tag === "Invalid")
     return [`${runbook}: does not parse: ${configErrors(parsed)[0]?.message ?? ""}`]
   return parsed.document.blocks.flatMap((node) => {
-    const props = SCRIPT_TASKS.get(node.block)?.(node.props)
+    const props =
+      node._tag === "Configured" ? SCRIPT_TASKS.get(node.block.name)?.(node.props) : undefined
     if (props === undefined) return []
     // A script file that is not there is a `badFile` error, and writes nothing,
     // as a Finish with no final check does.

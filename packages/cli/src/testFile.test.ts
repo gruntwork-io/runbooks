@@ -6,6 +6,7 @@ import YAML from "yaml"
 import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
 import type { Registry } from "@runbooks/blocks-core/registry"
 import { parseRunbook } from "@runbooks/core/document/parse"
+import { errorsOf } from "@runbooks/core/test-utils/blockNode"
 import { makeTestFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import {
@@ -60,7 +61,7 @@ const document = (() => {
   if (parsed._tag !== "Parsed") throw new Error("the test runbook does not parse")
   return parsed.document
 })()
-const bound = boundTestFile(targetsOf(document, REGISTRY))
+const bound = boundTestFile(targetsOf(document))
 
 /** `text` decoded against the test runbook, or the error's message. */
 function decode(text: string, schema: Schema.Codec<TestFile, unknown> = bound) {
@@ -176,8 +177,8 @@ describe("the blocks a test names", () => {
       { file: "/rb/runbook.mdx", appVersion: "0.31.0" },
     )
     if (parsed._tag !== "Parsed") throw new Error("the runbook does not parse")
-    expect(parsed.document.blocks[1]?.errors.map((error) => error.code)).toEqual(["duplicateId"])
-    expect(targetsOf(parsed.document, REGISTRY).get("x")).toMatchObject({
+    expect(errorsOf(parsed.document.blocks[1]).map((error) => error.code)).toEqual(["duplicateId"])
+    expect(targetsOf(parsed.document).get("x")).toMatchObject({
       tag: "Form",
       kind: "form",
       takesInputs: true,

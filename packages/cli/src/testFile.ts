@@ -20,8 +20,7 @@ import { nodeAt, parseYaml, yamlData } from "@runbooks/core/document/yamlData"
 import { isMap, isScalar, isSeq, type LineCounter, type Node } from "yaml"
 import { ExistingFolderChoice, isIdWord, type MachineEffect } from "@runbooks/blocks-core/contract"
 import { FieldValue } from "@runbooks/blocks-core/form"
-import type { AnyBlock, Registry } from "@runbooks/blocks-core/registry"
-import { resolveNode } from "@runbooks/blocks-core/registry"
+import type { AnyBlock } from "@runbooks/blocks-core/registry"
 import type { RunbookDocument } from "@runbooks/core/document/document"
 import { nearest } from "@runbooks/core/document/nearest"
 import { errorMessage } from "@runbooks/core/errors/message"
@@ -452,18 +451,18 @@ export interface Target {
 }
 
 /** Each block of `document` with an id, by the id as written and as templates write it. */
-export function targetsOf(document: RunbookDocument, registry: Registry): Map<string, Target> {
+export function targetsOf(document: RunbookDocument): Map<string, Target> {
   const targets = new Map<string, Target>()
   const seen = new Set<string>()
   for (const node of document.blocks) {
-    const block = resolveNode(registry, node)?.block
     // As the parser and the graph: an id is the first block's that has it; a later one is a duplicateId error.
-    if (block === undefined || node.id === undefined || seen.has(node.id)) continue
+    if (node.id === undefined || seen.has(node.id)) continue
     seen.add(node.id)
+    const { block } = node
     const outputs =
-      node.props === undefined || block.class === "display"
+      node._tag === "Misconfigured" || node.class === "display"
         ? undefined
-        : Object.keys(block.outputs(node.props as never))
+        : Object.keys(node.block.outputs(node.props))
     const external = externalBecause(block)
     const target: Target = {
       tag: node.tag,
