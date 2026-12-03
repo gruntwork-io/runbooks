@@ -1119,6 +1119,48 @@ describe("the window following a session", () => {
     )
   })
 
+  it("shows that the session is not saved when its events jump past the NotSavedChanged that said so, as the view it reads again says", async () => {
+    const message =
+      "This session is not being saved. The session store could not putEvent: disk full."
+    let session: Record<string, unknown> = {}
+    const main = fakeMain((tag, payload) =>
+      answering({ greet: task("greet") }, session)(tag, payload),
+    )
+    await following(main, (next) =>
+      Effect.gen(function* () {
+        expect(yield* next).not.toHaveProperty("notSaved")
+        // Event 5 or 6, dropped, said the session is not saved.
+        session = { sequence: 7, notSaved: { message } }
+        nextEventIs(7)
+        main.stream("Events", [
+          event({ _tag: "TrustChanged", trust: { trusted: true, hash: HASH } }),
+        ])
+        expect(yield* next).toMatchObject({ notSaved: { message } })
+      }),
+    )
+  })
+
+  it("takes a standing notice away when its events jump past the NotSavedChanged that cleared it", async () => {
+    const message =
+      "This session is not being saved. The session store could not putEvent: disk full."
+    let session: Record<string, unknown> = { notSaved: { message } }
+    const main = fakeMain((tag, payload) =>
+      answering({ greet: task("greet") }, session)(tag, payload),
+    )
+    await following(main, (next) =>
+      Effect.gen(function* () {
+        expect(yield* next).toMatchObject({ notSaved: { message } })
+        // Event 5 or 6, dropped, said the session is saved again.
+        session = { sequence: 7 }
+        nextEventIs(7)
+        main.stream("Events", [
+          event({ _tag: "TrustChanged", trust: { trusted: true, hash: HASH } }),
+        ])
+        expect(yield* next).not.toHaveProperty("notSaved")
+      }),
+    )
+  })
+
   it("shows the session's name as its view gives it, then as each SessionRenamed says", async () => {
     const main = fakeMain(answering({ greet: task("greet") }))
     await following(main, (next) =>
