@@ -28,6 +28,9 @@ export interface ToolRun {
 }
 
 /** A Terragrunt or OpenTofu log line without its time, and its level. */
+/** A line Terragrunt logged itself, with its time and level, rather than one that continues another. */
+const TIMESTAMPED = /^\d\d:\d\d:\d\d\.\d+\s/
+
 export function toolLog(line: string): RunEvent | undefined {
   const plain = line.trimEnd()
   if (!plain.trim()) return undefined
@@ -94,12 +97,23 @@ const runTool = (command: string, name: string, args: readonly string[], run: To
 
     let stdout = ""
     const errors: string[] = []
+    // Terragrunt prints a list of errors under a heading, such as "error
+    // occurred:" and then "* Failed to …" lines with no level of their own.
+    // Those lines are the error, so they join the heading's.
+    let underHeading = false
     const handle = ({ line, source }: OutputLine) =>
       Effect.sync(() => {
         if (source === "stderr") {
           const event = toolLog(line)
           if (!event) return
-          if (event.kind === "log" && event.level === "error") errors.push(event.line)
+          if (event.kind === "log" && event.level === "error") {
+            errors.push(event.line)
+            underHeading = event.line.trimEnd().endsWith(":")
+          } else if (underHeading && event.kind === "log" && !TIMESTAMPED.test(line)) {
+            errors[errors.length - 1] += ` ${event.line.trim()}`
+          } else {
+            underHeading = false
+          }
           run.onLog?.(event)
           return
         }
