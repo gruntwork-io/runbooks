@@ -1,13 +1,15 @@
 /**
- * The two `git` providers the entry points serve:
+ * The `git` provider's two forms (`InProcessForms`), which the entry points
+ * serve in process (`@runbooks/blocks/inProcess`):
  *
- * - `gitCredentialProvider`, for the app and `runbooks mcp`: it checks a
- *   token against its host's API (GitHubClient, GitLabClient), signs in
- *   with GitHub's device flow, and reads gh's and glab's logins.
- * - `faceValueGitCredentialProvider`, for `runbooks test`: it takes a token
- *   from the environment or a block's values at face value and sends it
- *   nowhere, as today's test runner does and as the test CLI fakes every
- *   other provider. It reads no CLI and opens no browser.
+ * - `gitCredentialProvider`, live, for the app and `runbooks mcp`: it
+ *   checks a token against its host's API (GitHubClient, GitLabClient),
+ *   signs in with GitHub's device flow, and reads gh's and glab's logins.
+ * - `faceValueGitCredentialProvider`, for `runbooks test`, and for the app
+ *   and `runbooks mcp` from source with the fake providers on: it takes a
+ *   token from the environment or a block's values at face value and sends
+ *   it nowhere, as today's test runner does and as the fakes stand in for
+ *   every other provider. It reads no CLI and opens no browser.
  */
 import { DateTime, Effect, Layer, Option, Redacted } from "effect"
 import { CredentialError } from "@runbooks/blocks-core/contract"
@@ -153,7 +155,7 @@ export const gitCredentialProvider: Effect.Effect<
   return makeGitProvider(services)
 })
 
-/** `runbooks test`'s `git` provider: tokens at face value, sent nowhere. */
+/** The face-value `git` provider: tokens at face value, sent nowhere. */
 export const faceValueGitCredentialProvider: Effect.Effect<InProcessProvider> = Effect.succeed(
   makeGitProvider({
     check: () =>

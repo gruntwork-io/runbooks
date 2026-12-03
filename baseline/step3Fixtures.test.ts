@@ -60,7 +60,6 @@ import {
   AGENT_REFUSED,
   BLOCK_TESTDATA,
   LEFT_OUT,
-  NOT_OVER_MCP,
   notDrivenProblems,
   STEP_3_FIXTURES,
 } from "./step3.ts"
@@ -116,15 +115,6 @@ describe("step 3's fixtures", () => {
       expect({ folder, there: BLOCK_TESTDATA.includes(folder), why: why.length > 0 }).toEqual({
         folder,
         there: true,
-        why: true,
-      })
-  })
-
-  it("keep from MCP only fixtures runbooks test runs, each with why", () => {
-    for (const [folder, why] of Object.entries(NOT_OVER_MCP))
-      expect({ folder, run: RUNBOOKS.includes(folder), why: why.length > 0 }).toEqual({
-        folder,
-        run: true,
         why: true,
       })
   })
@@ -230,7 +220,7 @@ describe("step 3's fixtures, through runbooks test", () => {
 })
 
 describe("step 3's fixtures, driven through runbooks mcp by an agent", () => {
-  for (const runbook of RUNBOOKS.filter((folder) => !Object.hasOwn(NOT_OVER_MCP, folder)))
+  for (const runbook of RUNBOOKS)
     it(`passes every test case of ${runbook}, but one an agent is refused, which fails as refused`, async () => {
       const { loaded, reports } = await Effect.runPromise(
         runOverMcp(path.join(ROOT, runbook)).pipe(Effect.provide(NodeFileSystemLive)),

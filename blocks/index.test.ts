@@ -16,8 +16,11 @@ import type { TreeNode } from "@runbooks/core/document/tree"
 import { isSecretName } from "@runbooks/core/domain/vcs/redact"
 import { loadRunbook } from "@runbooks/core/document/load"
 import { markdownTree } from "@runbooks/core/document/markdown"
+import { PluginEntry } from "@runbooks/core/plugin/transport"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import * as fakeScripts from "./fakes.ts"
+import * as inProcessProviders from "./inProcess.ts"
 import * as registry from "./index.ts"
 
 describe("the registry", () => {
@@ -390,6 +393,41 @@ describe("every credential block's envNames", () => {
           declaring.some((block) => publishes(block, name))
         )
       }),
+    ).toEqual([])
+  })
+})
+
+/** The credential plugins resources/plugins.lock pins, which the app and a compiled `runbooks` start. */
+const PINNED: ReadonlyArray<string> = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ plugins: Schema.Array(PluginEntry) })),
+)(
+  readFileSync(path.join(import.meta.dir, "..", "resources", "plugins.lock"), "utf8"),
+).plugins.flatMap((plugin) => (plugin.kind === "credential" ? [plugin.name] : []))
+
+// A provider no entry point serves fails each of its block's sign-ins with
+// providerFailed, and nothing else notices: the block still loads.
+describe("every credential block's provider", () => {
+  it("is served in process (blocks/inProcess.ts), or by its plugin, pinned in the lock, and its fake (blocks/fakes.ts)", () => {
+    expect(
+      CREDENTIAL_BLOCKS.flatMap(({ name, provider }) => {
+        if (Object.hasOwn(inProcessProviders, provider)) return []
+        const missing = [
+          ...(PINNED.includes(provider) ? [] : ["no pin in resources/plugins.lock"]),
+          ...(Object.hasOwn(fakeScripts, provider) ? [] : ["no fake in blocks/fakes.ts"]),
+        ]
+        return missing.length === 0
+          ? []
+          : [`${name}'s ${provider}: no line in blocks/inProcess.ts, ${missing.join(", ")}`]
+      }),
+    ).toEqual([])
+  })
+
+  it("covers each name blocks/inProcess.ts and blocks/fakes.ts serve, so neither holds a stale line", () => {
+    const providers = new Set(CREDENTIAL_BLOCKS.map(({ provider }) => provider))
+    expect(
+      [...Object.keys(inProcessProviders), ...Object.keys(fakeScripts)].filter(
+        (name) => !providers.has(name),
+      ),
     ).toEqual([])
   })
 })

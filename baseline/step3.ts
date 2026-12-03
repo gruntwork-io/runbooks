@@ -8,8 +8,8 @@
  * Their fixtures are every folder of each block's own testdata, found when
  * this module loads, so a block or a fixture added is run with no list to
  * edit, and the baseline's own fixture of only step 3's blocks. Each folder
- * left out is named in `LEFT_OUT`, with why. What each of the three leaves
- * out is here too (`AGENT_REFUSED`, `NOT_OVER_MCP`, `NOT_DRIVEN`), so
+ * left out is named in `LEFT_OUT`, with why. What MCP and the app leave
+ * out is here too (`AGENT_REFUSED`, `NOT_DRIVEN`), so
  * step3Fixtures.test.ts checks each list names every fixture it must. A block is a folder under
  * blocks/ that holds a block.ts; blocks/index.test.ts checks those are the
  * registry's blocks, each with its docs.mdx and testdata.
@@ -76,28 +76,6 @@ export const AGENT_REFUSED: Readonly<Record<string, Readonly<Record<string, stri
   },
 }
 
-/**
- * Why a fixture whose GitAuth blocks sign in is not driven over MCP.
- * `runbooks mcp` signs in as the app does: it checks each token with its
- * host and reads gh's and glab's logins. These fixtures' tokens are fakes,
- * which no host takes, so over MCP they would be sent to their hosts and
- * sign in nothing. `runbooks test` takes a token at face value and runs
- * them; packages/cli/src/mcp.test.ts drives GitAuth over MCP with a proxy
- * that refuses each request.
- */
-const SIGNS_IN_WITH_FAKE_GIT_TOKENS =
-  "its GitAuth blocks sign in with fake tokens, which runbooks mcp would check with their hosts"
-
-/** A fixture folder `runbooks test` runs but MCP does not, and why. */
-export const NOT_OVER_MCP: Readonly<Record<string, string>> = {
-  "blocks/git-auth/testdata/detect": SIGNS_IN_WITH_FAKE_GIT_TOKENS,
-  "blocks/git-auth/testdata/methods": SIGNS_IN_WITH_FAKE_GIT_TOKENS,
-  "blocks/git-auth/testdata/prefixed": SIGNS_IN_WITH_FAKE_GIT_TOKENS,
-  "blocks/git-auth/testdata/provider-from-input": SIGNS_IN_WITH_FAKE_GIT_TOKENS,
-  "blocks/git-auth/testdata/values": SIGNS_IN_WITH_FAKE_GIT_TOKENS,
-  "blocks/git-pull-request/testdata/gitlab-merge-request": SIGNS_IN_WITH_FAKE_GIT_TOKENS,
-}
-
 /** The folders of each block's testdata, in path order. A testdata folder holds only fixtures. */
 export const BLOCK_TESTDATA: ReadonlyArray<string> = BLOCKS.flatMap((block) =>
   fs
@@ -127,13 +105,12 @@ const NOT_OPENED_YET = "No spec opens it in the window yet."
 
 /**
  * Blocks e2e/step-3-fixtures.spec.ts does not drive, by their folders
- * under blocks/. The spec leaves their fixtures out; the test CLI runs
- * them, and MCP all but those in NOT_OVER_MCP. A block not here is driven
- * there by its class, so a new block is driven there or named here; one
- * of a class the spec does not drive (its KINDS) fails its test. A
- * fixture of a block here that is not in its `opens` or `unopened`, or a
- * name in `opens` its spec does not hold as a string, fails
- * step3Fixtures.test.ts and the spec.
+ * under blocks/. The spec leaves their fixtures out; the test CLI and MCP
+ * run them. A block not here is driven there by its class, so a new block
+ * is driven there or named here; one of a class the spec does not drive
+ * (its KINDS) fails its test. A fixture of a block here that is not in its
+ * `opens` or `unopened`, or a name in `opens` its spec does not hold as a
+ * string, fails step3Fixtures.test.ts and the spec.
  */
 export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   chapter: {
@@ -177,7 +154,7 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
     how: "with a real git and a stand-in for GitHub's API",
     unopened: {
       "gitlab-merge-request":
-        "Its GitLabAuth signs in with a fake GITLAB_TOKEN, which the app would check with gitlab.com, and git-pull-request.spec.ts stands in for GitHub's API only: blocks/git-pull-request/cli.test.ts runs it through `runbooks test`, which takes the token at face value. MCP checks the token as the app does, so baseline/step3.ts keeps it from MCP (NOT_OVER_MCP).",
+        "Its GitLabAuth signs in with a fake GITLAB_TOKEN, which the app would check with gitlab.com, and git-pull-request.spec.ts stands in for GitHub's API only: blocks/git-pull-request/cli.test.ts runs it through `runbooks test`, and baseline/step3Fixtures.test.ts over MCP with the fake providers on, each taking the token at face value.",
     },
   },
   iframe: {

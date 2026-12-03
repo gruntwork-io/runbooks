@@ -59,13 +59,14 @@ const SETTINGS = {
   hiddenInRunbooks: [],
 }
 
-/** The runbook the window opened, for a follower: the hash each session below has. */
-const OPENED = Schema.decodeUnknownSync(DocumentView)({
+/** The runbook the window opened, for a follower, as `GetDocument` gives it: the hash each session below has. */
+const OPENED_JSON = {
   hash: `sha256:${"0".repeat(64)}`,
   tree: { type: "root", children: [] },
   blocks: [],
   warnings: [],
-})
+}
+const OPENED = Schema.decodeUnknownSync(DocumentView)(OPENED_JSON)
 
 const placed = (fields: Record<string, unknown>): DocumentBlock =>
   Schema.decodeUnknownSync(DocumentBlock)({
@@ -2725,7 +2726,9 @@ describe("a block's frame, following the engine", () => {
           }
         : tag === "GetBlock"
           ? greet
-          : undefined,
+          : tag === "GetDocument"
+            ? OPENED_JSON
+            : undefined,
     )
     const shownAfter = (live: Live) => {
       const store = makeLiveStore()
@@ -2829,7 +2832,9 @@ describe("a block's frame, following the engine", () => {
           }
         : tag === "GetBlock"
           ? ship
-          : undefined,
+          : tag === "GetDocument"
+            ? OPENED_JSON
+            : undefined,
     )
     const shownAfter = (live: Live) => {
       const store = makeLiveStore()
@@ -3305,7 +3310,9 @@ describe("instruction mode", () => {
           }
         : tag === "GetBlock"
           ? deploy
-          : undefined,
+          : tag === "GetDocument"
+            ? OPENED_JSON
+            : undefined,
     )
     const statuses: Array<string | undefined> = []
     await Effect.runPromise(
@@ -3367,7 +3374,9 @@ describe("instruction mode", () => {
           }
         : tag === "GetBlock"
           ? deploy
-          : undefined,
+          : tag === "GetDocument"
+            ? OPENED_JSON
+            : undefined,
     )
     const shown: string[] = []
     await Effect.runPromise(
