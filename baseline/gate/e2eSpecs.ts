@@ -1497,7 +1497,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/files-panel.spec.ts",
         test: "the divider between the runbook and the panel drags, keeps its place across a relaunch, and resets on double-click",
-        asserts: "expect(WINDOW_WIDTH - (box.x + box.width)).toBeGreaterThanOrEqual(400)",
+        asserts: "expect(panel.width).toBeGreaterThanOrEqual(400)",
       },
       {
         file: "e2e/clipboard.spec.ts",
