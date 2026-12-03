@@ -74,7 +74,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     },
   },
   "knip.json": {
-    why: "The old tree's entries, project globs and test configs. PR2 swaps them for an ignore of the old tree, which the deletion drops.",
+    why: "The old tree's entries, project globs and test configs. knip reads the old tree until the deletion, so the dependencies only it imports count as used until PR3 removes them.",
     until: "6.5 PR3, the deletion",
     names: {
       "cli/index.ts": 1,
