@@ -1885,6 +1885,24 @@ describe("a clone", () => {
     })
     expect(left).toBe(false)
   })
+
+  it(`with Use existing takes a checkout of more than ${CLONE_MAX_FILES.toLocaleString("en-US")} files and folders: it measures only what it clones`, async () => {
+    const [ended, spawns] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          // As many files as the bound, and their folder.
+          yield* s.fs.mkdir(`${s.working}/infra/files`, { recursive: true })
+          for (let i = 0; i < CLONE_MAX_FILES; i++)
+            yield* s.fs.writeFile(`${s.working}/infra/files/${i}`, "")
+          expect((yield* s.ask("c", "use"))._tag).toBe("Started")
+          return [yield* s.wait("c"), s.spawns.map((g) => g.args[0])] as const
+        }),
+      { ...REMOTE, checkouts: { infra: { remotes: { origin: REPO_URL } } } },
+    )
+    expect(ended).toEqual({ _tag: "Done", outcome: "success" })
+    expect(spawns).not.toContain("clone")
+  })
 })
 
 // A GitPullRequest's empty Base Branch is the branch its GitClone checked
