@@ -180,7 +180,7 @@ Three cases differ from earlier versions:
 
 - An `*AuthId` that names anything but an auth block of its kind, such as `awsAuthId` naming a `<GoogleAuth>`, is a configuration error that says to name the block in `envFrom`.
 - `githubAuthId` is the old name of `gitAuthId`, and is read as it. A GitLab sign-in's `GITLAB_TOKEN` now reaches the run too, where earlier versions passed only `GITHUB_TOKEN` and `GITHUB_USER`.
-- A block that has both `githubAuthId` and `gitAuthId` is a configuration error. Earlier versions read both.
+- A block that has both `githubAuthId` and `gitAuthId` is a configuration error. Earlier versions used `gitAuthId`.
 
 On `<GitClone>` and the pull request blocks, `gitAuthId` is the block's own prop and gives no warning, and `githubAuthId` is its old name, with a warning.
 
@@ -402,7 +402,7 @@ See [GitAuth](/authoring/blocks/gitauth/).
 
 ### GitClone
 
-- It needs `title`. A block that has both `githubAuthId` and `gitAuthId` is a configuration error.
+- It needs `title`. A block that has both `githubAuthId` and `gitAuthId` is a configuration error. Earlier versions used `gitAuthId`.
 - A clone into a folder that is already there asks to **Delete & Clone**, **Use existing** or **Cancel**. Earlier versions offered **Delete & Clone** and **Cancel**. **Use existing** uses a checkout of the same repository as it is, as the clone's result.
 - In a runbook test, a step whose clone meets a folder already there, such as one an earlier step cloned, fails unless it says what to do with it: `existing_folder: delete` or `existing_folder: use`. Earlier versions ran git clone into it, which fails unless the folder is empty. See [Testing](/authoring/blocks/gitclone/#testing).
 - An AI agent can't delete a folder already there: its run asks you in the window, or it answers `use`. Earlier versions' `clone` action deleted it with `overwrite: true`. See [A folder that is already there](/commands/mcp/#a-folder-that-is-already-there).
@@ -413,7 +413,7 @@ See [GitClone](/authoring/blocks/gitclone/).
 
 ### GitPullRequest, GitHubPullRequest and GitLabMergeRequest
 
-- They need `title` and `repository`. A block that has both `githubAuthId` and `gitAuthId` is a configuration error.
+- They need `title` and `repository`. A block that has both `githubAuthId` and `gitAuthId` is a configuration error. Earlier versions used `gitAuthId`.
 - **Git Push** is gone: run the block again with the same **Branch Name** to add changes to the request.
 
 See [GitPullRequest](/authoring/blocks/gitpullrequest/).
