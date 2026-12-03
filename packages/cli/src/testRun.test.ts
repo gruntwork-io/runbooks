@@ -413,6 +413,45 @@ describe("a sign-in step, as the engine answers", () => {
     expect(asked).toEqual([6])
   })
 
+  it("did not run after 30 seconds of the block starting over, if every event that moves it leaves it starting over", async () => {
+    let now = 0
+    let sequence = 5
+    const reads: Array<number | undefined> = []
+    // Each read takes a second and finds the block's status logged again, still Idle with no state.
+    const client = startingOverClient(
+      Effect.sync(() => ({ ...startingOver, sequence })),
+      ({ after }) =>
+        Effect.sync(() => {
+          reads.push(after)
+          now += 1000
+          sequence += 1
+          return pageOf(sequence, [
+            sequence,
+            { _tag: "BlockStatusChanged", block: "cloud", status: { _tag: "Idle" } },
+          ])
+        }).pipe(
+          Effect.flatMap((page) =>
+            reads.length > 40
+              ? Effect.die("ReadEvents was sent more than 40 times")
+              : Effect.succeed(page),
+          ),
+        ),
+    )
+    const report = await caseReport(
+      CLOUD,
+      "cloud",
+      client,
+      clockOf(
+        () => BigInt(now) * 1_000_000n,
+        () => Effect.never,
+      ),
+    )
+    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
+      ["cloud", "idle", "Expected success, got idle: The block did not run."],
+    ])
+    expect({ now, reads: reads.length }).toEqual({ now: 30_000, reads: 30 })
+  })
+
   it("did not run after 30 seconds of the block starting over, if the engine logs nothing that moves it", async () => {
     let now = 0
     // Each read waits out its time and finds no event.
