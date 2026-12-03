@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import {
+  Box,
   Check,
   ChevronRight,
   CircleHelp,
@@ -27,9 +28,9 @@ import type { StackUnit } from "../../../../../../electron/shared/channels"
 import { simulatedBlockInputs, useAuthEnv, useUnitRun, type UnitPlan } from "../hooks/useUnitRun"
 import { running, type RunPhase, type RunStatus } from "../runMachine"
 import type { PreflightState } from "../preflight"
-import { verdictOf } from "../preflight"
+import { preflightStep, verdictOf } from "../preflight"
 import { Finding, Preflight, RemovedUnits, Waiting } from "./Findings"
-import { OutputList, PlanAndApply, StepRail } from "./PlanAndApply"
+import { OutputList, PlanAndApply, StepBar } from "./PlanAndApply"
 import { RunsAs, WhatItRuns } from "./WhatItRuns"
 
 const BLOCK_CLASS =
@@ -468,7 +469,7 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
                 <Button type="button" onClick={() => void planStack()}>
                   <Play className="size-4" /> Plan stack
                 </Button>
-                <PlanStackHelp />
+                <StackHelp />
               </span>
             </div>
           )}
@@ -506,58 +507,52 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
                     !busy &&
                     listing.kind !== "listing" && (
                       <>
-                        <span className="inline-flex items-center gap-1">
-                          <Button
-                            type="button"
-                            variant={canApplyStack ? "outline" : "default"}
-                            size="sm"
-                            onClick={() => void planStack()}
-                          >
-                            <RotateCcw className="size-3.5" /> Plan stack
-                          </Button>
-                          <PlanStackHelp />
-                        </span>
+                        <Button
+                          type="button"
+                          variant={canApplyStack ? "outline" : "default"}
+                          size="sm"
+                          onClick={() => void planStack()}
+                        >
+                          <RotateCcw className="size-3.5" /> Plan stack
+                        </Button>
                         {canApplyStack && (
-                          <span className="inline-flex items-center gap-1">
-                            <Button type="button" size="sm" onClick={() => void applyWholeStack()}>
-                              <Play className="size-3.5" /> Apply stack
-                            </Button>
-                            <HelpTip label="What Apply stack does">
-                              Like <code>terragrunt stack run apply</code>: applies each unit's
-                              reviewed plan in dependency order, and units that don't depend on each
-                              other at the same time. A unit that reads another's outputs is planned
-                              again once that unit applies, and stops for your review if its changes
-                              differ. To apply one unit on its own, open it.
-                            </HelpTip>
-                          </span>
+                          <Button type="button" size="sm" onClick={() => void applyWholeStack()}>
+                            <Play className="size-3.5" /> Apply stack
+                          </Button>
                         )}
+                        {/* One ? for both buttons, so it's clear what it covers. */}
+                        <StackHelp />
                       </>
                     )
                   )}
                 </div>
               </div>
-              <ol className="m-0 list-none space-y-2 p-0">
-                {units.map((unit) => (
-                  <StackUnitRun
-                    key={unit.name}
-                    blockId={id}
-                    worktreePath={worktreePath}
-                    stack={stack}
-                    unit={unit}
-                    auth={auth}
-                    simulating={simulating}
-                    othersBusy={sequencing === "applying" || (busy && !summaries[unit.name]?.busy)}
-                    waitsOn={waitsOn(unit)}
-                    note={notes[unit.name]}
-                    register={register}
-                    onSummary={(summary) =>
-                      setSummaries((prev) => ({ ...prev, [unit.name]: summary }))
-                    }
-                    onPlanned={(o) => publish(unit.name, o)}
-                    onApplied={(o) => void onApplied(unit, o)}
-                  />
-                ))}
-              </ol>
+              <div>
+                <ol className="m-0 flex list-none flex-col gap-2 p-0">
+                  {units.map((unit) => (
+                    <StackUnitRun
+                      key={unit.name}
+                      blockId={id}
+                      worktreePath={worktreePath}
+                      stack={stack}
+                      unit={unit}
+                      auth={auth}
+                      simulating={simulating}
+                      othersBusy={
+                        sequencing === "applying" || (busy && !summaries[unit.name]?.busy)
+                      }
+                      waitsOn={waitsOn(unit)}
+                      note={notes[unit.name]}
+                      register={register}
+                      onSummary={(summary) =>
+                        setSummaries((prev) => ({ ...prev, [unit.name]: summary }))
+                      }
+                      onPlanned={(o) => publish(unit.name, o)}
+                      onApplied={(o) => void onApplied(unit, o)}
+                    />
+                  ))}
+                </ol>
+              </div>
               {withOutputs.length > 0 && (
                 <section className="space-y-2" aria-label="Outputs by unit">
                   <h4 className="m-0 text-sm font-semibold text-foreground">Outputs</h4>
@@ -581,32 +576,36 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
   )
 }
 
-/** A ? that explains, on hover or focus, what the button beside it does. */
-function HelpTip({ label, children }: { label: string; children: ReactNode }) {
+/** One ? that explains, on hover or focus, what the stack's buttons do. */
+function StackHelp() {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <button
           type="button"
-          aria-label={label}
+          aria-label="What Plan stack and Apply stack do"
           className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
         >
           <CircleHelp className="size-4" />
         </button>
       </TooltipTrigger>
-      <TooltipContent side="top" className="max-w-[320px] text-xs leading-relaxed">
-        {children}
+      <TooltipContent side="top" className="max-w-[340px] text-xs leading-relaxed">
+        <div className="flex flex-col gap-1.5">
+          <p className="m-0">
+            <strong>Plan stack</strong> is like <code>terragrunt stack run plan</code>: it generates
+            the stack, then plans each unit in dependency order, so you can review every change.
+            Nothing changes until you apply.
+          </p>
+          <p className="m-0">
+            <strong>Apply stack</strong> is like <code>terragrunt stack run apply</code>: it applies
+            each unit's reviewed plan in dependency order, and units that don't depend on each other
+            at the same time. A unit that reads another's outputs is planned again once that unit
+            applies, and stops for your review if its changes differ.
+          </p>
+          <p className="m-0">To apply one unit on its own, open it.</p>
+        </div>
       </TooltipContent>
     </Tooltip>
-  )
-}
-
-function PlanStackHelp() {
-  return (
-    <HelpTip label="What Plan stack does">
-      Like <code>terragrunt stack run plan</code>: generates the stack, then plans each unit in
-      dependency order, so you can review every change. Nothing changes until you apply.
-    </HelpTip>
   )
 }
 
@@ -628,34 +627,35 @@ function StackSummary({
   let line: ReactNode
   if (sequencing === "applying") {
     line = (
-      <span className="flex items-center gap-1.5">
-        <Loader2 className="size-4 animate-spin" /> Applying the stack: {current} of {units.length}{" "}
-        up to date
+      <span className="flex items-center gap-1.5 text-foreground">
+        <Loader2 className="size-3.5 animate-spin" /> applying, {current} up to date
       </span>
     )
   } else if (sequencing === "planning") {
     line = (
-      <span className="flex items-center gap-1.5">
-        <Loader2 className="size-4 animate-spin" /> Planning the stack…
+      <span className="flex items-center gap-1.5 text-foreground">
+        <Loader2 className="size-3.5 animate-spin" /> planning…
       </span>
     )
   } else if (current === units.length) {
     line = (
       <span className="flex items-center gap-1 text-success">
-        <Check className="size-4" /> Every unit is up to date.
+        <Check className="size-3.5" /> all up to date
       </span>
     )
   } else {
     const parts = [
-      ready > 0 && count(ready, "unit has changes", "units have changes"),
-      held > 0 && count(held, "needs review", "need review"),
+      ready > 0 && `${ready} ${ready === 1 ? "has" : "have"} changes`,
+      held > 0 && `${held} ${held === 1 ? "needs" : "need"} review`,
       current > 0 && `${current} up to date`,
     ].filter(Boolean)
-    line = <span>{parts.length > 0 ? `${parts.join(", ")}.` : "Not planned yet."}</span>
+    line = <span>{parts.length > 0 ? parts.join(", ") : "not planned yet"}</span>
   }
   return (
-    <p className="m-0 flex items-center gap-2 text-sm text-foreground">
-      <Layers className="size-4 shrink-0 text-muted-foreground" />
+    <p className="m-0 flex items-center gap-1.5 text-sm text-muted-foreground">
+      <Layers className="size-4 shrink-0" />
+      <span className="font-semibold text-foreground">{count(units.length, "unit", "units")}</span>
+      <span aria-hidden>·</span>
       {line}
     </p>
   )
@@ -667,7 +667,6 @@ function unitStatusLine(
   status: RunStatus,
   preflight: PreflightState,
   preflightStopped: boolean,
-  waitsOn: readonly string[],
   note: string | undefined,
 ): { text: string; tone: "muted" | "success" | "warning" | "error" | "busy" } {
   if (preflight.kind === "running") return { text: "Checking…", tone: "busy" }
@@ -702,7 +701,7 @@ function unitStatusLine(
       .map(([action, n]) => `${n} to ${action}`)
       .join(", ")
     return {
-      text: waitsOn.length > 0 ? `${changes} · after ${waitsOn.join(", ")}` : changes,
+      text: changes,
       tone: "muted",
     }
   }
@@ -806,7 +805,8 @@ function StackUnitRun({
     })
   })
 
-  const line = unitStatusLine(phase, run.status, preflight.state, preflightStopped, waitsOn, note)
+  const step = preflightStep(preflight.state)
+  const line = unitStatusLine(phase, run.status, preflight.state, preflightStopped, note)
   const bodyId = `${blockId}-${unit.name.replace(/\//g, "-")}-detail`
 
   return (
@@ -829,7 +829,14 @@ function StackUnitRun({
           <ChevronRight
             className={`size-4 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`}
           />
-          <span className="flex min-w-0 flex-col">
+          {/* A box for each unit, as the stack has its layers. */}
+          <span
+            className="flex size-[22px] shrink-0 items-center justify-center rounded-md border border-border bg-muted"
+            aria-hidden
+          >
+            <Box className="size-3.5 text-muted-foreground" />
+          </span>
+          <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
             <span className="font-mono text-sm font-semibold text-foreground">{unit.name}</span>
             {unit.dependencies.length > 0 && (
               <span className="text-xs text-muted-foreground">
@@ -839,7 +846,7 @@ function StackUnitRun({
           </span>
         </button>
         <span className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
-          <StepRail phase={phase} />
+          <StepBar phase={phase} preflight={step} />
           <span
             className={`flex items-center gap-1 text-xs ${TONE_CLASS[line.tone]}`}
             data-testid={`unit-status-${unit.name}`}
@@ -868,6 +875,8 @@ function StackUnitRun({
                 {...(running(phase) || othersBusy ? {} : { onPlanAnyway: () => void run.plan() })}
               />
             }
+            preflightStep={step}
+            applyLabel={`Apply ${unit.name}`}
             holding={preflight.state.kind === "running" || othersBusy}
             preflightStopped={preflightStopped}
             {...(waitsOn.length > 0
