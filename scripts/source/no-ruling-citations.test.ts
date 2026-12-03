@@ -18,8 +18,8 @@ const REPO = path.resolve(import.meta.dirname, "../..")
  * and "12" starting the next, is missed.
  */
 const FORMS = [
-  // "ruling 10", "the human's rulings"; not "ruling-free".
-  String.raw`\brulings?\b(?!-)`,
+  // "ruling 10", "ruling10", "rulingNotes"; not "ruling-free" or "overruling".
+  String.raw`\bruling(?!-)`,
   // "Ruled on 2026-12-02", "as the human ruled"; not "ruled out".
   String.raw`\bruled\b(?![\s-]{1,3}out\b)`,
   // "decision 12", "#12", "(12)", "-12", "no. 12"; not "a decision 3 times".
@@ -65,6 +65,9 @@ const CITED = [
   "// Kept as decision no. 12 says.",
   "// Kept as decisions 5 and 6 say.",
   'it("keeps the value (H10)", () => {})',
+  "// See ruling10.",
+  "const ruling_10 = true",
+  "// The rulingNotes say so.",
 ]
 
 /** Plain English and plain records, which cite nothing. */
@@ -78,6 +81,7 @@ const PLAIN = [
   "// Item 3 of the list is the default.",
   "// The person made a decision 3 times.",
   "// The block holds a form of 20 fields.",
+  "// The court's overruling of it.",
 ]
 
 describe("citations of rulings and decisions", () => {
@@ -95,8 +99,19 @@ describe("citations of rulings and decisions", () => {
     ])
   })
 
-  it("aren't found where a number is a long run of spaces after the word decision", () => {
-    expect(citationsIn(`// decision${" ".repeat(10_000)}12`)).toEqual([])
+  // A form split by a long run of spaces cites nothing, and each gap is
+  // bounded, so the pattern reads such a line in linear time.
+  it.each([
+    ["decision", "12"],
+    ["decisions", "page"],
+    ["item 3", "of the form"],
+    ["the", "human"],
+    ["form of", "2026-12-02"],
+    ["choices", "page"],
+  ])("aren't found, quickly, in %p, a long run of spaces, then %p", (before, after) => {
+    const started = performance.now()
+    expect(citationsIn(`// ${before}${" ".repeat(100_000)}${after}`)).toEqual([])
+    expect(performance.now() - started).toBeLessThan(1_000)
   })
 
   it("aren't written in any tracked file outside the index: say the reason instead", () => {
