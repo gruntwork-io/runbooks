@@ -1,11 +1,21 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { Check, Layers, Loader2, Play, RotateCcw } from "lucide-react"
+import {
+  Check,
+  ChevronRight,
+  CircleHelp,
+  Layers,
+  Loader2,
+  Play,
+  RotateCcw,
+  Square,
+} from "lucide-react"
 import { useApi } from "@/contexts/ApiContext"
 import { useRunbookContext } from "@/contexts/useRunbook"
 import { useAgentBlock } from "@/contexts/useAgentBridge"
 import { cleanIpcErrorMessage } from "@/lib/ipcError"
 import { sensitiveOutput } from "@/lib/outputValues"
 import { Button } from "@/components/ui/button"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { BlockLink } from "../../_shared/components/BlockLink"
 import { ProgressStep } from "../../_shared/components/ProgressStep"
 import type { BoundBlock } from "../../../../../../src/domain/lookups/validate"
@@ -14,11 +24,12 @@ import type {
   PlannedResource,
 } from "../../../../../../src/domain/terragrunt/run"
 import type { StackUnit } from "../../../../../../electron/shared/channels"
-import { simulatedBlockInputs, useAuthEnv, useUnitRun } from "../hooks/useUnitRun"
+import { simulatedBlockInputs, useAuthEnv, useUnitRun, type UnitPlan } from "../hooks/useUnitRun"
 import { running, type RunPhase, type RunStatus } from "../runMachine"
+import type { PreflightState } from "../preflight"
 import { verdictOf } from "../preflight"
 import { Finding, Preflight, RemovedUnits, Waiting } from "./Findings"
-import { OutputList, PlanAndApply } from "./PlanAndApply"
+import { OutputList, PlanAndApply, StepRail } from "./PlanAndApply"
 import { RunsAs, WhatItRuns } from "./WhatItRuns"
 
 const BLOCK_CLASS =
@@ -27,7 +38,7 @@ const BLOCK_CLASS =
 /** What the stack block can do to one of its units, kept current by the unit as it renders. */
 interface UnitControls {
   /** Runs the unit's preflight and plan; nothing when either stopped. */
-  readonly plan: () => Promise<{ outputs?: readonly ModuleOutputValue[] } | undefined>
+  readonly plan: () => Promise<UnitPlan | undefined>
   readonly apply: () => Promise<readonly ModuleOutputValue[] | undefined>
   readonly cancel: () => void
 }
@@ -59,6 +70,112 @@ export function stackOutputKey(unit: string, output: string): string {
   return `${unit.replace(/[^A-Za-z0-9_]+/g, "_")}__${output}`
 }
 
+type Change = Pick<PlannedResource, "address" | "action">
+
+/** Whether two plans make the same changes: the same resources, each with the same action. */
+export function sameChanges(a: readonly Change[], b: readonly Change[]): boolean {
+  const key = (changes: readonly Change[]) =>
+    changes
+      .map((c) => `${c.action} ${c.address}`)
+      .sort()
+      .join("\n")
+  return key(a) === key(b)
+}
+
+/** How a unit ended up when the stack was applied. */
+export type StackApplyOutcome = "applied" | "current" | "held" | "failed" | "skipped"
+
+/** What applying a stack does to each unit, so the order can be tested on its own. */
+export interface StackApplySteps {
+  /** The unit's run status when the apply started. */
+  readonly statusOf: (unit: string) => RunStatus | undefined
+  /** The changes of the plan that was reviewed. */
+  readonly reviewedOf: (unit: string) => readonly Change[] | undefined
+  readonly plan: (unit: string) => Promise<UnitPlan | undefined>
+  readonly apply: (unit: string) => Promise<readonly ModuleOutputValue[] | undefined>
+  /** Stops at a unit that needs the person, with why. */
+  readonly hold: (unit: string, reason: string) => void
+  readonly stopped: () => boolean
+  readonly onOutputs: (unit: string, outputs: readonly ModuleOutputValue[]) => void
+}
+
+/**
+ * Applies a stack's units like `terragrunt stack run apply`: each unit once
+ * the units it depends on are applied, and units that don't depend on each
+ * other at the same time. Each unit applies the plan that was reviewed. A unit
+ * whose dependency was applied in this run is planned again first, since its
+ * plan read that unit's old or mocked outputs, and it stops for review when
+ * the new plan's changes aren't the ones reviewed. A unit that doesn't apply
+ * stops the units that depend on it, and no others.
+ */
+export async function applyStack(
+  units: readonly StackUnit[],
+  steps: StackApplySteps,
+): Promise<Record<string, StackApplyOutcome>> {
+  const outcomes = new Map<string, Promise<StackApplyOutcome>>()
+  const settled: Record<string, StackApplyOutcome> = {}
+  const run = async (unit: StackUnit): Promise<StackApplyOutcome> => {
+    const deps = await Promise.all(
+      unit.dependencies.map(
+        async (dep) =>
+          [
+            dep,
+            (await outcomes.get(dep)) ??
+              (steps.statusOf(dep) === "current" ? "current" : "skipped"),
+          ] as const,
+      ),
+    )
+    if (deps.some(([, outcome]) => outcome !== "applied" && outcome !== "current")) return "skipped"
+    if (steps.stopped()) return "skipped"
+    const status = steps.statusOf(unit.name)
+    const applied = deps.filter(([, outcome]) => outcome === "applied").map(([dep]) => dep)
+    if (applied.length === 0) {
+      if (status === "current") return "current"
+      if (status !== "ready") {
+        steps.hold(unit.name, "Plan this unit, then apply it.")
+        return "held"
+      }
+    } else {
+      // Even a unit with nothing to change reads outputs that may have changed.
+      const replanned = await steps.plan(unit.name)
+      if (!replanned) return "failed"
+      if (replanned.changes.length === 0) {
+        if (replanned.outputs) steps.onOutputs(unit.name, replanned.outputs)
+        return "current"
+      }
+      const after = applied.map((dep) => `"${dep}"`).join(" and ")
+      if (status !== "ready") {
+        steps.hold(
+          unit.name,
+          `It has changes once ${after} applied. Review its plan, then apply it.`,
+        )
+        return "held"
+      }
+      if (!sameChanges(replanned.changes, steps.reviewedOf(unit.name) ?? [])) {
+        steps.hold(
+          unit.name,
+          `Its plan changed once ${after} applied. Review the new plan, then apply it.`,
+        )
+        return "held"
+      }
+      if (steps.stopped()) return "skipped"
+    }
+    const outputs = await steps.apply(unit.name)
+    if (!outputs) return "failed"
+    steps.onOutputs(unit.name, outputs)
+    return "applied"
+  }
+  // Units come in the order they apply, so a unit's dependencies are started first.
+  for (const unit of units) {
+    outcomes.set(
+      unit.name,
+      run(unit).then((outcome) => (settled[unit.name] = outcome)),
+    )
+  }
+  await Promise.all(outcomes.values())
+  return settled
+}
+
 type Listing =
   | { readonly kind: "idle" }
   | { readonly kind: "listing" }
@@ -76,10 +193,10 @@ interface StackRunProps {
 }
 
 /**
- * Every unit of a stack: their plans, grouped by unit in the order they
- * apply, each applied on its own after review. A unit applies once the units
- * it depends on are applied, and an apply plans the units that depend on it
- * again, so their plans read its real outputs.
+ * Every unit of a stack: their plans, one row per unit in the order they
+ * apply, and the whole stack applied at once or one unit at a time. A unit
+ * applies once the units it depends on are applied, and an apply plans the
+ * units that depend on it again, so their plans read its real outputs.
  */
 export function StackRun({ id, header, worktreePath, stack, auth, simulating }: StackRunProps) {
   const api = useApi()
@@ -88,15 +205,24 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
   const [listing, setListing] = useState<Listing>({ kind: "idle" })
   const [summaries, setSummaries] = useState<Readonly<Record<string, UnitSummary>>>({})
   const [outputs, setOutputs] = useState<Readonly<Record<string, readonly ModuleOutputValue[]>>>({})
-  const [sequencing, setSequencing] = useState(false)
+  // Why a unit stopped the stack's apply, until the next plan or apply.
+  const [notes, setNotes] = useState<Readonly<Record<string, string>>>({})
+  const [sequencing, setSequencing] = useState<"planning" | "applying" | undefined>()
   const controls = useRef(new Map<string, UnitControls>())
   const waiters = useRef(new Map<string, () => void>())
   const outputsRef = useRef(outputs)
+  const stopRequested = useRef(false)
 
   // The last units listed, kept while the stack is listed again, so each unit keeps its run.
   const [units, setUnits] = useState<readonly StackUnit[]>([])
-  const busy = sequencing || Object.values(summaries).some((s) => s.busy)
+  const busy = sequencing !== undefined || Object.values(summaries).some((s) => s.busy)
   const done = units.length > 0 && units.every((u) => summaries[u.name]?.status === "current")
+  const ready = units.filter((u) => summaries[u.name]?.status === "ready")
+  // Every unit has a plan that's current or ready to apply.
+  const canApplyStack =
+    !busy &&
+    ready.length > 0 &&
+    units.every((u) => ["ready", "current"].includes(summaries[u.name]?.status ?? ""))
 
   const register = (name: string, unitControls: UnitControls) => {
     controls.current.set(name, unitControls)
@@ -131,7 +257,7 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
 
   /** Plans each unit in turn, stopping at the first that doesn't plan. */
   const planInOrder = async (queue: readonly StackUnit[]) => {
-    setSequencing(true)
+    setSequencing("planning")
     try {
       for (const unit of queue) {
         const result = await (await controlsOf(unit.name)).plan()
@@ -139,12 +265,13 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
         if (result.outputs) publish(unit.name, result.outputs)
       }
     } finally {
-      setSequencing(false)
+      setSequencing(undefined)
     }
   }
 
   const planStack = async () => {
     if (busy) return
+    setNotes({})
     setListing({ kind: "listing" })
     let listed: { units: StackUnit[]; removed: string[] }
     try {
@@ -165,6 +292,35 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
     setUnits(listed.units)
     setListing({ kind: "listed", removed: listed.removed })
     await planInOrder(listed.units)
+  }
+
+  const applyWholeStack = async () => {
+    if (!canApplyStack) return
+    stopRequested.current = false
+    setNotes({})
+    setSequencing("applying")
+    // The plans as they were reviewed, before the apply changes them.
+    const reviewed = summaries
+    try {
+      await applyStack(units, {
+        statusOf: (name) => reviewed[name]?.status,
+        reviewedOf: (name) => reviewed[name]?.changes,
+        plan: async (name) => (await controlsOf(name)).plan(),
+        apply: async (name) => (await controlsOf(name)).apply(),
+        hold: (name, reason) => setNotes((prev) => ({ ...prev, [name]: reason })),
+        stopped: () => stopRequested.current,
+        onOutputs: publish,
+      })
+    } finally {
+      setSequencing(undefined)
+    }
+  }
+
+  const stopStack = () => {
+    stopRequested.current = true
+    for (const unit of units) {
+      if (summaries[unit.name]?.busy) controls.current.get(unit.name)?.cancel()
+    }
   }
 
   const onApplied = async (unit: StackUnit, unitOutputs: readonly ModuleOutputValue[]) => {
@@ -206,6 +362,7 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
           phase: summaries[u.name]?.phase ?? "idle",
           changes: summaries[u.name]?.changes,
           error: summaries[u.name]?.error,
+          needsReview: notes[u.name],
         })),
         removedUnits: listing.kind === "listed" ? listing.removed : undefined,
       },
@@ -214,13 +371,20 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
       {
         name: "plan",
         description:
-          "Plan every unit of the stack in the order they apply, as the block's Plan button does.",
+          "Plan every unit of the stack in the order they apply, as the block's Plan stack button does.",
         changes: false,
         ...(signedOut.length > 0
           ? { unavailable: "Sign in with the block's auth blocks first." }
           : busy
             ? { unavailable: "A plan or apply is running." }
             : {}),
+      },
+      {
+        name: "apply-stack",
+        description:
+          "Apply every unit's reviewed plan in dependency order, as the Apply stack button does. It changes real infrastructure.",
+        changes: true,
+        ...(canApplyStack ? {} : { unavailable: "Plan every unit first." }),
       },
       {
         name: "apply",
@@ -232,7 +396,7 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
         name: "stop",
         description: "Stop the plan or apply that is running.",
         changes: false,
-        ...(runningUnit ? {} : { unavailable: "Nothing is running." }),
+        ...(runningUnit || sequencing ? {} : { unavailable: "Nothing is running." }),
       },
     ],
     act: (action) => {
@@ -241,6 +405,10 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
           if (signedOut.length > 0 || busy) return { ok: false, reason: "The block can't plan now" }
           void planStack()
           return { ok: true, note: "Planning; get_block shows each unit's changes." }
+        case "apply-stack":
+          if (!canApplyStack) return { ok: false, reason: "Plan every unit first" }
+          void applyWholeStack()
+          return { ok: true, note: "Applying the stack; get_block shows each unit's progress." }
         case "apply":
           if (!nextToApply || busy) return { ok: false, reason: "No unit can apply now" }
           void controls.current
@@ -251,8 +419,8 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
             })
           return { ok: true, note: `Applying ${nextToApply.name}; get_block shows the result.` }
         case "stop":
-          if (!runningUnit) return { ok: false, reason: "Nothing is running" }
-          controls.current.get(runningUnit.name)?.cancel()
+          if (!runningUnit && !sequencing) return { ok: false, reason: "Nothing is running" }
+          stopStack()
           return { ok: true }
         default:
           return { ok: false, reason: `Unknown action "${action}"` }
@@ -271,7 +439,7 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
           { label: "Stack", value: stack },
           {
             label: "Units",
-            value: units.length > 0 ? `${units.length}, in order` : "every unit",
+            value: units.length > 0 ? `${units.length}, in dependency order` : "every unit",
           },
         ]}
       >
@@ -293,12 +461,15 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
           {listing.kind === "idle" && (
             <div className="space-y-3">
               <p className="text-sm text-muted-foreground">
-                Plan generates the stack, then runs each unit's preflight and plan in the order they
-                apply, so you can review every unit's changes. You apply each unit on its own.
+                Plan the stack to review every unit's changes. Then apply the whole stack, or open a
+                unit to apply it on its own.
               </p>
-              <Button type="button" onClick={() => void planStack()}>
-                <Play className="size-4" /> Plan
-              </Button>
+              <span className="inline-flex items-center gap-1.5">
+                <Button type="button" onClick={() => void planStack()}>
+                  <Play className="size-4" /> Plan stack
+                </Button>
+                <PlanStackHelp />
+              </span>
             </div>
           )}
           {listing.kind === "listing" && (
@@ -319,21 +490,53 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
           {units.length > 0 && (
             <>
               {listing.kind === "listed" && <RemovedUnits removed={listing.removed} />}
-              <div className="flex flex-wrap items-center gap-3">
-                <StackSummary units={units} summaries={summaries} />
-                {!busy && listing.kind !== "listing" && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="ml-auto"
-                    onClick={() => void planStack()}
-                  >
-                    <RotateCcw className="size-3.5" /> Plan every unit again
-                  </Button>
-                )}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <StackSummary
+                  units={units}
+                  summaries={summaries}
+                  sequencing={sequencing}
+                  held={Object.keys(notes).length}
+                />
+                <div className="ml-auto flex flex-wrap items-center gap-2">
+                  {sequencing === "applying" ? (
+                    <Button type="button" variant="outline" size="sm" onClick={stopStack}>
+                      <Square className="size-3.5" /> Stop
+                    </Button>
+                  ) : (
+                    !busy &&
+                    listing.kind !== "listing" && (
+                      <>
+                        <span className="inline-flex items-center gap-1">
+                          <Button
+                            type="button"
+                            variant={canApplyStack ? "outline" : "default"}
+                            size="sm"
+                            onClick={() => void planStack()}
+                          >
+                            <RotateCcw className="size-3.5" /> Plan stack
+                          </Button>
+                          <PlanStackHelp />
+                        </span>
+                        {canApplyStack && (
+                          <span className="inline-flex items-center gap-1">
+                            <Button type="button" size="sm" onClick={() => void applyWholeStack()}>
+                              <Play className="size-3.5" /> Apply stack
+                            </Button>
+                            <HelpTip label="What Apply stack does">
+                              Like <code>terragrunt stack run apply</code>: applies each unit's
+                              reviewed plan in dependency order, and units that don't depend on each
+                              other at the same time. A unit that reads another's outputs is planned
+                              again once that unit applies, and stops for your review if its changes
+                              differ. To apply one unit on its own, open it.
+                            </HelpTip>
+                          </span>
+                        )}
+                      </>
+                    )
+                  )}
+                </div>
               </div>
-              <ol className="m-0 list-none space-y-3 p-0">
+              <ol className="m-0 list-none space-y-2 p-0">
                 {units.map((unit) => (
                   <StackUnitRun
                     key={unit.name}
@@ -343,8 +546,9 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
                     unit={unit}
                     auth={auth}
                     simulating={simulating}
-                    othersBusy={busy && !summaries[unit.name]?.busy}
+                    othersBusy={sequencing === "applying" || (busy && !summaries[unit.name]?.busy)}
                     waitsOn={waitsOn(unit)}
+                    note={notes[unit.name]}
                     register={register}
                     onSummary={(summary) =>
                       setSummaries((prev) => ({ ...prev, [unit.name]: summary }))
@@ -355,14 +559,18 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
                 ))}
               </ol>
               {withOutputs.length > 0 && (
-                <section className="space-y-3" aria-label="Outputs by unit">
-                  <h4 className="m-0 text-sm font-semibold text-foreground">Outputs by unit</h4>
-                  {withOutputs.map((u) => (
-                    <div key={u.name} className="space-y-1">
-                      <p className="m-0 font-mono text-xs text-muted-foreground">{u.name}</p>
-                      <OutputList outputs={outputs[u.name] ?? []} meta={[]} />
-                    </div>
-                  ))}
+                <section className="space-y-2" aria-label="Outputs by unit">
+                  <h4 className="m-0 text-sm font-semibold text-foreground">Outputs</h4>
+                  <div className="divide-y divide-border overflow-hidden rounded-md border border-border bg-card">
+                    {withOutputs.map((u) => (
+                      <div key={u.name}>
+                        <p className="m-0 bg-muted/60 px-3 py-1.5 font-mono text-xs font-semibold text-foreground">
+                          {u.name}
+                        </p>
+                        <OutputList outputs={outputs[u.name] ?? []} meta={[]} bare />
+                      </div>
+                    ))}
+                  </div>
                 </section>
               )}
             </>
@@ -373,33 +581,141 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
   )
 }
 
-/** How many of the stack's units match their code, in one line. */
+/** A ? that explains, on hover or focus, what the button beside it does. */
+function HelpTip({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
+        >
+          <CircleHelp className="size-4" />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="top" className="max-w-[320px] text-xs leading-relaxed">
+        {children}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+function PlanStackHelp() {
+  return (
+    <HelpTip label="What Plan stack does">
+      Like <code>terragrunt stack run plan</code>: generates the stack, then plans each unit in
+      dependency order, so you can review every change. Nothing changes until you apply.
+    </HelpTip>
+  )
+}
+
+/** Where the stack is, in one line. */
 function StackSummary({
   units,
   summaries,
+  sequencing,
+  held,
 }: {
   units: readonly StackUnit[]
   summaries: Readonly<Record<string, UnitSummary>>
+  sequencing: "planning" | "applying" | undefined
+  held: number
 }) {
   const current = units.filter((u) => summaries[u.name]?.status === "current").length
   const ready = units.filter((u) => summaries[u.name]?.status === "ready").length
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+  let line: ReactNode
+  if (sequencing === "applying") {
+    line = (
+      <span className="flex items-center gap-1.5">
+        <Loader2 className="size-4 animate-spin" /> Applying the stack: {current} of {units.length}{" "}
+        up to date
+      </span>
+    )
+  } else if (sequencing === "planning") {
+    line = (
+      <span className="flex items-center gap-1.5">
+        <Loader2 className="size-4 animate-spin" /> Planning the stack…
+      </span>
+    )
+  } else if (current === units.length) {
+    line = (
+      <span className="flex items-center gap-1 text-success">
+        <Check className="size-4" /> Every unit is up to date.
+      </span>
+    )
+  } else {
+    const parts = [
+      ready > 0 && count(ready, "unit has changes", "units have changes"),
+      held > 0 && count(held, "needs review", "need review"),
+      current > 0 && `${current} up to date`,
+    ].filter(Boolean)
+    line = <span>{parts.length > 0 ? `${parts.join(", ")}.` : "Not planned yet."}</span>
+  }
   return (
     <p className="m-0 flex items-center gap-2 text-sm text-foreground">
-      <Layers className="size-4 text-muted-foreground" />
-      {current === units.length ? (
-        <span className="flex items-center gap-1 text-success">
-          <Check className="size-4" /> Every unit matches the stack.
-        </span>
-      ) : (
-        <span>
-          {current} of {units.length} {units.length === 1 ? "unit matches" : "units match"} the
-          stack{ready > 0 ? `; ${ready} ${ready === 1 ? "has a plan" : "have plans"} to apply` : ""}
-          .
-        </span>
-      )}
+      <Layers className="size-4 shrink-0 text-muted-foreground" />
+      {line}
     </p>
   )
 }
+
+/** A unit's state in a few words, for its row when it's closed. */
+function unitStatusLine(
+  phase: RunPhase,
+  status: RunStatus,
+  preflight: PreflightState,
+  preflightStopped: boolean,
+  waitsOn: readonly string[],
+  note: string | undefined,
+): { text: string; tone: "muted" | "success" | "warning" | "error" | "busy" } {
+  if (preflight.kind === "running") return { text: "Checking…", tone: "busy" }
+  switch (phase.kind) {
+    case "planning":
+      return { text: phase.step === "plan" ? "Planning…" : "Initializing…", tone: "busy" }
+    case "applying": {
+      const total = phase.plan.resources.length
+      const finished = Object.values(phase.progress).filter((p) => p.progress === "done").length
+      return { text: `Applying… ${finished} of ${total}`, tone: "busy" }
+    }
+    case "failed":
+      return { text: phase.during === "apply" ? "Apply failed" : "Plan failed", tone: "error" }
+    case "stopped":
+      return { text: "Stopped", tone: "warning" }
+    case "idle":
+    case "planned":
+    case "applied":
+      break
+  }
+  if (note) return { text: "Needs review", tone: "warning" }
+  if (preflightStopped) return { text: "Preflight stopped the plan", tone: "error" }
+  if (status === "stale") return { text: "Plan is out of date", tone: "warning" }
+  if (phase.kind === "applied" && status === "current") return { text: "Applied", tone: "success" }
+  if (status === "current") return { text: "Up to date", tone: "success" }
+  if (phase.kind === "planned" && status === "ready") {
+    const counts = phase.plan.resources.reduce<Record<string, number>>(
+      (acc, r) => ({ ...acc, [r.action]: (acc[r.action] ?? 0) + 1 }),
+      {},
+    )
+    const changes = Object.entries(counts)
+      .map(([action, n]) => `${n} to ${action}`)
+      .join(", ")
+    return {
+      text: waitsOn.length > 0 ? `${changes} · after ${waitsOn.join(", ")}` : changes,
+      tone: "muted",
+    }
+  }
+  return { text: "Not planned", tone: "muted" }
+}
+
+const TONE_CLASS = {
+  muted: "text-muted-foreground",
+  busy: "text-foreground",
+  success: "text-success",
+  warning: "text-warning-foreground",
+  error: "text-destructive",
+} as const
 
 interface StackUnitRunProps {
   blockId: string
@@ -408,10 +724,12 @@ interface StackUnitRunProps {
   unit: StackUnit
   auth: readonly BoundBlock[]
   simulating: boolean
-  /** Whether another unit is running, so this one can't start. */
+  /** Whether another unit is running, or the stack is applying, so this one can't start. */
   othersBusy: boolean
   /** The units it depends on that aren't applied yet. */
   waitsOn: readonly string[]
+  /** Why the stack's apply stopped at this unit. */
+  note?: string | undefined
   /** Gives the stack block the unit's controls; the function it returns takes them back. */
   register: (name: string, controls: UnitControls) => () => void
   onSummary: (summary: UnitSummary) => void
@@ -419,7 +737,10 @@ interface StackUnitRunProps {
   onApplied: (outputs: readonly ModuleOutputValue[]) => void
 }
 
-/** One unit of the stack: its preflight, its plan, and its apply. */
+/**
+ * One unit of the stack: a row with its steps and where it is, which opens to
+ * its preflight, plan, apply and logs. It opens itself when it needs you.
+ */
 function StackUnitRun({
   blockId,
   worktreePath,
@@ -429,6 +750,7 @@ function StackUnitRun({
   simulating,
   othersBusy,
   waitsOn,
+  note,
   register,
   onSummary,
   onPlanned,
@@ -438,6 +760,21 @@ function StackUnitRun({
   const { run, preflight, moduleOutputs } = unitRun
   const { phase } = run.state
   const isBusy = running(phase) || preflight.state.kind === "running"
+  const preflightStopped =
+    preflight.state.kind !== "idle" &&
+    preflight.state.kind !== "running" &&
+    verdictOf(preflight.state) !== "go"
+
+  // Closed until you open it, or until it needs you: a failure, a stopped
+  // preflight, or a plan to review before the stack can go on.
+  const needsYou = note !== undefined || phase.kind === "failed" || preflightStopped
+  const [open, setOpen] = useState(false)
+  const [opened, setOpened] = useState(false)
+  if (needsYou && !opened) {
+    setOpened(true)
+    setOpen(true)
+  }
+  if (!needsYou && opened) setOpened(false)
 
   const plan = async () => {
     const result = await unitRun.plan()
@@ -469,49 +806,87 @@ function StackUnitRun({
     })
   })
 
+  const line = unitStatusLine(phase, run.status, preflight.state, preflightStopped, waitsOn, note)
+  const bodyId = `${blockId}-${unit.name.replace(/\//g, "-")}-detail`
+
   return (
-    <li className="rounded-md border border-border bg-card p-4" data-testid={`unit-${unit.name}`}>
-      <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <span className="font-mono text-sm font-semibold text-foreground">{unit.name}</span>
-        {unit.dependencies.length > 0 && (
-          <span className="text-xs text-muted-foreground">
-            after {unit.dependencies.join(", ")}
-          </span>
-        )}
-        {run.status === "current" && (
-          <span className="ml-auto flex items-center gap-1 text-xs text-success">
-            <Check className="size-3.5" /> Matches the stack
-          </span>
-        )}
-      </div>
-      <PlanAndApply
-        blockId={`${blockId}-${unit.name.replace(/\//g, "-")}`}
-        state={run.state}
-        status={run.status}
-        outputs={moduleOutputs ?? []}
-        preflight={
-          <Preflight
-            state={preflight.state}
-            {...(running(phase) || othersBusy ? {} : { onPlanAnyway: () => void run.plan() })}
+    <li className="rounded-md border border-border bg-card" data-testid={`unit-${unit.name}`}>
+      {/* The whole row opens the unit; its name is the button, for the keyboard. */}
+      <div
+        className="flex w-full cursor-pointer flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3"
+        onClick={() => setOpen((o) => !o)}
+      >
+        <button
+          type="button"
+          className="flex min-w-0 items-center gap-2 text-left"
+          aria-expanded={open}
+          aria-controls={bodyId}
+          onClick={(e) => {
+            e.stopPropagation()
+            setOpen((o) => !o)
+          }}
+        >
+          <ChevronRight
+            className={`size-4 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-90" : ""}`}
           />
-        }
-        holding={preflight.state.kind === "running" || othersBusy}
-        preflightStopped={preflight.state.kind !== "idle" && verdictOf(preflight.state) !== "go"}
-        {...(waitsOn.length > 0
-          ? {
-              applyWaitsOn: (
-                <>
-                  Apply {waitsOn.map((dep) => `"${dep}"`).join(" and ")} first. This unit reads{" "}
-                  {waitsOn.length === 1 ? "its" : "their"} outputs, so it's planned again once{" "}
-                  {waitsOn.length === 1 ? "that unit is" : "they are"} applied.
-                </>
-              ),
+          <span className="flex min-w-0 flex-col">
+            <span className="font-mono text-sm font-semibold text-foreground">{unit.name}</span>
+            {unit.dependencies.length > 0 && (
+              <span className="text-xs text-muted-foreground">
+                after {unit.dependencies.join(", ")}
+              </span>
+            )}
+          </span>
+        </button>
+        <span className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+          <StepRail phase={phase} />
+          <span
+            className={`flex items-center gap-1 text-xs ${TONE_CLASS[line.tone]}`}
+            data-testid={`unit-status-${unit.name}`}
+          >
+            {line.tone === "busy" && <Loader2 className="size-3.5 animate-spin" />}
+            {line.tone === "success" && <Check className="size-3.5" />}
+            {line.text}
+          </span>
+        </span>
+      </div>
+      {open && (
+        <div id={bodyId} className="space-y-3 border-t border-border px-4 py-4">
+          {note && (
+            <Finding tone="warning" title="Review this unit">
+              {note}
+            </Finding>
+          )}
+          <PlanAndApply
+            blockId={`${blockId}-${unit.name.replace(/\//g, "-")}`}
+            state={run.state}
+            status={run.status}
+            outputs={moduleOutputs ?? []}
+            preflight={
+              <Preflight
+                state={preflight.state}
+                {...(running(phase) || othersBusy ? {} : { onPlanAnyway: () => void run.plan() })}
+              />
             }
-          : {})}
-        onPlan={() => void plan()}
-        onApply={() => void apply()}
-        onCancel={run.cancel}
-      />
+            holding={preflight.state.kind === "running" || othersBusy}
+            preflightStopped={preflightStopped}
+            {...(waitsOn.length > 0
+              ? {
+                  applyWaitsOn: (
+                    <>
+                      Apply {waitsOn.map((dep) => `"${dep}"`).join(" and ")} first. This unit reads{" "}
+                      {waitsOn.length === 1 ? "its" : "their"} outputs, so it's planned again once{" "}
+                      {waitsOn.length === 1 ? "that unit is" : "they are"} applied.
+                    </>
+                  ),
+                }
+              : {})}
+            onPlan={() => void plan()}
+            onApply={() => void apply()}
+            onCancel={run.cancel}
+          />
+        </div>
+      )}
     </li>
   )
 }
