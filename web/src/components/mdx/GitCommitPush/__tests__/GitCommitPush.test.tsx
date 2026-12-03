@@ -139,6 +139,27 @@ function RunProbe() {
 }
 const runStatus = () => screen.getByTestId("run-status").textContent
 
+/** Shows the block's BRANCH and COMMIT_SHA outputs. */
+function OutputsProbe() {
+  const values = useRunbookContext().blockOutputs.commit?.values
+  return (
+    <div data-testid="outputs">{[values?.BRANCH, values?.COMMIT_SHA].map(String).join(" ")}</div>
+  )
+}
+
+/** A session whose history has the block's last push. */
+const PUSHED_HISTORY = {
+  saved: () => ({
+    kind: "pushed",
+    branch: "runbook/1",
+    commitSha: "abc1234def",
+    committed: true,
+    prUrl: "https://github.com/acme/infra-live/pull/42",
+  }),
+  record: () => {},
+  finish: () => {},
+}
+
 const pushCalls = () => invoke.mock.calls.filter(([name]) => name === "git:push")
 
 describe("GitCommitPush", () => {
@@ -343,34 +364,17 @@ describe("GitCommitPush", () => {
   })
 
   it("comes back pushed from the session's history, with its outputs", async () => {
-    const history = {
-      saved: vi.fn(() => ({
-        kind: "pushed",
-        branch: "runbook/1",
-        commitSha: "abc1234def",
-        committed: true,
-        prUrl: PR_OUTPUTS.PR_URL,
-      })),
-      record: vi.fn(),
-      finish: vi.fn(),
-    }
-    let outputs: Record<string, string> | undefined
-    function Outputs() {
-      const { blockOutputs } = useRunbookContext()
-      outputs = blockOutputs.commit?.values
-      return null
-    }
     render(
       <TestWrapper>
-        <SessionHistoryContext.Provider value={history}>
+        <SessionHistoryContext.Provider value={PUSHED_HISTORY}>
           <GitCommitPush id="commit" />
           <RunProbe />
-          <Outputs />
+          <OutputsProbe />
         </SessionHistoryContext.Provider>
       </TestWrapper>,
     )
     await waitFor(() => expect(runStatus()).toBe("success"))
-    expect(outputs).toMatchObject({ BRANCH: "runbook/1", COMMIT_SHA: "abc1234def" })
+    expect(screen.getByTestId("outputs").textContent).toBe("runbook/1 abc1234def")
   })
 
   it("is not done before it pushes", () => {
