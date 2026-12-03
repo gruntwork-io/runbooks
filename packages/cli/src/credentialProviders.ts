@@ -1,26 +1,26 @@
 /**
  * What `runbooks test` and `runbooks mcp` sign credential blocks in with.
  *
- * - GitAuth's `git` provider runs in process. `runbooks test` takes a
- *   token at face value, as today's test runner; `runbooks mcp` checks it
- *   with the host, reads gh's and glab's logins, and offers Sign in with
- *   GitHub, as the app.
+ * - The providers in `@runbooks/blocks/inProcess` run in process, GitAuth's
+ *   `git` among them. `runbooks test` takes what they find at face value,
+ *   as today's test runner; `runbooks mcp` runs them live, as the app:
+ *   `git` checks a token with its host, reads gh's and glab's logins, and
+ *   offers Sign in with GitHub.
  * - Every other provider is the plugin of its name, from the vendored
  *   plugins (`vendoredPlugins`, `nodeCredentialProviders`), as in the app.
  * - From source, asked for them (`fakeCredentialsOn`), they sign in against the
  *   fakes (`@runbooks/blocks/fakes`) instead, which run in memory and start
- *   no binary: for the tests whose runbooks sign in with the fakes' logins.
+ *   no binary, and `runbooks mcp` takes what the in-process ones find at
+ *   face value too, as the app's dev mode: for the tests whose runbooks
+ *   sign in with the fakes' logins and fake tokens.
  */
 import path from "node:path"
-import type { Layer } from "effect"
+import { type Layer, Record as Rec } from "effect"
 import * as fakeScripts from "@runbooks/blocks/fakes"
+import * as inProcessProviders from "@runbooks/blocks/inProcess"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
-import {
-  faceValueGitCredentialProvider,
-  gitCredentialProvider,
-} from "@runbooks/core/domain/gitAuth/live"
 import type { Environment } from "@runbooks/core/services/Environment"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { GitHubClient } from "@runbooks/core/services/GitHubClient"
@@ -86,11 +86,19 @@ export const cliCredentialProviders = (
     FileSystem | GitHubClient | GitLabClient | ProcessSpawner | Environment
   >
 } => {
-  const others = fakeCredentialsOn(config.runbooks, config.environment)
-    ? fakeCredentialProviders(fakeScripts)
-    : nodeCredentialProviders(config)
+  const fakes = fakeCredentialsOn(config.runbooks, config.environment)
+  const others = fakes ? fakeCredentialProviders(fakeScripts) : nodeCredentialProviders(config)
+  const atFaceValue = withInProcess(
+    Rec.map(inProcessProviders, ({ faceValue }) => faceValue),
+    others,
+  )
   return {
-    test: withInProcess({ git: faceValueGitCredentialProvider }, others),
-    mcp: withInProcess({ git: gitCredentialProvider }, others),
+    test: atFaceValue,
+    mcp: fakes
+      ? atFaceValue
+      : withInProcess(
+          Rec.map(inProcessProviders, ({ live }) => live),
+          others,
+        ),
   }
 }
