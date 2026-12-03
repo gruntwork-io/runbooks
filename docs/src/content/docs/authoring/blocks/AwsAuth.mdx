@@ -52,7 +52,7 @@ The user can still switch tabs. `defaultTab` only chooses the starting one.
 | `defaultTab` | `'credentials'`, `'sso'`, or `'profile'` | `'credentials'` | Which authentication tab the block opens on. An unrecognized value falls back to `'credentials'` |
 | `detectCredentials` | `false` or `CredentialSource[]` | `['env']` | Whether and how to detect existing credentials. See [Credential detection](#credential-detection) |
 | `ssoStartUrl` | string | - | AWS SSO start URL (for example `https://my-company.awsapps.com/start`). Without it, the SSO tab asks for the start URL and region. They start as the portal last signed in to on this computer, or else an SSO profile's in the local AWS config, and a portal one block signs in to fills the other blocks' empty fields |
-| `ssoRegion` | string | "us-east-1" | AWS region where IAM Identity Center is configured. Every SSO call goes to this region. Without `ssoStartUrl`, it's the region the SSO tab starts on when there's no remembered or configured portal to start from. For a GovCloud Identity Center this is `us-gov-east-1` or `us-gov-west-1` |
+| `ssoRegion` | string | "us-east-1" | AWS region where IAM Identity Center is configured. With `ssoStartUrl`, every SSO call goes to this region. Without it, the calls go to the region in the SSO tab's SSO Region field, which starts as this region when there's no remembered or configured portal. For a GovCloud Identity Center this is `us-gov-east-1` or `us-gov-west-1` |
 | `ssoAccountId` | string | - | Pre-select a specific AWS account after SSO authentication. Takes effect only together with `ssoRoleName` |
 | `ssoRoleName` | string | - | Pre-select a specific IAM role to assume. Takes effect only together with `ssoAccountId` |
 
