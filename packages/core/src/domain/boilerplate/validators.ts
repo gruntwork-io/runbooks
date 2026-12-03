@@ -1,8 +1,9 @@
 /**
  * Boilerplate variable validation.
  *
- * Enforces the `validations:` rules that parseBoilerplateConfig produces. Both
- * the Inputs form (web/) and the `runbooks test` CLI use this module, so a value
+ * Enforces the `validations:` rules readBoilerplateForm reads, as
+ * engine/form.ts passes each. Both the Inputs form (web/) and the `runbooks
+ * test` CLI use this module, so a value
  * the form rejects also fails a runbook test. The renderer bundles it directly,
  * so it must stay free of Node and Electron imports.
  */
@@ -10,8 +11,7 @@
 import { optionMembershipError, type OptionFields } from "./options.ts"
 
 /**
- * A validation rule in the shape parseBoilerplateConfig emits. Typed
- * structurally so the renderer's enum-typed ValidationRule fits as well.
+ * A validation rule, as engine/form.ts passes one: its kind is `type`.
  */
 export interface ValidationRuleLike {
   type: string

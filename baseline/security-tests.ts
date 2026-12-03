@@ -227,7 +227,7 @@ export const PORTED_AS: Readonly<Record<string, Port>> = {
   "refuses a git too old to take config from the environment": {
     file: "blocks/git-clone/block.test.ts",
     name: "refuses a git older than 2.38, or one whose version it can't read, before any git looks at the folder",
-    why: "GitClone's local checkout, the code that now opens a folder a person names, needs Git 2.38 (SAFE_BARE_REPOSITORY_GIT_VERSION), later than 2.31 (MIN_UNTRUSTED_REPO_GIT_VERSION), the first to take config from the environment. This test refuses Git 2.37.3 and 2.30.0 before any git runs in the folder.",
+    why: "GitClone's local checkout, the code that now opens a folder a person names, needs Git 2.38 (SAFE_BARE_REPOSITORY_GIT_VERSION), later than 2.31, the first to take config from the environment (GIT_CONFIG_COUNT). This test refuses Git 2.37.3 and 2.30.0 before any git runs in the folder.",
   },
   "refuses a git whose version it can't read": {
     file: "blocks/git-clone/block.test.ts",

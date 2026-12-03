@@ -153,11 +153,6 @@ export class OutputFolderNotEmptyError extends Data.TaggedError("OutputFolderNot
   readonly message: string
 }> {}
 
-export class BoilerplateConfigError extends Data.TaggedError("BoilerplateConfigError")<{
-  readonly message: string
-  readonly cause?: unknown
-}> {}
-
 /**
  * Failure from the in-process WASM runtime. Distinct from RenderError so the
  * dispatcher can route on it: a WasmError generally means "the warm path is
@@ -234,32 +229,3 @@ export type WasmPerFileErrorKind =
   | "dynamic_filename"
   | "skip_files_excluded"
   | "render"
-
-/**
- * Reason the warm path was disabled for a render. Debug-logging only.
- * `partials-outside-bundle` means a bundled template declares a partial the
- * bundle never captured (typically a `../` path into a shared directory), so
- * WASM would fail every file that invokes it while the subprocess succeeds.
- */
-export type WarmDisabledReason =
-  | "wasm-not-ready"
-  | "no-output-paths-from-analyzer"
-  | "partials-outside-bundle"
-  | "warm-error-fallback"
-
-/**
- * Per-file kinds that mean "WASM can't render this file but the subprocess
- * can." The dispatcher partitions on this set.
- *
- * `render` is deliberately NOT included: it indicates a template-execution
- * error that the cold subprocess would hit the same way (template-author
- * bug). We surface those to the user instead of paying the cold cost on
- * every render. If a WASM-specific bridge gap re-surfaces under this kind
- * (we previously hit `__each__` missing from dep-variable-default scopes),
- * re-add it here as a temporary workaround and file a boilerplate bug.
- */
-export const ROUTE_TO_COLD_KINDS = new Set<WasmPerFileErrorKind>([
-  "output_not_produced",
-  "dependency_not_in_bundle",
-  "dynamic_filename",
-])

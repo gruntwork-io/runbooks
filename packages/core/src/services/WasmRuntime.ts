@@ -55,59 +55,6 @@ export interface WasmRenderFilesResult {
   readonly results: ReadonlyArray<WasmRenderResult>
 }
 
-/** One declared input as reported by the analyzer. */
-export interface InputEntry {
-  readonly name: string
-  readonly declared_in?: string
-  readonly type?: string
-  readonly description?: string
-  readonly files?: ReadonlyArray<string>
-}
-
-/**
- * Parsed shape of `boilerplate inputs map --include-bundle` / WASM
- * `boilerplateInputsMap` output. Only the fields we consume are typed; the
- * rest is preserved as unknown so the boilerplate team can extend the schema
- * without coordinated changes here.
- */
-export interface InputsMapResult {
-  /**
-   * Forward index: input key → metadata. Keys are "<templatePath>:<inputName>".
-   * The dirty-set dispatcher uses this to resolve the bare input name from
-   * a key when iterating files[*].
-   */
-  readonly inputs: Record<string, InputEntry>
-  /**
-   * Inverse index: output path → list of input keys whose change re-renders
-   * that file. Input keys are "<templatePath>:<inputName>".
-   */
-  readonly files: Record<string, string[]>
-  /** Output path → source template path (relative to bundle root in FS mode). */
-  readonly sources: Record<string, string>
-  /** Soft errors from analysis. A non-empty list is not necessarily fatal. */
-  readonly errors: ReadonlyArray<{
-    kind: string
-    message?: string
-    template?: string
-    file?: string
-  }>
-  /**
-   * Present when `--include-bundle` was passed to the CLI. The dispatcher
-   * needs this to feed back into the WASM render functions.
-   */
-  readonly bundle?: BundleSnapshot
-}
-
-/** Snapshot of every text file in the resolved dependency tree. */
-export interface BundleSnapshot {
-  readonly rootPath: string
-  readonly files: Record<string, string>
-  readonly dependencies: Record<
-    string,
-    ReadonlyArray<{ name: string; bundlePath: string; outputFolder?: string }>
-  >
-}
-
 /**
  * Service surface. Methods accept already-JSON-encoded strings rather than
  * parsed objects because the WASM bridge does the parsing internally — we
