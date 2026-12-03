@@ -131,7 +131,10 @@ export function toyOf(patch: string): ToyBlock {
  * The classes the gate has no toy of, each with why: a block of it needs
  * more than its folder and the registry's lines.
  */
-export const NO_TOY: Readonly<Partial<Record<BlockClass, string>>> = {}
+export const NO_TOY: Readonly<Partial<Record<BlockClass, string>>> = {
+  credential:
+    "A credential block names its provider, which is not in its folder: a plugin binary from gruntwork-io/runbooks-plugins, pinned in resources/plugins.lock and fetched by `just fetch-plugins`, or an in-process provider wired by name in packages/app-main/src/engine.ts and packages/cli/src/credentialProviders.ts, as GitAuth's `git` is. Its fake (blocks/<name>/fake.ts, with its line in blocks/fakes.ts) serves only a run from source with RUNBOOKS_FAKE_CREDENTIALS=1: without it, `runbooks test` fails the block with providerFailed, as no plugin of that name is installed.",
+}
 
 /** The toys the gate adds: the patch's. */
 export const TOYS: ReadonlyArray<ToyBlock> = [toyOf(readFileSync(PATCH, "utf8"))]
