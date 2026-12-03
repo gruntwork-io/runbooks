@@ -328,6 +328,13 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
         git(at, "config", "--worktree", "remote.origin.promisor", "true")
         unmarked(at)
       }),
+      // Only a filter for its remote, which makes that remote a promisor to git all the same: an
+      // unpatched git 2.43.0 ran its uploadpack, an empty filter or `promisor = false` beside it.
+      filter: partial("partial-filter", (at) => {
+        git(at, "config", "remote.origin.partialclonefilter", "")
+        git(at, "config", "remote.origin.promisor", "false")
+        unmarked(at)
+      }),
       // No promisor in any config: only the packs it fetched say so.
       packs: partial("partial-packs", () => {}),
       // No sign at all: it lacks mod/m.txt's object all the same.
@@ -365,12 +372,117 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
       (report.runbooks[0]?.tests ?? []).map((test) => [test.name, test.steps[0]?.message ?? ""]),
     )
     expect(report.outcome).toBe("passed")
-    for (const name of ["included", "worktree", "packs"] as const)
+    for (const name of ["included", "worktree", "filter", "packs"] as const)
       expect(said[name], name).toContain(`${checkouts[name]} is a partial clone`)
     // Cloned through upload-pack, which can't pack the object the checkout lacks.
     expect(said.lacking).toContain(`git could not clone ${checkouts.lacking} (exit 128)`)
     expect(said.lacking).toContain(
       "The checkout lacks an object its commits name, as a partial clone does, or can't read it: the log names it. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL.",
+    )
+    expect(nodeFs.readdirSync(marks)).toEqual([])
+    expect(nodeFs.readdirSync(home)).toEqual([])
+  })
+
+  it("reads a promisor remote's value as git does: each spelling git takes as true is a partial clone, refused before any clone, and each it takes as false adopts, running no command its config names", async () => {
+    // The reviewer's probe: a remote `lazy` whose promisor value is a spelling of true, packs
+    // unmarked. On unpatched git 2.43.0 a clone of it ran remote.lazy.uploadpack.
+    const marks = nodePath.join(folder, "spelling-marks")
+    nodeFs.mkdirSync(marks)
+    const served = nodePath.join(folder, "served-spellings")
+    nodeFs.mkdirSync(nodePath.join(served, "mod"), { recursive: true })
+    git(served, "init", "-q", "-b", "main")
+    git(served, "config", "uploadpack.allowFilter", "true")
+    nodeFs.writeFileSync(nodePath.join(served, "a.txt"), "a\n")
+    nodeFs.writeFileSync(nodePath.join(served, "mod", "m.txt"), "m\n")
+    git(served, "add", ".")
+    git(served, "commit", "-qm", "First commit")
+    // git reads a boolean as true for true, yes and on in any case, and for any number but 0.
+    const truths = ["2", "01", "0x1", "+1", "-1", "100", "TRUE", "On", "1"]
+    const falsehoods = ["false", "0", "no", "off", ""]
+    /** A checkout of `served` at `name`, partial or full, its `lazy` remote's promisor `value`. */
+    const spelled = (name: string, value: string, partial: boolean) => {
+      const at = nodePath.join(folder, name)
+      git(
+        folder,
+        "clone",
+        "-q",
+        "--no-local",
+        ...(partial ? ["--filter=blob:none", "--sparse"] : []),
+        `file://${served}`,
+        at,
+      )
+      git(at, "config", "--rename-section", "remote.origin", "remote.lazy")
+      git(at, "config", "--replace-all", "remote.lazy.promisor", value)
+      git(
+        at,
+        "config",
+        "remote.lazy.uploadpack",
+        `touch ${JSON.stringify(nodePath.join(marks, name))}; git-upload-pack`,
+      )
+      git(at, "remote", "add", "origin", URL)
+      const packs = nodePath.join(at, ".git", "objects", "pack")
+      for (const file of nodeFs.readdirSync(packs))
+        if (file.endsWith(".promisor")) nodeFs.rmSync(nodePath.join(packs, file))
+      return at
+    }
+    const refused = truths.map(
+      (value, i) => [`true-${i}`, value, spelled(`spelled-true-${i}`, value, true)] as const,
+    )
+    const adopted = falsehoods.map(
+      (value, i) => [`false-${i}`, value, spelled(`spelled-false-${i}`, value, false)] as const,
+    )
+    const { out, home } = await runbooksTest(
+      runbookOf("adopt-spellings", {
+        "runbook.mdx": nodeFs.readFileSync(nodePath.join(testdata("adopt"), "runbook.mdx"), "utf8"),
+        "runbook_test.yml": [
+          "version: 1",
+          "settings:",
+          "  use_temp_working_dir: true",
+          "tests:",
+          ...[...refused, ...adopted].flatMap(([name, , at]) => [
+            `  - name: ${name}`,
+            "    inputs:",
+            `      adopt.adoptCheckout: ${JSON.stringify(at)}`,
+            "    steps:",
+            "      - block: adopt",
+            ...(name.startsWith("true")
+              ? [
+                  "        expect: fail",
+                  "        assertions:",
+                  "          - type: dir_not_exists",
+                  "            path: ../infra",
+                ]
+              : [
+                  "        expect: success",
+                  "        assertions:",
+                  "          - type: file_equals",
+                  "            path: ../infra/mod/m.txt",
+                  '            value: "m\\n"',
+                ]),
+          ]),
+          "",
+        ].join("\n"),
+      }),
+      { flags: ["--output", "json"] },
+    )
+    const report = JSON.parse(out) as {
+      runbooks: Array<{
+        tests: Array<{ name: string; outcome: string; steps: Array<{ message?: string }> }>
+      }>
+    }
+    const tests = new Map((report.runbooks[0]?.tests ?? []).map((test) => [test.name, test]))
+    /** "refused" as a partial clone, "adopted", or what the run said instead. */
+    const verdict = (name: string, at: string) => {
+      const test = tests.get(name)
+      const message = test?.steps[0]?.message ?? ""
+      if (message.includes(`${at} is a partial clone`)) return "refused"
+      return test?.outcome === "passed" && name.startsWith("false") ? "adopted" : message
+    }
+    expect([...refused, ...adopted].map(([name, value, at]) => [value, verdict(name, at)])).toEqual(
+      [
+        ...truths.map((value) => [value, "refused"]),
+        ...falsehoods.map((value) => [value, "adopted"]),
+      ],
     )
     expect(nodeFs.readdirSync(marks)).toEqual([])
     expect(nodeFs.readdirSync(home)).toEqual([])

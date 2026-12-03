@@ -714,7 +714,7 @@ const overlaps = (a: string, b: string): boolean => {
  * - the config git reads there, every file of it, as git reads it: the
  *   checkout's own, the files it includes (`include.path`), its worktree's
  *   (`config.worktree`) and the user's, naming a promisor remote
- *   (`remote.<name>.promisor`, or an older git's `extensions.partialClone`);
+ *   (`promisorConfig`);
  * - a pack fetched from a promisor remote, which git marks with a
  *   `.promisor` file beside it, in `objects/pack`, whatever the config says.
  *
@@ -728,35 +728,42 @@ const isPartialClone = (folder: string, env: GitEnv) =>
     return yield* promisorPacks(folder, env)
   })
 
-/** Whether the config git reads in `folder` names a promisor remote. */
+/**
+ * Whether the config git reads in `folder` names a promisor remote, as git
+ * finds one to fetch from: an `extensions.partialClone` or a
+ * `remote.<name>.partialCloneFilter`, each whatever its value, or a
+ * `remote.<name>.promisor` git reads as true. git reads those booleans
+ * itself (`--type=bool`): `2`, `0x1`, `-1` and `On` are true as well, an
+ * empty value is false, and one that is neither fails the run.
+ */
 const promisorConfig = (folder: string, env: GitEnv) =>
-  gitQuery(
-    [
-      "-C",
-      folder,
-      "config",
-      "--get-regexp",
-      "^(extensions\\.partialclone|remote\\..*\\.promisor)$",
-    ],
-    env,
-  ).pipe(
-    Effect.mapError(() => failed(`Runbooks could not ask git about the config of ${folder}.`)),
-    Effect.flatMap(({ exitCode, stdout }) => {
-      // git config exits 1 when no key matches.
-      if (exitCode === 1) return Effect.succeed(false)
-      if (exitCode !== 0)
-        return Effect.fail(failed(`git could not read the config of ${folder} (exit ${exitCode}).`))
-      return Effect.succeed(
-        stdout.some((line) => {
-          const at = line.indexOf(" ")
-          const key = at < 0 ? line : line.slice(0, at)
-          // A key with no value is true, as git reads a boolean.
-          const value = at < 0 ? "true" : line.slice(at + 1).toLowerCase()
-          return key === "extensions.partialclone" || ["true", "yes", "on", "1"].includes(value)
+  Effect.gen(function* () {
+    const keys = (args: ReadonlyArray<string>) =>
+      gitQuery(["-C", folder, "config", ...args], env).pipe(
+        Effect.mapError(() => failed(`Runbooks could not ask git about the config of ${folder}.`)),
+        Effect.flatMap(({ exitCode, stdout, stderr }) => {
+          // git config exits 1 when no key matches.
+          if (exitCode === 1) return Effect.succeed([])
+          if (exitCode !== 0) {
+            const said = stderr.filter((line) => line !== "").at(-1)
+            return Effect.fail(
+              failed(
+                `git could not read the config of ${folder} (exit ${exitCode})${said ? `: ${said}` : ""}.`,
+              ),
+            )
+          }
+          return Effect.succeed(stdout)
         }),
       )
-    }),
-  )
+    const named = yield* keys([
+      "--get-regexp",
+      "^(extensions\\.partialclone|remote\\..*\\.partialclonefilter)$",
+    ])
+    if (named.length > 0) return true
+    // `<key> true` or `<key> false`, as git reads each value.
+    const promisors = yield* keys(["--type=bool", "--get-regexp", "^remote\\..*\\.promisor$"])
+    return promisors.some((line) => line.endsWith(" true"))
+  })
 
 /** Whether the checkout's `objects/pack` holds a pack a promisor remote sent (`*.promisor`). */
 const promisorPacks = (folder: string, env: GitEnv) =>

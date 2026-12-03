@@ -93,8 +93,13 @@ interface Checkout {
    * FIFO `core.excludesFile` names doesn't.
    */
   readonly changes?: ReadonlyArray<string> | "fails" | "hangs"
-  /** The partial clone's keys and values the config git reads there holds, as `git config --get-regexp` lists them. */
-  readonly promisor?: ReadonlyArray<string>
+  /**
+   * The partial clone's keys and values the config git reads there holds,
+   * as `git config --get-regexp` lists them, each `remote.<name>.promisor`
+   * read as a boolean (`--type=bool`): `true` or `false`. "unreadable" for a
+   * promisor value git reads as neither.
+   */
+  readonly promisor?: ReadonlyArray<string> | "unreadable"
   /** Its remotes, by name. */
   readonly remotes?: Readonly<Record<string, string>>
   /**
@@ -260,8 +265,26 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
             : answer(repo.changes ?? [])
       if (rest === "ls-files") return answer(repo.files ?? [])
       // git config exits 1 when no key matches.
-      if (rest === "config --get-regexp ^(extensions\\.partialclone|remote\\..*\\.promisor)$")
-        return repo.promisor === undefined ? answer([], 1) : answer(repo.promisor)
+      if (
+        rest ===
+        "config --get-regexp ^(extensions\\.partialclone|remote\\..*\\.partialclonefilter)$"
+      ) {
+        const named = repo.promisor === "unreadable" ? [] : (repo.promisor ?? [])
+        const found = named.filter(
+          (line) =>
+            line.startsWith("extensions.partialclone ") ||
+            /^remote\..*\.partialclonefilter /.test(line),
+        )
+        return answer(found, found.length === 0 ? 1 : 0)
+      }
+      if (rest === "config --type=bool --get-regexp ^remote\\..*\\.promisor$") {
+        if (repo.promisor === "unreadable")
+          return answer([], 128, [
+            "fatal: bad boolean config value 'maybe' for 'remote.lazy.promisor'",
+          ])
+        const found = (repo.promisor ?? []).filter((line) => /^remote\..*\.promisor /.test(line))
+        return answer(found, found.length === 0 ? 1 : 0)
+      }
       if (rest === "remote") return answer(Object.keys(repo.remotes ?? {}))
       // The URLs as the checkout's config stores them: git exits 1 when there are none.
       if (rest === "config --local --get-regexp ^remote\\..*\\.url$") {
@@ -2314,29 +2337,37 @@ describe("adopting a checkout", () => {
     }
   })
 
-  it("reads a promisor remote, or an older git's partialClone extension, as a partial clone, and a promisor set false as none", async () => {
+  // Which spellings git reads as true is git's to say: cli.test, with a real git, has them.
+  it("reads a promisor remote git reads as true, a remote's partial clone filter, or an older git's partialClone extension, as a partial clone, a promisor git reads as false as none, and fails one git can't read", async () => {
     const ends = []
     for (const promisor of [
       ["extensions.partialclone origin"],
-      ["remote.origin.promisor"],
-      ["remote.origin.promisor Yes"],
+      ["remote.lazy.partialclonefilter blob:none"],
+      ["remote.origin.promisor true"],
+      ["remote.origin.promisor false", "remote.lazy.promisor true"],
       ["remote.origin.promisor false"],
+      "unreadable" as const,
     ]) {
       const [[end]] = await withSession(
         ADOPT,
         (s) => Effect.all([adopt(s)]),
         adoptable({ promisor }),
       )
-      ends.push(
-        end?._tag === "Failed" ? messageOf(end).split(" ").slice(1, 5).join(" ") : end?._tag,
-      )
+      ends.push(end?._tag === "Failed" ? messageOf(end).replace(MINE, "<mine>") : end?._tag)
     }
-    expect(ends).toEqual([
+    expect(ends.map((end) => end?.split(" ").slice(1, 5).join(" "))).toEqual([
       "is a partial clone,",
       "is a partial clone,",
       "is a partial clone,",
-      "Done",
+      "is a partial clone,",
+      "",
+      "could not read the",
     ])
+    expect(ends[4]).toBe("Done")
+    // git's own words for the value it can't read.
+    expect(ends[5]).toBe(
+      "git could not read the config of <mine> (exit 128): fatal: bad boolean config value 'maybe' for 'remote.lazy.promisor'.",
+    )
   })
 
   it("deletes nothing, and clones nothing, when its folder appears while it reads the checkout: the reviewer's probe, another block's work stays", async () => {
