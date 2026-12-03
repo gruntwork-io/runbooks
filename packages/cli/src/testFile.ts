@@ -442,7 +442,10 @@ export interface Target {
   readonly kind: StepKind
   /** For an external block, why: `externalBecause`. */
   readonly external?: string
-  /** The outputs it declares; undefined when its props do not decode. */
+  /**
+   * The outputs it declares; undefined for a display block, and for a
+   * misconfigured one, which has no props to declare them from.
+   */
   readonly outputs: ReadonlyArray<string> | undefined
   /** Whether `inputs` may answer its fields: a form, or a task with a form of its own. */
   readonly takesInputs: boolean
