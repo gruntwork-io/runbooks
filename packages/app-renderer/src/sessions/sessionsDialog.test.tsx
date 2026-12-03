@@ -769,6 +769,8 @@ describe("Reset Session", () => {
     await nothingFollows()
     act(() => answer?.())
     await waitFor(() => expect(opened).toEqual([OTHER]))
+    // Again before the window shows the session the switch opened.
+    act(() => requests.resetSession())
     await nothingFollows()
     expect(screen.queryByRole("alert")?.textContent).toBeUndefined()
     expect(asked(main, "ResetSession")).toEqual([])

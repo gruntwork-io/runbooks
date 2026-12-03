@@ -2196,6 +2196,49 @@ describe("the saved sessions", () => {
     expect(found.open).toEqual([found.reset])
   })
 
+  for (const kind of ["reset", "switch"] as const)
+    it(`lets a session be replaced once a ${kind} of it was interrupted`, async () => {
+      const on = machine(FORM)
+      const found = await start(
+        on,
+        Effect.gen(function* () {
+          const saved = (yield* open).view.session
+          const shown = (yield* open).view.session
+          yield* engineDo((engine) => engine.closeSession({ session: saved }))
+          // Interrupted while it waits in its new session's first save.
+          const held = makeHold()
+          on.database.holding.set("putSession", held)
+          const fiber = yield* Effect.forkChild(replacements[kind](shown, saved))
+          yield* Deferred.await(held.reached)
+          on.database.holding.delete("putSession")
+          yield* Fiber.interrupt(fiber)
+          const reset = yield* replacements.reset(shown, saved)
+          return {
+            reset: reset._tag === "Opened" ? reset.session.session : reset._tag,
+            open: (yield* opens).map(({ session }): string => session),
+          }
+        }),
+      )
+      expect(found.open).toEqual([found.reset])
+    })
+
+  it("opens one session for two resets of a session sent at once, before either has yielded", async () => {
+    const on = machine(FORM)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const shown = (yield* open).view.session
+        const outcome = replacements
+          .reset(shown, shown)
+          .pipe(Effect.match({ onFailure: ({ _tag }) => _tag, onSuccess: ({ _tag }) => _tag }))
+        const outcomes = yield* Effect.all([outcome, outcome], { concurrency: 2 })
+        return { outcomes, open: (yield* opens).length }
+      }),
+    )
+    expect([...found.outcomes].sort()).toEqual(["Opened", "UnknownSession"])
+    expect(found.open).toBe(1)
+  })
+
   it("deletes a saved session: its folder to the trash, its state for good, and what it saved", async () => {
     const on = machine(FORM)
     const row = await leftAlone(on)
