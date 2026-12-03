@@ -181,7 +181,7 @@ describe("a fill", () => {
     )
   })
 
-  // Review of #1768, finding 2: a value that holds `{{ }}` filled in,
+  // A value that holds `{{ }}` filled in,
   // as a credential block's prop, read as a value still to come.
   it("names each prop whose text, every reference filled, still holds {{ }}: an action left as written, a constant's, a value's", () => {
     const Props = Schema.Struct({

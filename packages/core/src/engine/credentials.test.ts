@@ -819,7 +819,7 @@ describe("detecting a credential", () => {
     expect(callsOf("other")).toEqual([])
   })
 
-  // Review of #1768, finding 2: GitAuth read a provider filled with
+  // GitAuth read a provider filled with
   // `{{ .inputs.Nope }}` as one still to come, and pinned none.
   it("fails with PropError on a prop that still holds {{ }} once filled: an action left as written, a value that holds one", async () => {
     const config =
@@ -1807,7 +1807,7 @@ describe("walking a credential block's detection sources in order", () => {
     expect(askedOf("cloud")).toEqual(["env", "keys"])
   })
 
-  // Review of #1773, round 3, N3: a 1,040,000-character scope made get_block 2,080,468 characters.
+  // A 1,040,000-character scope made get_block 2,080,468 characters.
   it("keeps at most MAX_UNMET_NAMES of what a login lacks, each redacted and cut, and counts the rest in unmetMore", async () => {
     const TOKEN = "tok-unmet-SECRET-0042"
     const huge = `${TOKEN}${"s".repeat(1_040_000)}`
@@ -1878,7 +1878,7 @@ describe("walking a credential block's detection sources in order", () => {
   const keptName = (letter: string) =>
     `[REDACTED]${letter.repeat(MAX_UNMET_NAME - 1 - "[REDACTED]".length)}…`
 
-  // Review of #1773, round 3: no test held a role or its scope to the cut, nor counted roles.
+  // No test held a role or its scope to the cut, nor counted roles.
   it("keeps at most MAX_UNMET_NAMES roles, each role and scope redacted and cut, and counts the rest in unmetMore", async () => {
     const others = Array.from({ length: 22 }, (_, at) => ({
       role: `Role${at + 1}`,
@@ -1935,7 +1935,7 @@ describe("walking a credential block's detection sources in order", () => {
     })
   })
 
-  // Review of #1773, round 3: an error's `unmet` (a last error, an Unavailable's, a method's) had no test.
+  // An error's `unmet` (a last error, an Unavailable's, a method's) had no test.
   it("keeps at most MAX_UNMET_NAMES of what a login lacks in a refused confirmation's last error, each cut, and counts the rest", async () => {
     const scopes = [longName("s"), ...Array.from({ length: 24 }, (_, at) => `scope${at + 1}`)]
     let state: unknown
@@ -1968,7 +1968,7 @@ describe("walking a credential block's detection sources in order", () => {
     })
   })
 
-  // Review of #1773, round 3: mcp.mdx said each name is at most 200; the ellipsis made a cut one 201.
+  // mcp.mdx said each name is at most 200; the ellipsis made a cut one 201.
   it("keeps a name of MAX_UNMET_NAME whole, and cuts a longer one to MAX_UNMET_NAME, its ellipsis included", async () => {
     expect(
       await refusedLacking([

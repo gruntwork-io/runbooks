@@ -456,10 +456,10 @@ jobs:
         run: bun baseline/gate/fixtures.ts testdata/feature-demos/github-auth
 
   # The baseline gate's other parts (baseline/gate/): the map of the old e2e
-  # specs, the fakes, and the toy block, which adds itself to the tree, runs
-  # in the typecheck, lint, `runbooks test`, `runbooks mcp` and the window,
-  # then takes itself out. The fixtures run in Runbook Tests, and the window's
-  # CSP check (e2e/window.spec.ts) in E2E Tests.
+  # specs, the fakes, and the toy blocks, which add themselves to the tree,
+  # run in the typecheck, lint, `runbooks test`, `runbooks mcp` and the
+  # window, then take themselves out. The fixtures run in Runbook Tests, and
+  # the window's CSP check (e2e/window.spec.ts) in E2E Tests.
   baseline-gate:
     name: Baseline Gate
     needs: stack-tip
@@ -527,18 +527,18 @@ jobs:
         if: ${{ !cancelled() }}
         run: just gate-fakes
 
-      - name: The toy block's lines outside its folder
+      - name: The toy blocks' lines outside their folders
         if: ${{ !cancelled() }}
         run: just gate-toy-block-count
 
-      - name: The toy block in the checks, runbooks test, runbooks mcp and the window
+      - name: The toy blocks in the checks, runbooks test, runbooks mcp and the window
         if: ${{ !cancelled() }}
         # As E2E Tests runs the rebuilt app's specs: without -noreset, Xvfb
         # resets when its last client leaves and closes a launch still
         # connecting (e2e/x-server.ts).
         run: xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24 -noreset" just gate-toy-block
 
-      - name: Upload the toy block's window results
+      - name: Upload the toy blocks' window results
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:

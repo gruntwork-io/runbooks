@@ -770,7 +770,7 @@ describe("the git provider's detection", () => {
     expect(ci.seen.checks).toEqual([])
   })
 
-  // Review of #1727, survivor mA1e: a refusal that read GITLAB_HOST alone
+  // A refusal that read GITLAB_HOST alone
   // passed, as no test set glab's other host variables over http://.
   it("reads each of glab's host variables for that refusal, prefixed or not, the first one set winning", async () => {
     const token = "fake-gitlab-token-0001"
@@ -1215,7 +1215,7 @@ describe("a host typed at the host level", () => {
     ])
     expect(JSON.stringify(refusals)).not.toContain("SECRET")
     expect(JSON.stringify(refusals).toLowerCase()).not.toContain("gitlab.internal")
-    // Review of #1712: the http:// refusal names the two props an author
+    // The http:// refusal names the two props an author
     // sets to reach such an instance, and no other refusal names a prop.
     expect(refusals.filter((r) => JSON.stringify(r).includes("instanceUrl"))).toEqual([
       ["invalidParams", OVER_HTTP],
@@ -1224,7 +1224,7 @@ describe("a host typed at the host level", () => {
     expect(seen.checks).toEqual([])
   })
 
-  // Review of #1630, finding 2: each was a host, so the token typed next went to it.
+  // Each was a host, so the token typed next went to it.
   it("refuses a token pasted as a host, a dotless host but localhost, and one over DNS's limits, quoting none of it", async () => {
     const { provider, seen } = await open()
     // Built here, so no secret scanner reads a token in the source.
@@ -1355,8 +1355,8 @@ describe("a host typed at the host level", () => {
       started: [["Iv1.own", ["repo"], "ghes.acme.dev"]],
     })
     // Another host's app, github.com's own (a string oauthClientId on a
-    // block that pins no host), and none are not this host's. Review of
-    // #1712: the words hold for each, where they named the block's
+    // block that pins no host), and none are not this host's. The words
+    // hold for each, where they named the block's
     // oauthClientId as what was missing.
     const refused = {
       first: [

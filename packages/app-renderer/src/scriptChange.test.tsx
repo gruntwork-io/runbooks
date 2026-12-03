@@ -166,7 +166,7 @@ const diffOf = (markup: string) =>
     .replaceAll("&#x27;", "'")
 
 describe("a block's Script changed notice", () => {
-  // Review of rebuild/main at ea085423, finding 23: the button's click
+  // The button's click
   // failed no test, as the trust button's did.
   it("asks the engine to reload the block's files at the hash it shows when the person clicks Reload script", async () => {
     const user = userEvent.setup()

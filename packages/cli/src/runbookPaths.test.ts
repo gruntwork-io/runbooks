@@ -21,7 +21,7 @@ const find = (...patterns: ReadonlyArray<string>) =>
     Effect.flip(findRunbooks(patterns, cwd)).pipe(Effect.provide(NodeFileSystemLive)),
   )
 
-// API audit B7: any failure to stat a path read as nothing there. A link to
+// Any failure to stat a path read as nothing there. A link to
 // itself can't be followed (ELOOP), for root too.
 describe("a path that names a runbook", () => {
   it("names nothing where nothing is", async () => {

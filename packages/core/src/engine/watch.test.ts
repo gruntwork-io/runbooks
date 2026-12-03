@@ -2,18 +2,23 @@
  * The session's watcher (`watcher.ts`), through the engine, on the test
  * clock: what each watch mode watches, the notice a named file's save
  * gives, the reload a runbook's save gives, and the debounce between.
+ * The last tests drive `watchSession` itself, with events they send, for
+ * what a session can't be made to show on cue: a jump in `sequence` past
+ * events it dropped.
  */
 import path from "node:path"
 import { describe, expect, it } from "bun:test"
-import { Deferred, Duration, Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { DateTime, Deferred, Duration, Effect, Fiber, Layer, Queue, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import {
   BlockId,
   defineTask,
+  RunbookPath,
   type TaskError,
   type TaskEvent,
   type TaskInput,
 } from "@runbooks/blocks-core/contract"
+import type { FileFact } from "../document/files.ts"
 import { FileWatchError, FileWatchLimitError } from "../errors/index.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
@@ -23,8 +28,8 @@ import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
-import { Caller, type EventEnvelope, type Origin, type WatchMode } from "./protocol.ts"
-import { WATCH_DEBOUNCE } from "./watcher.ts"
+import { Caller, type EventEnvelope, type Origin, SessionId, type WatchMode } from "./protocol.ts"
+import { WATCH_DEBOUNCE, type Watched, watchSession } from "./watcher.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
@@ -245,6 +250,77 @@ const DEBOUNCE = 300
 const PAST_LIMIT = new FileWatchLimitError({
   cause: new Error("System limit for number of file watchers reached"),
 })
+
+/** What a test of `watchSession` itself does to its session, and sees of its watches. */
+interface SessionByHand {
+  /** The session names `file` now, alone, missing: a reload that names it, whose event a test may drop. */
+  readonly name: (file: string) => void
+  /** The session logs an event, a rename, numbered `sequence`, and the watcher takes it. */
+  readonly send: (sequence: number) => Effect.Effect<void>
+  /** The folders of each watch the watcher started, in turn. */
+  readonly watched: ReadonlyArray<ReadonlyArray<string>>
+}
+
+/**
+ * Runs `watchSession` in `notice` itself, its session naming a/x.sh and
+ * having logged `after` last as the watch starts, and then `test`.
+ */
+const watchingByHand = (
+  after: number | undefined,
+  test: (session: SessionByHand) => Effect.Effect<void>,
+) => {
+  const missing: FileFact = { _tag: "Missing" }
+  const naming = (file: string) =>
+    new Map([[Schema.decodeSync(RunbookPath)(file), missing]] as const)
+  const session = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
+  const inner = testFileSystem({ [RUNBOOK]: "" }, ["/rb", "/rb/a", "/rb/b"])
+  const watched: Array<ReadonlyArray<string>> = []
+  const files: FileSystemShape = {
+    ...inner,
+    watch: (paths, options) => {
+      watched.push([...paths])
+      return inner.watch(paths, options)
+    },
+  }
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const events = yield* Queue.unbounded<EventEnvelope>()
+        let named = naming("a/x.sh")
+        let last = after
+        const byHand: Watched = {
+          runbook: RUNBOOK,
+          files: () => named,
+          source: () => "",
+          sequence: () => last,
+          events: () => Stream.fromQueue(events),
+          filesChanged: () => Effect.void,
+          reload: () => Effect.void,
+          unwatched: () => Effect.void,
+        }
+        yield* Effect.forkScoped(watchSession("notice", byHand))
+        yield* settle
+        yield* test({
+          name: (file) => {
+            named = naming(file)
+          },
+          send: (sequence) =>
+            Effect.suspend(() => {
+              last = sequence
+              Queue.offerUnsafe(events, {
+                session,
+                sequence,
+                at: DateTime.makeUnsafe("2026-12-03T12:00:00Z"),
+                event: { _tag: "SessionRenamed", name: `deploy ${sequence}` },
+              })
+              return settle
+            }),
+          watched,
+        })
+      }),
+    ).pipe(Effect.provide(Layer.succeed(FileSystem, files)), Effect.provide(TestClock.layer())),
+  )
+}
 
 describe("a session's watcher", () => {
   it("waits the old app's 300 ms for a burst of saves to end", () => {
@@ -887,4 +963,55 @@ describe("a session's watcher", () => {
     )
     expect(result.unwatched?.message).toEndWith("Open the runbook again to watch it.")
   })
+
+  it("watches again what the session names once its events jump past ones it dropped, as a reload's may be", () =>
+    watchingByHand(4, ({ name, send, watched }) =>
+      Effect.gen(function* () {
+        expect(watched).toEqual([["/rb", "/rb/a"]])
+        // The session names b/y.sh now. 5 follows 4 and is no reload's event: the watch stays.
+        name("b/y.sh")
+        yield* send(5)
+        expect(watched).toHaveLength(1)
+        // 8 jumps past 6 and 7, which the session dropped: a reload's `DocumentChanged` may be one.
+        yield* send(8)
+        expect(watched).toEqual([
+          ["/rb", "/rb/a"],
+          ["/rb", "/rb/b"],
+        ])
+      }),
+    ))
+
+  it("keeps its watch when its events jump and the session still names what it watches", () =>
+    watchingByHand(4, ({ send, watched }) =>
+      Effect.gen(function* () {
+        yield* send(8)
+        expect(watched).toEqual([["/rb", "/rb/a"]])
+      }),
+    ))
+
+  it("takes the event after a jump as following it, not as another jump", () =>
+    watchingByHand(4, ({ name, send, watched }) =>
+      Effect.gen(function* () {
+        yield* send(8)
+        // 9 follows 8 and is no reload's event: what the session names now waits for one.
+        name("b/y.sh")
+        yield* send(9)
+        expect(watched).toEqual([["/rb", "/rb/a"]])
+      }),
+    ))
+
+  it("takes 0 as the first event when the session had logged none as the watch started", () =>
+    watchingByHand(undefined, ({ name, send, watched }) =>
+      Effect.gen(function* () {
+        name("b/y.sh")
+        yield* send(0)
+        expect(watched).toEqual([["/rb", "/rb/a"]])
+        // 2 jumps past 1.
+        yield* send(2)
+        expect(watched).toEqual([
+          ["/rb", "/rb/a"],
+          ["/rb", "/rb/b"],
+        ])
+      }),
+    ))
 })

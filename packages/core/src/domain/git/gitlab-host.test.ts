@@ -47,7 +47,7 @@ describe("tryNormalizeGitLabBaseUrl", () => {
     expect(tryNormalizeGitLabBaseUrl("https://ho%st")).toBeUndefined()
   })
 
-  // Review of #1168 at 8f7ac935: the URL parser keeps these in a host, so
+  // The URL parser keeps these in a host, so
   // they reached glab's argv and the login command a person copies.
   it.each([
     ["a command substitution", "https://a$(id).example"],

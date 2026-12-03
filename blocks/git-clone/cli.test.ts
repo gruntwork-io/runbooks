@@ -157,7 +157,7 @@ describe("runbooks test, on a runbook of clones", () => {
 })
 
 describe("runbooks test, on a clone the run's token isn't for", () => {
-  // The reviewer's probe: the run holds a GITHUB_TOKEN for another host, and
+  // The run holds a GITHUB_TOKEN for another host, and
   // the home's git config names a credential helper that answers any host
   // with the GITHUB_TOKEN in its environment, as `gh auth git-credential`
   // does for github.com. The clone's host answers 401, so git asks the
@@ -391,7 +391,7 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
   })
 
   it("reads a promisor remote's value as git does: each spelling git takes as true is a partial clone, refused before any clone, and each it takes as false adopts, running no command its config names", async () => {
-    // The reviewer's probe: a remote `lazy` whose promisor value is a spelling of true, packs
+    // A remote `lazy` whose promisor value is a spelling of true, packs
     // unmarked. On unpatched git 2.43.0 a clone of it ran remote.lazy.uploadpack.
     const marks = nodePath.join(folder, "spelling-marks")
     nodeFs.mkdirSync(marks)
