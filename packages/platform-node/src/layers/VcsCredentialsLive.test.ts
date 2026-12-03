@@ -125,7 +125,7 @@ describe("VcsCredentialsLive — detection leg outcomes", () => {
   })
 })
 
-describe("VcsCredentialsLive — what each outcome holds", () => {
+describe("VcsCredentialsLive: what each outcome holds", () => {
   /** The GitHub env leg for github.com, its token validated as `validateToken` answers. */
   const envLeg = (validateToken: GitHubClientShape["validateToken"]) =>
     makeHarness({ env: { GITHUB_TOKEN: "ghp_env" }, github: { validateToken } }).use((vcs) =>
