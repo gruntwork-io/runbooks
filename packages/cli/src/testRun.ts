@@ -26,7 +26,7 @@ import {
   Random,
   Result,
   Schema,
-  type Scope,
+  Scope,
   Stream,
 } from "effect"
 import type { Rpc } from "effect/rpc"
@@ -635,17 +635,19 @@ const runBlock = (
       const shows = yield* showing(s, node, block, expect)
       if (shows !== undefined) return shows
     }
-    const result = yield* s.client
-      .RunBlock({
-        session: s.session,
-        block,
-        // Sent ahead, with no folder's path: the test file's own answer for whatever folder the run meets.
-        ...(step.existing_folder === undefined
-          ? {}
-          : { existingFolder: { choice: step.existing_folder, ahead: true } }),
-      })
-      // An agent driving the test case over MCP may be refused a run a person may make.
-      .pipe(Effect.catchIf(isForbidden, (forbidden) => Effect.succeed(forbidden)))
+    const result = yield* (
+      s.client
+        .RunBlock({
+          session: s.session,
+          block,
+          // Sent ahead, with no folder's path: the test file's own answer for whatever folder the run meets.
+          ...(step.existing_folder === undefined
+            ? {}
+            : { existingFolder: { choice: step.existing_folder, ahead: true } }),
+        })
+        // An agent driving the test case over MCP may be refused a run a person may make.
+        .pipe(Effect.catchIf(isForbidden, (forbidden) => Effect.succeed(forbidden)))
+    )
     switch (result._tag) {
       case "Forbidden":
         return {
@@ -1218,7 +1220,16 @@ const openInProcess =
       )
       const environment = { ...options.env, ...env }
       const engine = yield* Layer.build(engineFor(options, folder, environment, envPrefixes))
-      const client = yield* makeInProcessClient("person").pipe(Effect.provide(engine))
+      // The client has a scope of its own, which closes after the session's
+      // close below. effect hands each chunk of a stream on in a fiber of the
+      // client's scope, and a closing scope starts none: in the case's scope,
+      // closing as the session closes, the log stream would never take
+      // SessionClosed, and would wait out LOG_DRAIN_MILLIS.
+      const clientScope = yield* Scope.fork(yield* Effect.scope, "sequential")
+      const client = yield* makeInProcessClient("person").pipe(
+        Effect.provide(engine),
+        Scope.provide(clientScope),
+      )
       const opened = yield* client.OpenSession({ path: loaded.file })
       if (opened._tag === "Invalid")
         return Result.fail(opened.errors.map((e) => e.message).join("\n"))

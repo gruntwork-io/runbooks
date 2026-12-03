@@ -14,7 +14,11 @@
  *   into its buffer, which holds `streamBufferSize` items (effect's 16,
  *   unless a call says otherwise).
  * - The client and its server live in the caller's scope. Closing it ends
- *   the client's calls and streams, and the server's work for them.
+ *   the client's calls and streams, and the server's work for them. Once
+ *   it starts closing, a stream takes no more chunks (effect hands each on
+ *   in a fiber of that scope), so a finalizer that reads a stream to its
+ *   end, as `runbooks test --verbose` does as it closes a session, needs
+ *   a client in a scope that closes after it.
  */
 import { Deferred, Effect, Option, Queue, type Scope } from "effect"
 import { RpcClient, type RpcMessage, RpcSerialization, RpcServer } from "effect/rpc"

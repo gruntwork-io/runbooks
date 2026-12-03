@@ -8,6 +8,29 @@ export const Id = /* @__PURE__ */ Schema.Union([Schema.Int, Schema.String]).anno
 })
 export type Id = typeof Id.Type
 
+export const Request = /* @__PURE__ */ Schema.StructWithRest(
+  Schema.Struct({
+    jsonrpc: Schema.Literal("2.0"),
+    id: Id,
+    method: Schema.String,
+    params: Schema.optionalKey(
+      Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })),
+    ),
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "request" })
+export type Request = typeof Request.Type
+
+export const ResultResponse = /* @__PURE__ */ Schema.StructWithRest(
+  Schema.Struct({
+    jsonrpc: Schema.Literal("2.0"),
+    id: Id,
+    result: Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })),
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "resultResponse" })
+export type ResultResponse = typeof ResultResponse.Type
+
 export const RpcError = /* @__PURE__ */ Schema.StructWithRest(
   Schema.Struct({
     code: Schema.Literals([-32000, -32602, -32600, -32601, -32700]).annotate({
@@ -24,6 +47,35 @@ export const RpcError = /* @__PURE__ */ Schema.StructWithRest(
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
 ).annotate({ identifier: "rpcError" })
 export type RpcError = typeof RpcError.Type
+
+export const ErrorResponse = /* @__PURE__ */ Schema.StructWithRest(
+  Schema.Struct({
+    jsonrpc: Schema.Literal("2.0"),
+    id: Schema.Union([Id, Schema.Null], { mode: "oneOf" }).annotate({
+      description:
+        "null when the plugin could not read the request's id: a line that is not JSON, or not a request.",
+    }),
+    error: RpcError,
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({ identifier: "errorResponse" })
+export type ErrorResponse = typeof ErrorResponse.Type
+
+export const Notification = /* @__PURE__ */ Schema.StructWithRest(
+  Schema.Struct({
+    jsonrpc: Schema.Literal("2.0"),
+    method: Schema.String,
+    params: Schema.StructWithRest(Schema.Struct({ request: Id }), [
+      Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })),
+    ]),
+  }),
+  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
+).annotate({
+  description:
+    "Sent only by the plugin, never with an id. The generator cannot express `not`, so the transport owner rejects a message with both an id and a method where it classifies lines.",
+  identifier: "notification",
+})
+export type Notification = typeof Notification.Type
 
 export const BaseErrorKind = /* @__PURE__ */ Schema.Literals([
   "notConfigured",
@@ -74,55 +126,3 @@ export const ConfigureResult = /* @__PURE__ */ Schema.StructWithRest(
   [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
 ).annotate({ identifier: "configureResult" })
 export type ConfigureResult = typeof ConfigureResult.Type
-
-export const Request = /* @__PURE__ */ Schema.StructWithRest(
-  Schema.Struct({
-    jsonrpc: Schema.Literal("2.0"),
-    id: Id,
-    method: Schema.String,
-    params: Schema.optionalKey(
-      Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })),
-    ),
-  }),
-  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-).annotate({ identifier: "request" })
-export type Request = typeof Request.Type
-
-export const ResultResponse = /* @__PURE__ */ Schema.StructWithRest(
-  Schema.Struct({
-    jsonrpc: Schema.Literal("2.0"),
-    id: Id,
-    result: Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })),
-  }),
-  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-).annotate({ identifier: "resultResponse" })
-export type ResultResponse = typeof ResultResponse.Type
-
-export const Notification = /* @__PURE__ */ Schema.StructWithRest(
-  Schema.Struct({
-    jsonrpc: Schema.Literal("2.0"),
-    method: Schema.String,
-    params: Schema.StructWithRest(Schema.Struct({ request: Id }), [
-      Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })),
-    ]),
-  }),
-  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-).annotate({
-  description:
-    "Sent only by the plugin, never with an id. The generator cannot express `not`, so the transport owner rejects a message with both an id and a method where it classifies lines.",
-  identifier: "notification",
-})
-export type Notification = typeof Notification.Type
-
-export const ErrorResponse = /* @__PURE__ */ Schema.StructWithRest(
-  Schema.Struct({
-    jsonrpc: Schema.Literal("2.0"),
-    id: Schema.Union([Id, Schema.Null], { mode: "oneOf" }).annotate({
-      description:
-        "null when the plugin could not read the request's id: a line that is not JSON, or not a request.",
-    }),
-    error: RpcError,
-  }),
-  [Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" }))],
-).annotate({ identifier: "errorResponse" })
-export type ErrorResponse = typeof ErrorResponse.Type

@@ -395,10 +395,12 @@ const openLaunch = (
     if (result._tag === "NothingToResume") return false
     if (result._tag === "Opened") {
       if (replaced !== undefined)
-        yield* client
-          .CloseSession({ session: replaced.session })
-          // Closed meanwhile: nothing is left to close.
-          .pipe(Effect.catchTag("UnknownSession", () => Effect.void))
+        yield* (
+          client
+            .CloseSession({ session: replaced.session })
+            // Closed meanwhile: nothing is left to close.
+            .pipe(Effect.catchTag("UnknownSession", () => Effect.void))
+        )
       // One open already is the page's to show as it is.
       return !listed.some(({ session }) => session === result.session.session)
     }
