@@ -1323,6 +1323,28 @@ describe("reloading a session's runbook", () => {
     expect(result).toEqual({ _tag: "Reloaded" })
   })
 
+  it("drops what it saved of a block the runbook no longer has on its next update, when the database refused it at the reload", async () => {
+    const database = memorySessionDatabase()
+    const kept = '<Run id="kept" command="kept" outputs={["out"]} />'
+    const left = await withEngine(
+      runbookOf(kept, '<Run id="removed" command="removed" outputs={["out"]} />'),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.run("removed")
+        database.failing.add("deleteEvent")
+        yield* rb.save(runbookOf(kept))
+        database.failing.delete("deleteEvent")
+        // An update that changes nothing of the removed block.
+        yield* rb.run("kept")
+        // Before the close, which saves again whatever came before.
+        return database.events().filter(({ block }) => block === "removed")
+      }),
+      { scripts: SCRIPTS, database },
+    )
+    expect(left).toEqual([])
+  })
+
   it("saves a block it keeps against the new runbook when a save against the old one ends after the reload", async () => {
     const gate = makeGate()
     const database = memorySessionDatabase()
