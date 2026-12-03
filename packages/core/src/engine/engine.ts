@@ -671,13 +671,18 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         /**
          * The open session `session`'s entry, for a command that answers its
          * view, or undefined when it is not open. SessionBusy while a reset
-         * or a switch replaces it, since it closes once that one has opened.
+         * or a switch replaces it, or another command closes it, since it
+         * closes once that one ends.
          */
         const openToShow = (
           session: SessionId,
         ): Effect.Effect<OpenEntry | undefined, SessionBusy> => {
           const entry = entries.get(session)
-          if (entry?._tag === "Replacing") return Effect.fail(new SessionBusy({ session }))
+          if (
+            entry?._tag === "Replacing" ||
+            (entry?._tag === "Open" && entry.open.session.closing())
+          )
+            return Effect.fail(new SessionBusy({ session }))
           return Effect.succeed(entry?._tag === "Open" ? entry.open : undefined)
         }
 
@@ -1146,7 +1151,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                 return yield* openRunbook(runbook, watch, "person", from)
               return yield* resumeSaved(id, watch ?? "off", from)
             }).pipe(
-              // Deleted, opening or being replaced meanwhile: none to resume.
+              // Deleted, opening, closing or being replaced meanwhile: none to resume.
               Effect.catchTag(["UnknownSession", "SessionBusy"], () => Effect.succeed(nothing)),
               // A launch the database can't answer shows the welcome screen, as
               // today's does, and the engine's log says why (LaunchRunbook).
