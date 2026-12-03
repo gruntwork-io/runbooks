@@ -163,7 +163,7 @@ Without `allowPullRequestMerge`, the block links to the pull request, and it's m
 
 | Condition | Holds when |
 |-----------|------------|
-| `no-uncommitted-changes` | The clone has no changes left to commit, so everything the runbook wrote is in the pull request. |
+| `no-uncommitted-changes` | The clone has no changes left to commit and no commits the pull request's branch lacks, so everything the runbook wrote is in the pull request. |
 
 ```mdx
 <GitHubPullRequest

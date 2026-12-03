@@ -68,12 +68,15 @@ vi.mock("../components/ChangedFiles", () => ({
 }))
 
 let mergeStates: MergeState[] = []
+let unpushedCommits = 0
 const invoke = vi.fn((channel: string, _params?: unknown): Promise<unknown> => {
   switch (channel) {
     case "git:pr-merge-state":
       return Promise.resolve(mergeStates.shift() ?? { state: "closed" })
     case "git:pr-merge":
       return Promise.resolve({ sha: "0123456789abcdef" })
+    case "git:commits-ahead":
+      return Promise.resolve({ count: unpushedCommits })
     default:
       return Promise.resolve(undefined)
   }
@@ -113,6 +116,7 @@ describe("GitPullRequest clone and merge", () => {
   beforeEach(() => {
     prResult = null
     mergeStates = []
+    unpushedCommits = 0
     invoke.mockClear()
     changesFor.mockReset()
   })
@@ -276,6 +280,27 @@ describe("GitPullRequest clone and merge", () => {
     const button = await screen.findByRole("button", { name: /^Merge$/ })
     await waitFor(() => expect(button).toBeEnabled())
     expect(screen.queryByText(/committed yet/)).not.toBeInTheDocument()
+  })
+
+  it("holds Merge back while the clone has commits the pull request's branch lacks", async () => {
+    prResult = { prUrl: "https://github.com/acme/infra-live/pull/7", prNumber: 7, branchName: "b" }
+    mergeStates = [{ state: "open", mergeability: "ready", headSha: "head1", method: "merge" }]
+    unpushedCommits = 1
+    renderBlock({
+      allowPullRequestMerge: true,
+      allowPullRequestMergeConditions: ["no-uncommitted-changes"],
+    })
+    expect(await screen.findByText(/1 commit isn't pushed yet/)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /^Merge$/ })).toBeDisabled()
+  })
+
+  it("doesn't merge a pull request from another repository than the clone's", async () => {
+    prResult = { prUrl: "https://github.com/acme/other/pull/7", prNumber: 7, branchName: "b" }
+    renderBlock({ allowPullRequestMerge: true })
+    expect(
+      await screen.findByText(/isn't the repository this pull request is in/),
+    ).toBeInTheDocument()
+    expect(calls("git:pr-merge-state")).toHaveLength(0)
   })
 
   it("starts the changed files closed, or open with changedFilesExpanded", () => {

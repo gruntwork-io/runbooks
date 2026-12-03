@@ -491,7 +491,10 @@ const impl: GitHubClientShape = {
           mergeable_state?: string
           merge_commit_sha: string | null
           head: { sha: string }
-        }>(`${API_BASE}/repos/${owner}/${repo}/pulls/${prNumber}`, { token })
+        }>(
+          `${API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${prNumber}`,
+          { token },
+        )
         return {
           state: pr.state,
           merged: pr.merged,
@@ -538,7 +541,7 @@ const impl: GitHubClientShape = {
       try: async () => {
         const API_BASE = apiBaseFor(host)
         const data = await githubJson<{ sha: string }>(
-          `${API_BASE}/repos/${owner}/${repo}/pulls/${prNumber}/merge`,
+          `${API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${prNumber}/merge`,
           {
             method: "PUT",
             token,

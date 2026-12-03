@@ -66,7 +66,7 @@ export function MergeControl({ merge, blockedBy }: MergeControlProps) {
         </Button>
         <button
           type="button"
-          onClick={refresh}
+          onClick={() => refresh()}
           disabled={merging}
           className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
         >

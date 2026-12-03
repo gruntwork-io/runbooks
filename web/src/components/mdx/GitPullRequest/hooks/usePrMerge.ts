@@ -17,7 +17,8 @@ export interface PrMerge {
   readonly checkError: string | undefined
   readonly merging: boolean
   readonly mergeError: string | undefined
-  readonly refresh: () => void
+  /** Asks GitHub again; with `clear`, forgets what it said, so Merge waits for the answer. */
+  readonly refresh: (clear?: boolean) => void
   readonly merge: () => void
 }
 
@@ -68,7 +69,11 @@ export function usePrMerge(pr: GitHubPrRef | undefined): PrMerge {
     }
   }, [api, key, settled, attempt])
 
-  const refresh = useCallback(() => setAttempt((n) => n + 1), [])
+  const refresh = useCallback((clear = false) => {
+    if (clear) setState(undefined)
+    setMergeError(undefined)
+    setAttempt((n) => n + 1)
+  }, [])
 
   // The head GitHub said was ready, so a merge never takes commits the user hasn't seen.
   const readyHead =
