@@ -698,7 +698,7 @@ const sessionIdOf = (id: string): Option.Option<SessionId> =>
 const decodeContentHash = Schema.decodeUnknownOption(ContentHash)
 
 /** What the store could not do, and why, as a sentence. */
-const problemOf = (error: SessionDatabaseError): string =>
+export const problemOf = (error: SessionDatabaseError): string =>
   `The session store could not ${error.action}: ${error.cause instanceof Error ? error.cause.message : String(error.cause)}`
 
 /** Logs what the store could not do, and why, as a warning: where each refused save or read ends. */

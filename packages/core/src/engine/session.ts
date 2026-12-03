@@ -264,6 +264,7 @@ import type { RunRoots } from "./roots.ts"
 import {
   fileHashesOf,
   logStoreError,
+  problemOf,
   type Resume,
   sameRecord,
   type Saved,
@@ -2273,6 +2274,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   let sessionName = options.name
   let savedName = sessionName
   const saving = yield* Semaphore.make(1)
+  /**
+   * What each refusal the last save met said: the next save warns only of
+   * one it did not, so a refusal that lasts is warned of once.
+   */
+  let refusalsWarned: ReadonlySet<string> = new Set()
   let fileHashes = fileHashesOf(document, registry)
 
   /**
@@ -2317,15 +2323,24 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * since the last save. First the session's row, if the database has not
    * taken it: refused, nothing else is saved, and the next save tries it
    * again. Each write marks what it saved once the database has it, so one
-   * the database refused is made again on the next update. It runs to its
-   * end, so each write it starts ends.
+   * the database refused is made again on the next update, and warned of
+   * once (`refusalsWarned`). It runs to its end, so each write it starts
+   * ends.
    */
   const persist: Effect.Effect<void> = Effect.uninterruptible(
     saving.withPermit(
       Effect.suspend(() => {
+        const problems = new Set<string>()
+        const refused = (error: SessionDatabaseError) =>
+          Effect.suspend(() => {
+            const problem = problemOf(error)
+            const told = refusalsWarned.has(problem) || problems.has(problem)
+            problems.add(problem)
+            return told ? Effect.void : Effect.logWarning(problem)
+          })
         const writes: Array<Effect.Effect<void>> = []
         const write = (save: Effect.Effect<void, SessionDatabaseError>, done: () => void) =>
-          writes.push(save.pipe(Effect.andThen(Effect.sync(done)), Effect.catch(logStoreError)))
+          writes.push(save.pipe(Effect.andThen(Effect.sync(done)), Effect.catch(refused)))
         const record = saved
         // First, so each state saved after a reload records the runbook it was saved against.
         let runbookChanged: Effect.Effect<void> = Effect.void
@@ -2401,9 +2416,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         return runbookChanged.pipe(
           Effect.andThen(saver.saveRow),
           Effect.matchEffect({
-            onFailure: logStoreError,
+            onFailure: refused,
             onSuccess: () => Effect.all(writes, { discard: true }),
           }),
+          Effect.andThen(
+            Effect.sync(() => {
+              refusalsWarned = problems
+            }),
+          ),
         )
       }),
     ),
