@@ -1372,6 +1372,37 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
     expect(result).toEqual(Result.succeed(undefined))
   })
 
+  it("stops a clone that holds a path too long to open, naming its start", async () => {
+    try {
+      const result = await whileCloning(
+        (clone, cloning) =>
+          Effect.gen(function* () {
+            // 25 folders of 200 characters, past the longest path Linux and macOS open: made
+            // from the bottom up, each moved into a new one by short paths.
+            let made = path.join(tmp, "0")
+            fs.mkdirSync(made)
+            for (let level = 1; level <= 25; level++) {
+              const next = path.join(tmp, String(level))
+              fs.mkdirSync(next)
+              fs.renameSync(made, path.join(next, "d".repeat(200)))
+              made = next
+            }
+            fs.renameSync(made, dest)
+            cloning.finish(0)
+            return yield* Effect.result(Fiber.join(clone))
+          }),
+        "live",
+      )
+      const failure = Result.isFailure(result) ? result.failure : undefined
+      expect(failure instanceof GitError ? failure.stderr : failure).toStartWith(
+        `Runbooks stopped the clone: it holds ${"d".repeat(120)}…, a path longer than this system opens`,
+      )
+    } finally {
+      // rm walks the tree a folder at a time, where Node's rmSync opens each whole path.
+      execFileSync("rm", ["-rf", tmp])
+    }
+  })
+
   it("quotes the first and last lines of a failure git reports on stdout only", async () => {
     const { headLines, tailLines } = ERROR_TEXT_BOUNDS
     const lines = Array.from({ length: 1_000 }, (_, i) => `out ${i}`)

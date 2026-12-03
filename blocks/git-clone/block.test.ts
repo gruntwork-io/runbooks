@@ -1887,6 +1887,33 @@ describe("a clone", () => {
     expect(left).toBe(false)
   })
 
+  it("stops a clone that holds a path too long to open, naming its start from the clone's folder", async () => {
+    const deep = `modules/${"d".repeat(200)}/${"d".repeat(200)}`
+    const [ended, left, working] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          const end = yield* s.run("c")
+          return [end, yield* isThere(s, "infra"), s.working] as const
+        }),
+      REMOTE,
+      {
+        // A file system whose longest path ends under the clone's modules folder.
+        served: (fs) => ({
+          folderUse: (dir, bounds) =>
+            Effect.map(fs.folderUse(dir, bounds), (measured) => ({
+              ...measured,
+              tooLong: dir.endsWith("/infra") ? Option.some(`${dir}/${deep}`) : measured.tooLong,
+            })),
+        }),
+      },
+    )
+    expect(messageOf(ended)).toBe(
+      `The clone holds ${deep.slice(0, 120)}…, a path longer than this system opens, so Runbooks can't measure what is under it. To clone less, set Repo Path to the one folder you need. Or clone the repository into ${working}/infra yourself, then run the block again and choose Use existing, which uses the folder as it is.`,
+    )
+    expect(left).toBe(false)
+  })
+
   it("says that a clone past a bound it can't remove is still there, and where", async () => {
     const many = Array.from({ length: CLONE_MAX_FILES }, (_, i) => `files/${i}`)
     const [ended, left, working] = await withSession(

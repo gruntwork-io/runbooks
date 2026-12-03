@@ -383,7 +383,8 @@ export const testFileSystem = (
             bytes += Buffer.byteLength(to)
           }
         for (const at of dirs) if (inside(at)) add(at)
-        return { bytes, entries: entries.size }
+        // It has no longest path: every path opens.
+        return { bytes, entries: entries.size, tooLong: Option.none() }
       }),
 
     watch: (paths, options) =>

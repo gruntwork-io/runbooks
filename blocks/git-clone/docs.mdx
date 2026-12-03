@@ -167,11 +167,12 @@ A repository nobody has pushed to has no branch to check out. Cloning one, or us
 
 A clone goes in the session's working folder, in Runbooks' own data, so Runbooks bounds what one clone may take there. [Adopting a checkout](#adopting-a-checkout) copies it there too, so its clone is held to the same limits. A run stops, and fails, at:
 
-- **10 minutes**, for the whole run: a sparse clone's steps and an adopted checkout's clone included. The block says it timed out. In a [runbook test](#testing), the test's `timeout` limits the run instead.
+- **10 minutes**, for the whole run: a sparse clone's steps and an adopted checkout's clone included. The block says only that it timed out: the ways round below fit a slow clone too. In a [runbook test](#testing), the test's `timeout` limits the run instead.
 - **2 GiB** in the clone's folder, `.git` included, counted as the sum of its files' sizes.
 - **100,000 files and folders** in the clone's folder, `.git` included.
+- **A path longer than the system opens** in the clone's folder: 1,024 bytes on macOS, 4,096 on Linux. Runbooks opens each folder by its whole path, so it can't measure what is under a longer one. The message names the start of the path, from the clone's folder.
 
-Runbooks measures the folder each second while git runs, and once more as git ends. A clone past either bound is stopped, its folder is removed as for any clone that fails, and the run's message names the bound and the ways round below that fit the clone: "The clone passed 2 GiB, the most Runbooks takes for one clone. To clone less, set Repo Path to the one folder you need. Or clone the repository into `<folder>` yourself, then run the block again and choose Use existing, which uses the folder as it is." A clone can pass 2 GiB by what git writes in the second before it is stopped.
+Runbooks measures the folder each second while git runs, and once more as git ends. A clone past any of these bounds is stopped, its folder is removed as for any clone that fails, and the run's message names the bound and the ways round below that fit the clone: "The clone passed 2 GiB, the most Runbooks takes for one clone. To clone less, set Repo Path to the one folder you need. Or clone the repository into `<folder>` yourself, then run the block again and choose Use existing, which uses the folder as it is." A clone can pass 2 GiB by what git writes in the second before it is stopped.
 
 For a repository past a limit:
 

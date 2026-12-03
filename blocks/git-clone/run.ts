@@ -25,8 +25,8 @@
  *   (`CheckedOut`).
  * - A clone stops at the bounds a remote runbook's clone stops at: git is
  *   stopped at the first measure of the folder past CLONE_MAX_BYTES or
- *   CLONE_MAX_FILES, every step of a sparse clone or an adoption
- *   included, and the folder is measured once more as git ends
+ *   CLONE_MAX_FILES, or holding a path too long to measure under, every
+ *   step of a sparse clone or an adoption included, and the folder is measured once more as git ends
  *   (`cloneBounds`). The block's `timeLimit` stops the run at
  *   CLONE_DEADLINE_MS.
  * - Either way, a repository with no commits fails the run, and a folder
@@ -51,6 +51,7 @@ import {
   boundText,
   type CloneBound,
   passedBound,
+  tooLongText,
   watchBounds,
 } from "@runbooks/core/domain/git/cloneBounds"
 import { buildCloneSteps, normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
@@ -115,7 +116,8 @@ const failed = (message: string) => new TaskFailed({ message })
 
 /**
  * The failure of a clone into `folder` that holds more than `bound` allows,
- * naming the bound, and what the person can do instead: clone less, with
+ * naming the bound, or the path too long to measure under, and what the
+ * person can do instead: clone less, with
  * Repo Path, when the clone is from Git URL and sets none; or put a checkout
  * in `folder` themselves and choose Use existing, which takes the folder as
  * it is, unmeasured. An adopted checkout's clone (`adopting`, its path) holds
@@ -133,9 +135,11 @@ const pastBound = (
       : from.repoPath === undefined
         ? `To clone less, set Repo Path to the one folder you need. Or clone the repository into ${useIt}`
         : `Clone the repository into ${useIt}`
-  return failed(
-    `The clone passed ${boundText(bound)}, the most Runbooks takes for one clone. ${instead}`,
-  )
+  const passed =
+    bound.kind === "tooLong"
+      ? `The clone holds ${tooLongText(bound.path, folder)}, a path longer than this system opens, so Runbooks can't measure what is under it.`
+      : `The clone passed ${boundText(bound.kind)}, the most Runbooks takes for one clone.`
+  return failed(`${passed} ${instead}`)
 }
 
 /**

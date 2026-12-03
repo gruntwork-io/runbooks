@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
-import { Effect, Stream } from "effect"
+import { Effect, Option, Stream } from "effect"
 import type { FileSystemShape, FolderUse } from "../services/FileSystem.ts"
 
 /** A file system with an empty folder, `root`, by its real path. */
@@ -72,7 +72,7 @@ export function fileSystemContract(
         isSymbolicLink: false,
         realpath: at("new.sh"),
         walk: [at("new.sh")],
-        folderUse: { bytes: 3, entries: 1 },
+        folderUse: { bytes: 3, entries: 1, tooLong: Option.none() },
         copyFile: undefined,
       })
       expect(await Effect.runPromise(fs.readFile(at("copy.sh")))).toBe("new")
@@ -146,14 +146,15 @@ export function fileSystemContract(
       )
       const use = (bounds: FolderUse) => Effect.runPromise(fs.folderUse(at("repo"), bounds))
       // .git, .git/objects, .git/HEAD (21 bytes), main.tf (12 bytes) and empty.
-      const whole = { bytes: 33, entries: 5 }
+      const whole = { bytes: 33, entries: 5, tooLong: Option.none() }
       expect(await use(NO_BOUND)).toEqual(whole)
-      expect(await use(whole)).toEqual(whole)
+      expect(await use({ bytes: 33, entries: 5 })).toEqual(whole)
       expect((await use({ bytes: 32, entries: Infinity })).bytes).toBeGreaterThan(32)
       expect((await use({ bytes: Infinity, entries: 4 })).entries).toBeGreaterThan(4)
       expect(await Effect.runPromise(fs.folderUse(at("missing"), NO_BOUND))).toEqual({
         bytes: 0,
         entries: 0,
+        tooLong: Option.none(),
       })
     })
 
@@ -168,7 +169,11 @@ export function fileSystemContract(
       )
       const use = (dir: string) => Effect.runPromise(fs.folderUse(dir, NO_BOUND))
       // main.tf (12 bytes), empty, and the link, whose bytes are those of the path it holds.
-      const whole = { bytes: 12 + Buffer.byteLength(at("repo/main.tf")), entries: 3 }
+      const whole = {
+        bytes: 12 + Buffer.byteLength(at("repo/main.tf")),
+        entries: 3,
+        tooLong: Option.none(),
+      }
       expect([await use(at("repo")), await use(at("alias")), await use(`${at("repo")}/`)]).toEqual([
         whole,
         whole,

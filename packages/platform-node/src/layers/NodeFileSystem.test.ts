@@ -414,7 +414,11 @@ describe("folderUse", () => {
 
   it("counts each file's bytes and each entry, folders too, all the way down", async () => {
     const { reader, seen } = readerOf({ a: 1, b: { c: 2, d: { e: 3 } }, f: {} })
-    expect(await folderUse("/root", NO_BOUND, reader)).toEqual({ bytes: 6, entries: 6 })
+    expect(await folderUse("/root", NO_BOUND, reader)).toEqual({
+      bytes: 6,
+      entries: 6,
+      tooLong: Option.none(),
+    })
     expect(seen.open).toBe(0)
   })
 
@@ -429,6 +433,7 @@ describe("folderUse", () => {
     expect(await folderUse("/root", NO_BOUND, reader)).toEqual({
       bytes: 64 * 4 * 8,
       entries: 64 + 64 * 4 + 64 * 4 * 8,
+      tooLong: Option.none(),
     })
     expect(seen.mostOpen).toBe(MEASURE_POOL)
     expect(seen.mostStatting).toBeLessThanOrEqual(MEASURE_POOL ** 2)
@@ -438,6 +443,7 @@ describe("folderUse", () => {
     expect(await folderUse("/root", NO_BOUND, flat.reader)).toEqual({
       bytes: 1_000,
       entries: 1_000,
+      tooLong: Option.none(),
     })
     expect([flat.seen.mostOpen, flat.seen.mostStatting]).toEqual([1, MEASURE_POOL])
   })
@@ -447,6 +453,7 @@ describe("folderUse", () => {
     expect(await folderUse("/root", { bytes: Infinity, entries: 100 }, reader)).toEqual({
       bytes: 0,
       entries: 101,
+      tooLong: Option.none(),
     })
     expect(seen.stats).toBeLessThanOrEqual(100)
     expect(seen.open).toBe(0)
@@ -458,6 +465,7 @@ describe("folderUse", () => {
     expect(await folderUse("/root", { bytes: 50, entries: Infinity }, reader)).toEqual({
       bytes: 10 * MEASURE_POOL,
       entries: MEASURE_POOL + 1,
+      tooLong: Option.none(),
     })
     expect([seen.stats, seen.open]).toEqual([MEASURE_POOL, 0])
   })
@@ -467,6 +475,7 @@ describe("folderUse", () => {
     expect(await folderUse("/root", NO_BOUND, reader, AbortSignal.abort())).toEqual({
       bytes: 0,
       entries: 0,
+      tooLong: Option.none(),
     })
     expect(seen.opened).toBe(0)
   })
@@ -475,13 +484,58 @@ describe("folderUse", () => {
     expect(await folderUse("/root/missing", NO_BOUND, readerOf({}).reader)).toEqual({
       bytes: 0,
       entries: 0,
+      tooLong: Option.none(),
     })
     const { reader } = readerOf({ a: 5, gone: {} })
     const going: FolderReader = {
       opendir: reader.opendir,
       lstat: (p) => (p.endsWith("a") ? Promise.reject(new Error("ENOENT")) : reader.lstat(p)),
     }
-    expect(await folderUse("/root", NO_BOUND, going)).toEqual({ bytes: 0, entries: 2 })
+    expect(await folderUse("/root", NO_BOUND, going)).toEqual({
+      bytes: 0,
+      entries: 2,
+      tooLong: Option.none(),
+    })
+  })
+
+  it("stops at the first path too long to open, a folder or a file, and names it", async () => {
+    const refused = (code: string) => Promise.reject(Object.assign(new Error(code), { code }))
+    const folder = readerOf({ deep: { b: 2 } }).reader
+    const deepFolder: FolderReader = {
+      opendir: (p) => (p.endsWith("/deep") ? refused("ENAMETOOLONG") : folder.opendir(p)),
+      lstat: folder.lstat,
+    }
+    expect(await folderUse("/root", NO_BOUND, deepFolder)).toEqual({
+      bytes: 0,
+      entries: 1,
+      tooLong: Option.some("/root/deep"),
+    })
+    const file = readerOf({ a: 5, b: 1 }).reader
+    const deepFile: FolderReader = {
+      opendir: file.opendir,
+      lstat: (p) => (p.endsWith("/a") ? refused("ENAMETOOLONG") : file.lstat(p)),
+    }
+    expect(await folderUse("/root", NO_BOUND, deepFile)).toEqual({
+      bytes: 1,
+      entries: 2,
+      tooLong: Option.some("/root/a"),
+    })
+  })
+
+  it("counts a folder it may not read as an entry that holds nothing, as git, writing as the user, makes none", async () => {
+    const { reader } = readerOf({ locked: { c: 3 }, d: 1 })
+    const locked: FolderReader = {
+      opendir: (p) =>
+        p.endsWith("/locked")
+          ? Promise.reject(Object.assign(new Error("EACCES"), { code: "EACCES" }))
+          : reader.opendir(p),
+      lstat: reader.lstat,
+    }
+    expect(await folderUse("/root", NO_BOUND, locked)).toEqual({
+      bytes: 1,
+      entries: 2,
+      tooLong: Option.none(),
+    })
   })
 })
 
@@ -514,7 +568,13 @@ describe("folderUse, under a path longer than the system opens", () => {
       const passed = await Effect.runPromise(
         passedBound(deep).pipe(Effect.provide(NodeFileSystemLive)),
       )
-      expect(Option.isSome(passed)).toBe(true)
+      // Its first path too long to open, wherever this system's longest path ends.
+      expect(
+        Option.map(
+          passed,
+          (bound) => bound.kind === "tooLong" && bound.path.startsWith(`${deep}/`),
+        ),
+      ).toEqual(Option.some(true))
     } finally {
       // rm walks the tree a folder at a time, where Node's rmSync opens each whole path.
       execFileSync("rm", ["-rf", top])

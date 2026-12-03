@@ -59,6 +59,16 @@ export interface FolderUse {
   readonly entries: number
 }
 
+/** A folder's measure (`FileSystemShape.folderUse`): what it holds, and whether all of it could be read. */
+export interface FolderMeasure extends FolderUse {
+  /**
+   * The first path in it too long for the system to open (ENAMETOOLONG),
+   * counted as an entry of 0 bytes. What is under it isn't counted, so the
+   * folder may hold any amount more.
+   */
+  readonly tooLong: Option.Option<string>
+}
+
 /** The start of a file, and whether it held more. */
 export interface FileHead {
   readonly text: string
@@ -160,14 +170,16 @@ export interface FileSystemShape {
   readonly isContainedInReal: (filePath: string, container: string) => Effect.Effect<boolean>
   readonly walk: (dir: string) => Stream.Stream<WalkEntry, FileReadError>
   /**
-   * What `dir` holds, all the way down, no link followed. It stops once
-   * either count is over its bound in `bounds`, giving what it counted by
-   * then, so a caller learns that a folder is past a bound without reading
-   * the rest of it. A folder not there holds nothing, and an entry that goes
+   * What `dir` holds, all the way down, no link followed but `dir` itself.
+   * It stops once either count is over its bound in `bounds`, or at the
+   * first path too long to open (`tooLong`), giving what it counted by then,
+   * so a caller learns that a folder is past a bound without reading the
+   * rest of it. A folder not there holds nothing, and an entry that goes
    * while it is read (git renames its temporary files) counts as an entry of
-   * 0 bytes: it measures a folder that is still being written.
+   * 0 bytes: it measures a folder that is still being written. So does one
+   * it may not read, which git, writing as the user, doesn't make.
    */
-  readonly folderUse: (dir: string, bounds: FolderUse) => Effect.Effect<FolderUse>
+  readonly folderUse: (dir: string, bounds: FolderUse) => Effect.Effect<FolderMeasure>
   readonly watch: (
     paths: string[],
     options?: WatchOptions,

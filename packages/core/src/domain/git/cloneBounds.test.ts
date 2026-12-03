@@ -23,7 +23,7 @@ describe("passedBound", () => {
   it(`takes a clone of ${CLONE_MAX_FILES.toLocaleString("en-US")} files and folders, and not one more`, () => {
     expect([holding(CLONE_MAX_FILES), holding(CLONE_MAX_FILES + 1)]).toEqual([
       Option.none(),
-      Option.some("entries"),
+      Option.some({ kind: "entries" }),
     ])
   })
 })

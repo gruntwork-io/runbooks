@@ -31,6 +31,7 @@ import {
   boundText,
   type CloneBound,
   passedBound,
+  tooLongText,
   watchBounds,
 } from "@runbooks/core/domain/git/cloneBounds"
 import { NodeFileSystemLive } from "./NodeFileSystem.ts"
@@ -244,8 +245,13 @@ function clearSkipWorktreeOfPresentFiles(spawner: ProcessSpawnerShape, repoPath:
 const stoppedClone = (why: string) =>
   new GitError({ command: "git clone", stderr: `Runbooks stopped the clone: ${why}`, exitCode: 1 })
 
-/** The failure of a cloneSimple whose folder holds more than `bound` allows. */
-const overBound = (bound: CloneBound) => stoppedClone(`it holds more than ${boundText(bound)}`)
+/** The failure of a cloneSimple into `dest` whose folder holds more than `bound` allows. */
+const overBound = (bound: CloneBound, dest: string) =>
+  stoppedClone(
+    bound.kind === "tooLong"
+      ? `it holds ${tooLongText(bound.path, dest)}, a path longer than this system opens, so Runbooks can't measure what is under it`
+      : `it holds more than ${boundText(bound.kind)}`,
+  )
 
 /** Fails, as overBound, when `dest` holds more than CLONE_MAX_BYTES or CLONE_MAX_FILES. */
 const refuseOverSize = (dest: string): Effect.Effect<void, GitError> =>
@@ -253,7 +259,7 @@ const refuseOverSize = (dest: string): Effect.Effect<void, GitError> =>
     Effect.flatMap(
       Option.match({
         onNone: () => Effect.void,
-        onSome: (bound) => Effect.fail(overBound(bound)),
+        onSome: (bound) => Effect.fail(overBound(bound, dest)),
       }),
     ),
     Effect.provide(NodeFileSystemLive),
@@ -262,7 +268,7 @@ const refuseOverSize = (dest: string): Effect.Effect<void, GitError> =>
 /** Measures `dest` each CLONE_SIZE_POLL_MS, and fails at the first measure over a bound. */
 const watchSize = (dest: string): Effect.Effect<never, GitError> =>
   watchBounds(dest).pipe(
-    Effect.flatMap((bound) => Effect.fail(overBound(bound))),
+    Effect.flatMap((bound) => Effect.fail(overBound(bound, dest))),
     Effect.provide(NodeFileSystemLive),
   )
 
