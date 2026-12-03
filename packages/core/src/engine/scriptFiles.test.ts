@@ -28,7 +28,6 @@ const ScriptProps = Schema.Struct({
   path: Schema.optionalKey(RunbookPath),
   teardown: Schema.optionalKey(RunbookPath),
   shell: Schema.optionalKey(Schema.String),
-  inputsId: Schema.optionalKey(BlockId),
 })
 
 /** A task that runs its `command`, then the file its `path` names, then its `teardown` file, each written in its `shell`. */

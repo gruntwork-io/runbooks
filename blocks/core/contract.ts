@@ -198,22 +198,45 @@ export interface NestedReference<V> {
 }
 
 /**
- * A block's own reference props. A prop whose decoded value is a
- * `ReferenceValue` may give the capability alone; any prop may give a
- * `NestedReference`. Each block a reference prop names is an edge, as a
- * `{{ .outputs.<id>.<key> }}` is, and an id no block has is a
- * configuration error. The block waits for it, unless it is a credential
- * block and its request's `detect` names that block in an `outputs`
- * source: detection walks those sources in order and waits at that one
- * only if the sources before it hold no login. The props every block of a
- * class shares (`dependsOn`, `envFrom`, `inputsId`) are the host's and are
- * not listed here.
+ * The props of `P` whose decoded value is a `ReferenceValue`, absent or not.
+ * An index signature, as the registry's `any` props have, names none.
  */
-export type References<P> = {
+type ReferenceValueProps<P> = {
+  readonly [K in keyof P & string]-?: string extends K
+    ? never
+    : NonNullable<P[K]> extends ReferenceValue
+      ? K
+      : never
+}[keyof P & string]
+
+/**
+ * A block's own reference props, none of them required, as a display block
+ * declares them. A prop whose decoded value is a `ReferenceValue` may give
+ * the capability alone; any prop may give a `NestedReference`.
+ */
+type OptionalReferences<P> = {
   readonly [K in keyof P & string]?:
     | (NonNullable<P[K]> extends ReferenceValue ? Capability : never)
     | NestedReference<NonNullable<P[K]>>
 }
+
+/**
+ * A form, task or credential block's own reference props. Each prop whose
+ * decoded value is a `ReferenceValue` is listed, with the capability alone
+ * or a `NestedReference`: one left out names a block the parser never
+ * checks, with no edge, no wait and nothing in the run's input for it. Any
+ * other prop may give a `NestedReference`. Each block a reference prop
+ * names is an edge, as a `{{ .outputs.<id>.<key> }}` is, and an id no
+ * block has is a configuration error. The block waits for it, unless it is
+ * a credential block and its request's `detect` names that block in an
+ * `outputs` source: detection walks those sources in order and waits at
+ * that one only if the sources before it hold no login. The props every
+ * block of a class shares (`dependsOn`, `envFrom`, `inputsId`) are the
+ * host's and are not listed here.
+ */
+export type References<P> = {
+  readonly [K in ReferenceValueProps<P>]: Capability | NestedReference<NonNullable<P[K]>>
+} & OptionalReferences<P>
 
 /**
  * Where a task's script is: a prop that holds its text, or a file it names
@@ -893,8 +916,16 @@ type DisplayPreview<P> =
     }
 
 /** All a display block declares but its preview (`DisplayBlock`). */
-interface DisplayBase<P> extends BlockBase<P> {
+interface DisplayBase<P> extends Omit<BlockBase<P>, "references"> {
   readonly class: "display"
+  /**
+   * Its reference props, none required. A display block waits for nothing,
+   * and the block its show condition names, as a prop that holds only its
+   * id may, is checked from the condition (`showWhen`). As a reference, a
+   * capability would refuse a block whose output the condition reads, such
+   * as a form's.
+   */
+  readonly references: OptionalReferences<P>
   readonly provides: readonly []
   readonly effects: readonly []
   /**
