@@ -50,7 +50,7 @@ import {
   useState,
 } from "react"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
-import { type BlockView, MAX_TYPED_TARGET, providerWords } from "@runbooks/core/protocol"
+import { type BlockView, MAX_TYPED_TARGET, providerWords, unmetName } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { BlockLink } from "./blockLink.tsx"
 import { linkTarget } from "./markdown.tsx"
@@ -165,7 +165,7 @@ export function AuthView({
         <>
           <p className="form-error" role="alert">
             {"The login lacks what the block requires: "}
-            <ProviderText text={state.unmet.map(unmetWords).join("; ")} />.
+            <ScriptText text={state.unmet.map(unmetWords).join("; ")} />.
           </p>
           {state.message === undefined ? null : <ProviderWords text={state.message} />}
           {state.identity === undefined ? null : <IdentityCard identity={state.identity} />}
@@ -667,11 +667,17 @@ function ProviderWords({ text }: { readonly text: string }) {
   )
 }
 
+/**
+ * What a login lacks, in words: each name cut as the engine cuts it
+ * (`unmetName`), not the whole, so the names after a long one still show.
+ */
 const unmetWords = (
   unmet: Extract<State, { readonly _tag: "RequirementNotMet" }>["unmet"][number],
 ): string =>
   unmet.kind === "scopes"
-    ? `scopes ${unmet.scopes.join(", ")}`
+    ? `scopes ${unmet.scopes.map(unmetName).join(", ")}`
     : `roles ${unmet.roles
-        .map((role) => (role.scope === undefined ? role.role : `${role.role} at ${role.scope}`))
+        .map(({ role, scope }) =>
+          scope === undefined ? unmetName(role) : `${unmetName(role)} at ${unmetName(scope)}`,
+        )
         .join(", ")}`

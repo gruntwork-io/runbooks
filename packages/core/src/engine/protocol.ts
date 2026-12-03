@@ -91,6 +91,13 @@ export { MAX_TYPED_TARGET } from "../credential/provider.ts"
 export { providerWords } from "../credential/lifecycle.ts"
 
 /**
+ * A name of what a login lacks cut as the engine keeps it in a credential
+ * block's state, and the most it keeps: the window cuts each name it
+ * draws the same way.
+ */
+export { MAX_UNMET_NAME, unmetName } from "../credential/lifecycle.ts"
+
+/**
  * The characters a window marks in a script it draws, by their code points,
  * and never draws: the rule a next run lists them with
  * (`NextRunScript.invisible`), so the window marks each one past the

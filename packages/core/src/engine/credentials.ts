@@ -115,6 +115,7 @@ import {
   type MethodView,
   providerWords,
   TRANSITIONS,
+  unmetName,
   withWords,
 } from "../credential/lifecycle.ts"
 import type {
@@ -139,7 +140,6 @@ import type { SavedCredential } from "./sessionStore.ts"
 import type { CredentialHandle } from "./env.ts"
 import { redactSecrets, secretValues } from "../domain/vcs/redact.ts"
 import { markedInvisible } from "../document/invisible.ts"
-import { cutText } from "../cut-text.ts"
 import { type Held, hold, redacted } from "./held.ts"
 import type { ActResult, EngineEvent, Origin } from "./protocol.ts"
 
@@ -553,24 +553,18 @@ const refusedWords = (text: string, secrets: ReadonlyArray<string>): string =>
 /** The most names of what a login lacks that a block's state keeps; the rest are counted. */
 export const MAX_UNMET_NAMES = 20
 
-/** The longest such name it keeps, in UTF-16 code units: a longer one is cut to fit with an ellipsis. */
-export const MAX_UNMET_NAME = 200
-
 type Unmet = NonNullable<CredentialError["unmet"]>
 
 /**
  * What a login lacks as every client gets it: at most MAX_UNMET_NAMES
  * scopes and roles, the rest counted in a last "and 3 more", each name
- * redacted of `secrets` and cut to MAX_UNMET_NAME. The names come from the
+ * redacted of `secrets` and cut (`unmetName`). The names come from the
  * provider, and from the author's `scopes` or `requiredRoles`: one name a
  * megabyte long, or many, would make a block's state, and an agent's
  * `get_block`, too large. Only the names a client shows are kept.
  */
 const shownUnmet = (unmet: Unmet, secrets: ReadonlyArray<string>): Unmet => {
-  const name = (text: string) => {
-    const whole = redactSecrets(text, secrets)
-    return whole.length <= MAX_UNMET_NAME ? whole : `${cutText(whole, MAX_UNMET_NAME - 1)}…`
-  }
+  const name = (text: string) => unmetName(redactSecrets(text, secrets))
   let room = MAX_UNMET_NAMES
   let more = 0
   const kept = unmet.flatMap((requirement): Array<Unmet[number]> => {

@@ -57,6 +57,23 @@ export function providerWords(text: string): string {
   return cutText(text, MAX_PROVIDER_WORDS - note.length) + note
 }
 
+/**
+ * The longest name of what a login lacks (a scope or role in `unmet`)
+ * that a block's state keeps, in UTF-16 code units: a longer one is cut to
+ * fit with an ellipsis.
+ */
+export const MAX_UNMET_NAME = 200
+
+/**
+ * A name of what a login lacks as every client gets it: `name` whole when
+ * it fits MAX_UNMET_NAME, else its start and "…" in MAX_UNMET_NAME in all,
+ * never ending in half a character (`cutText`). A name it gave back comes
+ * back unchanged, so the engine and a window that both cut agree.
+ */
+export function unmetName(name: string): string {
+  return name.length <= MAX_UNMET_NAME ? name : `${cutText(name, MAX_UNMET_NAME - 1)}…`
+}
+
 /** A sign-in method as the view draws it: the provider's method with the block's defaults filled in. */
 export const MethodView = Schema.Struct({
   ...Method.fields,

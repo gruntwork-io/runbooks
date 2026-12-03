@@ -28,6 +28,7 @@ import type { BlockStatus } from "@runbooks/blocks-core/status"
 import {
   type CredentialStateTag,
   MAX_PROVIDER_WORDS,
+  MAX_UNMET_NAME,
   TRANSITIONS,
 } from "../credential/lifecycle.ts"
 import { FAKE_SCRIPT, type FakeScript, fakeCredentialPlugin } from "../credential/fake.ts"
@@ -67,7 +68,6 @@ import {
   makeCredentials,
   PROVIDER_CALL_TIMEOUT_MILLIS,
   SIGN_IN_TIMEOUT_MILLIS,
-  MAX_UNMET_NAME,
   MAX_UNMET_NAMES,
 } from "./credentials.ts"
 import { Engine } from "./engine.ts"

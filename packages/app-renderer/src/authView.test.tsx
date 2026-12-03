@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Redacted, Schema } from "effect"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
-import { BlockView, MAX_TYPED_TARGET } from "@runbooks/core/protocol"
+import { BlockView, MAX_TYPED_TARGET, MAX_UNMET_NAME } from "@runbooks/core/protocol"
 import { installDom } from "./testDom.ts"
 
 // The common auth view as a person uses it: each state the engine sends,
@@ -726,7 +726,7 @@ describe("the common auth view", () => {
       expect(reason()?.textContent).toBe(`AWS SSO can't be used: ${PAGE(NOTE)}`)
     })
 
-    it("draws the scopes and roles a login lacks in the alert's sentence as plain text, marked and cut to a page", () => {
+    it("draws the scopes and roles a login lacks in the alert's sentence as plain text, marked, each cut as the engine cuts it", () => {
       drawn({ _tag: "RequirementNotMet", unmet: [{ kind: "scopes", scopes: [HOSTILE] }] })
       expectDrawn(
         screen.getByRole("alert"),
@@ -734,11 +734,28 @@ describe("the common auth view", () => {
         ".",
       )
       cleanup()
-      drawn({ _tag: "RequirementNotMet", unmet: [{ kind: "roles", roles: [{ role: MEGABYTE }] }] })
-      // "roles " and the megabyte: 1,048,006 characters.
-      const note = "… cut here: the provider's text is 1,048,006 characters long."
+      drawn({
+        _tag: "RequirementNotMet",
+        unmet: [
+          { kind: "scopes", scopes: [MEGABYTE] },
+          { kind: "roles", roles: [{ role: MEGABYTE, scope: `/${MEGABYTE}` }, { role: MEGABYTE }] },
+        ],
+      })
+      const cut = `${"x".repeat(MAX_UNMET_NAME - 1)}…`
       expect(screen.getByRole("alert").textContent).toBe(
-        `The login lacks what the block requires: roles ${"x".repeat(2_000 - note.length - 6)}${note}.`,
+        `The login lacks what the block requires: scopes ${cut}; roles ${cut} at /${"x".repeat(MAX_UNMET_NAME - 2)}…, ${cut}.`,
+      )
+    })
+
+    // Review of #1773, round 3: the card cut the joined names to a page, so 20 long ones hid the count after them.
+    it("draws every name of what a login lacks, so the count of the rest at the end shows", () => {
+      const names = Array.from({ length: 20 }, (_, at) => `${at}`.padEnd(MAX_UNMET_NAME, "s"))
+      drawn({
+        _tag: "RequirementNotMet",
+        unmet: [{ kind: "scopes", scopes: [...names, "and 6 more"] }],
+      })
+      expect(screen.getByRole("alert").textContent).toBe(
+        `The login lacks what the block requires: scopes ${names.join(", ")}, and 6 more.`,
       )
     })
 
