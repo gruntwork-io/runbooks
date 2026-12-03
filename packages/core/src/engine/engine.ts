@@ -907,24 +907,30 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           launchedFrom: Option.Option<string>,
         ) {
           const id = yield* newSessionId
-          const name = yield* claimName(id)
-          entries.set(id, { _tag: "Opening" })
-          return yield* Effect.ensuring(
-            opened(
-              file,
-              loaded,
-              Option.none(),
-              previousFinished,
-              id,
-              name,
-              watch,
-              opener,
-              launchedFrom,
-            ),
-            Effect.andThen(
-              release(id, "Opening"),
-              Effect.sync(() => claimed.delete(name)),
-            ),
+          // Claimed and taken in an acquire, so no interrupt comes between them
+          // and their release.
+          return yield* Effect.acquireUseRelease(
+            Effect.map(claimName(id), (name) => {
+              entries.set(id, { _tag: "Opening" })
+              return name
+            }),
+            (name) =>
+              opened(
+                file,
+                loaded,
+                Option.none(),
+                previousFinished,
+                id,
+                name,
+                watch,
+                opener,
+                launchedFrom,
+              ),
+            (name) =>
+              Effect.andThen(
+                release(id, "Opening"),
+                Effect.sync(() => claimed.delete(name)),
+              ),
           )
         })
 
@@ -945,42 +951,38 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           if (result._tag === "Invalid")
             return { _tag: "Invalid", errors: result.errors, warnings: result.warnings } as const
           const latest = yield* store.latest(file)
-          // Taken in the step that checks it: two opens of one runbook at once
-          // would otherwise both resume it, as two sessions with one id.
-          const saved = Option.filter(
-            latest._tag === "Resumable" ? Option.some(latest.session) : Option.none(),
-            // One open, opening or being deleted (its folders are going) is none to resume.
-            (found) => !entries.has(found.id),
-          )
-          if (Option.isSome(saved)) entries.set(saved.value.id, { _tag: "Opening" })
           const previousFinished =
             latest._tag === "Finished"
               ? Option.some({ at: latest.at, name: latest.name })
               : Option.none()
-          if (Option.isSome(saved)) {
-            const { id, name } = saved.value
-            return yield* Effect.ensuring(
-              opened(
-                file,
-                result,
-                saved,
-                previousFinished,
-                id,
-                name,
-                watch ?? "off",
-                origin,
-                launchedFrom,
-              ),
-              release(id, "Opening"),
-            )
-          }
-          return yield* openedNew(
-            file,
-            result,
-            previousFinished,
-            watch ?? "off",
-            origin,
-            launchedFrom,
+          return yield* Effect.acquireUseRelease(
+            // Taken in the step that checks it: two opens of one runbook at once
+            // would otherwise both resume it, as two sessions with one id. And in
+            // an acquire, so no interrupt comes between the take and its release.
+            Effect.sync(() => {
+              const saved = Option.filter(
+                latest._tag === "Resumable" ? Option.some(latest.session) : Option.none(),
+                // One open, opening or being deleted (its folders are going) is none to resume.
+                (found) => !entries.has(found.id),
+              )
+              if (Option.isSome(saved)) entries.set(saved.value.id, { _tag: "Opening" })
+              return saved
+            }),
+            (saved) =>
+              Option.isSome(saved)
+                ? opened(
+                    file,
+                    result,
+                    saved,
+                    previousFinished,
+                    saved.value.id,
+                    saved.value.name,
+                    watch ?? "off",
+                    origin,
+                    launchedFrom,
+                  )
+                : openedNew(file, result, previousFinished, watch ?? "off", origin, launchedFrom),
+            (saved) => (Option.isSome(saved) ? release(saved.value.id, "Opening") : Effect.void),
           )
         })
 
@@ -996,29 +998,41 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           watch: WatchMode,
           launchedFrom: Option.Option<string>,
         ) {
-          // Taken in the step that checks it, as `openRunbook` takes a resume.
-          const taken = entries.get(session)
-          if (taken !== undefined) return yield* refusal(session, taken)
-          entries.set(session, { _tag: "Opening" })
-          return yield* Effect.gen(function* () {
-            const saved = yield* store.saved(session).pipe(Effect.mapError(sessionsUnreadable))
-            if (Option.isNone(saved)) return yield* new UnknownSession({ session })
-            const { runbook: file, name } = saved.value
-            const result = yield* load(file)
-            if (result._tag === "Invalid")
-              return { _tag: "Invalid", errors: result.errors, warnings: result.warnings } as const
-            return yield* opened(
-              file,
-              result,
-              saved,
-              Option.none(),
-              session,
-              name,
-              watch,
-              "person",
-              launchedFrom,
-            )
-          }).pipe(Effect.ensuring(release(session, "Opening")))
+          // Taken in the step that checks it, as `openRunbook` takes a resume, and
+          // in an acquire, so no interrupt comes between the take and its release.
+          return yield* Effect.acquireUseRelease(
+            Effect.suspend(() => {
+              const taken = entries.get(session)
+              if (taken !== undefined) return Effect.fail(refusal(session, taken))
+              entries.set(session, { _tag: "Opening" })
+              return Effect.void
+            }),
+            () =>
+              Effect.gen(function* () {
+                const saved = yield* store.saved(session).pipe(Effect.mapError(sessionsUnreadable))
+                if (Option.isNone(saved)) return yield* new UnknownSession({ session })
+                const { runbook: file, name } = saved.value
+                const result = yield* load(file)
+                if (result._tag === "Invalid")
+                  return {
+                    _tag: "Invalid",
+                    errors: result.errors,
+                    warnings: result.warnings,
+                  } as const
+                return yield* opened(
+                  file,
+                  result,
+                  saved,
+                  Option.none(),
+                  session,
+                  name,
+                  watch,
+                  "person",
+                  launchedFrom,
+                )
+              }),
+            () => release(session, "Opening"),
+          )
         })
 
         // Every session at once, so each one's running scripts are stopped together.
@@ -1229,17 +1243,26 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
 
           deleteSavedSession: Effect.fn("Engine.deleteSavedSession")(function* ({ session }) {
             yield* personOnly("DeleteSavedSession")
-            if (entries.has(session)) return { _tag: "SessionOpen" } as const
-            entries.set(session, { _tag: "Deleting" })
-            return yield* Effect.gen(function* () {
-              const row = yield* store.find(session).pipe(Effect.mapError(sessionsUnreadable))
-              if (Option.isNone(row)) return yield* new UnknownSession({ session })
-              const kept = yield* dropFolders(row.value.id)
-              if (kept !== undefined)
-                return { _tag: "NotTrashed", message: `The session was kept: ${kept}` } as const
-              yield* store.forget(row.value.id)
-              return { _tag: "Deleted" } as const
-            }).pipe(Effect.ensuring(release(session, "Deleting")))
+            // Taken in an acquire, so no interrupt comes between the take and its release.
+            return yield* Effect.acquireUseRelease(
+              Effect.sync(() => {
+                if (entries.has(session)) return false
+                entries.set(session, { _tag: "Deleting" })
+                return true
+              }),
+              (taken) =>
+                Effect.gen(function* () {
+                  if (!taken) return { _tag: "SessionOpen" } as const
+                  const row = yield* store.find(session).pipe(Effect.mapError(sessionsUnreadable))
+                  if (Option.isNone(row)) return yield* new UnknownSession({ session })
+                  const kept = yield* dropFolders(row.value.id)
+                  if (kept !== undefined)
+                    return { _tag: "NotTrashed", message: `The session was kept: ${kept}` } as const
+                  yield* store.forget(row.value.id)
+                  return { _tag: "Deleted" } as const
+                }),
+              (taken) => (taken ? release(session, "Deleting") : Effect.void),
+            )
           }),
 
           events: ({ session, after }) =>
