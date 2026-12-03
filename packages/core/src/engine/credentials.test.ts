@@ -61,6 +61,7 @@ import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { unchangedSystemTrust } from "../test-utils/TestSystemTrust.ts"
 import { makeRecordingSpawner, type RecordedSpawn } from "../test-utils/TestSpawner.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { clearRegisteredSecrets, registerSecret } from "../domain/vcs/redact.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import {
   makeCredentials,
@@ -3787,6 +3788,129 @@ describe("the provider's words, in each place the state carries them", () => {
         ])
         expect(JSON.stringify(yield* rb.view("cloud")).length).toBeLessThan(VIEW_BOUND)
       }),
+    )
+  })
+})
+
+describe("a secret in the provider's words", () => {
+  /** A value of the block's own variable, one of the base environment's, and one main registered. */
+  const OWN = "tok-own-SECRET-0042"
+  const BASE = "key-base-SECRET-0042"
+  const REGISTERED = "tok-registered-SECRET-0042"
+  const processEnvironment = { CLOUD_TOKEN: OWN, DEPLOY_API_KEY: BASE, PATH: "/usr/bin" }
+  const WORDS = `Refused ${OWN}, ${BASE} and ${REGISTERED} on /usr/bin.`
+  const SHOWN = "Refused [REDACTED], [REDACTED] and [REDACTED] on /usr/bin."
+  /** Expects no secret anywhere in `block`'s view, the status and every state the session logged. */
+  const expectNoSecret = (view: unknown) => {
+    const seen = JSON.stringify([view, log])
+    expect([OWN, BASE, REGISTERED].filter((secret) => seen.includes(secret))).toEqual([])
+  }
+
+  const withSecrets = <A>(
+    runbook: string,
+    script: Partial<ScriptedProvider>,
+    use: UseEnvSession<A>,
+  ): Promise<A> => {
+    registerSecret(REGISTERED)
+    return withCloud(runbook, { cloud: cloud(script) }, use, { processEnvironment }).finally(
+      clearRegisteredSecrets,
+    )
+  }
+
+  it("redacts it from a RequirementNotMet's message, in the state and the status", async () => {
+    let view: unknown
+    await withSecrets(
+      '<CloudLogin id="cloud" />',
+      { detect: () => Effect.fail(credentialError("requirementNotMet", WORDS)) },
+      (rb) =>
+        Effect.gen(function* () {
+          const state = yield* rb.until("cloud", "RequirementNotMet")
+          expect(state._tag === "RequirementNotMet" && state.message).toBe(SHOWN)
+          const status = yield* rb.status("cloud")
+          expect(status?._tag === "Failed" && status.error.message).toBe(
+            `${LACKS} The provider said: ${SHOWN}`,
+          )
+          view = yield* rb.view("cloud")
+        }),
+    )
+    expectNoSecret(view)
+  })
+
+  it("redacts it from a refused login's last error", async () => {
+    let view: unknown
+    await withSecrets(
+      '<CloudLogin id="cloud" />',
+      { detect: () => Effect.fail(credentialError("accessDenied", WORDS)) },
+      (rb) =>
+        Effect.gen(function* () {
+          const state = yield* rb.until("cloud", "SignedOut")
+          expect(state._tag === "SignedOut" && state.lastError?.message).toBe(SHOWN)
+          view = yield* rb.view("cloud")
+        }),
+    )
+    expectNoSecret(view)
+  })
+
+  it("redacts it from an Unavailable's error, in the state and the status", async () => {
+    let view: unknown
+    await withSecrets(
+      '<CloudLogin id="cloud" />',
+      { detect: () => Effect.fail(credentialError("toolMissing", WORDS)) },
+      (rb) =>
+        Effect.gen(function* () {
+          const state = yield* rb.until("cloud", "Unavailable")
+          expect(state._tag === "Unavailable" && state.error.message).toBe(SHOWN)
+          const status = yield* rb.status("cloud")
+          expect(status?._tag === "Failed" && status.error.message).toBe(SHOWN)
+          view = yield* rb.view("cloud")
+        }),
+    )
+    expectNoSecret(view)
+  })
+
+  it("redacts it from an unavailable method's reason", async () => {
+    let view: unknown
+    await withSecrets(
+      '<CloudLogin id="cloud" detect={false} />',
+      {
+        info: {
+          ...CLOUD_INFO,
+          methods: CLOUD_INFO.methods.map((method) =>
+            method.name === "keys"
+              ? { ...method, unavailable: credentialError("toolMissing", WORDS) }
+              : method,
+          ),
+        },
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          const state = yield* rb.until("cloud", "SignedOut")
+          expect(
+            state._tag === "SignedOut" &&
+              state.methods.find((method) => method.name === "keys")?.unavailable?.message,
+          ).toBe(SHOWN)
+          view = yield* rb.view("cloud")
+        }),
+    )
+    expectNoSecret(view)
+  })
+
+  it("redacts it before the cut, so no part of it is left where the page ends", async () => {
+    // A megabyte, the secret's 19 characters [REDACTED]'s 10.
+    const note = "… cut here: the provider's text is 1,047,991 characters long."
+    // The secret starts four units before the cut: cut first, its start would be left.
+    const at = MAX_PROVIDER_WORDS - note.length - 4
+    const words = `${"x".repeat(at)}${OWN}`.padEnd(1_048_000, "x")
+    await withSecrets(
+      '<CloudLogin id="cloud" />',
+      { detect: () => Effect.fail(credentialError("accessDenied", words)) },
+      (rb) =>
+        Effect.gen(function* () {
+          const state = yield* rb.until("cloud", "SignedOut")
+          const shown = state._tag === "SignedOut" ? state.lastError?.message : undefined
+          expect(shown).toBe(`${"x".repeat(at)}[RED${note}`)
+          expect(shown).not.toContain(OWN.slice(0, 4))
+        }),
     )
   })
 })
