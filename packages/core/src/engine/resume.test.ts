@@ -1617,6 +1617,62 @@ describe("resuming a session", () => {
     expect(deployed).toBeUndefined()
   })
 
+  it("says it is not saved, and why, while the database refuses its saves, and that it is again once one succeeds", async () => {
+    const on = machine(FORM_AND_DEPLOY)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const engine = yield* Engine
+        const notSaved = Effect.map(
+          engine.getSession({ session: rb.view.session }),
+          (view) => view.notSaved,
+        )
+        const before = yield* notSaved
+        on.database.failing.add("putEvent")
+        yield* rb.set("form", { region: "eu-west-1" })
+        const refused = yield* notSaved
+        // Refused again, for the same reason: nothing more to say.
+        yield* rb.set("form", { region: "eu-west-2" })
+        on.database.failing.delete("putEvent")
+        yield* rb.set("form", { region: "eu-west-3" })
+        const after = yield* notSaved
+        const events = yield* rb.close
+        return {
+          before,
+          refused,
+          after,
+          changes: events.flatMap(({ event }) =>
+            event._tag === "NotSavedChanged" ? [event.notSaved] : [],
+          ),
+        }
+      }),
+    )
+    expect(found.before).toBeUndefined()
+    expect(found.refused).toEqual({
+      message: expect.stringContaining("The session store could not putEvent: disk error"),
+    })
+    expect(found.after).toBeUndefined()
+    expect(found.changes).toEqual([found.refused, undefined])
+  })
+
+  it("says nothing of a save refused while it closes", async () => {
+    const on = machine('<Run id="hang" command="hang" />')
+    const events = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.start("hang")
+        // The close stops the run, and saving it as cancelled fails.
+        on.database.failing.add("putEvent")
+        return yield* rb.close
+      }),
+    )
+    expect(events.at(-1)?.event._tag).toBe("SessionClosed")
+    expect(events.filter(({ event }) => event._tag === "NotSavedChanged")).toEqual([])
+  })
+
   it("saves on its next update what the database refused once: the trust, and a run", async () => {
     const on = machine(FORM_AND_DEPLOY)
     const saved = await start(

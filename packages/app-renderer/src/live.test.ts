@@ -954,6 +954,26 @@ describe("the window following a session", () => {
     )
   })
 
+  it("shows that the session is not saved, and why, as its view gives it, then as each NotSavedChanged says, until one clears it", async () => {
+    const message =
+      "This session is not being saved. The session store could not save a session event: database is locked."
+    const main = fakeMain(answering({ greet: task("greet") }, { notSaved: { message } }))
+    await following(main, (next) =>
+      Effect.gen(function* () {
+        expect(yield* next).toMatchObject({ notSaved: { message } })
+        main.stream("Events", [event({ _tag: "NotSavedChanged" })])
+        expect(yield* next).not.toHaveProperty("notSaved")
+        main.stream("Events", [event({ _tag: "NotSavedChanged", notSaved: { message } })])
+        expect(yield* next).toMatchObject({ notSaved: { message } })
+        // An event that says nothing of it keeps it.
+        main.stream("Events", [
+          event({ _tag: "TrustChanged", trust: { trusted: true, hash: HASH } }),
+        ])
+        expect(yield* next).toMatchObject({ notSaved: { message } })
+      }),
+    )
+  })
+
   it("shows the session's name as its view gives it, then as each SessionRenamed says", async () => {
     const main = fakeMain(answering({ greet: task("greet") }))
     await following(main, (next) =>

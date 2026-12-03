@@ -53,15 +53,20 @@ const document = Schema.decodeUnknownSync(DocumentView)({
 
 const decodeHeld = Schema.decodeUnknownSync(SessionView.fields.reloadHeld)
 const decodeUnwatched = Schema.decodeUnknownSync(SessionView.fields.unwatched)
+const decodeNotSaved = Schema.decodeUnknownSync(SessionView.fields.notSaved)
 
 const UNWATCHED =
   "Runbooks could not watch /work/demo/runbook.mdx, or the files it names, for changes (ENOSPC: System limit for number of file watchers reached), so saving them shows nothing here. Linux's limit on file watches was reached: raise fs.inotify.max_user_watches, then open the runbook again."
+
+const NOT_SAVED =
+  "This session is not being saved. The session store could not save a session event: database is locked."
 
 /** The page, the window following a session as `shown` says, as JSON the engine sends. */
 const page = (
   shown: {
     readonly held?: unknown
     readonly unwatched?: unknown
+    readonly notSaved?: unknown
     readonly ended?: string
     /** Whether the engine hides `deploy` (`ShownView.hidden`). */
     readonly deployHidden?: boolean
@@ -72,6 +77,7 @@ const page = (
     ...(shown.deployHidden === true ? { shown: new Map([[0, { index: 0, hidden: true }]]) } : {}),
     ...(shown.held === undefined ? {} : { reloadHeld: decodeHeld(shown.held) }),
     ...(shown.unwatched === undefined ? {} : { unwatched: decodeUnwatched(shown.unwatched) }),
+    ...(shown.notSaved === undefined ? {} : { notSaved: decodeNotSaved(shown.notSaved) }),
     ...(shown.ended === undefined ? {} : { ended: shown.ended }),
   }
   const store = makeLiveStore()
@@ -168,25 +174,39 @@ describe("what the page says of the runbook on disk", () => {
     expect(page({ unwatched: { message: UNWATCHED } })).toContain('<p class="unwatched">')
   })
 
+  it("says the session is not saved, and why, until a save succeeds", () => {
+    expect(page({ notSaved: { message: NOT_SAVED } })).toContain(
+      `<p class="not-saved">${NOT_SAVED}</p>`,
+    )
+    expect(page()).not.toContain("not-saved")
+  })
+
   it("sits above the runbook's box, so nothing the author styles covers it", () => {
     const shown = page({
       held: { _tag: "Running", blocks: ["deploy"] },
       unwatched: { message: UNWATCHED },
+      notSaved: { message: NOT_SAVED },
     })
     const box = shown.indexOf('class="runbook-body"')
-    for (const note of ['aria-label="Reload held back"', 'class="unwatched"']) {
+    for (const note of [
+      'aria-label="Reload held back"',
+      'class="unwatched"',
+      'class="not-saved"',
+    ]) {
       expect(shown.indexOf(note)).toBeGreaterThan(-1)
       expect(shown.indexOf(note)).toBeLessThan(box)
     }
   })
 
-  it("says neither once the window stopped following the session, when nothing reloads", () => {
+  it("says none once the window stopped following the session, when nothing reloads or saves", () => {
     const shown = page({
       held: { _tag: "Running", blocks: ["deploy"] },
       unwatched: { message: UNWATCHED },
+      notSaved: { message: NOT_SAVED },
       ended: "This runbook's session closed, so the window shows it as it was left.",
     })
     expect(shown).not.toContain("Reload held back")
     expect(shown).not.toContain("unwatched")
+    expect(shown).not.toContain("not-saved")
   })
 })
