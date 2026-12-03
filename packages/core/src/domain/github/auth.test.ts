@@ -1,6 +1,7 @@
 import { describe, it, expect } from "bun:test"
 import { Effect } from "effect"
 import {
+  cliScopes,
   detectTokenType,
   detectEnvCredentials,
   detectCliCredentials,
@@ -14,6 +15,16 @@ import { makeTestEnvironment } from "../../test-utils/TestEnvironment.ts"
 import { makeTestSpawner, makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
 import { makeTestFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { Layer } from "effect"
+import { COLLECTED_OUTPUT_BOUNDS, type OutputLine } from "../../services/ProcessSpawner.ts"
+
+/** More warnings on standard error than a reader holds of its data: one more line than its bound. */
+const stderrFlood: OutputLine[] = Array.from(
+  { length: COLLECTED_OUTPUT_BOUNDS.lines + 1 },
+  (_, i) => ({
+    line: `warning: ${i}`,
+    source: "stderr",
+  }),
+)
 
 describe("detectTokenType", () => {
   it("identifies classic PAT", () => {
@@ -186,6 +197,34 @@ describe("detectCliCredentials", () => {
 
     const result = await Effect.runPromise(detectCliCredentials().pipe(Effect.provide(layer)))
     expect(result).toBeUndefined()
+  })
+
+  it("reads the token past a flood of warnings on standard error", async () => {
+    const { layer } = makeRecordingSpawner(() => ({
+      lines: [...stderrFlood, { line: "ghp_cli_token", source: "stdout" }],
+      exitCode: 0,
+    }))
+    const result = await Effect.runPromise(
+      detectCliCredentials().pipe(Effect.provide(Layer.merge(layer, makeTestEnvironment()))),
+    )
+    expect(result).toBe("ghp_cli_token")
+  })
+})
+
+describe("cliScopes", () => {
+  it("reads the scopes gh prints on standard error, ahead of a flood of warnings there", async () => {
+    const { layer } = makeRecordingSpawner(() => ({
+      lines: [
+        { line: "github.com", source: "stderr" },
+        { line: "  - Token scopes: 'repo', 'workflow'", source: "stderr" },
+        ...stderrFlood,
+      ],
+      exitCode: 0,
+    }))
+    const result = await Effect.runPromise(
+      cliScopes().pipe(Effect.provide(Layer.merge(layer, makeTestEnvironment()))),
+    )
+    expect(result).toEqual(["repo", "workflow"])
   })
 })
 

@@ -17,6 +17,7 @@ import type { BlockView, EngineClient, RunResult, SessionId } from "@runbooks/co
 import { FileReadError, FileWriteError } from "@runbooks/core/errors"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
 import {
+  COLLECTED_OUTPUT_BOUNDS,
   ProcessSpawner,
   scopedSpawner,
   type OutputLine,
@@ -127,6 +128,8 @@ interface World {
   readonly version?: string
   /** How `git --version` exits: 0 when not given. */
   readonly versionExit?: number
+  /** What `git --version` prints on standard error: nothing when not given. */
+  readonly versionStderr?: ReadonlyArray<string>
   /** What happens as git is started with `args`, before it answers, given the file system. */
   readonly onSpawn?: (
     args: ReadonlyArray<string>,
@@ -179,7 +182,11 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
     Effect.gen(function* () {
       if (world.onSpawn !== undefined) yield* world.onSpawn(args, fs)
       if (args[0] === "--version")
-        return answer([world.version ?? "git version 2.54.0"], world.versionExit)
+        return answer(
+          [world.version ?? "git version 2.54.0"],
+          world.versionExit,
+          world.versionStderr,
+        )
       if (args[0] === "clone") {
         const [url, dest] = [args.at(-2) ?? "", args.at(-1) ?? ""]
         const remote = world.remotes?.[url]
@@ -2021,6 +2028,25 @@ describe("a local checkout", () => {
       { repo_owner: { value: "acme" }, repo_name: { value: "infra" } },
     ])
     expect(JSON.stringify([ended, outputs, log])).not.toContain(TOKEN)
+  })
+
+  it("reads git's version past a flood of warnings on standard error", async () => {
+    const ended = await withSession(
+      LOCAL,
+      (s) =>
+        Effect.gen(function* () {
+          yield* made(s)
+          return yield* s.run("c")
+        }),
+      {
+        versionStderr: Array.from(
+          { length: COLLECTED_OUTPUT_BOUNDS.lines + 1 },
+          (_, i) => `warning: ${i}`,
+        ),
+        checkouts: { "infra-live": { remotes: { origin: "git@github.com:acme/live.git" } } },
+      },
+    )
+    expect(ended).toEqual({ _tag: "Done", outcome: "success" })
   })
 
   it("refuses a git older than 2.38, or one whose version it can't read, before any git looks at the folder", async () => {
