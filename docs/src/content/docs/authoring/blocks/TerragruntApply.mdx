@@ -8,7 +8,7 @@ import { Aside } from '@astrojs/starlight/components';
 `<TerragruntApply>` is an experiment, like [`<TfModule>`](/authoring/blocks/tfmodule/). Its name and props may change.
 </Aside>
 
-The `<TerragruntApply>` block plans and applies one Terragrunt unit in the repository a [`<GitClone>`](/authoring/blocks/gitclone/) block cloned. It takes the code that's there, whoever wrote it: a [`<TfModule>`](/authoring/blocks/tfmodule/) block, a [`<Template>`](/authoring/blocks/template/) block, or a person.
+The `<TerragruntApply>` block plans and applies one Terragrunt unit, a unit of a [stack](#stacks), or every unit of a stack, in the repository a [`<GitClone>`](/authoring/blocks/gitclone/) block cloned. It takes the code that's there, whoever wrote it: a [`<TfModule>`](/authoring/blocks/tfmodule/) block, a [`<Template>`](/authoring/blocks/template/) block, or a person.
 
 Before it plans, it runs a [preflight](#preflight): the tools, a check that the clone's changes are pushed, and the checks the unit's module lists. Then it shows the plan resource by resource, applies it, and publishes the unit's outputs as its own.
 
@@ -44,19 +44,17 @@ Here Terragrunt runs with Google's credentials for the group, and the `prod` AWS
 | Prop | Type | Default | Description |
 |------|------|---------|-------------|
 | `id` | `string` | required | Unique identifier for this block. Its outputs, after an apply, are the unit's outputs |
-| `path` | `string` | required | The unit's folder, relative to the clone's root. A template, so it can read another block's output, such as a `<TfModule>` block's `CODE_PATH`, or be written out, such as `aws/prod/global/budget`. For a unit of a stack, the folder `terragrunt stack generate` writes it to, such as `accounts/dev/.terragrunt-stack/group`: the block generates the stack before each plan |
+| `path` | `string` | none | The unit's folder, relative to the clone's root. A template, so it can read another block's output, such as a `<TfModule>` block's `CODE_PATH`, or be written out, such as `aws/prod/global/budget`. Set `path` or `stack` |
+| `stack` | `string` | none | A stack's folder, the one with its `terragrunt.stack.hcl`, relative to the clone's root. A template, like `path`. See [Stacks](#stacks) |
+| `unit` | `string` | none | The unit of `stack` to run, by its path in the stack, such as `account/budget`. Without it, the block runs every unit of the stack. A template |
 | `gitCloneId` | `string` | none | The `<GitClone>` block whose clone holds the unit. Without it, the block uses the runbook's only `<GitClone>` block, or the nearest one above it |
 | `auth` | `string[]` | none | The auth blocks Terragrunt runs with, at most one of each kind: `<AwsAuth>`, `<GoogleAuth>`, `<GitHubAuth>`, `<GitLabAuth>` or `<GitAuth>`. Their credentials go on top of the session's environment |
 | `title` | `string` | `Apply with Terragrunt` | The block's heading. Supports inline markdown |
 | `description` | `string` | none | A line under the heading. Supports inline markdown |
 
-A runbook with no `<GitClone>` block, several and none above the block without a `gitCloneId`, or an `auth` list that names something other than an auth block, or two of one kind, shows an error in place of the block.
+A block with both `path` and `stack`, neither, or `unit` without `stack`, a runbook with no `<GitClone>` block, several and none above the block without a `gitCloneId`, or an `auth` list that names something other than an auth block, or two of one kind, shows an error in place of the block.
 
-### Units of a stack
-
-A `path` in a `.terragrunt-stack` folder is a unit of the stack whose `terragrunt.stack.hcl` is in the folder above it. Before each preflight and plan, the block runs `terragrunt stack generate` there, so the unit is what the stack's code says now, and it plans that one unit, so each unit's plan is reviewed before its apply. A change to the stack's folder after a plan means planning again. Keep `.terragrunt-stack/` in the repository's `.gitignore`: the generated units aren't code to push.
-
-The block waits for every output `path` reads, so it stays disabled until, for example, the `<TfModule>` block has generated its code. It also waits until each block in `auth` is signed in. Above the plan, it shows who the run uses: for AWS, the account and region, and for Google, the account and project.
+The block waits for every output `path`, `stack` and `unit` read, so it stays disabled until, for example, the `<TfModule>` block has generated its code. It also waits until each block in `auth` is signed in. Above the plan, it shows who the run uses: for AWS, the account and region, and for Google, the account and project.
 
 ## Preflight
 
@@ -81,6 +79,44 @@ Rendering evaluates the unit as a plan does, including any `run_cmd` and its dep
 A block runs one plan or apply at a time: nothing else starts in its unit until the running one ends.
 
 The unit runs in the clone, under the repository's own `root.hcl`. The saved plan, which can hold secrets, and what Terragrunt downloads stay in a temporary folder outside the clone. The plan is deleted once it's applied, when a plan fails or stops, and when Runbooks quits.
+
+## Stacks
+
+For a [stack](https://docs.terragrunt.com/features/stacks/explicit), set `stack` to the folder with its `terragrunt.stack.hcl`. Keep `.terragrunt-stack/` in the repository's `.gitignore`: the generated units aren't code to push.
+
+### One unit
+
+```mdx
+<TerragruntApply
+  id="apply-budget"
+  stack="aws/management/global/accounts/{{ .inputs.name }}"
+  unit="account/budget"
+  auth={["management"]}
+/>
+```
+
+`unit` is the unit's path in the stack, without the `.terragrunt-stack` folders: `account/budget` is the `budget` unit of a nested stack at `account`, which Terragrunt generates at `.terragrunt-stack/account/.terragrunt-stack/budget`. Before the preflight and the plan, the block generates the stack from its code as it is now, finds its units with `terragrunt find`, and runs the one `unit` names, so each unit's plan is reviewed before its apply. A `unit` the stack doesn't have is an error that lists the units it does have. An apply runs in the unit its plan was made in, without generating again.
+
+### Every unit
+
+```mdx
+<TerragruntApply
+  id="apply-account"
+  stack="aws/management/global/accounts/{{ .inputs.name }}"
+  auth={["workspace", "management"]}
+/>
+```
+
+Without `unit`, **Plan** generates the stack and runs each unit's preflight and plan in the order they apply, so the plans show one under another, grouped by unit. You apply each unit on its own, after reviewing its plan; nothing is applied without its own **Apply**. A unit whose dependencies aren't applied yet can't be applied: its plan read their mock outputs, or their old ones. Once a unit is applied, the block plans the units that depend on it again, so you review plans made from its real outputs. Planning stops at the first unit whose preflight or plan doesn't go through; **Plan every unit again** starts over.
+
+Each unit's outputs show under **Outputs by unit**, and the block publishes them as `{{ .outputs.<id>.<unit>__<output> }}`, with each character of the unit's path that isn't a letter, a digit or `_` written as `_`: the `group_id` output of `account/root-email-group` is `account_root_email_group__group_id`. They come from each unit's `tofu output -json`, not `terragrunt stack output`, which shows sensitive values in the clear.
+
+### Generating
+
+- **Units taken out of the stack.** `terragrunt stack generate` alone leaves a removed unit's folder in `.terragrunt-stack`. The block generates with `--source-update`, which starts from a clean folder, so a removed unit is gone. Its resources aren't: they still exist, in the unit's state. The block names a unit that its generation removed, since one generated before is no longer there. Destroy a unit's resources before you take it out of a stack.
+- **Only when the stack changed.** The block generates again only when the stack's own files, or a `.hcl` file in a folder above it, changed since the last time, or nothing is generated yet.
+- **One run per stack.** Generating replaces the folders units run in, so blocks that run the same stack take turns: a preflight, plan or apply waits while another block's runs in that stack.
+- **What a plan is for.** A plan is for the stack's files as they were when it was made. If they changed since, the block asks for a new plan.
 
 ## Testing
 
