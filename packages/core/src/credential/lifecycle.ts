@@ -177,9 +177,19 @@ export const TRANSITIONS: {
 const encodeError = Schema.encodeSync(CredentialError)
 const decodeError = Schema.decodeSync(CredentialError)
 
-/** `error` with `message` in place of its own, and every other field as it was. */
-export const withMessage = (error: CredentialError, message: string): CredentialError =>
-  decodeError({ ...encodeError(error), message })
+/**
+ * `error` with the provider's words in place of its own: `message`, and
+ * `unmet` when given; every other field as it was.
+ */
+export const withWords = (
+  error: CredentialError,
+  words: { readonly message: string; readonly unmet?: CredentialError["unmet"] },
+): CredentialError =>
+  decodeError({
+    ...encodeError(error),
+    message: words.message,
+    ...(words.unmet === undefined ? {} : { unmet: words.unmet }),
+  })
 
 /** What a RequirementNotMet's status says in the engine's own words. */
 const LACKS = "The signed-in identity does not hold what the block requires."
@@ -228,7 +238,7 @@ export function statusOf(state: CredentialState): BlockStatus {
     case "Unavailable":
       return {
         _tag: "Failed",
-        error: withMessage(state.error, markedInvisible(state.error.message)),
+        error: withWords(state.error, { message: markedInvisible(state.error.message) }),
       }
   }
 }
