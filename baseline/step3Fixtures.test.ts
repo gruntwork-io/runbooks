@@ -55,7 +55,7 @@ import {
 import { TOOLS } from "@runbooks/platform-node/mcp/contract"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { unwrittenSkipMessage, unwrittenSkips } from "../scripts/test-files/skips.ts"
-import { RUNBOOKS_VERSION } from "../src/runbooks-version.ts"
+import { appVersion } from "@runbooks/cli/appVersion"
 import {
   AGENT_REFUSED,
   BLOCK_TESTDATA,
@@ -262,7 +262,7 @@ const outcomeOf = (report: {
 const runOverMcp = (folder: string) =>
   Effect.gen(function* () {
     const file = path.join(folder, "runbook.mdx")
-    const parsed = yield* loadRunbook(file, registry, { appVersion: RUNBOOKS_VERSION })
+    const parsed = yield* loadRunbook(file, registry, { appVersion: appVersion() })
     if (parsed._tag !== "Parsed") return yield* Effect.die(`${file} does not open.`)
     const targets = targetsOf(parsed.document, registry)
     const testFile = yield* readTestFile(

@@ -16,7 +16,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
-import { readFromMain } from "../electron/e2e/main-process.ts"
+import { readFromMain } from "./main-process.ts"
 import {
   expect,
   type Launched,

@@ -49,7 +49,7 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { runInMain } from "../electron/e2e/main-process.ts"
+import { runInMain } from "./main-process.ts"
 import {
   clickMenuItem,
   expect,

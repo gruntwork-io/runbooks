@@ -34,7 +34,7 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { readFromMain, resizeMainWindow, runInMain } from "../electron/e2e/main-process.ts"
+import { readFromMain, resizeMainWindow, runInMain } from "./main-process.ts"
 import {
   expect,
   type Launched,

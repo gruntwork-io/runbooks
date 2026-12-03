@@ -27,7 +27,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { Page } from "@playwright/test"
-import { readFromMain } from "../electron/e2e/main-process.ts"
+import { readFromMain } from "./main-process.ts"
 import { expect, expectFirstDraw, type Launched, test } from "./fixtures.ts"
 
 const isDark = (page: Page) =>

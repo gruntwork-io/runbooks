@@ -1043,7 +1043,7 @@ describe("the in-process transport", () => {
 
   it("reads a person the custom CA file the settings name, and refuses an agent", async () => {
     const ca = readFileSync(
-      new URL("../../../../test/fixtures/tls/ca.pem", import.meta.url),
+      new URL("../../../../testdata/test-fixtures/tls/ca.pem", import.meta.url),
       "utf8",
     )
     await Effect.runPromise(

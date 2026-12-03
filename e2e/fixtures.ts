@@ -20,8 +20,7 @@ import {
   type Locator,
   type Page,
 } from "@playwright/test"
-import { MOCK_KEYCHAIN } from "../electron/e2e/launch.ts"
-import { readFromMain, runInMain } from "../electron/e2e/main-process.ts"
+import { readFromMain, runInMain } from "./main-process.ts"
 import {
   APP_PAGES,
   CONSOLE_ERRORS_OPTION,
@@ -36,6 +35,13 @@ export { expect }
 
 const OUT = path.join(import.meta.dirname, "..", "app-out")
 const MAIN = path.join(OUT, "main", "index.js")
+
+/**
+ * Chromium's switch for an in-memory safeStorage key. macOS asks for the
+ * login Keychain once the Electron binary changes, and that prompt blocks
+ * main until someone answers it. Other platforms ignore it.
+ */
+const MOCK_KEYCHAIN = "--use-mock-keychain"
 
 /** Loaded into main ahead of the app: `app.whenReady()` waits for `runbooksE2eStart()`. */
 const START_GATE = path.join(import.meta.dirname, "start-gate.mjs")

@@ -8,7 +8,7 @@
  */
 import path from "node:path"
 import type { Page } from "@playwright/test"
-import { runInMain } from "../electron/e2e/main-process.ts"
+import { runInMain } from "./main-process.ts"
 import { type Bridge, request } from "./bridge.ts"
 import {
   expect,

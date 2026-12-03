@@ -44,7 +44,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import { resizeMainWindow } from "../electron/e2e/main-process.ts"
+import { resizeMainWindow } from "./main-process.ts"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 /**

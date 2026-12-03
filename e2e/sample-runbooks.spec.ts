@@ -28,7 +28,7 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page, TestInfo } from "@playwright/test"
-import { resizeMainWindow } from "../electron/e2e/main-process.ts"
+import { resizeMainWindow } from "./main-process.ts"
 import {
   expect,
   expectCleanRunbook,

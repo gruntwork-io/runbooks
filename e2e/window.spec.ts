@@ -11,7 +11,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import type { ElectronApplication } from "@playwright/test"
-import { readFromMain } from "../electron/e2e/main-process.ts"
+import { readFromMain } from "./main-process.ts"
 import { expect, PAGE, recordBrowserOpens, runAsPage, test } from "./fixtures.ts"
 
 /**

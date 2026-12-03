@@ -1,11 +1,11 @@
 /**
  * The security regression tests the rebuild must carry, by name. Each guard
- * lists today's tests word for word. The new tree ports each test under the
- * same name, at the place `portsTo` names; the baseline gate (phase 6)
- * fails while any is missing there.
+ * lists today's tests word for word, in the old app's files, as the record
+ * of where each came from. The new tree ports each test under the same
+ * name, at the place `portsTo` names, or under the name `PORTED_AS` gives.
  *
- * `security-tests.test.ts` checks that every name below still exists in
- * today's tree, so the list cannot drift before the port.
+ * `security-tests.test.ts` fails while a test file in packages/ or blocks/
+ * declares neither.
  */
 
 export interface Guard {
@@ -184,3 +184,34 @@ export const SECURITY_TESTS: ReadonlyArray<Guard> = [
     ],
   },
 ]
+
+/** Where the new tree holds a listed test under another name, and why it is the same guard. */
+export interface Port {
+  readonly file: string
+  readonly name: string
+  readonly why: string
+}
+
+/** Each listed test, by its name in `SECURITY_TESTS`, that the new tree holds under another name. */
+export const PORTED_AS: Readonly<Record<string, Port>> = {
+  "session:set-env refuses a var an <AwsAuth> block doesn't write, and sets nothing": {
+    file: "packages/core/src/credential/plugin.test.ts",
+    name: "refuses an env value with a name configure did not declare",
+    why: "The new tree has no session:set-env: no window writes a credential block's variables. They come only from the block's provider, and the credential client (packages/core/src/credential/plugin.ts) fails the provider's whole env when it returns a name the plugin did not declare, so nothing is set. The old test's PATH and BASH_ENV from a source are refused, nothing run, by env.test.ts's \"refuses names no auth block passes, before creating or spawning anything\", which already stands for executor.test.ts's test of that name.",
+  },
+  "strips inherited AWS credentials for a runbook with <AwsAuth>, and only for it": {
+    file: "blocks/aws-auth/block.test.ts",
+    name: "declares every AWS name for a run, and publishes the region and expiry, no key",
+    why: "The engine strips every credential block's declared names from each run's inherited environment, for every runbook now (ruled 2026-11-23, so \"and only for it\" no longer holds): packages/core/src/engine/env.test.ts, \"strips inherited credentials for every runbook, with a credential block or without one\", shows it with a toy registry's GITHUB_TOKEN and GITLAB_TOKEN. Which AWS names are stripped is AwsAuth's envNames, and this test pins them: with AWS_SESSION_TOKEN dropped from blocks/aws-auth/block.ts it fails, and env.test.ts passes.",
+  },
+  "detects Windows-style backslash traversal": {
+    file: "packages/core/src/relative-path.test.ts",
+    name: "finds a `..` part anywhere, by either separator",
+    why: "#861 (217938c7e) renamed containsPathTraversal to hasUpPart. The old test's one input, foo\\..\\bar, is among this test's five, with the same answer: true.",
+  },
+  "turns the CLI's shell helper off for a var file with a shell call in it": {
+    file: "packages/platform-node/src/layers/WasmBoilerplate.test.ts",
+    name: "turns the CLI's shell helper off",
+    why: "#918 (fe57055da) gives the CLI every value as data, so a var file no longer carries a shell call verbatim, as the old test's first assertion had it: boilerplateCli.test.ts's \"renders each value as written: at the top level, under outputs, in a list, and as a map's key and value\" runs the real CLI on a `shell` value under outputs and finds no file made. This test keeps the old one's --no-shell assertion, for every render, as it stops a shell call the template itself makes.",
+  },
+}

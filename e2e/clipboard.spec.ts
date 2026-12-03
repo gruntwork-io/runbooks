@@ -11,7 +11,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { readFromMain, resizeMainWindow, runInMain } from "../electron/e2e/main-process.ts"
+import { readFromMain, resizeMainWindow, runInMain } from "./main-process.ts"
 import { expect, test, trust } from "./fixtures.ts"
 
 const RUNBOOK = `# Copy

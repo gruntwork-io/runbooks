@@ -28,7 +28,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { ElectronApplication, Page, TestInfo } from "@playwright/test"
-import { resizeMainWindow, runInMain } from "../electron/e2e/main-process.ts"
+import { resizeMainWindow, runInMain } from "./main-process.ts"
 import { expect, type Launched, type LaunchOptions, test, trust } from "./fixtures.ts"
 
 const RUNBOOK = `# Find in page

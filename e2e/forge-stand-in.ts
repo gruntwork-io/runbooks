@@ -33,7 +33,7 @@ export type Answer = (request: Received, web: string) => Reply | Promise<Reply>
  * The committed test CA and its leaf for localhost, 127.0.0.1 and ::1
  * (scripts/gen-tls-fixtures.sh). Only a test's app that is told to trusts the CA.
  */
-const TLS_FIXTURES = path.join(import.meta.dirname, "..", "test", "fixtures", "tls")
+const TLS_FIXTURES = path.join(import.meta.dirname, "..", "testdata", "test-fixtures", "tls")
 
 /**
  * The stand-in, answering each request with `answer`, until `close`: its

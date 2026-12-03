@@ -163,7 +163,7 @@ describe("runbooks test, on a clone the run's token isn't for", () => {
   // does for github.com. The clone's host answers 401, so git asks the
   // helper. The token must not reach that host.
   const TOKEN = "fake-token-for-ghe-only-71f3"
-  const TLS = nodePath.resolve(import.meta.dirname, "../../test/fixtures/tls")
+  const TLS = nodePath.resolve(import.meta.dirname, "../../testdata/test-fixtures/tls")
 
   /** A git host on 127.0.0.1 over TLS that answers every request 401, and keeps each Authorization header. */
   const refusingHost = async () => {
