@@ -567,6 +567,8 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     readonly run: string
     readonly start: number
     readonly lines: ReadonlyArray<string>
+    /** Whether the run is still going. */
+    readonly running?: boolean
   }
 
   /** Every fiber's turn, a few times over. */
@@ -643,7 +645,7 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     readonly fails?: boolean
     /**
      * Events it logs once the log starts a read of lines. The read answers
-     * once the log has them in hand, and every fiber has had its turn.
+     * once the log has them in hand.
      */
     readonly duringRead?: ReadonlyArray<readonly [number, unknown]>
   }
@@ -675,7 +677,10 @@ describe("--verbose's log, when a block's lines miss its events", () => {
         block,
         tag: "Run",
         class: "task",
-        status: { _tag: "Done", outcome: "success" },
+        status:
+          held[block]?.running === true
+            ? { _tag: "Running" }
+            : { _tag: "Done", outcome: "success" },
         actions: [],
       })
       let reads = 0
@@ -727,7 +732,6 @@ describe("--verbose's log, when a block's lines miss its events", () => {
               if (fake.duringRead !== undefined) {
                 yield* Deferred.succeed(reading, undefined)
                 yield* Deferred.await(inHand)
-                yield* settle
               }
             }
             if (fake.readable === false || (yield* Deferred.isDone(closed)))
@@ -749,10 +753,13 @@ describe("--verbose's log, when a block's lines miss its events", () => {
           }),
         CloseSession: () => Deferred.succeed(closed, undefined),
       }
-      return { client, reads: () => reads }
+      return { client, reads: () => reads, isClosed: Deferred.isDone(closed) }
     })
 
-  /** What the log printed, as `block | text`, of a `fakeSession` by the time its close ended. */
+  /**
+   * What the log printed, as `block | text`, of a `fakeSession` by the time
+   * its close ended, to a consumer that takes a turn to print each line.
+   */
   const printedOf = (
     events: ReadonlyArray<readonly [number, unknown]>,
     held: Readonly<Record<string, Held>>,
@@ -764,7 +771,10 @@ describe("--verbose's log, when a block's lines miss its events", () => {
           const { client, reads } = yield* fakeSession(events, held, fake)
           const printed: string[] = []
           const log = yield* streamLogs(client, SESSION, (block, text) =>
-            Effect.sync(() => printed.push(`${block} | ${text}`)),
+            Effect.andThen(
+              Effect.yieldNow,
+              Effect.sync(() => printed.push(`${block} | ${text}`)),
+            ),
           )
           yield* log.close
           // What it printed by the time the close ended: its fiber ends with the scope.
@@ -1027,5 +1037,141 @@ describe("--verbose's log, when a block's lines miss its events", () => {
       expect.stringMatching(/^deploy \| \[.*\bmay\b.*\]$/),
       "deploy | again",
     ])
+  })
+
+  /** How long the slow consumer of `slowlyPrintedOf` takes to print a line. */
+  const PRINT_MILLIS = 1500
+
+  /**
+   * What a consumer that takes PRINT_MILLIS to print each line printed of a
+   * `fakeSession`, on a test clock from the start of the log's close: each
+   * line it finished, as `[millis it started, "block | text"]`, when the
+   * close ended, and whether the session was closed by then. It looks every
+   * 100 milliseconds, for a minute.
+   */
+  const slowlyPrintedOf = (
+    events: ReadonlyArray<readonly [number, unknown]>,
+    held: Readonly<Record<string, Held>>,
+    fake: Fake = {},
+  ) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { client, isClosed } = yield* fakeSession(events, held, fake)
+          const printed: Array<readonly [number, string]> = []
+          const log = yield* streamLogs(client, SESSION, (block, text) =>
+            Effect.gen(function* () {
+              const started = yield* Clock.currentTimeMillis
+              yield* Effect.sleep(PRINT_MILLIS)
+              printed.push([started, `${block} | ${text}`])
+            }),
+          )
+          const closing = yield* Effect.forkChild(log.close)
+          for (let millis = 0; millis <= 60_000; millis += 100) {
+            yield* settle
+            if (closing.pollUnsafe() !== undefined)
+              return { printed, closedAt: millis, sessionClosed: yield* isClosed }
+            yield* TestClock.adjust(100)
+          }
+          return { printed, closedAt: undefined, sessionClosed: yield* isClosed }
+        }),
+      ).pipe(Effect.provide(TestClock.layer())),
+    )
+
+  /** The note the log prints for a block in place of `count` lines it stopped waiting for, if it knows how many. */
+  const stoppedFor = (block: string, count?: number) =>
+    expect.stringMatching(
+      new RegExp(
+        count === undefined
+          ? `^${block} \\| \\[Runbooks stopped waiting: lines of the log may be missing\\]$`
+          : `^${block} \\| \\[Runbooks stopped waiting: ${count} lines? of the log may be missing\\]$`,
+        "u",
+      ),
+    )
+
+  it("stops waiting 5 seconds into the close, and says for each block how many lines it did not print", async () => {
+    const { printed, closedAt, sessionClosed } = await slowlyPrintedOf(
+      [
+        [0, logged("a", "r1", 0, linesFrom(0, 10))],
+        [1, logged("b", "r2", 0, ["b0", "b1", "b2"])],
+      ],
+      {
+        a: { run: "r1", start: 0, lines: linesFrom(0, 10) },
+        b: { run: "r2", start: 0, lines: ["b0", "b1", "b2"] },
+      },
+    )
+    expect({ printed, closedAt, sessionClosed }).toEqual({
+      printed: [
+        [0, "a | line 0"],
+        [1500, "a | line 1"],
+        [3000, "a | line 2"],
+        [5000, stoppedFor("a", 7)],
+        [6500, stoppedFor("b", 3)],
+      ],
+      closedAt: 8000,
+      sessionClosed: true,
+    })
+  })
+
+  it("stops waiting 5 seconds into the close for the events the session logs as it closes too", async () => {
+    const { printed, closedAt } = await slowlyPrintedOf(
+      [[0, logged("a", "r1", 0, ["line 0"])]],
+      { a: { run: "r1", start: 0, lines: linesFrom(0, 10) } },
+      { closing: [logged("a", "r1", 1, linesFrom(1, 9))] },
+    )
+    expect({ printed, closedAt }).toEqual({
+      printed: [
+        [0, "a | line 0"],
+        [1500, "a | line 1"],
+        [3000, "a | line 2"],
+        [5000, stoppedFor("a", 7)],
+      ],
+      closedAt: 6500,
+    })
+  })
+
+  it("says lines may be missing, with no count, of a block still running or run again when it stops waiting", async () => {
+    const { printed } = await slowlyPrintedOf(
+      [
+        [0, logged("d", "r1", 0, ["d0"])],
+        [1, logged("a", "r1", 0, linesFrom(0, 10))],
+      ],
+      {
+        a: { run: "r1", start: 0, lines: linesFrom(0, 10) },
+        c: { run: "r3", start: 0, lines: ["c0"], running: true },
+        d: { run: "r2", start: 0, lines: ["e0"] },
+      },
+    )
+    expect(printed).toEqual([
+      [0, "d | d0"],
+      [1500, "a | line 0"],
+      [3000, "a | line 1"],
+      [5000, stoppedFor("a", 8)],
+      [6500, stoppedFor("c")],
+      [8000, stoppedFor("d")],
+    ])
+  })
+
+  it("stops waiting 5 seconds into the close while it reads what dropped events held, and prints no line after its note", async () => {
+    const { printed, closedAt, sessionClosed } = await slowlyPrintedOf(
+      [
+        [0, logged("a", "r1", 0, ["line 0"])],
+        [2, logged("b", "r2", 0, ["b0"])],
+      ],
+      {
+        a: { run: "r1", start: 0, lines: linesFrom(0, 10) },
+        b: { run: "r2", start: 0, lines: ["b0"] },
+      },
+    )
+    expect({ printed, closedAt, sessionClosed }).toEqual({
+      printed: [
+        [0, "a | line 0"],
+        [1500, "b | b0"],
+        [3000, "a | line 1"],
+        [5000, stoppedFor("a", 8)],
+      ],
+      closedAt: 6500,
+      sessionClosed: true,
+    })
   })
 })
