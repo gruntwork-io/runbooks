@@ -2087,11 +2087,14 @@ describe("the saved sessions", () => {
         // Meanwhile the old one closes, and the window opens it again.
         yield* engineDo((engine) => engine.closeSession({ session: old }))
         const again = yield* engineDo((engine) => engine.resumeSession({ session: old }))
+        // The reset will not close the one that opened, so another window may open it too.
+        const andAgain = yield* engineDo((engine) => engine.resumeSession({ session: old }))
         yield* Deferred.succeed(held.release, undefined)
         const reset = yield* Fiber.join(resetting)
         return {
           old,
           again: again._tag,
+          andAgain: andAgain._tag,
           reset: reset._tag === "Opened" ? reset.session.session : reset._tag,
           open: (yield* opens).map(({ session }): string => session),
           // The reset closed the old Session, and left its id to the one open now.
@@ -2103,6 +2106,7 @@ describe("the saved sessions", () => {
       }),
     )
     expect(found.again).toBe("Opened")
+    expect(found.andAgain).toBe("Opened")
     expect(found.reset).not.toBe(found.old)
     expect([...found.open].sort()).toEqual([found.old, found.reset].sort())
     expect(found.still).toBe(found.old)
