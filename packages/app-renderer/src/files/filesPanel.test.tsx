@@ -1255,6 +1255,9 @@ const settingsWith = (width: number | null) => ({
   problems: [],
 })
 
+/** The width a `ChangeSettings` asks for, as the protocol reads it: one that names none fails. */
+const askedWidth = Schema.decodeUnknownSync(Settings.fields.runbookWidth)
+
 /**
  * The engine's settings store, from the runbook width `initial`, as a test
  * drives it. Each `ChangeSettings` waits until the test answers it, oldest
@@ -1296,7 +1299,7 @@ const settingsEngine = (initial: number | null) => {
       settings: { runbookWidth: initial },
       change: (changes: Record<string, unknown>) =>
         new Promise((resolve) => {
-          asks.push({ width: changes.runbookWidth as number | null, answer: resolve })
+          asks.push({ width: askedWidth(changes.runbookWidth), answer: resolve })
         }),
     } satisfies Main,
     /** The widths asked for and not answered, oldest first. */
