@@ -29,9 +29,10 @@
  *   level's target is the pin: the engine checks, not only the provider.
  * - Every move goes through `move`, which refuses one `TRANSITIONS` does
  *   not list and keeps the credential store to its rule: it holds a
- *   block's values exactly while the block is Ready. It cuts the
- *   provider's words in the state (`providerWordsIn`), so every client
- *   gets the same bounded text.
+ *   block's values exactly while the block is Ready. It redacts the
+ *   secrets of the provider's environment from the provider's words in
+ *   the state, then cuts them (`providerWordsIn`), so every client gets
+ *   the same bounded text with no secret in it.
  * - A person or agent moves the block with an action (`act`). `TAKEN_IN`
  *   says which states take which action; anything else is NotAllowed, and
  *   a method, level or target the state does not offer is NotOffered.
@@ -131,6 +132,7 @@ import { stateDirOf } from "../credential/stateDir.ts"
 import type { CredentialStore } from "./credentialStore.ts"
 import type { SavedCredential } from "./sessionStore.ts"
 import type { CredentialHandle } from "./env.ts"
+import { redactSecrets, secretValues } from "../domain/vcs/redact.ts"
 import { type Held, hold, redacted } from "./held.ts"
 import type { ActResult, EngineEvent, Origin } from "./protocol.ts"
 
@@ -519,18 +521,20 @@ const stillTakes = (opened: Opened, request: CredentialRequest, source: string):
     }
   })
 
-/** `error` with its message as every client gets it (`providerWordsIn`). */
-const errorShown = (error: CredentialError): CredentialError =>
-  withMessage(error, providerWords(error.message))
-
 /**
  * `next` with the provider's words in it as every client gets them: each
  * error's message and a RequirementNotMet's, and each method's reason it
- * can't be used, cut to MAX_PROVIDER_WORDS (`providerWords`). A plugin's
- * line may be a megabyte, and a block's state and its status each carry
- * its words.
+ * can't be used. `secrets`, and each token `redactSecrets` knows, are
+ * redacted from them: a provider may quote a value of the environment
+ * it runs with, which the credential client does not know is a secret,
+ * and a run's CI log or an agent's transcript may be public. Then they are cut to MAX_PROVIDER_WORDS (`providerWords`),
+ * after the redaction so no part of a secret is left at the cut. A
+ * plugin's line may be a megabyte, and a block's state and its status
+ * each carry its words.
  */
-function providerWordsIn(next: Move): Move {
+function providerWordsIn(next: Move, secrets: ReadonlyArray<string>): Move {
+  const words = (text: string) => providerWords(redactSecrets(text, secrets))
+  const errorShown = (error: CredentialError) => withMessage(error, words(error.message))
   switch (next._tag) {
     case "SignedOut":
       return {
@@ -545,7 +549,7 @@ function providerWordsIn(next: Move): Move {
     case "Unavailable":
       return { ...next, error: errorShown(next.error) }
     case "RequirementNotMet":
-      return next.message === undefined ? next : { ...next, message: providerWords(next.message) }
+      return next.message === undefined ? next : { ...next, message: words(next.message) }
     case "Detecting":
     case "Found":
     case "Confirming":
@@ -734,9 +738,20 @@ export function makeCredentials(
     return credential.request
   }
 
+  /** The values of secrets' names (`secretValues`) in the environment the block's provider runs with. */
+  const secretsOf = (credential: Credential): ReadonlyArray<string> =>
+    secretValues(
+      Object.fromEntries(
+        Array.from(host.environment(credential.slot.block.envNames), ([name, value]) => [
+          name,
+          Redacted.value(value),
+        ]),
+      ),
+    )
+
   /** The one place a block's state changes, and where the provider's words in it are made fit to show. */
   const move = (credential: Credential, moved: Move, emit: (event: EngineEvent) => void) => {
-    const next = providerWordsIn(moved)
+    const next = providerWordsIn(moved, secretsOf(credential))
     const from = credential.state
     const allowed =
       from === undefined ? next._tag === "Detecting" : TRANSITIONS[from._tag].includes(next._tag)
