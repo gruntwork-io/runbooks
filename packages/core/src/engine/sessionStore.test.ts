@@ -315,9 +315,10 @@ describe("saving a session", () => {
       database.failing.add(call)
     const { result, warnings } = await withStore(
       Effect.gen(function* () {
-        // The session opens all the same, its row not saved.
+        // The session opens all the same, its row not saved, and says nothing of it yet.
         const saver = yield* keep()
         const failed = yield* Effect.all([
+          Effect.flip(saver.saveRow),
           Effect.flip(saver.put(blockId("form"), values({ a: "1" }), {})),
           Effect.flip(saver.drop(blockId("form"), "values")),
           Effect.flip(saver.review({ files: [] })),
@@ -332,31 +333,34 @@ describe("saving a session", () => {
     )
     expect(result.failed.map(({ _tag, action }) => `${_tag} ${action}`)).toEqual([
       "SessionDatabaseError putSession",
+      "SessionDatabaseError putEvent",
       "SessionDatabaseError deleteEvent",
-      "SessionDatabaseError putSession",
+      "SessionDatabaseError putEvent",
       "SessionDatabaseError putSession",
       "SessionDatabaseError putSession",
       "SessionDatabaseError putSession",
       "SessionDatabaseError putSession",
     ])
     expect(result.latest).toEqual({ _tag: "None" })
-    expect(warnings).toEqual([
-      "The session store could not putSession: disk error",
-      "The session store could not latest: disk error",
-    ])
+    expect(warnings).toEqual(["The session store could not latest: disk error"])
   })
 
-  it("saves the session's row before a block's state when the database refused the row at first", async () => {
+  it("saves the session's row the database refused at first once asked again, and then a block's state", async () => {
     const database = memorySessionDatabase()
     database.failing.add("putSession")
-    await withStore(
+    const { result } = await withStore(
       Effect.gen(function* () {
         const saver = yield* keep()
         database.failing.delete("putSession")
-        yield* Effect.exit(saver.put(blockId("form"), values({ a: "1" }), {}))
+        // A state needs its session's row.
+        const before = yield* Effect.flip(saver.put(blockId("form"), values({ a: "1" }), {}))
+        yield* saver.saveRow
+        yield* saver.put(blockId("form"), values({ a: "1" }), {})
+        return before
       }),
       { database },
     )
+    expect(result).toBeInstanceOf(SessionDatabaseError)
     expect(database.sessions().map(({ id }) => id)).toEqual([ID])
     expect(database.events().map(({ block, kind }) => ({ block, kind }))).toEqual([
       { block: "form", kind: "values" },

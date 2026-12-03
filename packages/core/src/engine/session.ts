@@ -2313,9 +2313,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * Saves the trust, the finish, the name, the review, and each block's
-   * form, submit, run and credential, that changed since the last save. Each write marks what it saved once
-   * the database has it, so one the database refused is made again on the
-   * next update. It runs to its end, so each write it starts ends.
+   * form, submit, run, and credential with the env it gave, that changed
+   * since the last save. First the session's row, if the database has not
+   * taken it: refused, nothing else is saved, and the next save tries it
+   * again. Each write marks what it saved once the database has it, so one
+   * the database refused is made again on the next update. It runs to its
+   * end, so each write it starts ends.
    */
   const persist: Effect.Effect<void> = Effect.uninterruptible(
     saving.withPermit(
@@ -2325,9 +2328,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           writes.push(save.pipe(Effect.andThen(Effect.sync(done)), Effect.catch(logStoreError)))
         const record = saved
         // First, so each state saved after a reload records the runbook it was saved against.
+        let runbookChanged: Effect.Effect<void> = Effect.void
         if (savedRunbook !== document.hash.runbook) {
           savedRunbook = document.hash.runbook
-          writes.push(saver.runbookChanged(savedRunbook))
+          runbookChanged = saver.runbookChanged(savedRunbook)
         }
         if (trust._tag === "Trusted" && trust.chosen && !record.trust)
           write(saver.trust(document.hash.combined), () => {
@@ -2393,7 +2397,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             else write(loginWrite, marked)
           }
         }
-        return Effect.all(writes, { discard: true })
+        // The row once, then the rest: each other write needs it, or would try it again.
+        return runbookChanged.pipe(
+          Effect.andThen(saver.saveRow),
+          Effect.matchEffect({
+            onFailure: logStoreError,
+            onSuccess: () => Effect.all(writes, { discard: true }),
+          }),
+        )
       }),
     ),
   )
