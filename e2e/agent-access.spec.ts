@@ -1,14 +1,13 @@
 /**
  * Agent access, end to end: the old app's electron/e2e/agent-access.spec.ts
- * as decision 12's ruling changes it (`agentTools` and `unsubmittedReader`
- * in baseline/behaviour-changes.ts, which baseline/gate/e2eSpecs.ts names
- * for it): the tools take the engine's arguments and give its
- * results, and the person answers an agent's request in the block, with
- * Approve or Deny. As there, the first test launches with no settings
- * file, finds access off, and turns it on from the Header's Menu (AI
- * Agent Access…); the others launch with the setting
- * (packages/app-main/src/agentAccess.ts). The app listens on a free port
- * (RUNBOOKS_TEST_AGENT_PORT=0).
+ * as the rebuild's MCP tools change it (`agentTools` and `unsubmittedReader`
+ * in baseline/behaviour-changes.ts, which baseline/gate/e2eSpecs.ts names for
+ * it): the tools take the engine's arguments and give its results, and the
+ * person answers an agent's request in the block, with Approve or Deny. As
+ * there, the first test launches with no settings file, finds access off, and
+ * turns it on from the Header's Menu (AI Agent Access…); the others launch
+ * with the setting (packages/app-main/src/agentAccess.ts). The app listens on
+ * a free port (RUNBOOKS_TEST_AGENT_PORT=0).
  *
  * - The person turns access off and on again with the dialog's switch,
  *   which the indicator opens: the dialog shows the URL agents reach, whole

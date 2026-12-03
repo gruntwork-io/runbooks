@@ -33,8 +33,7 @@
  *   check, and a read that fails leaves PATH as it was and says so in the
  *   block.
  * - New: a read of PATH that fails says so in the window too, in a notice,
- *   once for each failure, through a reload, until a read ends well (the
- *   human's ruling 14 of 2026-12-02).
+ *   once for each failure, through a reload, until a read ends well.
  *
  * Runs against the build in app-out/: `just app-build` builds it first.
  */

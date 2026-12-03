@@ -1,11 +1,10 @@
 /**
- * Decision 8, ruled as recommended: a Command, a Check or a Finish
- * declares the outputs its script writes (`outputs`), and a template that
- * reads an output its block does not declare is a configuration error, so
- * the block that reads it never runs. The engine keeps only the outputs a
- * block declares. No testdata runbook reads an undeclared output, and each
- * key a testdata Command's, Check's or Finish's script writes, as written
- * in it, is one the block declares.
+ * A Command, a Check or a Finish declares the outputs its script writes
+ * (`outputs`), and a template that reads an output its block does not declare
+ * is a configuration error, so the block that reads it never runs. The engine
+ * keeps only the outputs a block declares. No testdata runbook reads an
+ * undeclared output, and each key a testdata Command's, Check's or Finish's
+ * script writes, as written in it, is one the block declares.
  *
  * The read check is the new tree's own, through the registry: a block it
  * does not have yet is not checked, nor the reads inside it, until it is

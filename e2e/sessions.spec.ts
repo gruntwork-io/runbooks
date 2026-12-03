@@ -1,10 +1,10 @@
 /**
  * Sessions, end to end: the old app's electron/e2e/sessions.spec.ts as
  * baseline/behaviour-changes/e2e-sessions.patch rewrites it, for the
- * rulings that a block's `cd` and `export` last only until its script ends
- * and that a script reads values from `env`, not from templates
- * (`runbookEnv`, `cd`, `scriptTemplates`), that <Finish> and <GitClone>
- * name themselves (`requiredTitle`), and that GitClone's local checkout is a
+ * behaviour changes that a block's `cd` and `export` last only until its
+ * script ends and that a script reads values from `env`, not from templates
+ * (`runbookEnv`, `cd`, `scriptTemplates`), that <Finish> and <GitClone> name
+ * themselves (`requiredTitle`), and that GitClone's local checkout is a
  * folder in the session's working folder, named relative to it
  * (`localCheckout`).
  *
@@ -470,7 +470,7 @@ test.describe("Saved sessions", () => {
       ])
 
       // Trusted again, greet is ready, not done (today's spec checks it shows no success):
-      // a person's run takes the form's starting values, as today's does (H1). reply still
+      // a person's run takes the form's starting values, as today's does. reply still
       // waits for greet's output.
       await trust(second.page)
       await expect(greet).toHaveAttribute("data-status", "Idle")

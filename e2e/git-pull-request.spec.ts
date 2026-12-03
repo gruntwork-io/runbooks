@@ -218,9 +218,7 @@ test.describe("GitPullRequest in the window", () => {
       )
 
       // Running it again with the same branch adds the new commit to the open
-      // request, which the block then gives. The human's ruling 4
-      // (2026-12-02): "Adopt a pull request or merge request that's already
-      // open? A. Port it".
+      // request, which the block then gives, as today's app does.
       await run("more")
       await pr.getByRole("button", { name: "Create Pull Request", exact: true }).click()
       await expect(pr).toHaveAttribute("data-status", "Done")
@@ -257,9 +255,6 @@ test.describe("GitPullRequest in the window", () => {
     }
   })
 
-  // The human's ruling 7c's note (2026-12-02): "clone/push blocks need the
-  // ability to click a link to go to the gitauth block that it relies on if
-  // it errors".
   test("says GitHub refused the token, and links to the block that gave it, which the link scrolls to", async ({
     launch,
   }, testInfo) => {
@@ -475,11 +470,10 @@ async function twoRequests(testInfo: TestInfo, answer: Answer) {
 }
 
 // Main's #669: before it, a second PR/MR block on a page showed the first
-// one's log, status and request, and registered its outputs. The human's
-// ruling (2026-12-02): "3. Two PR blocks on one page: drop main's fix once
-// a test proves the rebuild is fine? A. Write the test; drop main's fix if
-// it passes". Each state asserted here was first read from the app's
-// engine on the same runbook.
+// one's log, status and request, and registered its outputs. The rebuild
+// carries none of that fix: this test shows each block keeps its own. Each
+// state asserted here was first read from the app's engine on the same
+// runbook.
 test.describe("Two GitPullRequest blocks on one page", () => {
   test("each shows only its own log, status, request and outputs, the second run while the first waits for GitHub", async ({
     launch,

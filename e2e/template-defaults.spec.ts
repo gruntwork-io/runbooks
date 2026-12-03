@@ -43,7 +43,7 @@ test.describe("Linked defaults in the window", () => {
 
     // In an Inputs block: Service Name follows App Name as it is typed. The
     // TemplateInline that reads the form shows its starting values until
-    // the form is submitted (ruling H1), then the submitted ones.
+    // the form is submitted, then the submitted ones.
     const naming = page.locator("#runbook-block-naming")
     const serviceName = linkedValue(naming, "Service Name")
     await expect(serviceName).toHaveText("web-service")
