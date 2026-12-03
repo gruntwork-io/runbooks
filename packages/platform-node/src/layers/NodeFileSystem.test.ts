@@ -315,25 +315,33 @@ describe("walk", () => {
 })
 
 describe("watch", () => {
-  it("says it is ready once chokidar is, then reports a file written after", async () => {
-    const file = nodePath.join(root, "runbook.mdx")
-    const events = await Effect.runPromise(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem
-        return yield* fs.watch([root], { depth: 0 }).pipe(
-          Stream.tap((event) =>
-            Effect.sync(() => {
-              if (event.type === "ready") nodeFs.writeFileSync(file, "# Saved\n")
-            }),
-          ),
-          Stream.take(2),
-          Stream.runCollect,
-          Effect.timeout("10 seconds"),
-        )
-      }).pipe(Effect.provide(NodeFileSystemLive)),
-    )
-    expect(events).toEqual([{ type: "ready" }, { type: "add", path: file }])
-  })
+  // The watch's own bound decides, and closing it closes the watcher: past
+  // bun's per-test timeout, bun would abandon the test with the watcher still
+  // open into the tests after it.
+  const BOUND_MILLIS = 10_000
+  it(
+    "says it is ready once chokidar is, then reports a file written after",
+    async () => {
+      const file = nodePath.join(root, "runbook.mdx")
+      const events = await Effect.runPromise(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem
+          return yield* fs.watch([root], { depth: 0 }).pipe(
+            Stream.tap((event) =>
+              Effect.sync(() => {
+                if (event.type === "ready") nodeFs.writeFileSync(file, "# Saved\n")
+              }),
+            ),
+            Stream.take(2),
+            Stream.runCollect,
+            Effect.timeout(BOUND_MILLIS),
+          )
+        }).pipe(Effect.provide(NodeFileSystemLive)),
+      )
+      expect(events).toEqual([{ type: "ready" }, { type: "add", path: file }])
+    },
+    BOUND_MILLIS + 5_000,
+  )
 })
 
 describe("watchErrorOf", () => {
