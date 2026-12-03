@@ -221,8 +221,19 @@ describe("runbooks test, on a clone past the most Runbooks takes", () => {
       runbooks: Array<{ tests: Array<{ steps: Array<{ message?: string }> }> }>
     }
     const steps = report.runbooks[0]?.tests[0]?.steps ?? []
+    // Each says what the person can do instead (vpc sets Repo Path already), and names the
+    // clone's folder, in the run's own working folder: <working> here.
     const past = "The clone passed 2 GiB, the most Runbooks takes for one clone."
-    expect([steps[1]?.message, steps[2]?.message]).toEqual([past, past])
+    const useExisting =
+      "yourself, then run the block again and choose Use existing, which uses the folder as it is."
+    expect(
+      [steps[1]?.message, steps[2]?.message].map((message) =>
+        message?.replace(/ \/\S+\/(infra(?:-vpc)?) yourself/, " <working>/$1 yourself"),
+      ),
+    ).toEqual([
+      `${past} To clone less, set Repo Path to the one folder you need. Or clone the repository into <working>/infra ${useExisting}`,
+      `${past} Clone the repository into <working>/infra-vpc ${useExisting}`,
+    ])
     expect(report.outcome).toBe("passed")
   })
 })

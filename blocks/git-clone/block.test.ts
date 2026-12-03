@@ -1867,21 +1867,21 @@ describe("a clone", () => {
   it(`stops a clone whose folder holds more than ${CLONE_MAX_FILES.toLocaleString("en-US")} files and folders, and removes it`, async () => {
     // As many files as the bound: with their folder and .git, the clone holds more entries.
     const many = Array.from({ length: CLONE_MAX_FILES }, (_, i) => `files/${i}`)
-    const [ended, left] = await withSession(
+    const [ended, left, working] = await withSession(
       `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
       (s) =>
         Effect.gen(function* () {
           const end = yield* s.run("c")
-          return [end, yield* isThere(s, "infra")] as const
+          return [end, yield* isThere(s, "infra"), s.working] as const
         }),
       { remotes: { [REPO_URL]: { files: many } } },
     )
+    // What the person can do instead: clone less, or clone it themselves and use it as it is.
     expect(ended).toMatchObject({
       _tag: "Failed",
       error: {
         _tag: "TaskFailed",
-        message:
-          "The clone passed 100,000 files and folders, the most Runbooks takes for one clone.",
+        message: `The clone passed 100,000 files and folders, the most Runbooks takes for one clone. To clone less, set Repo Path to the one folder you need. Or clone the repository into ${working}/infra yourself, then run the block again and choose Use existing, which uses the folder as it is.`,
       },
     })
     expect(left).toBe(false)
@@ -2352,29 +2352,29 @@ describe("adopting a checkout", () => {
           ...world,
         },
       )
-    const PAST = {
+    /** The run's failure, and what the person can do instead: Repo Path clones every object all the same. */
+    const pastIn = (working: string) => ({
       _tag: "Failed",
       error: {
         _tag: "TaskFailed",
-        message:
-          "The clone passed 100,000 files and folders, the most Runbooks takes for one clone.",
+        message: `The clone passed 100,000 files and folders, the most Runbooks takes for one clone. Copy the checkout at ${MINE} to ${working}/infra yourself, then run the block again and choose Use existing, which uses the folder as it is.`,
       },
-    }
+    })
 
     it("as git ends, between two measures", async () => {
       // Time stands still, so no measure runs while git does.
-      const [[end], left] = await withSession(
+      const [[end], left, working] = await withSession(
         ADOPT,
-        (s) => Effect.all([adopt(s), isThere(s, "infra")]),
+        (s) => Effect.all([adopt(s), isThere(s, "infra"), Effect.succeed(s.working)]),
         past(),
         { testClock: true },
       )
-      expect(end).toMatchObject(PAST)
+      expect(end).toMatchObject(pastIn(working))
       expect(left).toBe(false)
     })
 
     it(`at the measure ${CLONE_SIZE_POLL_MS} ms in, while git runs, and stops git`, async () => {
-      const [ended, killed, left] = await withSession(
+      const [ended, killed, left, working] = await withSession(
         ADOPT,
         (s) =>
           Effect.gen(function* () {
@@ -2391,12 +2391,12 @@ describe("adopting a checkout", () => {
               yield* Effect.yieldNow
               end = yield* s.status("c")
             }
-            return [end, s.killed(), yield* isThere(s, "infra")] as const
+            return [end, s.killed(), yield* isThere(s, "infra"), s.working] as const
           }),
         past({ hangs: true }),
         { testClock: true },
       )
-      expect(ended).toMatchObject(PAST)
+      expect(ended).toMatchObject(pastIn(working))
       expect(killed.map((args) => args[0])).toContain("clone")
       expect(left).toBe(false)
     })
