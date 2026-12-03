@@ -19,10 +19,7 @@
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "knip": "knip",
-    "test": "bun scripts/no-nested-node-modules.ts && bun test --path-ignore-patterns='web/**' --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts' --path-ignore-patterns='test/**'",
-    "test:backend": "bun scripts/no-nested-node-modules.ts && bun test --path-ignore-patterns='web/**' --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts' --path-ignore-patterns='test/**'",
-    "test:watch": "bun scripts/no-nested-node-modules.ts && bun test --watch src/ electron/",
-    "test:coverage": "bun scripts/no-nested-node-modules.ts && bun test --coverage src/ electron/"
+    "test": "bun scripts/no-nested-node-modules.ts && bun test ./packages ./blocks ./baseline ./scripts ./e2e --path-ignore-patterns='**/e2e/**/*.spec.ts'"
   },
   "dependencies": {
     "@aws-sdk/client-account": "^3.1163.0",

@@ -68,22 +68,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     },
   },
   justfile: {
-    why: "The old app's recipes, build and compile-test-cli among them, and test-backend's ignores of web/ and test/.",
+    why: "The old app's recipes, build and compile-test-cli among them.",
     until: "6.5 PR2, build and CI",
     names: {
       "cli/index.ts": 1,
-      "test/**": 1,
-      "web/**": 1,
-    },
-  },
-  "package.json": {
-    why: "The old app's scripts, and bun test's ignores for web/ and test/.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "electron/": 2,
-      "src/": 2,
-      "test/**": 2,
-      "web/**": 2,
     },
   },
   "scripts/no-nested-node-modules.ts": {

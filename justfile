@@ -265,15 +265,12 @@ clean:
 # Run all tests
 test: test-unit app-test-e2e test-runbooks test-docs
 
-# Run backend unit tests (Bun test runner)
-# test/** is excluded: test/integration/ is the Node-environment Vitest suite
-# (Bun 1.3.x has no tls.setDefaultCACertificates).
-# An e2e folder's *.spec.ts are Playwright's; its *.test.ts are unit tests.
-test-backend: _no-nested-node-modules
-    mise x bun -- bun test --path-ignore-patterns='web/**' --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts' --path-ignore-patterns='test/**'
-
-# Run all unit tests
-test-unit: test-backend
+# Run the unit tests: every bun test file in packages/, blocks/, baseline/,
+# scripts/ and e2e/. e2e/'s *.spec.ts are Playwright's; its *.test.ts are unit
+# tests. The folders are named because Bun would also take the released
+# app's Vitest suites as its own; a test file in another folder doesn't run.
+test-unit: _no-nested-node-modules
+    mise x bun -- bun test ./packages ./blocks ./baseline ./scripts ./e2e --path-ignore-patterns='**/e2e/**/*.spec.ts'
 
 # Run automated runbook tests via compiled CLI
 test-runbooks: build compile-test-cli

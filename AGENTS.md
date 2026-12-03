@@ -39,7 +39,7 @@ The other folders:
 
 `electron/`, `src/`, `cli/`, `web/` and `test/` are the released app, with the root configs that build and test it: `electron.vite.config.ts`, `tsconfig.main.json`, `tsconfig.preload.json` and `components.json`. [Work product 6.5](.more9s/rebuild.md) deletes them. The new tree's TLS tests read their fixtures from `testdata/test-fixtures/tls/`, which `scripts/gen-tls-fixtures.sh` writes. The old tree gets no changes, fixes included (the human, 2026-11-29: "We are ignoring all fixes to the main/currently released app as we are replacing it with our rebuild.").
 
-These recipes build or test the old tree, alone or with the new: `just dev`, `just dev-runbook`, `just build`, `just compile-test-cli`, `just test`, `just test-unit`, `just test-runbooks`, `just package`, `just package-local`.
+These recipes build or test the old tree, alone or with the new: `just dev`, `just dev-runbook`, `just build`, `just compile-test-cli`, `just test`, `just test-runbooks`, `just package`, `just package-local`.
 
 Until 6.5's PR2, two files in the new tree still read the old: `scripts/no-nested-node-modules.ts` names the `node_modules` folders of `web/` and `cli/`, and `tsconfig.e2e.json` compiles the old specs and integration suites. `baseline/` names old tests and code: each old spec with the new specs that cover it (`baseline/gate/e2eSpecs.ts`; `baseline/baseline.ts` and `baseline/gate/e2eSpecs.test.ts` name the old specs too), each old security test with the new test that ports it (`baseline/security-tests.ts`), and each behaviour the rebuild changed (`baseline/behaviour-changes.ts`, with its patches in `baseline/behaviour-changes/`). 6.5's PR3 rewrites this section with the deletion. A comment may cite where a port came from. See the Conventions rule for the check.
 
@@ -72,7 +72,7 @@ Read `node_modules/effect/AGENTS.md` before writing Effect code.
 | `just app-dev` | Start the rebuilt app, its page from Vite's dev server |
 | `just app-build` | Build the rebuilt app into app-out |
 | `just app-test-e2e` | Build the rebuilt app and run its Playwright specs |
-| `just test-backend` | Run every bun test file, both trees: CI's unit tests |
+| `just test-unit` | Run the bun test files in `packages/`, `blocks/`, `baseline/`, `scripts/` and `e2e/`: CI's unit tests |
 | `bun packages/cli/src/main.ts test <path>` | Run a runbook's tests; `<path>/...` runs every runbook under a folder |
 | `just gate-fixtures` | Run the baseline's fixtures through the rebuilt `runbooks test` |
 | `just gate-e2e-specs`, `just gate-fakes`, `just gate-toy-block-count`, `just gate-toy-block` | The rest of the baseline gate |
@@ -152,7 +152,7 @@ Outside its folder, a block changes only its line in each registry file, its lin
 
 Maximize real code paths. Mock only at true boundaries. Prioritize coverage by risk, not line count. The services' fakes and contract suites are in `packages/core/src/test-utils/`.
 
-- **Unit**: `just test-backend` runs every bun test file but Playwright's specs, as CI's unit job does, after `just fetch-boilerplate`. For one folder: `bun test blocks/command`. The window's and the kit's tests run under bun with a page from `packages/ui/src/test-dom.ts`.
+- **Unit**: `just test-unit` runs every bun test file in `packages/`, `blocks/`, `baseline/`, `scripts/` and `e2e/` but Playwright's specs, as CI's unit job does, after `just fetch-boilerplate`. A test file in another folder doesn't run, and no check says so. For one folder: `bun test blocks/command`. The window's and the kit's tests run under bun with a page from `packages/ui/src/test-dom.ts`.
 - **E2E**: `just app-test-e2e` builds the app and runs `e2e/` with `e2e/playwright.config.ts`. A spec runs against the build, not the source: after a change, `just app-build` before `bunx playwright test --config e2e/playwright.config.ts <spec>`.
 - **Runbook tests**: `bun packages/cli/src/main.ts test <path>`. Each block's testdata runs in the unit and e2e tests above; `just gate-fixtures` runs the baseline's fixtures, as CI's runbook test job does. Credential blocks sign in through the plugins `just fetch-plugins` fetches.
 - **Test files**: every runbook under `blocks/<name>/testdata/` has its test file, which `blocks/index.test.ts` checks. `testdata/` holds the baseline's 39 fixtures, 38 frozen and kitchen-sink: `baseline/baseline.test.ts` fails when one is gone or a test file appears anywhere else under `testdata/`. No check requires a runbook there to have one, and five have none. A new fixture goes in its block's testdata.

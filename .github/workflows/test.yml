@@ -175,8 +175,8 @@ jobs:
       - name: Fetch the vendored boilerplate CLI
         run: just fetch-boilerplate
 
-      - name: Run backend unit tests
-        run: just test-backend
+      - name: Run unit tests
+        run: just test-unit
 
   test-build:
     name: Build Verification
