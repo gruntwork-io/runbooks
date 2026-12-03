@@ -199,18 +199,41 @@ function takes(block: AnyBlock, key: SharedKey): boolean {
       return true
     case "description":
     case "autoCollapse":
-      return block.class !== "display"
+      return classTakes(block).header
     case "dependsOn":
     case "showWhenBlock":
-      return block.class === "task"
+      return classTakes(block).run
     case "envFrom":
     case "env":
-      return block.class === "task" && block.effects.some((effect) => effect === "process")
+      return classTakes(block).run && block.effects.some((effect) => effect === "process")
   }
 }
 
-/** Whether `block` must have an `id`: every block but a display one, which nothing names. */
-const needsId = (block: AnyBlock): boolean => block.class !== "display"
+/**
+ * What a block takes by its class: a header (`description`,
+ * `autoCollapse`), which a display block, drawn as itself, has none of; a
+ * run's (`dependsOn`, `showWhenBlock`, and `envFrom` and `env` once it runs
+ * commands), which only a task has; and an `id`, which every block but a
+ * display one needs, as nothing names a display block.
+ */
+function classTakes(block: AnyBlock): {
+  readonly header: boolean
+  readonly run: boolean
+  readonly id: boolean
+} {
+  switch (block.class) {
+    case "display":
+      return { header: false, run: false, id: false }
+    case "form":
+    case "credential":
+      return { header: true, run: false, id: true }
+    case "task":
+      return { header: true, run: true, id: true }
+  }
+}
+
+/** Whether `block` must have an `id` (`classTakes`). */
+const needsId = (block: AnyBlock): boolean => classTakes(block).id
 
 /** The prop `block`'s YAML or fenced children fill, which is read only from them. */
 const childrenPropOf = (block: AnyBlock): string | undefined =>
