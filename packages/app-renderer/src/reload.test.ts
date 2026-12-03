@@ -33,13 +33,9 @@ const SETTINGS = Schema.decodeUnknownSync(Settings)({
   hiddenInRunbooks: [],
 })
 
-/** The runbook the window opened, whose hash is DRAWN. */
-const OPENED = Schema.decodeUnknownSync(DocumentView)({
-  hash: DRAWN,
-  tree: { type: "root", children: [] },
-  blocks: [],
-  warnings: [],
-})
+/** The runbook the window opened, whose hash is DRAWN, as `GetDocument` gives it. */
+const OPENED_JSON = { hash: DRAWN, tree: { type: "root", children: [] }, blocks: [], warnings: [] }
+const OPENED = Schema.decodeUnknownSync(DocumentView)(OPENED_JSON)
 
 /** A main whose session is trusted for DRAWN, and which answers `ReloadFiles` with `answer`. */
 const reloadingWith = (answer: unknown) =>
@@ -55,6 +51,8 @@ const reloadingWith = (answer: unknown) =>
           shown: [],
           warnings: [],
         }
+      case "GetDocument":
+        return OPENED_JSON
       case "ReloadFiles":
         return answer
       default:
@@ -104,7 +102,7 @@ describe("the window asking the engine to reload a block's files", () => {
       { hash: ON_DISK, drawn, answer: { _tag: "Asking" } },
       { hash: ON_DISK, drawn, answer: { _tag: "Running", blocks: ["deploy"] } },
     ])
-    expect(drawn).toBe(OPENED)
+    expect(drawn).toEqual(OPENED)
   })
 
   it("keeps what came of the last ask for each block", async () => {

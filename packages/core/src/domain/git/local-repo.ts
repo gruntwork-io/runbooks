@@ -223,7 +223,7 @@ const refuseImplicitBareRepository = (selected: string, gitVersion: string) =>
     const fs = yield* FileSystem
     // A path that can't be read counts as not there. That is safe here: git
     // runs as the same user, so a HEAD, objects or refs this can't stat is
-    // one git can't open as a repository either (API audit B7).
+    // one git can't open as a repository either.
     const isDir = (p: string) =>
       fs.stat(p).pipe(
         Effect.map((s) => s.isDirectory),

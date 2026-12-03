@@ -1,5 +1,5 @@
 /**
- * What GitHub's and GitLab's clients have in common (API audit B6): the
+ * What GitHub's and GitLab's clients have in common: the
  * calls both make, in one shape, and the types they answer with. A caller
  * that serves either forge holds the client its provider names as a
  * `ForgeClientShape<ForgeApiError>` and makes the same call: opening a merge

@@ -52,6 +52,7 @@ import {
   type BlockView,
   type EngineClient,
   type EngineCommand,
+  type EngineEvent,
   type EventEnvelope,
   Forbidden,
   LIMITS,
@@ -115,6 +116,7 @@ type CaseCommand =
   | "GetBlock"
   | "GetOutputs"
   | "ActOnCredential"
+  | "ReadEvents"
 
 type CommandOf<Tag extends EngineCommand["_tag"]> = Rpc.ExtractTag<EngineCommand, Tag>
 
@@ -186,8 +188,6 @@ const DEFAULT_TIMEOUT_MILLIS = 5 * 60 * 1000
 const CANCEL_WAIT_MILLIS = 10_000
 /** How long a credential block has to settle after the session is trusted. */
 const CREDENTIAL_WAIT_MILLIS = 30_000
-/** How often a credential step looks again at a block starting over, which has no state yet. */
-const STARTING_OVER_POLL_MILLIS = 100
 /** The log lines a step's report keeps: its last. */
 const REPORTED_LOG_LINES = 200
 /** The largest file a file assertion reads. */
@@ -454,36 +454,80 @@ const settle = (s: Session, block: BlockId, millis: number) =>
 /** A credential block once its step's wait is over, and why the wait ended early, if it did. */
 interface Settled {
   readonly view: BlockView
-  readonly why: "timedOut" | "stopped" | undefined
+  readonly why: "timedOut" | "stopped" | "closed" | undefined
 }
+
+/** A credential block that started over: no state, and Idle until the engine starts it again. */
+const startingOver = (view: BlockView): boolean =>
+  view.credential === undefined && view.status?._tag === "Idle"
+
+/** Whether `event` can end a credential block's starting over: it moves the block's state or status. */
+const movesCredential = (event: EngineEvent, block: BlockId): boolean =>
+  (event._tag === "CredentialChanged" || event._tag === "BlockStatusChanged") &&
+  event.block === block
+
+/**
+ * Waits for the engine to log an event that moves the credential block
+ * after `after`, a view's `sequence`, so none logged since that view is
+ * missed: "moved", or why the wait ended first: the session closed,
+ * `millis` passed, or Ctrl-C or SIGTERM. It reads the events a page at a
+ * time (`ReadEvents`), not as the window's stream (`Events`), since an
+ * agent's tools have no stream and `runCase` also drives a test over MCP.
+ */
+const nextMove = (s: Session, block: BlockId, after: number | undefined, millis: number) =>
+  Effect.gen(function* () {
+    const started = yield* Clock.monotonicTimeNanos
+    const read = Effect.gen(function* () {
+      let from = after
+      for (;;) {
+        const left = millis - (yield* millisSince(started))
+        if (left <= 0) return "timedOut" as const
+        const waits = Math.min(left, LIMITS.maxWaitMillis)
+        const asked = yield* Clock.monotonicTimeNanos
+        const page = yield* s.client.ReadEvents({
+          session: s.session,
+          ...(from === undefined ? {} : { after: from }),
+          timeoutMillis: waits,
+        })
+        const events = page.events.map(({ event }) => event)
+        if (events.some((event) => event._tag === "SessionClosed")) return "closed" as const
+        if (events.some((event) => movesCredential(event, block))) return "moved" as const
+        // No event comes after SessionClosed, so a read past it answers at once with none.
+        if (events.length === 0 && (yield* millisSince(asked)) < waits) return "closed" as const
+        from = page.next ?? from
+      }
+    })
+    return yield* Effect.raceFirst(read, Deferred.await(s.stop).pipe(Effect.as("stopped" as const)))
+  })
 
 /**
  * Waits for a credential block to settle, up to `millis`: to stop running
  * (Detecting, Confirming, SigningIn) and to have a state. A block that
  * starts over, as what its props read changed, has no state, and is Idle,
  * not Running, until the engine starts it again, so WaitForBlock returns at
- * once: it is looked at again. It has no run to cancel: at the bound, or on
- * Ctrl-C or SIGTERM, it is read as it is then, and the test case's end
- * closes the session, which stops its provider's call.
+ * once: it is looked at again once the engine logs that it moved, its
+ * `CredentialChanged` to Detecting as `CredentialStartedOver` promises. It
+ * has no run to cancel: at the bound, or on Ctrl-C or SIGTERM, it is read
+ * as it is then, and the test case's end closes the session, which stops
+ * its provider's call.
  */
 const settleCredential = (s: Session, block: BlockId, millis: number) =>
   Effect.gen(function* () {
     const started = yield* Clock.monotonicTimeNanos
+    const left = Effect.map(millisSince(started), (since) => Math.max(1, millis - since))
+    const now = s.client.GetBlock({ session: s.session, block })
     for (;;) {
-      const outcome = yield* waitFor(s, block, Math.max(1, millis - (yield* millisSince(started))))
-      const view =
-        typeof outcome === "string"
-          ? yield* s.client.GetBlock({ session: s.session, block })
-          : outcome
-      const startingOver = view.credential === undefined && view.status?._tag === "Idle"
+      const outcome = yield* waitFor(s, block, yield* left)
       // A wait that ended early has passed `millis`, or `stop` is done.
-      if (
-        !startingOver ||
-        (yield* millisSince(started)) >= millis ||
-        (yield* Deferred.isDone(s.stop))
-      )
-        return { view, why: typeof outcome === "string" ? outcome : undefined } satisfies Settled
-      yield* Effect.sleep(STARTING_OVER_POLL_MILLIS)
+      if (typeof outcome === "string") return { view: yield* now, why: outcome } satisfies Settled
+      if (!startingOver(outcome)) return { view: outcome, why: undefined } satisfies Settled
+      const move = yield* nextMove(s, block, outcome.sequence, yield* left)
+      // A closed session's block stays as it was last shown.
+      if (move === "closed") return { view: outcome, why: move } satisfies Settled
+      if (move !== "moved") return { view: yield* now, why: move } satisfies Settled
+      // `left` is never below 1 ms, so a move that keeps coming would look again past the bound.
+      if ((yield* millisSince(started)) >= millis)
+        return { view: yield* now, why: "timedOut" } satisfies Settled
     }
   })
 
@@ -493,6 +537,11 @@ const settleCredential = (s: Session, block: BlockId, millis: number) =>
  * which, and the bound.
  */
 function credentialEnded({ view, why }: Settled, errors: ReadonlyArray<string>): Ended {
+  if (why === "closed")
+    return {
+      ...endedAs(view, errors),
+      message: "The session closed before the block started again.",
+    }
   const state = view.credential?._tag
   const doing =
     why !== "timedOut"
@@ -1394,6 +1443,7 @@ const caseClientOf = (client: EngineClient): CaseClient => ({
   GetBlock: (payload) => client.GetBlock(payload),
   GetOutputs: (payload) => client.GetOutputs(payload),
   ActOnCredential: (payload) => client.ActOnCredential(payload),
+  ReadEvents: (payload) => client.ReadEvents(payload),
 })
 
 /**

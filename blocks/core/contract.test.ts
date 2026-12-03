@@ -813,7 +813,7 @@ describe("BlockStatus", () => {
     ).toThrow(/\["credential"\]\["kind"\]/)
   })
 
-  // Review of #1713, survivor m13b: the block a client links to is a block
+  // The block a client links to is a block
   // id, normalized, never any text.
   it("decodes a credential failure's block as a block id: normalized, and refused when it is no id", () => {
     const failed = (block: string) => ({
@@ -836,7 +836,6 @@ describe("BlockStatus", () => {
     expect(() => Schema.decodeUnknownSync(BlockStatus)({ _tag: "Done" })).toThrow()
   })
 
-  // Review of rebuild/main at ea085423, finding 36.
   it("names at least one blocker of a blocked block", () => {
     expect(() => Schema.decodeUnknownSync(BlockStatus)({ _tag: "Blocked", by: [] })).toThrow(
       /at \["by"\]/,

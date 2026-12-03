@@ -301,7 +301,7 @@ describe("an agent's request in its block's frame", () => {
       expect(answered).toEqual([{ block: "deploy", approval: "a-1", approve: false }])
     })
 
-    // Review of #1731: instruction mode draws no next run above Run
+    // Instruction mode draws no next run above Run
     // (`drawn` in frame.tsx is none there), but the request still draws the
     // one it asks, so the person reads what they deny.
     it("draws the next run it asks in instruction mode too, with Deny alone, and doesn't say it changed", () => {

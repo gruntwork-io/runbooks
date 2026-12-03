@@ -1,0 +1,141 @@
+diff --git a/blocks/index.ts b/blocks/index.ts
+index 23ef02835..203d9327b 100644
+--- a/blocks/index.ts
++++ b/blocks/index.ts
+@@ -28,3 +28,4 @@ export { prerequisites as Prerequisites } from "./prerequisites/block.ts"
+ export { showWhen as ShowWhen } from "./show-when/block.ts"
+ export { template as Template } from "./template/block.ts"
+ export { templateInline as TemplateInline } from "./template-inline/block.ts"
++export { toyFollow as ToyFollow } from "./toy-follow/block.ts"
+diff --git a/blocks/toy-follow/block.ts b/blocks/toy-follow/block.ts
+new file mode 100644
+index 000000000..9cced6466
+--- /dev/null
++++ b/blocks/toy-follow/block.ts
+@@ -0,0 +1,48 @@
++/**
++ * ToyFollow: the baseline gate's task that names another block
++ * (baseline/gate/toyBlock.ts), added in this folder and its registry line,
++ * then taken out again, to show that such a task needs nothing else to
++ * run in the app, `runbooks test` and `runbooks mcp`. Its `after` prop
++ * names a block that runs, which it waits for (its `references`): once
++ * that block is done, its run says its greeting in its log and publishes
++ * it as `said`. It runs no process, and has no view of its own: the
++ * task's class view draws it.
++ */
++import { Schema, Stream } from "effect"
++import { BlockId, defineTask, inlineCode } from "@runbooks/blocks-core/contract"
++
++const ToyFollowProps = Schema.Struct({
++  after: BlockId.annotate({
++    description:
++      "ID of a block that runs, such as a Command. The block waits for it: it can run once that block is done.",
++  }),
++  greeting: Schema.NonEmptyString.annotate({
++    description: "What the run says in its log and publishes as the output `said`.",
++  }),
++})
++export type ToyFollowProps = typeof ToyFollowProps.Type
++
++export const toyFollow = defineTask({
++  name: "ToyFollow",
++  since: "0.1.0",
++  class: "task",
++  props: ToyFollowProps,
++  children: { kind: "markdown" },
++  references: { after: "run" },
++  runbookFiles: () => [],
++  provides: ["run"],
++  effects: [],
++  outputs: () => ({ said: { sensitive: false } }),
++  run: (p) =>
++    Stream.make(
++      { _tag: "Log", stream: "stdout", line: `ToyFollow says ${p.greeting}` } as const,
++      { _tag: "Output", key: "said", value: p.greeting } as const,
++    ),
++  instruction: (p) => [
++    {
++      kind: "text",
++      markdown: `Once ${inlineCode(p.after)} is done, say ${inlineCode(p.greeting)}.`,
++    },
++  ],
++  plugins: [],
++})
+diff --git a/blocks/toy-follow/docs.mdx b/blocks/toy-follow/docs.mdx
+new file mode 100644
+index 000000000..b9b03a277
+--- /dev/null
++++ b/blocks/toy-follow/docs.mdx
+@@ -0,0 +1,33 @@
++---
++title: <ToyFollow>
++---
++
++The `<ToyFollow>` block is the baseline gate's own task that names another block. It is never shipped: the gate adds it, checks that the app, `runbooks test` and `runbooks mcp` run it, and takes it out again.
++
++```mdx
++<Command id="first" command="echo first" />
++
++<ToyFollow id="second" after="first" greeting="hello after first" />
++```
++
++It waits for the block `after` names. Once that block is done, you can click **Run**: it says its `greeting` in its log and publishes it as the output `said`.
++
++## Props
++
++{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
++
++| Prop | Type | Required | Default | Shown | Description |
++| --- | --- | --- | --- | --- | --- |
++| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
++| `after` | `string` | Yes |  | No | ID of a block that runs, such as a Command. The block waits for it: it can run once that block is done. |
++| `greeting` | `string` | Yes |  | No | What the run says in its log and publishes as the output `said`. |
++| `title` | `string` | No |  | Yes | The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`. |
++| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
++| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
++| `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
++| `dependsOn` | `string \| string[]` | No |  | No | ID of a block, or an array of IDs, that must be done before this block can run. A block that ended with a warning counts. |
++| `showWhenBlock` | `{ id: string, status: "success" \| "warn" \| "fail" \| ("success" \| "warn" \| "fail")[] }` | No |  | No | Show this block only while the block `id` names last ran to `status`, one result or a list of them, such as `showWhenBlock={{ id: "check-plan", status: "fail" }}`. Nothing waits for it. While hidden, the block isn't a step of the runbook's progress, and no one can run it. |
++
++**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
++
++{/* End of the props table. */}
+diff --git a/blocks/toy-follow/testdata/follows/runbook.mdx b/blocks/toy-follow/testdata/follows/runbook.mdx
+new file mode 100644
+index 000000000..a9241825e
+--- /dev/null
++++ b/blocks/toy-follow/testdata/follows/runbook.mdx
+@@ -0,0 +1,7 @@
++# ToyFollow
++
++The baseline gate's task that names another block: `second` waits for `first`.
++
++<Command id="first" command="echo first" />
++
++<ToyFollow id="second" after="first" greeting="hello after first" />
+diff --git a/blocks/toy-follow/testdata/follows/runbook_test.yml b/blocks/toy-follow/testdata/follows/runbook_test.yml
+new file mode 100644
+index 000000000..db1c1e7f6
+--- /dev/null
++++ b/blocks/toy-follow/testdata/follows/runbook_test.yml
+@@ -0,0 +1,20 @@
++version: 1
++
++settings:
++  timeout: 1m
++  use_temp_working_dir: true
++
++tests:
++  - name: follows
++    steps:
++      - block: second
++        expect: blocked
++      - block: first
++        expect: success
++      - block: second
++        expect: success
++        assertions:
++          - type: output_equals
++            block: second
++            output: said
++            value: hello after first
