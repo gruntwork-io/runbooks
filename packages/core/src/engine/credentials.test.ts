@@ -3737,6 +3737,33 @@ describe("the provider's words, in each place the state carries them", () => {
     )
   })
 
+  it.each([
+    ["no", ""],
+    ["blank", " \n\t"],
+  ])(
+    "keeps no message for a RequirementNotMet whose provider gave %s words, so the status says the engine's sentence alone",
+    async (_, words) => {
+      const unmet = [{ kind: "scopes" as const, scopes: ["repo"] }]
+      await withCloud(
+        '<CloudLogin id="cloud" scopes={["repo"]} />',
+        {
+          cloud: cloud({
+            detect: () => Effect.fail(credentialError("requirementNotMet", words, { unmet })),
+          }),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            expect(yield* rb.until("cloud", "RequirementNotMet")).toEqual({
+              _tag: "RequirementNotMet",
+              unmet,
+            })
+            const status = yield* rb.status("cloud")
+            expect(status?._tag === "Failed" && status.error.message).toBe(LACKS)
+          }),
+      )
+    },
+  )
+
   it("cuts a refused login's error to a page", async () => {
     await withCloud(
       '<CloudLogin id="cloud" />',

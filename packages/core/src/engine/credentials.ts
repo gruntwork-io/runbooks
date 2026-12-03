@@ -55,9 +55,12 @@
  *   through `env`, and a later expiry keeps it Ready. A run that reads it in
  *   the window fails, and one that sees a later expiry moves it.
  * - A resumed session's block takes back its saved login once, at its
- *   first detection, and only if its provider still finds a login in the
- *   values its `env` gave before (`resumed`). It is Ready with no click:
- *   the person signed in or confirmed it before.
+ *   first detection, and only if the block still takes a login from where
+ *   it came (`stillTakes`: a method it offers, or a detection source it
+ *   still has) and its provider still finds a login in the values its
+ *   `env` gave before (`resumed`). It is Ready with no click: the person
+ *   signed in or confirmed it before. A reloaded block's login is tried
+ *   the same way.
  * - A provider opens with the CA bundle main hands on
  *   (`SystemTrust.caBundleFile`, none without it) and the proxy the
  *   settings hold then, and keeps them while it is open: a change to
@@ -809,7 +812,8 @@ export function makeCredentials(
       return {
         _tag: "RequirementNotMet",
         unmet: error.unmet ?? [],
-        ...(error.message === "" ? {} : { message: error.message }),
+        // Blank words say nothing: the window and the status say the engine's own sentence alone.
+        ...(error.message.trim() === "" ? {} : { message: error.message }),
         ...(identity === undefined ? {} : { identity }),
       }
     }
