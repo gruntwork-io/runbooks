@@ -2,18 +2,23 @@
  * The session's watcher (`watcher.ts`), through the engine, on the test
  * clock: what each watch mode watches, the notice a named file's save
  * gives, the reload a runbook's save gives, and the debounce between.
+ * The last test drives `watchSession` itself, with events it sends, for
+ * what a session can't be made to show on cue: a jump in `sequence` past
+ * events it dropped.
  */
 import path from "node:path"
 import { describe, expect, it } from "bun:test"
-import { Deferred, Duration, Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { DateTime, Deferred, Duration, Effect, Fiber, Layer, Queue, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import {
   BlockId,
   defineTask,
+  RunbookPath,
   type TaskError,
   type TaskEvent,
   type TaskInput,
 } from "@runbooks/blocks-core/contract"
+import type { FileFact } from "../document/files.ts"
 import { FileWatchError, FileWatchLimitError } from "../errors/index.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
@@ -23,8 +28,8 @@ import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
-import { Caller, type EventEnvelope, type Origin, type WatchMode } from "./protocol.ts"
-import { WATCH_DEBOUNCE } from "./watcher.ts"
+import { Caller, type EventEnvelope, type Origin, SessionId, type WatchMode } from "./protocol.ts"
+import { WATCH_DEBOUNCE, type Watched, watchSession } from "./watcher.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
@@ -886,5 +891,65 @@ describe("a session's watcher", () => {
       { watchFailsWith: new FileWatchError({ cause: new Error("ENOSPC in a message") }) },
     )
     expect(result.unwatched?.message).toEndWith("Open the runbook again to watch it.")
+  })
+
+  it("watches again what the session names once its events jump past ones it dropped, as a reload's may be", async () => {
+    const missing: FileFact = { _tag: "Missing" }
+    const naming = (file: string) =>
+      new Map([[Schema.decodeSync(RunbookPath)(file), missing]] as const)
+    const session = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
+    const renamed = (sequence: number): EventEnvelope => ({
+      session,
+      sequence,
+      at: DateTime.makeUnsafe("2026-12-03T12:00:00Z"),
+      event: { _tag: "SessionRenamed", name: `deploy ${sequence}` },
+    })
+    const inner = testFileSystem({ [RUNBOOK]: "" }, ["/rb", "/rb/a", "/rb/b"])
+    const watchedPaths: Array<ReadonlyArray<string>> = []
+    const files: FileSystemShape = {
+      ...inner,
+      watch: (paths, options) => {
+        watchedPaths.push([...paths])
+        return inner.watch(paths, options)
+      },
+    }
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const events = yield* Queue.unbounded<EventEnvelope>()
+          let named = naming("a/x.sh")
+          let last = 4
+          const send = (sequence: number) => {
+            last = sequence
+            Queue.offerUnsafe(events, renamed(sequence))
+          }
+          const watched: Watched = {
+            runbook: RUNBOOK,
+            files: () => named,
+            source: () => "",
+            sequence: () => last,
+            events: () => Stream.fromQueue(events),
+            filesChanged: () => Effect.void,
+            reload: () => Effect.void,
+            unwatched: () => Effect.void,
+          }
+          yield* Effect.forkScoped(watchSession("notice", watched))
+          yield* settle
+          expect(watchedPaths).toEqual([["/rb", "/rb/a"]])
+          // The session names b/y.sh now. 5 follows 4 and is no reload's event: the watch stays.
+          named = naming("b/y.sh")
+          send(5)
+          yield* settle
+          expect(watchedPaths).toHaveLength(1)
+          // 8 jumps past 6 and 7, which the session dropped: a reload's `DocumentChanged` may be one.
+          send(8)
+          yield* settle
+          expect(watchedPaths).toEqual([
+            ["/rb", "/rb/a"],
+            ["/rb", "/rb/b"],
+          ])
+        }),
+      ).pipe(Effect.provide(Layer.succeed(FileSystem, files)), Effect.provide(TestClock.layer())),
+    )
   })
 })
