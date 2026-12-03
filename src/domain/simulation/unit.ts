@@ -58,6 +58,8 @@ export interface SimulatedUnit {
   readonly delayMs: number
   readonly planError?: string
   readonly applyError?: string
+  /** For a unit of a stack: the stack's units it depends on. */
+  readonly dependsOn: readonly string[]
   /** The keys as simulation.yml gives them, for a scenario that extends this one to replace some. */
   readonly raw: Readonly<Record<string, unknown>>
 }
@@ -95,6 +97,9 @@ export function readUnit(raw: unknown, where: string): SimulatedUnit {
     delayMs: typeof raw.delayMs === "number" ? raw.delayMs : 600,
     ...(typeof raw.planError === "string" ? { planError: raw.planError } : {}),
     ...(typeof raw.applyError === "string" ? { applyError: raw.applyError } : {}),
+    dependsOn: Array.isArray(raw.dependsOn)
+      ? raw.dependsOn.filter((d): d is string => typeof d === "string")
+      : [],
     raw,
   }
 }
