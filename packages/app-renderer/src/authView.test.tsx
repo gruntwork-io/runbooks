@@ -643,11 +643,19 @@ describe("the common auth view", () => {
     )
     cleanup()
 
-    // A megabyte, as a plugin's line may be, draws a page of it and says where it stops.
+    // A megabyte, as a plugin's line may be, draws a page of it, 2,000 code units, and says where it stops.
+    const note = "… cut here: the provider's text is 1,048,000 characters long."
     drawn({ _tag: "RequirementNotMet", unmet, message: "x".repeat(1_048_000) })
-    const long = document.querySelector(".auth-provider-words")
-    expect(long?.textContent).toBe(
-      `${"x".repeat(2_000)}… cut here: the message is 1,048,000 characters long.`,
+    expect(document.querySelector(".auth-provider-words")?.textContent).toBe(
+      `${"x".repeat(2_000 - note.length)}${note}`,
+    )
+    cleanup()
+
+    // A character past U+FFFF that the cut falls inside is left out whole, not drawn half.
+    const straddling = `${"x".repeat(2_000 - note.length - 1)}\u{1f600}${"x".repeat(1_048_000)}`
+    drawn({ _tag: "RequirementNotMet", unmet, message: straddling })
+    expect(document.querySelector(".auth-provider-words")?.textContent).toBe(
+      `${"x".repeat(2_000 - note.length - 1)}… cut here: the provider's text is ${(2_000 - note.length + 1_048_000).toLocaleString("en-US")} characters long.`,
     )
   })
 
