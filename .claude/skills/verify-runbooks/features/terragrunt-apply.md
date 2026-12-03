@@ -5,7 +5,7 @@ A `<TerragruntApply>` block plans and applies one Terragrunt unit in a clone, su
 ## Sub-features
 
 - What it runs: the unit's path and who it runs as, one line per auth block.
-- Preflight: "Preflight passed", or what stops the plan (missing tools, unpushed changes, a failed check with its fix link), or a check that couldn't tell, with Plan anyway.
+- Preflight: the Preflight step turns done (its hover lists what passed), or what stops the plan (missing tools, unpushed changes, a failed check with its fix link), or a check that couldn't tell, with Plan anyway.
 - Plan, with Stop while it runs; a step rail (Init, Plan, Apply, Outputs).
 - The plan's resources with their actions; a property filter, Only known, Table or Plan text layouts.
 - Apply, with Stop, each resource's progress, and the outputs (links, copy buttons, sensitive values hidden).
@@ -16,15 +16,17 @@ A `<TerragruntApply>` block plans and applies one Terragrunt unit in a clone, su
 
 ## How to get to it (user POV)
 
-Fill the `<TfModule>` form and press Generate; the `apply-group` block below it waits for the code's path until then.
+Sign in to GitHub and clone the repository at the `<GitClone>` block, fill the `<TfModule>` form and press Generate, then open the pull request, so the code is on the remote. The `apply-group` block waits for the clone, then for the code's path, and its preflight stops while the code isn't pushed.
 
 ## Driving it with control-runbooks
 
-1. `$C setup group-code`, `$C snapshot --within apply-group`. Check: the unit google-groups/platform@<your domain>, who it runs as, and Plan.
-2. `$C click button:Plan --exact --within apply-group`, `$C wait button:Apply --exact --within apply-group`. Check: "Preflight passed", then the plan with the group and the owner's membership.
-3. `$C click button:Apply --exact --within apply-group`, `$C wait --text "Applied." --within apply-group`. Check: both resources done, outputs with "View the Google Group" and the group email.
-4. Stop: `$C click button:Plan --exact --within apply-group --settle 150`, then `$C click button:Stop --within apply-group`. Check: "You stopped the plan. Nothing changed." in warning colors, not as a failure.
-5. Existing resources: change the group's name in the form, Generate, and plan again. Check: the group's update with its old and new name.
+1. `$C up testdata/feature-demos/tf-module --real-home`, `$C setup trust`. Sign in at the GitHubAuth and GoogleAuth blocks. Point the GitClone block at a disposable repository you can push to, and clone it.
+2. Fill the `group` form as [tf-module-form.md](tf-module-form.md) does, then `$C click button:Generate --within group`. Check: the block lists the files it wrote.
+3. Open the pull request at the pull request block, so the branch is on the remote. `$C snapshot --within apply-group`. Check: the unit's path, who it runs as, and Plan.
+4. `$C click button:Plan --exact --within apply-group`, `$C wait button:Apply --exact --within apply-group`. Check: the Preflight step done, then the plan with the group and the owner's membership.
+5. `$C click button:Apply --exact --within apply-group`, `$C wait --text Applied --within apply-group --timeout 120000`. Check: both resources done, outputs with "View the Google Group" and the group email.
+6. Stop: `$C click button:Plan --exact --within apply-group --settle 150`, then `$C click button:Stop --within apply-group`. Check: "You stopped the plan. Nothing changed." in warning colors, not as a failure.
+7. Existing resources: change the group's name in the form, Generate, push it with the pull request block's Git Push, and plan again. Check: the group's update with its old and new name.
 
 Proof: the outputs reach other blocks (`{{ .outputs.apply_group.runbooks_console_url }}` in the runbook text renders the link), and the block's progress check turns done once it's applied.
 

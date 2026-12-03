@@ -17,4 +17,17 @@ describe("withoutCredentials", () => {
       }),
     ).toEqual({ PATH: "/usr/bin", DISPLAY: ":0" })
   })
+
+  it("drops what points the app at real sign-ins, and prefixed tokens", () => {
+    expect(
+      withoutCredentials({
+        HOME: "/tmp/home",
+        XDG_CONFIG_HOME: "/home/me/.config",
+        SSH_AUTH_SOCK: "/tmp/agent.sock",
+        OAUTH_TOKEN: "glpat",
+        CI_JOB_TOKEN: "x",
+        MY_ACCESS_TOKEN: "y",
+      }),
+    ).toEqual({ HOME: "/tmp/home" })
+  })
 })

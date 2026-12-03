@@ -93,7 +93,7 @@ export const COMMANDS: readonly CommandSpec[] = [
     name: "setup",
     usage: "setup <sequence> [args]",
     summary: "Run a named setup sequence; stops at the first step whose end state doesn't appear",
-    example: "control-runbooks setup scenario group-exists",
+    example: "control-runbooks setup trust",
     flags: [],
   },
   {
@@ -158,7 +158,7 @@ export const COMMANDS: readonly CommandSpec[] = [
     name: "wait",
     usage: "wait <role:name> | [target flags] [--gone] [--timeout ms]",
     summary: "Wait until an element shows (or, with --gone, disappears)",
-    example: 'control-runbooks wait --text "Applied." --within group --timeout 20000',
+    example: "control-runbooks wait --text Applied --within apply-group --timeout 20000",
     flags: [
       ...TARGET_FLAGS,
       { name: "gone", help: "wait for it to disappear instead" },

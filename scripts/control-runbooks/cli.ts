@@ -59,6 +59,12 @@ async function act(
 
 async function dispatch(p: Parsed): Promise<Result> {
   const instance = str(p, "instance") ?? "default"
+  // The instance names a folder under .verify-runbooks/state, so it must not hold a path.
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,40}$/.test(instance)) {
+    throw new UsageError(
+      "--instance takes a short name: letters, digits, - and _, starting with a letter or digit.",
+    )
+  }
   if (p.flags.help) return { help: helpText(p.command) }
   switch (p.command) {
     case "help":

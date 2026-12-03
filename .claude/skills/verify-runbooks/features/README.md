@@ -5,6 +5,6 @@ What a user can do in Runbooks that `control-runbooks` can drive, one file per f
 | Feature | File | Start from |
 | --- | --- | --- |
 | Filling a TfModule block's form | [tf-module-form.md](tf-module-form.md) | `up testdata/feature-demos/tf-module --real-home`, `setup trust`, Google sign-in |
-| Planning and applying a unit with TerragruntApply | [terragrunt-apply.md](terragrunt-apply.md) | `setup group-code` |
+| Planning and applying a unit with TerragruntApply | [terragrunt-apply.md](terragrunt-apply.md) | The TfModule form filled, `--real-home`, GitHub and Google sign-ins, a disposable repository |
 
 A proof that drives one convenient path is incomplete when a feature lists others; cover the sub-features the change touches.

@@ -39,8 +39,6 @@ Read-only. Checks the build is current, the process is alive, the console record
 | Sequence | End state |
 | --- | --- |
 | `$C setup trust` | No trust prompt: blocks can run. |
-| `$C setup group-form [block-id]` | The TfModule demo's Google Group block (`group`) has Organization example.com, Group email platform, Name Platform team, and Sam Rivera as an owner, with nothing needing a fix. Trusts the runbook first. |
-| `$C setup group-code [block-id]` | `group-form`, then Generate: the block lists its code, and the `apply-group` block shows the unit's path and Plan. |
 
 A sequence stops at the first step whose end state doesn't appear and reports that step and a screenshot. Setup is for preconditions only: when the behavior under test is filling the form, fill it yourself.
 
@@ -59,10 +57,10 @@ $C click tab:Code --within group                      # role:name shorthand
 $C click "button:Merge Pull Request" --within group
 $C fill platform --label "Group email" --within group
 $C type ana --label Members --within group             # key by key, so suggestions open
-$C click option:"Ana Lima" --within group
+$C click option:"<a person in your directory>" --within group
 $C select "Squash and merge" --label "Merge method" --within group
 $C press Enter
-$C wait --text "Applied." --within group --timeout 15000
+$C wait --text Applied --within apply-group --timeout 15000
 $C wait button:Stop --within group --gone
 ```
 
