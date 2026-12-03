@@ -59,6 +59,7 @@ import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRen
 import type { GitClient } from "@runbooks/core/services/GitClient"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { secretValues } from "@runbooks/core/domain/vcs/redact"
+import { providerWords } from "@runbooks/core/credential/lifecycle"
 import { markedInvisible } from "@runbooks/core/document/invisible"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
@@ -523,14 +524,20 @@ function credentialFailure(error: CredentialFailure): string {
   return markedInvisible(`${error.kind}: ${error.message}`)
 }
 
+/** A provider's words in a report: cut (`providerWords`), then each invisible character marked. */
+const shown = (words: string): string => markedInvisible(providerWords(words))
+
 /**
  * What a signed-in credential block found, as a step's message: never a
- * secret. A step that expects skip also says what to change.
+ * secret. A step that expects skip also says what to change. The login's
+ * principal and source are the provider's words, which the engine keeps
+ * whole: each is cut as every client cuts them (`providerWords`) and its
+ * invisible characters marked, since a report is read in a terminal.
  */
 function signedIn(ended: Ended, expect: ExpectedStatus): Ended {
   const credential = ended.view?.credential
   if (ended.actual !== "success" || credential?._tag !== "Ready") return ended
-  const found = `It found a login: ${credential.identity.principal}, from ${credential.source}.`
+  const found = `It found a login: ${shown(credential.identity.principal)}, from ${shown(credential.source)}.`
   return {
     ...ended,
     message:

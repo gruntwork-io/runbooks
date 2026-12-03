@@ -1734,6 +1734,30 @@ tests:
       )
     })
 
+    // A login's principal is the provider's words, which the engine keeps
+    // whole: a report cuts it to a page and marks each invisible character.
+    it("names a found login's principal cut to a page, each invisible character marked, in the JSON and the text report", async () => {
+      const principal = `\x1b[2J\u202e${"x".repeat(1_000_000)}`
+      const hostile: FakeScript = { ...cloud, logins: [{ ...cloud.logins[0]!, principal }] }
+      runbook(CLOUD, skipThenBlocked("CLOUD_TOKEN: fake-key-0001"))
+      const options = {
+        registry: REGISTRY,
+        cwd: folder.path,
+        credentialProviders: fakeCredentialProviders({ cloud: hostile }),
+      }
+      const json = await runCliForTest(["test", "rb", "--output", "json"], options)
+      const [step] = decodeReport(JSON.parse(json.stdout)).runbooks[0]!.tests[0]!.steps
+      const note = "… cut here: the provider's text is 1,000,005 characters long."
+      expect(step?.message).toEndWith(
+        `It found a login: [U+001B][2J[U+202E]${"x".repeat(2_000 - note.length - 5)}${note}, from env. Empty the variables it reads in the test's env, or expect success.`,
+      )
+      const text = await runCliForTest(["test", "rb"], options)
+      expect(text.stdout).toContain("It found a login: [U+001B][2J[U+202E]xxx")
+      expect(text.stdout).not.toContain("\x1b")
+      expect(text.stdout).not.toContain("\u202e")
+      expect(text.stdout.length).toBeLessThan(10_000)
+    })
+
     // The credential client takes out only the secrets it was handed: a
     // value the provider read from the environment gets past it.
     describe("whose provider's error quotes a value of the block's environment", () => {
