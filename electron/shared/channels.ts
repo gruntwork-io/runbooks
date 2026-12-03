@@ -313,6 +313,8 @@ export interface IpcChannelMap {
     params: TerragruntApplyRequest
     result: TerragruntPreflight
   }
+  /** Generates a stack's units and lists them in the order they apply. */
+  "terragrunt-apply:units": { params: TerragruntApplyRequest; result: StackUnits }
   /** Plans the unit, streaming `terragrunt-apply:event` as it goes. */
   "terragrunt-apply:plan": { params: TerragruntRunRequest; result: PlanResult }
   /** Applies the plan the last `terragrunt-apply:plan` saved, streaming `terragrunt-apply:event`. */
@@ -1425,8 +1427,12 @@ export interface TerragruntApplyRequest {
   blockId: string
   /** The clone's checkout in the session. */
   worktreePath: string
-  /** The unit's folder, relative to the clone's root. */
-  path: string
+  /** A unit's folder, relative to the clone's root. Set this or `stack`. */
+  path?: string
+  /** The folder of a stack, holding its terragrunt.stack.hcl, relative to the clone's root. */
+  stack?: string
+  /** The unit of `stack` to run, by its path in the stack, such as `account/budget`. */
+  unit?: string
   /** The bound auth blocks' env vars, which Terragrunt runs with on top of the session's. */
   env: Record<string, string>
   /** In simulation mode, every block's inputs, by block id, for the simulated unit to read. */
@@ -1458,6 +1464,19 @@ export interface TerragruntRunRequest extends TerragruntApplyRequest {
   runId: string
 }
 
+/** A unit of a stack: its path in the stack, and the units of the stack it depends on. */
+export interface StackUnit {
+  name: string
+  dependencies: string[]
+}
+
+/** A stack's units in the order they apply, and the units its generation took out. */
+export interface StackUnits {
+  units: StackUnit[]
+  /** Units generated before that the stack no longer has; their resources still exist. */
+  removed: string[]
+}
+
 /** A command the unit runs with, and whether it's on the PATH. */
 export interface ToolStatus {
   command: string
@@ -1484,6 +1503,8 @@ export type TerragruntPreflight =
       module?: TfModuleSpec
       /** Why the module's checks can't run, when the source names one Runbooks can't read. */
       moduleNote?: string
+      /** Units the stack's generation took out, whose resources still exist. */
+      removed?: string[]
     }
 
 export interface ProfileInfo {
