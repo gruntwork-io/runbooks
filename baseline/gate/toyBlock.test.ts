@@ -11,14 +11,17 @@ import {
   NO_TOY,
   passedIn,
   putToyIn,
+  putToysIn,
   type RegistryLine,
   registryLines,
   registryLinesOf,
   takeOutToy,
+  toyAt,
   type ToyBlock,
   toyIn,
   toyOf,
-  TOYS,
+  TOYS_FOLDER,
+  toysIn,
   uncovered,
   UNIT_TESTS,
   windowFaults,
@@ -27,43 +30,63 @@ import {
 } from "./toyBlock.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
-const PATCH = path.join(import.meta.dir, "toy-block.patch")
 
 const git = (...args: ReadonlyArray<string>) =>
   Bun.spawnSync(["git", ...args], { cwd: ROOT, stdout: "pipe", stderr: "pipe" })
 
-const FOLDER = "blocks/toy/"
-const REGISTRY_FILES = ["blocks/index.ts", "blocks/views.ts"] as const
-const LINES = registryLinesOf(readFileSync(PATCH, "utf8"), FOLDER)
+const REGISTRY_FILES: ReadonlyArray<string> = ["blocks/index.ts", "blocks/views.ts"]
+const TOYS = toysIn(TOYS_FOLDER)
 
-describe("the toy block", () => {
-  it("adds to this tree its folder, and a line to each of the registry's two files that it lacks", () => {
-    // To remake the patch: `git apply` it (or add its folder with
-    // `--include='blocks/toy/*'` and its two lines by hand), change it,
-    // `git add -N blocks/toy`, write `git diff -- blocks/toy
-    // blocks/index.ts blocks/views.ts` over it, `git reset blocks/toy`, and
-    // take the toy out.
-    const check = git("apply", "--check", `--include=${FOLDER}*`, PATCH)
-    expect({ exit: check.exitCode, stderr: check.stderr.toString() }).toEqual({
-      exit: 0,
-      stderr: "",
-    })
-    expect(LINES.map(({ file }) => file)).toEqual([...REGISTRY_FILES])
-    const present = LINES.filter(({ file, line }) =>
-      readFileSync(path.join(ROOT, file), "utf8").split("\n").includes(line),
-    )
-    expect(present).toEqual([])
+/** The task toy, Toy, which the cases that add and take out a toy put in a copy of the registry. */
+const TASK_TOY = toyAt(path.join(TOYS_FOLDER, "toy.patch"))
+const { patch: PATCH, folder: FOLDER, lines: LINES } = TASK_TOY
+
+describe("each toy block", () => {
+  const each = TOYS.map((toy) => [path.basename(toy.patch), toy] as const)
+
+  it.each(each)(
+    "%s, named for its folder, adds that folder to this tree, its line to blocks/index.ts and, with a view, to blocks/views.ts, each line one the tree lacks",
+    (name, toy) => {
+      // To remake a toy's patch: add its folder (`git apply
+      // --include='blocks/<name>/*' <patch>`) and its lines by hand, change
+      // it, `git add -N blocks/<name>`, write `git diff -- blocks/<name>
+      // blocks/index.ts blocks/views.ts` over the patch, `git reset
+      // blocks/<name>`, and take the toy out. One toy at a time, so its
+      // patch holds only its own lines.
+      expect(name).toBe(`${path.basename(toy.folder)}.patch`)
+      const check = git("apply", "--check", `--include=${toy.folder}*`, toy.patch)
+      expect({ exit: check.exitCode, stderr: check.stderr.toString() }).toEqual({
+        exit: 0,
+        stderr: "",
+      })
+      const views = readFileSync(toy.patch, "utf8").includes(`\n+++ b/${toy.folder}View.tsx\n`)
+      expect(toy.lines.map(({ file }) => file)).toEqual(
+        REGISTRY_FILES.filter((file) => views || file === "blocks/index.ts"),
+      )
+      const present = toy.lines.filter(({ file, line }) =>
+        readFileSync(path.join(ROOT, file), "utf8").split("\n").includes(line),
+      )
+      expect(present).toEqual([])
+    },
+  )
+
+  it.each(each)("%s adds a fixture with its test file", (_name, toy) => {
+    const numstat = git("apply", "--numstat", toy.patch).stdout.toString()
+    expect(fixturesIn(numstat, toy.folder).length).toBeGreaterThan(0)
   })
 
-  it("counts its lines from the whole patch, which needs no tree to apply to", () => {
+  it("counts each one's lines from its whole patch, which needs no tree to apply to", () => {
     const counted = Bun.spawnSync([process.execPath, "baseline/gate/toyBlock.ts", "count"], {
       cwd: ROOT,
       stdout: "pipe",
       stderr: "pipe",
     })
     expect(counted.exitCode).toBe(0)
-    expect(counted.stdout.toString()).toContain("blocks/index.ts: 1 added")
-    expect(counted.stdout.toString()).toContain("blocks/views.ts: 1 added")
+    const lines = counted.stdout.toString().split("\n")
+    for (const toy of TOYS)
+      expect(lines).toContain(
+        `The toy block in ${toy.folder} adds ${toy.lines.length} lines outside it; a block may add at most 2.`,
+      )
     const empty = mkdtempSync(path.join(tmpdir(), "toy-numstat-"))
     try {
       const numstat = Bun.spawnSync(["git", "apply", "--numstat", PATCH], {
@@ -77,15 +100,6 @@ describe("the toy block", () => {
     } finally {
       rmSync(empty, { recursive: true, force: true })
     }
-  })
-
-  it("adds a block with a fixture in blocks/toy/, and lines only to the registry's two files", () => {
-    const numstat = git("apply", "--numstat", PATCH).stdout.toString()
-    expect(linesOutside(numstat, "blocks/toy/").map(({ file }) => file)).toEqual([
-      "blocks/index.ts",
-      "blocks/views.ts",
-    ])
-    expect(fixturesIn(numstat, "blocks/toy/")).toEqual(["blocks/toy/testdata/says"])
   })
 })
 
@@ -148,7 +162,7 @@ describe("a toy's patch, read", () => {
       "",
     ].join("\n")
 
-  it("is the toy that the one patch in this tree adds", () => {
+  it("is Toy, a task that names no block, for toy.patch", () => {
     expect(toyOf(readFileSync(PATCH, "utf8"))).toEqual({
       folder: "blocks/toy/",
       tag: "Toy",
@@ -399,8 +413,8 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     (_name, edit) => {
       const root = copyWith(edit)
       const before = bytesOf(root)
-      expect(toyIn(root, PATCH, LINES)).toBe(false)
-      expect(addToy(root, PATCH, LINES)).toBeUndefined()
+      expect(toyIn(root, TASK_TOY)).toBe(false)
+      expect(addToy(root, TASK_TOY)).toBeUndefined()
       expect(existsSync(path.join(root, "blocks/toy/block.ts"))).toBe(true)
       for (const each of LINES) {
         expect(countOf(root, each)).toBe(1)
@@ -408,7 +422,7 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
           true,
         )
       }
-      expect(takeOutToy(root, PATCH, LINES)).toBe(true)
+      expect(takeOutToy(root, TASK_TOY)).toBe(true)
       expect(bytesOf(root)).toEqual(before)
       expect(existsSync(path.join(root, "blocks/toy"))).toBe(false)
     },
@@ -416,7 +430,7 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
 
   it("heals what a killed run left, its folder, its lines or both, then adds the toy once", () => {
     const left: Record<string, (root: string) => void> = {
-      "folder and lines": (root) => addToy(root, PATCH, LINES),
+      "folder and lines": (root) => addToy(root, TASK_TOY),
       "folder only": (root) => {
         Bun.spawnSync(["git", "apply", `--include=${FOLDER}*`, PATCH], { cwd: root })
       },
@@ -431,13 +445,13 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
       const root = copyWith((_file, text) => text)
       const before = bytesOf(root)
       leave(root)
-      expect({ name, in: toyIn(root, PATCH, LINES) }).toEqual({ name, in: true })
-      expect({ name, refused: putToyIn(root, PATCH, LINES) }).toEqual({ name, refused: undefined })
+      expect({ name, in: toyIn(root, TASK_TOY) }).toEqual({ name, in: true })
+      expect({ name, refused: putToyIn(root, TASK_TOY) }).toEqual({ name, refused: undefined })
       expect({ name, counts: LINES.map((each) => countOf(root, each)) }).toEqual({
         name,
         counts: [1, 1],
       })
-      expect({ name, out: takeOutToy(root, PATCH, LINES), same: bytesOf(root) }).toEqual({
+      expect({ name, out: takeOutToy(root, TASK_TOY), same: bytesOf(root) }).toEqual({
         name,
         out: true,
         same: before,
@@ -445,12 +459,39 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     }
   })
 
+  it("adds every toy, each of their lines once, and takes them all out byte for byte", () => {
+    const root = copyWith((_file, text) => text)
+    const before = bytesOf(root)
+    expect(putToysIn(root, TOYS)).toBeUndefined()
+    for (const toy of TOYS) {
+      expect(existsSync(path.join(root, toy.folder, "block.ts"))).toBe(true)
+      expect(toy.lines.map((line) => countOf(root, line))).toEqual(toy.lines.map(() => 1))
+    }
+    expect(TOYS.map((toy) => takeOutToy(root, toy))).toEqual(TOYS.map(() => true))
+    expect(bytesOf(root)).toEqual(before)
+    expect(TOYS.filter((toy) => existsSync(path.join(root, toy.folder)))).toEqual([])
+  })
+
+  it("takes out the toys it put in when the next can't go in, and says why", () => {
+    const root = copyWith((_file, text) => text)
+    const last = TOYS.at(-1)
+    if (last === undefined || TOYS.length < 2) throw new Error("The gate has fewer than two toys")
+    mkdirSync(path.join(root, last.folder))
+    writeFileSync(path.join(root, last.folder, "block.ts"), "export const mine = 1\n")
+    const before = bytesOf(root)
+    expect(putToysIn(root, TOYS)).toContain(`${last.folder} is the gate's own`)
+    expect(bytesOf(root)).toEqual(before)
+    expect(TOYS.filter((toy) => toy !== last && existsSync(path.join(root, toy.folder)))).toEqual(
+      [],
+    )
+  })
+
   it("refuses a tree with a blocks/toy/ of its own, and changes nothing", () => {
     const root = copyWith((_file, text) => text)
     mkdirSync(path.join(root, "blocks/toy"))
     writeFileSync(path.join(root, "blocks/toy/block.ts"), "export const mine = 1\n")
     const before = bytesOf(root)
-    expect(putToyIn(root, PATCH, LINES)).toContain("blocks/toy/ is the gate's own")
+    expect(putToyIn(root, TASK_TOY)).toContain("blocks/toy/ is the gate's own")
     expect(bytesOf(root)).toEqual(before)
     expect(readFileSync(path.join(root, "blocks/toy/block.ts"), "utf8")).toBe(
       "export const mine = 1\n",
