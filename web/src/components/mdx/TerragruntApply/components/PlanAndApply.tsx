@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react"
 import {
+  AlertTriangle,
   Check,
   ChevronDown,
   Copy,
@@ -14,6 +15,7 @@ import {
   X,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useCopyToClipboard } from "@/hooks/useCopyToClipboard"
 import type { TfModuleOutput } from "../../../../../../src/domain/tf-module/types"
 import type {
@@ -22,6 +24,7 @@ import type {
   ResourceAction,
   ResourceProgress,
 } from "../../../../../../src/domain/terragrunt/run"
+import type { PreflightStep } from "../preflight"
 import type { RunPhase, RunState, RunStatus, RunStep } from "../runMachine"
 import {
   filterRows,
@@ -71,50 +74,136 @@ function stepsDone(phase: RunPhase): number {
   }
 }
 
-/** Where the run is along Init, Plan, Apply, and reading the outputs. */
-export function StepRail({ phase }: { phase: RunPhase }) {
+type StepState = "todo" | "done" | "running" | "failed" | "stopped" | "warn"
+
+/** Each step's state: Preflight, then Init, Plan, Apply and Outputs. */
+export function stepStates(phase: RunPhase, preflight: PreflightStep): StepState[] {
+  const pre: StepState =
+    preflight.kind === "passed"
+      ? "done"
+      : preflight.kind === "running"
+        ? "running"
+        : preflight.kind === "failed"
+          ? "failed"
+          : preflight.kind === "warn"
+            ? "warn"
+            : // A run that started went through its preflight.
+              phase.kind === "idle"
+              ? "todo"
+              : "done"
   const reached = stepsDone(phase)
   const running = phase.kind === "planning" || phase.kind === "applying"
   const ended = phase.kind === "failed" || phase.kind === "stopped"
+  const rest = STEPS.map((_, i): StepState => {
+    if (i < reached) return "done"
+    if (i === reached && running) return "running"
+    if (i === reached && ended) return phase.kind === "failed" ? "failed" : "stopped"
+    return "todo"
+  })
+  return [pre, ...rest]
+}
+
+const STEP_LABELS = ["Preflight", ...STEPS.map((s) => s.label)]
+const STATE_WORDS: Record<StepState, string> = {
+  todo: "not started",
+  done: "done",
+  running: "running",
+  failed: "failed",
+  stopped: "stopped",
+  warn: "needs a look",
+}
+
+function StepIcon({ state }: { state: StepState }) {
+  switch (state) {
+    case "done":
+      return <Check className="size-3" />
+    case "running":
+      return <Loader2 className="size-3 animate-spin" />
+    case "failed":
+      return <X className="size-3" />
+    case "stopped":
+      return <Square className="size-3" />
+    case "warn":
+      return <AlertTriangle className="size-3" />
+    case "todo":
+      return null
+  }
+}
+
+const PILL_CLASS: Record<StepState, string> = {
+  done: "border-success/40 text-success",
+  running: "border-primary/40 text-foreground",
+  failed: "border-destructive/40 text-destructive",
+  stopped: "border-warning/40 text-warning-foreground",
+  warn: "border-warning/40 text-warning-foreground",
+  todo: "border-border text-muted-foreground",
+}
+
+/** Where the run is: bordered steps from Preflight to Outputs, joined in order. */
+export function StepRail({
+  phase,
+  preflight = { kind: "idle" },
+}: {
+  phase: RunPhase
+  preflight?: PreflightStep
+}) {
+  const states = stepStates(phase, preflight)
   return (
-    <ol className="flex flex-wrap items-center gap-1.5 text-xs" aria-label="Steps">
-      {STEPS.map(({ step, label }, i) => {
-        const done = i < reached
-        const current = i === reached && running
-        const failed = ended && i === reached
-        return (
-          <li key={step} className="flex items-center gap-1.5">
-            {i > 0 && <span className="h-px w-4 bg-border" />}
-            <span
-              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${
-                failed
-                  ? phase.kind === "failed"
-                    ? "border-destructive/40 text-destructive"
-                    : "border-warning/40 text-warning-foreground"
-                  : done
-                    ? "border-success/40 text-success"
-                    : current
-                      ? "border-primary/40 text-foreground"
-                      : "border-border text-muted-foreground"
-              }`}
-            >
-              {failed ? (
-                phase.kind === "failed" ? (
-                  <X className="size-3" />
-                ) : (
-                  <Square className="size-3" />
-                )
-              ) : done ? (
-                <Check className="size-3" />
-              ) : current ? (
-                <Loader2 className="size-3 animate-spin" />
-              ) : null}
-              {label}
-            </span>
-          </li>
-        )
-      })}
+    <ol className="m-0 flex flex-wrap items-center gap-1 p-0 text-xs" aria-label="Steps">
+      {states.map((state, i) => (
+        <li key={STEP_LABELS[i]} className="flex items-center gap-1">
+          {i > 0 && <span className="h-px w-2 bg-border" />}
+          <span
+            className={`inline-flex items-center gap-1 rounded-full border bg-card px-2 py-0.5 ${PILL_CLASS[state]}`}
+            title={
+              i === 0 && preflight.detail
+                ? preflight.detail
+                : `${STEP_LABELS[i]}: ${STATE_WORDS[state]}`
+            }
+          >
+            <StepIcon state={state} />
+            {STEP_LABELS[i]}
+          </span>
+        </li>
+      ))}
     </ol>
+  )
+}
+
+const BAR_CLASS: Record<StepState, string> = {
+  done: "bg-success",
+  running: "bg-primary/60 animate-pulse",
+  failed: "bg-destructive",
+  stopped: "bg-warning",
+  warn: "bg-warning",
+  todo: "bg-border",
+}
+
+/** The same steps as a slim bar, for a closed row; each segment names its step on hover. */
+export function StepBar({ phase, preflight }: { phase: RunPhase; preflight: PreflightStep }) {
+  const states = stepStates(phase, preflight)
+  return (
+    <span className="flex items-center gap-1" role="list" aria-label="Steps">
+      {states.map((state, i) => (
+        <Tooltip key={STEP_LABELS[i]} delayDuration={150}>
+          <TooltipTrigger asChild>
+            <span
+              role="listitem"
+              aria-label={`${STEP_LABELS[i]}: ${STATE_WORDS[state]}`}
+              className="flex h-3 items-center"
+            >
+              <span className={`block h-1.5 w-4 rounded-full ${BAR_CLASS[state]}`} />
+            </span>
+          </TooltipTrigger>
+          <TooltipContent side="top" className="px-2 py-1 text-xs">
+            {STEP_LABELS[i]}: {STATE_WORDS[state]}
+            {i === 0 && preflight.detail && (
+              <span className="block text-muted-foreground">{preflight.detail}</span>
+            )}
+          </TooltipContent>
+        </Tooltip>
+      ))}
+    </span>
   )
 }
 
@@ -233,43 +322,64 @@ function PropertyToolbar({
   canHideUnknown: boolean
   canShowChanged: boolean
 }) {
+  const [searching, setSearching] = useState(false)
   const chip = (pressed: boolean) =>
     `rounded-full border px-2 py-0.5 text-xs ${
       pressed
         ? "border-primary/50 bg-primary/10 text-foreground"
         : "border-border text-muted-foreground hover:text-foreground"
     }`
+  // A search icon until it's wanted, so the toolbar fits beside the heading.
+  const filtering = searching || filter.query !== "" || filter.hideUnknown || filter.onlyChanged
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <label className="relative">
-        <span className="sr-only">Filter properties</span>
-        <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-        <input
-          type="search"
-          value={filter.query}
-          onChange={(e) => onFilter({ ...filter, query: e.target.value })}
-          placeholder="Filter properties"
-          className="h-7 w-44 rounded-md border border-border bg-background pl-7 pr-2 text-xs outline-none focus:border-primary"
-        />
-      </label>
-      {canHideUnknown && (
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      {filtering ? (
+        <>
+          <label className="relative">
+            <span className="sr-only">Filter properties</span>
+            <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <input
+              type="search"
+              autoFocus={searching && filter.query === ""}
+              value={filter.query}
+              onChange={(e) => onFilter({ ...filter, query: e.target.value })}
+              onBlur={() => {
+                if (filter.query === "") setSearching(false)
+              }}
+              placeholder="Filter properties"
+              className="h-7 w-40 rounded-md border border-border bg-background pl-7 pr-2 text-xs outline-none focus:border-primary"
+            />
+          </label>
+          {canHideUnknown && (
+            <button
+              type="button"
+              aria-pressed={filter.hideUnknown}
+              className={chip(filter.hideUnknown)}
+              onClick={() => onFilter({ ...filter, hideUnknown: !filter.hideUnknown })}
+            >
+              Only known
+            </button>
+          )}
+          {canShowChanged && (
+            <button
+              type="button"
+              aria-pressed={filter.onlyChanged}
+              className={chip(filter.onlyChanged)}
+              onClick={() => onFilter({ ...filter, onlyChanged: !filter.onlyChanged })}
+            >
+              Only changed
+            </button>
+          )}
+        </>
+      ) : (
         <button
           type="button"
-          aria-pressed={filter.hideUnknown}
-          className={chip(filter.hideUnknown)}
-          onClick={() => onFilter({ ...filter, hideUnknown: !filter.hideUnknown })}
+          aria-label="Filter properties"
+          title="Filter properties"
+          onClick={() => setSearching(true)}
+          className="inline-flex size-7 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-foreground"
         >
-          Only known
-        </button>
-      )}
-      {canShowChanged && (
-        <button
-          type="button"
-          aria-pressed={filter.onlyChanged}
-          className={chip(filter.onlyChanged)}
-          onClick={() => onFilter({ ...filter, onlyChanged: !filter.onlyChanged })}
-        >
-          Only changed
+          <Search className="size-3.5" />
         </button>
       )}
       <div
@@ -340,11 +450,13 @@ function ResourceList({
 function Section({
   title,
   count,
+  detail,
   aside,
   children,
 }: {
   title: string
   count?: number | undefined
+  detail?: string
   aside?: ReactNode
   children: ReactNode
 }) {
@@ -356,6 +468,7 @@ function Section({
           {count !== undefined && (
             <span className="ml-1.5 font-normal text-muted-foreground">{count}</span>
           )}
+          {detail && <span className="ml-1.5 font-normal text-muted-foreground">{detail}</span>}
         </h4>
         {aside && <div className="ml-auto">{aside}</div>}
       </div>
@@ -445,6 +558,9 @@ export function OutputList({
   }
   const all = [...given].sort((a, b) => rank(a.name) - rank(b.name))
   const outputs = all.filter((o) => !isRunbookOutput(o.name))
+  // The names' column fits the longest name, up to a point, so short names leave values room.
+  const labelOf = (name: string) => meta.find((m) => m.name === name)?.label ?? name
+  const nameWidth = `${Math.min(Math.max(...outputs.map((o) => labelOf(o.name).length), 4), 18) + 2}ch`
   const list = (
     <>
       <RunbookOutputs outputs={all.filter((o) => isRunbookOutput(o.name))} meta={meta} />
@@ -482,7 +598,8 @@ export function OutputList({
               >
                 {/* The output's name, which later blocks use, is a hover away. */}
                 <dt
-                  className="w-36 shrink-0 text-sm text-muted-foreground"
+                  className="shrink-0 text-sm text-muted-foreground"
+                  style={{ width: nameWidth }}
                   title={info?.label ? output.name : undefined}
                 >
                   {info?.label ?? <span className="font-mono text-[13px]">{output.name}</span>}
@@ -525,7 +642,9 @@ interface PlanAndApplyProps {
   status: RunStatus
   /** How to present the module's outputs, from its runbook_block.yml, when the block knows the module. */
   outputs: readonly TfModuleOutput[]
-  /** What the preflight found, shown above the plan. */
+  /** Where the preflight is, the first of the steps. */
+  preflightStep: PreflightStep
+  /** What the preflight found, shown under the steps when it didn't simply pass. */
   preflight: ReactNode
   /** Whether the last preflight stopped a plan, so it shows even under an apply. */
   preflightStopped?: boolean
@@ -533,6 +652,8 @@ interface PlanAndApplyProps {
   holding: boolean
   /** Why the plan can't be applied yet, such as a unit it depends on that isn't applied. */
   applyWaitsOn?: ReactNode
+  /** The Apply button's words, such as "Apply budget". */
+  applyLabel?: string
   /** Runs the preflight, then the plan. */
   onPlan: () => void
   onApply: () => void
@@ -548,28 +669,53 @@ function Notice({
   children: ReactNode
 }) {
   const styles = {
-    success: "border-success/30 bg-success-muted text-success",
+    success: "border-success/30 bg-success/5 text-success",
     warning: "border-warning/30 bg-warning-muted text-warning-foreground",
     error: "border-destructive/30 bg-destructive/5 text-destructive",
   }
   return <div className={`rounded-md border px-3 py-2 text-sm ${styles[tone]}`}>{children}</div>
 }
 
-/**
- * Terragrunt, run for the block: a plan whose resources open to show their
- * properties, then an apply that shows each resource as it's made, and what
- * it made with the unit's outputs. What it offers next follows the run's
- * state and whether it's still for the unit as it is now.
- */
+/** One line that says how the run ended well, with a button at its end. */
+function Outcome({ title, detail, action }: { title: string; detail: string; action?: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <span className="flex size-5 items-center justify-center rounded-full bg-success/15 text-success">
+        <Check className="size-3" />
+      </span>
+      <span className="text-sm font-semibold text-foreground">{title}</span>
+      <span className="text-sm text-muted-foreground">{detail}</span>
+      {action && <span className="ml-auto">{action}</span>}
+    </div>
+  )
+}
+
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+/** The plan's changes in a few words, such as "1 to create, 2 to update". */
+function changeSummary(resources: readonly { action: ResourceAction }[]): string {
+  const counts = resources.reduce<Record<string, number>>(
+    (acc, r) => ({ ...acc, [r.action]: (acc[r.action] ?? 0) + 1 }),
+    {},
+  )
+  return (
+    Object.entries(counts)
+      .map(([action, n]) => `${n} to ${action}`)
+      .join(", ") || "No changes"
+  )
+}
+
 export function PlanAndApply({
   blockId,
   state,
   status,
   outputs,
+  preflightStep,
   preflight,
   preflightStopped = false,
   holding,
   applyWaitsOn,
+  applyLabel = "Apply",
   onPlan,
   onApply,
   onCancel,
@@ -584,23 +730,18 @@ export function PlanAndApply({
   const hasUnknown = planned.some((r) =>
     propertyRows(r.properties).some((row) => isUnknown(row.after)),
   )
-  const counts = planned.reduce<Record<string, number>>(
-    (acc, r) => ({ ...acc, [r.action]: (acc[r.action] ?? 0) + 1 }),
-    {},
-  )
-  const summary =
-    Object.entries(counts)
-      .map(([action, n]) => `${n} to ${action}`)
-      .join(", ") || "No changes"
+  const summary = changeSummary(planned)
 
-  const planButton = (
-    label: string,
-    variant: "default" | "outline",
-    size: "default" | "sm" = "default",
-  ) =>
+  const planButton = (label: string, variant: "default" | "outline" | "ghost") =>
     !holding && (
-      <Button type="button" variant={variant} size={size} onClick={onPlan}>
-        {variant === "default" ? <Play className="size-4" /> : <RotateCcw className="size-4" />}{" "}
+      <Button
+        type="button"
+        variant={variant}
+        size={variant === "default" ? "default" : "sm"}
+        onClick={onPlan}
+        className={variant === "ghost" ? "text-muted-foreground" : undefined}
+      >
+        {variant === "default" ? <Play className="size-4" /> : <RotateCcw className="size-3.5" />}{" "}
         {label}
       </Button>
     )
@@ -619,20 +760,18 @@ export function PlanAndApply({
       )}
     </Button>
   )
-  const resourceList = (heading: string) => (
-    <Section
-      title={heading}
-      aside={
-        <PropertyToolbar
-          filter={filter}
-          onFilter={setFilter}
-          layout={layout}
-          onLayout={setLayout}
-          canHideUnknown={hasUnknown}
-          canShowChanged={planned.some((r) => r.before !== undefined)}
-        />
-      }
-    >
+  const toolbar = (canShowChanged: boolean, canHideUnknown: boolean) => (
+    <PropertyToolbar
+      filter={filter}
+      onFilter={setFilter}
+      layout={layout}
+      onLayout={setLayout}
+      canHideUnknown={canHideUnknown}
+      canShowChanged={canShowChanged}
+    />
+  )
+  const resourceList = (title: string, detail: string, aside: ReactNode) => (
+    <Section title={title} detail={detail} aside={aside}>
       <ResourceList
         resources={planned}
         filter={filter}
@@ -643,19 +782,17 @@ export function PlanAndApply({
   )
 
   return (
-    <div className="space-y-4">
-      {/* A run that hasn't started, or applied, says so in one line instead. */}
-      {phase.kind !== "idle" && phase.kind !== "applied" && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <StepRail phase={phase} />
-        </div>
-      )}
+    <div className="space-y-3">
+      {/* Wrapped, since the rail's own m-0 would undo the gap below it. */}
+      <div>
+        <StepRail phase={phase} preflight={preflightStep} />
+      </div>
 
       {phase.kind !== "applied" && preflight}
 
       {phase.kind === "idle" && (
         <div className="space-y-3">
-          <p className="text-sm text-muted-foreground">
+          <p className="m-0 text-sm text-muted-foreground">
             Plan runs the preflight checks, then plans the unit, so you can see every resource it
             would change before anything does.
           </p>
@@ -665,7 +802,7 @@ export function PlanAndApply({
 
       {phase.kind === "planning" && (
         <div className="flex items-center gap-3">
-          <p className="flex items-center gap-2 text-sm text-foreground">
+          <p className="m-0 flex items-center gap-2 text-sm text-foreground">
             <Loader2 className="size-4 animate-spin" />
             {phase.step === "plan" ? "Planning…" : "Initializing…"}
           </p>
@@ -676,89 +813,74 @@ export function PlanAndApply({
       {phase.kind === "planned" && (
         <div className="space-y-3">
           {/* A plan with no changes is one line, with no empty table to filter. */}
-          {planned.length > 0 && resourceList(`Plan: ${summary}`)}
+          {planned.length > 0 &&
+            resourceList(
+              "Plan",
+              summary,
+              toolbar(
+                planned.some((r) => r.before !== undefined),
+                hasUnknown,
+              ),
+            )}
           {status === "stale" && (
             <Notice tone="warning">
               The unit changed since this plan. Plan again to apply it.
             </Notice>
           )}
           {status === "current" && (
-            <p className="m-0 flex items-center gap-2 text-sm">
-              <span className="flex size-6 items-center justify-center rounded-full bg-success/15 text-success">
-                <Check className="size-3.5" />
-              </span>
-              <span className="font-semibold text-foreground">No changes</span>
-              <span className="text-muted-foreground">
-                The infrastructure already matches the unit.
-              </span>
-            </p>
+            <Outcome
+              title="No changes"
+              detail="The infrastructure already matches the unit."
+              action={planButton("Plan again", "ghost")}
+            />
           )}
           {status === "ready" && applyWaitsOn && <Notice tone="warning">{applyWaitsOn}</Notice>}
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            {status === "ready" && !applyWaitsOn && (
-              <Button type="button" onClick={onApply}>
-                <Play className="size-4" /> Apply
-              </Button>
-            )}
-            {planButton("Plan again", status === "stale" ? "default" : "outline")}
-          </div>
+          {status !== "current" && (
+            <div className="flex flex-wrap items-center gap-2">
+              {status === "ready" && !applyWaitsOn && (
+                <Button type="button" onClick={onApply}>
+                  <Play className="size-4" /> {applyLabel}
+                </Button>
+              )}
+              {planButton("Plan again", status === "stale" ? "default" : "ghost")}
+            </div>
+          )}
         </div>
       )}
 
-      {phase.kind === "applying" && (
-        <div className="space-y-3">
-          {resourceList("Applying the plan")}
-          {stopButton}
-        </div>
-      )}
+      {phase.kind === "applying" &&
+        resourceList(
+          "Applying",
+          `${Object.values(phase.progress).filter((p) => p.progress === "done").length} of ${planned.length} done`,
+          stopButton,
+        )}
 
       {phase.kind === "applied" && (
-        <div className="space-y-6">
-          <div className="space-y-3">
-            {status === "stale" ? (
-              <div className="space-y-2">
-                <Notice tone="warning">
-                  The unit changed since this apply, so what's below is for the old one. Plan again
-                  to apply the new one.
-                </Notice>
-                {planButton("Plan", "default")}
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-center gap-3">
-                <p className="m-0 flex items-center gap-2 text-sm">
-                  <span className="flex size-6 items-center justify-center rounded-full bg-success/15 text-success">
-                    <Check className="size-3.5" />
-                  </span>
-                  <span className="font-semibold text-foreground">Applied</span>
-                  <span className="text-muted-foreground">
-                    {phase.result.resources.length === 1
-                      ? "1 resource"
-                      : `${phase.result.resources.length} resources`}{" "}
-                    in the state
-                  </span>
-                </p>
-                {/* The block can't see every change to the unit's files, such as a
-                    form's edit after the apply, so a new plan is always a click away. */}
-                <div className="ml-auto">{planButton("Plan again", "outline", "sm")}</div>
-              </div>
-            )}
-            {/* A new plan's preflight, under the button that started it. */}
-            {preflightStopped && preflight}
-          </div>
+        <div className="space-y-4">
+          {status === "stale" ? (
+            <div className="space-y-2">
+              <Notice tone="warning">
+                The unit changed since this apply, so what's below is for the old one. Plan again to
+                apply the new one.
+              </Notice>
+              {planButton("Plan", "default")}
+            </div>
+          ) : (
+            <Outcome
+              title="Applied"
+              detail={`${count(phase.result.resources.length, "resource", "resources")} in the state`}
+              // The block can't see every change to the unit's files, such as a
+              // form's edit after the apply, so a new plan is always a click away.
+              action={planButton("Plan again", "ghost")}
+            />
+          )}
+          {/* A new plan's preflight, under the button that started it. */}
+          {preflightStopped && preflight}
           <OutputList outputs={phase.result.outputs} meta={outputs} />
           <Section
             title="Resources"
             count={phase.result.resources.length}
-            aside={
-              <PropertyToolbar
-                filter={filter}
-                onFilter={setFilter}
-                layout={layout}
-                onLayout={setLayout}
-                canHideUnknown={false}
-                canShowChanged={false}
-              />
-            }
+            aside={toolbar(false, false)}
           >
             <ResourceList
               resources={phase.result.resources}
@@ -772,7 +894,8 @@ export function PlanAndApply({
 
       {phase.kind === "stopped" && (
         <div className="space-y-3">
-          {phase.during === "apply" && resourceList("What the apply did before it stopped")}
+          {phase.during === "apply" &&
+            resourceList("What the apply did before it stopped", "", undefined)}
           <Notice tone="warning">
             {phase.during === "apply"
               ? "You stopped the apply. Resources it finished stay; plan again to see what's left to do."
@@ -784,7 +907,8 @@ export function PlanAndApply({
 
       {phase.kind === "failed" && (
         <div className="space-y-3">
-          {phase.during === "apply" && resourceList("What the apply did before it failed")}
+          {phase.during === "apply" &&
+            resourceList("What the apply did before it failed", "", undefined)}
           <Notice tone="error">
             <p className="m-0 font-medium">
               {phase.during === "apply" ? "The apply failed." : "The plan failed."}

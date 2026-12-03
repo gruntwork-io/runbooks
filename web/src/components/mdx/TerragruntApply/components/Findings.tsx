@@ -1,5 +1,5 @@
 import type { ReactNode } from "react"
-import { AlertTriangle, Check, CircleHelp, ExternalLink, Loader2, Play, X } from "lucide-react"
+import { AlertTriangle, CircleHelp, ExternalLink, Loader2, Play, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import type { PreflightState } from "../preflight"
 
@@ -63,7 +63,6 @@ export function Preflight({
     case "ready": {
       const failed = state.results.filter((r) => r.outcome.outcome === "failed")
       const unknown = state.results.filter((r) => r.outcome.outcome === "unknown")
-      const tools = state.tools.map((tool) => `${tool.command} ${tool.version ?? ""}`.trim())
       if (state.problems.length > 0) {
         return (
           <Finding tone="error" title="The auth prop doesn't fit the module's checks">
@@ -133,18 +132,8 @@ export function Preflight({
           </Finding>
         )
       }
-      const passed = state.results.length
-      return (
-        <p
-          className="m-0 flex items-center gap-1.5 text-xs text-muted-foreground"
-          title={tools.join(" · ")}
-        >
-          <Check className="size-3.5 text-success" />
-          Preflight passed
-          {passed > 0 ? `: ${passed === 1 ? "1 check" : `${passed} checks`}` : ""}, with{" "}
-          {tools.join(" and ")}.
-        </p>
-      )
+      // A pass is the Preflight step's hover, so it adds no line here.
+      return null
     }
   }
 }

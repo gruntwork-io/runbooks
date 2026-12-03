@@ -34,7 +34,7 @@ import { RunsAs, WhatItRuns } from "./components/WhatItRuns"
 import { StackRun } from "./components/StackRun"
 import { useUnitRun, type UnitTarget } from "./hooks/useUnitRun"
 import { running } from "./runMachine"
-import { verdictOf } from "./preflight"
+import { preflightStep, verdictOf } from "./preflight"
 
 /**
  * TerragruntApply block: plans and applies one Terragrunt unit in the
@@ -449,6 +449,8 @@ function Runner({ id, header, worktreePath, target, auth }: RunnerProps) {
               {...(running(run.state.phase) ? {} : { onPlanAnyway: () => void run.plan() })}
             />
           }
+          preflightStep={preflightStep(preflight.state)}
+          applyLabel={`Apply ${"path" in target ? (target.path.split("/").filter(Boolean).pop() ?? "") : target.unit}`.trim()}
           holding={preflight.state.kind === "running"}
           preflightStopped={preflight.state.kind !== "idle" && verdictOf(preflight.state) !== "go"}
           onPlan={() => void plan()}
