@@ -11,6 +11,7 @@ import os from "os"
 import path from "path"
 import { fileURLToPath } from "url"
 import { MOCK_KEYCHAIN } from "../../electron/e2e/launch.ts"
+import { ignoreOsPointer } from "../../electron/e2e/main-process.ts"
 
 /** Repo root: two directories above web/e2e/ */
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
@@ -109,6 +110,7 @@ export const test = base.extend<RunbookAppFixture>({
 
       const page = await app.firstWindow()
       page.on("console", (msg) => consoleMessages.push(msg))
+      await ignoreOsPointer(app)
       await page.waitForLoadState("domcontentloaded")
       return page
     }

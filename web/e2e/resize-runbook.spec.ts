@@ -68,9 +68,10 @@ async function showFiles(page: Page) {
 /**
  * Drags `handle` `dx` pixels to the right, or to the left when negative.
  *
- * Moves in steps of a quarter of the handle's width, so each move lands on the
- * handle even once it has lost the pointer capture. On the Linux CI runner the
- * X server can send a move with no button held mid-drag, which releases it.
+ * The fixture keeps the OS pointer out of the window (ignoreOsPointer), so
+ * nothing but this drag moves the pointer. The steps stay a quarter of the
+ * handle's width all the same, so each move still lands on the handle if
+ * anything else ends the pointer capture.
  */
 async function drag(page: Page, handle: Locator, dx: number) {
   const box = await handle.boundingBox()
