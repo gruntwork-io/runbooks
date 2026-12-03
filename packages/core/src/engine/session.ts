@@ -1041,8 +1041,15 @@ function nestedMarkdownOf(
   decoded: unknown,
   tree: (text: string) => TreeNode | undefined,
 ): ReadonlyArray<readonly [string, TreeNode]> {
-  const nested =
-    block.class === "form" || block.class === "task" ? block.shown?.nestedMarkdown : undefined
+  switch (block.class) {
+    case "form":
+    case "task":
+      break
+    case "display":
+    case "credential":
+      return []
+  }
+  const nested = block.shown?.nestedMarkdown
   if (nested === undefined || decoded === null || typeof decoded !== "object") return []
   const values = new Map(Object.entries(decoded))
   return Object.entries(nested).flatMap(([prop, textsOf]) => {
