@@ -10,7 +10,6 @@ import { FindBar, type FindBarHandle } from "./components/layout/FindBar"
 import { ErrorSummaryBanner } from "./components/layout/ErrorSummaryBanner"
 import { RunbookOpenError } from "./components/layout/RunbookOpenError"
 import { SessionResumedNotice } from "./components/layout/SessionResumedNotice"
-import { SimulationProvider } from "./contexts/SimulationContext"
 import { FinishedSessionNotice } from "./components/layout/FinishedSessionNotice"
 import { SessionsDialog } from "./components/layout/SessionsDialog"
 import { CustomCaDialog } from "./components/layout/CustomCaDialog"
@@ -548,14 +547,13 @@ function App() {
                       from fresh block inputs/outputs and trust banner, while
                       same-path reloads keep them. The blocks start from
                       what the session's history says they were left as. */}
-                    <SimulationProvider runbookKey={getRunbookResult.data?.path}>
-                      <IpcSessionHistoryProvider
-                        key={loadedSessionKey}
-                        sessionId={getRunbookResult.data?.sessionId}
-                        blockStates={getRunbookResult.data?.blockStates}
-                      >
-                        <GeneratedFilesHistory resumedFiles={resumedFiles} />
-                        {/* The pane scrolls, not the runbook's box, so the
+                    <IpcSessionHistoryProvider
+                      key={loadedSessionKey}
+                      sessionId={getRunbookResult.data?.sessionId}
+                      blockStates={getRunbookResult.data?.blockStates}
+                    >
+                      <GeneratedFilesHistory resumedFiles={resumedFiles} />
+                      {/* The pane scrolls, not the runbook's box, so the
                         scrollbar sits at the pane's right edge, beside the
                         handle, outside the box and its padding. Keyed with
                         the runbook, so another runbook starts at the top.
@@ -569,43 +567,42 @@ function App() {
                         dark in the dark theme. In the narrow layout it ends
                         at the window's foot: it starts 9.75rem down, below
                         its wrapper's translate-y-19 and pt-20. */}
-                        <div
-                          ref={runbookScrollRef}
-                          data-testid="runbook-scroller"
-                          className="px-4 pb-3 lg:px-2 h-full max-h-[calc(100vh-9.75rem)] lg:max-h-full overflow-y-auto dark:scheme-dark"
-                        >
-                          <MDXContainer
-                            content={content}
-                            runbookPath={runbookPath}
-                            runbookFilePath={getRunbookResult.data?.path}
-                            remoteSource={getRunbookResult.data?.remoteSource}
-                            assetHost={getRunbookResult.data?.assetHost}
-                            banner={
-                              shownResumeNotice ? (
-                                <SessionResumedNotice
-                                  sessionName={shownResumeNotice.sessionName}
-                                  resumedFrom={shownResumeNotice.resumedFrom}
-                                  finishedAt={shownResumeNotice.finishedAt}
-                                  onStartNew={handleStartNewSession}
-                                  onDismiss={() => setResumeNotice(null)}
+                      <div
+                        ref={runbookScrollRef}
+                        data-testid="runbook-scroller"
+                        className="px-4 pb-3 lg:px-2 h-full max-h-[calc(100vh-9.75rem)] lg:max-h-full overflow-y-auto dark:scheme-dark"
+                      >
+                        <MDXContainer
+                          content={content}
+                          runbookPath={runbookPath}
+                          runbookFilePath={getRunbookResult.data?.path}
+                          remoteSource={getRunbookResult.data?.remoteSource}
+                          assetHost={getRunbookResult.data?.assetHost}
+                          banner={
+                            shownResumeNotice ? (
+                              <SessionResumedNotice
+                                sessionName={shownResumeNotice.sessionName}
+                                resumedFrom={shownResumeNotice.resumedFrom}
+                                finishedAt={shownResumeNotice.finishedAt}
+                                onStartNew={handleStartNewSession}
+                                onDismiss={() => setResumeNotice(null)}
+                              />
+                            ) : (
+                              shownFinishedNotice && (
+                                <FinishedSessionNotice
+                                  sessionName={shownFinishedNotice.sessionName}
+                                  finishedSession={shownFinishedNotice.finishedSession}
+                                  onSwitchSession={() => setIsSessionsOpen(true)}
+                                  onDismiss={() => setFinishedNotice(null)}
                                 />
-                              ) : (
-                                shownFinishedNotice && (
-                                  <FinishedSessionNotice
-                                    sessionName={shownFinishedNotice.sessionName}
-                                    finishedSession={shownFinishedNotice.finishedSession}
-                                    onSwitchSession={() => setIsSessionsOpen(true)}
-                                    onDismiss={() => setFinishedNotice(null)}
-                                  />
-                                )
                               )
-                            }
-                            // At least as tall as the pane, so a short runbook's box still reaches its foot.
-                            className="p-6 lg:p-8 w-full min-h-full"
-                          />
-                        </div>
-                      </IpcSessionHistoryProvider>
-                    </SimulationProvider>
+                            )
+                          }
+                          // At least as tall as the pane, so a short runbook's box still reaches its foot.
+                          className="p-6 lg:p-8 w-full min-h-full"
+                        />
+                      </div>
+                    </IpcSessionHistoryProvider>
 
                     {/* Show code icon button - desktop only, when artifacts panel is hidden */}
                     {showCodeButton && (

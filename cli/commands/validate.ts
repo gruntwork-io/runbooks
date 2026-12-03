@@ -11,10 +11,10 @@ import { Effect, Layer, ManagedRuntime } from "effect"
 import { NodeFileSystemLive } from "../../src/layers/NodeFileSystem.ts"
 import { FileSystem } from "../../src/services/FileSystem.ts"
 import { readFormLookups } from "../../src/domain/boilerplate/lookups.ts"
-import { SIMULATION_FILE } from "../../src/domain/simulation/file.ts"
 import {
   checkSimulation,
   METADATA_FILE,
+  SIMULATION_FILE,
   readModuleDeclarations,
 } from "../../src/domain/lookups/module.ts"
 import type { Problem } from "../../src/domain/lookups/types.ts"

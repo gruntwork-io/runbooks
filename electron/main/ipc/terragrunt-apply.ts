@@ -6,8 +6,7 @@
  * a clone with changes that aren't on its remote. The saved plan, which can
  * hold secrets, and what Terragrunt downloads stay in a folder outside the
  * clone, and the plan is deleted once it's applied. A plan is applied only
- * while the unit's files, and the .hcl files above it, are as they were. In
- * simulation mode, simulation.yml answers instead (see terragrunt-simulate.ts).
+ * while the unit's files, and the .hcl files above it, are as they were.
  */
 import { createHash } from "node:crypto"
 import { execFile } from "node:child_process"
@@ -20,13 +19,6 @@ import { runtime, sessionManager } from "./runtime.ts"
 import { validateSessionPath } from "./path-guard.ts"
 import { moduleDir } from "./tf-module-source.ts"
 import { describeFailure } from "./ipc-error.ts"
-import { simulationEnabled } from "./simulation.ts"
-import {
-  simulateApply,
-  simulatedPreflight,
-  simulatedUnits,
-  simulatePlan,
-} from "./terragrunt-simulate.ts"
 import { TfModuleError } from "../../../src/errors/index.ts"
 import { isRemoteSource } from "../../../src/remote-source.ts"
 import { disallowedEnvVars } from "../../../src/domain/exec/authEnv.ts"
@@ -768,24 +760,19 @@ const unitsOf = (request: TerragruntApplyRequest) =>
 
 export function registerTerragruntApplyHandlers(): void {
   ipcMain.handle("terragrunt-apply:preflight", (_event, params: TerragruntApplyRequest) =>
-    simulationEnabled()
-      ? runtime.runPromise(simulatedPreflight(params))
-      : runtime.runPromise(preflight(params)),
+    runtime.runPromise(preflight(params)),
   )
 
   ipcMain.handle("terragrunt-apply:units", (_event, params: TerragruntApplyRequest) =>
-    simulationEnabled()
-      ? runtime.runPromise(simulatedUnits(params))
-      : runtime.runPromise(unitsOf(params)),
+    runtime.runPromise(unitsOf(params)),
   )
 
   ipcMain.handle("terragrunt-apply:plan", (event, params: TerragruntRunRequest) =>
     blockRun(event.sender, params, "plan", (send) =>
       Effect.gen(function* () {
         const key = planKey(params)
-        // Until this plan finishes, there's no plan to apply, real or simulated.
+        // Until this plan finishes, there's no plan to apply.
         yield* forgetPlan(key)
-        if (simulationEnabled()) return yield* simulatePlan(params, { send })
         const env = yield* runEnv(params)
         const target = yield* locate(params)
         const unpushed = yield* unpushedChanges(target.worktree)
@@ -861,7 +848,6 @@ export function registerTerragruntApplyHandlers(): void {
   ipcMain.handle("terragrunt-apply:apply", (event, params: TerragruntRunRequest) =>
     blockRun(event.sender, params, "apply", (send) =>
       Effect.gen(function* () {
-        if (simulationEnabled()) return yield* simulateApply(params, { send })
         const key = planKey(params)
         const env = yield* runEnv(params)
         const target = yield* locate(params)
