@@ -219,9 +219,10 @@ const gitQuery = (args: ReadonlyArray<string>, env: GitEnv) =>
 
 /**
  * How many lines git lists on standard output for `args`, counted as they
- * come, none held; undefined when git fails, can't be started, or doesn't
- * end in QUERY_TIMEOUT_MS, as a `git status` doesn't while it reads a FIFO
- * a checkout's `core.excludesFile` names. That git is then stopped.
+ * come, none held; undefined when git fails, can't be started, prints a
+ * line longer than MAX_WHOLE_LINE_CHARS, or doesn't end in
+ * QUERY_TIMEOUT_MS, as a `git status` doesn't while it reads a FIFO a
+ * checkout's `core.excludesFile` names. That git is then stopped.
  */
 const listed = (args: ReadonlyArray<string>, env: GitEnv) =>
   Effect.gen(function* () {

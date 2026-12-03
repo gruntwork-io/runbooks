@@ -302,7 +302,7 @@ describe("collectOutput's bounds", () => {
     // Lines of 1,023 characters, 1,024 with their breaks.
     const fits = linesOf(chars / 1_024, 1_023)
     const held = await collected(fits)
-    expect(Result.map(held.result, ({ lines }) => lines.length)).toEqual(
+    expect(Result.map(held.result, (out) => out.lines.length)).toEqual(
       Result.succeed(chars / 1_024),
     )
     // A line of no characters, on stderr, is its break: one more.

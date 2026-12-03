@@ -190,6 +190,11 @@ export interface GitClientShape {
     repoPath: string,
     remote: string,
   ) => Effect.Effect<boolean, GitError | SpawnError>
+  /**
+   * Which of `paths` git ignores in the repository at `repoPath`. Fails
+   * with a GitError, giving no part of an answer, when git runs past its
+   * deadline or answers with more than it was asked.
+   */
   readonly checkIgnored: (
     repoPath: string,
     paths: string[],

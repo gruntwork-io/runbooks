@@ -491,14 +491,20 @@ describe("gitSpawnEnvIn", () => {
         { line: "x".repeat(rest) + text, source: "stdout" as const },
       ]
     }
-    /** gitSpawnEnvIn in /repo, git answering its config read with `config` and its index with `index`, and the gits it ran. */
+    /**
+     * gitSpawnEnvIn in /repo, a work tree, git answering its config read
+     * with `config` and its index with `index`, and the gits it ran. git
+     * enters no gitlink.
+     */
     const readWith = async (config: OutputLine[], index: OutputLine[] = []) => {
       const spawner = makeRecordingSpawner((_command, args) =>
         args[0] === "config"
           ? { lines: config, exitCode: 0 }
           : args[0] === "ls-files"
             ? { lines: index, exitCode: 0 }
-            : { lines: [], exitCode: 128 },
+            : args[1] === "--is-inside-work-tree"
+              ? { lines: [{ line: "true", source: "stdout" }], exitCode: 0 }
+              : { lines: [], exitCode: 128 },
       )
       // A .git in every gitlink, so git is asked whether it enters each.
       const files = Layer.succeed(FileSystem, {

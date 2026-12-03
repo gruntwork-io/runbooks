@@ -388,14 +388,15 @@ const parseGitlinks = (text: string): string[] => [
 /**
  * The exit code and output of git with `args` in `cwd` (or the process's
  * own cwd), run with gitSpawnEnv. A SpawnError when git can't start there,
- * a GitError when it doesn't finish within CONFIG_READ_TIMEOUT_MS.
- * `command` names it in the error.
+ * a GitError when it doesn't finish within CONFIG_READ_TIMEOUT_MS or
+ * prints past `bounds`. `command` names it in the error.
  */
 const runGit = (
   inherited: Readonly<Record<string, string | undefined>>,
   args: ReadonlyArray<string>,
   command: string,
   cwd?: string,
+  bounds: OutputBounds = COLLECTED_OUTPUT_BOUNDS,
 ): Effect.Effect<
   { readonly exitCode: number; readonly stdout: string; readonly stderr: string },
   GitError | SpawnError,
@@ -404,7 +405,7 @@ const runGit = (
   Effect.gen(function* () {
     const spawner = yield* ProcessSpawner
     const proc = yield* spawner.spawn("git", [...args], { cwd, env: gitSpawnEnv(inherited) })
-    const { exitCode, lines } = yield* collectOutput(proc, CONFIG_READ_TIMEOUT_MS)
+    const { exitCode, lines } = yield* collectOutput(proc, CONFIG_READ_TIMEOUT_MS, bounds)
     const from = (source: "stdout" | "stderr") =>
       lines
         .filter((l) => l.source === source)
@@ -422,6 +423,15 @@ const runGit = (
         }),
       ),
     ),
+    Effect.catchTag("OutputTooLarge", (error) =>
+      Effect.fail(
+        new GitError({
+          command,
+          stderr: `Runbooks stopped ${command}: ${error.message}`,
+          exitCode: 1,
+        }),
+      ),
+    ),
   )
 
 /** What git prints for `args`, as runGit runs it, or a GitError when it exits non-zero. */
@@ -430,8 +440,9 @@ const gitStdout = (
   args: ReadonlyArray<string>,
   command: string,
   cwd?: string,
+  bounds?: OutputBounds,
 ) =>
-  Effect.flatMap(runGit(inherited, args, command, cwd), ({ exitCode, stdout, stderr }) =>
+  Effect.flatMap(runGit(inherited, args, command, cwd, bounds), ({ exitCode, stdout, stderr }) =>
     exitCode === 0
       ? Effect.succeed(stdout)
       : Effect.fail(new GitError({ command, stderr, exitCode })),
@@ -509,7 +520,7 @@ const readGitlink = (
         `Runbooks follows gitlinks at most ${MAX_GITLINK_DEPTH} deep, and ${folder} is deeper.`,
       )
     const config = yield* readConfig(inherited, folder)
-    const index = yield* gitStdout(inherited, LIST_INDEX, "git ls-files", folder)
+    const index = yield* gitStdout(inherited, LIST_INDEX, "git ls-files", folder, INDEX_LIST_BOUNDS)
     return { folder, config, gitlinks: parseGitlinks(index) }
   })
 
@@ -535,7 +546,13 @@ const readSubmoduleConfig = (
   cwd: string,
 ) =>
   Effect.gen(function* () {
-    const top = yield* gitStdout(inherited, LIST_INDEX, "git ls-files", cwd).pipe(
+    const top = yield* gitStdout(
+      inherited,
+      LIST_INDEX,
+      "git ls-files",
+      cwd,
+      INDEX_LIST_BOUNDS,
+    ).pipe(
       Effect.map(parseGitlinks),
       Effect.catchTag("GitError", (error) =>
         insideWorkTree(inherited, cwd).pipe(

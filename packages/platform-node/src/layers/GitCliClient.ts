@@ -28,7 +28,6 @@ import {
   ProcessSpawner,
   type ProcessSpawnerShape,
   quoteLines,
-  wholeLines,
 } from "@runbooks/core/services/ProcessSpawner"
 import { GitError } from "@runbooks/core/errors"
 import { sameHttpOrigin, stripUrlCredentials, withGitHttpAuth } from "@runbooks/core/domain/git/url"
@@ -761,18 +760,45 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
         // -z: NUL-separated paths in and out. Without it git C-quotes
         // non-ASCII paths in its output, so they never match the input.
         const stdin = paths.map((p) => `${p}\0`).join("")
-        // git check-ignore exits with 1 when no paths are ignored, so handle that
-        const proc = yield* spawner.spawn("git", ["check-ignore", "-z", "--stdin"], {
-          cwd: repoPath,
-          stdin,
-          env: yield* repoEnv(spawner, repoPath),
-        })
-        // Ignore exit code — 1 just means "no ignored files found"
-        const lines = (yield* Stream.runCollect(wholeLines(proc.output)))
-          .filter((l) => l.source === "stdout")
-          .map((l) => l.line)
-        return new Set(nulFields(lines))
-      }).pipe(Effect.scoped),
+        const env = yield* repoEnv(spawner, repoPath)
+        const stopped = (why: string) =>
+          new GitError({
+            command: "git check-ignore",
+            stderr: `Runbooks stopped git check-ignore: ${why}`,
+            exitCode: 1,
+          })
+        // git prints only paths it was asked, each as asked, so an answer
+        // longer than the question names one it wasn't asked: none of it is
+        // taken. Each line counts one for its break, the last one too.
+        const most = stdin.length + 1
+        return yield* Effect.gen(function* () {
+          const proc = yield* spawner.spawn("git", ["check-ignore", "-z", "--stdin"], {
+            cwd: repoPath,
+            stdin,
+            env,
+          })
+          let answered = 0
+          const bounded = Stream.mapEffect(proc.output, (piece) => {
+            if (piece.source === "stdout") answered += piece.line.length + (piece.continues ? 0 : 1)
+            return answered > most
+              ? Effect.fail(stopped("it answered with more than it was asked"))
+              : Effect.succeed(piece)
+          })
+          // Its exit code goes unread: 1 just means no path is ignored.
+          const { stdout } = yield* drainOutput(bounded)
+          return new Set(nulFields(stdout))
+        }).pipe(
+          // Ending the scope stops git.
+          Effect.scoped,
+          Effect.timeoutOrElse({
+            duration: CHECK_IGNORE_DEADLINE_MS,
+            orElse: () =>
+              Effect.fail(
+                stopped(`it was still running after ${CHECK_IGNORE_DEADLINE_MS / 1000} seconds`),
+              ),
+          }),
+        )
+      }),
 
     createBranch: (repoPath: string, branch: string) =>
       Effect.asVoid(runGit(spawner, ["checkout", "-b", branch], repoPath)),

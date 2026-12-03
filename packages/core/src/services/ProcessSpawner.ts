@@ -1,7 +1,7 @@
 import { Context, Effect, Stream } from "effect"
 import type { Cause, Scope } from "effect"
 import { cutText } from "../cut-text.ts"
-import type { SpawnError } from "../errors/index.ts"
+import { OutputTooLarge, type SpawnError } from "../errors/index.ts"
 
 export interface SpawnOptions {
   readonly cwd?: string | undefined
@@ -41,8 +41,8 @@ export interface OutputLine {
   /**
    * The line goes on in the next piece from the same source. A stdout or
    * stderr line longer than the spawner holds whole comes in pieces, each but
-   * the last marked so. `wholeLines` and `collectOutput` join them; a reader
-   * that shows lines may show each piece as one.
+   * the last marked so. `wholeLines` and `collectOutput` join them, within
+   * their bounds; a reader that shows lines may show each piece as one.
    */
   readonly continues?: true
 }
@@ -105,27 +105,41 @@ export const scopedSpawner = (start: StartProcess): ProcessSpawnerShape => ({
  */
 export const MAX_WHOLE_LINE_CHARS = 64 * 1024
 
+/** `count` as a failure says it: 4,194,304. */
+const counted = (count: number) => count.toLocaleString("en-US")
+
 /**
  * `output` with each line that came in pieces joined, for a reader that
  * parses what the process wrote. A whole line comes when its last piece
  * does, so it may follow lines from the other source that came between its
- * pieces.
+ * pieces. A line longer than `maxLineChars` fails it with OutputTooLarge,
+ * once its pieces pass that and before they are joined.
  */
 export const wholeLines = <E, R>(
   output: Stream.Stream<OutputLine, E, R>,
-): Stream.Stream<OutputLine, E, R> =>
+  maxLineChars: number = MAX_WHOLE_LINE_CHARS,
+): Stream.Stream<OutputLine, E | OutputTooLarge, R> =>
   output.pipe(
-    Stream.mapAccum(
+    Stream.mapAccumEffect(
       (): ReadonlyMap<OutputLine["source"], string> => new Map(),
       (started, piece) => {
         const before = started.get(piece.source) ?? ""
+        if (before.length + piece.line.length > maxLineChars)
+          return Effect.fail(
+            new OutputTooLarge({
+              message: `it printed a line of more than ${counted(maxLineChars)} characters`,
+            }),
+          )
         const next = new Map(started)
         if (piece.continues) {
           next.set(piece.source, before + piece.line)
-          return [next, []] as const
+          return Effect.succeed([next, []] as const)
         }
         next.delete(piece.source)
-        return [next, [{ line: before + piece.line, source: piece.source }]] as const
+        return Effect.succeed([
+          next,
+          [{ line: before + piece.line, source: piece.source }],
+        ] as const)
       },
       {
         // A process that ends mid-line: its last piece is not marked, so
@@ -211,18 +225,42 @@ export interface CollectedOutput {
 
 /**
  * Drain a spawned process's combined output, then await its exit code, each
- * bounded by `timeoutMs`. A process that runs past it is killed as its
- * scope closes, as every spawned process is. Callers keep their own spawn
- * (argv, env) and error mapping; filter `lines` by `source` to split stdout
- * from stderr.
+ * bounded by `timeoutMs`, holding no more than `bounds`. Its pieces are
+ * counted as they come, so output past `bounds` fails it with
+ * OutputTooLarge before more is held, and a reader takes none of it for an
+ * answer. A process that runs past `timeoutMs` or prints past `bounds` is
+ * killed as its scope closes, as every spawned process is. Callers keep
+ * their own spawn (argv, env) and error mapping; filter `lines` by `source`
+ * to split stdout from stderr.
  */
 export const collectOutput = (
   proc: SpawnedProcess,
   timeoutMs: number,
-): Effect.Effect<CollectedOutput, Cause.TimeoutError> =>
+  bounds: OutputBounds = COLLECTED_OUTPUT_BOUNDS,
+): Effect.Effect<CollectedOutput, Cause.TimeoutError | OutputTooLarge> =>
   Effect.gen(function* () {
     const lines: OutputLine[] = []
-    yield* wholeLines(proc.output).pipe(
+    let chars = 0
+    let ended = 0
+    const bounded = Stream.mapEffect(proc.output, (piece) => {
+      chars += piece.line.length + (piece.continues ? 0 : 1)
+      if (!piece.continues) ended += 1
+      return chars > bounds.chars
+        ? Effect.fail(
+            new OutputTooLarge({
+              message: `it printed more than ${counted(bounds.chars)} characters`,
+            }),
+          )
+        : ended > bounds.lines
+          ? Effect.fail(
+              new OutputTooLarge({
+                message: `it printed more than ${counted(bounds.lines)} lines`,
+              }),
+            )
+          : Effect.succeed(piece)
+    })
+    // No line is longer than all of them: `bounds.chars` stops one first.
+    yield* wholeLines(bounded, bounds.chars).pipe(
       Stream.runForEach((line) => Effect.sync(() => lines.push(line))),
       Effect.timeout(timeoutMs),
     )

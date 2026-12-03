@@ -1204,7 +1204,7 @@ describe("GitCliClientLive.checkIgnored's bounds", () => {
     paths: string[],
     then: (
       check: Fiber.Fiber<Set<string>, unknown>,
-      git: ControlledProcess,
+      checking: ControlledProcess,
     ) => Effect.Effect<A, E, never>,
   ) => {
     const spawner = makeControlledSpawner()
@@ -1244,12 +1244,12 @@ describe("GitCliClientLive.checkIgnored's bounds", () => {
     })
 
   it(`stops an ignore check still running at ${CHECK_IGNORE_DEADLINE_MS / 1000} seconds, and not before, with a GitError`, async () => {
-    const outcome = await whileChecking(["a"], (check, git) =>
+    const outcome = await whileChecking(["a"], (check, checking) =>
       Effect.gen(function* () {
         yield* TestClock.adjust(CHECK_IGNORE_DEADLINE_MS - 1)
         const before = check.pollUnsafe()
         yield* TestClock.adjust(1)
-        return { before, after: yield* endOf(check), killed: git.killed() }
+        return { before, after: yield* endOf(check), killed: checking.killed() }
       }),
     )
     expect(outcome).toEqual({
@@ -1267,9 +1267,9 @@ describe("GitCliClientLive.checkIgnored's bounds", () => {
 
   it("takes an answer no longer than what git was asked, and fails one longer, as it names a path it wasn't asked", async () => {
     const answer = (paths: string[], said: string) =>
-      whileChecking(paths, (check, git) =>
+      whileChecking(paths, (check, checking) =>
         Effect.gen(function* () {
-          git.finish(0, [{ line: said, source: "stdout" }])
+          checking.finish(0, [{ line: said, source: "stdout" }])
           return yield* endOf(check)
         }),
       )
