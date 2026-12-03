@@ -11,7 +11,7 @@ const RESOURCE = {
 }
 const PLAN = { resources: [{ ...RESOURCE, action: "create" as const }] }
 
-function renderPhase(phase: RunPhase) {
+function renderPhase(phase: RunPhase, preflightStopped = false) {
   return render(
     <PlanAndApply
       blockId="apply-group"
@@ -20,6 +20,7 @@ function renderPhase(phase: RunPhase) {
       outputs={[]}
       preflight={<p>Preflight passed: 2 checks.</p>}
       holding={false}
+      preflightStopped={preflightStopped}
       onPlan={() => {}}
       onApply={() => {}}
       onCancel={() => {}}
@@ -67,5 +68,13 @@ describe("PlanAndApply", () => {
       result: { resources: [RESOURCE], outputs: [] },
     })
     expect(screen.getByRole("button", { name: /Plan again/ })).toBeEnabled()
+  })
+
+  it("shows what stopped a new plan after an apply, such as changes to push", () => {
+    renderPhase(
+      { kind: "applied", inputs: "{}", plan: PLAN, result: { resources: [RESOURCE], outputs: [] } },
+      true,
+    )
+    expect(screen.getByText("Preflight passed: 2 checks.")).toBeInTheDocument()
   })
 })
