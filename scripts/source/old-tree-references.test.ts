@@ -74,14 +74,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "web/src": 2,
     },
   },
-  "tsconfig.e2e.json": {
-    why: "Includes electron/e2e/** and test/**, the old e2e specs and integration suites.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "electron/e2e/**/*": 1,
-      "test/**/*": 1,
-    },
-  },
   ".gitattributes": {
     why: "Keeps electron/main/cli-launcher/* LF in every checkout while the files are there.",
     until: "6.5 PR3, the deletion",
@@ -126,7 +118,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     },
   },
   "AGENTS.md": {
-    why: "Names the old tree's folders, which 6.5 deletes, the old specs baseline/ maps, and the two files that read the old tree until PR2. agents-md.test.ts fails on these once the folders are gone, so the deletion rewrites them.",
+    why: "Names the old tree's folders, which 6.5 deletes, the old specs baseline/ maps, and the file that reads the old tree until PR2. agents-md.test.ts fails on these once the folders are gone, so the deletion rewrites them.",
     until: "6.5 PR3, the deletion",
     names: {
       "cli/": 3,
