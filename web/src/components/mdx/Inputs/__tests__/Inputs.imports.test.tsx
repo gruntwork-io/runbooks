@@ -84,5 +84,11 @@ describe("Inputs with inputsId", () => {
     expect(screen.getByLabelText(/^Group Email/)).toHaveTextContent(
       "aws.greenfield-stage@example.com",
     )
+    // A block that reads only this form gets the imported value too, so the
+    // linked default resolves for it as it did on screen.
+    expect(ctx.getTemplateContext("group").inputs).toMatchObject({
+      name: "greenfield-stage",
+      domain: "example.com",
+    })
   })
 })

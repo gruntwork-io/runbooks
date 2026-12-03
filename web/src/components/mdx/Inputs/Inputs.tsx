@@ -181,6 +181,7 @@ function Inputs({
     validationError,
     extraError: inlineContentError,
     alwaysSubmitted: variant === "embedded",
+    importedValues,
   })
 
   // For embedded variant, automatically submit when form is ready
