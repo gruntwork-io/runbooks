@@ -83,14 +83,12 @@ To build the app yourself, install [mise](https://mise.jdx.dev/) first. It insta
    bun install
    ```
 
-3. Build and package the app for your platform:
+3. Build the app:
    ```bash
-   just package
+   just app-build
    ```
 
-   On macOS, `just package` needs an Apple Developer ID certificate. Without one, run `just package-local`, which signs the app ad hoc.
-
-   The packaged app is written to the `out/` directory.
+   The app is written to the `app-out/` directory. It isn't packaged: the repository can't build an installer yet. To start it, see [Until `runbooks open` is built](/commands/open/#until-runbooks-open-is-built).
 
 ## Verifying installation
 
