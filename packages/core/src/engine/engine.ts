@@ -82,6 +82,7 @@ import {
   type ResolveApproval,
   type RunBlock,
   RunbookUnreadable,
+  SessionBusy,
   SessionId,
   type SetValues,
   type TrustSession,
@@ -561,6 +562,15 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           Array.from(entries.values()).flatMap((entry) =>
             entry._tag === "Open" || entry._tag === "Replacing" ? [entry.open] : [],
           )
+        /**
+         * Why a command can't take `session`, whose entry `entry` another
+         * holds: SessionBusy while it is opening or being replaced, which
+         * ends, and UnknownSession otherwise.
+         */
+        const refusal = (session: SessionId, entry: SessionEntry | undefined) =>
+          entry?._tag === "Opening" || entry?._tag === "Replacing"
+            ? new SessionBusy({ session })
+            : new UnknownSession({ session })
         /** Ends `session`'s `tag` entry, which the command that took it owns. */
         const release = (session: SessionId, tag: "Opening" | "Deleting") =>
           Effect.sync(() => {
@@ -632,9 +642,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         /**
          * Runs `replacement`, a reset or a switch that replaces the open
          * session `session`, its entry `Replacing` until it ends.
-         * UnknownSession when the session is not open, or another reset or
-         * switch is replacing it. The entry is taken in the step that checks
-         * it: a yield between would let two replacements through.
+         * UnknownSession when the session is not open, and SessionBusy when
+         * another reset or switch is replacing it. The entry is taken in the
+         * step that checks it: a yield between would let two replacements
+         * through.
          */
         const withReplaced = <A, E, Requires>(
           session: SessionId,
@@ -643,7 +654,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           Effect.acquireUseRelease(
             Effect.suspend(() => {
               const entry = entries.get(session)
-              if (entry?._tag !== "Open") return Effect.fail(new UnknownSession({ session }))
+              if (entry?._tag !== "Open") return Effect.fail(refusal(session, entry))
               entries.set(session, { _tag: "Replacing", open: entry.open })
               return Effect.succeed(entry.open.session)
             }),
@@ -659,15 +670,14 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
 
         /**
          * The open session `session`'s entry, for a command that answers its
-         * view, or undefined when it is not open. UnknownSession while a
-         * reset or a switch replaces it, since it closes once that one has
-         * opened.
+         * view, or undefined when it is not open. SessionBusy while a reset
+         * or a switch replaces it, since it closes once that one has opened.
          */
         const openToShow = (
           session: SessionId,
-        ): Effect.Effect<OpenEntry | undefined, UnknownSession> => {
+        ): Effect.Effect<OpenEntry | undefined, SessionBusy> => {
           const entry = entries.get(session)
-          if (entry?._tag === "Replacing") return Effect.fail(new UnknownSession({ session }))
+          if (entry?._tag === "Replacing") return Effect.fail(new SessionBusy({ session }))
           return Effect.succeed(entry?._tag === "Open" ? entry.open : undefined)
         }
 
@@ -976,9 +986,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
 
         /**
          * Opens the saved session `session` for a person in `watch`, as
-         * `ResumeSession` does: UnknownSession when it is not saved, is
-         * being opened or deleted now, or is open, as a launch finds one an
-         * agent opened while it looked for the runbook.
+         * `ResumeSession` does: SessionBusy when another command is opening
+         * it or replacing it now, and UnknownSession when it is not saved, is
+         * being deleted now, or is open, as a launch finds one an agent
+         * opened while it looked for the runbook.
          */
         const resumeSaved = Effect.fnUntraced(function* (
           session: SessionId,
@@ -986,7 +997,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           launchedFrom: Option.Option<string>,
         ) {
           // Taken in the step that checks it, as `openRunbook` takes a resume.
-          if (entries.has(session)) return yield* new UnknownSession({ session })
+          const taken = entries.get(session)
+          if (taken !== undefined) return yield* refusal(session, taken)
           entries.set(session, { _tag: "Opening" })
           return yield* Effect.gen(function* () {
             const saved = yield* store.saved(session).pipe(Effect.mapError(sessionsUnreadable))
@@ -1121,7 +1133,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               return yield* resumeSaved(id, watch ?? "off", from)
             }).pipe(
               // Deleted, opening or being replaced meanwhile: none to resume.
-              Effect.catchTag("UnknownSession", () => Effect.succeed(nothing)),
+              Effect.catchTag(["UnknownSession", "SessionBusy"], () => Effect.succeed(nothing)),
               // A launch the database can't answer shows the welcome screen, as
               // today's does, and the engine's log says why (LaunchRunbook).
               Effect.catchTag("SessionsUnreadable", (error) =>

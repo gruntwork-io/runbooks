@@ -2311,11 +2311,13 @@ describe("the saved sessions", () => {
       expect(found.open).toEqual([found.again])
     })
 
-  // This passes without `beingReplaced` too. It pins that `withReplaced`
-  // takes the session in the step that checks it: with a yield between,
-  // both resets get through. The held-save tests above ("refuses a reset of
-  // a session a reset is replacing", and the rest of that loop) reproduce
-  // the race the hold closes.
+  // The first reset runs to its end before the second checks, so the second
+  // finds the session closed, as it did before a reset held the session it
+  // replaces. This pins only that `withReplaced` takes the entry in the step
+  // that checks it: with a yield between, both resets get through. The
+  // held-save tests above ("refuses a reset of a session a reset is
+  // replacing", and the rest of that loop) reproduce the race the
+  // `Replacing` entry closes.
   it("opens one session for two resets of a session sent at once, before either has yielded", async () => {
     const on = machine(FORM)
     const found = await start(
@@ -2329,7 +2331,7 @@ describe("the saved sessions", () => {
         return { outcomes, open: (yield* opens).length }
       }),
     )
-    expect([...found.outcomes].sort()).toEqual(["Opened", "SessionBusy"])
+    expect([...found.outcomes].sort()).toEqual(["Opened", "UnknownSession"])
     expect(found.open).toBe(1)
   })
 
