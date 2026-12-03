@@ -45,6 +45,7 @@ import { Engine } from "./engine.ts"
 import {
   Caller,
   type EventEnvelope,
+  LIMITS,
   type SessionView,
   type SettingsChange,
   UnknownApproval,
@@ -149,6 +150,7 @@ const withEngine = <A, E>(
     database = memorySessionDatabase(),
     files = {},
     settings = {},
+    boilerplate = {},
   }: {
     readonly scripts?: Readonly<Record<string, Script>>
     readonly providers?: Providers
@@ -157,6 +159,8 @@ const withEngine = <A, E>(
     readonly files?: Readonly<Record<string, string>>
     /** The settings as a person set them: none, so agent access is off, by default. */
     readonly settings?: SettingsChange
+    /** What renders in place of the test renderer's own, as `renderPreview`. */
+    readonly boilerplate?: Parameters<typeof makeTestBoilerplate>[0]
   } = {},
 ): Promise<A> =>
   Effect.runPromise(
@@ -172,7 +176,7 @@ const withEngine = <A, E>(
       ),
       Effect.provide(providers.layer),
       Effect.provide(testSettingsStore(settings)),
-      Effect.provide(makeTestBoilerplate()),
+      Effect.provide(makeTestBoilerplate(boilerplate)),
       Effect.provide(makeTestGitClient()),
       Effect.provide(testSessionStore({ database })),
       Effect.provide(
@@ -999,6 +1003,70 @@ describe("reloading a session's runbook", () => {
           first: (input) => Stream.concat(gated(gate)(input), says("ran", "v")(input)),
         },
         database,
+      },
+    )
+  })
+
+  it("renders nothing again for a block whose render ended that a reload puts where a render waits to start", () => {
+    const gate = makeGate()
+    const database = memorySessionDatabase()
+    const saving = makeHold()
+    const rendered: string[] = []
+    const first = '<Run id="first" command="first" outputs={["out"]} />'
+    const snippetOf = (id: string, text: string) =>
+      [`<Snippet id="${id}" file="${id}.txt">`, "```", text, "```", "</Snippet>"].join("\n")
+    const shows = snippetOf("shows", "{{ .outputs.first.out }}")
+    const still = snippetOf("still", "still")
+    return withEngine(
+      runbookOf(first, shows, still),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        const previewAt = (index: number) =>
+          Effect.map(
+            rb.session,
+            (view) => view.shown.find((shown) => shown.index === index)?.preview,
+          )
+        const until = <A, E>(get: Effect.Effect<A, E>, done: (got: A) => boolean) =>
+          Effect.gen(function* () {
+            for (let tries = 0; !done(yield* get); tries++) {
+              if (tries === 2_000)
+                return yield* Effect.die(new Error(`It is ${JSON.stringify(yield* get)}.`))
+              yield* Effect.sleep("1 millis")
+            }
+          })
+        yield* until(previewAt(2), (got) => got?._tag === "Rendered")
+        yield* rb.start("first")
+        yield* Deferred.await(gate.taken)
+        // The run ends, and `shows` asks to render what it gave. The render
+        // starts at its place once the run's save ends, which waits.
+        database.holding.set("putEvent", saving)
+        yield* Deferred.succeed(gate.open, undefined)
+        yield* Deferred.await(saving.reached)
+        expect((yield* rb.block("first")).status?._tag).toBe("Done")
+        // `still`, its render ended, takes that place, and `shows` moves.
+        const reloading = yield* Effect.forkChild(rb.save(runbookOf(first, still, shows)))
+        yield* until(previewAt(1), (got) => got?.file === "still.txt")
+        yield* Deferred.succeed(saving.release, undefined)
+        expect(yield* Fiber.join(reloading)).toEqual({ _tag: "Reloaded" })
+        yield* until(previewAt(2), (got) => got?._tag === "Rendered")
+        // Past the turn a render started at place 1 waits for.
+        yield* Effect.sleep(2 * LIMITS.previewEveryMillis)
+        expect([...rendered].sort()).toEqual(["still", "{{ .outputs.first.out }}"])
+      }),
+      {
+        scripts: {
+          ...SCRIPTS,
+          first: (input) => Stream.concat(gated(gate)(input), says("ran", "v")(input)),
+        },
+        database,
+        boilerplate: {
+          renderPreview: (template) =>
+            Effect.sync(() => {
+              rendered.push(template)
+              return { text: template, length: template.length }
+            }),
+        },
       },
     )
   })
