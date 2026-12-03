@@ -178,8 +178,9 @@ const REFUSED_CHARACTER = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu
 /**
  * `word` as a step that leaves it out names it: its first `max` characters
  * (`cutText`), then `…` if there is more, each character `unsafeShellWord`
- * refuses written as `<U+XXXX>`, so the reader sees where it is. Its
- * caller puts it in inline code, or its markdown would draw.
+ * refuses written as `<U+XXXX>`, so the reader sees where it is. A
+ * caller that draws it as markdown puts it in inline code; a
+ * configuration error's message is drawn as text, so quotes do there.
  */
 export function namedWord(word: string, max: number): string {
   const kept = cutText(word, max)
