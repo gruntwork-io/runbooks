@@ -3,12 +3,16 @@ import { execFileSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import { ChildProcessSpawnerLive } from "../../layers/ChildProcessSpawner.ts"
+import { NodeFileSystemLive } from "../../layers/NodeFileSystem.ts"
+
 import { filesAtBase as filesAtBaseEffect } from "./repoFiles.ts"
 
+const GitLive = Layer.merge(ChildProcessSpawnerLive, NodeFileSystemLive)
+
 const filesAtBase = (...args: Parameters<typeof filesAtBaseEffect>) =>
-  Effect.runPromise(filesAtBaseEffect(...args).pipe(Effect.provide(ChildProcessSpawnerLive)))
+  Effect.runPromise(filesAtBaseEffect(...args).pipe(Effect.provide(GitLive)))
 
 describe("filesAtBase", () => {
   let repo: string

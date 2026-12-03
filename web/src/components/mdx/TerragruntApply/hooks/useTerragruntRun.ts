@@ -10,8 +10,6 @@ import { restoreUnitRun, savedUnitRun, stackUnitHistoryId } from "../savedRun"
 const message = (err: unknown) =>
   cleanIpcErrorMessage(err instanceof Error ? err.message : String(err))
 
-let runSeq = 0
-
 /**
  * Plans and applies a block's unit in the main process, keeping the run's
  * state (see runMachine) and what it means for the unit as it is now: its
@@ -64,7 +62,7 @@ export function useTerragruntRun(request: TerragruntApplyRequest, unitKey: strin
 
   /** Runs one step in the main process, streaming its events into the state. */
   const start = async <T>(call: (runId: string) => Promise<T>): Promise<T | undefined> => {
-    const run = { id: `${request.blockId}-${++runSeq}`, stopping: false }
+    const run = { id: crypto.randomUUID(), stopping: false }
     current.current = run
     unsubscribe.current?.()
     unsubscribe.current = api.on("terragrunt-apply:event", ({ runId, event, at }) => {
