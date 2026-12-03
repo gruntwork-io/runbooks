@@ -39,6 +39,8 @@ A GitAuth block that doesn't lock its provider offers both:
 
 GitLab has no **Sign in with GitHub** counterpart: no GitLab app is registered for Runbooks.
 
+**Sign in with GitHub** waits for the code until GitHub says it has expired, 15 minutes at most. If it expires before the user enters it, the block says "The code expired before it was entered: sign in again." If the user declines on GitHub's page, it says "The sign-in was declined on GitHub." Any other failure, such as a network or certificate error, shows that error.
+
 The block opens on **Sign in with GitHub** when it offers it, and on **Personal Access Token** otherwise. `defaultTab="pat"` opens it on the token.
 
 ### Choosing which methods to offer
