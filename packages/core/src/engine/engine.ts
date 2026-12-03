@@ -1094,19 +1094,18 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
 
           resumeSession: Effect.fn("Engine.resumeSession")(function* ({ session, replacing }) {
             yield* personOnly("ResumeSession")
-            const resume = (
+            const resume = Effect.fnUntraced(function* (
               replaced: { readonly id: SessionId; readonly found: Session } | undefined,
-            ) =>
-              Effect.gen(function* () {
-                const watch = replacedWatch(replacing)
-                const open = sessions.get(session)
-                // An agent's open session is not the person's window's to take over.
-                if (open !== undefined && session !== replacing && openers.get(session) === "agent")
-                  return { _tag: "SessionOpen" } as const
-                if (open !== undefined)
-                  return yield* replace({ _tag: "Opened", session: open.view() } as const, replaced)
-                return yield* replace(yield* resumeSaved(session, watch, Option.none()), replaced)
-              })
+            ) {
+              const watch = replacedWatch(replacing)
+              const open = sessions.get(session)
+              // An agent's open session is not the person's window's to take over.
+              if (open !== undefined && session !== replacing && openers.get(session) === "agent")
+                return { _tag: "SessionOpen" } as const
+              if (open !== undefined)
+                return yield* replace({ _tag: "Opened", session: open.view() } as const, replaced)
+              return yield* replace(yield* resumeSaved(session, watch, Option.none()), replaced)
+            })
             return yield* replacing === undefined || replacing === session
               ? resume(undefined)
               : withReplaced(replacing, (found) => resume({ id: replacing, found }))
@@ -1114,8 +1113,9 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
 
           resetSession: Effect.fn("Engine.resetSession")(function* ({ session }) {
             yield* personOnly("ResetSession")
-            return yield* withReplaced(session, (found) =>
-              Effect.gen(function* () {
+            return yield* withReplaced(
+              session,
+              Effect.fnUntraced(function* (found: Session) {
                 const file = found.summary().path
                 const result = yield* load(file)
                 if (result._tag === "Invalid")
