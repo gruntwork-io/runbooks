@@ -58,11 +58,18 @@ const runbooksTest = (
     { timeout: 60_000 },
   )
   let out = ""
-  child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()))
-  child.stderr.on("data", (chunk: Buffer) => (out += chunk.toString()))
-  return new Promise<{ code: number | null; out: string; home: string }>((resolve) => {
-    child.on("close", (code) => resolve({ code, out, home }))
+  let stdout = ""
+  child.stdout.on("data", (chunk: Buffer) => {
+    out += chunk.toString()
+    stdout += chunk.toString()
   })
+  child.stderr.on("data", (chunk: Buffer) => (out += chunk.toString()))
+  // `out` is both streams, `stdout` its own: the report, with --verbose's log on standard error.
+  return new Promise<{ code: number | null; out: string; stdout: string; home: string }>(
+    (resolve) => {
+      child.on("close", (code) => resolve({ code, out, stdout, home }))
+    },
+  )
 }
 
 /** A runbook folder holding `files`, under the test's folder. */
@@ -628,6 +635,78 @@ describe("runbooks test, adopting a checkout whose own config is hostile", () =>
     expect(out).toContain("✓ path")
     expect(out).toContain("✓ host")
     expect(code).toBe(0)
+  })
+
+  it("logs and writes no secret a checkout's remote URL carries: an ssh password, an https user or password, a query or a fragment, and the failure for another repository's remote names none", async () => {
+    const SECRET = "FAKESECRET1234"
+    const remotes = {
+      "ssh-password": `ssh://git:${SECRET}@git.example.com/acme/infra.git`,
+      "https-password": `https://oauth2:${SECRET}@git.example.com/acme/infra.git`,
+      "https-query": `https://git.example.com/acme/infra.git?private_token=${SECRET}`,
+      "https-fragment": `https://git.example.com/acme/infra.git#${SECRET}`,
+      "another-repository": `https://git.example.com/acme/other.git?private_token=${SECRET}`,
+    }
+    const checkouts = Object.entries(remotes).map(([name, remote]) => {
+      const at = nodePath.join(folder, `secret-${name}`)
+      nodeFs.mkdirSync(at)
+      git(at, "init", "-q", "-b", "main")
+      nodeFs.writeFileSync(nodePath.join(at, "main.tf"), "resource {}\n")
+      git(at, "add", ".")
+      git(at, "commit", "-qm", "First commit")
+      git(at, "remote", "add", "origin", remote)
+      return [name, at] as const
+    })
+    const { code, out, stdout } = await runbooksTest(
+      runbookOf("adopt-secrets", {
+        "runbook.mdx": nodeFs.readFileSync(nodePath.join(testdata("adopt"), "runbook.mdx"), "utf8"),
+        "runbook_test.yml": [
+          "version: 1",
+          "settings:",
+          "  use_temp_working_dir: true",
+          "tests:",
+          ...checkouts.flatMap(([name, at]) => [
+            `  - name: ${name}`,
+            "    inputs:",
+            `      adopt.adoptCheckout: ${JSON.stringify(at)}`,
+            "    steps:",
+            "      - block: adopt",
+            ...(name === "another-repository"
+              ? ["        expect: fail"]
+              : [
+                  "        expect: success",
+                  "        assertions:",
+                  "          - type: file_not_contains",
+                  "            path: ../infra/.git/config",
+                  `            contains: ${SECRET}`,
+                ]),
+          ]),
+          "",
+        ].join("\n"),
+      }),
+      // Every step's log, the successful ones' too, and every step's message.
+      { flags: ["--verbose", "--output", "json"] },
+    )
+    expect(code).toBe(0)
+    const report = JSON.parse(stdout) as {
+      outcome: string
+      runbooks: Array<{
+        tests: Array<{ name: string; steps: Array<{ message?: string; log?: string }> }>
+      }>
+    }
+    expect(report.outcome).toBe("passed")
+    const step = (name: string) =>
+      report.runbooks[0]?.tests.find((test) => test.name === name)?.steps[0]
+    // The log and the failure name each URL, with its secret left out.
+    expect(step("ssh-password")?.log).toContain(
+      "Pointing the clone's origin at ssh://git@git.example.com/acme/infra.git, the checkout's remote origin.",
+    )
+    expect(step("https-query")?.log).toContain(
+      "Pointing the clone's origin at https://git.example.com/acme/infra.git, the checkout's remote origin.",
+    )
+    expect(step("another-repository")?.message).toContain(
+      "its remote is https://git.example.com/acme/other.git.",
+    )
+    expect(out).not.toContain(SECRET)
   })
 
   // The human's ruling 11 (2026-12-02): "Adopt Checkout refuses Ubuntu 24.04's git B. Clone with

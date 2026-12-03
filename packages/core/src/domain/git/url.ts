@@ -21,25 +21,35 @@ export const gitCredentialUsername = (provider?: "github" | "gitlab"): string =>
   provider === "gitlab" ? "oauth2" : "x-access-token"
 
 /**
- * Remove `user:password@` userinfo from an http(s) URL, so a remote URL that
- * carries a token (e.g. a checkout someone cloned with one embedded) is safe
- * to display or send to the renderer.
+ * `url` less what in it may be a secret, so a remote URL that carries a
+ * token (e.g. a checkout someone cloned with one embedded) is safe to
+ * display, log, send to the renderer, or write as another repository's
+ * remote:
  *
- * Anything else comes back unchanged: SSH URLs (`ssh://git@host/...`, where
- * the user is part of the address rather than a secret), the scp form
- * (`git@host:owner/repo`), and anything `new URL` cannot parse. A URL with no
- * userinfo is also returned as given rather than re-serialized.
+ * - an http(s) URL's user and password, as a token may be either;
+ * - any other URL's password, its user kept: in `ssh://git@host/...` the
+ *   user is part of the address, not a secret;
+ * - any URL's query and fragment (`?private_token=...`): git puts its own
+ *   `/info/refs` after them, so it reaches no repository through either.
+ *
+ * The scp form (`git@host:owner/repo`), a path, and anything `new URL`
+ * cannot parse come back unchanged, as does a URL with nothing to remove,
+ * which is not re-serialized.
  */
 export function stripUrlCredentials(url: string): string {
+  let parsed: URL
   try {
-    const parsed = new URL(url)
-    if (!isHttpUrl(parsed) || (!parsed.username && !parsed.password)) return url
-    parsed.username = ""
-    parsed.password = ""
-    return parsed.toString()
+    parsed = new URL(url)
   } catch {
     return url
   }
+  const user = isHttpUrl(parsed) ? "" : parsed.username
+  if (parsed.username === user && !parsed.password && !parsed.search && !parsed.hash) return url
+  parsed.username = user
+  parsed.password = ""
+  parsed.search = ""
+  parsed.hash = ""
+  return parsed.toString()
 }
 
 /**
