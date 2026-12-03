@@ -517,7 +517,11 @@ export function useAzureAuth({
     manualHint:
       plan.length === 0
         ? null
-        : signInHint({ invalidDetected: detectionWarning !== null, nothingDetected }),
+        : signInHint({
+            invalidDetected: detectionWarning !== null,
+            nothingDetected,
+            signInFailed: authStatus === "failed",
+          }),
     signInTenantId,
     setSignInTenantId,
     clientId,

@@ -1867,6 +1867,10 @@ export function useGitAuth({
     if (detectionHint) return detectionHint
     if (detectionWarning || unreachableInfo) return null
     if (detectCredentials === false) return DETECTION_DISABLED_HINT
+    // The error above says why the last sign-in failed; "no credentials" would contradict it.
+    if (authStatus === "failed") {
+      return "Sign-in failed. Fix what the error above says, or sign in again below."
+    }
     const providerCliStatus = cliStatus?.[provider.cli.binary]
     if (!providerCliStatus) return null
     const lead = `No existing credentials found. Sign in below, set ${provider.env.tokenVar}, or`
