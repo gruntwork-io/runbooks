@@ -3288,6 +3288,56 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     expect(resumed.again).toEqual(resumed.first)
   })
 
+  it("checks the run of a block a reload kept and moved before the person trusted the session, and says what is gone at its new place", async () => {
+    const lost = '<Checked id="lost" url="https://example.com/acme/lost.git" />'
+    const deploy = '<Run id="deploy" command="deploy" path="deploy.sh" />'
+    const { on, disk } = machineWithDisk([lost, deploy].join("\n\n"), {
+      "/rb/deploy.sh": "echo 1",
+    })
+    const made = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("lost")
+        const path = (yield* rb.block("lost")).outputs.path
+        return path?._tag === "Shown" ? path.value : ""
+      }),
+    )
+    await Effect.runPromise(disk.rm(made, { recursive: true }))
+    // A script one block names changed: the session comes back untrusted, and checks nothing yet.
+    on.files["/rb/deploy.sh"] = "echo 2"
+    checksAsked.length = 0
+    const seen = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* open
+        const { session } = rb.view
+        // Another block first, so the reload keeps `lost` at another place.
+        yield* disk.writeFile(
+          RUNBOOK,
+          ['<Run id="first" command="deploy" />', lost, deploy].join("\n\n"),
+        )
+        const reloaded = yield* engine.reloadRunbook(session, "read")
+        const kept = yield* rb.block("lost")
+        const { trust } = yield* engine.getSession({ session })
+        yield* engine.trustSession({ session, hash: trust.hash })
+        const asked = yield* askedAtLeast(1)
+        yield* settle
+        return { reloaded, kept, asked, lost: yield* rb.block("lost") }
+      }),
+    )
+    expect(seen.reloaded).toEqual({ _tag: "Reloaded" })
+    expect(seen.kept.status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(seen.asked).toEqual(["https://example.com/acme/lost.git"])
+    expect(seen.lost.status).toEqual({ _tag: "Idle" })
+    expect(seen.lost.gone).toEqual({
+      heading: "This block's repository is gone",
+      message: `Nothing is at ${made}.`,
+    })
+  })
+
   it("keeps a run that started, or a reset, before the check answered: the answer is about a run the block no longer has", async () => {
     const { on } = machineWithDisk(
       [
