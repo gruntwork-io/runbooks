@@ -8,13 +8,18 @@ import {
   cliPassed,
   fixturesIn,
   linesOutside,
+  NO_TOY,
   passedIn,
   putToyIn,
   type RegistryLine,
   registryLines,
   registryLinesOf,
   takeOutToy,
+  type ToyBlock,
   toyIn,
+  toyOf,
+  TOYS,
+  uncovered,
   UNIT_TESTS,
   windowFaults,
   withLine,
@@ -81,6 +86,119 @@ describe("the toy block", () => {
       "blocks/views.ts",
     ])
     expect(fixturesIn(numstat, "blocks/toy/")).toEqual(["blocks/toy/testdata/says"])
+  })
+})
+
+describe("the toy blocks", () => {
+  it("are of each block class the contract has, but those NO_TOY names with why, and one is a task that names another block and gives outputs", () => {
+    expect(uncovered(TOYS)).toEqual([])
+    expect(Object.values(NO_TOY).filter((why) => why.trim() === "")).toEqual([])
+  })
+})
+
+describe("what the toys leave unproven", () => {
+  const toy = (overrides: Partial<ToyBlock>): ToyBlock => ({
+    folder: "blocks/toy/",
+    tag: "Toy",
+    class: "task",
+    namesABlock: false,
+    givesOutputs: true,
+    ...overrides,
+  })
+  const ofEachClass = [
+    toy({ class: "display", givesOutputs: false }),
+    toy({ class: "form" }),
+    toy({ class: "credential" }),
+    toy({ namesABlock: true }),
+  ]
+
+  it("is nothing when there is a toy of each class, and a task that names a block and gives outputs", () => {
+    expect(uncovered(ofEachClass, {})).toEqual([])
+  })
+
+  it("names each class with no toy, and no class NO_TOY names", () => {
+    const tasks = ofEachClass.filter(({ class: of }) => of === "task")
+    expect(uncovered(tasks, {})).toEqual(["display", "form", "credential"])
+    expect(uncovered(tasks, { form: "why" })).toEqual(["display", "credential"])
+  })
+
+  it("asks for a task that both names a block and gives outputs, not a block of another class that does", () => {
+    const missing = "a task that names another block and gives outputs"
+    const others = ofEachClass.filter(({ class: of }) => of !== "task")
+    expect(uncovered([...others, toy({ namesABlock: true, givesOutputs: false })], {})).toEqual([
+      missing,
+    ])
+    expect(uncovered([...others, toy({ namesABlock: false })], {})).toEqual([missing])
+    expect(uncovered([...others, toy({}), toy({ class: "form", namesABlock: true })], {})).toEqual([
+      missing,
+    ])
+  })
+})
+
+describe("a toy's patch, read", () => {
+  /** A patch that adds blocks/<folder>/block.ts with `body` for its lines. */
+  const patchOf = (folder: string, body: ReadonlyArray<string>): string =>
+    [
+      `diff --git a/blocks/${folder}/block.ts b/blocks/${folder}/block.ts`,
+      "new file mode 100644",
+      "--- /dev/null",
+      `+++ b/blocks/${folder}/block.ts`,
+      `@@ -0,0 +1,${body.length} @@`,
+      ...body.map((line) => `+${line}`),
+      "",
+    ].join("\n")
+
+  it("is the toy that the one patch in this tree adds", () => {
+    expect(toyOf(readFileSync(PATCH, "utf8"))).toEqual({
+      folder: "blocks/toy/",
+      tag: "Toy",
+      class: "task",
+      namesABlock: false,
+      givesOutputs: true,
+    })
+  })
+
+  it("reads a block's tag, class, references and outputs from their lines", () => {
+    const body = [
+      "const Props = Schema.Struct({",
+      "  field: Schema.NonEmptyString,",
+      "})",
+      "export const reader = defineForm({",
+      '  name: "Reader",',
+      '  class: "form",',
+      '  references: { from: "run" },',
+      "  outputs: (p) => ({ value: { field: p.field } }),",
+      "})",
+    ]
+    expect(toyOf(patchOf("reader", body))).toEqual({
+      folder: "blocks/reader/",
+      tag: "Reader",
+      class: "form",
+      namesABlock: true,
+      givesOutputs: true,
+    })
+    const display = body.filter((line) => !line.startsWith("  outputs:"))
+    expect(
+      toyOf(
+        patchOf(
+          "reader",
+          display.map((line) => line.replace('"form"', '"display"')),
+        ),
+      ),
+    ).toMatchObject({
+      class: "display",
+      givesOutputs: false,
+    })
+  })
+
+  it("refuses a patch with no block.ts, a block.ts without its class, or a class the contract lacks", () => {
+    expect(() => toyOf("")).toThrow("this one adds 0")
+    expect(() => toyOf(patchOf("bare", ['  name: "Bare",', "  references: {},"]))).toThrow(
+      "no line `  class: ...,`",
+    )
+    expect(() =>
+      toyOf(patchOf("odd", ['  name: "Odd",', '  class: "widget",', "  references: {},"])),
+    ).toThrow("not a block class")
   })
 })
 

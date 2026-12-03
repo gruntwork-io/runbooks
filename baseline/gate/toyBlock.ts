@@ -31,7 +31,8 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
+import { BlockClass } from "@runbooks/blocks-core/contract"
 import { TestReport } from "@runbooks/cli/contract"
 import { describeVerdict, testFilesOf, type Verdict, verdictOf, verdictPassed } from "./fixtures.ts"
 
@@ -56,6 +57,100 @@ export const UNIT_TESTS = [
 
 /** The most lines a block may add outside its folder: its line in each of the registry's two files, the view map's only if it has a view. */
 export const REGISTRY_LINES = 2
+
+/**
+ * A toy block, as its patch's block.ts declares it: its folder, its tag,
+ * its class, whether its `references` lists a prop, so it names another
+ * block, and whether its `outputs` gives any.
+ */
+export interface ToyBlock {
+  readonly folder: string
+  readonly tag: string
+  readonly class: BlockClass
+  readonly namesABlock: boolean
+  readonly givesOutputs: boolean
+}
+
+/** The lines `patch` adds to `file`, each without its "+", in order. */
+function linesAddedTo(patch: string, file: string): ReadonlyArray<string> {
+  const added: string[] = []
+  let at: string | undefined
+  for (const text of patch.split("\n")) {
+    const header = /^diff --git a\/\S+ b\/(\S+)$/u.exec(text)
+    if (header) at = header[1]
+    else if (at === file && text.startsWith("+") && !text.startsWith("+++"))
+      added.push(text.slice(1))
+  }
+  return added
+}
+
+/**
+ * `patch`'s toy block, read from the block.ts it adds, as oxfmt writes it:
+ * each of `name`, `class`, `references` and, but in a display block,
+ * `outputs`, a property of the block on a line of its own. A patch that
+ * adds no block.ts, or more than one, or whose block.ts doesn't say one of
+ * these so, throws, naming what it lacks.
+ */
+export function toyOf(patch: string): ToyBlock {
+  const files = [...patch.matchAll(/^diff --git a\/\S+ b\/(blocks\/[^/]+\/)block\.ts$/gmu)].map(
+    ([, folder = ""]) => folder,
+  )
+  const [folder] = files
+  if (folder === undefined || files.length > 1)
+    throw new Error(`A toy's patch adds one blocks/<name>/block.ts; this one adds ${files.length}`)
+  const lines = linesAddedTo(patch, `${folder}block.ts`)
+  const property = (name: string): string | undefined => {
+    const found = lines.flatMap((line) => {
+      const value = new RegExp(`^ {2}${name}: (.+?),?$`, "u").exec(line)?.[1]
+      return value === undefined ? [] : [value]
+    })
+    if (found.length > 1) throw new Error(`${folder}block.ts has ${found.length} lines of ${name}`)
+    return found[0]
+  }
+  const needed = (name: string): string => {
+    const value = property(name)
+    if (value === undefined)
+      throw new Error(`${folder}block.ts has no line \`  ${name}: ...,\` of its own`)
+    return value
+  }
+  const tag = /^"(\w+)"$/u.exec(needed("name"))?.[1]
+  if (tag === undefined) throw new Error(`${folder}block.ts's name is not a string literal`)
+  const decoded = Schema.decodeUnknownOption(BlockClass)(/^"(\w+)"$/u.exec(needed("class"))?.[1])
+  if (Option.isNone(decoded)) throw new Error(`${folder}block.ts's class is not a block class`)
+  const outputs = property("outputs")
+  return {
+    folder,
+    tag,
+    class: decoded.value,
+    namesABlock: needed("references") !== "{}",
+    givesOutputs: outputs !== undefined && outputs !== "() => ({})",
+  }
+}
+
+/**
+ * The classes the gate has no toy of, each with why: a block of it needs
+ * more than its folder and the registry's lines.
+ */
+export const NO_TOY: Readonly<Partial<Record<BlockClass, string>>> = {}
+
+/** The toys the gate adds: the patch's. */
+export const TOYS: ReadonlyArray<ToyBlock> = [toyOf(readFileSync(PATCH, "utf8"))]
+
+/**
+ * What `toys` leave unproven: each class the contract has with no toy, but
+ * those `noToy` names, and a task that names another block and gives
+ * outputs, if no toy is one.
+ */
+export function uncovered(
+  toys: ReadonlyArray<ToyBlock>,
+  noToy: Readonly<Partial<Record<BlockClass, string>>> = NO_TOY,
+): ReadonlyArray<string> {
+  const classes = BlockClass.literals.filter(
+    (each) => !Object.hasOwn(noToy, each) && !toys.some((toy) => toy.class === each),
+  )
+  const reads = toys.some((toy) => toy.class === "task" && toy.namesABlock && toy.givesOutputs)
+  return reads ? classes : [...classes, "a task that names another block and gives outputs"]
+}
 
 /** Of `git apply --numstat`'s lines, the files outside `folder` the patch adds lines to, and how many. */
 export function linesOutside(
