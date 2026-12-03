@@ -1,6 +1,7 @@
 /**
  * The hint AwsAuth, AzureAuth and GoogleAuth show above their sign-in form, ahead of
- * "Check again". GitAuth writes its own, which names its CLI's login command.
+ * "Check again". GitAuth writes its own, which names its CLI's login command
+ * and gives the same sign-in-failed hint.
  *
  * - `invalidDetected`: detection found credentials that don't validate (the
  *   warning above the form says which).
