@@ -128,6 +128,7 @@ Its run gets the Azure variables the sign-in holds, of these:
 | `AZURE_TENANT_ID` | The tenant |
 | `AZURE_SUBSCRIPTION_ID`, `ARM_SUBSCRIPTION_ID` | The subscription, when there is one |
 | `ARM_USE_CLI` | `true`, unless the sign-in is a service principal with a client secret: `azurerm` and `azuread` use the Azure CLI's sign-in |
+| `ARM_ENVIRONMENT` | The cloud the sign-in is in, as `az cloud show` names it after signing in: `public` or `usgovernment`. The `azurerm`, `azuread` and `azapi` providers and the `azurerm` state backend read it. Not set for a cloud the block can't name, such as Azure China |
 | `ARM_CLIENT_ID`, `AZURE_CLIENT_ID` | A service principal's client (app) ID |
 | `ARM_CLIENT_SECRET`, `AZURE_CLIENT_SECRET`, `ARM_TENANT_ID` | A service principal's client secret, and the tenant, for a sign-in with one |
 | `AZURE_CLIENT_CERTIFICATE_PATH` | A copy of a service principal's certificate, for a sign-in with one. `azurerm` reads certificates only as PKCS#12, so it uses the Azure CLI's sign-in |
@@ -336,6 +337,7 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 
 ## Changes from earlier versions
 
+- A run gets `ARM_ENVIRONMENT`, the sign-in's cloud. See [Giving blocks the sign-in](#giving-blocks-the-sign-in).
 - In a runbook test, a step that expects `skip` looks for a login, and fails when the block finds one. It skipped the block without looking. See [Testing](#testing).
 - A service principal signs in with a federated token, typed in the **Service Principal** tab or found in the environment. See [Workload identity federation](#workload-identity-federation). Earlier versions took a client secret or a certificate only.
 - `methods` chooses the tabs the block shows. Earlier versions showed all three.

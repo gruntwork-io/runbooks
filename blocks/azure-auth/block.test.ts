@@ -193,6 +193,7 @@ describe("AzureAuth's request", () => {
       "ARM_TENANT_ID",
       "ARM_SUBSCRIPTION_ID",
       "ARM_USE_CLI",
+      "ARM_ENVIRONMENT",
       "ARM_CLIENT_ID",
       "ARM_CLIENT_SECRET",
       "ARM_CLIENT_CERTIFICATE_PATH",
