@@ -1917,6 +1917,26 @@ describe("a clone", () => {
     expect(left).toBe(true)
   })
 
+  it("says that a failed clone it can't remove is still there, whatever failed it", async () => {
+    const [ended, working] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="https://github.com/acme/missing.git" />`,
+      (s) => Effect.all([s.run("c"), Effect.succeed(s.working)]),
+      REMOTE,
+      {
+        served: (fs) => ({
+          rm: (at, options) =>
+            at.endsWith("/missing")
+              ? Effect.fail(new FileWriteError({ path: at, cause: new Error("EBUSY") }))
+              : fs.rm(at, options),
+        }),
+      },
+    )
+    expect(messageOf(ended)).toStartWith("git could not clone https://github.com/acme/missing.git")
+    expect(messageOf(ended)).toEndWith(
+      ` Runbooks could not remove ${working}/missing, so it is still there, in whole or in part: EBUSY. Delete it yourself.`,
+    )
+  })
+
   it(`with Use existing takes a checkout of more than ${CLONE_MAX_FILES.toLocaleString("en-US")} files and folders: it measures only what it clones`, async () => {
     const [ended, spawns] = await withSession(
       `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,

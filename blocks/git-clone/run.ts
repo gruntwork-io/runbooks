@@ -31,7 +31,9 @@
  *   CLONE_DEADLINE_MS.
  * - Either way, a repository with no commits fails the run, and a folder
  *   the run made is removed unless the run ends well: a failed, cancelled
- *   or timed-out clone, or one past a bound, leaves nothing to replace.
+ *   or timed-out clone, or one past a bound, leaves nothing to replace. A
+ *   failed clone's folder is removed before the run fails, so a folder
+ *   that can't be removed is named in the failure (`removedAfter`).
  * - A resumed session checks that the repository a done run made or took
  *   is still a checkout there (`checkResumed`), with the git a local
  *   checkout's run starts.
@@ -490,17 +492,45 @@ const madeAnew = (folder: string, working: string) =>
   })
 
 /**
- * Deletes `folder` when the run's scope closes, unless `kept` says the run
- * ended well, as `deleteCheckout` deletes. The run made it (`madeAnew`)
- * just before, so it deletes only what this run made. It runs after the
- * git the run started has stopped, since the scope releases what it
- * acquired last first.
+ * Deletes `folder` when the run's scope closes, unless `settled` says the
+ * run kept it, having ended well, or removed it as it failed
+ * (`removedAfter`): what a cancelled or timed-out run made, which no
+ * message can tell of. It deletes as `deleteCheckout` does. The run made it
+ * (`madeAnew`) just before, so it deletes only what this run made. It runs
+ * after the git the run started has stopped, since the scope releases what
+ * it acquired last first.
  */
-const removeUnlessKept = (folder: string, working: string, kept: Ref.Ref<boolean>) =>
+const removeUnlessSettled = (folder: string, working: string, settled: Ref.Ref<boolean>) =>
   Effect.addFinalizer(() =>
-    Effect.flatMap(Ref.get(kept), (keep) =>
-      keep ? Effect.void : Effect.ignore(deleteCheckout(folder, working)),
+    Effect.flatMap(Ref.get(settled), (isSettled) =>
+      isSettled ? Effect.void : Effect.ignore(deleteCheckout(folder, working)),
     ),
+  )
+
+/**
+ * Fails with `error`, a clone's failure, once `folder`, the folder the run
+ * made, is deleted as `deleteCheckout` deletes it. The stream that failed
+ * has released what it acquired by then, so its git has stopped. A folder
+ * that can't be deleted is still there, in whole or in part, so the
+ * message goes on to say so, where, and why, for the person to delete it.
+ */
+const removedAfter = (error: TaskFailed, folder: string, working: string) =>
+  deleteCheckoutInside(folder, working).pipe(
+    Effect.catch((refused) => {
+      const why =
+        refused._tag === "PathTraversalError"
+          ? `it now leads out of ${working} through a symbolic link, or the links on its way can't be followed`
+          : refused._tag === "GitAsideError"
+            ? `its .git, which goes first, could not be moved aside: ${errorMessage(refused.cause)}`
+            : errorMessage(refused.cause)
+      return Effect.fail(
+        new TaskFailed({
+          message: `${error.message} Runbooks could not remove ${folder}, so it is still there, in whole or in part: ${why}. Delete it yourself.`,
+          ...(error.exitCode === undefined ? {} : { exitCode: error.exitCode }),
+        }),
+      )
+    }),
+    Effect.andThen(Effect.fail(error)),
   )
 
 const clone = (
@@ -577,9 +607,9 @@ const clone = (
       // config names (cli.test plants one of each), but `remote.<name>.uploadpack` to fetch what
       // a partial clone lacks on a git without CVE-2024-32004's fix: isPartialClone refuses a
       // partial clone, and checkedOut a checkout another user owns.
-      const kept = yield* Ref.make(false)
+      const settled = yield* Ref.make(false)
       yield* madeAnew(folder, input.roots.working)
-      yield* removeUnlessKept(folder, input.roots.working, kept)
+      yield* removeUnlessSettled(folder, input.roots.working, settled)
 
       const cloned = Stream.concat(
         Stream.make(
@@ -667,7 +697,7 @@ const clone = (
           }
           const files = yield* trackedFiles(folder, env)
           const branch = yield* branchCheckedOut(folder, env)
-          yield* Ref.set(kept, true)
+          yield* Ref.set(settled, true)
           return Stream.fromIterable([
             log(`Clone complete${counted(files)}.`),
             ...outputEvents({ clone_path: folder, ...ownerAndName(url), org_id: "", repo_id: "" }),
@@ -675,7 +705,12 @@ const clone = (
           ])
         }),
       )
-      return Stream.concat(watched, done)
+      // A clone that fails is removed before the run says why, so the message can say so if not.
+      return Stream.catch(Stream.concat(watched, done), (error) =>
+        Stream.fromEffect(
+          Effect.andThen(Ref.set(settled, true), removedAfter(error, folder, input.roots.working)),
+        ),
+      )
     }),
   )
 
