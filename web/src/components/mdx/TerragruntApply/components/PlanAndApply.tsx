@@ -476,6 +476,8 @@ interface PlanAndApplyProps {
   outputs: readonly TfModuleOutput[]
   /** What the preflight found, shown above the plan. */
   preflight: ReactNode
+  /** Whether the last preflight stopped a plan, so it shows even under an apply. */
+  preflightStopped?: boolean
   /** Whether the preflight is running or waits on the user, so there's no plan to start. */
   holding: boolean
   /** Runs the preflight, then the plan. */
@@ -512,6 +514,7 @@ export function PlanAndApply({
   status,
   outputs,
   preflight,
+  preflightStopped = false,
   holding,
   onPlan,
   onApply,
@@ -587,7 +590,7 @@ export function PlanAndApply({
         </div>
       )}
 
-      {phase.kind !== "applied" && preflight}
+      {(phase.kind !== "applied" || preflightStopped) && preflight}
 
       {phase.kind === "idle" && (
         <div className="space-y-3">
