@@ -133,20 +133,23 @@ const sessionsOf = async (answers: Answers = {}, shown: SessionSummary | null = 
   const engine = await clientOf(main)
   const opened: SessionId[] = []
   const requests = makeSessionRequests()
-  render(
+  const showing = (session: SessionSummary | undefined) => (
     <Sessions
       engine={engine}
-      current={shown ?? undefined}
-      onOpened={(session) => opened.push(session)}
+      current={session}
+      onOpened={(next) => opened.push(next)}
       requests={requests}
-    />,
+    />
   )
+  const { rerender } = render(showing(shown ?? undefined))
   /** Opens the dialog, as File > Switch Session… does, and waits for its list. */
   const open = async () => {
     act(() => requests.switchSession())
     await within(dialog()).findByText("brave-badger")
   }
-  return { main, opened, requests, open }
+  /** Has the window show `session`, as it does once it asks again after a switch or a reset. */
+  const show = (session: SessionSummary) => rerender(showing(session))
+  return { main, opened, requests, open, show }
 }
 
 const asked = (main: FakeMain, tag: string) =>
@@ -702,6 +705,96 @@ describe("Reset Session", () => {
     await user.click(screen.getByRole("button", { name: "Dismiss" }))
     expect(screen.queryByRole("alert")).toBeNull()
     expect(opened).toEqual([])
+  })
+
+  it("sends one reset at a time: Reset Session again before the window shows the new session does nothing, and says nothing", async () => {
+    let open: string = SHOWN
+    const fresh = [FRESH, OTHER2]
+    let answer: (() => void) | undefined
+    const { main, opened, requests, show } = await sessionsOf({
+      // As the engine does, it refuses a reset of a session that is not open, or that
+      // another reset is replacing.
+      ResetSession: (payload) => {
+        const { session } = payload as { session: string }
+        if (session !== open || answer !== undefined)
+          return fails({ _tag: "UnknownSession", session })
+        return new Promise((resolve) => {
+          answer = () => {
+            answer = undefined
+            open = fresh.shift()!
+            resolve(openedAs(open))
+          }
+        })
+      },
+    })
+    // A double click on Start new session.
+    act(() => requests.resetSession())
+    act(() => requests.resetSession())
+    await waitFor(() => expect(answer).toBeDefined())
+    // Again while the engine starts the new session.
+    act(() => requests.resetSession())
+    await nothingFollows()
+    act(() => answer?.())
+    await waitFor(() => expect(opened).toEqual([FRESH]))
+    // Again before the window has asked what is shown now.
+    act(() => requests.resetSession())
+    await nothingFollows()
+    expect(screen.queryByRole("alert")?.textContent).toBeUndefined()
+    expect(asked(main, "ResetSession")).toEqual([{ session: SHOWN }])
+    // Once the window shows the new session, Reset Session starts that one over.
+    show({ ...current, session: FRESH })
+    act(() => requests.resetSession())
+    await waitFor(() => expect(answer).toBeDefined())
+    act(() => answer?.())
+    await waitFor(() => expect(opened).toEqual([FRESH, OTHER2]))
+    expect(asked(main, "ResetSession")).toEqual([{ session: SHOWN }, { session: FRESH }])
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("does nothing while a switch replaces the shown session", async () => {
+    const user = userEvent.setup()
+    let answer: (() => void) | undefined
+    const { main, opened, open, requests } = await sessionsOf({
+      ResumeSession: (payload) =>
+        new Promise((resolve) => {
+          answer = () => resolve(openedAs((payload as { session: string }).session))
+        }),
+      // As the engine does, it refuses a reset of the session a switch is replacing.
+      ResetSession: () => fails({ _tag: "UnknownSession", session: SHOWN }),
+    })
+    await open()
+    await user.click(row("calm-cedar"))
+    await waitFor(() => expect(answer).toBeDefined())
+    act(() => requests.resetSession())
+    await nothingFollows()
+    act(() => answer?.())
+    await waitFor(() => expect(opened).toEqual([OTHER]))
+    await nothingFollows()
+    expect(screen.queryByRole("alert")?.textContent).toBeUndefined()
+    expect(asked(main, "ResetSession")).toEqual([])
+  })
+
+  it("opens no session from the list while a reset replaces the shown one", async () => {
+    const user = userEvent.setup()
+    let answer: (() => void) | undefined
+    const { main, opened, open, requests } = await sessionsOf({
+      ResetSession: () =>
+        new Promise((resolve) => {
+          answer = () => resolve(openedAs(FRESH))
+        }),
+      // As the engine does, it refuses a switch from the session a reset is replacing.
+      ResumeSession: () => fails({ _tag: "UnknownSession", session: SHOWN }),
+    })
+    await open()
+    act(() => requests.resetSession())
+    await waitFor(() => expect(answer).toBeDefined())
+    await user.click(row("calm-cedar"))
+    await nothingFollows()
+    act(() => answer?.())
+    await waitFor(() => expect(opened).toEqual([FRESH]))
+    await nothingFollows()
+    expect(within(dialog()).queryByRole("alert")?.textContent).toBeUndefined()
+    expect(asked(main, "ResumeSession")).toEqual([])
   })
 
   it("asks nothing with no session shown", async () => {
