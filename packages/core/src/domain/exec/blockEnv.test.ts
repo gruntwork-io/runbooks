@@ -6,6 +6,7 @@ import * as nodePath from "node:path"
 import {
   exportLines,
   MAX_SHELL_WORD,
+  namedWord,
   parseBlockEnv,
   sameBlockEnv,
   shellPath,
@@ -287,5 +288,12 @@ describe("a word of a command a person pastes", () => {
     expect(unsafeShellWord("a".repeat(4097))).toBe(
       "it is 4097 characters long, over the 4096 a command copied by hand takes",
     )
+  })
+
+  // Review of #1772, round 2, finding 4: no test held a default-ignorable character that is neither control nor format.
+  it("names a word it leaves out with each character a terminal or the window may hide marked, a default-ignorable one too", () => {
+    expect(namedWord("a\u3164b\u034Fc\uFE00d", 40)).toBe("a<U+3164>b<U+034F>c<U+FE00>d")
+    expect(namedWord("\u202Eevil\u0001", 40)).toBe("<U+202E>evil<U+0001>")
+    expect(namedWord("x".repeat(41), 40)).toBe(`${"x".repeat(40)}…`)
   })
 })
