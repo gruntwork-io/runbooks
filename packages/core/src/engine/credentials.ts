@@ -114,7 +114,7 @@ import {
   type MethodView,
   providerWords,
   TRANSITIONS,
-  withMessage,
+  withWords,
 } from "../credential/lifecycle.ts"
 import type {
   Constraints,
@@ -138,6 +138,7 @@ import type { SavedCredential } from "./sessionStore.ts"
 import type { CredentialHandle } from "./env.ts"
 import { redactSecrets, secretValues } from "../domain/vcs/redact.ts"
 import { markedInvisible } from "../document/invisible.ts"
+import { cutText } from "../cut-text.ts"
 import { type Held, hold, redacted } from "./held.ts"
 import type { ActResult, EngineEvent, Origin } from "./protocol.ts"
 
@@ -546,9 +547,68 @@ const shownWords = (text: string, secrets: ReadonlyArray<string>): string =>
 const refusedWords = (text: string, secrets: ReadonlyArray<string>): string =>
   markedInvisible(shownWords(text, secrets))
 
-/** `error` with its message as every client gets it (`shownWords`). */
+/** The most names of what a login lacks that a block's state keeps; the rest are counted. */
+export const MAX_UNMET_NAMES = 20
+
+/** The most of each such name it keeps, in UTF-16 code units, before an ellipsis. */
+export const MAX_UNMET_NAME = 200
+
+type Unmet = NonNullable<CredentialError["unmet"]>
+
+/**
+ * What a login lacks as every client gets it: at most MAX_UNMET_NAMES
+ * scopes and roles, the rest counted in a last "and 3 more", each name
+ * redacted of `secrets` and cut to MAX_UNMET_NAME. The names come from the
+ * provider, and from the author's `scopes` or `requiredRoles`: one name a
+ * megabyte long, or many, would make a block's state, and an agent's
+ * `get_block`, too large. Only the names a client shows are kept.
+ */
+const shownUnmet = (unmet: Unmet, secrets: ReadonlyArray<string>): Unmet => {
+  const name = (text: string) => {
+    const whole = redactSecrets(text, secrets)
+    const kept = cutText(whole, MAX_UNMET_NAME)
+    return kept.length < whole.length ? `${kept}…` : kept
+  }
+  let room = MAX_UNMET_NAMES
+  let more = 0
+  const kept = unmet.flatMap((requirement): Array<Unmet[number]> => {
+    const all = requirement.kind === "scopes" ? requirement.scopes : requirement.roles
+    const taken = Math.min(room, all.length)
+    room -= taken
+    more += all.length - taken
+    if (taken === 0) return []
+    return requirement.kind === "scopes"
+      ? [{ kind: "scopes" as const, scopes: requirement.scopes.slice(0, taken).map(name) }]
+      : [
+          {
+            kind: "roles" as const,
+            roles: requirement.roles
+              .slice(0, taken)
+              .map(({ role, scope }) =>
+                scope === undefined
+                  ? { role: name(role) }
+                  : { role: name(role), scope: name(scope) },
+              ),
+          },
+        ]
+  })
+  const last = kept.at(-1)
+  if (more === 0 || last === undefined) return kept
+  const counted = `and ${more} more`
+  return [
+    ...kept.slice(0, -1),
+    last.kind === "scopes"
+      ? { ...last, scopes: [...last.scopes, counted] }
+      : { ...last, roles: [...last.roles, { role: counted }] },
+  ]
+}
+
+/** `error` with the provider's words in it as every client gets them (`shownWords`, `shownUnmet`). */
 const shownError = (error: CredentialError, secrets: ReadonlyArray<string>): CredentialError =>
-  withMessage(error, shownWords(error.message, secrets))
+  withWords(error, {
+    message: shownWords(error.message, secrets),
+    ...(error.unmet === undefined ? {} : { unmet: shownUnmet(error.unmet, secrets) }),
+  })
 
 /**
  * `next` with the provider's words in it as every client gets them
@@ -573,7 +633,11 @@ function providerWordsIn(next: Move, secrets: ReadonlyArray<string>): Move {
     case "Unavailable":
       return { ...next, error: errorShown(next.error) }
     case "RequirementNotMet":
-      return next.message === undefined ? next : { ...next, message: words(next.message) }
+      return {
+        ...next,
+        unmet: shownUnmet(next.unmet, secrets),
+        ...(next.message === undefined ? {} : { message: words(next.message) }),
+      }
     case "Detecting":
     case "Found":
     case "Confirming":

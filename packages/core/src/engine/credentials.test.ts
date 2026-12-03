@@ -67,6 +67,8 @@ import {
   makeCredentials,
   PROVIDER_CALL_TIMEOUT_MILLIS,
   SIGN_IN_TIMEOUT_MILLIS,
+  MAX_UNMET_NAME,
+  MAX_UNMET_NAMES,
 } from "./credentials.ts"
 import { Engine } from "./engine.ts"
 import {
@@ -1806,6 +1808,44 @@ describe("walking a credential block's detection sources in order", () => {
         }),
     )
     expect(askedOf("cloud")).toEqual(["env", "keys"])
+  })
+
+  // Review of #1773, round 3, N3: a 1,040,000-character scope made get_block 2,080,468 characters.
+  it("keeps at most MAX_UNMET_NAMES of what a login lacks, each redacted and cut, and counts the rest", async () => {
+    const TOKEN = "tok-unmet-SECRET-0042"
+    const huge = `${TOKEN}${"s".repeat(1_040_000)}`
+    const others = Array.from({ length: 24 }, (_, at) => `scope${at + 1}`)
+    let state: unknown
+    await withCloud(
+      '<CloudLogin id="cloud" scopes={["repo"]} sources={["env"]} />',
+      {
+        cloud: cloud({
+          detect: () =>
+            Effect.fail(
+              credentialError("requirementNotMet", "Lacks scopes.", {
+                unmet: [
+                  { kind: "scopes", scopes: [huge, ...others] },
+                  { kind: "roles", roles: [{ role: "Owner", scope: "/" }] },
+                ],
+              }),
+            ),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          state = yield* rb.until("cloud", "RequirementNotMet")
+        }),
+      { processEnvironment: { CLOUD_TOKEN: TOKEN } },
+    )
+    const first = `[REDACTED]${"s".repeat(MAX_UNMET_NAME - "[REDACTED]".length)}…`
+    expect(state).toMatchObject({
+      _tag: "RequirementNotMet",
+      // 20 of the 26 names; the five other scopes and the role are counted.
+      unmet: [
+        { kind: "scopes", scopes: [first, ...others.slice(0, MAX_UNMET_NAMES - 1), "and 6 more"] },
+      ],
+    })
+    expect(JSON.stringify(state).length).toBeLessThan(MAX_UNMET_NAMES * (MAX_UNMET_NAME + 10) + 500)
   })
 
   it("is RequirementNotMet with what the first source's login lacks, when no source's login meets what the block requires", async () => {
