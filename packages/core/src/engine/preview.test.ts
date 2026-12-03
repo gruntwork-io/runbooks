@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Fiber, Layer, Option, Schema, Stream } from "effect"
+import { Effect, Fiber, Latch, Layer, Option, Schema, Stream } from "effect"
+import { TestClock } from "effect/testing"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import { RenderError } from "../errors/index.ts"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
@@ -55,16 +56,18 @@ const fakeRender = (template: string, variables: Readonly<Record<string, unknown
  * `render` (`fakeRender` by default), each call noted in `calls`. Within
  * the bounds the engine gives, as the WASM runtime does (NodeWasmRuntime),
  * a render past the time limit is stopped, and a text is cut to the most
- * characters given back, with its whole length.
+ * characters given back, with its whole length. With `testClock`, time
+ * moves only when the test moves it.
  */
 const withPreviews = <A, E>(
   runbook: string,
-  program: (calls: Call[]) => Effect.Effect<A, E, Engine | Caller>,
+  program: (calls: Call[]) => Effect.Effect<A, E, Engine | Caller | FileSystem>,
   render: (
     template: string,
     variables: Readonly<Record<string, unknown>>,
   ) => Effect.Effect<string, RenderError> = (template, variables) =>
     Effect.sync(() => fakeRender(template, variables)),
+  { testClock = false }: { readonly testClock?: boolean } = {},
 ): Promise<A> => {
   const calls: Call[] = []
   const noted: RenderPreview = (template, variables, bounds) =>
@@ -113,9 +116,23 @@ const withPreviews = <A, E>(
       ),
       Effect.provide(Layer.succeed(FileSystem, testFileSystem({ [RUNBOOK]: runbook }))),
       Effect.provideService(Caller, { origin: "person" }),
+      testClock ? Effect.provide(TestClock.layer()) : (effect) => effect,
     ),
   )
 }
+
+/** Renders as `fakeRender` does, once `gate` is open. */
+const heldBy =
+  (gate: Latch.Latch) => (template: string, variables: Readonly<Record<string, unknown>>) =>
+    Effect.andThen(
+      gate.await,
+      Effect.sync(() => fakeRender(template, variables)),
+    )
+
+/** Lets every fiber the step before forked or woke run until it waits, as the test clock stands. */
+const settle = Effect.gen(function* () {
+  for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow
+})
 
 /** What `get` gives once `done` holds of it, polling each millisecond. Dies after five seconds. */
 const eventually = <A, E, R>(get: Effect.Effect<A, E, R>, done: (got: A) => boolean) =>
@@ -131,6 +148,7 @@ const eventually = <A, E, R>(get: Effect.Effect<A, E, R>, done: (got: A) => bool
 const commandsFor = (view: SessionView) =>
   Effect.gen(function* () {
     const engine = yield* Engine
+    const files = yield* FileSystem
     const { session } = view
     const target = (block: string) => ({ session, block: blockId(block) })
     /** The preview of the block at `index`, as the session sends it. */
@@ -153,6 +171,9 @@ const commandsFor = (view: SessionView) =>
         eventually(preview(index), done),
       record: Effect.forkChild(Stream.runCollect(engine.events({ session }))),
       close: engine.closeSession({ session }),
+      /** Saves `text` as the runbook, then reloads the session as its watcher would. */
+      reload: (text: string) =>
+        Effect.andThen(files.writeFile(RUNBOOK, text), engine.reloadRunbook(session, "read")),
     }
   })
 
@@ -483,6 +504,270 @@ describe("a block's preview", () => {
           expect(shown).toEqual(["Rendering", "Failed"])
         }),
       () => Effect.fail(new RenderError({ message: 'function "bad" not defined' })),
+    )
+  })
+
+  it("shows each block its own preview once a reload moves blocks, never the one another block at its place had", async () => {
+    await withPreviews(
+      snippet('id="one" file="one.txt"', "ONE"),
+      () =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* rb.previewOnce(0, isRendered("ONE"))
+          // A new block first, whose render never ends, so `one` moves to place 1.
+          yield* (yield* FileSystem).writeFile(
+            RUNBOOK,
+            [
+              snippet('id="two" file="two.txt"', "TWO"),
+              snippet('id="one" file="one.txt"', "ONE"),
+            ].join("\n\n"),
+          )
+          expect(yield* (yield* Engine).reloadRunbook(rb.session, "read")).toEqual({
+            _tag: "Reloaded",
+          })
+          expect(yield* rb.preview(0)).toEqual({ _tag: "Rendering", file: "two.txt" })
+          // `one` keeps what it showed, at its new place.
+          expect(yield* rb.preview(1)).toEqual(rendered("one.txt", "ONE"))
+        }),
+      (template, variables) =>
+        template === "TWO" ? Effect.never : Effect.sync(() => fakeRender(template, variables)),
+    )
+  })
+
+  it("renders again for a block a reload puts at a place whose last block asked for the same render", async () => {
+    await withPreviews(
+      [snippet('id="a" file="x.txt"', "SAME"), snippet('id="b" file="x.txt"', "B")].join("\n\n"),
+      () =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* rb.previewOnce(0, isRendered("SAME"))
+          yield* rb.previewOnce(1, isRendered("B"))
+          // `a` goes, and `b`, now first, asks for what `a` asked for there.
+          yield* (yield* FileSystem).writeFile(RUNBOOK, snippet('id="b" file="x.txt"', "SAME"))
+          expect(yield* (yield* Engine).reloadRunbook(rb.session, "read")).toEqual({
+            _tag: "Reloaded",
+          })
+          expect(yield* rb.previewOnce(0, isRendered("SAME"))).toEqual(rendered("x.txt", "SAME"))
+        }),
+    )
+  })
+
+  it("renders at its new place a block a reload moves while its render runs: that render is for its old place", async () => {
+    const gate = Latch.makeUnsafe(false)
+    await withPreviews(
+      [snippet('id="a" file="a.txt"', "AAA"), snippet('id="b" file="b.txt"', "BBB")].join("\n\n"),
+      (calls) =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* eventually(
+            Effect.sync(() => calls.length),
+            (asked) => asked === 2,
+          )
+          // `n` takes `a`'s place and `b` goes, while both renders wait.
+          expect(
+            yield* rb.reload(
+              [snippet('id="n" file="n.txt"', "NNN"), snippet('id="a" file="a.txt"', "AAA")].join(
+                "\n\n",
+              ),
+            ),
+          ).toEqual({ _tag: "Reloaded" })
+          yield* gate.open
+          expect(yield* rb.previewOnce(1, isRendered("AAA"))).toEqual(rendered("a.txt", "AAA"))
+          expect(yield* rb.previewOnce(0, isRendered("NNN"))).toEqual(rendered("n.txt", "NNN"))
+        }),
+      heldBy(gate),
+    )
+  })
+
+  it("never shows at a block's place what a render another block left running there gives", async () => {
+    const gate = Latch.makeUnsafe(false)
+    const a = snippet('id="a" file="a.txt"', "AAA")
+    const c = snippet('id="c" file="c.txt"', "CCC")
+    await withPreviews(
+      [a, c].join("\n\n"),
+      (calls) =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* rb.previewOnce(1, isRendered("CCC"))
+          // `c`, its render ended, takes the place of `a`, whose render runs on there.
+          expect(yield* rb.reload([c, a].join("\n\n"))).toEqual({ _tag: "Reloaded" })
+          yield* gate.open
+          const seen: Array<PreviewView | undefined> = []
+          const both = Effect.gen(function* () {
+            const first = yield* rb.preview(0)
+            seen.push(first)
+            return [first, yield* rb.preview(1)] as const
+          })
+          yield* eventually(
+            both,
+            ([first, second]) => isRendered("CCC")(first) && isRendered("AAA")(second),
+          )
+          expect(seen.filter((shown) => shown?.file === "a.txt")).toEqual([])
+          expect(calls.map(({ template }) => template)).toEqual(["AAA", "CCC", "AAA"])
+        }),
+      (template, variables) =>
+        Effect.andThen(
+          template === "AAA" ? gate.await : Effect.void,
+          Effect.sync(() => fakeRender(template, variables)),
+        ),
+    )
+  })
+
+  it("shows a block a reload changed its last preview until its new render ends", async () => {
+    const gate = Latch.makeUnsafe(true)
+    await withPreviews(
+      snippet('id="a" file="a.txt"', "AAA"),
+      () =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* rb.previewOnce(0, isRendered("AAA"))
+          yield* gate.close
+          expect(yield* rb.reload(snippet('id="a" file="a.txt"', "EDITED"))).toEqual({
+            _tag: "Reloaded",
+          })
+          expect(yield* rb.preview(0)).toEqual(rendered("a.txt", "AAA"))
+          yield* gate.open
+          expect(yield* rb.previewOnce(0, isRendered("EDITED"))).toEqual(
+            rendered("a.txt", "EDITED"),
+          )
+        }),
+      heldBy(gate),
+    )
+  })
+
+  it("starts the next render of a block a reload moves `previewEveryMillis` after its last, as without the reload", async () => {
+    await withPreviews(
+      snippet('id="a" file="a.txt"', "AAA"),
+      (calls) =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* settle
+          expect(yield* rb.preview(0)).toEqual(rendered("a.txt", "AAA"))
+          yield* TestClock.adjust(100)
+          // A new block first, so `a` moves; its template changed, so it renders again.
+          expect(
+            yield* rb.reload(
+              [
+                snippet('id="n" file="n.txt"', "NNN"),
+                snippet('id="a" file="a.txt"', "EDITED"),
+              ].join("\n\n"),
+            ),
+          ).toEqual({ _tag: "Reloaded" })
+          const edited = () => calls.filter(({ template }) => template === "EDITED").length
+          yield* settle
+          const atReload = edited()
+          yield* TestClock.adjust(LIMITS.previewEveryMillis - 101)
+          yield* settle
+          const justBefore = edited()
+          yield* TestClock.adjust(1)
+          yield* settle
+          expect([atReload, justBefore, edited()]).toEqual([0, 0, 1])
+          expect(yield* rb.preview(1)).toEqual(rendered("a.txt", "EDITED"))
+        }),
+      undefined,
+      { testClock: true },
+    )
+  })
+
+  it("lets the render running of a block a reload leaves at its place end, and shows it", async () => {
+    const gate = Latch.makeUnsafe(false)
+    const a = snippet('id="a" file="a.txt"', "AAA")
+    await withPreviews(
+      a,
+      (calls) =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* eventually(
+            Effect.sync(() => calls.length),
+            (asked) => asked === 1,
+          )
+          expect(yield* rb.reload(`${a}\n\nSome text after.`)).toEqual({ _tag: "Reloaded" })
+          yield* gate.open
+          expect(yield* rb.previewOnce(0, isRendered("AAA"))).toEqual(rendered("a.txt", "AAA"))
+          expect(calls.map(({ interrupted }) => interrupted)).toEqual([false])
+        }),
+      heldBy(gate),
+    )
+  })
+
+  it("keeps the preview of a block with no id at its place, when the block there before had none and asked for the same render", async () => {
+    const gate = Latch.makeUnsafe(true)
+    const x = snippet('file="x.txt"', "XXX")
+    const y = snippet('file="y.txt"', "YYY")
+    await withPreviews(
+      [x, y].join("\n\n"),
+      (calls) =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* rb.previewOnce(1, isRendered("YYY"))
+          yield* gate.close
+          expect(yield* rb.reload(`${x}\n\n${y}\n\nSome text after.`)).toEqual({
+            _tag: "Reloaded",
+          })
+          expect([yield* rb.preview(0), yield* rb.preview(1)]).toEqual([
+            rendered("x.txt", "XXX"),
+            rendered("y.txt", "YYY"),
+          ])
+          expect(calls.length).toBe(2)
+          yield* gate.open
+        }),
+      heldBy(gate),
+    )
+  })
+
+  it("renders from nothing a block with no id that asks for another render than the block with no id at its place before", async () => {
+    const gate = Latch.makeUnsafe(true)
+    await withPreviews(
+      snippet('file="x.txt"', "XXX"),
+      () =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* rb.previewOnce(0, isRendered("XXX"))
+          yield* gate.close
+          // It may be another block: what it shows is never the one before's.
+          expect(yield* rb.reload(snippet('file="x.txt"', "ZZZ"))).toEqual({ _tag: "Reloaded" })
+          expect(yield* rb.preview(0)).toEqual({ _tag: "Rendering", file: "x.txt" })
+          yield* gate.open
+          expect(yield* rb.previewOnce(0, isRendered("ZZZ"))).toEqual(rendered("x.txt", "ZZZ"))
+        }),
+      heldBy(gate),
+    )
+  })
+
+  it("renders nothing again for a block a reload keeps in place or moves, when it asks for what it asked", async () => {
+    const a = snippet('id="a" file="a.txt"', "AAA")
+    const b = snippet('id="b" file="b.txt"', "BBB")
+    await withPreviews(
+      [a, b].join("\n\n"),
+      (calls) =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* settle
+          const asked = calls.length
+          // Text after the blocks, then the blocks swapped.
+          for (const text of [`${a}\n\n${b}\n\nSome text after.`, `${b}\n\n${a}`]) {
+            expect(yield* rb.reload(text)).toEqual({ _tag: "Reloaded" })
+            yield* TestClock.adjust(4 * LIMITS.previewEveryMillis)
+            yield* settle
+          }
+          expect([asked, calls.length]).toEqual([2, 2])
+          expect([yield* rb.preview(0), yield* rb.preview(1)]).toEqual([
+            rendered("b.txt", "BBB"),
+            rendered("a.txt", "AAA"),
+          ])
+        }),
+      undefined,
+      { testClock: true },
     )
   })
 })

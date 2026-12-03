@@ -573,8 +573,9 @@ type Running = Extract<RunState, { readonly _tag: "Running" }>
 interface Run {
   readonly id: RunId
   /**
-   * Its block as it ran. Read only while it runs: a reload waits until no
-   * run runs, and moves a run it keeps to its block's new place in `runs`.
+   * Its block as it ran. Its place holds only while it runs: a reload waits
+   * until no run runs, and moves a run it keeps to its block's new place in
+   * `runs`.
    */
   readonly slot: Slot
   readonly log: Window<LogLine>
@@ -1888,8 +1889,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const onDisk = new Map<BlockId, FilesOnDisk>()
   /**
    * What is gone of each task a resumed session started over, by id, as its
-   * block's check said (`BlockView.gone`), until the task runs again or is
-   * reset. Not saved.
+   * block's check said (`BlockView.gone`), until the task runs again, is
+   * reset, or a reload starts it over or drops it. Not saved.
    */
   const gone = new Map<BlockId, Gone>()
   /** Each form's folders, by block index, as last listed (`BlockView.folders`). */
@@ -1903,9 +1904,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const previews = new Map<number, PreviewView>()
   /**
    * What each block's preview last asked to render, by block index, with its
-   * request as a key: a render that ends for another is stale, and dropped.
+   * request as a key, and whether that render ended and shows: a render that
+   * ends for another is stale, and dropped.
    */
-  const previewAsked = new Map<number, { readonly key: string; readonly request: PreviewRequest }>()
+  const previewAsked = new Map<
+    number,
+    { readonly key: string; readonly request: PreviewRequest; readonly ended: boolean }
+  >()
   /** When each block's latest render started, in milliseconds: the next starts `previewEveryMillis` after. */
   const previewStarts = new Map<number, number>()
   /** Why the session holds back the runbook on disk, refused or unread, until a reload takes one. */
@@ -1969,7 +1974,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   const valueRendersRunning = new Map<string, number>()
   /**
-   * Each field's renders, by its form's index and its name
+   * Each field's renders, by its form's index, then its name
    * (`fieldRendersOf`): the time the renders it started since a step last
    * moved a value or an output (`movePlace`) have had the renderer, at
    * most `LIMITS.previewTimeLimitMillis` between them, as one preview's
@@ -1981,18 +1986,21 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * started. So between two moves the session's renders take the renderer
    * for at most that time for each field that holds a template, besides
    * one already running for each: the runbook's author writes the fields,
-   * and neither a person nor an agent adds one.
+   * and neither a person nor an agent adds one. A reload moves a form's
+   * with the form, if it keeps the form: one that starts over has fields
+   * of its own.
    */
   const fieldRenders = new Map<
-    string,
-    { spentMillis: number; held: number; readonly lock: Semaphore.Semaphore }
+    number,
+    Map<string, { spentMillis: number; held: number; readonly lock: Semaphore.Semaphore }>
   >()
   const fieldRendersOf = (index: number, field: string) => {
-    const at = JSON.stringify([index, field])
-    const known = fieldRenders.get(at)
+    const form = fieldRenders.get(index)
+    const known = form?.get(field)
     if (known !== undefined) return known
     const made = { spentMillis: 0, held: 0, lock: Semaphore.makeUnsafe(1) }
-    fieldRenders.set(at, made)
+    if (form === undefined) fieldRenders.set(index, new Map([[field, made]]))
+    else form.set(field, made)
     return made
   }
   /** A render the field's time ran out for: the field's error until a value or an output moves. */
@@ -3047,9 +3055,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const movePlace = (at: number) => {
     movedPlaces.add(at)
     moves += 1
-    for (const [field, queue] of fieldRenders)
-      if (queue.held === 0) fieldRenders.delete(field)
-      else queue.spentMillis = 0
+    for (const [index, form] of fieldRenders) {
+      for (const [field, queue] of form)
+        if (queue.held === 0) form.delete(field)
+        else queue.spentMillis = 0
+      if (form.size === 0) fieldRenders.delete(index)
+    }
   }
 
   /** Notes the place of the block whose outputs `event` publishes or withdraws, if it does. */
@@ -3703,6 +3714,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     }
   }
 
+  /** What `previewAsked` keys a preview's request by. */
+  const previewKeyOf = (request: PreviewRequest): string => JSON.stringify(request)
+
   /**
    * The previews whose render starts over, in the caller's step: each whose
    * request (`previewOf`) changed since it last asked, and each with a
@@ -3724,9 +3738,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         else previews.set(node.index, now)
         return []
       }
-      const key = JSON.stringify(now.request)
+      const key = previewKeyOf(now.request)
       if (key === previewAsked.get(node.index)?.key) return []
-      previewAsked.set(node.index, { key, request: now.request })
+      previewAsked.set(node.index, { key, request: now.request, ended: false })
       const before = previews.get(node.index)
       if (before === undefined || before._tag === "Waiting")
         previews.set(node.index, { _tag: "Rendering", file: now.request.file })
@@ -3746,11 +3760,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * still asks for it when the render ends: a newer request interrupts this
    * one (`startRender`), waiting or rendering. What it renders is read at
    * its start, so the last to start renders what the block asks for last.
+   * It renders nothing for an ask that ended: a reload put that ask's block
+   * where the block before left this start.
    */
   const renderPreviewFor = (index: number): Effect.Effect<void> =>
     Effect.suspend(() => {
       const asked = previewAsked.get(index)
-      if (asked === undefined || trust._tag === "Untrusted") return Effect.void
+      if (asked === undefined || asked.ended || trust._tag === "Untrusted") return Effect.void
       const render: RenderPreview = trust.runner.renderPreview
       return Effect.gen(function* () {
         const last = previewStarts.get(index)
@@ -3762,7 +3778,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         previewStarts.set(index, yield* Clock.currentTimeMillis)
         const view = yield* renderPreview(render, asked.request)
         yield* update(() => {
-          if (previewAsked.get(index)?.key === asked.key) previews.set(index, view)
+          if (previewAsked.get(index)?.key !== asked.key) return
+          previews.set(index, view)
+          previewAsked.set(index, { ...asked, ended: true })
         })
       })
     })
@@ -3927,11 +3945,22 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const isCurrent = (run: Run) => runs.get(run.slot.index) === run
 
   /**
+   * The block whose run `run` is now: none once the block ran or was reset,
+   * or a reload started it over or dropped it. A reload that keeps the
+   * block moves the run to its new place, which `Run.slot` does not say.
+   */
+  const holderOf = (run: Run): Slot | undefined => {
+    for (const [index, held] of runs) if (held === run) return slotAt.get(index)
+    return undefined
+  }
+
+  /**
    * Asks `run`'s block whether what the run left is still there
    * (`TaskBlock.checkResumed`). One that is gone starts the block over, as a
    * reset does, and the block's view says what is gone, unless the block
-   * ran, was reset or moved with a reload since: the answer is not about
-   * the run it has then. A check that fails says nothing, so the run stays.
+   * ran, was reset, or a reload started it over or dropped it since: the
+   * answer is not about the run it has then. A check that fails says
+   * nothing, so the run stays.
    */
   const checkRun = (run: Run, runner: Runner, env: RunEnv) =>
     Effect.gen(function* () {
@@ -3946,10 +3975,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       if (Exit.isFailure(answer) || Option.isNone(answer.value)) return
       const found = answer.value.value
       yield* update((emit) => {
-        if (!isCurrent(run)) return
-        emit({ _tag: "OutputsWithdrawn", block: slot.id })
-        runs.delete(slot.index)
-        gone.set(slot.id, found)
+        const holder = holderOf(run)
+        if (holder === undefined) return
+        emit({ _tag: "OutputsWithdrawn", block: holder.id })
+        runs.delete(holder.index)
+        gone.set(holder.id, found)
       })
     })
 
@@ -5042,6 +5072,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             if (slot !== undefined && form !== held) formsChanged.push(slot)
           }
           moveTo(runs, before, nextSlots, isKept)
+          for (const block of gone.keys()) if (!isKept(block)) gone.delete(block)
+          moveTo(fieldRenders, before, nextSlots, isKept)
           forms.clear()
           for (const [index, form] of nextForms) forms.set(index, form)
           starts.clear()
@@ -5053,6 +5085,31 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           moveTo(published, before, nextSlots, () => true)
           moveTo(statuses, before, nextSlots, () => true)
           moveTo(actionsLogged, before, nextSlots, () => true)
+          // Each block's preview, the render it asked for and when its last render
+          // started go with it to its new place. A render that has not ended, or
+          // not started, was asked for a place: a block that leaves it asks again.
+          // A block with no id is not followed: it keeps what its place had only
+          // when the block there before had no id either, and it asks for the
+          // same render, which only the new document says (below).
+          const unnamed = new Map(
+            document.blocks.flatMap((node) => {
+              const asked = previewAsked.get(node.index)
+              const shown = previews.get(node.index)
+              return node.id === undefined && asked !== undefined && shown !== undefined
+                ? [[node.index, { asked, shown, started: previewStarts.get(node.index) }] as const]
+                : []
+            }),
+          )
+          const stay = new Set(
+            nextSlots.flatMap((slot) =>
+              before.get(slot.id)?.index === slot.index ? [slot.index] : [],
+            ),
+          )
+          for (const [index, asked] of previewAsked)
+            if (!asked.ended && !stay.has(index)) previewAsked.delete(index)
+          moveTo(previews, before, nextSlots, () => true)
+          moveTo(previewStarts, before, nextSlots, () => true)
+          moveTo(previewAsked, before, nextSlots, () => true)
           // What blocks hold is saved again, against the new runbook and its
           // files. Trust is only when a person chose this hash over one they
           // trusted or chose: after the watcher reloads, the hash saved stays
@@ -5093,6 +5150,20 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               logFields(slot, fieldViews(form, formSourcesOf(slot.index)), emit)
           }
           refreshOnDisk(emit)
+          // Each block with no id that asks for the render its place's had (`unnamed`).
+          for (const node of document.blocks) {
+            const was = node.id === undefined ? unnamed.get(node.index) : undefined
+            const now = was === undefined ? undefined : previewOf(node)
+            if (
+              was === undefined ||
+              now?._tag !== "Render" ||
+              previewKeyOf(now.request) !== was.asked.key
+            )
+              continue
+            previews.set(node.index, was.shown)
+            previewAsked.set(node.index, was.asked)
+            if (was.started !== undefined) previewStarts.set(node.index, was.started)
+          }
           return stopped
         })
         yield* stopping
