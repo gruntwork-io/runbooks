@@ -520,20 +520,38 @@ export async function recordReceivedByPage(
 }
 
 /**
- * Drags `handle` `dx` pixels to the right, or to the left when negative,
- * from its middle. It moves in steps of a quarter of the handle's width, so
- * each move lands on the handle even once it has lost the pointer capture:
- * on the Linux CI runner the X server can send a move with no button held
- * mid-drag, which releases it.
+ * How far a press moves before the divider drags: the window's
+ * `DRAG_THRESHOLD` (packages/app-renderer/src/files/width.ts).
+ */
+const DRAG_THRESHOLD = 4
+
+/**
+ * Drags `handle` `dx` pixels to the right, or to the left when negative.
+ * It moves in steps of a quarter of the handle's width, so each move lands
+ * on the handle even once it has lost the pointer capture: on the Linux CI
+ * runner the X server can send a move with no button held mid-drag, which
+ * releases it. The handle stays put until a press moves past
+ * `DRAG_THRESHOLD`, so the press starts half a pixel inside the edge the
+ * drag leaves from, and its first move goes just past the threshold, which
+ * still lands on the handle; from there the handle follows the pointer.
  */
 export async function dragBy(page: Page, handle: Locator, dx: number): Promise<void> {
   const box = await handle.boundingBox()
   if (!box) throw new Error("The handle isn't on screen")
-  const x = box.x + box.width / 2
+  const past = DRAG_THRESHOLD + 0.5
+  if (past > box.width - 1)
+    throw new Error(
+      `The handle is ${box.width}px wide: a press can't pass the ${DRAG_THRESHOLD}px drag threshold on it`,
+    )
+  const x = dx < 0 ? box.x + box.width - 0.5 : box.x + 0.5
   const y = box.y + box.height / 2
+  const first = Math.abs(dx) > past ? Math.sign(dx) * past : 0
   await page.mouse.move(x, y)
   await page.mouse.down()
-  await page.mouse.move(x + dx, y, { steps: Math.ceil(Math.abs(dx) / (box.width / 4)) })
+  if (first !== 0) await page.mouse.move(x + first, y)
+  await page.mouse.move(x + dx, y, {
+    steps: Math.max(1, Math.ceil(Math.abs(dx - first) / (box.width / 4))),
+  })
   await page.mouse.up()
 }
 
