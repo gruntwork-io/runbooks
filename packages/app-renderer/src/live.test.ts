@@ -1004,6 +1004,29 @@ describe("the window following a session", () => {
     )
   })
 
+  it("reads the runbook again at the start, after the session's view, though its hash is the opened one's", async () => {
+    // A reload can keep the hash, which covers only the files it read: a named
+    // file that goes from missing to over the size limit leaves it, though the
+    // runbook says another thing of that file.
+    const main = fakeMain((tag, payload) =>
+      tag === "GetDocument"
+        ? documentOf(HASH, "After", ["greet"])
+        : answering({ greet: task("greet") })(tag, payload),
+    )
+    await following(main, (next) =>
+      Effect.gen(function* () {
+        const live = yield* next
+        expect<unknown>(live.document?.hash).toBe(HASH)
+        expect<unknown>(live.document?.blocks.map((block) => block.id)).toEqual(["greet"])
+        expect(
+          main.asked.flatMap(({ tag }) =>
+            tag === "GetSession" || tag === "GetDocument" ? [tag] : [],
+          ),
+        ).toEqual(["GetSession", "GetDocument"])
+      }),
+    )
+  })
+
   it("reads the runbook only once, the window's own read, when the session still holds it", async () => {
     const main = fakeMain(answering({ greet: task("greet") }))
     await following(main, (next) =>
