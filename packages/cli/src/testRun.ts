@@ -28,7 +28,9 @@ import {
   Result,
   Schema,
   Scope,
+  Semaphore,
   Stream,
+  SubscriptionRef,
 } from "effect"
 import type { Rpc } from "effect/rpc"
 import { BlockId, type ShowCondition } from "@runbooks/blocks-core/contract"
@@ -53,7 +55,9 @@ import {
   type EventEnvelope,
   Forbidden,
   LIMITS,
+  type LogLine,
   type OutputView,
+  type RunId,
   type SessionId,
 } from "@runbooks/core/protocol"
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
@@ -130,7 +134,7 @@ export type CaseClient = {
 }
 
 /** The commands `--verbose`'s log sends besides `Events`, which it follows. */
-type LogCommand = "CloseSession"
+type LogCommand = "GetSession" | "GetBlock" | "CloseSession"
 
 /** How `--verbose`'s log follows a test case's session and closes it, and gets the engine's answers. */
 export type LogClient = {
@@ -1166,18 +1170,74 @@ const engineFor = <R extends Registry>(
     Layer.provide(NoSavedSessions),
   )
 
-/** How long the log stream has to print the last lines once the session closes. */
+/**
+ * How long the log has to print what the session logged before it closes,
+ * and then to print its last lines.
+ */
 const LOG_DRAIN_MILLIS = 5_000
 
 /** A test case's log, as `--verbose` prints it while the case runs. */
 export interface CaseLog {
-  /** Closes the session, and waits for the log to print its last lines. */
+  /**
+   * Waits, at most `LOG_DRAIN_MILLIS`, for the log to print what the session
+   * logged so far and what its blocks hold that a dropped event held, then
+   * closes the session, and waits for the log to print its last lines.
+   */
   readonly close: Effect.Effect<void>
 }
+
+/** What the log has printed of a block's run. */
+interface Printed {
+  readonly run: RunId
+  /** The place in the run's log of the next line to print. */
+  next: number
+  /** The sequence of the event the log last printed the run's lines for, or read them at. */
+  at: number
+}
+
+const linesOf = (count: number) => (count === 1 ? "1 line" : `${count} lines`)
+
+/** What the log prints in place of `count` lines the block's log no longer holds. */
+const droppedNote = (count: number) =>
+  `[Runbooks dropped ${linesOf(count)} here: the block's log kept only its newest]`
+
+/**
+ * What the log prints in place of the rest of a block's earlier run, when
+ * events were dropped after its last line printed: the block's log has only
+ * its latest run, so nothing says whether the earlier one had more.
+ */
+const EARLIER_RUN_NOTE =
+  "[Runbooks may have dropped lines here: the block's log kept only its newest run]"
+
+/** What the log prints in place of `count` lines it could not read from the block's log. */
+const unreadNote = (count: number) =>
+  `[runbooks test could not read ${linesOf(count)} here from the block's log]`
 
 /**
  * Prints each log line of the session with `print`, by its block, while the
  * test case runs, until `close`.
+ *
+ * The session keeps its last `LIMITS.keptEvents` events, so the log, behind
+ * a script that writes faster than it prints, can find events dropped
+ * before it took them: the jump in `sequence` shows it. A block's log keeps
+ * its latest run's newest lines (`MAX_RUN_LOG_LINES` in the engine), and the
+ * log reads from it what the dropped events held:
+ *
+ * - When a run's next `LogLines` starts past the last line printed, the
+ *   lines between were in dropped events: the log reads them from the
+ *   block, then prints the event's.
+ * - Before the session closes, once the log has taken every event logged so
+ *   far, if any was dropped, it reads from each block what it has not
+ *   printed, as no event will bring it.
+ *
+ * Where the block no longer holds a line, the log prints one line in place
+ * of those it lacks, saying how many. Where a block's run gave way to the
+ * next after events were dropped, the log can't count what the earlier run
+ * lost, and says it may have. While no event is dropped it reads nothing.
+ * A read starts at the oldest line asked for that the block still holds,
+ * takes at most `LIMITS.maxLogLimit` lines, and prints at least one or ends
+ * the reading. A block holds at most `MAX_RUN_LOG_LINES`, so the lines one
+ * gap lacks take at most that over `LIMITS.maxLogLimit` reads: two today.
  */
 export const streamLogs = (
   client: LogClient,
@@ -1185,22 +1245,130 @@ export const streamLogs = (
   print: (block: BlockId, text: string) => Effect.Effect<void>,
 ): Effect.Effect<CaseLog, never, Scope.Scope> =>
   Effect.gen(function* () {
+    const printing = new Map<BlockId, Printed>()
+    /** The sequence the next event has, unless events before it were dropped. */
+    let next = 0
+    /** The sequence of the latest event that came after dropped ones. */
+    let jumped: number | undefined
+    /** The sequence of the latest event the log has taken, past every sequence once it ends. */
+    const taken = yield* SubscriptionRef.make(-1)
+    // An event's lines and the reads before the close print one at a time, in order.
+    const one = yield* Semaphore.make(1)
+
+    const printLines = (block: BlockId, lines: ReadonlyArray<LogLine>) =>
+      Effect.forEach(lines, (line) => print(block, line.text), { discard: true })
+
+    /**
+     * What the log has printed of `block`'s run `run`: nothing yet, if it
+     * printed another run, and in place of the rest of that one, if events
+     * were dropped since, that it may have lost lines.
+     */
+    const printedOf = (block: BlockId, run: RunId, sequence: number) =>
+      Effect.gen(function* () {
+        const printed = printing.get(block)
+        if (printed?.run === run) return printed
+        if (printed !== undefined && jumped !== undefined && jumped > printed.at)
+          yield* print(block, EARLIER_RUN_NOTE)
+        const started: Printed = { run, next: 0, at: sequence }
+        printing.set(block, started)
+        return started
+      })
+
+    /**
+     * Prints the lines of `block`'s run `run` from place `from` up to `to`,
+     * read from the block's log, and a note in place of those it lacks.
+     */
+    const readLines = (block: BlockId, run: RunId, from: number, to: number) =>
+      Effect.gen(function* () {
+        let at = from
+        while (at < to) {
+          const read = yield* Effect.result(
+            client.GetBlock({
+              session,
+              block,
+              logOffset: at,
+              logLimit: Math.min(to - at, LIMITS.maxLogLimit),
+            }),
+          )
+          if (Result.isFailure(read)) return yield* print(block, unreadNote(to - at))
+          const page = read.success.log
+          // The block ran again since: it holds only its latest run's lines.
+          if (page?.run !== run) return yield* print(block, droppedNote(to - at))
+          const kept = Math.min(page.offset, to)
+          if (kept > at) yield* print(block, droppedNote(kept - at))
+          const lines = page.lines.slice(0, to - kept)
+          yield* printLines(block, lines)
+          at = kept + lines.length
+          if (lines.length === 0 && at < to) return yield* print(block, droppedNote(to - at))
+        }
+      })
+
+    const take = (envelope: EventEnvelope) =>
+      Effect.gen(function* () {
+        if (envelope.sequence !== next) jumped = envelope.sequence
+        next = envelope.sequence + 1
+        const { event } = envelope
+        if (event._tag === "LogLines") {
+          const printed = yield* printedOf(event.block, event.run, envelope.sequence)
+          if (event.offset > printed.next) {
+            yield* readLines(event.block, event.run, printed.next, event.offset)
+            printed.next = event.offset
+          }
+          // Lines a read printed already, as the close's does before their event comes.
+          yield* printLines(event.block, event.lines.slice(printed.next - event.offset))
+          printed.next = Math.max(printed.next, event.offset + event.lines.length)
+          printed.at = envelope.sequence
+        }
+        yield* SubscriptionRef.set(taken, envelope.sequence)
+      })
+
     const fiber = yield* client.Events({ session }).pipe(
-      Stream.runForEach(({ event }) =>
-        event._tag === "LogLines"
-          ? Effect.forEach(event.lines, (line) => print(event.block, line.text))
-          : Effect.void,
-      ),
+      Stream.runForEach((envelope) => one.withPermit(take(envelope))),
       Effect.ignore,
+      Effect.ensuring(SubscriptionRef.set(taken, Number.POSITIVE_INFINITY)),
       Effect.forkScoped,
     )
+
+    /**
+     * Once the log has taken every event the session logged before now, and
+     * if any was dropped, prints what each block holds that the log has not
+     * printed: its events were dropped, or are yet to come, and the log
+     * takes each line once.
+     */
+    const catchUp = Effect.gen(function* () {
+      const view = yield* client.GetSession({ session })
+      const { sequence } = view
+      if (sequence === undefined) return
+      yield* SubscriptionRef.changes(taken).pipe(
+        Stream.takeUntil((at) => at >= sequence),
+        Stream.runDrain,
+      )
+      yield* one.withPermit(
+        Effect.gen(function* () {
+          if (jumped === undefined) return
+          for (const { block, status } of view.blocks) {
+            // A display block has no lifecycle, and no run.
+            if (status === undefined) continue
+            const read = yield* Effect.result(client.GetBlock({ session, block, logLimit: 0 }))
+            const log = Result.isSuccess(read) ? read.success.log : undefined
+            if (log === undefined) continue
+            const printed = yield* printedOf(block, log.run, sequence)
+            if (log.total > printed.next) yield* readLines(block, log.run, printed.next, log.total)
+            printed.next = Math.max(printed.next, log.total)
+            printed.at = sequence
+          }
+        }),
+      )
+    })
+
     return {
-      close: client
-        .CloseSession({ session })
-        .pipe(
-          Effect.andThen(Fiber.join(fiber).pipe(Effect.timeout(LOG_DRAIN_MILLIS))),
-          Effect.ignore,
-        ),
+      close: catchUp.pipe(
+        Effect.timeout(LOG_DRAIN_MILLIS),
+        Effect.ignore,
+        Effect.andThen(client.CloseSession({ session })),
+        Effect.andThen(Fiber.join(fiber).pipe(Effect.timeout(LOG_DRAIN_MILLIS))),
+        Effect.ignore,
+      ),
     }
   })
 
@@ -1256,7 +1424,8 @@ const openInProcess =
         return Result.fail(opened.errors.map((e) => e.message).join("\n"))
       const { session, trust } = opened.session
       // Closing the session cancels what still runs, and ends the log stream
-      // once its last lines are printed.
+      // once its last lines are printed. With --verbose the log closes it, as
+      // it reads what it missed from the blocks, which a closed session has not.
       const logs = options.verbose
         ? yield* streamLogs(client, session, (block, text) =>
             options.log(`${loaded.label} ${block} | ${text}`),

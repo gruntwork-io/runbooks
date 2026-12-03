@@ -432,6 +432,24 @@ describe("--verbose's log, when the session drops events before the log takes th
     expect(printed).toEqual(["deploy | one", "deploy | two", "deploy | three"])
   })
 
+  it("prints every line of the event after those it read", async () => {
+    const { printed } = await printedOf(
+      [
+        [0, logged("deploy", "r1", 0, ["one"])],
+        [2, logged("deploy", "r1", 3, ["four", "five", "six"])],
+      ],
+      { deploy: { run: "r1", start: 0, lines: ["one", "two", "three", "four", "five", "six"] } },
+    )
+    expect(printed).toEqual([
+      "deploy | one",
+      "deploy | two",
+      "deploy | three",
+      "deploy | four",
+      "deploy | five",
+      "deploy | six",
+    ])
+  })
+
   it("says how many lines are missing where the block's log dropped them too", async () => {
     const { printed } = await printedOf(
       [

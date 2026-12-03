@@ -641,6 +641,22 @@ runbooks test ./runbooks/...
 
 Runbooks are tested one at a time. `--max-parallel N`, or `RUNBOOKS_MAX_PARALLEL`, tests up to N at once, but for those whose test file sets `parallelizable: false`, which are tested alone, after the others. Each runbook's tests still run in order. A `/...` walk doesn't enter `node_modules` or a folder whose name starts with `.`.
 
+### Logs
+
+With `-v`, the runner prints each block's log to stderr as the block writes it, each line after the runbook's path and the block's ID:
+
+```text
+rb/runbook.mdx deploy | deploying
+```
+
+A block's log keeps its latest run's newest lines, at most 10,000. If a script writes faster than the runner prints, the runner reads the lines it missed from the block. Where the block no longer has them, it prints one line in their place that says how many:
+
+```text
+rb/runbook.mdx deploy | [Runbooks dropped 1200 lines here: the block's log kept only its newest]
+```
+
+If the block ran again before the runner caught up, the runner can't count what the earlier run lost, and prints `[Runbooks may have dropped lines here: the block's log kept only its newest run]` after the last line it printed of that run. If it can't read the block's log, the line says so: `[runbooks test could not read 3 lines here from the block's log]`.
+
 ### Warnings
 
 The runner prints each runbook's configuration warnings, such as a [deprecated prop](/authoring/inputs-and-outputs/#credentials-from-sign-in-blocks), under the runbook's name and counts them in the summary line. In a JUnit report they go in the suite's `<system-err>`. A warning doesn't fail a test.
