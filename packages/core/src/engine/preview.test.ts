@@ -582,6 +582,41 @@ describe("a block's preview", () => {
     )
   })
 
+  it("never shows at a block's place what a render another block left running there gives", async () => {
+    const gate = Latch.makeUnsafe(false)
+    const a = snippet('id="a" file="a.txt"', "AAA")
+    const c = snippet('id="c" file="c.txt"', "CCC")
+    await withPreviews(
+      [a, c].join("\n\n"),
+      (calls) =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* rb.previewOnce(1, isRendered("CCC"))
+          // `c`, its render ended, takes the place of `a`, whose render runs on there.
+          expect(yield* rb.reload([c, a].join("\n\n"))).toEqual({ _tag: "Reloaded" })
+          yield* gate.open
+          const seen: Array<PreviewView | undefined> = []
+          const both = Effect.gen(function* () {
+            const first = yield* rb.preview(0)
+            seen.push(first)
+            return [first, yield* rb.preview(1)] as const
+          })
+          yield* eventually(
+            both,
+            ([first, second]) => isRendered("CCC")(first) && isRendered("AAA")(second),
+          )
+          expect(seen.filter((shown) => shown?.file === "a.txt")).toEqual([])
+          expect(calls.map(({ template }) => template)).toEqual(["AAA", "CCC", "AAA"])
+        }),
+      (template, variables) =>
+        Effect.andThen(
+          template === "AAA" ? gate.await : Effect.void,
+          Effect.sync(() => fakeRender(template, variables)),
+        ),
+    )
+  })
+
   it("shows a block a reload changed its last preview until its new render ends", async () => {
     const gate = Latch.makeUnsafe(true)
     await withPreviews(
