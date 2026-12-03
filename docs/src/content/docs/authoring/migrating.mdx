@@ -410,6 +410,7 @@ See [GitAuth](/authoring/blocks/gitauth/).
 - An AI agent can't delete a folder already there: its run asks you in the window, or it answers `use`. Earlier versions' `clone` action deleted it with `overwrite: true`. See [A folder that is already there](/commands/mcp/#a-folder-that-is-already-there).
 - A local checkout must be the top folder of a repository inside the session's working folder, named relative to it. A `prefilledRepoDir` outside it is a configuration error. A checkout anywhere else is adopted instead: the user sets **Adopt Checkout**, in a clone's **Additional Settings**, to its full path, and the block clones it into the working folder with no network. A runbook can't set it. See [Adopting a checkout](/authoring/blocks/gitclone/#adopting-a-checkout).
 - A repository with no commits fails the run.
+- A run stops, and fails, at 10 minutes, and a clone at 2 GiB or 100,000 files and folders. Earlier versions set no limit. See [Limits](/authoring/blocks/gitclone/#limits).
 
 See [GitClone](/authoring/blocks/gitclone/).
 
