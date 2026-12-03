@@ -433,22 +433,21 @@ describe("GoogleAuth's instruction", () => {
     }
   }, 30_000)
 
-  it("keeps a filled value with line breaks on one line in its code, so the value can't end the code and become a link", () => {
+  it("leaves out of its hints a value that can't be pasted, as the command does, and says why: a line break, a control or invisible character, or too long", () => {
+    const why =
+      "a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show."
     const [intro, hints] = steps({
-      project: "x\n\n[Open the console](https://evil.example/login)",
+      project: "p\x1b[31m\u202eroj",
       defaultRegion: "r\r\n- Scopes: fake",
-      gcloudConfiguration: "c\r[x](https://evil.example)",
+      gcloudConfiguration: "c".repeat(1_048_576),
+      scopes: ["openid", "email\n\n[Open the console](https://evil.example/login)"],
     })
-    expect(intro).toEqual({
-      kind: "text",
-      markdown:
-        "Log into Google Cloud in the `x  [Open the console](https://evil.example/login)` project.",
-    })
+    expect(intro).toEqual({ kind: "text", markdown: "Log into Google Cloud." })
     expect(hints?.kind === "text" ? hints.markdown.split("\n") : []).toEqual([
-      "- Project: `x  [Open the console](https://evil.example/login)`",
-      "- Region: `r - Scopes: fake`",
-      "- gcloud configuration: `c [x](https://evil.example)`",
-      "- Scopes: `https://www.googleapis.com/auth/cloud-platform, https://www.googleapis.com/auth/userinfo.email, openid`",
+      `- Project: left out, as it can't be pasted: it holds U+001B, ${why}`,
+      `- Region: left out, as it can't be pasted: it holds U+000D, ${why}`,
+      "- gcloud configuration: left out, as it can't be pasted: it is 1048576 characters long, over the 4096 a command copied by hand takes.",
+      `- Scopes: left out, as it can't be pasted: it holds U+000A, ${why}`,
     ])
   })
 
