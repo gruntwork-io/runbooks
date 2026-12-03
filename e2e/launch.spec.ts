@@ -165,6 +165,19 @@ test.describe("launching the rebuilt app", () => {
     ])
   })
 
+  // The test below reads main's output, so it runs only unpackaged. Once
+  // packaged, a launch has no start gate (fixtures.ts) and the fixture can
+  // miss any of main's output, so an assertion that it holds no secret
+  // would pass on nothing: output() throws instead.
+  test(
+    "hands a spec none of main's output once packaged, whose launch can't hear all of it: output() throws",
+    { tag: "@packaged-only" },
+    async ({ launch }) => {
+      const { output } = await launch()
+      expect(() => output()).toThrow("A packaged launch has no start gate")
+    },
+  )
+
   test("with a URL that can't be cloned, says why in one line without its credentials, and shows the welcome screen", async ({
     launch,
     userDataDir,

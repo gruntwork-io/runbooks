@@ -43,6 +43,7 @@ function listed(config: string): ReadonlyArray<Listed> {
 
 /** What only a packaged app does. */
 const PACKAGED_ONLY = [
+  "launch.spec.ts: hands a spec none of main's output once packaged, whose launch can't hear all of it: output() throws",
   "window.spec.ts: loads its own page, never the dev server ELECTRON_RENDERER_URL names, once packaged",
 ]
 
@@ -72,17 +73,19 @@ const PACKAGED = [
 ]
 
 describe("the packaged e2e run", () => {
-  it("runs at least the 22 specs tagged @packaged and @packaged-only, each tagged so", () => {
+  it("runs at least the 23 specs tagged @packaged and @packaged-only, each tagged so", () => {
     const run = listed("e2e/playwright.packaged.config.ts")
-    expect(run.map(({ test }) => test)).toEqual(
-      expect.arrayContaining([...PACKAGED, ...PACKAGED_ONLY]),
-    )
-    expect(run.filter(({ tags }) => !tags.includes("packaged"))).toEqual([])
+    const names = run.map(({ test }) => test)
+    // The titles it doesn't run, by name, so a failure says which.
+    expect([...PACKAGED, ...PACKAGED_ONLY].filter((test) => !names.includes(test))).toEqual([])
+    expect(
+      run.filter(({ tags }) => !tags.includes("packaged") && !tags.includes("packaged-only")),
+    ).toEqual([])
   })
 
   it("leaves E2E Tests each @packaged spec but no @packaged-only one", () => {
     const run = listed("e2e/playwright.config.ts").map(({ test }) => test)
-    expect(run).toEqual(expect.arrayContaining(PACKAGED))
+    expect(PACKAGED.filter((test) => !run.includes(test))).toEqual([])
     expect(run.filter((test) => PACKAGED_ONLY.includes(test))).toEqual([])
     expect(run.length).toBeGreaterThan(PACKAGED.length)
   })
