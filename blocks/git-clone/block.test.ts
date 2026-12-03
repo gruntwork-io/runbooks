@@ -1986,6 +1986,43 @@ describe("a local checkout", () => {
     expect(outputs[1]).toMatchObject({ repo_owner: { value: "" }, repo_name: { value: "" } })
   })
 
+  it("never returns a token embedded in the remote URL", async () => {
+    // A checkout cloned with its token in the URL keeps it in .git/config.
+    const [ended, outputs, log] = await withSession(
+      [LOCAL, '<GitClone id="fork" title="Use it" prefilledRepoDir="fork" />'].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          yield* made(s)
+          yield* made(s, "fork")
+          const ends = [yield* s.run("c"), yield* s.run("fork")]
+          const logs = [
+            ...((yield* s.view("c")).log?.lines ?? []),
+            ...((yield* s.view("fork")).log?.lines ?? []),
+          ]
+          return [ends, [yield* s.outputs("c"), yield* s.outputs("fork")], logs] as const
+        }),
+      {
+        checkouts: {
+          "infra-live": {
+            remotes: { origin: `https://oauth2:${TOKEN}@gitlab.example.com/acme/infra.git` },
+          },
+          fork: {
+            remotes: { upstream: `https://x-access-token:${TOKEN}@github.com/acme/infra.git` },
+          },
+        },
+      },
+    )
+    expect(ended).toEqual([
+      { _tag: "Done", outcome: "success" },
+      { _tag: "Done", outcome: "success" },
+    ])
+    expect(outputs).toMatchObject([
+      { repo_owner: { value: "acme" }, repo_name: { value: "infra" } },
+      { repo_owner: { value: "acme" }, repo_name: { value: "infra" } },
+    ])
+    expect(JSON.stringify([ended, outputs, log])).not.toContain(TOKEN)
+  })
+
   it("refuses a git older than 2.38, or one whose version it can't read, before any git looks at the folder", async () => {
     for (const [version, message] of [
       ["git version 2.37.3", "Found Git 2.37.3. Update Git and try again."],

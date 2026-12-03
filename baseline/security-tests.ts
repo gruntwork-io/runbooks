@@ -214,4 +214,34 @@ export const PORTED_AS: Readonly<Record<string, Port>> = {
     name: "turns the CLI's shell helper off",
     why: "#918 (fe57055da) gives the CLI every value as data, so a var file no longer carries a shell call verbatim, as the old test's first assertion had it: boilerplateCli.test.ts's \"renders each value as written: at the top level, under outputs, in a list, and as a map's key and value\" runs the real CLI on a `shell` value under outputs and finds no file made. This test keeps the old one's --no-shell assertion, for every render, as it stops a shell call the template itself makes.",
   },
+  "refuses a selected directory that looks like a bare repository, before running git there": {
+    file: "packages/platform-node/src/integration/domain/git/env.test.ts",
+    name: "does not take a plain directory of repository files for a repository",
+    why: "The old local-repo.ts looked for a bare-looking directory itself only for a git older than 2.38, which ignores safe.bareRepository. GitClone's local checkout refuses such a git before any git looks at the folder (blocks/git-clone/block.test.ts, \"refuses a git older than 2.38, or one whose version it can't read, before any git looks at the folder\"), and the git it runs has gitSpawnEnv's safe.bareRepository=explicit, which this test shows refusing the directory with real git.",
+  },
+  "refuses a subdirectory of a bare-looking directory that git would reach before a .git": {
+    file: "packages/platform-node/src/integration/domain/git/env.test.ts",
+    name: "does not take a plain directory of repository files above the folder for a repository",
+    why: "As for the selected directory itself: GitClone refuses a git older than 2.38 before any git looks at the folder, and this test shows real git, with gitSpawnEnv's safe.bareRepository=explicit, refusing the bare-looking directory it reaches from a folder below it.",
+  },
+  "refuses a git too old to take config from the environment": {
+    file: "blocks/git-clone/block.test.ts",
+    name: "refuses a git older than 2.38, or one whose version it can't read, before any git looks at the folder",
+    why: "GitClone's local checkout, the code that now opens a folder a person names, needs Git 2.38 (SAFE_BARE_REPOSITORY_GIT_VERSION), later than 2.31 (MIN_UNTRUSTED_REPO_GIT_VERSION), the first to take config from the environment. This test refuses Git 2.37.3 and 2.30.0 before any git runs in the folder.",
+  },
+  "refuses a git whose version it can't read": {
+    file: "blocks/git-clone/block.test.ts",
+    name: "refuses a git older than 2.38, or one whose version it can't read, before any git looks at the folder",
+    why: "GitClone's local checkout, the code that now opens a folder a person names, refuses `git: unknown version` in this test before any git runs in the folder.",
+  },
+  "strips entries whose key is a template, at any depth": {
+    file: "packages/platform-node/src/integration/layers/boilerplateCli.test.ts",
+    name: "renders each value as written: at the top level, under outputs, in a list, and as a map's key and value",
+    why: "The old flattenInputs.ts stripped a template left in a key so the CLI never evaluated it. #918 (fe57055da) gives the CLI every value as data instead: this test runs the real CLI on `shell` and `include` calls at the top level, under outputs, in a list, and as a map's keys and values, and finds each rendered as typed and the shell call's marker file never made.",
+  },
+  "never passes a map key that is still a template to the var file": {
+    file: "packages/platform-node/src/integration/layers/boilerplateCli.test.ts",
+    name: "renders each value as written: at the top level, under outputs, in a list, and as a map's key and value",
+    why: "A map key that holds a template reaches the CLI as data since #918 (fe57055da), not as a template it evaluates: this test runs the real CLI on a map whose keys are `shell` and `include` calls and finds each written as typed, and the shell call's marker file never made.",
+  },
 }
