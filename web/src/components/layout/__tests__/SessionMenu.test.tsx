@@ -100,7 +100,7 @@ describe("SessionMenu", () => {
     expect(testApi.invoke).toHaveBeenCalledWith("native:reset-session")
   })
 
-  it("turns into a field with the name selected when clicked", async () => {
+  it("turns into a field with the name selected when Rename is chosen", async () => {
     const { field } = await startRenaming()
 
     expect(field).toHaveValue("elegant-elephant")

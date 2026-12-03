@@ -7,9 +7,9 @@ interface CopyIconButtonProps {
   /** What a click copies */
   value: string
   icon: ComponentType<LucideProps>
-  /** Names the button, and is what its tooltip says, e.g. "Copy session name" */
+  /** Names the button, and is what its tooltip says, e.g. "Copy runbook path" */
   label: string
-  /** What the button says once it has copied, e.g. "Session name copied" */
+  /** What the button says once it has copied, e.g. "Runbook path copied" */
   copiedLabel: string
 }
 

@@ -21,7 +21,7 @@ args: [<worktree>/dist/main/index.js, "--use-mock-keychain", "--hide-scrollbars"
 
 - **Pick the runbook** from `testdata/feature-demos/<feature>`: most features have a demo that records well as it is. Write a purpose-built demo in the scratchpad when none shows the feature clearly. Copy the runbook to a temp dir first, so sessions and generated files stay out of `testdata/`.
 - **Keep personal details out.** Pass a sandboxed `HOME`, `SHELL=/bin/bash`, `TMPDIR=/tmp` and `PATH=/usr/bin:/bin:/usr/sbin:/sbin`. `<Prerequisites>` reads PATH from a login shell, which would otherwise show tools under the real home.
-- **Fix the look.** In the main process, set `nativeTheme.themeSource = "light"` and the window size. 1440×810 suits recordings. The title bar's step count needs a width of at least 1250. The Files panel stays collapsed at 1440×810.
+- **Fix the look.** In the main process, set `nativeTheme.themeSource = "light"` and the window size. 1440×810 suits recordings. The Files panel stays collapsed at 1440×810.
 - **Trust banner.** Click "I trust this Runbook", then wait for the button to detach: the banner fades for 1.25 s and holds its space until then. `isVisible({ timeout })` doesn't wait; use `waitFor({ state: "visible" })`.
 - **Selectors.** `getByTestId(<block id>)` finds a block. A folded block shows a button named "Expand block".
 - `page.viewportSize()` is null under Electron. Read `innerWidth` and `innerHeight` from the page.
