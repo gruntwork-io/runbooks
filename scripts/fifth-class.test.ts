@@ -212,7 +212,9 @@ describe("a fifth class", () => {
     try {
       copyProjects(ROOT, dir)
       // The copy as it is typechecks, so each error below is the fifth class's.
-      expect(typeErrors(dir)).toEqual([])
+      expect(typeErrors(dir), "the copy fails the typecheck before a fifth class is added").toEqual(
+        [],
+      )
       for (const [file, from, to] of FIFTH_CLASS) {
         const text = readFileSync(path.join(dir, file), "utf8")
         expect(text.split(from).length, `${file} holds ${JSON.stringify(from)} once`).toBe(2)
@@ -224,8 +226,15 @@ describe("a fifth class", () => {
         errors.filter(({ file, code }) => edited.has(file) && EDIT_FAULT.test(code)),
         "the edits that add a fifth class do not typecheck as written",
       ).toEqual([])
+      const quiet = CLIENTS.filter((client) => !errors.some(({ file }) => file.startsWith(client)))
       expect(
-        CLIENTS.filter((client) => !errors.some(({ file }) => file.startsWith(client))),
+        quiet,
+        quiet
+          .map(
+            (client) =>
+              `a fifth block class does not fail the typecheck anywhere in ${client}: switch on the block's class with every case listed where it picks what a block does`,
+          )
+          .join("\n"),
       ).toEqual([])
       const unseen = CHOICES.flatMap(([file, name]) => {
         const { from, to } = linesOf(readFileSync(path.join(dir, file), "utf8"), name)
@@ -233,7 +242,15 @@ describe("a fifth class", () => {
           ? []
           : [`${file}: ${name}`]
       })
-      expect(unseen).toEqual([])
+      expect(
+        unseen,
+        unseen
+          .map(
+            (at) =>
+              `a fifth block class does not fail the typecheck at ${at}: switch on the block's class with every case listed`,
+          )
+          .join("\n"),
+      ).toEqual([])
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
