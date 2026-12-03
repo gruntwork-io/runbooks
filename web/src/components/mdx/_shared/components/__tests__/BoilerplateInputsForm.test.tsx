@@ -214,6 +214,7 @@ let saved: Record<string, unknown> = {}
 const record = vi.fn()
 const history: SessionHistory = {
   saved: (blockId, kind) => saved[`${blockId}/${kind}`],
+  savedOfKind: () => [],
   record,
   finish: () => {},
 }

@@ -8,6 +8,8 @@ export interface SessionHistory {
    * undefined when it has none. Parse it before use (lib/sessionHistory.ts).
    */
   saved: (blockId: string, kind: SessionEventKind) => unknown
+  /** The payload of every block's latest `kind` event. Parse each before use. */
+  savedOfKind: (kind: SessionEventKind) => unknown[]
   /**
    * Add what the user just did to the block. `payload` is the block's state
    * after it, as JSON.
@@ -23,6 +25,7 @@ export interface SessionHistory {
 /** The history of a block rendered outside a session: nothing saved, nothing kept. */
 export const noSessionHistory: SessionHistory = {
   saved: () => undefined,
+  savedOfKind: () => [],
   record: () => {},
   finish: () => {},
 }

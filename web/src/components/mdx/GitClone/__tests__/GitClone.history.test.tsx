@@ -124,9 +124,22 @@ const publishedOutputs = () =>
   JSON.parse(screen.getByTestId("published-outputs").textContent || "{}")
 
 /** A session whose history says the GitClone block was left as `saved`. */
-function Session({ saved, children }: { saved?: unknown; children: ReactNode }) {
-  const blockStates: SavedBlockState[] =
-    saved === undefined ? [] : [{ blockId: "test-clone", kind: "clone", payload: saved }]
+function Session({
+  saved,
+  others = [],
+  children,
+}: {
+  saved?: unknown
+  /** What the history says of other blocks */
+  others?: SavedBlockState[]
+  children: ReactNode
+}) {
+  const blockStates: SavedBlockState[] = [
+    ...(saved === undefined
+      ? []
+      : [{ blockId: "test-clone", kind: "clone" as const, payload: saved }]),
+    ...others,
+  ]
   return (
     <ApiProvider api={testApi.api}>
       <IpcSessionHistoryProvider sessionId="s1" blockStates={blockStates}>
@@ -196,6 +209,38 @@ describe("GitClone in a session", () => {
     expect(unregisterWorkTree).toHaveBeenCalledWith("test-clone")
     // The form comes back filled in as it was for that repository.
     expect(screen.getByPlaceholderText("https://github.com/org/repo.git")).toHaveValue(URL)
+  })
+
+  it("stays green on the branch a pull request block in the session opened", async () => {
+    mockIpc(() => ({ ...CHECKOUT, ref: "runbook/1796280818" }))
+
+    render(
+      <Session
+        saved={SAVED_CLONE}
+        others={[
+          {
+            blockId: "pr",
+            kind: "pull-request",
+            payload: {
+              status: "created",
+              result: {
+                prUrl: "https://github.com/acme/infra/pull/88",
+                prNumber: 88,
+                branchName: "runbook/1796280818",
+              },
+              outputs: {},
+            },
+          },
+        ]}
+      >
+        <GitClone id="test-clone" />
+      </Session>,
+    )
+    await waitFor(() => expect(localRepoCalls()).toEqual([{ path: "/work/infra" }]))
+    await settle()
+
+    expect(screen.queryByText(/This repository is on/)).not.toBeInTheDocument()
+    expect(screen.getByText("Clone complete")).toBeInTheDocument()
   })
 
   it("turns red, and leaves the repository alone, when it is on another branch than the session saved", async () => {
