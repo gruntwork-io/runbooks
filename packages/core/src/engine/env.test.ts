@@ -1048,6 +1048,22 @@ describe("a credential source", () => {
       credential: { block: "git", kind: "network" },
     })
   })
+
+  // Review of #1773, round 3, N2: the status marked these; the run's failure drew them raw.
+  it("marks each invisible or control character in the provider's words, as the block's status does", async () => {
+    const hostile = new CredentialError({
+      kind: "network",
+      message: "Down\u202eevil\u200b\u001b[2J",
+    })
+    const result = await build({
+      base: new Map(),
+      sources: [credentialSource(GIT, ["GITHUB_TOKEN"], toyHandle([], hostile))],
+      own: {},
+    })
+    expect(Result.isFailure(result) && result.failure).toMatchObject({
+      message: "git could not give the run its credentials: Down[U+202E]evil[U+200B][U+001B][2J",
+    })
+  })
 })
 
 describe("the layers", () => {
