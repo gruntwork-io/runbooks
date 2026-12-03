@@ -124,6 +124,7 @@ describe("the runbook's sections", () => {
       trust: () => Effect.void,
       reload: () => Effect.void,
       hide: () => Effect.void,
+      keepWidth: () => Effect.void,
     }
     const Content: View<Schema.Json, Schema.Json> = ({ children }) => <section>{children}</section>
     const session = Schema.decodeUnknownSync(SessionSummary)({

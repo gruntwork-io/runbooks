@@ -1,14 +1,10 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Exit, Schema, Scope } from "effect"
-import { BlockView, SessionId, Settings } from "@runbooks/core/protocol"
+import { BlockView, DocumentView, SessionId, Settings } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
-import { fails, fakeMain } from "../fakeMain.ts"
-import { type Following, FollowingContext } from "../following.ts"
+import { type FakeMain, fails, fakeMain } from "../fakeMain.ts"
+import { type Following, FollowingContext, followingOf } from "../following.ts"
 import { makeLiveStore } from "../live.ts"
-import { makeReloadingStore } from "../reload.ts"
-import { NO_SCRIPT_FILES } from "../scriptFiles.ts"
-import { makeSettingsStore } from "../settings.ts"
-import { makeTrustingStore } from "../trust.ts"
 import { installDom } from "../testDom.ts"
 
 // The window's modules load in a page, as in the app (testDom.ts).
@@ -22,7 +18,8 @@ const { act, cleanup, fireEvent, render, screen, waitFor, within } =
 const { userEvent } = await import("@testing-library/user-event")
 
 // The Files panel beside a runbook's pane, against a main that answers
-// `GetGeneratedFiles` and `ChangeSettings` as a test says. Each value is the
+// `GetGeneratedFiles` and `ChangeSettings` as a test says, and streams the
+// settings on `WatchSettings` when a test sends them. Each value is the
 // JSON main sends. jsdom lays nothing out, so a test gives the pane and the
 // split their widths, and the divider the pointer capture a browser has.
 
@@ -53,9 +50,19 @@ const TEMPLATE = [
   text("config/static.txt", "unchanged\n"),
 ]
 
+/** The runbook the window follows: the panel reads nothing of it. */
+const OPENED = Schema.decodeUnknownSync(DocumentView)({
+  hash: `sha256:${"0".repeat(64)}`,
+  tree: { type: "root", children: [] },
+  blocks: [],
+  warnings: [],
+})
+
 const scopes: Scope.Closeable[] = []
+const stops: Array<() => void> = []
 afterEach(async () => {
   cleanup()
+  for (const stop of stops.splice(0)) stop()
   for (const scope of scopes.splice(0)) await Effect.runPromise(Scope.close(scope, Exit.void))
 })
 
@@ -117,21 +124,17 @@ const shown = async (given: Main = {}) => {
   const scope = await Effect.runPromise(Scope.make())
   scopes.push(scope)
   const engine = await Effect.runPromise(Scope.provide(makeEngineClient(main.bridge), scope))
+  // The window following the session as the app's does: its settings follow
+  // `WatchSettings`, and what it asks goes to main. The blocks' views are
+  // the test's own, which it sets.
+  const followed = followingOf(engine, SESSION, {
+    document: OPENED,
+    settings: Schema.decodeUnknownSync(Settings)(settingsNow),
+  })
+  stops.push(followed.start())
   const live = makeLiveStore()
-  const settings = makeSettingsStore(Schema.decodeUnknownSync(Settings)(settingsNow))
-  const following: Following = {
-    live,
-    settings,
-    trusting: makeTrustingStore(),
-    reloading: makeReloadingStore(),
-    scriptFiles: NO_SCRIPT_FILES,
-    act: () => Effect.succeed(undefined),
-    enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
-    resolve: () => Effect.succeed(undefined),
-    trust: () => Effect.void,
-    reload: () => Effect.void,
-    hide: () => Effect.void,
-  }
+  const { settings } = followed
+  const following: Following = { ...followed, live }
   const { container } = render(
     <FollowingContext value={following}>
       <FilesSplit engine={engine} session={SESSION}>
@@ -1057,33 +1060,63 @@ describe("scrolling down past the generated files' marks", () => {
   })
 })
 
-describe("the divider beside the Files panel", () => {
-  /** The split shown, its pane `pane` wide in a split `width` wide, and its divider. */
-  const laidOut = async (given: Main = {}, pane = 637, width = 1280) => {
-    const split = await shown(given)
-    const runbook = split.split.querySelector<HTMLElement>(".app-main")
-    const divider = screen.getByRole("separator", { name: "Resize the runbook" })
-    if (runbook === null) throw new Error("no pane")
-    runbook.getBoundingClientRect = () => DOMRect.fromRect({ width: pane, height: 900 })
-    Object.defineProperty(split.split, "clientWidth", { configurable: true, value: width })
-    let captured = false
-    Object.assign(divider, {
-      setPointerCapture: () => (captured = true),
-      hasPointerCapture: () => captured,
-      releasePointerCapture: () => (captured = false),
-    })
-    const drag = (from: number, to: number) => {
-      fireEvent.pointerDown(divider, { button: 0, pointerId: 1, clientX: from })
-      if (to !== from) fireEvent.pointerMove(divider, { pointerId: 1, clientX: to })
-      fireEvent.pointerUp(divider, { pointerId: 1, clientX: to })
-    }
-    const shownWidth = () =>
-      split.split.dataset.sized === undefined
-        ? null
-        : split.split.style.getPropertyValue("--runbook-width")
-    return { ...split, divider, drag, shownWidth }
+/**
+ * The split shown, its pane `pane` wide while it shows the layout's own
+ * width and as wide as the width it shows otherwise, as app.css lays it
+ * out, in a split `width` wide. Its divider has the pointer capture a
+ * browser gives, and the window follows the settings, so what a test
+ * streams on `WatchSettings` reaches it.
+ */
+const laidOut = async (given: Main = {}, pane = 637, width = 1280) => {
+  const split = await shown(given)
+  const runbook = split.split.querySelector<HTMLElement>(".app-main")
+  const divider = screen.getByRole("separator", { name: "Resize the runbook" })
+  if (runbook === null) throw new Error("no pane")
+  runbook.getBoundingClientRect = () => {
+    const sized = split.split.style.getPropertyValue("--runbook-width")
+    return DOMRect.fromRect({ width: sized === "" ? pane : Number.parseFloat(sized), height: 900 })
   }
+  Object.defineProperty(split.split, "clientWidth", { configurable: true, value: width })
+  let captured = false
+  Object.assign(divider, {
+    setPointerCapture: () => (captured = true),
+    hasPointerCapture: () => captured,
+    releasePointerCapture: () => (captured = false),
+  })
+  await waitFor(() =>
+    expect(split.main.asked.some(({ tag }) => tag === "WatchSettings")).toBe(true),
+  )
+  const down = (x: number) =>
+    fireEvent.pointerDown(divider, { button: 0, pointerId: 1, clientX: x })
+  const move = (x: number) => fireEvent.pointerMove(divider, { pointerId: 1, clientX: x })
+  const up = (x: number) => fireEvent.pointerUp(divider, { pointerId: 1, clientX: x })
+  // The browser took the pointer back: a cancel says nothing of where it is.
+  const cancel = () => fireEvent.pointerCancel(divider, { pointerId: 1, clientX: 0 })
+  const drag = (from: number, to: number) => {
+    down(from)
+    if (to !== from) move(to)
+    up(to)
+  }
+  /** The width the split shows, as its CSS says: null for the layout's own. */
+  const shownWidth = () =>
+    split.split.dataset.sized === undefined
+      ? null
+      : split.split.style.getPropertyValue("--runbook-width")
+  return { ...split, divider, down, move, up, cancel, drag, shownWidth }
+}
 
+type Laid = Awaited<ReturnType<typeof laidOut>>
+
+/** Long enough for what the window sent to reach main, and what main sent to reach the window and be drawn. */
+const landed = () =>
+  act(
+    () =>
+      new Promise((resolve) => {
+        setTimeout(resolve, 15)
+      }),
+  )
+
+describe("the divider beside the Files panel", () => {
   /** Until the window has sent `count` settings changes. */
   const sent = async (changes: () => ReadonlyArray<unknown>, count: number) => {
     for (let tries = 0; tries < 100 && changes().length < count; tries++)
@@ -1107,16 +1140,15 @@ describe("the divider beside the Files panel", () => {
   })
 
   it("keeps the width dragged to when the drag is cancelled, as when it ends", async () => {
-    const { divider, changes, shownWidth } = await laidOut()
-    fireEvent.pointerDown(divider, { button: 0, pointerId: 1, clientX: 637 })
-    fireEvent.pointerMove(divider, { pointerId: 1, clientX: 757 })
-    // The browser took the pointer back: a cancel says nothing of where it is.
-    fireEvent.pointerCancel(divider, { pointerId: 1, clientX: 0 })
+    const { down, move, cancel, changes, shownWidth } = await laidOut()
+    down(637)
+    move(757)
+    cancel()
     expect(shownWidth()).toBe("757px")
     expect(await sent(changes, 1)).toEqual([{ runbookWidth: 757 }])
     // One that never moved leaves the width as it was, and asks to keep nothing.
-    fireEvent.pointerDown(divider, { button: 0, pointerId: 1, clientX: 757 })
-    fireEvent.pointerCancel(divider, { pointerId: 1, clientX: 0 })
+    down(757)
+    cancel()
     expect(shownWidth()).toBe("757px")
     await act(
       () =>
@@ -1164,6 +1196,153 @@ describe("the divider beside the Files panel", () => {
         }),
     )
     expect(shownWidth()).toBe("500px")
+  })
+})
+
+/** The settings the engine holds with the runbook `width`, as main sends them. */
+const settingsWith = (width: number | null) => ({
+  settings: { ...SETTINGS, runbookWidth: width },
+  file: "/s.json",
+  problems: [],
+})
+
+/**
+ * The engine's settings store, from the runbook width `initial`, as a test
+ * drives it. Each `ChangeSettings` waits until the test answers it, oldest
+ * or newest first: answering applies its width, or refuses it as a full
+ * disk does. After an answer the engine streams the settings it holds on
+ * `WatchSettings`, as its watch does once a change is saved.
+ */
+const settingsEngine = (initial: number | null) => {
+  let holds = initial
+  const asks: Array<{ readonly width: number | null; readonly answer: (value: unknown) => void }> =
+    []
+  /** Answers one ask, and waits for the answer to land. */
+  const answer = async (which: "oldest" | "newest", outcome: "applied" | "refused" = "applied") => {
+    const ask = which === "oldest" ? asks.shift() : asks.pop()
+    if (ask === undefined) throw new Error("No width is asked for.")
+    if (outcome === "refused")
+      ask.answer(fails({ _tag: "SettingsNotSaved", file: "/s.json", message: "The disk is full." }))
+    else {
+      holds = ask.width
+      ask.answer({ _tag: "Changed", settings: settingsWith(holds) })
+    }
+    await landed()
+  }
+  /** Streams the settings the engine holds now. */
+  const echo = async (main: FakeMain) => {
+    main.stream("WatchSettings", [settingsWith(holds)])
+    await landed()
+  }
+  const settle = async (
+    main: FakeMain,
+    which: "oldest" | "newest",
+    outcome: "applied" | "refused" = "applied",
+  ) => {
+    await answer(which, outcome)
+    await echo(main)
+  }
+  return {
+    given: {
+      settings: { runbookWidth: initial },
+      change: (changes: Record<string, unknown>) =>
+        new Promise((resolve) => {
+          asks.push({ width: changes.runbookWidth as number | null, answer: resolve })
+        }),
+    } satisfies Main,
+    /** The widths asked for and not answered, oldest first. */
+    asked: () => asks.map(({ width }) => width),
+    /** The width the engine holds. */
+    holds: () => holds,
+    answer,
+    /** Answers one ask, then streams the settings. */
+    settle,
+    /** Settles the asks, `which` first each time, until the window sends no more. */
+    settleAll: async (main: FakeMain, which: "oldest" | "newest") => {
+      await landed()
+      while (asks.length > 0) {
+        await settle(main, which)
+        await landed()
+      }
+    },
+    /** A change to the width that is not the window's, which the engine streams. */
+    changeElsewhere: async (main: FakeMain, width: number | null) => {
+      holds = width
+      await echo(main)
+    },
+  }
+}
+
+describe("the divider's saves", () => {
+  /** The divider dragged from 600px to 450px. */
+  const dragTo450 = ({ drag }: Laid) => drag(600, 450)
+  /** The divider dragged from 600px to 450px, then the browser takes the pointer back. */
+  const cancelledAt450 = ({ down, move, cancel }: Laid) => {
+    down(600)
+    move(450)
+    cancel()
+  }
+  const reset = ({ divider }: Laid) => fireEvent.doubleClick(divider)
+  const arrowRight = ({ divider }: Laid) => fireEvent.keyDown(divider, { key: "ArrowRight" })
+
+  // The engine answers the saves in flight newest first, as it did in CI
+  // run 47044400205: it applied a width saved before a reset after the reset.
+  it.each([
+    ["a drag, then a reset", [dragTo450, reset], null],
+    ["a reset, then a drag", [reset, dragTo450], "450px"],
+    ["a cancelled drag, then an arrow key", [cancelledAt450, arrowRight], "466px"],
+  ] as const)(
+    "has the engine keep the width asked for last, after %s, and shows it, whatever order the engine answers in",
+    async (_, gestures, last) => {
+      const engine = settingsEngine(600)
+      const laid = await laidOut(engine.given, 600)
+      for (const gesture of gestures) gesture(laid)
+      await engine.settleAll(laid.main, "newest")
+      expect(engine.holds()).toBe(last === null ? null : Number.parseFloat(last))
+      expect(laid.shownWidth()).toBe(last)
+    },
+  )
+
+  it("shows the reset while it is out once the engine refused the drag before it, then the width the engine keeps", async () => {
+    const engine = settingsEngine(600)
+    const laid = await laidOut(engine.given, 600)
+    dragTo450(laid)
+    reset(laid)
+    await landed()
+    await engine.settle(laid.main, "oldest", "refused")
+    expect(laid.shownWidth()).toBeNull()
+    await engine.settleAll(laid.main, "oldest")
+    expect(engine.holds()).toBeNull()
+    expect(laid.shownWidth()).toBeNull()
+  })
+
+  it("shows the reset while it is out, then the drag's width the engine kept once it refuses the reset", async () => {
+    const engine = settingsEngine(600)
+    const laid = await laidOut(engine.given, 600)
+    dragTo450(laid)
+    reset(laid)
+    await landed()
+    await engine.settle(laid.main, "oldest")
+    expect(laid.shownWidth()).toBeNull()
+    await landed()
+    await engine.settle(laid.main, "oldest", "refused")
+    expect(engine.holds()).toBe(450)
+    expect(laid.shownWidth()).toBe("450px")
+  })
+
+  it("shows what the engine holds once it answered, though that is the width the window showed before it asked", async () => {
+    const engine = settingsEngine(450)
+    const laid = await laidOut(engine.given, 450)
+    reset(laid)
+    await landed()
+    expect(engine.asked()).toEqual([null])
+    await engine.answer("oldest")
+    expect(laid.shownWidth()).toBeNull()
+    // The engine kept 450 again before its watch read the settings, so it
+    // streams only 450: the width the window showed before the reset.
+    await engine.changeElsewhere(laid.main, 450)
+    expect(engine.holds()).toBe(450)
+    expect(laid.shownWidth()).toBe("450px")
   })
 })
 

@@ -12,7 +12,9 @@
  *   (`revealRunbook`).
  * - The divider drags the runbook's width, an arrow key moves it 16px, a
  *   click leaves it, and a double-click gives the layout's width back. The
- *   width is the engine's `Settings.runbookWidth`: the window keeps none.
+ *   width is the engine's `Settings.runbookWidth`, asked for in turn
+ *   (`Following.keepWidth`): the window shows the width it asked for until
+ *   the engine answers, and keeps none.
  * - The panel shows the session's generated folder as the engine reads it
  *   (`GetGeneratedFiles`): its path, which a button copies, a tree of its
  *   files, folders collapsed at first, and each file's text.
@@ -101,7 +103,7 @@ export function FilesSplit({
   /** The runbook's pane: the window's scroller, `.app-main`. */
   readonly children: ReactNode
 }) {
-  const { live, settings } = useContext(FollowingContext)
+  const { live, settings, keepWidth } = useContext(FollowingContext)
   const [store] = useState(() => makeGeneratedStore(engine, session, live))
   useEffect(() => store.start(), [store])
   const read = useSyncExternalStore(store.subscribe, store.get, store.get)
@@ -134,15 +136,14 @@ export function FilesSplit({
   })
 
   const save = (next: number | null) => {
-    const basis = saved
-    setHeld({ width: next, basis })
+    const asked: Held = { _tag: "Asked", width: next }
+    setHeld(asked)
+    // Once the engine answered, the settings say what it holds: this ask's
+    // width goes, and a width a later drag or ask holds stays.
     Effect.runFork(
-      engine.ChangeSettings({ changes: { runbookWidth: next } }).pipe(
-        Effect.flatMap((result) =>
-          // Refused, as a setting that can't be saved: the width goes back to the settings'.
-          result._tag === "Changed" ? Effect.void : Effect.sync(() => setHeld(undefined)),
-        ),
-        Effect.catchCause(() => Effect.sync(() => setHeld(undefined))),
+      Effect.ensuring(
+        keepWidth(next),
+        Effect.sync(() => setHeld((now) => (now === asked ? undefined : now))),
       ),
     )
   }
@@ -158,7 +159,7 @@ export function FilesSplit({
       {children}
       <Divider
         width={width}
-        onLive={(next) => setHeld({ width: next, basis: saved })}
+        onLive={(next) => setHeld({ _tag: "Dragged", width: next })}
         onSave={save}
       />
       <FilesPanel

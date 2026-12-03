@@ -141,6 +141,7 @@ const pageOf = (
     trust: () => Effect.void,
     reload: onReload,
     hide: () => Effect.void,
+    keepWidth: () => Effect.void,
   }
   return (
     <FollowingContext value={following}>

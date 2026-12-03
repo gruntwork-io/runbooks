@@ -27,15 +27,15 @@ export const keyedWidth = (key: string, width: number, splitWidth: number): numb
 }
 
 /**
- * The width a drag or key shows while its save is out (`held`), over the
- * settings' `saved`: the held one while the settings still say what they
- * said as the drag began (`basis`); once they change, to the width saved or
- * any other, the settings'.
+ * A width the window shows in place of the settings': where a drag has the
+ * divider, or a width the window asked the engine to keep, from the ask
+ * until the engine answers it. Each ask holds its own value, and its
+ * answer drops only that value, so one a later drag or ask holds stays.
  */
-export interface Held {
-  readonly width: number | null
-  readonly basis: number | null
-}
+export type Held =
+  | { readonly _tag: "Dragged"; readonly width: number }
+  | { readonly _tag: "Asked"; readonly width: number | null }
 
+/** The width the split shows: the held one, else the settings' `saved`. */
 export const shownWidth = (saved: number | null, held: Held | undefined): number | null =>
-  held !== undefined && held.basis === saved ? held.width : saved
+  held === undefined ? saved : held.width

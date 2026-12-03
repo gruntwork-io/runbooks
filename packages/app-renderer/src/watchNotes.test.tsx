@@ -90,6 +90,7 @@ const page = (
         trust: () => Effect.void,
         reload: () => Effect.void,
         hide: () => Effect.void,
+        keepWidth: () => Effect.void,
       }}
     >
       <Runbook session={session} document={document} />

@@ -394,6 +394,7 @@ const followingViews = (...views: BlockView[]): Following => {
     trust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
+    keepWidth: () => Effect.void,
   }
 }
 
@@ -2744,6 +2745,7 @@ describe("a block's frame, following the engine", () => {
           trust: () => Effect.void,
           reload: () => Effect.void,
           hide: () => Effect.void,
+          keepWidth: () => Effect.void,
         },
         placed({ id: "greet" }),
       )

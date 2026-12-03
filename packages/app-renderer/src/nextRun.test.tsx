@@ -108,6 +108,7 @@ const following = (
     trust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
+    keepWidth: () => Effect.void,
     ...rest,
   }
 }

@@ -6,7 +6,8 @@
  * (`reload.ts`), the script files of each block whose source view is open
  * (`scriptFiles.ts`), and a way to ask the engine to act on a block, enter a
  * form's values, answer what an agent asked of a block, trust the session,
- * reload a block's files, or keep a key hidden in a runbook (`hidden.ts`).
+ * reload a block's files, keep a key hidden in a runbook (`hidden.ts`), or
+ * keep the runbook's width.
  * The app provides it (`app.tsx`).
  * With none, as a page rendered on its own, no block has a view, no trust
  * or setting is read, and nothing is asked.
@@ -43,6 +44,7 @@ import {
   type ScriptFilesStore,
 } from "./scriptFiles.ts"
 import {
+  askToChange,
   followSettings,
   instructionModeOf,
   makeSettingsStore,
@@ -130,6 +132,13 @@ export interface Following {
    * the last one kept.
    */
   readonly hide: (runbook: string, key: string) => Effect.Effect<void>
+  /**
+   * Asks the engine to keep `width` as the runbook's width (null: the
+   * layout's own), each ask once the one before was answered, so the
+   * engine keeps the width asked for last. It keeps the settings the engine
+   * answers with in `settings`, and is done once the engine answered.
+   */
+  readonly keepWidth: (width: Settings["runbookWidth"]) => Effect.Effect<void>
 }
 
 export const FollowingContext = createContext<Following>({
@@ -144,6 +153,7 @@ export const FollowingContext = createContext<Following>({
   trust: () => Effect.void,
   reload: () => Effect.void,
   hide: () => Effect.void,
+  keepWidth: () => Effect.void,
 })
 
 /** The view of `block` the engine sent last, if it sent one. */
@@ -280,6 +290,7 @@ export function followingOf(
   // A semaphore lets its waiters in in the order they came.
   const inTurn = Semaphore.makeUnsafe(1)
   const hidesInTurn = Semaphore.makeUnsafe(1)
+  const widthsInTurn = Semaphore.makeUnsafe(1)
   return {
     live,
     settings: settingsNow,
@@ -318,6 +329,8 @@ export function followingOf(
         )
       }),
     hide: (runbook, key) => hidesInTurn.withPermit(askToHide(engine, settingsNow, runbook, key)),
+    keepWidth: (width) =>
+      widthsInTurn.withPermit(askToChange(engine, settingsNow, { runbookWidth: width })),
     start: () => {
       const stopReading = scriptFiles.start()
       const fiber = Effect.runFork(
