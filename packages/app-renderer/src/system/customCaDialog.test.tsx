@@ -61,10 +61,11 @@ const LEAF = {
 
 /**
  * The dialog, opened, over a main that gives `views` to GetCustomCa in
- * turn (the last for the rest) and `answer` to the other commands.
+ * turn (the last for the rest), a promise's once it settles, and `answer`
+ * to the other commands.
  */
 const opened = (
-  views: ReadonlyArray<CustomCaView>,
+  views: ReadonlyArray<CustomCaView | Promise<CustomCaView>>,
   answer: (tag: string) => unknown = () => null,
 ) => {
   let read = 0
@@ -139,7 +140,10 @@ describe("the Custom CA Certificate dialog", () => {
 
   it("says why main refused what was asked, and that nothing changed", async () => {
     const user = userEvent.setup()
-    const { main } = opened([{ certificates: [] }], (tag) =>
+    // Main reads the custom CA slowly, as from a slow disk: Choose File…
+    // stays disabled until it has, and a click before then does nothing.
+    const slowRead = Bun.sleep(50).then((): CustomCaView => ({ certificates: [] }))
+    const { main } = opened([slowRead], (tag) =>
       tag === "SendAppCommand"
         ? fails({
             _tag: "Forbidden",
