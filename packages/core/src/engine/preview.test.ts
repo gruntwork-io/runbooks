@@ -662,6 +662,32 @@ describe("a block's preview", () => {
     )
   })
 
+  it("keeps the preview of a block with no id at its place, when the block there before had none and asked for the same render", async () => {
+    const gate = Latch.makeUnsafe(true)
+    const x = snippet('file="x.txt"', "XXX")
+    const y = snippet('file="y.txt"', "YYY")
+    await withPreviews(
+      [x, y].join("\n\n"),
+      (calls) =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* rb.previewOnce(1, isRendered("YYY"))
+          yield* gate.close
+          expect(yield* rb.reload(`${x}\n\n${y}\n\nSome text after.`)).toEqual({
+            _tag: "Reloaded",
+          })
+          expect([yield* rb.preview(0), yield* rb.preview(1)]).toEqual([
+            rendered("x.txt", "XXX"),
+            rendered("y.txt", "YYY"),
+          ])
+          expect(calls.length).toBe(2)
+          yield* gate.open
+        }),
+      heldBy(gate),
+    )
+  })
+
   it("renders nothing again for a block a reload keeps in place or moves, when it asks for what it asked", async () => {
     const a = snippet('id="a" file="a.txt"', "AAA")
     const b = snippet('id="b" file="b.txt"', "BBB")
