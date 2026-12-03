@@ -520,20 +520,43 @@ export async function recordReceivedByPage(
 }
 
 /**
- * Drags `handle` `dx` pixels to the right, or to the left when negative,
- * from its middle. It moves in steps of a quarter of the handle's width, so
- * each move lands on the handle even once it has lost the pointer capture:
- * on the Linux CI runner the X server can send a move with no button held
- * mid-drag, which releases it.
+ * How far a press moves before the divider drags: the window's
+ * `DRAG_THRESHOLD` (packages/app-renderer/src/files/width.ts), which
+ * e2e/dragThreshold.test.ts holds this to.
+ */
+const DRAG_THRESHOLD = 4
+
+/** How far inside the handle's edge `dragBy` presses: past any rounding of the point to a whole pixel. */
+const PRESS_INSET = 2
+
+/**
+ * Drags `handle` `dx` pixels to the right, or to the left when negative.
+ * Each move lands on the handle even once it has lost the pointer capture:
+ * on the Linux CI runner the X server sends a move with no button held, at
+ * its own pointer, mid-drag, which releases it. The handle stays put until
+ * a press moves past `DRAG_THRESHOLD`, so the press starts `PRESS_INSET`
+ * inside the edge the drag leaves from (at a device scale of 1, a point
+ * half a pixel inside rounds onto the Files panel) and its first move goes
+ * just past the threshold, still on the handle. From there the handle
+ * follows the pointer, in steps of a quarter of its width.
  */
 export async function dragBy(page: Page, handle: Locator, dx: number): Promise<void> {
   const box = await handle.boundingBox()
   if (!box) throw new Error("The handle isn't on screen")
-  const x = box.x + box.width / 2
+  const past = DRAG_THRESHOLD + 0.5
+  if (PRESS_INSET + past > box.width - PRESS_INSET)
+    throw new Error(
+      `The handle is ${box.width}px wide: a press can't pass the ${DRAG_THRESHOLD}px drag threshold on it`,
+    )
+  const x = dx < 0 ? box.x + box.width - PRESS_INSET : box.x + PRESS_INSET
   const y = box.y + box.height / 2
+  const first = Math.abs(dx) > past ? Math.sign(dx) * past : 0
   await page.mouse.move(x, y)
   await page.mouse.down()
-  await page.mouse.move(x + dx, y, { steps: Math.ceil(Math.abs(dx) / (box.width / 4)) })
+  if (first !== 0) await page.mouse.move(x + first, y)
+  await page.mouse.move(x + dx, y, {
+    steps: Math.max(1, Math.ceil(Math.abs(dx - first) / (box.width / 4))),
+  })
   await page.mouse.up()
 }
 

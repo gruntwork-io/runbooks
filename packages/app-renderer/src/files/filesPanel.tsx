@@ -10,9 +10,12 @@
  *   files does whichever the layout calls for (`GeneratedFilesShown`), and
  *   its moves to a place in the runbook show the runbook first
  *   (`revealRunbook`).
- * - The divider drags the runbook's width, an arrow key moves it 16px, a
- *   click leaves it, and a double-click gives the layout's width back. The
- *   width is the engine's `Settings.runbookWidth`: the window keeps none.
+ * - The divider drags the runbook's width once a press moves past
+ *   `DRAG_THRESHOLD`, an arrow key moves it 16px, a click leaves it, and a
+ *   double-click gives the layout's width back. The width is the engine's
+ *   `Settings.runbookWidth`, asked for in turn (`Following.keepWidth`): the
+ *   window shows the width it asked for until the engine answers, and
+ *   keeps none.
  * - The panel shows the session's generated folder as the engine reads it
  *   (`GetGeneratedFiles`): its path, which a button copies, a tree of its
  *   files, folders collapsed at first, and each file's text.
@@ -67,7 +70,7 @@ import { FileCard, lineId } from "./fileCard.tsx"
 import { useUserScrolls } from "./userScrolls.ts"
 import { FileTree } from "./fileTree.tsx"
 import { filesInTreeOrder, type TreeNode, treeOf } from "./tree.ts"
-import { clampWidth, type Held, keyedWidth, shownWidth } from "./width.ts"
+import { clampWidth, DRAG_THRESHOLD, type Held, keyedWidth, shownWidth } from "./width.ts"
 
 /** Where the panel stands beside the runbook, as app.css's breakpoint has it. */
 const WIDE = "(width >= 1250px)"
@@ -101,7 +104,7 @@ export function FilesSplit({
   /** The runbook's pane: the window's scroller, `.app-main`. */
   readonly children: ReactNode
 }) {
-  const { live, settings } = useContext(FollowingContext)
+  const { live, settings, keepWidth } = useContext(FollowingContext)
   const [store] = useState(() => makeGeneratedStore(engine, session, live))
   useEffect(() => store.start(), [store])
   const read = useSyncExternalStore(store.subscribe, store.get, store.get)
@@ -134,15 +137,14 @@ export function FilesSplit({
   })
 
   const save = (next: number | null) => {
-    const basis = saved
-    setHeld({ width: next, basis })
+    const asked: Held = { _tag: "Asked", width: next }
+    setHeld(asked)
+    // Once the engine answered, the settings say what it holds: this ask's
+    // width goes, and a width a later drag or ask holds stays.
     Effect.runFork(
-      engine.ChangeSettings({ changes: { runbookWidth: next } }).pipe(
-        Effect.flatMap((result) =>
-          // Refused, as a setting that can't be saved: the width goes back to the settings'.
-          result._tag === "Changed" ? Effect.void : Effect.sync(() => setHeld(undefined)),
-        ),
-        Effect.catchCause(() => Effect.sync(() => setHeld(undefined))),
+      Effect.ensuring(
+        keepWidth(next),
+        Effect.sync(() => setHeld((now) => (now === asked ? undefined : now))),
       ),
     )
   }
@@ -158,7 +160,7 @@ export function FilesSplit({
       {children}
       <Divider
         width={width}
-        onLive={(next) => setHeld({ width: next, basis: saved })}
+        onLive={(next) => setHeld({ _tag: "Dragged", width: next })}
         onSave={save}
       />
       <FilesPanel
@@ -225,7 +227,7 @@ function Divider({
         readonly x: number
         readonly pane: number
         readonly split: number
-        /** The width dragged to: absent until the pointer moves. */
+        /** The width dragged to: absent while the press is a click. */
         readonly width?: number
       }
     | undefined
@@ -237,8 +239,10 @@ function Divider({
   }
   const move = (event: PointerEvent<HTMLDivElement>) => {
     if (drag === undefined) return
-    if (event.clientX === drag.x && drag.width === undefined) return
-    const dragged = clampWidth(drag.pane + event.clientX - drag.x, drag.split)
+    const dx = event.clientX - drag.x
+    // A click until it moves past the threshold, then a drag, back within it too.
+    if (drag.width === undefined && Math.abs(dx) <= DRAG_THRESHOLD) return
+    const dragged = clampWidth(drag.pane + dx, drag.split)
     setDrag({ ...drag, width: dragged })
     onLive(dragged)
   }
@@ -247,11 +251,14 @@ function Divider({
     setDrag(undefined)
     if (event.currentTarget.hasPointerCapture(event.pointerId))
       event.currentTarget.releasePointerCapture(event.pointerId)
-    // A click without a move leaves the width as it was.
+    // A click leaves the width as it was.
     if (drag.width !== undefined) onSave(clampWidth(drag.pane + event.clientX - drag.x, drag.split))
   }
   // The browser took the pointer back: the width last dragged to is kept,
-  // as today's (useResizableSplit's endDrag).
+  // as today's (useResizableSplit's endDrag). Losing the pointer capture
+  // (lostpointercapture) doesn't end a drag, on purpose: on the Linux CI
+  // runner the X server releases it mid-drag with a move at its own
+  // pointer, and the drag goes on to its release (run 47061290994).
   const cancel = () => {
     if (drag === undefined) return
     setDrag(undefined)

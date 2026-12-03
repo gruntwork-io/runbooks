@@ -129,6 +129,7 @@ const pageOf = (
     trust: onTrust,
     reload: () => Effect.void,
     hide: () => Effect.void,
+    keepWidth: () => Effect.void,
   }
   const document = Schema.decodeUnknownSync(DocumentView)({
     hash: HASH,

@@ -139,6 +139,7 @@ function page(shown: DocumentView = DOCUMENT) {
     trust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
+    keepWidth: () => Effect.void,
   }
   render(
     <FollowingContext value={following}>

@@ -693,6 +693,7 @@ function runbookIn(commands: WindowCommands, document: DocumentView = DOCUMENT) 
     trust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
+    keepWidth: () => Effect.void,
   }
   const session = Schema.decodeUnknownSync(SessionSummary)({
     session: "s-1",

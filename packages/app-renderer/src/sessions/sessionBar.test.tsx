@@ -60,6 +60,7 @@ const barOf = async (main: FakeMain, live: Partial<Live> = {}) => {
     trust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
+    keepWidth: () => Effect.void,
   }
   const engine = await clientOf(main)
   const requests = makeSessionRequests()

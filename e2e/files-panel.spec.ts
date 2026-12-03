@@ -36,6 +36,7 @@ import * as path from "node:path"
 import type { Locator, Page } from "@playwright/test"
 import { readFromMain, resizeMainWindow, runInMain } from "./main-process.ts"
 import {
+  dragBy,
   expect,
   type Launched,
   type LaunchOptions,
@@ -526,24 +527,6 @@ test("scrolling down past a changed generated file reviews it", async ({ launch 
   await expect(treeItem(page, "README.md")).toHaveAccessibleDescription("")
 })
 
-/**
- * Drags `handle` `dx` pixels to the right, or to the left when negative.
- *
- * Moves in steps of a quarter of the handle's width, so each move lands on the
- * handle even once it has lost the pointer capture. On the Linux CI runner the
- * X server can send a move with no button held mid-drag, which releases it.
- */
-async function drag(page: Page, handle: Locator, dx: number): Promise<void> {
-  const box = await handle.boundingBox()
-  if (!box) throw new Error("The resize handle isn't on screen")
-  const x = box.x + box.width / 2
-  const y = box.y + box.height / 2
-  await page.mouse.move(x, y)
-  await page.mouse.down()
-  await page.mouse.move(x + dx, y, { steps: Math.ceil(Math.abs(dx) / (box.width / 4)) })
-  await page.mouse.up()
-}
-
 function divider(page: Page): Locator {
   return page.getByRole("separator", { name: "Resize the runbook" })
 }
@@ -551,6 +534,13 @@ function divider(page: Page): Locator {
 async function dividerBox(page: Page): Promise<{ x: number; width: number }> {
   const box = await divider(page).boundingBox()
   if (!box) throw new Error("The divider isn't on screen")
+  return box
+}
+
+/** The Files panel's own box, which the divider's 16px reach into past its 6px stripe. */
+async function panelBox(page: Page): Promise<{ x: number; width: number }> {
+  const box = await page.getByRole("complementary", { name: "Files" }).boundingBox()
+  if (!box) throw new Error("The Files panel isn't on screen")
   return box
 }
 
@@ -571,8 +561,10 @@ test("the divider between the runbook and the panel drags, keeps its place acros
   let { app, page } = await open(launch)
   await showFiles(page)
   const defaultX = await dividerX(page)
+  // The divider takes the layout its stripe's 6px: the panel starts there.
+  expect((await panelBox(page)).x - defaultX).toBeCloseTo(6, 1)
 
-  await drag(page, divider(page), 120)
+  await dragBy(page, divider(page), 120)
   await expect.poll(async () => Math.abs((await dividerX(page)) - (defaultX + 120))).toBeLessThan(1)
 
   await app.close()
@@ -582,9 +574,10 @@ test("the divider between the runbook and the panel drags, keeps its place acros
   await expect.poll(async () => Math.abs((await dividerX(page)) - (defaultX + 120))).toBeLessThan(1)
 
   // The panel keeps at least 25rem (400px): the divider stops short of it.
-  await drag(page, divider(page), WINDOW_WIDTH)
-  const box = await dividerBox(page)
-  expect(WINDOW_WIDTH - (box.x + box.width)).toBeGreaterThanOrEqual(400)
+  await dragBy(page, divider(page), WINDOW_WIDTH)
+  const panel = await panelBox(page)
+  expect(panel.width).toBeGreaterThanOrEqual(400)
+  expect(panel.x - (await dividerX(page))).toBeCloseTo(6, 1)
 
   await divider(page).dblclick()
   await expect.poll(async () => Math.abs((await dividerX(page)) - defaultX)).toBeLessThan(1)

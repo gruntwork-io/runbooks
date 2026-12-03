@@ -1125,10 +1125,23 @@
   .files-split {
     @apply relative flex min-h-0 flex-1;
   }
+  /*
+   * The divider draws a 6px stripe and is 16px to grab: its 10px past the
+   * stripe lie over the Files panel's border and padding, never the
+   * runbook's scrollbar, and its negative margin leaves the layout the
+   * stripe's 6px. The released app's handle was 32px to grab.
+   */
   .files-divider {
-    @apply hidden w-1.5 flex-none cursor-col-resize touch-none bg-border/50 outline-none select-none hover:bg-primary/40 focus-visible:bg-primary/60;
+    @apply relative z-10 -mr-2.5 hidden w-4 flex-none cursor-col-resize touch-none outline-none select-none;
   }
-  .files-divider[data-dragging] {
+  .files-divider::before {
+    @apply absolute inset-y-0 left-0 w-1.5 bg-border/50 content-[''];
+  }
+  .files-divider:hover::before {
+    @apply bg-primary/40;
+  }
+  .files-divider:focus-visible::before,
+  .files-divider[data-dragging]::before {
     @apply bg-primary/60;
   }
   .files-panel {

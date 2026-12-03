@@ -17,14 +17,12 @@ describe("the divider's widths", () => {
     expect(keyedWidth("Enter", 757, 1280)).toBeUndefined()
   })
 
-  it("shows a held width while the settings say what they said as it began, then the settings'", () => {
+  it("shows a held width, a drag's or an ask's, over the settings', and the settings' while none is held", () => {
     expect(shownWidth(null, undefined)).toBeNull()
     expect(shownWidth(500, undefined)).toBe(500)
-    expect(shownWidth(null, { width: 757, basis: null })).toBe(757)
-    expect(shownWidth(757, { width: 757, basis: null })).toBe(757)
-    // Saved as another width since: the settings win.
-    expect(shownWidth(600, { width: 757, basis: null })).toBe(600)
-    // A reset held over a dragged width.
-    expect(shownWidth(757, { width: null, basis: 757 })).toBeNull()
+    expect(shownWidth(null, { _tag: "Dragged", width: 757 })).toBe(757)
+    expect(shownWidth(600, { _tag: "Asked", width: 757 })).toBe(757)
+    // A reset asked for over a saved width.
+    expect(shownWidth(757, { _tag: "Asked", width: null })).toBeNull()
   })
 })

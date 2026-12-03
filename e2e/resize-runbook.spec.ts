@@ -15,9 +15,9 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import type { Locator, Page } from "@playwright/test"
+import type { Page } from "@playwright/test"
 import { resizeMainWindow } from "./main-process.ts"
-import { expect, expectCleanRunbook, test } from "./fixtures.ts"
+import { dragBy, expect, expectCleanRunbook, test } from "./fixtures.ts"
 
 const RUNBOOK = path.join(
   import.meta.dirname,
@@ -58,7 +58,7 @@ test.describe("runbook resize handle", () => {
     const defaultWidth = (await width()) ?? 0
     expect(defaultWidth).toBeGreaterThan(0)
 
-    await drag(page, handle, 120)
+    await dragBy(page, handle, 120)
     await expect.poll(off(defaultWidth + 120)).toBeLessThanOrEqual(1)
 
     // The arrow keys move a focused handle.
@@ -71,11 +71,11 @@ test.describe("runbook resize handle", () => {
     await expect.poll(off(defaultWidth + 104)).toBeLessThanOrEqual(1)
 
     // The runbook can't be dragged narrower than 400px.
-    await drag(page, handle, -1000)
+    await dragBy(page, handle, -1000)
     await expect.poll(width).toBe(400)
 
     // The dragged width comes back after a reload.
-    await drag(page, handle, 50)
+    await dragBy(page, handle, 50)
     await expect.poll(width).toBeCloseTo(450, 0)
     // The saved width comes from the engine's settings after the page draws.
     await expect.poll(() => savedWidth(userDataDir)).toBe(450)
@@ -99,22 +99,4 @@ async function showFiles(page: Page) {
   await expect(page.locator(".runbook")).toBeVisible({ timeout: 15_000 })
   await page.getByTitle("Show generated files").click()
   await page.waitForFunction(() => document.getAnimations().length === 0)
-}
-
-/**
- * Drags `handle` `dx` pixels to the right, or to the left when negative.
- *
- * Moves in steps of a quarter of the handle's width, so each move lands on the
- * handle even once it has lost the pointer capture. On the Linux CI runner the
- * X server can send a move with no button held mid-drag, which releases it.
- */
-async function drag(page: Page, handle: Locator, dx: number) {
-  const box = await handle.boundingBox()
-  if (!box) throw new Error("The resize handle isn't on screen")
-  const x = box.x + box.width / 2
-  const y = box.y + box.height / 2
-  await page.mouse.move(x, y)
-  await page.mouse.down()
-  await page.mouse.move(x + dx, y, { steps: Math.ceil(Math.abs(dx) / (box.width / 4)) })
-  await page.mouse.up()
 }
