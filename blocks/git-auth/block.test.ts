@@ -772,6 +772,22 @@ describe("GitAuth's props, as the parser reports them", () => {
     })
   })
 
+  // Review of #1774 against #1768: as written, the provider a locked block reads isn't known.
+  it("leaves methods' GitLab rule for the fill on a block locked to a provider that reads a value, and refuses one the person may switch to GitLab", () => {
+    const locked = 'inputsId="where" provider="{{ .inputs.GitProvider }}" hideProviderSelect'
+    const errors = errorsIn(
+      FORM,
+      `<GitAuth id="oauth" title="t" ${locked} methods={["oauth"]} />`,
+      `<GitAuth id="pat" title="t" ${locked} methods={["pat"]} />`,
+      `<GitAuth id="both" title="t" ${locked} methods={["oauth", "pat"]} />`,
+      '<GitAuth id="free" title="t" inputsId="where" provider="{{ .inputs.GitProvider }}" methods={["oauth"]} />',
+      // A host either provider takes locks the block too.
+      '<GitAuth id="host" title="t" inputsId="where" provider="{{ .inputs.GitProvider }}" host="code.example.com" methods={["oauth"]} />',
+    )
+    expect(errors.map(({ line, prop }) => [line, prop])).toEqual([[14, "methods"]])
+    expect(errors[0]?.message).toContain("the person may choose GitLab")
+  })
+
   it("checks a host written beside a provider that reads a value against both providers, and the plain-http rules once filled", () => {
     const reads = 'inputsId="where" provider="{{ .inputs.GitProvider }}"'
     const errors = errorsIn(
@@ -1053,6 +1069,28 @@ describe("GitAuth's provider from a value", () => {
     expect(
       filledWith("gitlab", { host: "http://gitlab.corp.example", allowPlainHttp: true })._tag,
     ).toBe("Success")
+  })
+
+  // Review of #1774 against #1768: methods' GitLab rule, on a provider from a value.
+  it("checks methods' GitLab rule once filled on a block locked to the provider it reads: oauth alone, pat alone, both", () => {
+    const refusal = (answer: string, methods: ReadonlyArray<string>) => {
+      const result = filledWith(answer, { methods })
+      return result._tag === "Failure" ? [result.failure.prop, result.failure.message] : undefined
+    }
+    const PAT_ALONE = [
+      "methods",
+      'it names "oauth", and the block signs in to GitLab, which has no method but "pat" (Personal Access Token): list "pat" alone',
+    ]
+    expect(
+      [["oauth"], ["pat"], ["oauth", "pat"]].map((methods) => [
+        refusal("github", methods),
+        refusal("gitlab", methods),
+      ]),
+    ).toEqual([
+      [undefined, PAT_ALONE],
+      [undefined, undefined],
+      [undefined, PAT_ALONE],
+    ])
   })
 
   it("as written, declares both providers' outputs and says to log into GitHub or GitLab", () => {

@@ -59,6 +59,7 @@ GitLab signs in with a **Personal Access Token** only. So a block that may sign 
 
 - `<GitLabAuth>`, or a GitAuth with a GitLab `instanceUrl` or `provider="gitlab"` and `hideProviderSelect`, lists `"pat"` alone. `"oauth"` there is a configuration error.
 - A GitAuth that lets the user choose the provider lists `"pat"`, or the user who chooses GitLab has no method. Without it, that's a configuration error: add `"pat"`, or lock the block to GitHub with `hideProviderSelect`.
+- A GitAuth locked, by `hideProviderSelect` or a `host`, to a `provider` that reads a value, such as `{{ .inputs.GitProvider }}`, is checked once filled: a block that fills to GitLab lists `"pat"` alone, and one that fills to GitHub lists any method. Otherwise the block fails once filled, naming `methods`.
 
 `methods` doesn't change detection: the block still takes a token it finds in the environment, gh's or glab's login, or a block's outputs, whatever `methods` lists. To ask only for a sign-in, set `detectCredentials={false}` too. After a reload or a change to the props, the block takes back a token the user signed in with only while it still offers that method.
 
