@@ -34,10 +34,12 @@
  *   `repo_owner` and `repo_name` for a URL or remote they can't be read
  *   from, and `org_id` and `repo_id`, which no run can look up yet.
  * - A clone stops at the limits a remote runbook's clone stops at: the
- *   run at CLONE_DEADLINE_MS (`timeLimit`), and the clone at the first
- *   measure of its folder past CLONE_MAX_BYTES or CLONE_MAX_FILES, or
- *   holding a path too long to measure under (`run.ts`), leaving nothing
- *   in the working folder.
+ *   run at CLONE_DEADLINE_MS (`timeLimit`), and a clone from Git URL at
+ *   the first measure of its folder past CLONE_MAX_BYTES or
+ *   CLONE_MAX_FILES, or holding a path too long to measure under
+ *   (`run.ts`), leaving nothing in the working folder. An adopted
+ *   checkout's clone has only the time limit: the person picked the
+ *   checkout and can see its size.
  * - A repository with no commits fails the run: no output, no repository,
  *   and nothing left in the working folder.
  * - A resumed session checks that a done block's repository is still a

@@ -23,12 +23,15 @@
  *   registers is the checkout.
  * - Either way, the run says the branch the checkout is on, if any
  *   (`CheckedOut`).
- * - A clone stops at the bounds a remote runbook's clone stops at: git is
- *   stopped at the first measure of the folder past CLONE_MAX_BYTES or
- *   CLONE_MAX_FILES, or holding a path too long to measure under, every
- *   step of a sparse clone or an adoption included, and the folder is measured once more as git ends
- *   (`cloneBounds`). The block's `timeLimit` stops the run at
- *   CLONE_DEADLINE_MS.
+ * - A clone from Git URL stops at the bounds a remote runbook's clone
+ *   stops at: git is stopped at the first measure of the folder past
+ *   CLONE_MAX_BYTES or CLONE_MAX_FILES, or holding a path too long to
+ *   measure under, every step of a sparse clone included, and the folder
+ *   is measured once more as git ends (`cloneBounds`). An adopted
+ *   checkout's clone isn't measured: the person picked the checkout and
+ *   can see its size, where a remote's is unknown until git has written
+ *   it. The block's `timeLimit` stops every run at CLONE_DEADLINE_MS, an
+ *   adoption's included.
  * - Either way, a repository with no commits fails the run, and a folder
  *   the run made is removed unless the run ends well: a failed, cancelled
  *   or timed-out clone, or one past a bound, leaves nothing to replace. A
@@ -115,26 +118,18 @@ const QUERY_TIMEOUT_MS = 30_000
 const failed = (message: string) => new TaskFailed({ message })
 
 /**
- * The failure of a clone into `folder` that holds more than `bound` allows,
- * naming the bound, or the path too long to measure under, and what the
- * person can do instead: clone less, with
- * Repo Path, when the clone is from Git URL and sets none; or put a checkout
- * in `folder` themselves and choose Use existing, which takes the folder as
- * it is, unmeasured. An adopted checkout's clone (`adopting`, its path) holds
- * every object with Repo Path or without, so for it, only a copy helps.
+ * The failure of a clone from Git URL into `folder` that holds more than
+ * `bound` allows, naming the bound, or the path too long to measure under,
+ * and what the person can do instead: clone less, with Repo Path, when
+ * `repoPath` is none; or put a checkout in `folder` themselves and choose
+ * Use existing, which takes the folder as it is, unmeasured.
  */
-const pastBound = (
-  bound: CloneBound,
-  folder: string,
-  from: { readonly adopting: string } | { readonly repoPath: string | undefined },
-) => {
+const pastBound = (bound: CloneBound, folder: string, repoPath: string | undefined) => {
   const useIt = `${folder} yourself, then run the block again and choose Use existing, which uses the folder as it is.`
   const instead =
-    "adopting" in from
-      ? `Copy the checkout at ${from.adopting} to ${useIt}`
-      : from.repoPath === undefined
-        ? `To clone less, set Repo Path to the one folder you need. Or clone the repository into ${useIt}`
-        : `Clone the repository into ${useIt}`
+    repoPath === undefined
+      ? `To clone less, set Repo Path to the one folder you need. Or clone the repository into ${useIt}`
+      : `Clone the repository into ${useIt}`
   const passed =
     bound.kind === "tooLong"
       ? `The clone holds ${tooLongText(bound.path, folder)}, a path longer than this system opens, so Runbooks can't measure what is under it.`
@@ -671,21 +666,21 @@ const clone = (
                 unsecret,
               ),
             )
-      const past = (bound: CloneBound) =>
-        pastBound(
-          bound,
-          folder,
-          adopted === undefined ? { repoPath: repoPath.success } : { adopting },
-        )
-      // Whichever ends first: git, or a measure of the folder past a bound, which stops git.
-      const watched = Stream.interruptWhen(
-        Stream.concat(cloned, pointed),
-        Effect.flatMap(watchBounds(folder), (bound) => Effect.fail(past(bound))),
-      )
+      const past = (bound: CloneBound) => pastBound(bound, folder, repoPath.success)
+      // A clone from Git URL: whichever ends first, git, or a measure of the folder past a bound,
+      // which stops git. An adopted checkout's clone isn't measured: the person picked the
+      // checkout and can see its size, where a remote's is unknown until git has written it.
+      const watched =
+        adopted === undefined
+          ? Stream.interruptWhen(
+              Stream.concat(cloned, pointed),
+              Effect.flatMap(watchBounds(folder), (bound) => Effect.fail(past(bound))),
+            )
+          : Stream.concat(cloned, pointed)
       const done = Stream.unwrap(
         Effect.gen(function* () {
-          // A clone that ends between two measures is measured once more.
-          const passed = yield* passedBound(folder)
+          // A clone from Git URL that ends between two measures is measured once more.
+          const passed = adopted === undefined ? yield* passedBound(folder) : Option.none()
           if (Option.isSome(passed)) return yield* past(passed.value)
           if (!(yield* hasCommits(folder, env))) return yield* yield* noCommits(folder, env)
           if (adopted !== undefined) {
