@@ -39,10 +39,15 @@
  *   no confirmation. `requiredRoles` are the roles the principal must
  *   hold, each at an ARM scope or the chosen subscription (the plugin's
  *   rule when it names no scope).
- * - Its outputs are identity: the tenant, the subscription, the client id
- *   of a service principal, the principal's name, object id and kind, and
- *   the sign-in method. The secret, the certificate, and the `az` login's
- *   folder reach a run only through `envFrom`.
+ * - `cloud` names the Azure cloud, `public` or `usgovernment`, which the
+ *   request sends as the plugin's `cloud` setting: the plugin runs `az
+ *   cloud set` in the block's own `az` folder before it signs in, and in
+ *   its copy of a detected `az login`. A blank one sets nothing, and one
+ *   that reads a value is checked once filled, as `defaultTab` is.
+ * - Its outputs are identity: the cloud, the tenant, the subscription, the
+ *   client id of a service principal, the principal's name, object id and
+ *   kind, and the sign-in method. The secret, the certificate, and the
+ *   `az` login's folder reach a run only through `envFrom`.
  */
 import { Option, Schema } from "effect"
 import {
@@ -54,6 +59,7 @@ import {
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
 import { hintLines, pastedCode } from "@runbooks/core/credential/hints"
+import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
 import {
   defaultSources,
   methodList,
@@ -81,6 +87,7 @@ const AZURE_NAMES = [
   "ARM_TENANT_ID",
   "ARM_SUBSCRIPTION_ID",
   "ARM_USE_CLI",
+  "ARM_ENVIRONMENT",
   "ARM_CLIENT_ID",
   "ARM_CLIENT_SECRET",
   "ARM_CLIENT_CERTIFICATE_PATH",
@@ -109,6 +116,7 @@ const IDENTITY_OUTPUTS = [
   "AZURE_SUBSCRIPTION_ID",
   "ARM_SUBSCRIPTION_ID",
   "AZURE_SUBSCRIPTION_NAME",
+  "ARM_ENVIRONMENT",
   "ARM_CLIENT_ID",
   "AZURE_CLIENT_ID",
   "AZURE_PRINCIPAL_NAME",
@@ -165,8 +173,34 @@ const given = (text: string | undefined): string | undefined => {
   return trimmed === undefined || trimmed === "" ? undefined : trimmed
 }
 
+/** The clouds the plugin's `cloud` setting names, each as `az cloud set --name` names it. */
+const CLOUDS = { public: "AzureCloud", usgovernment: "AzureUSGovernment" } as const
+
+type AzureCloud = keyof typeof CLOUDS
+
+const isCloud = (text: string): text is AzureCloud => Object.hasOwn(CLOUDS, text)
+
+/**
+ * `cloud`: a cloud, trimmed, or a blank one, which names none; one that
+ * reads a value, `{{ .inputs.Cloud }}`, is checked once filled.
+ */
+const Cloud = Schema.String.check(
+  Schema.makeFilter((cloud: string) => {
+    const named = given(cloud)
+    return named === undefined || isCloud(named) || isTemplateString(cloud)
+      ? undefined
+      : 'it is "public" or "usgovernment": the Azure cloud the block signs in to'
+  }),
+)
+
 const AzureAuthProps = Schema.Struct({
   title: requiredTitle('name it, such as title="Sign in to Azure"'),
+  cloud: Schema.optionalKey(
+    Cloud.annotate({
+      description:
+        'The Azure cloud the block signs in to: `"public"` or `"usgovernment"` (Azure Government). The block sets it in its own Azure CLI folder before it signs in, and in its copy of a detected `az login`, so it finds only a login in that cloud. Without it, a new sign-in is to the public cloud, and a detected `az login` keeps its own.',
+    }),
+  ),
   tenantId: Schema.optionalKey(
     Schema.String.annotate({
       description:
@@ -228,7 +262,14 @@ const rolesOf = (p: AzureAuthProps) =>
     return [at === undefined ? { role: name } : { role: name, scope: at }]
   })
 
+/** The cloud its filled props name, or undefined for none: the schema refuses any other. */
+const cloudOf = (p: AzureAuthProps): AzureCloud | undefined => {
+  const cloud = given(p.cloud)
+  return cloud !== undefined && isCloud(cloud) ? cloud : undefined
+}
+
 export const request = (p: AzureAuthProps): CredentialRequest => {
+  const cloud = cloudOf(p)
   const tenant = given(p.tenantId)
   const subscription = given(p.subscriptionId)
   const roles = rolesOf(p)
@@ -243,7 +284,7 @@ export const request = (p: AzureAuthProps): CredentialRequest => {
       ...(subscription === undefined ? {} : { subscription }),
     },
     requirements: roles.length === 0 ? [] : [{ kind: "roles", roles }],
-    settings: {},
+    settings: cloud === undefined ? {} : { cloud },
     methods: requestMethods(p.methods),
     defaultMethod: Option.some(openingMethod(METHODS, DEFAULT_TAB, p)),
     methodDefaults: Object.fromEntries(METHODS.map((method) => [method, tenantField] as const)),
@@ -252,14 +293,22 @@ export const request = (p: AzureAuthProps): CredentialRequest => {
 
 /**
  * Instruction mode's "Sign in to Azure", as today's: the tenant it pins
- * in the heading, then the tenant, the subscription and each role it
+ * in the heading, then the `az cloud set` command for a cloud other than
+ * the public one, az's own, the tenant, the subscription and each role it
  * requires, at its scope or the subscription. A value that can't be pasted
  * is left out (`hintLines`), and its hint says why.
  */
 export const instruction = (p: AzureAuthProps): ReadonlyArray<InstructionStep> => {
+  const cloud = cloudOf(p)
   const tenant = given(p.tenantId)
   const shownTenant = pastedCode(tenant)
   const hints = hintLines([
+    [
+      "Cloud",
+      cloud === undefined || cloud === "public"
+        ? undefined
+        : `az cloud set --name ${CLOUDS[cloud]}`,
+    ],
     ["Tenant", tenant],
     ["Subscription", given(p.subscriptionId)],
     ...rolesOf(p).map(

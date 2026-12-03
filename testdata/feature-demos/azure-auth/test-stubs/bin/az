@@ -62,7 +62,10 @@ case "$*" in
     printf '[{"id": "%s", "name": "fake-subscription", "tenantId": "%s", "state": "Enabled", "isDefault": true}]\n' \
       "$SUBSCRIPTION" "$tenant"
     ;;
-  "rest --method get --url https://management.azure.com/tenants?api-version=2022-12-01 -o json --only-show-errors")
+  "cloud show --query name -o tsv --only-show-errors")
+    echo AzureCloud
+    ;;
+  "rest --method get --url /tenants?api-version=2022-12-01 -o json --only-show-errors")
     signed_in
     printf '{"value": [{"tenantId": "%s", "displayName": "Fake Contoso", "defaultDomain": "fake-contoso.example"}]}\n' \
       "$tenant"
