@@ -65,8 +65,11 @@ import { Engine } from "./engine.ts"
 import {
   Caller,
   type EventEnvelope,
+  type Forbidden,
   type LaunchResult,
   LIMITS,
+  type ResumeResult,
+  type RunbookUnreadable,
   SessionId,
   SessionsUnreadable,
   UnknownSession,
@@ -2103,6 +2106,68 @@ describe("the saved sessions", () => {
     expect([...found.open].sort()).toEqual([found.old, found.reset].sort())
     expect(found.still).toBe(found.old)
   })
+
+  /** What replaces the open session `shown`: a reset of it, or a switch to the saved session `target`. */
+  const replacements: Record<
+    "reset" | "switch",
+    (
+      shown: SessionId,
+      target: SessionId,
+    ) => Effect.Effect<
+      ResumeResult,
+      UnknownSession | RunbookUnreadable | Forbidden | SessionsUnreadable,
+      Engine | Caller
+    >
+  > = {
+    reset: (shown) => engineDo((engine) => engine.resetSession({ session: shown })),
+    switch: (shown, target) =>
+      engineDo((engine) => engine.resumeSession({ session: target, replacing: shown })),
+  }
+
+  for (const [first, second] of [
+    ["reset", "reset"],
+    ["switch", "switch"],
+    ["reset", "switch"],
+    ["switch", "reset"],
+  ] as const)
+    it(`refuses a ${second} of a session a ${first} is replacing, so one session opens in its place`, async () => {
+      const on = machine(FORM)
+      const found = await start(
+        on,
+        Effect.gen(function* () {
+          // Two saved sessions to switch to, and the one the window shows.
+          const a = (yield* open).view.session
+          const b = (yield* open).view.session
+          const shown = (yield* open).view.session
+          yield* engineDo((engine) => engine.closeSession({ session: a }))
+          yield* engineDo((engine) => engine.closeSession({ session: b }))
+          // The first waits in its new session's first save, and the second comes meanwhile,
+          // as a double click's does.
+          const held = makeHold()
+          on.database.holding.set("putSession", held)
+          const firstFiber = yield* Effect.forkChild(replacements[first](shown, a))
+          yield* Deferred.await(held.reached)
+          const secondFiber = yield* Effect.forkChild(replacements[second](shown, b), {
+            startImmediately: true,
+          })
+          yield* Effect.yieldNow
+          on.database.holding.delete("putSession")
+          yield* Deferred.succeed(held.release, undefined)
+          const opened = yield* Fiber.join(firstFiber)
+          const refused = yield* Fiber.join(secondFiber).pipe(
+            Effect.match({ onFailure: (error) => error, onSuccess: (result) => result._tag }),
+          )
+          return {
+            shown,
+            opened: opened._tag === "Opened" ? opened.session.session : opened._tag,
+            refused,
+            open: (yield* opens).map(({ session }): string => session),
+          }
+        }),
+      )
+      expect(found.open).toEqual([found.opened])
+      expect(found.refused).toEqual(new UnknownSession({ session: found.shown }))
+    })
 
   it("deletes a saved session: its folder to the trash, its state for good, and what it saved", async () => {
     const on = machine(FORM)
