@@ -99,7 +99,7 @@ A template may not run anything, or write outside its folder:
 
 ## Instruction mode
 
-The block shows the `boilerplate` command that renders the same files, with a `--var` for each variable to fill in. It never shows a value. The CLI on its own refuses a config whose dropdown's options come from an output, or have labels, so for one of those the command fails.
+The block shows the `boilerplate` command that renders the same files, with a `--var` for each variable to fill in. It never shows a value. A `path` or a variable's name that can't be pasted safely, one with a control character or a character the window doesn't show, such as U+202E, or over 4,096 characters, is left out of the command, and the block says why. The CLI on its own refuses a config whose dropdown's options come from an output, or have labels, so for one of those the command fails.
 
 ## What's different from earlier versions
 

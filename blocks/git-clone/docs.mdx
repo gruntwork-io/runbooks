@@ -241,7 +241,7 @@ More on [private repositories](#private-repositories) (`gitAuthId`, and a `GITHU
 
 ## Instruction mode
 
-In [instruction mode](/intro/instruction-mode/), the block shows the clone as a command to run by hand, `git clone [--branch <ref>] <url> [<local path>]`, from its props, with a note to use a sparse checkout when `prefilledRepoPath` is set. A block on the local source shows `cd <prefilledRepoDir>` instead. A password in the URL isn't shown.
+In [instruction mode](/intro/instruction-mode/), the block shows the clone as a command to run by hand, `git clone [--branch <ref>] -- <url> [<local path>]`, from its props, where `--` keeps git from reading a URL or path that starts with `-` as an option, with a note to use a sparse checkout when `prefilledRepoPath` is set. A block on the local source shows `cd <prefilledRepoDir>` instead, with a leading `~/` left for the shell to expand. A password in the URL isn't shown. A value that can't be pasted safely, one with a control character, which a terminal can run as a key press, a character the window doesn't show, such as U+202E, or over 4,096 characters, is left out of the command, and the block says why.
 
 ## Testing
 

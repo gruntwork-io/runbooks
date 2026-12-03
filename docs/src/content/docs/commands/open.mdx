@@ -163,4 +163,4 @@ Check that the path points to a `runbook.mdx` file or a directory containing one
 
 ### Authentication errors for remote runbooks
 
-If you see "authentication required", set the token for the git host as described in [Authentication for private repos](#authentication-for-private-repos).
+If you see "authentication required", set the token for the git host as described in [Authentication for private repos](#authentication-for-private-repos). For GitHub and GitLab, the message names the variables to set and ends with the command that stores a token, after "run:", such as `glab auth login --hostname gitlab.example.com`. A host a shell would read as more than a name is quoted, and one that can't be pasted at all, such as one over 4,096 characters, gets no command.

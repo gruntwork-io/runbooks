@@ -462,6 +462,7 @@ See [DirPicker](/authoring/blocks/dirpicker/).
 - It needs `title`.
 - The check reads `PATH` again from your login shell before every check, not only when a tool is missing, and says below the tools when it couldn't. The window says so too, in a notice at the top, until a read ends well or you dismiss it. A block that installs a tool into a folder of its own writes that folder to `PATH` in `$RUNBOOK_ENV`, and the check names that block in `envFrom`.
 - An argument in `versionArgs` that reads a value is a configuration error.
+- An argument in `versionArgs` with a control character, a character the window doesn't show, such as U+202E, or over 4,096 characters is a configuration error. A line break is fine.
 
 See [Prerequisites](/authoring/blocks/prerequisites/).
 

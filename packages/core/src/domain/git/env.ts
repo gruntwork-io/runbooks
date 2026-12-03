@@ -2,6 +2,7 @@ import { Effect } from "effect"
 import { GitError, type SpawnError } from "../../errors/index.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { ProcessSpawner, collectOutput } from "../../services/ProcessSpawner.ts"
+import { shellQuote } from "../exec/blockEnv.ts"
 import { withGitConfig } from "./url.ts"
 
 /**
@@ -81,9 +82,6 @@ const commandProgram = (commandLine: string) => {
   const m = /^\s*(?:"([^"]*)"|'([^']*)'|(\S+))/.exec(commandLine)
   return m?.[1] ?? m?.[2] ?? m?.[3] ?? ""
 }
-
-/** Quote a path for the shell git runs GIT_SSH_COMMAND through. */
-const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 
 /**
  * GIT_SSH as a command line. It names a bare program that git runs without a

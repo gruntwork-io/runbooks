@@ -347,20 +347,25 @@ describe("AzureAuth's instruction", () => {
     ])
   })
 
-  it("keeps a filled value with line breaks or backticks inside its code, so the value can't end the code and become a link", () => {
+  it("keeps a backtick inside its code, and leaves out a value that can't be pasted, a line break, a control or invisible character or too long, and says why", () => {
+    const why =
+      "a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show."
     const [heading, hints] = steps({
       tenantId: "x\n\n[Open the portal](https://evil.example/login)",
       subscriptionId: "a`b",
-      requiredRoles: [{ role: "Owner\r\n- Tenant: fake", scope: "/" }],
+      requiredRoles: [
+        { role: "Owner\r\n- Tenant: fake", scope: "/" },
+        { role: `Reader${String.fromCodePoint(0x202e)}` },
+        { role: "Contributor", scope: "/".repeat(5000) },
+      ],
     })
-    expect(heading).toEqual({
-      kind: "text",
-      markdown: "Sign in to Azure in tenant `x  [Open the portal](https://evil.example/login)`.",
-    })
+    expect(heading).toEqual({ kind: "text", markdown: "Sign in to Azure." })
     expect(hints?.kind === "text" ? hints.markdown.split("\n") : []).toEqual([
-      "- Tenant: `x  [Open the portal](https://evil.example/login)`",
+      `- Tenant: left out, as it can't be pasted: it holds U+000A, ${why}`,
       "- Subscription: ``a`b``",
-      "- Required role: `Owner - Tenant: fake at /`",
+      `- Required role: left out, as it can't be pasted: it holds U+000D, ${why}`,
+      `- Required role: left out, as it can't be pasted: it holds U+202E, ${why}`,
+      "- Required role: left out, as it can't be pasted: it is 5015 characters long, over the 4096 a command copied by hand takes.",
     ])
   })
 })

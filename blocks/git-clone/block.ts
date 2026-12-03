@@ -53,7 +53,7 @@ import type { Field, FormSpec } from "@runbooks/blocks-core/form"
 import { normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
 import { gitFolderPart } from "@runbooks/core/domain/git/git-folder"
 import { gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
-import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
+import { shellPath, shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { FIELD, SOURCES, type Source, sourceOf, textOf } from "./fields.ts"
 import { checkResumed, OUTPUTS, runGitClone } from "./run.ts"
 
@@ -310,23 +310,46 @@ const folderOf = (values: TaskValues): RootedPath => ({
       : textOf(values, FIELD.localPath) || repositoryFolder(textOf(values, FIELD.gitUrl)),
 })
 
-/** What instruction mode shows: the clone, or the `cd` into the checkout, from the props as written. */
+/**
+ * What instruction mode shows: the clone, or the `cd` into the checkout,
+ * from the props as written. A prop's value that can't be pasted
+ * (`unsafeShellWord`) is left out of the command, and a step says why.
+ */
 const instructionOf = (p: GitCloneProps): Instruction => {
-  if (startingSource(p) === "local")
+  const refused: Array<string> = []
+  /** `value`, trimmed, if it is given and can be pasted; else undefined, noting why when it can't. */
+  const pasted = (prop: string, value: string | undefined): string | undefined => {
+    const word = value?.trim()
+    if (!word) return undefined
+    const why = unsafeShellWord(word)
+    if (why !== undefined)
+      refused.push(`The command leaves out ${prop}, as it can't be pasted: ${why}.`)
+    return why === undefined ? word : undefined
+  }
+  const notes = (): Instruction =>
+    refused.length === 0 ? [] : [{ kind: "text", markdown: refused.join(" ") }]
+  if (startingSource(p) === "local") {
+    const dir = pasted("prefilledRepoDir", p.prefilledRepoDir)
     return [
       { kind: "text", markdown: "Switch to your local checkout of this repository:" },
       {
         kind: "code",
         language: "bash",
-        code: `cd ${p.prefilledRepoDir ? shellQuote(p.prefilledRepoDir) : "<path-to-your-checkout>"}`,
+        code: `cd ${dir === undefined ? "<path-to-your-checkout>" : shellPath(dir)}`,
       },
+      ...notes(),
     ]
-  const ref = p.prefilledRef?.trim()
-  const into = p.prefilledLocalPath?.trim()
+  }
+  const ref = pasted("prefilledRef", p.prefilledRef)
+  const url = pasted("prefilledUrl", p.prefilledUrl)
+  const into = pasted("prefilledLocalPath", p.prefilledLocalPath)
   const clone = [
     "git clone",
     ...(ref ? [`--branch ${shellQuote(ref)}`] : []),
-    p.prefilledUrl?.trim() ? shellQuote(p.prefilledUrl.trim()) : "<repository-url>",
+    // Quotes don't stop git reading a word that starts with `-` as an option, such as
+    // `--upload-pack=<command>`, which it runs: `--` ends the options.
+    "--",
+    url ? shellQuote(url) : "<repository-url>",
     ...(into ? [shellQuote(into)] : []),
   ].join(" ")
   const sparse =
@@ -335,6 +358,7 @@ const instructionOf = (p: GitCloneProps): Instruction => {
   return [
     { kind: "text", markdown: "Clone this repository:" },
     { kind: "code", language: "bash", code: clone },
+    ...notes(),
     ...(only === undefined
       ? []
       : [

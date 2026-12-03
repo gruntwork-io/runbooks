@@ -6,6 +6,7 @@ import * as nodePath from "node:path"
 import {
   exportLines,
   MAX_SHELL_WORD,
+  namedWord,
   parseBlockEnv,
   sameBlockEnv,
   shellPath,
@@ -117,10 +118,21 @@ describe("exportLines", () => {
 })
 
 describe("a word of a command a person pastes", () => {
-  /** The shells installed here: sh always, and bash, zsh, dash and ksh when there. */
-  const SHELLS = ["sh", "bash", "zsh", "dash", "ksh"].filter(
-    (shell) => spawnSync("sh", ["-c", `command -v ${shell}`]).status === 0,
-  )
+  /**
+   * The shells a person may paste into, and whether each is installed
+   * here: a test of one that isn't is skipped by name, not dropped.
+   */
+  const SHELLS = ["sh", "bash", "zsh", "dash", "ksh"].map((shell) => ({
+    shell,
+    installed: spawnSync("sh", ["-c", `command -v ${shell}`]).status === 0,
+  }))
+  /** A test that runs in `shell`, skipped, saying so, when the shell isn't installed. */
+  const inEachShell = (name: string, test: (shell: string) => void) => {
+    for (const { shell, installed } of SHELLS)
+      it.skipIf(!installed)(`${name}, in ${shell}${installed ? "" : " (not installed here)"}`, () =>
+        test(shell),
+      )
+  }
   /** Each printable ASCII character but the letters and digits. */
   const PUNCTUATION = Array.from({ length: 0x7f - 0x20 }, (_, i) =>
     String.fromCharCode(0x20 + i),
@@ -171,8 +183,7 @@ describe("a word of a command a person pastes", () => {
     expect(shellWord("ünïcode")).toBe("'ünïcode'")
   })
 
-  // Each shell installed starts once: up to five processes, slower on a loaded machine.
-  it("passes each word to the program exactly in every shell, running nothing it holds", () => {
+  inEachShell("passes each word to the program exactly, running nothing it holds", (shell) => {
     const words = [
       ...PUNCTUATION.flatMap((c) => [`a${c}b`, `${c}a`, c]),
       "=ls",
@@ -194,52 +205,49 @@ describe("a word of a command a person pastes", () => {
       "line one\nline two",
       "",
     ]
-    for (const shell of SHELLS) {
-      const ran = run(shell, words.map(shellWord))
-      expect({ shell, ...ran, home: undefined }).toEqual({
-        shell,
-        args: words,
-        status: 0,
-        left: [],
-        home: undefined,
-      })
-    }
-  }, 30_000)
+    const ran = run(shell, words.map(shellWord))
+    expect({ ...ran, home: undefined }).toEqual({
+      args: words,
+      status: 0,
+      left: [],
+      home: undefined,
+    })
+  })
 
-  // Each shell installed starts once: up to five processes, slower on a loaded machine.
-  it("keeps a path's leading ~/ bare, so each shell expands it, quotes the rest, and quotes any other ~", () => {
-    const cases: ReadonlyArray<readonly [string, string, (home: string) => string]> = [
-      ["~/client.json", "~/client.json", (home) => `${home}/client.json`],
-      [
-        "~/Downloads/client_secret (1).json",
-        "~/'Downloads/client_secret (1).json'",
-        (home) => `${home}/Downloads/client_secret (1).json`,
-      ],
-      ["~/x;touch path", "~/'x;touch path'", (home) => `${home}/x;touch path`],
-      ["~/=ls", "~/'=ls'", (home) => `${home}/=ls`],
-      ["~/", "~/", (home) => `${home}/`],
-      ["~", "'~'", () => "~"],
-      ["~user/x", "'~user/x'", () => "~user/x"],
-      ["~1", "'~1'", () => "~1"],
-      ["~+/x", "'~+/x'", () => "~+/x"],
-      ["x~/y", "'x~/y'", () => "x~/y"],
-      ["/keys/client.json", "/keys/client.json", () => "/keys/client.json"],
-      ["=ls", "'=ls'", () => "=ls"],
-    ]
-    for (const [path, written] of cases) expect([path, shellPath(path)]).toEqual([path, written])
-    for (const shell of SHELLS) {
-      const ran = run(
-        shell,
-        cases.map(([path]) => shellPath(path)),
-      )
-      expect({ shell, args: ran.args, status: ran.status, left: ran.left }).toEqual({
-        shell,
-        args: cases.map(([, , expanded]) => expanded(ran.home)),
-        status: 0,
-        left: [],
-      })
-    }
-  }, 30_000)
+  const PATHS: ReadonlyArray<readonly [string, string, (home: string) => string]> = [
+    ["~/client.json", "~/client.json", (home) => `${home}/client.json`],
+    [
+      "~/Downloads/client_secret (1).json",
+      "~/'Downloads/client_secret (1).json'",
+      (home) => `${home}/Downloads/client_secret (1).json`,
+    ],
+    ["~/x;touch path", "~/'x;touch path'", (home) => `${home}/x;touch path`],
+    ["~/=ls", "~/'=ls'", (home) => `${home}/=ls`],
+    ["~/", "~/", (home) => `${home}/`],
+    ["~", "'~'", () => "~"],
+    ["~user/x", "'~user/x'", () => "~user/x"],
+    ["~1", "'~1'", () => "~1"],
+    ["~+/x", "'~+/x'", () => "~+/x"],
+    ["x~/y", "'x~/y'", () => "x~/y"],
+    ["/keys/client.json", "/keys/client.json", () => "/keys/client.json"],
+    ["=ls", "'=ls'", () => "=ls"],
+  ]
+
+  it("keeps a path's leading ~/ bare, quotes the rest, and quotes any other ~", () => {
+    for (const [path, written] of PATHS) expect([path, shellPath(path)]).toEqual([path, written])
+  })
+
+  inEachShell("expands a path's leading ~/ and nothing else", (shell) => {
+    const ran = run(
+      shell,
+      PATHS.map(([path]) => shellPath(path)),
+    )
+    expect({ args: ran.args, status: ran.status, left: ran.left }).toEqual({
+      args: PATHS.map(([, , expanded]) => expanded(ran.home)),
+      status: 0,
+      left: [],
+    })
+  })
 
   it("refuses a control, format or default-ignorable character, and a line break but where it is text", () => {
     for (const c of [
@@ -274,10 +282,18 @@ describe("a word of a command a person pastes", () => {
       expect([fine, unsafeShellWord(fine)]).toEqual([fine, undefined])
   })
 
-  it("refuses a word over MAX_SHELL_WORD characters, and takes one that long", () => {
-    expect(unsafeShellWord("a".repeat(MAX_SHELL_WORD))).toBeUndefined()
-    expect(unsafeShellWord("a".repeat(MAX_SHELL_WORD + 1))).toBe(
-      `it is ${MAX_SHELL_WORD + 1} characters long, over the ${MAX_SHELL_WORD} a command copied by hand takes`,
+  it("refuses a word over MAX_SHELL_WORD characters, 4096 as the docs say, and takes one that long", () => {
+    expect(MAX_SHELL_WORD).toBe(4096)
+    expect(unsafeShellWord("a".repeat(4096))).toBeUndefined()
+    expect(unsafeShellWord("a".repeat(4097))).toBe(
+      "it is 4097 characters long, over the 4096 a command copied by hand takes",
     )
+  })
+
+  // Review of #1772, round 2, finding 4: no test held a default-ignorable character that is neither control nor format.
+  it("names a word it leaves out with each character a terminal or the window may hide marked, a default-ignorable one too", () => {
+    expect(namedWord("a\u3164b\u034Fc\uFE00d", 40)).toBe("a<U+3164>b<U+034F>c<U+FE00>d")
+    expect(namedWord("\u202Eevil\u0001", 40)).toBe("<U+202E>evil<U+0001>")
+    expect(namedWord("x".repeat(41), 40)).toBe(`${"x".repeat(40)}…`)
   })
 })

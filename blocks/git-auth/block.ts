@@ -52,10 +52,12 @@ import {
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
 import { cutText } from "@runbooks/core/cut-text"
+import { pastedCode } from "@runbooks/core/credential/hints"
 import { methodTab } from "@runbooks/core/credential/methodTab"
 import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
 import { parseValueTemplate } from "@runbooks/core/document/valueTemplate"
 import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
+import { shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { ENV_PREFIX_PATTERN } from "@runbooks/core/domain/env-prefix"
 import {
   DEFAULT_GITHUB_HOST,
@@ -612,7 +614,8 @@ export const gitCredential = (
  * A block that pins no provider starts on `provider`, as today's did.
  * While `provider` reads a value that has none, "Log into GitHub or
  * GitLab." alone, as main's block says (#1498): the scopes and the
- * command are each provider's.
+ * command are each provider's. A scope that can't be pasted
+ * (`unsafeShellWord`) is left out, and the step says why.
  */
 export const instruction = (p: GitAuthProps): ReadonlyArray<InstructionStep> => {
   const provider = startOf(p)
@@ -635,6 +638,8 @@ export const instruction = (p: GitAuthProps): ReadonlyArray<InstructionStep> => 
       ? ""
       : ` at ${inlineCode(host)}`
   const glabHost = host === undefined ? undefined : tryNormalizeGitLabHost(host)
+  const shownScopes = scopes.flatMap((scope) => pastedCode(scope) ?? [])
+  const scopeWhy = scopes.flatMap((scope) => unsafeShellWord(scope) ?? [])[0]
   return [
     { kind: "text", markdown: `Log into ${PROVIDER_LABELS[provider]}${at}.` },
     ...(scopes.length === 0
@@ -642,7 +647,14 @@ export const instruction = (p: GitAuthProps): ReadonlyArray<InstructionStep> => 
       : [
           {
             kind: "text" as const,
-            markdown: `Make sure your login has these scopes: ${scopes.map(inlineCode).join(", ")}.`,
+            markdown: [
+              ...(shownScopes.length === 0
+                ? []
+                : [`Make sure your login has these scopes: ${shownScopes.join(", ")}.`]),
+              ...(scopeWhy === undefined
+                ? []
+                : [`A scope the block names is left out, as it can't be pasted: ${scopeWhy}.`]),
+            ].join(" "),
           },
         ]),
     ...(provider === "gitlab"
@@ -650,10 +662,12 @@ export const instruction = (p: GitAuthProps): ReadonlyArray<InstructionStep> => 
           {
             kind: "code" as const,
             language: "bash",
+            // The host passed the props check's URL parse, so it holds no control or
+            // invisible character; only an IPv6 address's brackets need quotes.
             code:
               glabHost === undefined || at === ""
                 ? "glab auth login"
-                : `glab auth login --hostname ${glabHost}`,
+                : `glab auth login --hostname ${shellWord(glabHost)}`,
           },
         ]
       : []),

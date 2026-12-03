@@ -48,7 +48,7 @@ import {
   joinedPath,
   readBoilerplateFile,
 } from "@runbooks/core/domain/boilerplate/formSpec"
-import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
+import { shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
@@ -271,13 +271,27 @@ const render = (
     }),
   )
 
-/** Today's instruction: the boilerplate command that renders the same files. */
+/**
+ * Today's instruction: the boilerplate command that renders the same
+ * files. A path or a variable's name that can't be pasted
+ * (`unsafeShellWord`) gives way to a placeholder or is left out, and a
+ * step says why.
+ */
 function instruction(p: TemplateProps, values: TaskValues): Instruction {
   const into = p.target === "worktree" ? "<repository folder>" : "./generated"
+  const refused: Array<string> = []
+  const pathWhy = unsafeShellWord(p.path)
+  if (pathWhy !== undefined)
+    refused.push(`The command leaves out path, as it can't be pasted: ${pathWhy}.`)
   const command = [
-    `boilerplate --template-url ${shellQuote(p.path)} --output-folder ${shellQuote(into)} --non-interactive --no-hooks --no-shell`,
+    `boilerplate --template-url ${shellQuote(pathWhy === undefined ? p.path : "<template path>")} --output-folder ${shellQuote(into)} --non-interactive --no-hooks --no-shell`,
     // Each value is redacted here, so the command names each one for the person to fill in.
-    ...Array.from(values.keys(), (name) => `--var ${shellQuote(`${name}=<${name}>`)}`),
+    ...Array.from(values.keys()).flatMap((name) => {
+      const why = unsafeShellWord(name)
+      if (why !== undefined)
+        refused.push(`The command leaves out a variable, as its name can't be pasted: ${why}.`)
+      return why === undefined ? [`--var ${shellQuote(`${name}=<${name}>`)}`] : []
+    }),
   ].join(" \\\n  ")
   return [
     {
@@ -286,6 +300,7 @@ function instruction(p: TemplateProps, values: TaskValues): Instruction {
         "Fill in the variables, then run this command in your terminal, with each `<name>` replaced by that variable's value:",
     },
     { kind: "code", language: "bash", code: command },
+    ...(refused.length === 0 ? [] : [{ kind: "text" as const, markdown: refused.join(" ") }]),
   ]
 }
 

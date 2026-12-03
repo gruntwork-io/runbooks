@@ -16,9 +16,10 @@
  * the app runs, and `shellWord`, `shellPath` and `unsafeShellWord` for a
  * command a person copies and pastes, which a block builds from its props.
  *
- * Imports only invisible.ts, which imports nothing, so the renderer can
- * bundle it.
+ * Imports only invisible.ts and cut-text.ts, which import nothing, so the
+ * renderer can bundle it.
  */
+import { cutText } from "../../cut-text.ts"
 import { INVISIBLE_CHARACTER } from "../../document/invisible.ts"
 
 /** A block's env templates by variable name, as `parseBlockEnv` accepts them. */
@@ -129,7 +130,12 @@ export function shellPath(path: string): string {
   return `~/${rest === "" ? "" : shellWord(rest)}`
 }
 
-/** The longest word a command a person copies takes: PATH_MAX on Linux, and far more than a list of scopes needs. */
+/**
+ * The longest word a block puts in a command a person reads, then pastes:
+ * a choice for a command that can still be read, not a shell's or a
+ * kernel's limit, which are far above it. It is Linux's PATH_MAX, so any
+ * path Linux opens fits, and far more than a list of scopes needs.
+ */
 export const MAX_SHELL_WORD = 4096
 
 /** A line break, which only a word that is text, such as a pull request's body, may hold. */
@@ -145,8 +151,9 @@ const LINE_BREAK = /\n/g
  * tab, the carriage return and U+FE0F that it lets pass in a text. A line
  * break is refused too, unless `lines`: in single quotes it is text in
  * every shell, pasted or not, and a pull request's body holds them. A word
- * over `MAX_SHELL_WORD` characters fails as the command runs (E2BIG). The
- * caller leaves the word's flag out of the command and says why.
+ * over `MAX_SHELL_WORD` characters is refused as one nobody reads before
+ * pasting it; it would run. The caller leaves the word's flag out of the
+ * command and says why.
  */
 export function unsafeShellWord(
   word: string,
@@ -159,6 +166,29 @@ export function unsafeShellWord(
   if (found === null) return undefined
   const at = found[0].codePointAt(0) ?? 0
   return `it holds U+${at.toString(16).toUpperCase().padStart(4, "0")}, a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show`
+}
+
+/**
+ * Each character `unsafeShellWord` refuses in a word: a control, format or
+ * default-ignorable one, which is the tab, the line break, the carriage
+ * return and U+FE0F too.
+ */
+const REFUSED_CHARACTER = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu
+
+/**
+ * `word` as a step that leaves it out names it: its first `max` characters
+ * (`cutText`), then `…` if there is more, each character `unsafeShellWord`
+ * refuses written as `<U+XXXX>`, so the reader sees where it is. A
+ * caller that draws it as markdown puts it in inline code; a
+ * configuration error's message is drawn as text, so quotes do there.
+ */
+export function namedWord(word: string, max: number): string {
+  const kept = cutText(word, max)
+  const marked = kept.replace(
+    REFUSED_CHARACTER,
+    (found) => `<U+${(found.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}>`,
+  )
+  return kept.length < word.length ? `${marked}…` : marked
 }
 
 /** `export NAME='value'` lines that set `env` in a shell, one per variable. */

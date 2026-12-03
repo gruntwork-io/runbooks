@@ -20,6 +20,7 @@
 import { randomUUID } from "node:crypto"
 import path from "node:path"
 import { Effect } from "effect"
+import { shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { gitSpawnEnv, resolveSshCommand } from "@runbooks/core/domain/git/env"
 import { isGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
 import { githubHostKind, isGitHubHost } from "@runbooks/core/domain/git/github-host"
@@ -93,6 +94,10 @@ export function isAuthError(stderr: string): boolean {
  * `provider` is what the user's configuration says the host is: a GHES host
  * has an arbitrary name, so only that can place it. Without it, only
  * github.com, `*.ghe.com` and GitLab-named hosts get a hint.
+ *
+ * The host is the source's, as typed, and a person pastes the command, so
+ * the owner quotes it (`shellWord`); a host it can't paste
+ * (`unsafeShellWord`) gets no hint.
  */
 export function authHintForHost(
   host: string,
@@ -102,21 +107,23 @@ export function authHintForHost(
   if (lower === "github.com") {
     return { envRemedy: "GITHUB_TOKEN", cliCmd: "gh auth login" }
   }
+  if (unsafeShellWord(lower) !== undefined) return undefined
+  const word = shellWord(lower)
   if (provider === "github" || (provider === undefined && isGitHubHost(lower))) {
     return {
       envRemedy:
         githubHostKind(lower) === "ghes"
-          ? `GH_ENTERPRISE_TOKEN and GH_HOST=${lower}`
-          : `GITHUB_TOKEN and GH_HOST=${lower}`,
-      cliCmd: `gh auth login --hostname ${lower}`,
+          ? `GH_ENTERPRISE_TOKEN and GH_HOST=${word}`
+          : `GITHUB_TOKEN and GH_HOST=${word}`,
+      cliCmd: `gh auth login --hostname ${word}`,
     }
   }
   if (provider === "gitlab" || isGitLabHost(lower)) {
     return lower === "gitlab.com"
       ? { envRemedy: "GITLAB_TOKEN", cliCmd: "glab auth login" }
       : {
-          envRemedy: `GITLAB_TOKEN and GITLAB_HOST=${lower}`,
-          cliCmd: `glab auth login --hostname ${lower}`,
+          envRemedy: `GITLAB_TOKEN and GITLAB_HOST=${word}`,
+          cliCmd: `glab auth login --hostname ${word}`,
         }
   }
   return undefined
@@ -133,11 +140,14 @@ type Transport = "https" | "http" | "ssh"
 
 /**
  * What a failed clone or ref lookup tells the user. The auth hints are the
- * Go CLI's (beta-v0.9.0 cmd/remote_open.go classifyCloneError):
+ * Go CLI's (beta-v0.9.0 cmd/remote_open.go classifyCloneError), but the
+ * command ends the hint, in no quotes of its own: its host may be quoted
+ * (`authHintForHost`), and a copy that took a quote around it with it
+ * would leave the host bare.
  *
- *   no token:   authentication required for <host>/<owner>/<repo>: set <VAR>, or run '<cmd>'
+ *   no token:   authentication required for <host>/<owner>/<repo>: set <VAR>, or run: <cmd>
  *   with token: authentication failed for <repo> (token may be invalid or
- *               expired): verify <VAR>, or re-run '<cmd>'
+ *               expired): verify <VAR>, or re-run: <cmd>
  */
 export function classifyCloneError(opts: {
   host: string
@@ -203,14 +213,14 @@ export function classifyCloneError(opts: {
       return {
         kind: "auth",
         hint: hints
-          ? `authentication required for ${repoPath}: set ${hints.envRemedy}, or run '${hints.cliCmd}'`
+          ? `authentication required for ${repoPath}: set ${hints.envRemedy}, or run: ${hints.cliCmd}`
           : `authentication required for ${repoPath}: provide an access token for ${host}`,
       }
     }
     return {
       kind: "auth",
       hint: hints
-        ? `authentication failed for ${repoPath} (token may be invalid or expired): verify ${hints.envRemedy}, or re-run '${hints.cliCmd}'`
+        ? `authentication failed for ${repoPath} (token may be invalid or expired): verify ${hints.envRemedy}, or re-run: ${hints.cliCmd}`
         : `authentication failed for ${repoPath} (token may be invalid or expired)`,
     }
   }

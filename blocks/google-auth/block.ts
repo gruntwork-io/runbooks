@@ -47,10 +47,10 @@ import {
   type CredentialRequest,
   defineCredential,
   type DetectSource,
-  inlineCode,
   type InstructionStep,
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
+import { hintLines, pastedCode } from "@runbooks/core/credential/hints"
 import { methodTab } from "@runbooks/core/credential/methodTab"
 import { shellPath, shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 
@@ -296,12 +296,14 @@ export const instruction = (p: GoogleAuthProps): ReadonlyArray<InstructionStep> 
   const scopes = required.length === 0 ? undefined : required.join(",")
   const scopesWhy = scopes === undefined ? undefined : unsafeShellWord(scopes)
   const fileWhy = clientFile === undefined ? undefined : unsafeShellWord(clientFile)
-  const hints = [
+  const hints = hintLines([
     ["Project", project],
     ["Region", given(p.defaultRegion)],
     ["gcloud configuration", given(p.gcloudConfiguration)],
-    ["Scopes", (required.length === 0 ? DEFAULT_SCOPES : required).join(", ")],
-  ].flatMap(([label, value]) => (value ? [`- ${label}: ${inlineCode(value)}`] : []))
+    // Joined as the command joins them, so the hint and the command leave the same list out.
+    ["Scopes", (required.length === 0 ? DEFAULT_SCOPES : required).join(",")],
+  ])
+  const shownProject = pastedCode(project)
   // A separate word, not `--client-id-file=`: bash expands a `~` only at a word's start.
   const askScopes = scopes !== undefined && scopesWhy === undefined
   const useFile = clientFile !== undefined && fileWhy === undefined
@@ -338,9 +340,10 @@ export const instruction = (p: GoogleAuthProps): ReadonlyArray<InstructionStep> 
   return [
     {
       kind: "text",
-      markdown: project
-        ? `Log into Google Cloud in the ${inlineCode(project)} project.`
-        : "Log into Google Cloud.",
+      markdown:
+        shownProject === undefined
+          ? "Log into Google Cloud."
+          : `Log into Google Cloud in the ${shownProject} project.`,
     },
     { kind: "text", markdown: hints.join("\n") },
     ...asks,

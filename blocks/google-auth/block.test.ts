@@ -287,7 +287,7 @@ describe("GoogleAuth's instruction", () => {
       {
         kind: "text",
         markdown:
-          "- Scopes: `https://www.googleapis.com/auth/cloud-platform, https://www.googleapis.com/auth/userinfo.email, openid`",
+          "- Scopes: `https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email,openid`",
       },
       { kind: "code", language: "bash", code: "gcloud auth application-default login" },
     ])
@@ -309,7 +309,7 @@ describe("GoogleAuth's instruction", () => {
           "- Project: `fake-project-prod`",
           "- Region: `us-central1`",
           "- gcloud configuration: `production`",
-          "- Scopes: `https://www.googleapis.com/auth/cloud-platform, openid`",
+          "- Scopes: `https://www.googleapis.com/auth/cloud-platform,openid`",
         ].join("\n"),
       },
       {
@@ -381,74 +381,80 @@ describe("GoogleAuth's instruction", () => {
       `The command leaves out \`--scopes\`, as the scopes the block requires can't be pasted: it holds U+202E, ${why}`,
       "gcloud auth application-default login --client-id-file /keys/client.json",
     ])
+    // In a scope after the first: the block checks the whole list.
+    expect(texts({ scopes: ["openid", "email\x1b[2J"] }).slice(-2)).toEqual([
+      `The command leaves out \`--scopes\`, as the scopes the block requires can't be pasted: it holds U+001B, ${why}`,
+      "gcloud auth application-default login",
+    ])
     expect(texts({ oauthClientFile: `/${"k".repeat(5000)}.json` }).slice(-2)).toEqual([
       "The command leaves out `--client-id-file`, as oauthClientFile's path can't be pasted: it is 5006 characters long, over the 4096 a command copied by hand takes.",
       "gcloud auth application-default login",
     ])
   })
 
-  // Each shell installed starts once: up to five processes, slower on a loaded machine.
-  it("passes gcloud each prop's value exactly, in every shell installed, running nothing it holds", () => {
-    const home = nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), "gcloud-words-"))
-    try {
-      const bin = nodePath.join(home, ".bin")
-      nodeFs.mkdirSync(bin)
-      // A stub gcloud that prints each argument it gets, NUL-ended.
-      nodeFs.writeFileSync(nodePath.join(bin, "gcloud"), `#!/bin/sh\nprintf '%s\\0' "$@"\n`, {
-        mode: 0o755,
-      })
-      const p = {
-        scopes: ["https://x.example/a", "it's; touch scope", "$(touch dollar)"],
-        oauthClientFile: "~/Downloads/client_secret (1).json;touch file",
-      }
-      const shells = ["sh", "bash", "zsh", "dash", "ksh"].filter(
-        (shell) => spawnSync("sh", ["-c", `command -v ${shell}`]).status === 0,
-      )
-      for (const shell of shells) {
-        const proc = spawnSync(shell, ["-c", command(p) ?? ""], {
-          cwd: home,
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "pipe"],
-          env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home },
-        })
-        expect({
-          shell,
-          args: proc.stdout.split("\0").slice(0, -1),
-          left: nodeFs.readdirSync(home),
-        }).toEqual({
-          shell,
-          args: [
-            "auth",
-            "application-default",
-            "login",
-            "--scopes=https://x.example/a,it's; touch scope,$(touch dollar)",
-            "--client-id-file",
-            `${home}/Downloads/client_secret (1).json;touch file`,
-          ],
-          left: [".bin"],
-        })
-      }
-    } finally {
-      nodeFs.rmSync(home, { recursive: true, force: true })
-    }
-  }, 30_000)
+  /** The shells a person may paste into: one not installed here is a named skip, not a silent drop. */
+  const SHELLS = ["sh", "bash", "zsh", "dash", "ksh"].map((shell) => ({
+    shell,
+    installed: spawnSync("sh", ["-c", `command -v ${shell}`]).status === 0,
+  }))
 
-  it("keeps a filled value with line breaks on one line in its code, so the value can't end the code and become a link", () => {
+  for (const { shell, installed } of SHELLS)
+    it.skipIf(!installed)(
+      `passes gcloud each prop's value exactly, running nothing it holds, in ${shell}${installed ? "" : " (not installed here)"}`,
+      () => {
+        const home = nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), "gcloud-words-"))
+        try {
+          const bin = nodePath.join(home, ".bin")
+          nodeFs.mkdirSync(bin)
+          // A stub gcloud that prints each argument it gets, NUL-ended.
+          nodeFs.writeFileSync(nodePath.join(bin, "gcloud"), `#!/bin/sh\nprintf '%s\\0' "$@"\n`, {
+            mode: 0o755,
+          })
+          const p = {
+            scopes: ["https://x.example/a", "it's; touch scope", "$(touch dollar)"],
+            oauthClientFile: "~/Downloads/client_secret (1).json;touch file",
+          }
+          const proc = spawnSync(shell, ["-c", command(p) ?? ""], {
+            cwd: home,
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "pipe"],
+            env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home },
+          })
+          expect({
+            args: proc.stdout.split("\0").slice(0, -1),
+            left: nodeFs.readdirSync(home),
+          }).toEqual({
+            args: [
+              "auth",
+              "application-default",
+              "login",
+              "--scopes=https://x.example/a,it's; touch scope,$(touch dollar)",
+              "--client-id-file",
+              `${home}/Downloads/client_secret (1).json;touch file`,
+            ],
+            left: [".bin"],
+          })
+        } finally {
+          nodeFs.rmSync(home, { recursive: true, force: true })
+        }
+      },
+    )
+
+  it("leaves out of its hints a value that can't be pasted, as the command does, and says why: a line break, a control or invisible character, or too long", () => {
+    const why =
+      "a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show."
     const [intro, hints] = steps({
-      project: "x\n\n[Open the console](https://evil.example/login)",
+      project: "p\x1b[31m\u202eroj",
       defaultRegion: "r\r\n- Scopes: fake",
-      gcloudConfiguration: "c\r[x](https://evil.example)",
+      gcloudConfiguration: "c".repeat(1_048_576),
+      scopes: ["openid", "email\n\n[Open the console](https://evil.example/login)"],
     })
-    expect(intro).toEqual({
-      kind: "text",
-      markdown:
-        "Log into Google Cloud in the `x  [Open the console](https://evil.example/login)` project.",
-    })
+    expect(intro).toEqual({ kind: "text", markdown: "Log into Google Cloud." })
     expect(hints?.kind === "text" ? hints.markdown.split("\n") : []).toEqual([
-      "- Project: `x  [Open the console](https://evil.example/login)`",
-      "- Region: `r - Scopes: fake`",
-      "- gcloud configuration: `c [x](https://evil.example)`",
-      "- Scopes: `https://www.googleapis.com/auth/cloud-platform, https://www.googleapis.com/auth/userinfo.email, openid`",
+      `- Project: left out, as it can't be pasted: it holds U+001B, ${why}`,
+      `- Region: left out, as it can't be pasted: it holds U+000D, ${why}`,
+      "- gcloud configuration: left out, as it can't be pasted: it is 1048576 characters long, over the 4096 a command copied by hand takes.",
+      `- Scopes: left out, as it can't be pasted: it holds U+000A, ${why}`,
     ])
   })
 
@@ -462,6 +468,29 @@ describe("GoogleAuth's instruction", () => {
     expect(login).toMatchObject({
       code: `gcloud auth application-default login --scopes='it'\\''s; rm -rf ~'`,
     })
+  })
+
+  // Review of #1772, round 2, finding 5: the hint joined scopes with ", " and the command with ",",
+  // so three scopes of 4,094 characters gave the command its flag and the hint "left out".
+  it("keeps scopes in, or leaves them out of, the hint and the command alike, at 4096 characters joined", () => {
+    const shown = (joined: number) => {
+      const third = Math.floor((joined - 2) / 3)
+      const all = steps({
+        scopes: ["a".repeat(third), "b".repeat(third), "c".repeat(joined - 2 - 2 * third)],
+      })
+      const hint = all
+        .flatMap((step) => (step.kind === "text" ? step.markdown.split("\n") : []))
+        .find((line) => line.startsWith("- Scopes:"))
+      const login = all.find(
+        (step) => step.kind === "code" && step.code.includes("application-default login"),
+      )
+      return {
+        hint: hint?.includes("left out") === true ? "left out" : "kept",
+        command: login?.kind === "code" && login.code.includes("--scopes=") ? "kept" : "left out",
+      }
+    }
+    expect(shown(4096)).toEqual({ hint: "kept", command: "kept" })
+    expect(shown(4097)).toEqual({ hint: "left out", command: "left out" })
   })
 })
 

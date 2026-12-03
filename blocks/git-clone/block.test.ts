@@ -1,4 +1,8 @@
 import { describe, expect, it } from "bun:test"
+import { spawnSync } from "node:child_process"
+import * as nodeFs from "node:fs"
+import * as nodeOs from "node:os"
+import * as nodePath from "node:path"
 import { Deferred, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId, defineTask, type TaskInput, TaskFailed } from "@runbooks/blocks-core/contract"
@@ -645,7 +649,7 @@ describe("GitClone's instruction", () => {
       {
         kind: "code",
         language: "bash",
-        code: "git clone --branch 'release 1' 'https://git.example.com/acme/infra?x=$(id)' 'infra live'",
+        code: "git clone --branch 'release 1' -- 'https://git.example.com/acme/infra?x=$(id)' 'infra live'",
       },
       {
         kind: "text",
@@ -663,11 +667,106 @@ describe("GitClone's instruction", () => {
     })
   })
 
+  it("leaves out a value that can't be pasted, a control or invisible character in it, and says why", () => {
+    const why =
+      "a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show."
+    expect(
+      steps({
+        prefilledUrl: "https://git.example.com/acme/infra\u202e",
+        prefilledRef: "main\x01;touch x\x05",
+        prefilledLocalPath: "infra",
+      }).slice(0, 3),
+    ).toEqual([
+      { kind: "text", markdown: "Clone this repository:" },
+      { kind: "code", language: "bash", code: "git clone -- <repository-url> 'infra'" },
+      {
+        kind: "text",
+        markdown: `The command leaves out prefilledRef, as it can't be pasted: it holds U+0001, ${why} The command leaves out prefilledUrl, as it can't be pasted: it holds U+202E, ${why}`,
+      },
+    ])
+    expect(
+      steps({
+        prefilledUrl: "https://git.example.com/acme/infra",
+        prefilledLocalPath: "infra\x1b",
+      }).slice(1, 3),
+    ).toEqual([
+      { kind: "code", language: "bash", code: "git clone -- 'https://git.example.com/acme/infra'" },
+      {
+        kind: "text",
+        markdown: `The command leaves out prefilledLocalPath, as it can't be pasted: it holds U+001B, ${why}`,
+      },
+    ])
+    expect(steps({ prefilledRepoDir: "~/code/in\u200bfra" }).slice(1)).toEqual([
+      { kind: "code", language: "bash", code: "cd <path-to-your-checkout>" },
+      {
+        kind: "text",
+        markdown: `The command leaves out prefilledRepoDir, as it can't be pasted: it holds U+200B, ${why}`,
+      },
+    ])
+  })
+
+  /** The shells a person may paste into: one not installed here is a named skip, not a silent drop. */
+  const SHELLS = ["sh", "bash", "zsh", "dash", "ksh"].map((shell) => ({
+    shell,
+    installed: spawnSync("sh", ["-c", `command -v ${shell}`]).status === 0,
+  }))
+
+  for (const { shell, installed } of SHELLS)
+    it.skipIf(!installed)(
+      `ends git's options with --, so a URL or folder that starts with - is no option, in ${shell}${installed ? "" : " (not installed here)"}`,
+      () => {
+        const home = nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), "git-clone-words-"))
+        try {
+          const bin = nodePath.join(home, ".bin")
+          nodeFs.mkdirSync(bin)
+          // A stub git that prints each argument it gets, NUL-ended.
+          nodeFs.writeFileSync(nodePath.join(bin, "git"), `#!/bin/sh\nprintf '%s\\0' "$@"\n`, {
+            mode: 0o755,
+          })
+          const [, clone] = steps({
+            prefilledUrl: "--upload-pack=touch MARKER",
+            prefilledRef: "-b",
+            prefilledLocalPath: "-c core.sshCommand=touch",
+          })
+          const proc = spawnSync(shell, ["-c", clone?.kind === "code" ? clone.code : ""], {
+            cwd: home,
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "pipe"],
+            env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home },
+          })
+          expect({
+            args: proc.stdout.split("\0").slice(0, -1),
+            left: nodeFs.readdirSync(home),
+          }).toEqual({
+            args: [
+              "clone",
+              "--branch",
+              "-b",
+              "--",
+              "--upload-pack=touch MARKER",
+              "-c core.sshCommand=touch",
+            ],
+            left: [".bin"],
+          })
+        } finally {
+          nodeFs.rmSync(home, { recursive: true, force: true })
+        }
+      },
+    )
+
+  it("keeps a checkout's leading ~/ bare, so the shell expands it", () => {
+    expect(steps({ prefilledRepoDir: "~/code/infra live" })[1]).toEqual({
+      kind: "code",
+      language: "bash",
+      code: "cd ~/'code/infra live'",
+    })
+  })
+
   it("names what it lacks, and gives the cd into a local checkout", () => {
     expect(steps({})[1]).toEqual({
       kind: "code",
       language: "bash",
-      code: "git clone <repository-url>",
+      code: "git clone -- <repository-url>",
     })
     expect(steps({ prefilledRepoDir: "infra live" })).toEqual([
       { kind: "text", markdown: "Switch to your local checkout of this repository:" },
@@ -1673,6 +1772,32 @@ describe("a clone", () => {
           "The SSH host key for git.example.com isn't trusted yet. Add it to known_hosts, then clone again: ssh-keyscan git.example.com >> ~/.ssh/known_hosts",
         ),
       },
+    })
+  })
+
+  it("names the port of a URL in git's bracketed [host:port] form in the command it suggests", async () => {
+    const ended = await withSession(
+      '<GitClone id="c" title="Clone" prefilledUrl="git@[git.example.com:2222]:acme/infra.git" />',
+      (s) => s.run("c"),
+      { cloneError: "Host key verification failed." },
+    )
+    expect(ended).toMatchObject({
+      error: {
+        message: expect.stringContaining(
+          "ssh-keyscan -p 2222 git.example.com >> ~/.ssh/known_hosts",
+        ),
+      },
+    })
+  })
+
+  it("names <host> in the command it suggests when the host can't be pasted", async () => {
+    const ended = await withSession(
+      '<GitClone id="c" title="Clone" prefilledUrl="git@git\u202e.example:acme/infra.git" />',
+      (s) => s.run("c"),
+      { cloneError: "Host key verification failed." },
+    )
+    expect(ended).toMatchObject({
+      error: { message: expect.stringContaining("ssh-keyscan <host> >> ~/.ssh/known_hosts") },
     })
   })
 

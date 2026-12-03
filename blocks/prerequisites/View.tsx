@@ -224,7 +224,9 @@ function ToolItem({
         )}
         {command === undefined ? null : (
           <div className="text-xs text-muted-foreground">
-            Reads its version with <code className="font-mono">{command}</code>
+            {/* A script's line breaks stay, so a line after a `#` isn't read as part of the comment. */}
+            Reads its version with{" "}
+            <code className="font-mono whitespace-pre-wrap break-words">{command}</code>
           </div>
         )}
         {drawing.checked ? (

@@ -21,6 +21,7 @@
 import { Schema, SchemaGetter } from "effect"
 import type { OutputDecls } from "@runbooks/blocks-core/contract"
 import { holdsReference } from "@runbooks/core/document/fill"
+import { namedWord, shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { parseConstraint } from "@runbooks/core/domain/prerequisites/version"
 
 export const Tool = Schema.Struct({
@@ -161,11 +162,6 @@ export function toolOutputs(list: ToolList): OutputDecls<string> {
 
 const outputNames = (key: string) => [`${key}_path`, `${key}_version`, `${key}_error`]
 
-/** `arg` as bash would need it typed: in single quotes unless it has no special characters. */
-function shellQuote(arg: string): string {
-  return /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'\\''`)}'`
-}
-
 /**
  * The command that reads `tool`'s version, as it would be typed, each
  * argument quoted as bash needs it: "tofu --version". The check runs the
@@ -175,7 +171,7 @@ function shellQuote(arg: string): string {
 export function versionCommand(tool: Tool): string | undefined {
   return tool.versionArgs === undefined
     ? undefined
-    : [tool.name, ...tool.versionArgs.map(shellQuote)].join(" ")
+    : [tool.name, ...tool.versionArgs.map(shellWord)].join(" ")
 }
 
 /**
@@ -404,6 +400,20 @@ function readVersionArgs(
     issues.push({
       path,
       issue: `"${name}": \`versionArgs\` must be a list of arguments, such as [version, --client]`,
+    })
+    return undefined
+  }
+  // The view shows the command the check runs before the runbook is trusted, and instruction
+  // mode gives it to paste: a character neither shows can't be in it. A line break can: in the
+  // command's quotes it is text, so a script such as `-c "..."` stays whole.
+  const refused = args.flatMap((arg, at) => {
+    const why = unsafeShellWord(arg, { lines: true })
+    return why === undefined ? [] : [{ arg, at, why }]
+  })[0]
+  if (refused !== undefined) {
+    issues.push({
+      path,
+      issue: `"${name}": \`versionArgs\` argument ${refused.at + 1}, "${namedWord(refused.arg, 40)}", can't be shown in the command the block runs and gives to paste: ${refused.why}`,
     })
     return undefined
   }

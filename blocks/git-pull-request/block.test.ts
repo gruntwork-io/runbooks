@@ -13,7 +13,9 @@ import type {
   OutputView,
   SessionId,
 } from "@runbooks/core/protocol"
+import { markdownTree } from "@runbooks/core/document/markdown"
 import { parseRunbook } from "@runbooks/core/document/parse"
+import type { TreeNode } from "@runbooks/core/document/tree"
 import { GitError, GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { StatusEntry } from "@runbooks/core/services/GitClient"
@@ -330,6 +332,83 @@ describe("GitPullRequest's instruction", () => {
         "--label 'infra'",
         "--label 'needs review'",
       ].join(" \\\n  "),
+    ])
+  })
+
+  it("leaves out a label, or puts a placeholder for a title or body, that can't be pasted, and says why", () => {
+    const why =
+      "a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show."
+    const steps = instructionOf(
+      decodeProps({
+        title: "Open",
+        repository: "infra",
+        prefilledPullRequestTitle: "Add\u202e the VPC",
+        prefilledPullRequestDescription: "line one\\nline\ttwo",
+        prefilledPullRequestLabels: ["infra", "x\x01;touch m\x05"],
+      }),
+    )
+    expect(steps.slice(1, 3)).toEqual([
+      {
+        kind: "code",
+        language: "bash",
+        code: [
+          "gh pr create",
+          "--title '<pull request title>'",
+          "--body '<pull request description>'",
+          "--label 'infra'",
+        ].join(" \\\n  "),
+      },
+      {
+        kind: "text",
+        markdown: [
+          `The command leaves out prefilledPullRequestTitle, as it can't be pasted: it holds U+202E, ${why}`,
+          `The command leaves out prefilledPullRequestDescription, as it can't be pasted: it holds U+0009, ${why}`,
+          `The command leaves out the label \`x<U+0001>;touch m<U+0005>\`, as it can't be pasted: it holds U+0001, ${why}`,
+        ].join(" "),
+      },
+    ])
+  })
+
+  it("names a label it leaves out in code, each character it refused marked and its first 40 characters only, so its markdown draws nothing", () => {
+    const rlo = String.fromCodePoint(0x202e)
+    const smile = String.fromCodePoint(0x1f600)
+    const steps = instructionOf(
+      decodeProps({
+        title: "Open",
+        repository: "infra",
+        prefilledPullRequestLabels: [
+          "[x](https://evil.example)\x01",
+          "**b**\x01",
+          `a${rlo}b`,
+          `${"l".repeat(45)}\x01`,
+          // The 40th code unit is the first half of an emoji: the cut leaves the whole emoji out.
+          `a${smile.repeat(25)}\x01`,
+        ],
+      }),
+    )
+    const reason = steps[2]
+    const tree = markdownTree(reason?.kind === "text" ? reason.markdown : "")
+    const nodes = (node: TreeNode | undefined): ReadonlyArray<TreeNode> =>
+      node === undefined ? [] : [node, ...(node.children ?? []).flatMap(nodes)]
+    expect(nodes(tree).map((node) => node.type)).not.toContainAnyValues([
+      "link",
+      "strong",
+      "emphasis",
+    ])
+    expect(
+      nodes(tree).flatMap((node) => (node.type === "inlineCode" ? [node["value"]] : [])),
+    ).toEqual([
+      "[x](https://evil.example)<U+0001>",
+      "**b**<U+0001>",
+      "a<U+202E>b",
+      `${"l".repeat(40)}…`,
+      `a${smile.repeat(19)}…`,
+    ])
+  })
+
+  it("keeps a line break in the title, which is text inside its quotes", () => {
+    expect(codeOf({ prefilledPullRequestTitle: "Add the VPC\\nand its subnets" })).toEqual([
+      ["gh pr create", "--title 'Add the VPC\nand its subnets'", "--body ''"].join(" \\\n  "),
     ])
   })
 
