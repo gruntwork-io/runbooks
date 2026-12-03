@@ -173,8 +173,9 @@ export const RunbookPath = Schema.NonEmptyString.pipe(Schema.brand("RunbookPath"
 export type RunbookPath = typeof RunbookPath.Type
 
 /**
- * The text of each file a block names in `runbookFiles`, as the engine read
- * and hashed it when the runbook opened. A file is keyed by the path as the
+ * The text of each file a block names, in `runbookFiles` or as a script
+ * (`TaskBlock.scripts`), as the engine read and hashed it when the runbook
+ * opened. A file is keyed by the path as the
  * block named it; each file in a named folder, by its path joined to the
  * folder's.
  */
@@ -239,8 +240,10 @@ export type References<P> = {
 } & OptionalReferences<P>
 
 /**
- * Where a task's script is: a prop that holds its text, or a file it names
- * in `runbookFiles`. A script runs as written and reads values only from its
+ * Where a task's script is: a prop that holds its text, or a file in the
+ * runbook's folder, which the engine reads, hashes and watches as one of
+ * the block's files, as it does each one `runbookFiles` names. A block need
+ * not name it there too. A script runs as written and reads values only from its
  * environment, so the parser reads no `{{ }}` in it as a reference: it makes
  * no edge, and the text is another tool's, such as docker's `{{.Names}}`.
  */
@@ -398,8 +401,10 @@ interface BlockBase<P> {
   readonly children: ChildrenSpec<P>
   readonly references: References<P>
   /**
-   * Files and folders the block reads from the runbook's folder: its script,
-   * its template. The document hashes each, and trust is keyed by the hashes.
+   * Files and folders the block reads from the runbook's folder, such as its
+   * template, besides its script files, which the engine takes from
+   * `TaskBlock.scripts`. The document hashes each, and trust is keyed by the
+   * hashes.
    * The parser calls it while it parses, so it must not throw: a prop that
    * names a file decodes as `RunbookPath` in `props`, and a bad one is a
    * `badProp` error at its line.
@@ -418,8 +423,9 @@ interface BlockBase<P> {
    */
   readonly runbookFilesFrom?: (p: P, texts: RunbookTexts) => ReadonlyArray<RunbookPath>
   /**
-   * What the files `runbookFiles` names are, in the words of the error that
-   * says one doesn't exist: "script file", "template directory". Today's app
+   * What the files it names are, in `runbookFiles` or as scripts, in the
+   * words of the error that says one doesn't exist: "script file",
+   * "template directory". Today's app
    * said "Script file not found", and a runbook test's `error_contains` may
    * hold those words. Absent: the error says the path doesn't exist.
    */
@@ -618,7 +624,7 @@ export type TaskValues = ReadonlyMap<string, Redacted.Redacted<FieldValue>>
 export interface TaskReads {
   readonly values: TaskValues
   readonly outputs: BlockOutputs
-  /** The files it names in `runbookFiles`, as the engine read and hashed them when the runbook opened. */
+  /** The files it names, in `runbookFiles` or as scripts, as the engine read and hashed them when the runbook opened. */
   readonly files: RunbookTexts
 }
 
@@ -1154,7 +1160,7 @@ export interface TaskBlock<
    * called before trust. Absent: a run takes what is there.
    */
   readonly makesRepository?: (p: P, values: TaskValues) => boolean
-  /** Its scripts, which run as written (`ScriptSource`). Each `File` source is one of its `runbookFiles`. */
+  /** Its scripts, which run as written (`ScriptSource`). */
   readonly scripts?: (p: P) => ReadonlyArray<ScriptSource<P>>
   /**
    * What one of its scripts is written in, given its text: the `language`
