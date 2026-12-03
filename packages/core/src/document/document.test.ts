@@ -1,7 +1,12 @@
 import { describe, expect, expectTypeOf, it } from "bun:test"
 import { Schema } from "effect"
 import { ConfigError, refusesRunbook } from "./configError.ts"
-import { type ParseResult, RunbookDocument } from "./document.ts"
+import {
+  type ConfiguredNode,
+  type MisconfiguredNode,
+  type ParseResult,
+  RunbookDocument,
+} from "./document.ts"
 import { ContentHash } from "./contentHash.ts"
 
 const hash = (c: string) => `sha256:${c.repeat(64)}`
@@ -136,6 +141,31 @@ describe("ConfigError", () => {
     })
     expect(error.code).toBe("tooDeep")
     expect(refusesRunbook(error.code)).toBe(true)
+  })
+})
+
+describe("ConfiguredNode", () => {
+  it("binds its block to its class, so a task node's block has the task's members", () => {
+    expectTypeOf<ConfiguredNode<"task">>().toExtend<{ readonly block: { readonly run: unknown } }>()
+    expectTypeOf<ConfiguredNode<"form">>().not.toExtend<{
+      readonly block: { readonly run: unknown }
+    }>()
+  })
+
+  it("narrows by its class to the node of that class", () => {
+    expectTypeOf<Extract<ConfiguredNode, { readonly class: "task" }>>().toEqualTypeOf<
+      ConfiguredNode<"task">
+    >()
+    expectTypeOf<Extract<MisconfiguredNode, { readonly class: "display" }>>().toEqualTypeOf<
+      MisconfiguredNode<"display">
+    >()
+  })
+
+  it("has props, and a misconfigured node has one error or more and no props", () => {
+    expectTypeOf<ConfiguredNode>().toExtend<{ readonly props: unknown }>()
+    expectTypeOf<ConfiguredNode>().not.toExtend<{ readonly errors: unknown }>()
+    expectTypeOf<MisconfiguredNode>().not.toExtend<{ readonly props: unknown }>()
+    expectTypeOf<readonly []>().not.toExtend<MisconfiguredNode["errors"]>()
   })
 })
 

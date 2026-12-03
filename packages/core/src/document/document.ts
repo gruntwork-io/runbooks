@@ -14,6 +14,7 @@ import {
   ShowCondition,
 } from "@runbooks/blocks-core/contract"
 import { templateText } from "@runbooks/blocks-core/form"
+import type { AnyBlock } from "@runbooks/blocks-core/registry"
 import { byPlace, ConfigError, ConfigWarning, Span } from "./configError.ts"
 import { ContentHash } from "./contentHash.ts"
 import { envNameProblem } from "./envName.ts"
@@ -318,6 +319,80 @@ export const BlockNode = Schema.Struct({
   errors: Schema.Array(ConfigError),
 })
 export type BlockNode = typeof BlockNode.Type
+
+/**
+ * A registry block of class `C`, with the class beside it, so a node's
+ * `class` narrows its `block`. The parser takes any registry, so a node
+ * can't name its block's props type: `AnyBlock`'s `any` stands for it, for
+ * the reason the registry's types give.
+ */
+export type BoundBlock<C extends BlockClass = BlockClass> = C extends BlockClass
+  ? { readonly class: C; readonly block: Extract<AnyBlock, { readonly class: C }> }
+  : never
+
+/** What a block's node holds, configured or not. */
+export interface NodeFields {
+  /** Index in `RunbookDocument.blocks`; the tree's `block` nodes point here. */
+  readonly index: number
+  /** The tag as written. An alias's tag differs from its block's name. */
+  readonly tag: string
+  /** Absent only for a display block written without one. */
+  readonly id?: BlockId
+  /** The id as the author wrote it, for messages. */
+  readonly idAsWritten?: string
+  readonly shared: SharedProps
+  /**
+   * The inputs its run is given that its templates read
+   * (`{{ .inputs.<path> }}`), each once, in the order written: a field's
+   * name, or a map field's name and key (`tags.env`). They come from its own
+   * props and `env`, not from a script (`ScriptSource`), and not from a
+   * `title`, a `description` or a prop its block only shows (`ShownProps`),
+   * which are shown, not given to the run.
+   */
+  readonly inputs: ReadonlyArray<string>
+  /**
+   * For a form that is a task's own (a form block in the task's markdown
+   * children): the task's index. Its values are the task's, so it is no
+   * progress step and has no Submit: the task's run is what uses them.
+   */
+  readonly nestedIn?: number
+  /**
+   * When it, and every block written inside it, shows: a display block's
+   * `showWhen` of its props, or a task's `showWhenBlock`. Absent: always.
+   * The block it names is checked as any reference is, and makes no edge.
+   */
+  readonly showWhen?: ShowCondition
+  readonly span: Span
+  /**
+   * Each file and folder in the runbook's folder the block names, in the
+   * order the parser read them: its `runbookFiles`, then its
+   * `runbookFilesFrom`. None when its props don't decode. The document's
+   * hash covers each.
+   */
+  readonly files: ReadonlyArray<RunbookPath>
+}
+
+/**
+ * A block whose configuration has no errors: its registry block, of its
+ * class, and its props as that block's schema decoded them, alias locks
+ * applied. Only a configured block runs, takes values or signs in.
+ */
+export type ConfiguredNode<C extends BlockClass = BlockClass> = NodeFields &
+  BoundBlock<C> & {
+    readonly _tag: "Configured"
+    readonly props: unknown
+  }
+
+/**
+ * A block whose configuration has errors, each with a code from
+ * `BlockErrorCode`, in file order: the parser's, then those the engine
+ * found when the session opened. It never runs, and has no props.
+ */
+export type MisconfiguredNode<C extends BlockClass = BlockClass> = NodeFields &
+  BoundBlock<C> & {
+    readonly _tag: "Misconfigured"
+    readonly errors: Arr.NonEmptyReadonlyArray<ConfigError>
+  }
 
 /** The `runbooks:` front matter and anything else the author put there. */
 export const FrontMatter = Schema.Struct({
