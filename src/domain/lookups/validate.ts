@@ -95,11 +95,20 @@ export interface Uses {
 /** Every problem with how the definitions and their uses refer to each other. */
 export function checkDefinitions(definitions: Definitions, uses: Uses): Problem[] {
   const problems: Problem[] = []
+  // A shared include may define lookups this form never uses, which can read
+  // inputs it doesn't have; only what the form reaches is held to its inputs.
+  const reached = reachedDefinitions(
+    definitions,
+    uses.lookups.map((u) => u.use),
+    uses.preflight,
+  )
+  const inputsFor = (kind: "lookup" | "check", id: string) =>
+    reached.has(`${kind}:${id}`) ? uses.inputs : undefined
   for (const lookup of Object.values(definitions.lookups)) {
-    checkRequest(lookup, "lookup", definitions, uses.inputs, problems)
+    checkRequest(lookup, "lookup", definitions, inputsFor("lookup", lookup.id), problems)
   }
   for (const check of Object.values(definitions.checks)) {
-    checkRequest(check, "check", definitions, uses.inputs, problems)
+    checkRequest(check, "check", definitions, inputsFor("check", check.id), problems)
     for (const [key, text] of [
       ["message", check.message],
       ["fix", check.fix],
@@ -111,7 +120,7 @@ export function checkDefinitions(definitions: Definitions, uses: Uses): Problem[
         check,
         "text",
         definitions,
-        uses.inputs,
+        inputsFor("check", check.id),
         problems,
       )
     }
@@ -409,6 +418,23 @@ export function usedGroups(
   for (const use of uses) visit(definitions.lookups[use.from])
   for (const use of preflight) visit(definitions.checks[use.from])
   return [...groups].sort()
+}
+
+/** The lookups and checks the uses and preflight reach, chains included, as `lookup:<id>` and `check:<id>`. */
+function reachedDefinitions(
+  definitions: Definitions,
+  uses: readonly Use[],
+  preflight: readonly Use[],
+): Set<string> {
+  const reached = new Set<string>()
+  const visit = (kind: "lookup" | "check", def: LookupDef | CheckDef | undefined) => {
+    if (!def || reached.has(`${kind}:${def.id}`)) return
+    reached.add(`${kind}:${def.id}`)
+    for (const id of chainedLookups(def)) visit("lookup", definitions.lookups[id])
+  }
+  for (const use of uses) visit("lookup", definitions.lookups[use.from])
+  for (const use of preflight) visit("check", definitions.checks[use.from])
+  return reached
 }
 
 /** One auth block in the runbook, as a form's binding names it. */

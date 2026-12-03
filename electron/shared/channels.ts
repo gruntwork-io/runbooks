@@ -444,9 +444,9 @@ export interface IpcChannelMap {
     result: { enabled: boolean; warning?: string }
   }
   // Send a request as the signed-in user, for another block such as a lookup.
-  // MAIN sends only reads, to the AWS endpoints src/domain/send-as-me/aws.ts
-  // lists, and rejects anything else. The renderer passes the AwsAuth block's
-  // credentials, as it does for a <Command awsAuthId>.
+  // MAIN sends only reads, to hosts shaped like AWS API endpoints, and rejects
+  // anything else (src/domain/send-as-me/aws.ts checks both). The renderer
+  // passes the AwsAuth block's credentials, as it does for a <Command awsAuthId>.
   "aws:send": {
     params: {
       credentials: { accessKeyId: string; secretAccessKey: string; sessionToken?: string }
@@ -711,8 +711,8 @@ export interface IpcChannelMap {
   }
   // Send a request as the user the GoogleAuth block `blockId` signed in as,
   // for another block such as a lookup. MAIN resolves that block's credential
-  // and sends only GET requests, to the hosts src/domain/send-as-me/google.ts
-  // lists, and rejects anything else.
+  // and sends only GET requests, to hosts shaped like Google API endpoints
+  // (src/domain/send-as-me/google.ts checks both), and rejects anything else.
   "google:send": {
     params: { blockId: string; request: HttpRequest }
     result: HttpReply

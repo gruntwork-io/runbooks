@@ -1,10 +1,11 @@
 /**
  * Per-BLOCK Google credential bookkeeping for electron/main/ipc/google.ts.
  *
- * None of this crosses IPC. It exists because three channels (`google:projects`,
- * `google:set-project`, `google:check-project`) operate on "the credential this
- * block authenticated with" — which, per D4, the renderer is never allowed to
- * hold and therefore cannot pass back in.
+ * None of this crosses IPC. It exists because four channels (`google:projects`,
+ * `google:set-project`, `google:check-project`, `google:send`) operate on "the
+ * credential this block authenticated with" — which, per D4, the renderer is
+ * never allowed to hold and therefore cannot pass back in. `google:send` never
+ * falls back to the session env: a block that hasn't signed in can't send.
  *
  * Split out of the IPC module so the multi-block rules it encodes can be
  * exercised without an Electron `ipcMain`. Those rules are:
