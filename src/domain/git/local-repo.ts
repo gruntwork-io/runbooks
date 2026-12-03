@@ -249,6 +249,20 @@ const refuseImplicitBareRepository = (selected: string, gitVersion: string) =>
   })
 
 /**
+ * Fail unless git can be pointed at `dir`, a folder in a clone the user didn't
+ * choose, such as a module's folder in a remote runbook's checkout: the git
+ * version gitSpawnEnv's protections need, and, on a git too old for
+ * `safe.bareRepository`, no bare-looking folder git would open on the way up.
+ */
+export const guardUntrustedGitDir = (dir: string) =>
+  Effect.gen(function* () {
+    const gitVersion = yield* requireGitVersion
+    if (!gitVersion.honoursSafeBareRepository) {
+      yield* refuseImplicitBareRepository(dir, gitVersion.found)
+    }
+  })
+
+/**
  * URL of the first remote the repo has, or undefined when it has none. Only
  * consulted after `origin` comes up empty, so remote order decides nothing in
  * the common case. Best-effort: a repo we can't read remotes from is still a

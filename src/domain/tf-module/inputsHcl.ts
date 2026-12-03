@@ -97,11 +97,13 @@ const isEmpty = (value: unknown) =>
 
 /**
  * Whether the module would see the value as its own default, so the code
- * needn't set it: the same value, or, for an input whose default is null,
- * an empty one, since a form field can't hold null.
+ * needn't set it: the same value, no value (a cleared number or JSON field),
+ * or, for an input whose default is null, an empty one, since a form field
+ * can't hold null.
  */
 export function isDefault(input: InputDefault, value: unknown): boolean {
   if (!input.hasDefault) return false
+  if (value === null || value === undefined) return true
   if (input.default === null || input.default === undefined) return isEmpty(value)
   return JSON.stringify(canonical(value)) === JSON.stringify(canonical(input.default))
 }

@@ -602,11 +602,15 @@ export function OutputList({
                 key={output.name}
                 className="flex flex-wrap items-center gap-x-4 gap-y-0.5 px-3 py-2.5"
               >
-                {/* The output's name, which later blocks use, is a hover away. */}
+                {/* The output's name, which later blocks use, and its description are a hover away. */}
                 <dt
                   className="shrink-0 text-sm text-muted-foreground"
                   style={{ width: nameWidth }}
-                  title={info?.label ? output.name : undefined}
+                  title={
+                    [info?.label ? output.name : "", info?.description ?? ""]
+                      .filter(Boolean)
+                      .join(": ") || undefined
+                  }
                 >
                   {info?.label ?? <span className="font-mono text-[13px]">{output.name}</span>}
                 </dt>
@@ -698,17 +702,18 @@ function Outcome({ title, detail, action }: { title: string; detail: string; act
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-/** The plan's changes in a few words, such as "1 to create, 2 to update". */
-function changeSummary(resources: readonly { action: ResourceAction }[]): string {
+/** The plan's changes in a few words, such as "1 to create, 2 to update, 1 output changes". */
+export function changeSummary(
+  resources: readonly { action: ResourceAction }[],
+  outputChanges = 0,
+): string {
   const counts = resources.reduce<Record<string, number>>(
     (acc, r) => ({ ...acc, [r.action]: (acc[r.action] ?? 0) + 1 }),
     {},
   )
-  return (
-    Object.entries(counts)
-      .map(([action, n]) => `${n} to ${action}`)
-      .join(", ") || "No changes"
-  )
+  const parts = Object.entries(counts).map(([action, n]) => `${n} to ${action}`)
+  if (outputChanges > 0) parts.push(count(outputChanges, "output changes", "outputs change"))
+  return parts.join(", ") || "No changes"
 }
 
 export function PlanAndApply({
@@ -736,7 +741,7 @@ export function PlanAndApply({
   const hasUnknown = planned.some((r) =>
     propertyRows(r.properties).some((row) => isUnknown(row.after)),
   )
-  const summary = changeSummary(planned)
+  const summary = changeSummary(planned, plan?.outputChanges?.length)
 
   const planButton = (label: string, variant: "default" | "outline" | "ghost") =>
     !holding && (
@@ -828,6 +833,12 @@ export function PlanAndApply({
                 hasUnknown,
               ),
             )}
+          {planned.length === 0 && (plan?.outputChanges?.length ?? 0) > 0 && (
+            <p className="text-sm text-muted-foreground">
+              No resources change, but {summary} ({plan?.outputChanges?.join(", ")}). Apply to
+              update the unit&apos;s outputs.
+            </p>
+          )}
           {status === "stale" && (
             <Notice tone="warning">
               The unit changed since this plan. Plan again to apply it.
@@ -904,7 +915,7 @@ export function PlanAndApply({
             resourceList("What the apply did before it stopped", "", undefined)}
           <Notice tone="warning">
             {phase.during === "apply"
-              ? "You stopped the apply. Resources it finished stay; plan again to see what's left to do."
+              ? "You stopped the apply. Resources it finished stay; plan again to see what's left to do. If OpenTofu didn't stop within a few seconds, it was killed, which can leave the state locked or a resource outside the state. A plan that says it can't acquire the state lock gives the lock's ID: run terragrunt force-unlock with it in the unit's folder, once nothing else is running there."
               : "You stopped the plan. Nothing changed."}
           </Notice>
           {planButton("Plan again", "outline")}

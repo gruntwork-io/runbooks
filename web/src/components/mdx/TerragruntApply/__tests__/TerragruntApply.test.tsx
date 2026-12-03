@@ -228,6 +228,26 @@ describe("TerragruntApply", () => {
     expect(ctx!.blockOutputs["apply_budget"]!.values.token).not.toBe("t0k3n")
   })
 
+  it("publishes a no-change plan's outputs after Plan anyway, too", async () => {
+    preflight = {
+      kind: "ready",
+      tools: TOOLS,
+      inputs: {},
+      moduleNote: "Runbooks can't fetch a registry module.",
+    }
+    planResult = {
+      resources: [],
+      outputs: [{ name: "budget_name", value: "prod-monthly", sensitive: false }],
+    }
+    renderBlock()
+    await signIn()
+    fireEvent.click(await screen.findByRole("button", { name: "Plan" }))
+    fireEvent.click(await screen.findByRole("button", { name: "Plan anyway" }))
+    await waitFor(() => expect(ctx!.blockOutputs["apply_budget"]).toBeDefined())
+    expect(ctx!.blockOutputs["apply_budget"]!.values.budget_name).toBe("prod-monthly")
+    expect(calls("terragrunt-apply:preflight")).toHaveLength(1)
+  })
+
   it("doesn't plan while the clone has changes that aren't pushed", async () => {
     preflight = {
       kind: "unpushed",

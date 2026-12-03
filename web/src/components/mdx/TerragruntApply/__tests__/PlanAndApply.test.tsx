@@ -114,6 +114,19 @@ describe("PlanAndApply", () => {
 })
 
 describe("splitAddress", () => {
+  it("says a plan that changes only outputs changes them, and offers to apply it", () => {
+    renderPhase({
+      kind: "planned",
+      inputs: "{}",
+      plan: { resources: [], outputChanges: ["url", "id"] },
+    })
+    expect(
+      screen.getByText(/No resources change, but 2 outputs change \(url, id\)/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText("No changes")).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /apply/i })).toBeInTheDocument()
+  })
+
   it("sets a resource's name apart from its module path and type", () => {
     expect(splitAddress("google_cloud_identity_group.group")).toEqual({
       prefix: "google_cloud_identity_group.",
