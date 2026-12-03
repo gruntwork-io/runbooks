@@ -62,11 +62,7 @@ export function stackOutputKey(unit: string, output: string): string {
 type Listing =
   | { readonly kind: "idle" }
   | { readonly kind: "listing" }
-  | {
-      readonly kind: "listed"
-      readonly units: readonly StackUnit[]
-      readonly removed: readonly string[]
-    }
+  | { readonly kind: "listed"; readonly removed: readonly string[] }
   | { readonly kind: "error"; readonly error: string }
 
 interface StackRunProps {
@@ -97,7 +93,8 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
   const waiters = useRef(new Map<string, () => void>())
   const outputsRef = useRef(outputs)
 
-  const units = listing.kind === "listed" ? listing.units : []
+  // The last units listed, kept while the stack is listed again, so each unit keeps its run.
+  const [units, setUnits] = useState<readonly StackUnit[]>([])
   const busy = sequencing || Object.values(summaries).some((s) => s.busy)
   const done = units.length > 0 && units.every((u) => summaries[u.name]?.status === "current")
 
@@ -105,6 +102,9 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
     controls.current.set(name, unitControls)
     waiters.current.get(name)?.()
     waiters.current.delete(name)
+    return () => {
+      if (controls.current.get(name) === unitControls) controls.current.delete(name)
+    }
   }
   const controlsOf = (name: string) =>
     controls.current.get(name) ??
@@ -162,7 +162,8 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
       })
       return
     }
-    setListing({ kind: "listed", ...listed })
+    setUnits(listed.units)
+    setListing({ kind: "listed", removed: listed.removed })
     await planInOrder(listed.units)
   }
 
@@ -270,7 +271,7 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
           { label: "Stack", value: stack },
           {
             label: "Units",
-            value: listing.kind === "listed" ? `${units.length}, in order` : "every unit",
+            value: units.length > 0 ? `${units.length}, in order` : "every unit",
           },
         ]}
       >
@@ -315,12 +316,12 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
               </Button>
             </div>
           )}
-          {listing.kind === "listed" && (
+          {units.length > 0 && (
             <>
-              <RemovedUnits removed={listing.removed} />
+              {listing.kind === "listed" && <RemovedUnits removed={listing.removed} />}
               <div className="flex flex-wrap items-center gap-3">
                 <StackSummary units={units} summaries={summaries} />
-                {!busy && (
+                {!busy && listing.kind !== "listing" && (
                   <Button
                     type="button"
                     variant="outline"
@@ -411,7 +412,8 @@ interface StackUnitRunProps {
   othersBusy: boolean
   /** The units it depends on that aren't applied yet. */
   waitsOn: readonly string[]
-  register: (name: string, controls: UnitControls) => void
+  /** Gives the stack block the unit's controls; the function it returns takes them back. */
+  register: (name: string, controls: UnitControls) => () => void
   onSummary: (summary: UnitSummary) => void
   onPlanned: (outputs: readonly ModuleOutputValue[]) => void
   onApplied: (outputs: readonly ModuleOutputValue[]) => void
@@ -448,9 +450,9 @@ function StackUnitRun({
     return outputs
   }
 
-  useEffect(() => {
-    register(unit.name, { plan: unitRun.plan, apply: unitRun.apply, cancel: run.cancel })
-  })
+  useEffect(() =>
+    register(unit.name, { plan: unitRun.plan, apply: unitRun.apply, cancel: run.cancel }),
+  )
 
   const planned = "plan" in phase ? phase.plan : undefined
   const summaryKey = `${phase.kind}\0${run.status}\0${isBusy}`
