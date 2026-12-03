@@ -184,26 +184,30 @@ describe("Build macOS in release.yml: the signing and notarizing secrets", () =>
   ]
 
   /**
-   * The step's script, run with bash in a scratch folder, its secrets set to
-   * fakes (MACOS_CERTIFICATE to `certificate`), and `just` and `mise`
+   * The step's script, run with bash in a folder of its own, its secrets set to
+   * fakes (MACOS_CERTIFICATE to `certificate`), and `just`, `mise` and `env`
    * standing in to record each call: its arguments and its environment.
+   * `env` then runs the real one on its arguments, so a command it starts
+   * reaches the stand-ins too.
    */
   const packageFor = (certificate: string) => {
-    const calls = path.join(scratch, "calls")
-    const bin = path.join(scratch, "bin")
+    const run = mkdtempSync(path.join(scratch, "run-"))
+    const calls = path.join(run, "calls")
+    const bin = path.join(run, "bin")
     mkdirSync(calls)
-    mkdirSync(path.join(scratch, "out"))
-    writeFileSync(path.join(scratch, "out", "latest-mac.yml"), "version: 0.0.0\n")
+    mkdirSync(path.join(run, "out"))
+    writeFileSync(path.join(run, "out", "latest-mac.yml"), "version: 0.0.0\n")
     const record = [
       'n=$(( $(cat "$CALLS/n" 2>/dev/null || echo 0) + 1 ))',
       'echo "$n" > "$CALLS/n"',
       'printf \'%s\\0\' "$(basename "$0")" "$@" > "$CALLS/$n.argv"',
-      'env > "$CALLS/$n.env"',
+      '/usr/bin/env > "$CALLS/$n.env"',
     ].join("\n")
     writeTool(bin, "just", record)
     writeTool(bin, "mise", record)
+    writeTool(bin, "env", `${record}\nexec /usr/bin/env "$@"`)
     const result = Bun.spawnSync(["bash", "-e", "-c", script], {
-      cwd: scratch,
+      cwd: run,
       env: {
         PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
         CALLS: calls,
@@ -225,7 +229,8 @@ describe("Build macOS in release.yml: the signing and notarizing secrets", () =>
             return equals > 0 ? [[line.slice(0, equals), line.slice(equals + 1)] as const] : []
           }),
       )
-      return { call: argv.filter((arg) => arg !== "").join(" "), env }
+      const args = argv.slice(0, -1)
+      return { call: args.join(" "), args, env }
     })
   }
 
@@ -234,7 +239,8 @@ describe("Build macOS in release.yml: the signing and notarizing secrets", () =>
     SECRETS.filter((name) => [...env.values()].some((value) => value.includes(fake(name))))
   const signingIn = (env: ReadonlyMap<string, string>) =>
     Object.fromEntries(SIGNING.flatMap((name) => (env.has(name) ? [[name, env.get(name)]] : [])))
-  const isBuilder = (call: string) => call.includes("npx electron-builder")
+  const isBuilder = (call: string) =>
+    call.startsWith("mise ") && call.includes("npx electron-builder")
 
   it("holds the signing and notarizing secrets, and no other build step holds one", () => {
     expect([...SECRETS].sort()).toEqual([
@@ -271,6 +277,21 @@ describe("Build macOS in release.yml: the signing and notarizing secrets", () =>
         APPLE_APP_SPECIFIC_PASSWORD: fake("APPLE_APP_SPECIFIC_PASSWORD"),
         APPLE_TEAM_ID: fake("APPLE_TEAM_ID"),
       })
+  })
+
+  it("passes no secret as a command's argument, which any process on the runner could read in the process list", () => {
+    for (const certificate of [fake("MACOS_CERTIFICATE"), ""]) {
+      const calls = packageFor(certificate)
+      expect(calls.filter(({ call }) => isBuilder(call)).length).toBe(2)
+      expect(
+        calls
+          .map(({ call, args }) => ({
+            call,
+            held: SECRETS.filter((name) => args.some((arg) => arg.includes(fake(name)))),
+          }))
+          .filter(({ held }) => held.length > 0),
+      ).toEqual([])
+    }
   })
 
   it("with no certificate, has electron-builder sign nothing and still hands no other command a secret", () => {
