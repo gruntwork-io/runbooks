@@ -198,7 +198,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   localCheckout: {
     before: "GitClone's local checkout takes any folder, an absolute path included",
     after:
-      "It is a folder in the session's working folder, named relative to it; a checkout at any other path is adopted, by a local clone into the session's working folder",
+      "It is a folder in the session's working folder, named relative to it; a checkout at any other path is adopted, cloned with `git clone --no-local` into the session's working folder",
   },
   /**
    * Ruled 2026-12-01 by the human, on the old GitAuth behaviours the
