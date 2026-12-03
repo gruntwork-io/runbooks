@@ -7,7 +7,8 @@ import * as path from "node:path"
 import { mockElectron } from "../test-utils/mock-electron.ts"
 
 mockElectron({ ipcMain: { handle: () => {} } })
-const { unpushedChanges, fingerprintOf, identityOf } = await import("./terragrunt-apply.ts")
+const { unpushedChanges, fingerprintOf, identityOf, stackOf } =
+  await import("./terragrunt-apply.ts")
 const { runtime } = await import("./runtime.ts")
 
 let root: string
@@ -96,5 +97,26 @@ describe("fingerprintOf", () => {
     write("aws/staging/budget/terragrunt.hcl", "inputs = {}\n")
     write("README.md", "")
     expect(await fingerprint()).toBe(before)
+  })
+})
+
+describe("stackOf", () => {
+  it("is the folder above a generated stack's units, and nothing for a plain unit", () => {
+    expect(stackOf("accounts/dev/.terragrunt-stack/account/.terragrunt-stack/group")).toBe(
+      "accounts/dev",
+    )
+    expect(stackOf("aws/prod/budget")).toBeUndefined()
+  })
+
+  it("fingerprints a stack by its own files, not the units generated from them", async () => {
+    write("accounts/dev/terragrunt.stack.hcl", "unit {}\n")
+    const stack = path.join(clone, "accounts/dev")
+    const fingerprint = () => runtime.runPromise(fingerprintOf(clone, stack))
+    const before = await fingerprint()
+    write("accounts/dev/.terragrunt-stack/group/terragrunt.hcl", "inputs = {}\n")
+    write("accounts/dev/.terragrunt-stack/group/.terraform.lock.hcl", "")
+    expect(await fingerprint()).toBe(before)
+    write("accounts/dev/terragrunt.stack.hcl", 'unit { path = "other" }\n')
+    expect(await fingerprint()).not.toBe(before)
   })
 })
