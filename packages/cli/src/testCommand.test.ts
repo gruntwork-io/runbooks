@@ -1522,10 +1522,10 @@ tests:
         ["awsrole", "ssoRoleName"],
         ["azure", "tenantId"],
         ["git", "oauthClientId"],
-      ].map(([block]) => [
+      ].map(([block, prop]) => [
         block,
         "fail",
-        "is refused once filled: it still holds {{ }} at character 15, which nothing fills in.",
+        `\`${prop}\` is refused once filled: it still holds {{ }} at character 15, which nothing fills in.`,
       ]),
     )
   })
