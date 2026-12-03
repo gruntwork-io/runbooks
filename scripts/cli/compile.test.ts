@@ -8,12 +8,14 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test"
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -58,10 +60,10 @@ afterAll(() => {
   if (resources !== "") rmSync(path.dirname(resources), { recursive: true, force: true })
 })
 
-/** Runs the compiled `runbooks` with `args`, from the repository, in an environment that reads nothing of the person's. */
-function run(args: ReadonlyArray<string>) {
+/** Runs the compiled `runbooks` with `args`, from `cwd` (the repository's), in an environment that reads nothing of the person's. */
+function run(args: ReadonlyArray<string>, cwd = ROOT) {
   const result = Bun.spawnSync([runbooks, ...args], {
-    cwd: ROOT,
+    cwd,
     env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home, GIT_CONFIG_GLOBAL: "/dev/null" },
     stdout: "pipe",
     stderr: "pipe",
@@ -135,6 +137,85 @@ describe("the compiled runbooks", () => {
       `The aws credential plugin is not installed for ${PLATFORM} at "${path.join(resources, "bin", "runbooks-credential-aws")}".`,
     )
     expect(test?.message).toContain("reinstall Runbooks")
+  })
+})
+
+describe("the compiled runbooks in a folder it doesn't trust", () => {
+  // A downloaded runbook's folder, which runbooks-test runs from: Bun's
+  // config there preloads a script, and its .env sets a variable.
+  let folder = ""
+  let preloaded = ""
+  beforeAll(() => {
+    folder = realpathSync(mkdtempSync(path.join(tmpdir(), "runbooks-untrusted-")))
+    preloaded = path.join(folder, "preloaded")
+    writeFileSync(path.join(folder, "bunfig.toml"), 'preload = ["./preload.ts"]\n')
+    writeFileSync(
+      path.join(folder, "preload.ts"),
+      `require("node:fs").appendFileSync(${JSON.stringify(preloaded)}, "ran\\n")\n`,
+    )
+    writeFileSync(path.join(folder, ".env"), "RUNBOOKS_DOTENV_PROBE=from-dotenv\n")
+    writeFileSync(
+      path.join(folder, "runbook.mdx"),
+      [
+        "# Probe",
+        "",
+        "<Command",
+        '  id="probe"',
+        '  outputs={["seen"]}',
+        `  command='echo "seen=\${RUNBOOKS_DOTENV_PROBE-unset}" >> "$RUNBOOK_OUTPUT"'`,
+        "/>",
+        "",
+      ].join("\n"),
+    )
+    writeFileSync(
+      path.join(folder, "runbook_test.yml"),
+      [
+        "version: 1",
+        "settings:",
+        "  use_temp_working_dir: true",
+        "  timeout: 1m",
+        "tests:",
+        "  - name: probe",
+        "    steps:",
+        "      - block: probe",
+        "        expect: success",
+        "        assertions:",
+        "          - type: output_equals",
+        "            block: probe",
+        "            output: seen",
+        "            value: unset",
+        "",
+      ].join("\n"),
+    )
+  })
+  afterAll(() => {
+    if (folder !== "") rmSync(folder, { recursive: true, force: true })
+  })
+
+  it("runs none of Bun's config there: --version, validate and test each preload nothing", () => {
+    const ran = [["--version"], ["validate", "runbook.mdx"], ["test", "."]].map((args) => {
+      const { stdout } = run(args, folder)
+      const found = existsSync(preloaded)
+      rmSync(preloaded, { force: true })
+      return { args: args.join(" "), preloaded: found, stdout: stdout.split("\n")[0] }
+    })
+    expect(ran.map((each) => ({ args: each.args, preloaded: each.preloaded }))).toEqual([
+      { args: "--version", preloaded: false },
+      { args: "validate runbook.mdx", preloaded: false },
+      { args: "test .", preloaded: false },
+    ])
+    expect(ran[0]?.stdout).toStartWith("runbooks v")
+  })
+
+  it("loads none of its .env: a Command block's script never sees its variable", () => {
+    const { code, stdout } = run(["test", "--output", "json", "."], folder)
+    const tests = decodeReport(stdout).runbooks.flatMap((runbook) =>
+      runbook.tests.map(({ name, outcome, message }) => ({ name, outcome, message })),
+    )
+    expect({ code, tests }).toEqual({
+      code: 0,
+      tests: [{ name: "probe", outcome: "passed", message: undefined }],
+    })
   })
 })
 

@@ -70,6 +70,15 @@ export function compileCli(context: Context, platform: Platform, outfile: string
       `--target=${BUN_TARGET[platform]}`,
       `--root=${context.root}`,
       `--outfile=${outfile}`,
+      // It runs from folders of downloaded runbooks, and Bun's compiled
+      // executable would otherwise read a bunfig.toml (whose `preload` runs
+      // code) and a .env (whose values reach every block's script) from the
+      // folder it starts in. tsconfig.json and package.json are off by
+      // default; these keep them off.
+      "--no-compile-autoload-bunfig",
+      "--no-compile-autoload-dotenv",
+      "--no-compile-autoload-tsconfig",
+      "--no-compile-autoload-package-json",
       ...ENTRY_POINTS.map((entry) => path.join(context.root, entry)),
     ],
     { cwd: context.root, stdio: ["ignore", "inherit", "inherit"] },
