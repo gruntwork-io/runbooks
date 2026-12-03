@@ -2387,6 +2387,26 @@ describe("Engine values", () => {
     )
   })
 
+  it("opens a runbook whose markdown prop nests deeper than any walk could go, with that prop as text only", async () => {
+    // Past where a walk that takes a stack frame a level runs out of stack, in every runtime.
+    const deep = `${"> ".repeat(60_000)}x`
+    await withEngine(
+      `<Note title="${deep}" description="Plain" />`,
+      {},
+      Effect.gen(function* () {
+        const { blocks } = yield* (yield* commandsFor(yield* open)).document
+        const note = blocks[0]?._tag === "Configured" ? blocks[0] : undefined
+        expect(note?.props).toEqual({ title: deep, description: "Plain" })
+        expect(note?.markdown).toEqual({
+          description: {
+            type: "root",
+            children: [{ type: "paragraph", children: [{ type: "text", value: "Plain" }] }],
+          },
+        })
+      }),
+    )
+  })
+
   it("marks a value reviewed once an agent sets or confirms it, and logs each change once", async () => {
     await withEngine(
       CONFIG,
