@@ -39,7 +39,7 @@ import { PlanAndApply } from "./components/PlanAndApply"
 import { usePreflight } from "./hooks/usePreflight"
 import { useTerragruntRun } from "./hooks/useTerragruntRun"
 import { running } from "./runMachine"
-import type { PreflightState } from "./preflight"
+import { verdictOf, type PreflightState } from "./preflight"
 
 /**
  * TerragruntApply block: plans and applies one Terragrunt unit in the
@@ -452,7 +452,7 @@ function Runner({ id, header, worktreePath, path, auth }: RunnerProps) {
             />
           }
           holding={preflight.state.kind === "running"}
-          preflightStopped={preflight.state.kind !== "idle" && preflight.state.kind !== "ready"}
+          preflightStopped={preflight.state.kind !== "idle" && verdictOf(preflight.state) !== "go"}
           onPlan={() => void plan()}
           onApply={() => void apply()}
           onCancel={run.cancel}
