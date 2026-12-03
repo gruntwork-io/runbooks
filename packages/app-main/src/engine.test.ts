@@ -508,6 +508,39 @@ describe("the app's engine", () => {
     })
   })
 
+  it("keeps a credential block's state, and the copy of its plugin each start makes, under v1 in the user data folder, and nothing in v0", async () => {
+    const signIn = (options: ClientOptions) =>
+      withClient(
+        (client) =>
+          Effect.gen(function* () {
+            const session = yield* openTrusted(client, AWS_FIXTURE)
+            const target = { session, block: Schema.decodeSync(BlockId)("aws") }
+            for (;;) {
+              const { block } = yield* client.WaitForBlock({ ...target, timeoutMillis: 1_000 })
+              if (block.status?._tag !== "Running") return { session, credential: block.credential }
+            }
+          }),
+        options,
+      )
+    const env = { AWS_SECRET_ACCESS_KEY: "fake-aws-secret-0001", RUNBOOKS_FAKE_CREDENTIALS: "1" }
+    // In dev mode the fake signs it in, in the state folder the engine makes for the block.
+    const { session, credential } = await signIn({ env, packaged: false })
+    expect(credential).toMatchObject({ _tag: "Found" })
+    // One folder for each of its two credential blocks, each named for its id.
+    expect(readdirSync(path.join(userData(), "v1", "sessions", "state", session)).sort()).toEqual([
+      expect.stringMatching(/^aws-[0-9a-f]{12}$/),
+      expect.stringMatching(/^prod-[0-9a-f]{12}$/),
+    ])
+    // Packaged, the transport owner copies the plugin into a folder of the start's own
+    // before it runs it, here to find no binary to copy.
+    mkdirSync(pluginBin())
+    expect((await signIn({ env, packaged: true })).credential).toMatchObject({
+      _tag: "Unavailable",
+    })
+    expect(readdirSync(path.join(userData(), "v1", "plugins"))).toEqual([])
+    expect(existsSync(path.join(userData(), "v0"))).toBe(false)
+  })
+
   it("opens GitAuth's provider in process: at face value in dev mode, and otherwise the one that checks with the host", async () => {
     // Every request goes to a proxy here that notes it and refuses it.
     const proxy = await refusingProxy()
