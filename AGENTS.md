@@ -25,7 +25,7 @@ The other folders:
 
 | Folder | Holds |
 |---|---|
-| `e2e/` | The rebuilt app's Playwright specs (`e2e/playwright.config.ts`), and the look harness (`e2e/look/`) |
+| `e2e/` | The rebuilt app's Playwright specs (`e2e/playwright.config.ts`) |
 | `baseline/` | The frozen baseline: what the rebuild must still do (fixtures, props, security test names, behaviour-change patches). `baseline/gate/` is the phase 6 gate |
 | `scripts/` | The repo's checks and tools: the lint rules (`scripts/oxlint-plugin.ts`), the import graph, the docs generators, the plugin lock |
 | `plugin/` | JSON Schemas of the plugin transport and the credential protocol, shared with gruntwork-io/runbooks-plugins |
@@ -41,7 +41,7 @@ The other folders:
 
 These recipes build or test the old tree, alone or with the new: `just dev`, `just dev-runbook`, `just build`, `just compile-test-cli`, `just test`, `just test-unit`, `just test-web`, `just test-integration`, `just test-e2e`, `just test-e2e-run`, `just test-runbooks`, `just package`, `just package-local`.
 
-Until 6.5's PR2, three files in the new tree still read the old: `e2e/look/look.ts` imports `web/e2e/fixtures.ts`, `scripts/no-nested-node-modules.ts` names the `node_modules` folders of `web/` and `cli/`, and `tsconfig.e2e.json` compiles the old specs and integration suites. `baseline/` names old tests and code: each old spec with the new specs that cover it (`baseline/gate/e2eSpecs.ts`; `baseline/baseline.ts` and `baseline/gate/e2eSpecs.test.ts` name the old specs too), each old security test with the new test that ports it (`baseline/security-tests.ts`), and each behaviour the rebuild changed (`baseline/behaviour-changes.ts`, with its patches in `baseline/behaviour-changes/`). 6.5's PR3 rewrites this section with the deletion. A comment may cite where a port came from. See the Conventions rule for the check.
+Until 6.5's PR2, two files in the new tree still read the old: `scripts/no-nested-node-modules.ts` names the `node_modules` folders of `web/` and `cli/`, and `tsconfig.e2e.json` compiles the old specs and integration suites. `baseline/` names old tests and code: each old spec with the new specs that cover it (`baseline/gate/e2eSpecs.ts`; `baseline/baseline.ts` and `baseline/gate/e2eSpecs.test.ts` name the old specs too), each old security test with the new test that ports it (`baseline/security-tests.ts`), and each behaviour the rebuild changed (`baseline/behaviour-changes.ts`, with its patches in `baseline/behaviour-changes/`). 6.5's PR3 rewrites this section with the deletion. A comment may cite where a port came from. See the Conventions rule for the check.
 
 ## Tooling
 
@@ -81,7 +81,6 @@ Read `node_modules/effect/AGENTS.md` before writing Effect code.
 | `just props-tables` | Write each block's props table into its docs page |
 | `just fetch-boilerplate`, `just fetch-plugins` | Fetch the vendored boilerplate CLI and the pinned plugin binaries |
 | `just test-docs` | Spellcheck, build and link-check the docs site |
-| `just look` | Screenshot a runbook in the released app and the rebuilt app, side by side |
 
 ## Conventions
 

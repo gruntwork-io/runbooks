@@ -63,13 +63,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "web/src/css/App.css": 1,
     },
   },
-  "e2e/look/look.ts": {
-    why: "The look harness compares today's app with the rebuild through web/e2e/fixtures.ts.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "web/e2e/fixtures.ts": 1,
-    },
-  },
   "electron.vite.config.ts": {
     why: "Builds the old app from electron/ and web/.",
     until: "6.5 PR2, build and CI",
@@ -254,7 +247,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     },
   },
   "AGENTS.md": {
-    why: "Names the old tree's folders, which 6.5 deletes, the old specs baseline/ maps, and the three files that read the old tree until PR2. agents-md.test.ts fails on these once the folders are gone, so the deletion rewrites them.",
+    why: "Names the old tree's folders, which 6.5 deletes, the old specs baseline/ maps, and the two files that read the old tree until PR2. agents-md.test.ts fails on these once the folders are gone, so the deletion rewrites them.",
     until: "6.5 PR3, the deletion",
     names: {
       "cli/": 3,
@@ -262,7 +255,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "src/": 2,
       "test/": 2,
       "web/": 4,
-      "web/e2e/fixtures.ts": 1,
     },
   },
   "docs/src/content/docs/development/workflow.md": {

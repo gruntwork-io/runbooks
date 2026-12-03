@@ -396,16 +396,3 @@ app-dev: _electron-binary
 # Build the rebuilt app and run its Playwright specs (e2e/)
 app-test-e2e: app-build
     mise x bun -- bunx playwright test --config e2e/playwright.config.ts
-
-# --- The look harness (e2e/look/look.ts), until phase 6 deletes the old tree ---
-
-# `just look blocks/command/testdata/end-to-end /tmp/look/command [light|dark] [presses]`
-# writes each pair of PNGs, and an index.html that shows them side by side, into
-# the out dir. Presses, such as `1:Run,3:Check`, press a block's button by its
-# place on the page and the button's name, in both apps, before the screenshots.
-# `2:Check|Check the tools` names a button the two apps name differently.
-# It builds both apps first: today's needs the boilerplate binary, and both the
-# Electron binary.
-# Screenshot a runbook in today's app and in the rebuilt app, for a reviewer to compare
-look runbook out theme="light" presses="": _no-nested-node-modules _electron-binary fetch-boilerplate build app-build
-    LOOK_RUNBOOK={{quote(join(invocation_directory(), runbook))}} LOOK_OUT={{quote(join(invocation_directory(), out))}} LOOK_THEME={{quote(theme)}} LOOK_PRESS={{quote(presses)}} mise x bun -- bunx playwright test --config e2e/look/playwright.config.ts
