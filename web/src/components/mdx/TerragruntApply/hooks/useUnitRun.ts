@@ -6,7 +6,10 @@ import { authFacts, signedIn } from "../../_shared/lib/authFacts"
 import { GITHUB_AUTH_ENV_VARS, GIT_AUTH_ENV_VARS } from "../../../../../../src/domain/exec/authEnv"
 import { revealOutputs } from "../../../../../../src/domain/exec/outputValues"
 import type { BoundBlock } from "../../../../../../src/domain/lookups/validate"
-import type { ModuleOutputValue } from "../../../../../../src/domain/terragrunt/run"
+import type {
+  ModuleOutputValue,
+  PlannedResource,
+} from "../../../../../../src/domain/terragrunt/run"
 import type { TerragruntApplyRequest } from "../../../../../../electron/shared/channels"
 import { usePreflight } from "./usePreflight"
 import { useTerragruntRun } from "./useTerragruntRun"
@@ -69,6 +72,12 @@ export function useAuthEnv(auth: readonly BoundBlock[]) {
   return { envs, signedOut, env, allOutputs }
 }
 
+/** What a unit's plan changes, and its outputs when it changes nothing. */
+export interface UnitPlan {
+  readonly changes: readonly Pick<PlannedResource, "address" | "action">[]
+  readonly outputs?: readonly ModuleOutputValue[]
+}
+
 /**
  * One unit's preflight, plan and apply, through the auth blocks `auth`
  * lists: the block's unit, or one unit of the stack it runs.
@@ -93,10 +102,12 @@ export function useUnitRun(
    * Runs the preflight, then the plan when it lets the plan go. The unit's
    * outputs, when the plan changes nothing, so the state already has them.
    */
-  const plan = async (): Promise<{ outputs?: readonly ModuleOutputValue[] } | undefined> => {
+  const plan = async (): Promise<UnitPlan | undefined> => {
     if ((await preflight.run()) !== "go") return undefined
     const result = await run.plan()
-    return result ? (result.outputs ? { outputs: result.outputs } : {}) : undefined
+    if (!result) return undefined
+    const changes = result.resources.map((r) => ({ address: r.address, action: r.action }))
+    return result.outputs ? { changes, outputs: result.outputs } : { changes }
   }
 
   /** Applies the plan; the unit's outputs once it's applied. */

@@ -135,8 +135,11 @@ export function Preflight({
       }
       const passed = state.results.length
       return (
-        <p className="m-0 flex items-center gap-2 text-sm text-success" title={tools.join(" · ")}>
-          <Check className="size-4" />
+        <p
+          className="m-0 flex items-center gap-1.5 text-xs text-muted-foreground"
+          title={tools.join(" · ")}
+        >
+          <Check className="size-3.5 text-success" />
           Preflight passed
           {passed > 0 ? `: ${passed === 1 ? "1 check" : `${passed} checks`}` : ""}, with{" "}
           {tools.join(" and ")}.
