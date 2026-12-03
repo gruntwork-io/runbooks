@@ -1,6 +1,6 @@
 import { useMemo, useEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
-import { useRunbookContext } from "@/contexts/useRunbook"
+import { flattenInputs, useInputs, useRunbookContext } from "@/contexts/useRunbook"
 import { BoilerplateInputsForm } from "../_shared/components/BoilerplateInputsForm"
 import { DuplicateIdError } from "../_shared/components/DuplicateIdError"
 import { ErrorDisplay } from "../_shared/components/ErrorDisplay"
@@ -29,6 +29,8 @@ import { lookupsError } from "../_shared/lib/lookupsError"
  * @param props.children - Inline boilerplate.yml content as YAML code block
  * @param props.auth - Binds each lookup group the boilerplate.yml uses to an
  *   auth block by id, such as `{{ google: "workspace" }}`
+ * @param props.inputsId - Forms whose values this form's linked defaults can
+ *   use, such as a locked field built from a name another form asks for
  *
  * (Use one of path or children, but not both)
  */
@@ -39,6 +41,8 @@ interface InputsProps {
   children?: ReactNode // For inline boilerplate.yml content
   variant?: "standard" | "embedded" // 'embedded' means the Inputs are used inside Command or Check blocks
   auth?: Readonly<Record<string, string>>
+  /** Forms whose values this form's linked defaults can use */
+  inputsId?: string | string[]
 }
 
 const NO_BINDING: Readonly<Record<string, string>> = {}
@@ -50,7 +54,16 @@ function Inputs({
   children,
   variant = "standard",
   auth = NO_BINDING,
+  inputsId,
 }: InputsProps) {
+  // The values of the forms inputsId names, for linked defaults such as
+  // "aws.{{ .name }}" when another form asks for the name. Keyed on the ids,
+  // since an array literal in MDX is a new array on every render.
+  const imported = useInputs(inputsId)
+  const importedValues = useMemo(() => flattenInputs(imported), [imported])
+  const importsKey = JSON.stringify([inputsId ?? []].flat())
+  const importsFrom = useMemo(() => JSON.parse(importsKey) as string[], [importsKey])
+
   // Extract boolean to avoid React element in dependency array
   const hasChildren = Boolean(children)
 
@@ -227,6 +240,8 @@ function Inputs({
         isInlineMode={true}
         defaults={defaults}
         auth={auth}
+        importedValues={importedValues}
+        importsFrom={importsFrom}
       />
     </div>
   )
