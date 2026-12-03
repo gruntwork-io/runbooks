@@ -321,7 +321,7 @@ In instruction mode, the block shows "Log into GitHub" or "Log into GitLab", wit
 glab auth login --hostname gitlab.example.com
 ```
 
-The block doesn't sign in.
+A host a shell would read as more than a name, such as an IPv6 address in brackets, is quoted: `glab auth login --hostname '[::1]:8443'`. The block doesn't sign in.
 
 ## Testing
 

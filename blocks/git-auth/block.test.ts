@@ -1,4 +1,8 @@
 import { describe, expect, it } from "bun:test"
+import { spawnSync } from "node:child_process"
+import * as nodeFs from "node:fs"
+import * as nodeOs from "node:os"
+import * as nodePath from "node:path"
 import { Effect, Layer, Option, Redacted, Schema } from "effect"
 import { BlockId, CredentialError } from "@runbooks/blocks-core/contract"
 import { resolveTag } from "@runbooks/blocks-core/registry"
@@ -297,6 +301,50 @@ describe("GitAuth's instruction", () => {
   })
 })
 
+describe("GitAuth's glab command, pasted", () => {
+  /** The shells a person may paste into: one not installed here is a named skip, not a silent drop. */
+  const SHELLS = ["sh", "bash", "zsh", "dash", "ksh"].map((shell) => ({
+    shell,
+    installed: spawnSync("sh", ["-c", `command -v ${shell}`]).status === 0,
+  }))
+  const code = (instanceUrl: string) =>
+    instruction(props({ instanceUrl })).flatMap((step) => (step.kind === "code" ? [step.code] : []))
+
+  it("quotes an instance's host a shell would read otherwise, an IPv6 address's brackets", () => {
+    expect(code("https://[::1]:8443")).toEqual(["glab auth login --hostname '[::1]:8443'"])
+    expect(code("https://gitlab.corp.example:8443")).toEqual([
+      "glab auth login --hostname gitlab.corp.example:8443",
+    ])
+  })
+
+  for (const { shell, installed } of SHELLS)
+    it.skipIf(!installed)(
+      `gives glab the host exactly, in ${shell}${installed ? "" : " (not installed here)"}`,
+      () => {
+        const home = nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), "glab-host-"))
+        try {
+          const bin = nodePath.join(home, ".bin")
+          nodeFs.mkdirSync(bin)
+          // A stub glab that prints each argument it gets, NUL-ended.
+          nodeFs.writeFileSync(nodePath.join(bin, "glab"), `#!/bin/sh\nprintf '%s\\0' "$@"\n`, {
+            mode: 0o755,
+          })
+          const proc = spawnSync(shell, ["-c", code("https://[::1]:8443")[0] ?? ""], {
+            cwd: home,
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "pipe"],
+            env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home },
+          })
+          expect({ status: proc.status, args: proc.stdout.split("\0").slice(0, -1) }).toEqual({
+            status: 0,
+            args: ["auth", "login", "--hostname", "[::1]:8443"],
+          })
+        } finally {
+          nodeFs.rmSync(home, { recursive: true, force: true })
+        }
+      },
+    )
+})
 /** A form that asks for the provider, with no answer to start with. */
 const FORM = '<Form id="where">\n```yaml\n- name: GitProvider\n  type: string\n```\n</Form>'
 

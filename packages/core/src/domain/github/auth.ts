@@ -13,6 +13,7 @@ import { detectCliToken, buildCliEnv } from "../git/cli-token.ts"
 import type { CliEnvOverrides } from "../git/cli-token.ts"
 import { DEFAULT_GITHUB_HOST, githubHostKind, tryNormalizeGitHubHost } from "../git/github-host.ts"
 import { ENV_PREFIX_PATTERN } from "../env-prefix.ts"
+import { shellWord, unsafeShellWord } from "../exec/blockEnv.ts"
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -126,10 +127,16 @@ export const resolveOAuthClientId = (host: string, configured?: string): string 
  * User-facing copy for an enterprise host with no OAuth app configured. It
  * holds whether the block has no `oauthClientId`, one for another host (a
  * string is for the host it pins, or github.com), or a map without `host`.
+ * It ends with gh's command, in no quotes of its own, its host quoted by
+ * the owner (`shellWord`), as a person pastes it; a host that can't be
+ * pasted (`unsafeShellWord`) gets no command.
  */
 export const oauthUnavailableMessage = (host: string): string =>
   `Sign-in with GitHub isn't set up for ${host}: it needs the client ID of an OAuth app registered on that instance, ` +
-  `and the block's oauthClientId gives none for ${host}. Use a personal access token or 'gh auth login --hostname ${host}' instead.`
+  `and the block's oauthClientId gives none for ${host}. Use a personal access token instead` +
+  (unsafeShellWord(host) === undefined
+    ? `, or run: gh auth login --hostname ${shellWord(host)}`
+    : ".")
 
 // ---------------------------------------------------------------------------
 // Credential Detection

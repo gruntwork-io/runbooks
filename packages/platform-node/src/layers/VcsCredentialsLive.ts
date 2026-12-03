@@ -53,6 +53,7 @@ import {
   probeGitSslBackend,
 } from "@runbooks/core/domain/vcs/cli-status"
 import { buildCliEnv } from "@runbooks/core/domain/git/cli-token"
+import { shellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { isGitLabHost, tryNormalizeGitLabBaseUrl } from "@runbooks/core/domain/git/gitlab-host"
 import {
   DEFAULT_GITHUB_HOST,
@@ -68,8 +69,13 @@ const GLAB_KEYRING_ABSENT_HINT =
   "glab is configured to store tokens in the keyring; install glab or paste a token"
 const ENV_DIVERGENCE_HINT =
   "GH_TOKEN is also set and differs; Runbooks used GITHUB_TOKEN — gh would use GH_TOKEN."
+/**
+ * It ends with glab's command, in no quotes of its own, the host quoted as a
+ * shell needs it (`shellWord`): an IPv6 address's brackets. The host is a
+ * parsed URL's, which holds no control or invisible character.
+ */
 const glabOAuthStaleWarning = (host: string) =>
-  `GitLab CLI token for ${host} has expired. Run 'glab auth login --hostname ${host}' to refresh.`
+  `GitLab CLI token for ${host} has expired. To refresh it, run: glab auth login --hostname ${shellWord(host)}`
 const glabInvalidWarning = (host: string) => `glab token for ${host} is invalid or expired`
 
 /** shortened from golang's process-lifetime cache — glab OAuth tokens rot in 2h. */
