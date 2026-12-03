@@ -81,6 +81,7 @@ import {
   MAX_SESSION_AGE_MILLIS,
   SAVED_SESSION_VERSION,
   SEQUENCE_RESERVE,
+  SessionStore,
 } from "./sessionStore.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -397,6 +398,20 @@ const UNTRUSTED = { _tag: "Blocked", by: [{ _tag: "Untrusted" }] } as const
 /** Whether `text` shows in any saved payload as it lies in the database. */
 const inClear = (database: MemorySessionDatabase, text: string) =>
   database.events().some((row) => new TextDecoder("latin1").decode(row.payload).includes(text))
+
+/** What `program` gives, and each warning it logged. */
+const warned = <A, E, R>(program: Effect.Effect<A, E, R>) =>
+  Effect.suspend(() => {
+    const warnings: string[] = []
+    const logger = Logger.make(({ logLevel, message }) => {
+      if (logLevel === "Warn")
+        warnings.push(Array.isArray(message) ? message.join(" ") : String(message))
+    })
+    return program.pipe(
+      Effect.map((result) => ({ result, warnings })),
+      Effect.provide(Logger.layer([logger])),
+    )
+  })
 
 describe("resuming a session", () => {
   it("finds the values, runs and trust a person left, with no secret in clear on disk", async () => {
@@ -2465,19 +2480,6 @@ describe("a launch", () => {
     ).pipe(Layer.provide(on.fileSystem)),
   })
   /** `program`, and every warning it logged. */
-  const warned = <A, E, R>(program: Effect.Effect<A, E, R>) =>
-    Effect.suspend(() => {
-      const warnings: string[] = []
-      const logger = Logger.make(({ logLevel, message }) => {
-        if (logLevel === "Warn")
-          warnings.push(Array.isArray(message) ? message.join(" ") : String(message))
-      })
-      return program.pipe(
-        Effect.map((result) => ({ result, warnings })),
-        Effect.provide(Logger.layer([logger])),
-      )
-    })
-
   it("with no runbook, resumes the session last used of those launched from its folder, of any runbook, or of all with none", async () => {
     const on = machine(FORM, { [OTHER_RUNBOOK]: FORM })
     const infra = await start(
@@ -3126,6 +3128,73 @@ describe("saving a session", () => {
       }),
     )
     expect(tried).toEqual({ putSession: 3, putEvent: 0 })
+  })
+
+  it("warns once of a row the database refuses for good, not on every save", async () => {
+    const on = machine(EVERY_PART)
+    on.database.failing.add("putSession")
+    const { warnings } = await start(
+      on,
+      warned(
+        Effect.gen(function* () {
+          const rb = yield* open
+          for (const text of ["a", "b", "c"]) yield* rb.set("note", { text })
+        }),
+      ),
+    )
+    expect(warnings).toEqual(["The session store could not putSession: disk error"])
+  })
+
+  it("keeps saving a name another Runbooks took, warning once, until it is free", async () => {
+    const on = machine(EVERY_PART)
+    const other = decodeId("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70")
+    /** What another Runbooks does to the same database. */
+    const elsewhere = <A, E>(effect: Effect.Effect<A, E, SessionStore>) =>
+      Effect.provide(effect, testSessionStore({ database: on.database }))
+    const { result, warnings } = await start(
+      on,
+      warned(
+        Effect.gen(function* () {
+          const rb = yield* open
+          const engine = yield* Engine
+          // The other Runbooks takes the name after this one checked that no session has it.
+          const renamed = makeHold()
+          on.database.holding.set("putSession", renamed)
+          const renaming = yield* Effect.forkChild(
+            engine.renameSession({ session: rb.view.session, name: "prod-deploy" }),
+          )
+          yield* Deferred.await(renamed.reached)
+          on.database.holding.delete("putSession")
+          yield* elsewhere(
+            Effect.flatMap(SessionStore, (store) =>
+              store.keep({
+                id: other,
+                name: "prod-deploy",
+                runbook: "/rb/other.mdx",
+                runbookHash: rb.view.trust.hash,
+                createdAt: 0,
+                firstSequence: 0,
+              }),
+            ),
+          )
+          yield* Deferred.succeed(renamed.release, undefined)
+          yield* Fiber.join(renaming)
+          for (const text of ["a", "b", "c"]) yield* rb.set("note", { text })
+          const held = on.database.sessions().find(({ id }) => id === rb.view.session)?.name
+          // The other Runbooks gives the name up.
+          yield* elsewhere(Effect.flatMap(SessionStore, (store) => store.forget(other)))
+          yield* rb.set("note", { text: "d" })
+          return {
+            held,
+            freed: on.database.sessions().find(({ id }) => id === rb.view.session)?.name,
+          }
+        }),
+      ),
+    )
+    expect(result).toEqual({ held: expect.not.stringMatching("prod-deploy"), freed: "prod-deploy" })
+    expect(warnings).toEqual([
+      `The session store could not putSession: Session ${other} is called prod-deploy.`,
+    ])
   })
 })
 
