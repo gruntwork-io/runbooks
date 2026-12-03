@@ -8,7 +8,7 @@
     "email": "info@gruntwork.io"
   },
   "type": "module",
-  "main": "dist/main/index.js",
+  "main": "app-out/main/index.js",
   "scripts": {
     "package": "electron-builder",
     "typecheck": "bun scripts/no-nested-node-modules.ts && bun check",
@@ -86,7 +86,7 @@
       "buildResources": "build"
     },
     "files": [
-      "dist/**/*"
+      "app-out/**/*"
     ],
     "extraResources": [
       {
