@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { useEffect } from "react"
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { sensitiveOutput } from "@/lib/outputValues"
 import { TestWrapper } from "@/test/test-utils"
+import { SessionHistoryContext } from "@/contexts/SessionHistoryContext.types"
 import { useRunbookContext, flattenInputs } from "@/contexts/useRunbook"
 import type { RunbookContextType } from "@/contexts/RunbookContext"
 import YAML from "yaml"
@@ -161,7 +163,17 @@ function FakeGoogleAuth({ id, scopes }: { id: string; scopes: readonly string[] 
   return null
 }
 
-function renderBlock(auth: Record<string, string> = { google: "workspace" }) {
+/** A session whose history holds the value a prefilled template filled. */
+const RESUMED_HISTORY = {
+  saved: () => ({ values: { display_name: "aws-dev@example.com" }, submitted: false }),
+  record: () => {},
+  finish: () => {},
+}
+
+function renderBlock(
+  auth: Record<string, string> = { google: "workspace" },
+  prefilledVariables?: Record<string, unknown>,
+) {
   return render(
     <TestWrapper>
       <Capture />
@@ -171,6 +183,7 @@ function renderBlock(auth: Record<string, string> = { google: "workspace" }) {
         source="google-group"
         template="templates/google-group-unit"
         auth={auth}
+        {...(prefilledVariables ? { prefilledVariables } : {})}
       />
     </TestWrapper>,
   )
@@ -400,6 +413,112 @@ describe("TfModule", () => {
     fireEvent.change(input("group_name"), { target: { value: "platform" } })
     fireEvent.blur(input("group_name"))
     expect(screen.getByText("Choose Domain first.")).toBeInTheDocument()
+  })
+
+  it("starts an input with a prefilled value in place of the module's default", async () => {
+    renderBlock(undefined, { display_name: "Platform team", allow_external: true })
+    await waitFor(() => expect(input("display_name").value).toBe("Platform team"))
+    fireEvent.click(screen.getByRole("button", { name: /Advanced options/ }))
+    expect(input("allow_external")).toBeChecked()
+  })
+
+  it("fills an input from another block's output once it exists, and once per value", async () => {
+    renderBlock(undefined, { display_name: "Mail to {{ .outputs.apply_group.email }}" })
+    await waitFor(() => expect(ctx).toBeDefined())
+    expect(input("display_name").value).toBe("")
+
+    act(() => ctx!.registerOutputs("apply-group", { email: "aws-dev@example.com" }))
+    await waitFor(() => expect(input("display_name").value).toBe("Mail to aws-dev@example.com"))
+
+    // Cleared, it stays clear while the output keeps its value.
+    fireEvent.change(input("display_name"), { target: { value: "" } })
+    act(() => ctx!.registerOutputs("apply-group", { email: "aws-dev@example.com" }))
+    expect(input("display_name").value).toBe("")
+
+    // A new value fills it again, but never over what the user typed.
+    act(() => ctx!.registerOutputs("apply-group", { email: "aws-prod@example.com" }))
+    await waitFor(() => expect(input("display_name").value).toBe("Mail to aws-prod@example.com"))
+    fireEvent.change(input("display_name"), { target: { value: "Ops" } })
+    act(() => ctx!.registerOutputs("apply-group", { email: "aws-stage@example.com" }))
+    expect(input("display_name").value).toBe("Ops")
+  })
+
+  it("follows its output while the input holds what it filled, and reads text as the input's kind", async () => {
+    renderBlock(undefined, {
+      display_name: "{{ .outputs.apply_group.email }}",
+      allow_external: "{{ .outputs.apply_group.external }}",
+    })
+    await waitFor(() => expect(ctx).toBeDefined())
+    act(() =>
+      ctx!.registerOutputs("apply-group", { email: "aws-dev@example.com", external: "false" }),
+    )
+    await waitFor(() => expect(input("display_name").value).toBe("aws-dev@example.com"))
+    fireEvent.click(screen.getByRole("button", { name: /Advanced options/ }))
+    expect(input("allow_external")).not.toBeChecked()
+
+    act(() =>
+      ctx!.registerOutputs("apply-group", { email: "aws-prod@example.com", external: "true" }),
+    )
+    await waitFor(() => expect(input("display_name").value).toBe("aws-prod@example.com"))
+    expect(input("allow_external")).toBeChecked()
+
+    act(() =>
+      ctx!.registerOutputs("apply-group", { email: "aws-prod@example.com", external: "yes" }),
+    )
+    expect(
+      await screen.findByText(
+        'prefilledVariables.allow_external is "yes", which isn\'t true or false.',
+      ),
+    ).toBeInTheDocument()
+    expect(input("allow_external")).toBeChecked()
+  })
+
+  it("keeps following its output when the form resumes with the value it filled", async () => {
+    render(
+      <TestWrapper>
+        <SessionHistoryContext.Provider value={RESUMED_HISTORY}>
+          <Capture />
+          <FakeGoogleAuth id="workspace" scopes={[SCOPE]} />
+          <TfModule
+            id="group"
+            source="google-group"
+            template="templates/google-group-unit"
+            auth={{ google: "workspace" }}
+            prefilledVariables={{ display_name: "{{ .outputs.apply_group.email }}" }}
+          />
+        </SessionHistoryContext.Provider>
+      </TestWrapper>,
+    )
+    await waitFor(() => expect(input("display_name").value).toBe("aws-dev@example.com"))
+    act(() => ctx!.registerOutputs("apply-group", { email: "aws-dev@example.com" }))
+    act(() => ctx!.registerOutputs("apply-group", { email: "aws-prod@example.com" }))
+    await waitFor(() => expect(input("display_name").value).toBe("aws-prod@example.com"))
+  })
+
+  it("refuses to prefill from a sensitive output", async () => {
+    renderBlock(undefined, { display_name: "{{ .outputs.apply_group.token }}" })
+    await waitFor(() => expect(ctx).toBeDefined())
+    act(() => ctx!.registerOutputs("apply-group", { token: sensitiveOutput("s3cr3t") }))
+    expect(
+      await screen.findByText(
+        "prefilledVariables.display_name reads a sensitive output, which can't be prefilled.",
+      ),
+    ).toBeInTheDocument()
+    expect(input("display_name").value).toBe("")
+  })
+
+  it("drops the suffix from a full prefilled value once the suffix's inputs have values", async () => {
+    renderBlock(undefined, { group_name: "aws-dev@example.com" })
+    await waitFor(() => expect(input("group_name").value).toBe("aws-dev@example.com"))
+    fireEvent.change(input("domain"), { target: { value: "example.com" } })
+    fireEvent.blur(input("domain"))
+    await waitFor(() => expect(input("group_name").value).toBe("aws-dev"))
+  })
+
+  it("refuses prefilled values for inputs the module doesn't have", () => {
+    renderBlock(undefined, { display_nme: "Platform team" })
+    expect(screen.getByText(/names inputs the module doesn't have/)).toBeInTheDocument()
+    expect(screen.getByText(/Unknown: display_nme\./)).toBeInTheDocument()
   })
 
   it("opens suggestions on typing or Enter, not on focus", async () => {

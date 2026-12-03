@@ -13,7 +13,7 @@
  *
  * @example
  * ```tsx
- * const deps = useMemo(() => extractTemplateDependenciesFromString(command), [command])
+ * const deps = extractTemplateDependenciesFromString(command)
  * const { hasAllDependencies, unmetInputDeps, unmetOutputDeps, inputs, outputs } =
  *   useTemplateDependencies(deps, inputsId)
  * ```
