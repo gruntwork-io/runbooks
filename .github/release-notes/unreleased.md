@@ -25,3 +25,9 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 - **Saved sessions and settings.** Updating is one-way. The theme, custom CA certificate and agent access settings carry over, and sessions an earlier version saved aren't resumed: a runbook opens in a new session. Going back to an earlier version, or running it beside this one, isn't supported. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#saved-sessions-and-settings)
 - **Watch mode.** With `--watch --disable-live-file-reload`, a reload runs an edited inline command. Only script files keep their text until reloaded from their block. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#watch-mode)
 - **MCP tools.** The ten tools keep their names, and take the engine's arguments and give its results. An agent written against them needs changing. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#ai-agents)
+
+## ✨ New Features
+
+### Also new
+
+- When Runbooks can't save a session, as when the disk is full or another program holds its database, a note above the runbook says so and why, and goes once a save succeeds. An agent sees it as `notSaved` in `get_session`. [Docs](https://runbooks.gruntwork.io/commands/sessions/) (#1813)

@@ -1539,10 +1539,13 @@ export type Unwatched = typeof Unwatched.Type
 
 /**
  * Why the session is not saved now: the sessions database refused a save.
- * The session saves what was refused again at its next change. Until a
- * save succeeds, opening the runbook again brings the session back as it
- * was last saved, and closing the app loses what changed since. `message`
- * says why. It clears once a save succeeds.
+ * The session saves what was refused again at its next change, and once
+ * more as it closes. Until a save succeeds, opening the runbook again
+ * brings the session back as it was last saved, and closing the app, if
+ * that last save fails too, loses what changed since. `message` says why.
+ * It clears once a save succeeds, or once nothing refused needs a save. A
+ * new name the database refuses, as one another Runbooks took, is not one:
+ * the session keeps the name it saved, and the rest is saved.
  */
 export const NotSaved = Schema.Struct({ message: Schema.String })
 export type NotSaved = typeof NotSaved.Type
