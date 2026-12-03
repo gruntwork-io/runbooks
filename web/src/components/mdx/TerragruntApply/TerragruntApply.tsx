@@ -507,6 +507,7 @@ function Runner({ id, header, worktreePath, path, auth, simulating }: RunnerProp
             />
           }
           holding={preflight.state.kind === "running"}
+          preflightStopped={preflight.state.kind !== "idle" && preflight.state.kind !== "ready"}
           onPlan={() => void plan()}
           onApply={() => void apply()}
           onCancel={run.cancel}
