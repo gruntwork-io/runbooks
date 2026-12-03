@@ -98,6 +98,16 @@ describe("logFile", () => {
       { level: "WARN", message: "careful", block_id: "b" },
     ])
   })
+
+  it("keeps a link's text, in either format, as the log view shows it", () => {
+    const linked = lines(
+      "[INFO] see \x1b]8;;http://a\x1b\\docs\x1b]8;;\x1b\\ and \x1b]8;;http://b\x1b\\more\x1b]8;;\x1b\\ end",
+    )
+    expect(logFile(linked, "b", "raw")).toBe("[INFO] see docs and more end")
+    expect(JSON.parse(logFile(linked, "b", "json"))).toEqual([
+      { level: "INFO", message: "see docs and more end", block_id: "b" },
+    ])
+  })
 })
 
 describe("logFileName", () => {

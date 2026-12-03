@@ -982,6 +982,15 @@ describe("a task's log's Copy prompt for LLM", () => {
       { status: { _tag: "Failed", error: { _tag: "TaskFailed", message: "exit 128" } } },
     ))
 
+  it("copies a link's text, as the log shows it, in the prompt and in Copy logs", () =>
+    withLog(["see \u001b]8;;http://a\u001b\\docs\u001b]8;;\u001b\\ end"], async () => {
+      const user = userEvent.setup()
+      await user.click(button("Copy prompt for LLM"))
+      expect(await window.navigator.clipboard.readText()).toContain("```\nsee docs end\n```")
+      await user.click(button("Copy logs"))
+      expect(await window.navigator.clipboard.readText()).toBe("see docs end")
+    }))
+
   it("holds the last lines of the whole log, not the window's page", () => {
     const texts = Array.from({ length: 300 }, (_, n) => `line ${n + 1}`)
     return withLog(texts, async () => {
