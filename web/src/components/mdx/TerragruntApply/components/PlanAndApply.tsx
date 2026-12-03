@@ -680,6 +680,9 @@ export function PlanAndApply({
             />
           </div>
           <OutputList outputs={phase.result.outputs} meta={outputs} />
+          {/* The block can't see every change to the unit's files, such as a
+              form's edit after the apply, so a new plan is always a click away. */}
+          {status !== "stale" && planButton("Plan again", "outline")}
         </div>
       )}
 

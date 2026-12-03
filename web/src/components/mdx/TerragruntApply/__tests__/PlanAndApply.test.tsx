@@ -58,4 +58,14 @@ describe("PlanAndApply", () => {
     expect(screen.queryByText("Preflight passed: 2 checks.")).toBeNull()
     expect(screen.queryByLabelText("Done")).toBeNull()
   })
+
+  it("offers a new plan after an apply, for a change to the unit it can't see", () => {
+    renderPhase({
+      kind: "applied",
+      inputs: "{}",
+      plan: PLAN,
+      result: { resources: [RESOURCE], outputs: [] },
+    })
+    expect(screen.getByRole("button", { name: /Plan again/ })).toBeEnabled()
+  })
 })
