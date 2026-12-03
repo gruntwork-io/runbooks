@@ -48,15 +48,21 @@ const ADDED = {
   effects: ["network"],
 }
 
-/** A main whose session is untrusted for SHOWN, and which answers the rest with `answer`. */
-const untrusted = (answer: (tag: string, payload: unknown) => unknown) =>
+/**
+ * A main whose session is untrusted for the hash `trusting` gives, SHOWN
+ * unless a test says, and which answers the rest with `answer`.
+ */
+const untrusted = (
+  answer: (tag: string, payload: unknown) => unknown,
+  trusting: () => string = () => SHOWN,
+) =>
   fakeMain((tag, payload) =>
     tag === "GetSession"
       ? {
           session: SESSION,
           name: "deploy",
           path: "/runbooks/deploy/runbook.mdx",
-          trust: { trusted: false, hash: SHOWN },
+          trust: { trusted: false, hash: trusting() },
           blocks: [],
           shown: [],
           warnings: [],
@@ -260,16 +266,20 @@ describe("the window asking the engine to trust the session", () => {
   })
 
   it("sends the hash of the runbook the page draws once the session reloaded it, not the trust's", async () => {
-    // A second reload was taken before the window read the runbook the first one gave.
-    const main = untrusted((tag) =>
-      tag === "GetDocument"
-        ? held(LATER)
-        : tag === "TrustSession"
-          ? { _tag: "Trusted" }
-          : undefined,
+    // A second reload was taken after the window read the session the first one gave, before its runbook.
+    let trusting = SHOWN
+    const main = untrusted(
+      (tag) =>
+        tag === "GetDocument"
+          ? held(LATER)
+          : tag === "TrustSession"
+            ? { _tag: "Trusted" }
+            : undefined,
+      () => trusting,
     )
     const sent = await followed(main, (following, changes) =>
       Effect.gen(function* () {
+        trusting = NOW
         main.stream("Events", reloadedTo(NOW))
         yield* Queue.take(changes)
         expect<unknown>(following.live.get().trust?.hash).toBe(NOW)
