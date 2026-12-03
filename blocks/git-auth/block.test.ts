@@ -628,6 +628,35 @@ describe("GitAuth's props, as the parser reports them", () => {
     ])
   })
 
+  // Review of #1768, finding 2: each of these filled unchanged, and the
+  // block then pinned no provider, hideProviderSelect or not.
+  it("refuses, as written, a provider whose {{ }} is not one value alone: a typo, a function, text beside it", () => {
+    const errors = errorsIn(
+      FORM,
+      '<GitAuth id="typo" title="t" inputsId="where" provider="{{ .input.GitProvider }}" hideProviderSelect />',
+      '<GitAuth id="upper" title="t" inputsId="where" provider="{{ upper .inputs.GitProvider }}" />',
+      '<GitAuth id="beside" title="t" inputsId="where" provider="{{ .inputs.GitProvider }}hub" />',
+      '<GitAuth id="unclosed" title="t" inputsId="where" provider="{{ .inputs.GitProvider" />',
+      '<GitAuth id="trimmed" title="t" inputsId="where" provider="{{- .inputs.GitProvider -}}" />',
+    )
+    expect(errors.map(({ line, prop }) => [line, prop])).toEqual([
+      [8, "provider"],
+      [10, "provider"],
+      [12, "provider"],
+      [14, "provider"],
+    ])
+    const written = [
+      "{{ .input.GitProvider }}",
+      "{{ upper .inputs.GitProvider }}",
+      "{{ .inputs.GitProvider }}hub",
+      "{{ .inputs.GitProvider",
+    ]
+    errors.forEach(({ message }, at) => {
+      expect(message).toContain(`it names ${JSON.stringify(written[at])}, which is no provider`)
+      expect(message).toContain("nor one value alone, such as {{ .inputs.GitProvider }}")
+    })
+  })
+
   it("checks a host written beside a provider that reads a value against both providers, and the plain-http rules once filled", () => {
     const reads = 'inputsId="where" provider="{{ .inputs.GitProvider }}"'
     const errors = errorsIn(
@@ -648,6 +677,26 @@ describe("GitAuth's props, as the parser reports them", () => {
       "not a GitHub host, such as github.com, acme.ghe.com or github.example.com, nor a GitLab host or instance URL",
     )
     expect(errors[1]?.message).toContain("this block pins https://gitlab.corp.example: remove it")
+  })
+
+  it("starts a provider that reads a value on GitLab beside an instanceUrl, as written: GitLab's outputs, its http:// instance refused at load", () => {
+    const reads = 'inputsId="where" provider="{{ .inputs.GitProvider }}"'
+    const errors = errorsIn(
+      FORM,
+      `<GitAuth id="plain" title="t" ${reads} instanceUrl="http://gitlab.corp.example" />`,
+      `<GitAuth id="https" title="t" ${reads} instanceUrl="https://gitlab.corp.example" />`,
+    )
+    expect(errors.map(({ line, prop }) => [line, prop])).toEqual([[8, "instanceUrl"]])
+    expect(errors[0]?.message).toContain("a GitLab instance over plain http://")
+    const atInstance = props({
+      provider: "{{ .inputs.GitProvider }}",
+      instanceUrl: "https://gitlab.corp.example",
+    })
+    expect(Object.keys(gitAuth.outputs(atInstance)).sort()).toEqual([
+      "GITLAB_HOST",
+      "GITLAB_USER",
+      "GIT_PROVIDER",
+    ])
   })
 
   it("locks each alias's provider: an author who sets it gets a configuration error", () => {
@@ -840,6 +889,15 @@ describe("GitAuth's provider from a value", () => {
         message: `it names "${"x".repeat(40)}…", which is no provider: "github" or "gitlab"`,
       },
     })
+  })
+
+  // Review of #1768, finding 2: `{{x}}` filled in passed as a provider
+  // still to come, and the block pinned none.
+  it("resolving to a value that itself holds {{ }}, refuses it at provider, naming it", () => {
+    const result = filledWith("{{x}}")
+    if (result._tag !== "Failure") throw new Error("filled with {{x}}, the provider passed")
+    expect(result.failure.prop).toBe("provider")
+    expect(result.failure.message).toContain('it names "{{x}}", which is no provider')
   })
 
   it("refuses, once filled, what the provider it names refuses: GitLab's http:// instance without allowPlainHttp, allowPlainHttp on GitHub, an instanceUrl on GitHub", () => {

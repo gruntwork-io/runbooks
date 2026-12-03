@@ -43,3 +43,17 @@ tests:
         expect: fail
       - block: deploy
         expect: blocked
+  # An answer that itself holds {{ }} is no provider: the block fails, and
+  # never signs in with the one token there is (review of #1768, finding 2).
+  - name: an answer that holds a template
+    inputs:
+      where.GitProvider: "{{x}}"
+    env:
+      GITHUB_TOKEN: fake-github-token-0001
+    steps:
+      - block: where
+        expect: success
+      - block: git
+        expect: fail
+      - block: deploy
+        expect: blocked

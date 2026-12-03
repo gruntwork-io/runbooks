@@ -15,9 +15,10 @@
  *   the provider to `provider` (github by default); `host`, or GitLab's
  *   `instanceUrl`, pins the host and with it the provider. A token is held
  *   by provider and host, never matched to a remote by its host name.
- *   `provider` may read a value, `{{ .inputs.GitProvider }}`, as `host`
- *   and `instanceUrl` may: the block fails until it has one, starts over
- *   on the provider it names when it changes, and refuses any other.
+ *   `provider` may be one value alone, `{{ .inputs.GitProvider }}`, and
+ *   `host` and `instanceUrl` may read values: the block fails until it has
+ *   them, starts over on the provider it names when it changes, and
+ *   refuses any other.
  *   A GitLab instance over plain http:// gets the token unencrypted, so
  *   the block pins one only with `allowPlainHttp`: without it, an
  *   http:// `instanceUrl` or GitLab `host` is a configuration error. A
@@ -37,7 +38,7 @@
  * - Its outputs are identity: the provider, the user and the host. The
  *   token reaches a run only through `envFrom`, or a task's `gitAuthId`.
  */
-import { Option, Redacted, Schema } from "effect"
+import { Option, Redacted, Result, Schema } from "effect"
 import {
   type Alias,
   BlockId,
@@ -51,6 +52,7 @@ import {
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
 import { methodTab } from "@runbooks/core/credential/methodTab"
+import { parseValueTemplate } from "@runbooks/core/document/valueTemplate"
 import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
 import { ENV_PREFIX_PATTERN } from "@runbooks/core/domain/env-prefix"
 import {
@@ -273,18 +275,38 @@ const httpsPinIssues = (
 const SHOWN_VALUE_CHARS = 40
 
 /**
+ * Whether `text` is one value and nothing else, `{{ .inputs.GitProvider }}`
+ * or `{{ .outputs.<block>.<key> }}`, as the value grammar reads it
+ * (`parseValueTemplate`). The fill leaves any other action as written, a
+ * function or a typo such as `{{ .input.GitProvider }}`, and text beside
+ * the value makes it no provider.
+ */
+const isOneValue = (text: string): boolean => {
+  const parsed = parseValueTemplate(text)
+  return (
+    Result.isSuccess(parsed) &&
+    parsed.success.length === 1 &&
+    parsed.success[0]?._tag === "Reference"
+  )
+}
+
+/**
  * The human's ruling 5 (2026-12-02): "Let GitAuth take its provider from
- * an input? A. Port it". `provider`: "github" or "gitlab", or text that
- * reads one, `{{ .inputs.GitProvider }}`, checked once filled, as `host`
- * is. Anything else is refused, naming it: as written, a configuration
- * error; filled, the block's PropError.
+ * an input? A. Port it". `provider`: "github" or "gitlab", or one value
+ * that names one, `{{ .inputs.GitProvider }}`, checked once filled, as
+ * `host` is. Anything else is refused, naming it: as written, a
+ * configuration error; filled, the block's PropError, a value that itself
+ * holds `{{ }}` among them.
  */
 const Provider = Schema.String.check(
   Schema.makeFilter((provider: string) => {
-    if (isTemplateString(provider) || isGitProvider(provider)) return undefined
+    if (isGitProvider(provider) || isOneValue(provider)) return undefined
     const shown =
       provider.length > SHOWN_VALUE_CHARS ? `${provider.slice(0, SHOWN_VALUE_CHARS)}…` : provider
-    return `it names ${JSON.stringify(shown)}, which is no provider: "github" or "gitlab"`
+    const named = `it names ${JSON.stringify(shown)}, which is no provider: "github" or "gitlab"`
+    return provider.includes("{{")
+      ? `${named}, nor one value alone, such as {{ .inputs.GitProvider }}`
+      : named
   }),
 )
 
@@ -316,7 +338,7 @@ const GitAuthProps = Schema.Struct({
   provider: Schema.optionalKey(
     Provider.annotate({
       description:
-        'The provider the block starts on, "github" or "gitlab": it looks for that provider\'s login first. An `instanceUrl` starts it on GitLab. It may read a value, such as `{{ .inputs.GitProvider }}`: the block waits for it, starts over when it changes, and fails on any other value.',
+        'The provider the block starts on, "github" or "gitlab": it looks for that provider\'s login first. An `instanceUrl` starts it on GitLab. It may be one value alone, such as `{{ .inputs.GitProvider }}`: the block waits for it, starts over when it changes, and fails on any other value.',
       default: DEFAULT_PROVIDER,
     }),
   ),

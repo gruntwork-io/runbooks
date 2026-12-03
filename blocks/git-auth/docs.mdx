@@ -51,7 +51,7 @@ Once the user picks a method, the block asks which provider, unless it is locked
 | --- | --- | --- | --- | --- | --- |
 | `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 | `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
-| `provider` | `string` | No | `"github"` | No | The provider the block starts on, "github" or "gitlab": it looks for that provider's login first. An `instanceUrl` starts it on GitLab. It may read a value, such as `{{ .inputs.GitProvider }}`: the block waits for it, starts over when it changes, and fails on any other value. |
+| `provider` | `string` | No | `"github"` | No | The provider the block starts on, "github" or "gitlab": it looks for that provider's login first. An `instanceUrl` starts it on GitLab. It may be one value alone, such as `{{ .inputs.GitProvider }}`: the block waits for it, starts over when it changes, and fails on any other value. |
 | `hideProviderSelect` | `boolean` | No | `false` | No | Whether the block is locked to `provider`: the user isn't asked which provider, and the block looks only for that provider's login. |
 | `host` | `string` | No |  | No | The host the block signs in to, which locks it to `provider`: a GitHub host, such as `github.com`, `github.example.com` (GitHub Enterprise Server) or `acme.ghe.com` (a GHE.com tenant), or with `provider="gitlab"` a GitLab host, such as `gitlab.example.com`. |
 | `instanceUrl` | `string` | No |  | No | The GitLab instance the block signs in to, such as `https://gitlab.example.com`, and so its provider, GitLab. It wins over `host`. |
@@ -74,7 +74,7 @@ A blank text prop sets nothing, as if it weren't there.
 
 Each of these is a configuration error, shown at the prop:
 
-- A `provider` that is neither `"github"` nor `"gitlab"`, and doesn't read a value: the error names it.
+- A `provider` that is neither `"github"` nor `"gitlab"`, nor one value alone, such as `{{ .inputs.GitProvider }}`: a function, text beside the value, or a typo such as `{{ .input.GitProvider }}`. The error names it.
 - A `host` that isn't a host of the block's provider, or, while `provider` reads a value, of either provider; an `instanceUrl` that isn't a GitLab instance URL, and an `instanceUrl` with `provider="github"`.
 - A GitLab `instanceUrl` or `host` over plain `http://` without `allowPlainHttp`, and `allowPlainHttp` where it would allow nothing: on a block that pins no GitLab instance, such as `<GitHubAuth>`, or beside one written over `https://`, such as `instanceUrl="https://gitlab.example.com"` or `instanceUrl="https://{{ .inputs.Host }}"`. Beside a value that gives the scheme, such as `instanceUrl="{{ .inputs.Url }}"`, it is no error: the value may be an `http://` instance, and one that fills to `https://` is used as it is. See [Hosts](#hosts).
 - An `oauthClientId` map whose key isn't a GitHub host.
@@ -104,7 +104,7 @@ A `{ block }` source in `detectCredentials` names its block as written.
 
 {/* The human's ruling 5 (2026-12-02): "Let GitAuth take its provider from an input? A. Port it". */}
 
-`provider` can read a value too, so a runbook asks "GitHub or GitLab?" once, and the block signs in to the answer:
+`provider` can be one value too, and nothing else, so a runbook asks "GitHub or GitLab?" once, and the block signs in to the answer:
 
 `````mdx
 <Inputs id="where">
