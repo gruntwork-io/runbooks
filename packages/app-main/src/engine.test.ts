@@ -13,6 +13,7 @@ import {
 import { createServer } from "node:net"
 import os from "node:os"
 import path from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId } from "@runbooks/blocks-core/contract"
@@ -627,6 +628,50 @@ describe("the app's engine", () => {
       problems: [{ _tag: "Unreadable", blocks: [CONFIG, Schema.decodeSync(BlockId)("who")] }],
       name: undefined,
     })
+  })
+
+  it("keeps and resumes its sessions in a user data folder that holds today's app's sessions.db, and leaves that file as it was", async () => {
+    // Today's app's database as its first start leaves it: its schema at
+    // version 1, in WAL mode (src/domain/session/store.ts at v0.34.0).
+    const todays = path.join(userData(), "v0", "sessions", "db", "sessions.db")
+    mkdirSync(path.dirname(todays), { recursive: true })
+    const db = new DatabaseSync(todays)
+    db.exec(`PRAGMA journal_mode = WAL;
+      CREATE TABLE sessions (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, runbook_path TEXT NOT NULL,
+        remote_source TEXT, dir TEXT NOT NULL, working_dir TEXT NOT NULL, launch_dir TEXT,
+        env BLOB, active_worktree TEXT NOT NULL, execution_count INTEGER NOT NULL,
+        created_at TEXT NOT NULL, last_launched_at TEXT NOT NULL,
+        last_activity_at TEXT NOT NULL, vcs_bindings TEXT NOT NULL, finished_at TEXT
+      ) STRICT;
+      CREATE TABLE session_worktrees (
+        session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+        position INTEGER NOT NULL, path TEXT NOT NULL, PRIMARY KEY (session_id, position)
+      ) STRICT;
+      CREATE TABLE session_events (
+        seq INTEGER PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+        at TEXT NOT NULL, block_id TEXT NOT NULL, kind TEXT NOT NULL, payload BLOB NOT NULL
+      ) STRICT;
+      CREATE INDEX session_events_by_session ON session_events (session_id, seq);
+      PRAGMA user_version = 1;`)
+    db.close()
+    const before = readFileSync(todays)
+
+    const saved = await withClient((client) =>
+      Effect.gen(function* () {
+        const session = yield* openTrusted(client, INPUTS_FIXTURE)
+        yield* client.SetValues({ session, block: CONFIG, values: { Name: "web" } })
+        return session
+      }),
+    )
+    expect(await withClient(reopen)).toEqual({
+      session: saved,
+      trusted: true,
+      problems: [],
+      name: { _tag: "Shown", value: "web" },
+    })
+    expect(readFileSync(todays)).toEqual(before)
   })
 
   it("drops a session unused for MAX_SESSION_AGE_MILLIS, with its working folder, when the engine starts", async () => {
