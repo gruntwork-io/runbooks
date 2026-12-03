@@ -506,6 +506,9 @@ const settleCredential = (s: Session, block: BlockId, millis: number) =>
       // A closed session's block stays as it was last shown.
       if (move === "closed") return { view: outcome, why: move } satisfies Settled
       if (move !== "moved") return { view: yield* now, why: move } satisfies Settled
+      // `left` is never below 1 ms, so a move that keeps coming would look again past the bound.
+      if ((yield* millisSince(started)) >= millis)
+        return { view: yield* now, why: "timedOut" } satisfies Settled
     }
   })
 
