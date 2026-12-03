@@ -5447,9 +5447,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         ),
       ),
 
-    saveReview: (saved) =>
+    saveReview: (reviewed) =>
       Effect.suspend(() => {
-        review = saved
+        review = reviewed
         return persist
       }),
 
