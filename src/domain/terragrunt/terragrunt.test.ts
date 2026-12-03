@@ -48,6 +48,22 @@ describe("runTerragrunt", () => {
     expect(Exit.isFailure(exit) && JSON.stringify(exit.cause)).toContain("No such unit")
   })
 
+  it("fails with the whole list under an error heading, not the heading alone", async () => {
+    stub(
+      [
+        'echo "12:00:00.000 ERROR  error occurred:" >&2',
+        'echo "" >&2',
+        'echo "* fetching dependency state: NoSuchKey" >&2',
+        'echo "12:00:01.000 INFO   done" >&2',
+        "exit 1",
+      ].join("; "),
+    )
+    const exit = await Effect.runPromiseExit(run())
+    expect(Exit.isFailure(exit) && JSON.stringify(exit.cause)).toContain(
+      "error occurred: * fetching dependency state: NoSuchKey",
+    )
+  })
+
   it("fails when a signal kills Terragrunt", async () => {
     stub("kill -9 $$")
     const exit = await Effect.runPromiseExit(run())
