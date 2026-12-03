@@ -175,5 +175,9 @@ function operation(request: HttpRequest, url: URL): string | Refused | undefined
   if (!action || others.length > 0) {
     return refuse(`A request to ${url.hostname} names exactly one Action parameter.`)
   }
+  // A REST API ignores an Action parameter, so one on a path would hide the real operation.
+  if (url.pathname !== "/") {
+    return refuse(`An Action request goes to the root path, not ${url.pathname}.`)
+  }
   return action
 }

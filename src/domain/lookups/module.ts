@@ -163,12 +163,18 @@ export const checkSimulation = (moduleDir: string, declarations: ModuleDeclarati
                   `no row has ${missing.map((field) => `${lookup.fields[field]} (field ${field})`).join(", ")}. The path is wrong, or the API changed.`,
                 )
               }
-            } else if (
-              check &&
-              isMissing(readPath(answer.body, check.expect.path)) &&
-              "equals" in check.expect
-            ) {
-              throw new Error(`the body has no ${check.expect.path}, which ${id} expects.`)
+            } else if (check) {
+              const value = readPath(answer.body, check.expect.path)
+              if (isMissing(value) && "equals" in check.expect) {
+                throw new Error(`the body has no ${check.expect.path}, which ${id} expects.`)
+              }
+              if ("minRows" in check.expect && !isMissing(value) && value !== null) {
+                if (!Array.isArray(value)) {
+                  throw new Error(
+                    `the body's ${check.expect.path} isn't a list, which ${id} counts.`,
+                  )
+                }
+              }
             }
           } catch (err) {
             problems.push({ source: file, message: `${where}: ${(err as Error).message}` })
@@ -204,6 +210,13 @@ export const recordModule = (
       seen.add(key(use))
       try {
         const body = await firstResponse(context, use, kind)
+        const def = kind === "lookup" ? declarations.definitions.lookups[use.from] : undefined
+        // A rows path that matches nothing would record an empty sample that validate passes.
+        if (def?.rows && !Array.isArray(readPath(body, def.rows))) {
+          throw new Error(
+            `the answer has no list at ${def.rows}, the lookup's rows. The path is wrong, or the API left the list out because nothing matched; record again with data that matches.`,
+          )
+        }
         const sample =
           kind === "lookup"
             ? sampleLookupResponse(declarations.definitions.lookups[use.from]!, body, options)

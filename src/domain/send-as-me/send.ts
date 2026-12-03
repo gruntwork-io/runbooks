@@ -24,7 +24,10 @@ export const sendAsAws = (
     return yield* aws.sendSigned(creds, sendable.signing, sendable.request)
   })
 
-/** Send `request` as the GoogleAuth block whose credential is `creds`, billed to `quotaProjectId`. */
+/**
+ * Send `request` as the GoogleAuth block whose credential is `creds`. A user's
+ * sign-in is billed to `quotaProjectId`; other credentials bill their own project.
+ */
 export const sendAsGoogle = (
   creds: GoogleCredentialRef,
   request: HttpRequest,
