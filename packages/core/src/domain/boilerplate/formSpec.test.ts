@@ -430,6 +430,25 @@ describe("a boilerplate config's form", () => {
     ])
   })
 
+  it("finds a length validation whose least is above its greatest, which no value fits", () => {
+    const { problems } = read(
+      [
+        "variables:",
+        "  - name: name",
+        "    validations:",
+        "      - { type: length, min: 10, max: 5 }",
+        "      - { type: length, args: [5, 5] }",
+      ].join("\n"),
+    )
+    expect(problems).toEqual([
+      {
+        path: ["variables", 0, "validations", 0],
+        message:
+          'the length validation of the field "name" puts its least length, 10, above its greatest, 5, so no value fits',
+      },
+    ])
+  })
+
   it("finds each `x-show-when` that names no field, a value no option has, or a cycle, at the field", () => {
     const { problems } = read(
       [

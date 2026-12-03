@@ -166,8 +166,16 @@ describe("unusableArguments", () => {
     }
   })
 
+  it("refuses a length whose least is above its greatest, which the validator refuses every value with", () => {
+    expect(unusableArguments("length", [10, 5])).toBeDefined()
+    expect(unusableArguments("length", ["6", "5"])).toBeDefined()
+    for (const value of [...VALUES, "a".repeat(5), "a".repeat(10)])
+      expect(validate("length", [10, 5], value)).toBe("Must be between 10 and 5 characters")
+  })
+
   it("takes two finite bounds and a pattern that compiles, which the validator checks", () => {
     expect(unusableArguments("length", [2, 5])).toBeUndefined()
+    expect(unusableArguments("length", [5, 5])).toBeUndefined()
     expect(unusableArguments("length", ["2", "5"])).toBeUndefined()
     expect(unusableArguments("regex", ["^[a-z]+$"])).toBeUndefined()
     expect(VALUES.map((value) => validate("length", [2, 5], value))).toEqual([

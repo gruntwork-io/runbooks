@@ -430,6 +430,16 @@ describe("a form's problems", () => {
     ])
   })
 
+  it("are a length validation whose least is above its greatest, which no value fits", () => {
+    const spec = toyFormSpec([
+      field("size", { validations: [{ kind: "length", args: [10, 5] }] }),
+      field("exact", { validations: [{ kind: "length", args: [5, 5] }] }),
+    ])
+    expect(problemsOf(spec)).toEqual([
+      `The length validation of the field "size" puts its least length, 10, above its greatest, 5, so no value fits.`,
+    ])
+  })
+
   it("are a description nested too deep for the window to draw", () => {
     const spec = toyFormSpec([
       field("region", { description: `${"> ".repeat(MAX_NESTING - 1)}x` }),
