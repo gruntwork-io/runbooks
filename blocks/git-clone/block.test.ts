@@ -16,6 +16,7 @@ import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { BlockView, EngineClient, RunResult, SessionId } from "@runbooks/core/protocol"
 import { FileReadError, FileWriteError } from "@runbooks/core/errors"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
+import { CLONE_SIZE_POLL_MS } from "@runbooks/core/domain/git/cloneBounds"
 import { CLONE_DEADLINE_MS, CLONE_MAX_FILES } from "@runbooks/core/services/GitClient"
 import {
   ProcessSpawner,
@@ -2336,6 +2337,69 @@ describe("adopting a checkout", () => {
         args.join(" "),
       ).toEqual([])
     expect(log.join("\n")).not.toContain("with the token")
+  })
+
+  // The clone goes in the session's folder, in Runbooks' own data, as a clone from Git URL does.
+  describe(`stops a clone of the checkout past ${CLONE_MAX_FILES.toLocaleString("en-US")} files and folders, and removes it`, () => {
+    /** A checkout at MINE whose clone holds as many files as the bound, with their folder and .git. */
+    const past = (world: World = {}) =>
+      adoptable(
+        {},
+        {
+          remotes: {
+            [MINE]: { files: Array.from({ length: CLONE_MAX_FILES }, (_, i) => `files/${i}`) },
+          },
+          ...world,
+        },
+      )
+    const PAST = {
+      _tag: "Failed",
+      error: {
+        _tag: "TaskFailed",
+        message:
+          "The clone passed 100,000 files and folders, the most Runbooks takes for one clone.",
+      },
+    }
+
+    it("as git ends, between two measures", async () => {
+      // Time stands still, so no measure runs while git does.
+      const [[end], left] = await withSession(
+        ADOPT,
+        (s) => Effect.all([adopt(s), isThere(s, "infra")]),
+        past(),
+        { testClock: true },
+      )
+      expect(end).toMatchObject(PAST)
+      expect(left).toBe(false)
+    })
+
+    it(`at the measure ${CLONE_SIZE_POLL_MS} ms in, while git runs, and stops git`, async () => {
+      const [ended, killed, left] = await withSession(
+        ADOPT,
+        (s) =>
+          Effect.gen(function* () {
+            yield* madeMine(s)
+            yield* s.set("c", { adoptCheckout: MINE })
+            expect((yield* s.ask("c"))._tag).toBe("Started")
+            // Until git has written its last file, and waits to be stopped.
+            const last = `${s.working}/infra/files/${CLONE_MAX_FILES - 1}`
+            for (let turn = 0; turn < 10_000 && !(yield* s.fs.exists(last)); turn++)
+              yield* Effect.yieldNow
+            yield* TestClock.adjust(CLONE_SIZE_POLL_MS)
+            let end = yield* s.status("c")
+            for (let turn = 0; turn < 500 && end?._tag === "Running"; turn++) {
+              yield* Effect.yieldNow
+              end = yield* s.status("c")
+            }
+            return [end, s.killed(), yield* isThere(s, "infra")] as const
+          }),
+        past({ hangs: true }),
+        { testClock: true },
+      )
+      expect(ended).toMatchObject(PAST)
+      expect(killed.map((args) => args[0])).toContain("clone")
+      expect(left).toBe(false)
+    })
   })
 
   it("with Repo Path clones the checkout with no checkout, then sets the folder and checks out in the clone, with no filter the checkout's config names turned off there", async () => {
