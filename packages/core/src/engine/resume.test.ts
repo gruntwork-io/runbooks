@@ -3186,6 +3186,55 @@ describe("saving a session", () => {
     expect(tried).toEqual({ putSession: 3, putEvent: 0 })
   })
 
+  it("keeps saying it is not saved while a part still fails, though a part after it in the same save goes in", async () => {
+    const on = machine(EVERY_PART)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const engine = yield* Engine
+        on.database.failing.add("putSession")
+        yield* rb.trust
+        // One save: the trust, refused again, then the form's values, which go in.
+        yield* rb.set("form", { region: "eu-west-1" })
+        return {
+          notSaved: (yield* engine.getSession({ session: rb.view.session })).notSaved,
+          values: savedText(on.database, "form", "values").includes("eu-west-1"),
+        }
+      }),
+    )
+    expect(found).toEqual({
+      notSaved: { message: expect.stringContaining("could not putSession: disk error") },
+      values: true,
+    })
+  })
+
+  it("says so again when why it is not saved changes, and once a save succeeds", async () => {
+    const on = machine(EVERY_PART)
+    const changes = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const values = (row: EventRow) => row.block === "form" && row.kind === "values"
+        on.database.refuseEvent(values, "database is locked")
+        yield* rb.set("form", { region: "eu-west-1" })
+        // The form's values, saved again, are refused for another reason, then go in.
+        on.database.refuseEvent(values, "disk full")
+        yield* rb.set("note", { text: "a" })
+        yield* rb.set("note", { text: "b" })
+        const events = yield* rb.close
+        return events.flatMap(({ event }) =>
+          event._tag === "NotSavedChanged" ? [event.notSaved?.message] : [],
+        )
+      }),
+    )
+    expect(changes).toEqual([
+      expect.stringContaining("could not putEvent: database is locked"),
+      expect.stringContaining("could not putEvent: disk full"),
+      undefined,
+    ])
+  })
+
   it("warns once of a row the database refuses for good, not on every save", async () => {
     const on = machine(EVERY_PART)
     on.database.failing.add("putSession")
