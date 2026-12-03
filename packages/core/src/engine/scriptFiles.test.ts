@@ -205,14 +205,17 @@ describe("a block's script files", () => {
       }),
       { "/rb/deploy.sh": "echo v1\n" },
     )
-    // One that is not there stops the runbook at load, as a file `runbookFiles` names does.
-    const missing = await withEngine(
+    // One that is not there stops its block, as a file `runbookFiles` names does.
+    await withEngine(
       runbookOf('<ScriptsOnly id="deploy" path="missing.sh" />'),
-      Effect.flatMap(Engine, (engine) => engine.openSession({ path: RUNBOOK })),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const blocks = (yield* rb.document).blocks
+        expect(
+          blocks.map((b) => (b._tag === "Misconfigured" ? b.errors.map((e) => e.code) : [])),
+        ).toEqual([["badFile"]])
+      }),
     )
-    expect(missing._tag === "Opened" ? [] : missing.errors.map(({ code }) => code)).toEqual([
-      "badFile",
-    ])
   })
 
   it("are the text the session holds of a file, while the file differs on disk, and the file's new text once a person reloads it", () =>
