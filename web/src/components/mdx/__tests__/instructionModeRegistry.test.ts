@@ -34,6 +34,7 @@ const INTERACTIVE_BLOCKS = [
   "GitHubPullRequest",
   "GitLabMergeRequest",
   "DirPicker",
+  "TerragruntApply",
 ] as const
 
 // Blocks whose instruction-mode wiring (useInstructionMode) lives in a file
@@ -55,8 +56,6 @@ const ALIAS_SOURCE: Record<string, string> = {
 // Blocks intentionally identical in both modes:
 // - Inputs is the user's way to supply substitution values (spec §6.5.1), and
 //   TfModule is the same for a module's inputs.
-// - TerragruntApply is experimental, with no instructions to show
-//   in its place yet.
 // - Admonition is already a static callout.
 // - Iframe only displays a page.
 // - Chapter only groups other blocks, which flatten as themselves.
@@ -64,7 +63,6 @@ const ALIAS_SOURCE: Record<string, string> = {
 const PASSTHROUGH_BLOCKS = [
   "Inputs",
   "TfModule",
-  "TerragruntApply",
   "Admonition",
   "Chapter",
   "ShowWhen",

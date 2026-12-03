@@ -29,8 +29,6 @@ The block's job ends when the code is written. **Generate** checks the values, p
   auth={{ google: "workspace" }}
 />
 
-<TerragruntApply id="apply-group" path="{{ .outputs.group.CODE_PATH }}" auth={["workspace"]} />
-
 <Command
   id="show-group"
   inputsId="group"
@@ -38,6 +36,8 @@ The block's job ends when the code is written. **Generate** checks the values, p
   command={`echo "Creating $GROUP_EMAIL"`}
 />
 ```
+
+To apply the code a `<TfModule>` block writes, clone the repository first, push the code, then add a [`<TerragruntApply>`](/authoring/blocks/terragruntapply/#basic-usage) block, as its example shows.
 
 ## Props
 
@@ -168,7 +168,7 @@ lookups:
 | `variables.<name>.shortcut` | A button under the input that adds a lookup's one row, such as the signed-in person. It takes `from` and `with`, and `label`, a template over the row's fields such as `Add "{{ .label }}" as an owner` |
 | `lookups`, `checks`, `preflight`, `include` | The module's lookups and checks, the checks to run before it's planned, and files of shared ones. See [Lookups and Checks](/authoring/lookups/) |
 | `outputs.<name>.label` | The output's label on a `<TerragruntApply>` block, after an apply. Without it, the name with its first letter capitalized |
-| `outputs.<name>.description` | Replaces the output's description from the module |
+| `outputs.<name>.description` | Replaces the output's description from the module. A `<TerragruntApply>` block shows it when you hover over the output's label |
 | `outputs.<name>.link` | Shows the output's value, an `https:` URL, as a link with this text. Any other `https:` value shows as a link to itself |
 
 ## The template

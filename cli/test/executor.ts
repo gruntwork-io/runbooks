@@ -103,7 +103,7 @@ import {
   type TemplateBlock,
   type AuthDependency,
 } from "./validation.ts"
-import { AUTH_BLOCK_TYPES, PR_BLOCK_TYPES } from "./blockTypes.ts"
+import { AUTH_BLOCK_TYPES, SKIP_ONLY_BLOCK_TYPES } from "./blockTypes.ts"
 import { AZURE_AUTH_ENV_VARS } from "../../src/domain/exec/authEnv.ts"
 import { unknownBlocksError } from "../../src/runbooks-version.ts"
 import type { ParsedComponent } from "../../src/domain/registry/executable.ts"
@@ -131,7 +131,7 @@ type ScriptResult = "success" | "warn" | "fail"
 type GitProvider = "github" | "gitlab"
 
 const AUTH_BLOCK_SET = new Set<string>(AUTH_BLOCK_TYPES)
-const PR_BLOCK_SET = new Set<string>(PR_BLOCK_TYPES)
+const SKIP_ONLY_BLOCK_SET = new Set<string>(SKIP_ONLY_BLOCK_TYPES)
 // Block names by the lowercase componentType the registry gives script entries
 const SCRIPT_BLOCK_NAMES = new Map([
   ["command", "Command"],
@@ -589,7 +589,7 @@ export class TestExecutor {
       }
     } else {
       for (const block of allBlocks) {
-        const expect = PR_BLOCK_SET.has(block.type) ? "skip" : "success"
+        const expect = SKIP_ONLY_BLOCK_SET.has(block.type) ? "skip" : "success"
         plan.push({ block, step: { block: block.id, expect }, implicit: true })
       }
     }
@@ -1347,6 +1347,14 @@ export class TestExecutor {
         result.actualStatus = "error"
         result.error =
           "PR blocks can only be tested with expect: skip (test mode never opens a pull request)"
+        result.duration = Date.now() - start
+        return result
+
+      case "TerragruntApply":
+        result.passed = false
+        result.actualStatus = "error"
+        result.error =
+          "TerragruntApply blocks can only be tested with expect: skip (test mode never plans or applies)"
         result.duration = Date.now() - start
         return result
 

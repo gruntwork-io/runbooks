@@ -122,6 +122,14 @@ describe("runStatus", () => {
     expect(runStatus(planned.phase, A)).toBe("current")
   })
 
+  it("is ready for a plan that changes only outputs, since the state's are stale", () => {
+    const planned = run(
+      { type: "plan-started", inputs: A },
+      { type: "planned", plan: { resources: [], outputChanges: ["url"] } },
+    )
+    expect(runStatus(planned.phase, A)).toBe("ready")
+  })
+
   it("is stale once the inputs change after a plan or an apply", () => {
     const applied = run(
       { type: "plan-started", inputs: A },

@@ -6,9 +6,10 @@ import { authFacts, signedIn } from "../../_shared/lib/authFacts"
 import { GITHUB_AUTH_ENV_VARS, GIT_AUTH_ENV_VARS } from "../../../../../../src/domain/exec/authEnv"
 import { revealOutputs } from "../../../../../../src/domain/exec/outputValues"
 import type { BoundBlock } from "../../../../../../src/domain/lookups/validate"
-import type {
-  ModuleOutputValue,
-  PlannedResource,
+import {
+  planChangeList,
+  type ModuleOutputValue,
+  type PlannedResource,
 } from "../../../../../../src/domain/terragrunt/run"
 import type { TerragruntApplyRequest } from "../../../../../../electron/shared/channels"
 import { usePreflight } from "./usePreflight"
@@ -104,9 +105,14 @@ export function useUnitRun(
    */
   const plan = async (): Promise<UnitPlan | undefined> => {
     if ((await preflight.run()) !== "go") return undefined
+    return planAnyway()
+  }
+
+  /** Plans without the preflight, when the person chose to after it asked first. */
+  const planAnyway = async (): Promise<UnitPlan | undefined> => {
     const result = await run.plan()
     if (!result) return undefined
-    const changes = result.resources.map((r) => ({ address: r.address, action: r.action }))
+    const changes = planChangeList(result)
     return result.outputs ? { changes, outputs: result.outputs } : { changes }
   }
 
@@ -114,5 +120,16 @@ export function useUnitRun(
   const apply = async (): Promise<readonly ModuleOutputValue[] | undefined> =>
     (await run.apply())?.outputs
 
-  return { request, envs, signedOut, run, preflight, moduleOutputs, plan, apply, allOutputs }
+  return {
+    request,
+    envs,
+    signedOut,
+    run,
+    preflight,
+    moduleOutputs,
+    plan,
+    planAnyway,
+    apply,
+    allOutputs,
+  }
 }
