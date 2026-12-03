@@ -746,6 +746,10 @@ describe("unpinned", () => {
     ).toEqual([])
   })
 
+  it("fails a pin in a file that names nothing, or that no longer exists", () => {
+    expect(unpinned(new Map(), { gone: { web: 1 } })).toEqual(["gone: web named 0, pinned 1"])
+  })
+
   it("fails a reference no pin holds, in a file with pins or without, and a pin no reference fills", () => {
     expect(unpinned(found, { justfile: { "cli/index.ts": 1, "src/mdx.ts": 1 } })).toEqual([
       "README.md: web/public/a.svg named 1 (line 5), pinned 0",
