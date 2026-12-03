@@ -15,9 +15,9 @@ import type { FieldValue, FormSpec } from "./form.ts"
 // ---------------------------------------------------------------------------
 
 /**
- * How a block gets to done. A closed set: every client switches on it
- * exhaustively, so a fifth class fails the build until the app, the CLI and
- * MCP all handle it.
+ * How a block gets to done. A closed set: where a choice by class is a
+ * `switch` naming every class, a fifth class fails the typecheck
+ * (scripts/fifth-class.test.ts).
  */
 export const BlockClass = Schema.Literals(["display", "form", "task", "credential"])
 export type BlockClass = typeof BlockClass.Type
