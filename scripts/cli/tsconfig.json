@@ -1,0 +1,15 @@
+// scripts/cli/ holds the CLI recipe's script and its test. It is not a
+// package: it reaches the platforms the app is built for by name, so the
+// CLI is compiled for each of them, and the test reads the CLI's reports
+// as its contract types them.
+{
+  "extends": "../../tsconfig.packages.json",
+  "compilerOptions": {
+    "composite": false,
+    "noEmit": true,
+    "emitDeclarationOnly": false,
+    "tsBuildInfoFile": "../../node_modules/.tmp/scripts-cli.tsbuildinfo"
+  },
+  "references": [{ "path": "../../packages/core" }, { "path": "../../packages/cli" }],
+  "include": ["**/*"]
+}

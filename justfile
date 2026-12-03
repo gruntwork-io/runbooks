@@ -236,6 +236,17 @@ check: lint fmt-check knip typecheck
 app-build:
     mise x node -- npx electron-vite build -c electron.vite.app.config.ts
 
+# Compile the `runbooks` CLI (packages/cli) into one executable that runs
+# without Bun, resources/bin/runbooks-test (runbooks-test.exe for Windows),
+# with scripts/cli/compile.ts. electron-builder's extraResources ships it in
+# the packaged app's bin folder, beside the boilerplate CLI and the plugins
+# it runs. Defaults to the host os/arch; the release cross-compiles, as
+# fetch-boilerplate takes them: `just cli-build darwin amd64`.
+#
+# Compile the `runbooks` CLI into resources/bin/runbooks-test
+cli-build $target_os="" $target_arch="":
+    mise x bun -- bun scripts/cli/compile.ts ${target_os:+--os "$target_os"} ${target_arch:+--arch "$target_arch"}
+
 # Start the rebuilt app in dev mode, its page from Vite's dev server (HMR), under the window's CSP.
 # It fetches the vendored boilerplate first, which Template and TemplateInline render with.
 # Its arguments are the app's command line, each passed as one argument ("$@"):

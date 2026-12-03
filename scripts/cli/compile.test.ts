@@ -1,0 +1,160 @@
+/**
+ * The compiled `runbooks` (scripts/cli/compile.ts), laid out as a packaged
+ * app's resources folder: itself in bin/ beside the boilerplate CLI, the
+ * boilerplate WASM in wasm/ and plugins.lock beside bin/. Each test runs it
+ * on a block's fixture, in an environment of the test's own. It needs
+ * `just fetch-boilerplate`, which `just test-unit` runs first.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "bun:test"
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { Schema } from "effect"
+import { TestReport } from "@runbooks/cli/contract"
+import { cliFileName, compileCli, main, platformOf } from "./compile.ts"
+
+const ROOT = path.resolve(import.meta.dir, "../..")
+const RESOURCES = path.join(ROOT, "resources")
+const HOST = { platform: process.platform, arch: process.arch }
+const HOST_PLATFORM = platformOf(HOST)
+if (HOST_PLATFORM._tag === "NotBuilt")
+  throw new Error(`${HOST_PLATFORM.name} is no platform the app is built for.`)
+const PLATFORM = HOST_PLATFORM.platform
+const BOILERPLATE = process.platform === "win32" ? "boilerplate.exe" : "boilerplate"
+
+/** A packaged app's resources folder, in the test's temporary folder. */
+let resources = ""
+let runbooks = ""
+let home = ""
+
+beforeAll(() => {
+  // Its executable path, as the compiled CLI reads it, has symlinks resolved.
+  const work = realpathSync(mkdtempSync(path.join(tmpdir(), "compiled-runbooks-")))
+  resources = path.join(work, "resources")
+  home = path.join(work, "home")
+  mkdirSync(path.join(resources, "bin"), { recursive: true })
+  mkdirSync(home)
+  runbooks = path.join(resources, "bin", cliFileName(PLATFORM))
+  const code = compileCli(
+    { root: ROOT, bun: process.execPath, host: HOST, err: (line) => console.error(line) },
+    PLATFORM,
+    runbooks,
+  )
+  if (code !== 0) throw new Error(`compileCli exited with ${code}`)
+  symlinkSync(path.join(RESOURCES, "bin", BOILERPLATE), path.join(resources, "bin", BOILERPLATE))
+  symlinkSync(path.join(RESOURCES, "wasm"), path.join(resources, "wasm"))
+  copyFileSync(path.join(RESOURCES, "plugins.lock"), path.join(resources, "plugins.lock"))
+})
+
+afterAll(() => {
+  if (resources !== "") rmSync(path.dirname(resources), { recursive: true, force: true })
+})
+
+/** Runs the compiled `runbooks` with `args`, from the repository, in an environment that reads nothing of the person's. */
+function run(args: ReadonlyArray<string>) {
+  const result = Bun.spawnSync([runbooks, ...args], {
+    cwd: ROOT,
+    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home, GIT_CONFIG_GLOBAL: "/dev/null" },
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  return {
+    code: result.exitCode,
+    stdout: result.stdout.toString(),
+    stderr: result.stderr.toString(),
+  }
+}
+
+const decodeReport = Schema.decodeUnknownSync(Schema.fromJsonString(TestReport))
+
+/** `runbooks test --output json` on `fixtures`, under blocks/: each test case's name and outcome, and its message when it failed. */
+function tested(...fixtures: ReadonlyArray<string>) {
+  const { code, stdout } = run([
+    "test",
+    "--output",
+    "json",
+    ...fixtures.map((fixture) => path.join("blocks", fixture)),
+  ])
+  const report = decodeReport(stdout)
+  return {
+    code,
+    tests: report.runbooks.flatMap((runbook) =>
+      runbook.tests.map(({ name, outcome, message }) =>
+        outcome === "failed" ? { name, outcome, message } : { name, outcome },
+      ),
+    ),
+  }
+}
+
+describe("the compiled runbooks", () => {
+  it("is runbooks, at the repository's version", () => {
+    const { version } = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as {
+      readonly version: string
+    }
+    const { code, stdout } = run(["--version"])
+    expect({ code, stdout: stdout.trim() }).toEqual({ code: 0, stdout: `runbooks v${version}` })
+  })
+
+  it("renders a Template block with the boilerplate CLI beside it", () => {
+    expect(tested("template/testdata/generate")).toEqual({
+      code: 0,
+      tests: [{ name: "generate", outcome: "passed" }],
+    })
+  })
+
+  it("renders a TemplateInline block with the boilerplate WASM in the wasm folder, in the worker it embeds", () => {
+    expect(tested("template-inline/testdata/preview")).toEqual({
+      code: 0,
+      tests: [
+        { name: "generate", outcome: "passed" },
+        { name: "generate-the-default", outcome: "passed" },
+      ],
+    })
+  })
+
+  it("looks for the credential plugins beside it, and says to reinstall Runbooks when one isn't there", () => {
+    const { code, stdout } = run([
+      "test",
+      "--output",
+      "json",
+      "--test",
+      "nothing to find",
+      path.join("blocks", "aws-auth", "testdata", "detect"),
+    ])
+    const [test] = decodeReport(stdout).runbooks.flatMap((runbook) => runbook.tests)
+    expect({ code, outcome: test?.outcome }).toEqual({ code: 1, outcome: "failed" })
+    expect(test?.message).toContain(
+      `The aws credential plugin is not installed for ${PLATFORM} at "${path.join(resources, "bin", "runbooks-credential-aws")}".`,
+    )
+    expect(test?.message).toContain("reinstall Runbooks")
+  })
+})
+
+describe("cli-build's script", () => {
+  it("refuses a platform the app isn't built for, naming the ones it is", () => {
+    const err: string[] = []
+    const code = main(["--os", "plan9", "--arch", "amd64"], {
+      root: ROOT,
+      bun: process.execPath,
+      host: HOST,
+      err: (line) => err.push(line),
+    })
+    expect(code).toBe(2)
+    expect(err.join("\n")).toContain("plan9-amd64 is no platform the app is built for")
+    expect(err.join("\n")).toContain("darwin-arm64, darwin-amd64, linux-arm64, linux-amd64")
+  })
+
+  it("names the compiled CLI runbooks-test, and runbooks-test.exe for Windows", () => {
+    expect(cliFileName("linux-amd64")).toBe("runbooks-test")
+    expect(cliFileName("darwin-arm64")).toBe("runbooks-test")
+    expect(cliFileName("windows-amd64")).toBe("runbooks-test.exe")
+  })
+})
