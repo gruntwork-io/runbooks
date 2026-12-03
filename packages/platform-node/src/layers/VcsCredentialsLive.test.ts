@@ -180,6 +180,24 @@ describe("VcsCredentialsLive: what each outcome holds", () => {
       "outcome" | Found | "status" | "error" | "warnings"
     >()
   })
+
+  it("types the fields each outcome must carry, though one may hold undefined", () => {
+    /** The keys of `T` a value of it must carry. */
+    type CarriedKeys<T> = {
+      [K in keyof T]-?: Partial<Pick<T, K>> extends Pick<T, K> ? never : K
+    }[keyof T]
+    type Carried<O extends DetectionResult["outcome"]> = CarriedKeys<
+      Extract<DetectionResult, { readonly outcome: O }>
+    >
+    expectTypeOf<Carried<"absent">>().toEqualTypeOf<"outcome">()
+    expectTypeOf<Carried<"valid">>().toEqualTypeOf<
+      "outcome" | "token" | "user" | "scopes" | "expiresAt"
+    >()
+    expectTypeOf<Carried<"unreachable">>().toEqualTypeOf<
+      "outcome" | "token" | "errorKind" | "status" | "error"
+    >()
+    expectTypeOf<Carried<"invalid">>().toEqualTypeOf<"outcome" | "warnings">()
+  })
 })
 
 describe("VcsCredentialsLive — env binding in the GitLab leg", () => {
