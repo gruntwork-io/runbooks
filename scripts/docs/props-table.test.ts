@@ -530,7 +530,7 @@ describe("the registry's tables", () => {
       type: "string",
       default: '"credentials"',
       description:
-        'The tab the block opens on: "credentials" (Static Credentials), "sso" (AWS SSO) or "profile" (Local Profile).',
+        'The tab the block opens on: "credentials" (Static Credentials), "sso" (AWS SSO) or "profile" (Local Profile). With `methods`, one it lists; without this prop, the first it lists.',
     })
     expect(row(rows, "detectCredentials")).toMatchObject({
       type: 'false | ("env" | { env: { prefix?: string } } | { block: string })[]',
