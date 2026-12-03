@@ -44,7 +44,8 @@ It also checks that the Electron binary for your platform is in `node_modules/el
 # Everything below, in this order
 just test
 
-# Unit tests (Bun test runner): every test file but docs/'s and the Playwright specs
+# Unit tests (Bun test runner): every test file but docs/'s and the Playwright specs.
+# Fetches the boilerplate CLI first, which the template tests run.
 just test-unit
 
 # End-to-end tests (Playwright, e2e/). Builds the app first.

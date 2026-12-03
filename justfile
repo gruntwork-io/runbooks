@@ -141,9 +141,11 @@ test: test-unit app-test-e2e gate-fixtures test-docs
 # Run the unit tests: every bun test file in the repository but docs/'s
 # (`just test-docs` runs those) and an e2e folder's *.spec.ts, which are
 # Playwright's (its *.test.ts are unit tests). A new folder's tests run
-# with no change here.
+# with no change here. It fetches the vendored boilerplate first: the
+# cold-render and template tests run it, and fail without it. A fetch that
+# finds every file at its pinned hash downloads nothing.
 [doc("Run the unit tests: every bun test file but docs/'s and Playwright's specs")]
-test-unit: _no-nested-node-modules
+test-unit: _no-nested-node-modules fetch-boilerplate
     mise x bun -- bun test --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts'
 
 # Map each of the old app's e2e specs the baseline names to the specs in
