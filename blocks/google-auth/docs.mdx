@@ -80,13 +80,15 @@ Organizations created on or after 3 May 2024 block new keys by default. If you c
 **gcloud Config**: the gcloud CLI, signed in.
 
 1. If you don't have gcloud, [install the Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install).
-2. If you haven't set it up, run `gcloud init`. It creates the configuration the tab reads, with your project.
+2. If you want the tab to read your account, project, region and zone, run `gcloud init`. It creates the configuration the tab reads.
 3. Run `gcloud auth application-default login` in a terminal. It opens your browser.
 4. Choose the account to sign in as.
 5. If Google asks which permissions to allow, check **Select all**, then click **Continue**.
-6. On the block's **gcloud Config** tab, type a configuration's name into **gcloud configuration**, or leave it blank for the active one, and sign in.
+6. On the block's **gcloud Config** tab, type a configuration's name into **gcloud configuration**, or leave it blank for the active one, and sign in. With it blank, no active configuration and none named `default`, the tab signs in with the Application Default Credentials alone.
 
-To sign in as another account, run `gcloud auth application-default login` again and choose that account. The new login replaces the old one.
+To sign in as another account, run `gcloud auth application-default login` again and choose that account. The new login replaces the old one. A configuration is set up for one account, its `core/account`: when the Application Default Credentials sign in as another user, the block refuses them, naming both. Choose a configuration set up for that user, or sign in again as the configuration's account. Only a user's login is compared, not a service account's.
+
+`gcloud auth application-default login` can also write credentials that [impersonate a service account](#impersonating-a-service-account), or a [workforce identity pool](#workforce-identity-federation) sign-in. The tab takes them too.
 
 ## Props
 
@@ -185,7 +187,7 @@ The block publishes identity, not credentials. Its outputs are the values the si
 | `CLOUDSDK_CORE_ACCOUNT` | Who signed in |
 | `GOOGLE_CLOUD_REGION`, `CLOUDSDK_COMPUTE_REGION`, `GOOGLE_REGION` | The region, when there is one |
 | `CLOUDSDK_COMPUTE_ZONE`, `GOOGLE_ZONE` | The zone, when there is one |
-| `GOOGLE_AUTH_TYPE` | The kind of credentials: `service_account`, `authorized_user` (a user's), `external_account` (see [Workload identity federation](#workload-identity-federation)) or `access_token` |
+| `GOOGLE_AUTH_TYPE` | The kind of credentials: `service_account`, `authorized_user` (a user's), `external_account` (see [Workload identity federation](#workload-identity-federation) and [Workforce identity federation](#workforce-identity-federation)), `impersonated_service_account` (see [Impersonating a service account](#impersonating-a-service-account)) or `access_token` |
 
 Reference them with `{{ .outputs.gcp.GOOGLE_CLOUD_PROJECT }}`. The block shows who signed in, and the project, on its own card.
 
@@ -220,7 +222,7 @@ With `project`, the block uses only credentials that reach that project. Credent
 />
 ```
 
-**Google Sign-In** asks for them, and the block refuses a user's credentials that don't grant every one, as the [Application Default Credentials](#credential-detection) often don't. A service account key is exempt: its tokens are minted for the scopes a run asks for. Without `scopes`, **Google Sign-In** asks for `https://www.googleapis.com/auth/cloud-platform`, `https://www.googleapis.com/auth/userinfo.email` and `openid`, and the block requires none.
+**Google Sign-In** asks for them, and the block refuses a user's credentials that don't grant every one, as the [Application Default Credentials](#credential-detection) often don't. A [workforce identity pool](#workforce-identity-federation) sign-in is a user's: the block takes the scopes Google's Security Token Service (STS) reports for its token, and refuses it when STS reports none. A service account key, and credentials that impersonate a service account, are exempt: their tokens are minted for the scopes a run asks for. Without `scopes`, **Google Sign-In** asks for `https://www.googleapis.com/auth/cloud-platform`, `https://www.googleapis.com/auth/userinfo.email` and `openid`, and the block requires none.
 
 ## Your own OAuth client
 
@@ -332,9 +334,28 @@ When the block finds credentials and pins no project, it shows who they belong t
 
 An `external_account` credentials file, which a workload identity pool's configuration is, is taken only from the machine's own environment: the `'env'`, `'adc'` and `'gcloud'` sources, or a `{ block }` source's outputs. The **Service Account Key** tab takes a service account key, not an `external_account` file, and no tab signs in with one. Its subject token is read from the file its `credential_source` names, or from its `url`, with the `headers` it gives, as google-github-actions/auth writes it for a GitHub Actions job. The URL must be `https`, and a `credential_source` with both a file and a URL is refused. Each new access token reads the file, or the URL, again. No other URL is taken from the document: the provider calls Google's own token and impersonation endpoints, and the file must name the service account it impersonates. A run gets its own copy of the file. `GOOGLE_AUTH_TYPE` is then `external_account`.
 
+### Impersonating a service account
+
+`gcloud auth application-default login --impersonate-service-account=SERVICE_ACCOUNT_EMAIL` writes Application Default Credentials of type `impersonated_service_account`: your login, used to act as the service account. The **gcloud Config** tab takes them, as do the `'env'`, `'adc'` and `'gcloud'` sources and a `{ block }` source's outputs. The block signs in as the service account, which is exempt from `scopes`. Unless `project`, the gcloud configuration or the project variables found with the file name a project, the project is the file's `quota_project_id`. `GOOGLE_AUTH_TYPE` is then `impersonated_service_account`.
+
+The credentials that impersonate must be a user's login, a service account key or a workforce pool sign-in. A file whose source is itself impersonated, or an `external_account`, is refused. Impersonating needs the `roles/iam.serviceAccountTokenCreator` role on the service account: when Google refuses, the block says to grant it.
+
+### Workforce identity federation
+
+`gcloud auth application-default login --login-config=LOGIN_CONFIG_FILE` signs you in through a workforce identity pool, and writes Application Default Credentials of type `external_account_authorized_user`. The **gcloud Config** tab takes them, as do the `'env'`, `'adc'` and `'gcloud'` sources and a `{ block }` source's outputs. Who signed in is the name the pool gives you, which Google's Security Token Service (STS) reports for the token. The block treats it as a user's login, held to `scopes` (see [Scopes](#scopes)). Unless `project`, the gcloud configuration or the project variables found with the file name a project, the project is the file's `quota_project_id`. `GOOGLE_AUTH_TYPE` is then `external_account`.
+
+A run's tools send the file's refresh token to the URLs it names, so each must be STS's:
+
+- `token_url` is `https://sts.googleapis.com/v1/oauthtoken`, or a regional endpoint, `https://sts.REGION.rep.googleapis.com/v1/oauthtoken`. REGION is lower-case letters, `-`, then lower-case letters ending in digits, such as `us-east1` or `northamerica-northeast2`. The block checks its shape, not a list of Google's regions. The URL is compared as text: a port, an upper-case letter or anything after `/v1/oauthtoken` is refused, and so is the mTLS endpoint.
+- `token_info_url`, when the file has one, is `/v1/introspect` on the same host as `token_url`.
+- `revoke_url`, when the file has one, is under the same host.
+- `universe_domain`, when the file has one, is `googleapis.com`.
+
+The block refuses a file that names another, saying which field. Regional endpoints are for workforce pool sign-ins only: a workload identity pool's `external_account` file must use `https://sts.googleapis.com/v1/token`.
+
 ## Expiring credentials
 
-Credentials that are only an access token expire, about an hour after Google issued them. The card shows when. Five minutes before then, the block treats them as expired: it says "The login has expired or is about to", the blocks that name it no longer get them and wait for it again, and it asks the user to sign out and sign in again. A run fails for them only when it starts before the block has moved, such as one started just as the computer wakes from sleep: it fails, saying the login has expired or is about to, with a link to this block. A key, a user's credentials and a federated identity renew their own tokens, and don't expire.
+Credentials that are only an access token expire, about an hour after Google issued them. The card shows when. Five minutes before then, the block treats them as expired: it says "The login has expired or is about to", the blocks that name it no longer get them and wait for it again, and it asks the user to sign out and sign in again. A run fails for them only when it starts before the block has moved, such as one started just as the computer wakes from sleep: it fails, saying the login has expired or is about to, with a link to this block. A key, a user's credentials, credentials that impersonate a service account, a workforce pool sign-in and a federated identity renew their own tokens, and don't expire. A workforce pool sign-in lasts as long as its pool allows: once it has expired or been revoked, the block can't renew its token, and says to run `gcloud auth application-default login --login-config=LOGIN_CONFIG_FILE` again.
 
 ## Instruction mode
 
@@ -388,4 +409,4 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 - With one method in `methods`, the block shows its one tab. It showed the method with no tabs.
 - The tabs don't show setup steps. They are in [Setting up each method](#setting-up-each-method) and [Creating an OAuth client](#creating-an-oauth-client).
 - A prefix that isn't upper-case letters, digits and `_`, ending with `_`, and `oauthClientId` without `oauthClientSecret`, are configuration errors when the runbook opens, not errors the block shows when it starts.
-- An `external_account` file is taken only from the machine's environment, never from a tab. An `impersonated_service_account` file isn't taken.
+- An `external_account` file is taken only from the machine's environment, never from a tab.
