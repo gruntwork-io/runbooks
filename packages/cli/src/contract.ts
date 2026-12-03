@@ -18,9 +18,10 @@ import { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
 import { OutputView } from "@runbooks/core/protocol"
 
 /**
- * The CLI is `runbooks`. `runbooks-test`, the compiled test runner's name
- * today, stays as an alias, so a script that calls it by that name still
- * runs.
+ * The CLI is `runbooks`. `runbooks-test`, the name of 0.34.0's compiled
+ * test runner, is meant to stay as an alias, so a script that calls it by
+ * that name keeps running. Nothing reads this list yet: no build makes or
+ * installs the alias.
  */
 export const CLI_NAME = "runbooks"
 export const CLI_ALIASES = ["runbooks-test"] as const

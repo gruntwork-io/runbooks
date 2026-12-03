@@ -12,7 +12,7 @@ import { loadRunbook } from "./load.ts"
 import { parseRunbook } from "./parse.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
-/** The most a runbook file may hold: 256 KiB. */
+/** `MAX_RUNBOOK_BYTES`, written out: load.ts says why it is 256 KiB. */
 const CAP = 256 * 1024
 
 /** Loads `/rb/runbook.mdx` from an in-memory folder holding `files`, with `dirs` as folders. */

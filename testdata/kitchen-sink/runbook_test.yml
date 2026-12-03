@@ -1,4 +1,4 @@
-# The kitchen sink as a frozen fixture, as it exercises every feature.
+# The kitchen sink as a frozen fixture.
 # Its tests run on a copy with baseline/behaviour-changes/kitchen-sink.patch
 # applied, as the baseline gate and e2e/kitchen-sink.spec.ts run it: the
 # patch gives verify-env its envFrom, pr-test the `repository` it now

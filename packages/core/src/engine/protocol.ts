@@ -3811,12 +3811,15 @@ export const PERSON_ONLY = [
 export type PersonOnly = (typeof PERSON_ONLY)[number]
 
 /**
- * The MCP baseline is today's in-app server's ten tools. Each maps to the
- * command that serves it, and keeps its name. Its arguments and results
- * are the command's payload and success, as every MCP tool's are, not
- * today's: `block`, not `block_id`, and `{ _tag: "Started", run }`, not
- * `{ started: true }`, as each tool is generated from its command, with no
- * adapter.
+ * The MCP baseline is the ten tools of 0.34.0's in-app server. Each maps
+ * to the command that serves it, and keeps its name. Its arguments and
+ * results are the command's payload and success, as every MCP tool's are,
+ * not 0.34.0's: `block`, not `block_id`, and `{ _tag: "Started", run }`,
+ * not `{ started: true }`, as each tool is generated from its command,
+ * with no adapter. 0.34.0's CLI server, `runbooks mcp`, has another ten:
+ * open_runbook, get_runbook, run_all, skip_block, close_runbook, and five
+ * of the names here. Matching it would change this table, and `run_all`
+ * and `skip_block` would need commands.
  */
 export const BASELINE_MCP_TOOLS = {
   list_sessions: "ListSessions",
