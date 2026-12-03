@@ -46,6 +46,17 @@ export function SessionMenu({
   const afterMenuClose = useRef<"rename" | "sessions" | null>(null)
   const { didCopy, copy } = useCopyToClipboard()
   const hasSession = sessionName !== undefined
+  // A rename that ends hands the focus back to the Session button, which
+  // the field replaced, rather than leaving it nowhere.
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const renamedRef = useRef(false)
+  useEffect(() => {
+    if (isRenaming) renamedRef.current = true
+    else if (renamedRef.current) {
+      renamedRef.current = false
+      triggerRef.current?.focus()
+    }
+  }, [isRenaming])
 
   // The native "Rename Session…" menu item.
   useEffect(() => {
@@ -79,13 +90,16 @@ export function SessionMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
+        ref={triggerRef}
+        aria-label={hasSession ? `Session: ${sessionName}` : "Session"}
         className="flex min-w-0 items-center gap-1.5 cursor-pointer hover:text-foreground transition-colors"
         style={NO_DRAG}
       >
-        Session
+        {/* The name says it's a session; the label is dropped in a narrow window. */}
+        <span className={hasSession ? "hidden lg:inline" : undefined}>Session</span>
         {hasSession && (
           <span
-            className="truncate max-w-40 rounded-full border border-border bg-muted px-2 py-0.5 font-mono text-xs text-foreground"
+            className="truncate max-w-24 lg:max-w-40 rounded-full border border-border bg-muted px-2 py-0.5 font-mono text-xs text-foreground"
             title={sessionName}
             data-testid="session-name"
           >

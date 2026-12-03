@@ -176,6 +176,14 @@ describe("SessionMenu", () => {
     expect(onRenamed).not.toHaveBeenCalled()
   })
 
+  it("gives the focus back to the Session button once the rename ends", async () => {
+    await startRenaming()
+
+    await userEvent.keyboard("{Escape}")
+
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Session/ })).toHaveFocus())
+  })
+
   it("leaves the name as it was when the field loses focus", async () => {
     await startRenaming()
 

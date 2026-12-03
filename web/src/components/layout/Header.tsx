@@ -118,7 +118,7 @@ export function Header({
           middle of the window until the menus need more room than the
           logo. */}
       <header
-        className="w-full border-b border-border px-4 text-muted-foreground font-semibold grid grid-cols-[minmax(15rem,1fr)_auto_minmax(max-content,1fr)] items-center gap-4 fixed top-0 left-0 right-0 z-10 bg-bg-default min-h-16 select-none"
+        className="w-full border-b border-border px-4 text-muted-foreground font-semibold grid grid-cols-[minmax(10rem,1fr)_auto_minmax(max-content,1fr)] items-center gap-4 fixed top-0 left-0 right-0 z-10 bg-bg-default min-h-16 select-none"
         style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
         data-find-ignore=""
       >
