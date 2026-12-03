@@ -153,6 +153,52 @@ function linesOf(text: string, name: string): { readonly from: number; readonly 
   return { from: from + 1, to: after === -1 ? lines.length : after + 1 }
 }
 
+describe("copyProjects", () => {
+  it("copies the files git tracks or doesn't ignore, and not one it ignores or the work tree no longer has", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "fifth-class-repo-"))
+    const into = mkdtempSync(path.join(tmpdir(), "fifth-class-"))
+    try {
+      const config = path.join(root, ".gitconfig")
+      writeFileSync(config, "")
+      const env = {
+        PATH: process.env["PATH"] ?? "/usr/bin:/bin",
+        HOME: root,
+        GIT_CONFIG_GLOBAL: config,
+        GIT_CONFIG_NOSYSTEM: "1",
+      }
+      const files = {
+        tracked: "blocks/core/tracked.ts",
+        untracked: "blocks/core/untracked.ts",
+        ignored: "blocks/core/ignored.ts",
+        deleted: "blocks/core/deleted.ts",
+      }
+      for (const file of Object.values(files)) {
+        mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
+        writeFileSync(path.join(root, file), "export {}\n")
+      }
+      writeFileSync(path.join(root, ".gitignore"), `${files.ignored}\n`)
+      mkdirSync(path.join(root, "node_modules"))
+      for (const args of [
+        ["init", "-q"],
+        ["add", "--", files.tracked, files.deleted],
+      ])
+        expect(Bun.spawnSync(["git", ...args], { cwd: root, env }).exitCode).toBe(0)
+      rmSync(path.join(root, files.deleted))
+
+      copyProjects(root, into, env)
+      expect({
+        tracked: existsSync(path.join(into, files.tracked)),
+        untracked: existsSync(path.join(into, files.untracked)),
+        ignored: existsSync(path.join(into, files.ignored)),
+        deleted: existsSync(path.join(into, files.deleted)),
+      }).toEqual({ tracked: true, untracked: true, ignored: false, deleted: false })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+      rmSync(into, { recursive: true, force: true })
+    }
+  })
+})
+
 describe("a fifth class", () => {
   it("fails the typecheck in each client, at each choice that names every class", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "fifth-class-"))
