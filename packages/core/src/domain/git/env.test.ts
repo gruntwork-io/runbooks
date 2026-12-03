@@ -10,9 +10,13 @@ import {
 } from "./env.ts"
 import { GitError } from "../../errors/index.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
-import { COLLECTED_OUTPUT_BOUNDS, type OutputLine } from "../../services/ProcessSpawner.ts"
+import {
+  COLLECTED_OUTPUT_BOUNDS,
+  ERROR_TEXT_BOUNDS,
+  type OutputLine,
+} from "../../services/ProcessSpawner.ts"
 import { makeTestFileSystem, testFileSystem } from "../../test-utils/TestFileSystem.ts"
-import { makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
+import { makeRecordingSpawner, type SpawnResponse } from "../../test-utils/TestSpawner.ts"
 
 /** An empty file system, for a gitSpawnEnvIn that finds no gitlink to look in. */
 const noFiles = makeTestFileSystem()
@@ -551,6 +555,85 @@ describe("gitSpawnEnvIn", () => {
           }),
         ),
       )
+    })
+
+    describe("from a git whose failure floods its standard error", () => {
+      const { headLines, tailLines } = ERROR_TEXT_BOUNDS
+      /** `count` lines `remote: <n> ` filled to `length` characters, then git's last word. */
+      const flood = (count: number, length = 0) => [
+        ...Array.from({ length: count }, (_, i) => `remote: ${i + 1} `.padEnd(length, "x")),
+        "fatal: the remote hung up",
+      ]
+      /** `lines` as a failure quotes them: the first and last, and how many it left out. */
+      const quoted = (lines: ReadonlyArray<string>) =>
+        [
+          ...lines.slice(0, headLines),
+          `[${lines.length - headLines - tailLines} lines left out]`,
+          ...lines.slice(-tailLines),
+        ].join("\n")
+      const onStderr = (lines: ReadonlyArray<string>): OutputLine[] =>
+        lines.map((line) => ({ line, source: "stderr" }))
+      /**
+       * gitSpawnEnvIn in /repo, each git answered by `respond`: its failure,
+       * a GitError's fields or another's tag, and the gits it ran.
+       */
+      const runWith = async (respond: (args: string[]) => SpawnResponse) => {
+        const spawner = makeRecordingSpawner((_command, args) => respond(args))
+        const result = await Effect.runPromise(
+          gitSpawnEnvIn("/repo", {}).pipe(
+            Effect.provide(Layer.merge(spawner.layer, noFiles)),
+            Effect.result,
+          ),
+        )
+        const failure = result._tag === "Failure" ? result.failure : undefined
+        return {
+          failure:
+            failure?._tag === "GitError"
+              ? { command: failure.command, stderr: failure.stderr, exitCode: failure.exitCode }
+              : failure?._tag,
+          ran: spawner.calls.map(({ args }) => args.slice(0, 2).join(" ")),
+        }
+      }
+
+      it.each([
+        [`${COLLECTED_OUTPUT_BOUNDS.lines} lines`, flood(COLLECTED_OUTPUT_BOUNDS.lines)],
+        // Lines of 1,000 characters, as many as a quoted line keeps: past its characters, not its lines.
+        [`${COLLECTED_OUTPUT_BOUNDS.chars} characters`, flood(4_200, 1_000)],
+      ])("fails with its exit code and its first and last lines, past %s", async (_past, lines) => {
+        const { failure } = await runWith(() => ({ lines: onStderr(lines), exitCode: 128 }))
+        expect(failure).toEqual({
+          command: "git config --list",
+          stderr: quoted(lines),
+          exitCode: 128,
+        })
+      })
+
+      // As a stub git that floods every command but its config read.
+      const flooding = (insideWorkTree: boolean) => (args: string[]) =>
+        args[0] === "config"
+          ? { lines: [], exitCode: 0 }
+          : insideWorkTree && args[1] === "--is-inside-work-tree"
+            ? { lines: [{ line: "true", source: "stdout" as const }], exitCode: 0 }
+            : { lines: onStderr(flood(COLLECTED_OUTPUT_BOUNDS.lines)), exitCode: 128 }
+
+      it("reads an index it can't list outside a work tree as no gitlinks", async () => {
+        const { failure, ran } = await runWith(flooding(false))
+        expect(failure).toBeUndefined()
+        expect(ran).toEqual([
+          "config --list",
+          "ls-files --stage",
+          "rev-parse --is-inside-work-tree",
+        ])
+      })
+
+      it("fails with the index read's exit code and its first and last lines in a work tree", async () => {
+        const { failure } = await runWith(flooding(true))
+        expect(failure).toEqual({
+          command: "git ls-files",
+          stderr: quoted(flood(COLLECTED_OUTPUT_BOUNDS.lines)),
+          exitCode: 128,
+        })
+      })
     })
   })
 
