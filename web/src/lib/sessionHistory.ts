@@ -10,6 +10,7 @@ import { z } from "zod"
 import type { File } from "@/components/artifacts/code/FileTree"
 import type { ExecState, LogEntry } from "@/hooks/useApiExec"
 import { reviewAll, type FileChange, type ReviewedFiles } from "@/lib/fileReview"
+import { gitRemoteOwnerRepo, gitRemoteWebHost } from "@/lib/gitRemoteUrl"
 import { decodeOutputs, encodeOutputs } from "@/lib/outputValues"
 import type { TemplateOutputs } from "@/lib/templateUtils"
 import { createAppError } from "@/types/error"
@@ -165,14 +166,15 @@ export function pullRequestBranches(payloads: unknown[], remoteUrl: string): str
 }
 
 /**
- * A repository's host and path, lowercased, from its clone URL (HTTPS or
- * SSH) or the URL of one of its pull or merge requests.
+ * A repository's web host and path, lowercased, from its clone URL (HTTPS or
+ * SSH, an SSH port dropped) or the URL of one of its pull or merge requests.
+ * Built from the shared remote parser, so it reads remotes as git does.
  */
 export function repositoryOf(url: string): string | undefined {
-  const match = /^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^/:]+)[/:](.+?)(?:\.git)?\/?$/i.exec(
-    url.trim().replace(/\/(?:-\/)?(?:pull|merge_requests)\/\d+.*$/, ""),
-  )
-  return match ? `${match[1]}/${match[2]}`.toLowerCase() : undefined
+  const remote = url.trim().replace(/\/(?:-\/)?(?:pull|merge_requests)\/\d+.*$/, "")
+  const host = gitRemoteWebHost(remote)
+  const repo = gitRemoteOwnerRepo(remote)
+  return host && repo ? `${host}/${repo.owner}/${repo.repo}`.toLowerCase() : undefined
 }
 
 // ---------------------------------------------------------------------------

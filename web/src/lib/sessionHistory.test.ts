@@ -355,6 +355,10 @@ describe("pullRequestBranches", () => {
       "gitlab.com/group/sub/proj",
     )
     expect(repositoryOf("git@gitlab.com:group/sub/proj.git")).toBe("gitlab.com/group/sub/proj")
+    // An SSH port belongs to SSH, not to the repository's web address.
+    const mr = repositoryOf("https://gitlab.corp/g/p/-/merge_requests/1")
+    expect(repositoryOf("ssh://git@gitlab.corp:2222/g/p.git")).toBe(mr)
+    expect(repositoryOf("[git@gitlab.corp:2222]:g/p.git")).toBe(mr)
     expect(pullRequestBranches([created("https://github.com/acme/infra/pull/1", "b")], "")).toEqual(
       [],
     )
