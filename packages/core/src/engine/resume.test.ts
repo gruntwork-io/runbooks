@@ -3186,6 +3186,22 @@ describe("saving a session", () => {
     expect(tried).toEqual({ putSession: 3, putEvent: 0 })
   })
 
+  it("says it is not saved while the database refuses its row, which every other part needs", async () => {
+    const on = machine(EVERY_PART)
+    on.database.failing.add("putSession")
+    const notSaved = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const engine = yield* Engine
+        return (yield* engine.getSession({ session: rb.view.session })).notSaved
+      }),
+    )
+    expect(notSaved).toEqual({
+      message: expect.stringContaining("could not putSession: disk error"),
+    })
+  })
+
   it("keeps saying it is not saved while a part still fails, though a part after it in the same save goes in", async () => {
     const on = machine(EVERY_PART)
     const found = await start(
