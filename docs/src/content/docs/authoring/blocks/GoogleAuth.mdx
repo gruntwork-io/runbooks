@@ -619,7 +619,8 @@ Other blocks can ask GoogleAuth to send a request to Google as you, for example 
 
 - The host must be a Google API host, one label under `googleapis.com`, such as `admin.googleapis.com`.
 - The request must be a `GET`.
-- GoogleAuth adds the access token and bills the request to the block's project, so a request can set only its `Accept` header, and GoogleAuth never follows a redirect.
+- GoogleAuth adds the access token, so a request can set only its `Accept` header, and GoogleAuth never follows a redirect. When you signed in as yourself, it bills the request to the block's project; a service account or an access token bills its own.
+- The access token carries only the scopes the block signed in with. A request to an API outside them, such as the Admin SDK's directory, needs its scope, such as `https://www.googleapis.com/auth/admin.directory.user.readonly`, in the block's `scopes` prop, or Google answers 403.
 
 Anything that changes Google stays in a [Command](/authoring/blocks/command/) or a plan you review.
 

@@ -63,6 +63,8 @@ export interface ModuleOutputValue {
 
 export interface PlanResult {
   readonly resources: readonly PlannedResource[]
+  /** The outputs the plan adds, changes or removes, by name. */
+  readonly outputChanges?: readonly string[]
   /**
    * The unit's outputs as its state holds them, when the plan changes
    * nothing, so the infrastructure already matches and blocks below can use
@@ -142,6 +144,33 @@ function actionOf(actions: unknown): ResourceAction | undefined {
   if (list.includes("delete")) return "delete"
   return undefined
 }
+
+/** The outputs a plan (`show -json <plan>`) would add, change or remove, by name. */
+export function plannedOutputChanges(plan: unknown): string[] {
+  const changes = isRecord(plan) && isRecord(plan.output_changes) ? plan.output_changes : {}
+  return Object.entries(changes)
+    .filter(([, change]) => {
+      const actions = isRecord(change) && Array.isArray(change.actions) ? change.actions : []
+      return actions.some((action) => action !== "no-op")
+    })
+    .map(([name]) => name)
+}
+
+/** Whether applying a plan would change anything: a resource, or an output. */
+export const planChanges = (plan: PlanResult): boolean =>
+  plan.resources.length > 0 || (plan.outputChanges?.length ?? 0) > 0
+
+/**
+ * A plan's changes as addresses and actions, so two plans can be compared: its
+ * resources, then each changed output as `output.<name>`.
+ */
+export const planChangeList = (plan: PlanResult): Pick<PlannedResource, "address" | "action">[] => [
+  ...plan.resources.map((r) => ({ address: r.address, action: r.action })),
+  ...(plan.outputChanges ?? []).map((name) => ({
+    address: `output.${name}`,
+    action: "update" as const,
+  })),
+]
 
 /** The managed resources a plan (`show -json <plan>`) would change. */
 export function plannedResources(plan: unknown): PlannedResource[] {

@@ -8,7 +8,7 @@ import { configFileNames, loadModule } from "./load.ts"
 import type { TfModuleSpec } from "./types.ts"
 
 const FIXTURES = nodePath.resolve(import.meta.dir, "../../../testdata/test-fixtures/tf-modules")
-// The preview runbook's copy of fabricahq/infra-catalog's google-group module.
+// The preview runbook's copy of acme/infra-catalog's google-group module.
 const GOOGLE_GROUP = nodePath.resolve(
   import.meta.dir,
   "../../../testdata/feature-demos/tf-module/google-group",

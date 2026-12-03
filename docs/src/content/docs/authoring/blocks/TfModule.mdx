@@ -29,8 +29,6 @@ The block's job ends when the code is written. **Generate** checks the values, p
   auth={{ google: "workspace" }}
 />
 
-<TerragruntApply id="apply-group" path="{{ .outputs.group.CODE_PATH }}" auth={["workspace"]} />
-
 <Command
   id="show-group"
   inputsId="group"
@@ -39,6 +37,8 @@ The block's job ends when the code is written. **Generate** checks the values, p
 />
 ```
 
+To apply the code a `<TfModule>` block writes, clone the repository first, push the code, then add a [`<TerragruntApply>`](/authoring/blocks/terragruntapply/#basic-usage) block, as its example shows.
+
 ## Props
 
 | Prop | Type | Default | Description |
@@ -46,7 +46,7 @@ The block's job ends when the code is written. **Generate** checks the values, p
 | `id` | `string` | required | Unique identifier for this block. Other blocks name it in `inputsId`, and read its outputs, such as `CODE_PATH` |
 | `source` | `string` | required | The module. See [Module source](#module-source) |
 | `template` | `string` | required | The [template](#the-template) for the code that uses the module: a [Boilerplate](https://github.com/gruntwork-io/boilerplate) template folder, relative to the runbook |
-| `path` | `string` | the block's `id` | Where the code goes in the cloned repository: a folder, as a template over the form's values, such as `google-groups/{{ .id }}` |
+| `path` | `string` | the block's `id` | Where the code goes in the cloned repository: a folder, as a template over the form's values, such as `google-groups/{{ .inputs.id }}`. It reads an input as `{{ .inputs.name }}` or `{{ .name }}`, and `{{ if .name }}…{{ else }}…{{ end }}`; anything else is an error in place of the block |
 | `auth` | `object` | none | Binds each [lookup](#lookups) group the module uses to an auth block, by id, such as `{{ google: "workspace" }}` |
 
 ## Module source
@@ -70,7 +70,7 @@ A runbook and the modules it uses should come from the same release, so the form
 - **A remote `source`** is written as given, and its `?ref=` must be a tag.
 - **A folder `source`** is written as the runbook's repository at the newest tag whose copy of the module is the one on disk, such as `git::https://github.com/acme/infra-catalog.git//modules/google-group?ref=v1.4.0`. That's the tag the runbook was opened at, or, when it was opened at a branch such as `main`, the module's last release, as long as the module hasn't changed since. If the module has changes no release holds, committed or not, the block warns when it reads the module and won't generate code into a repository until a release includes them.
 
-Otherwise you can fill in the form, but **Generate** refuses to write the code, and says which ref it found. A runbook on a branch therefore can't write code that points at a module by accident: you open the runbook at the release you mean to use.
+Otherwise you can fill in the form, but **Generate** refuses to write the code into a repository, and says which release it found. So code never points at a module that differs from the one the form shows.
 
 ## How the form is built
 
@@ -168,7 +168,7 @@ lookups:
 | `variables.<name>.shortcut` | A button under the input that adds a lookup's one row, such as the signed-in person. It takes `from` and `with`, and `label`, a template over the row's fields such as `Add "{{ .label }}" as an owner` |
 | `lookups`, `checks`, `preflight`, `include` | The module's lookups and checks, the checks to run before it's planned, and files of shared ones. See [Lookups and Checks](/authoring/lookups/) |
 | `outputs.<name>.label` | The output's label on a `<TerragruntApply>` block, after an apply. Without it, the name with its first letter capitalized |
-| `outputs.<name>.description` | Replaces the output's description from the module |
+| `outputs.<name>.description` | Replaces the output's description from the module. A `<TerragruntApply>` block shows it when you hover over the output's label |
 | `outputs.<name>.link` | Shows the output's value, an `https:` URL, as a link with this text. Any other `https:` value shows as a link to itself |
 
 ## The template

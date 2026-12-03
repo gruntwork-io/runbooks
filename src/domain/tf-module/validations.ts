@@ -95,6 +95,13 @@ export function interpretValidations(
       continue
     }
 
+    // The form checks only text: any condition on a number, a bool or a JSON
+    // value shows as a rule, so it's never a check that doesn't run.
+    if (kind !== "string") {
+      if (message) constraints.push(message)
+      continue
+    }
+
     const containsMatch = contains.exec(cond)
     if (containsMatch) {
       const items = containsMatch[1]!

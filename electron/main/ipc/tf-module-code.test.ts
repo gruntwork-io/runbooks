@@ -65,6 +65,40 @@ describe("replaceFiles", () => {
     expect(read("accounts/Infra-Catalog Sandbox/terragrunt.hcl")).toBe("new\n")
   })
 
+  it("gives a replaced file the base branch has its content back, rather than deleting it", async () => {
+    write("groups/eng/terragrunt.hcl", "generated over the base\n")
+
+    await Effect.runPromise(
+      replaceFiles(
+        root,
+        "groups/eng-platform",
+        [{ path: "terragrunt.hcl", content: "new\n" }],
+        ["groups/eng/terragrunt.hcl"],
+        new Map([["groups/eng/terragrunt.hcl", "the base's own\n"]]),
+      ),
+    )
+
+    expect(read("groups/eng/terragrunt.hcl")).toBe("the base's own\n")
+    expect(read("groups/eng-platform/terragrunt.hcl")).toBe("new\n")
+  })
+
+  it("refuses to write or remove through a symbolic link in the clone", async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "tf-module-outside-"))
+    try {
+      fs.writeFileSync(path.join(outside, "terragrunt.hcl"), "outside\n")
+      fs.mkdirSync(path.join(root, "groups"), { recursive: true })
+      fs.symlinkSync(outside, path.join(root, "groups", "linked"))
+
+      await expect(replace("groups/linked", "new\n", [])).rejects.toThrow("symbolic link")
+      await expect(
+        replace("groups/other", "new\n", ["groups/linked/terragrunt.hcl"]),
+      ).rejects.toThrow("symbolic link")
+      expect(fs.readFileSync(path.join(outside, "terragrunt.hcl"), "utf8")).toBe("outside\n")
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true })
+    }
+  })
+
   it("removes a file the user edited since, like any other it wrote", async () => {
     write("accounts/old/terragrunt.hcl", "edited by hand\n")
 
