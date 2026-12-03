@@ -335,7 +335,7 @@ function validationsOf(
     if (unusable !== undefined) {
       report(
         [...at, index],
-        `the ${kind} validation of the field "${name}" ${ARGUMENTS_FIX[unusable]}`,
+        `the ${kind} validation of the field "${name}" ${argumentsFix(unusable)}`,
       )
       return []
     }
@@ -350,12 +350,18 @@ function validationsOf(
   return { validations, required: validations.some(({ kind }) => kind === "required") }
 }
 
-/** What a runbook author writes to fix each validation's arguments the validator can't use. */
-const ARGUMENTS_FIX: { readonly [U in UnusableArguments]: string } = {
-  noBounds:
-    "needs two numbers, its least and greatest length, such as { type: length, min: 1, max: 20 }",
-  noPattern: "needs a pattern, such as { type: regex, regex: ^[a-z]+$ }",
-  badPattern: "has a pattern that isn't a valid regular expression",
+/** What is wrong with a validation's arguments a form refuses, and what a runbook author writes instead. */
+function argumentsFix(unusable: UnusableArguments): string {
+  switch (unusable.reason) {
+    case "noBounds":
+      return "needs two numbers, its least and greatest length, such as { type: length, min: 1, max: 20 }"
+    case "minAboveMax":
+      return `puts its least length, ${unusable.min}, above its greatest, ${unusable.max}, so no value fits`
+    case "noPattern":
+      return "needs a pattern, such as { type: regex, regex: ^[a-z]+$ }"
+    case "badPattern":
+      return "has a pattern that isn't a valid regular expression"
+  }
 }
 
 /** A map's or a tuple's entry schema: each key's type, a type it doesn't know being text. */

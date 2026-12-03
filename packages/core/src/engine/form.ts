@@ -218,16 +218,23 @@ function problemsOf(field: Field, description: TreeNode | undefined): ReadonlyAr
       const unusable = unusableArguments(kind, args)
       return unusable === undefined
         ? []
-        : [`The ${kind} validation of ${named} ${ARGUMENTS_FIX[unusable]}.`]
+        : [`The ${kind} validation of ${named} ${argumentsFix(unusable)}.`]
     }),
   ]
 }
 
-/** What a block's code puts in a validation's `args` to fix each the validator can't use. */
-const ARGUMENTS_FIX: { readonly [U in UnusableArguments]: string } = {
-  noBounds: "needs two numbers in its args, its least and greatest length",
-  noPattern: "needs a pattern in its args",
-  badPattern: "has a pattern that isn't a valid regular expression",
+/** What is wrong with a validation's arguments a form refuses, as a block's code wrote them in its `args`. */
+function argumentsFix(unusable: UnusableArguments): string {
+  switch (unusable.reason) {
+    case "noBounds":
+      return "needs two numbers in its args, its least and greatest length"
+    case "minAboveMax":
+      return `puts its least length, ${unusable.min}, above its greatest, ${unusable.max}, so no value fits`
+    case "noPattern":
+      return "needs a pattern in its args"
+    case "badPattern":
+      return "has a pattern that isn't a valid regular expression"
+  }
 }
 
 /**

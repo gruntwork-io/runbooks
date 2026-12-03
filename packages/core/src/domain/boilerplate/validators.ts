@@ -17,10 +17,16 @@ import { optionMembershipError, type OptionFields } from "./options.ts"
  *   greatest. Given fewer than two, it skips the rule, so the field takes
  *   any value. Given a bound that is no number, it refuses every value
  *   ("Must be between NaN and 5 characters").
+ * - `minAboveMax`: a length whose least is above its greatest. It refuses
+ *   every value ("Must be between 10 and 5 characters").
  * - `noPattern`: a regex without a pattern. It skips the rule.
  * - `badPattern`: a regex whose pattern doesn't compile. It skips the rule.
  */
-export type UnusableArguments = "noBounds" | "noPattern" | "badPattern"
+export type UnusableArguments =
+  | { readonly reason: "noBounds" }
+  | { readonly reason: "minAboveMax"; readonly min: number; readonly max: number }
+  | { readonly reason: "noPattern" }
+  | { readonly reason: "badPattern" }
 
 /** Why a form refuses `args` for a `kind` validation (`UnusableArguments`), or undefined when it takes them. */
 export function unusableArguments(
@@ -29,16 +35,18 @@ export function unusableArguments(
 ): UnusableArguments | undefined {
   switch (kind) {
     case "length": {
-      const bounds = args.slice(0, 2).map(Number)
-      return bounds.length === 2 && bounds.every(Number.isFinite) ? undefined : "noBounds"
+      const [min, max] = args.slice(0, 2).map(Number)
+      if (min === undefined || max === undefined || !Number.isFinite(min) || !Number.isFinite(max))
+        return { reason: "noBounds" }
+      return min > max ? { reason: "minAboveMax", min, max } : undefined
     }
     case "regex": {
-      if (args.length === 0) return "noPattern"
+      if (args.length === 0) return { reason: "noPattern" }
       try {
         new RegExp(String(args[0]))
         return undefined
       } catch {
-        return "badPattern"
+        return { reason: "badPattern" }
       }
     }
     // These take no arguments; a custom one is never checked.
