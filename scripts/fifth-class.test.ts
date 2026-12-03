@@ -1,0 +1,164 @@
+/**
+ * Classes are a closed set: each place that picks what a block does by its
+ * class names every class, so adding a fifth fails the typecheck there
+ * until it says what the fifth does. This adds one to a copy of the
+ * packages that read classes (blocks/core's `BlockClass`, and a block of
+ * that class with only the members every block has in `AnyBlock`), and
+ * typechecks the copy as `bun check` does the repository.
+ *
+ * It names only the choices that once fell to an implicit else, so a new
+ * class would have taken one side unseen. A compare that only narrows a
+ * block to reach a member of its class needs no case for a fifth: a block
+ * of it has no such member, and the typecheck says so where one is read.
+ */
+import { describe, expect, it } from "bun:test"
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
+
+const ROOT = path.resolve(import.meta.dir, "..")
+
+/** The projects that read a block's class, and those they import. */
+const PROJECTS = [
+  "blocks/core",
+  "blocks",
+  "packages/ui",
+  "packages/core",
+  "packages/platform-node",
+  "packages/cli",
+  "packages/app-renderer",
+]
+
+/** Each client, by the folder its code is in: the parser, the engine, the test CLI and the window. */
+const CLIENTS = [
+  "packages/core/src/document/",
+  "packages/core/src/engine/",
+  "packages/cli/src/",
+  "packages/app-renderer/src/",
+]
+
+/** Each choice by class that once had an implicit else, by its file and its declaration. */
+const CHOICES = [
+  // Which shared props a block takes, and whether it needs an id.
+  ["packages/core/src/document/parse.ts", "classTakes"],
+  // What a block the engine sends may carry: a page, a nested form, previews and the like.
+  ["packages/core/src/engine/protocol.ts", "carriedBy"],
+  // What a test step may ask of a block: its fields' inputs, a repository's folder.
+  ["packages/cli/src/testFile.ts", "asksOf"],
+] as const
+
+/** The edits that add the class `fifth`, each to the file it is in. */
+const FIFTH_CLASS: ReadonlyArray<readonly [string, string, string]> = [
+  [
+    "blocks/core/contract.ts",
+    'Schema.Literals(["display", "form", "task", "credential"])',
+    'Schema.Literals(["display", "form", "task", "credential", "fifth"])',
+  ],
+  [
+    "blocks/core/contract.ts",
+    "\ninterface BlockBase<P> {",
+    '\nexport interface FifthBlock<P> extends BlockBase<P> {\n  readonly class: "fifth"\n}\n\ninterface BlockBase<P> {',
+  ],
+  ["blocks/core/registry.ts", "  DisplayBlock,\n", "  DisplayBlock,\n  FifthBlock,\n"],
+  [
+    "blocks/core/registry.ts",
+    "  | CredentialBlock<any, any>\n",
+    "  | CredentialBlock<any, any>\n  | FifthBlock<any>\n",
+  ],
+]
+
+interface CheckError {
+  readonly file: string
+  readonly line: number
+  readonly code: string
+}
+
+/** A copy of the projects' tracked files, with the repository's packages linked in. */
+function copyProjects(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "fifth-class-"))
+  const listed = Bun.spawnSync(
+    ["git", "ls-files", "-z", ...PROJECTS, "tsconfig.base.json", "tsconfig.packages.json"],
+    { cwd: ROOT },
+  )
+  for (const file of listed.stdout.toString().split("\0").filter(Boolean)) {
+    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
+    cpSync(path.join(ROOT, file), path.join(dir, file))
+  }
+  // Each package but `.tmp`, where a build keeps what it emits, so the copy's stays in the copy.
+  mkdirSync(path.join(dir, "node_modules"))
+  for (const entry of readdirSync(path.join(ROOT, "node_modules")))
+    if (entry !== ".tmp")
+      symlinkSync(path.join(ROOT, "node_modules", entry), path.join(dir, "node_modules", entry))
+  writeFileSync(
+    path.join(dir, "tsconfig.json"),
+    JSON.stringify({
+      files: [],
+      references: PROJECTS.map((project) => ({ path: `./${project}` })),
+    }),
+  )
+  return dir
+}
+
+/** Each error `bun check` finds in the copy at `dir`. */
+function typeErrors(dir: string): ReadonlyArray<CheckError> {
+  const run = Bun.spawnSync([process.execPath, "check", "--all", "--no-pretty"], { cwd: dir })
+  return run.stdout
+    .toString()
+    .split("\n")
+    .flatMap((output) => {
+      const found = /^(.+)\((\d+),\d+\): error (TS\d+):/.exec(output)
+      if (found === null) return []
+      const [, file = "", line = "0", code = ""] = found
+      return [{ file: path.relative(dir, path.resolve(dir, file)), line: Number(line), code }]
+    })
+}
+
+/**
+ * The lines of the top-level declaration `name` in `text`, from its first
+ * to the line that ends it: the next that starts at the margin.
+ */
+function linesOf(text: string, name: string): { readonly from: number; readonly to: number } {
+  const lines = text.split("\n")
+  const declares = new RegExp(`^(?:export )?(?:function\\*? |const )${name}\\b`)
+  const from = lines.findIndex((line) => declares.test(line))
+  if (from === -1) return { from: 0, to: -1 }
+  const after = lines.findIndex((line, index) => index > from && /^\S/.test(line))
+  return { from: from + 1, to: after === -1 ? lines.length : after + 1 }
+}
+
+describe("a fifth class", () => {
+  it("fails the typecheck in each client, at each choice that names every class", () => {
+    const dir = copyProjects()
+    try {
+      // The copy as it is typechecks, so each error below is the fifth class's.
+      expect(typeErrors(dir)).toEqual([])
+      for (const [file, from, to] of FIFTH_CLASS) {
+        const text = readFileSync(path.join(dir, file), "utf8")
+        expect(text.split(from).length, `${file} holds ${JSON.stringify(from)} once`).toBe(2)
+        writeFileSync(path.join(dir, file), text.replace(from, to))
+      }
+      const errors = typeErrors(dir)
+      expect(
+        CLIENTS.filter((client) => !errors.some(({ file }) => file.startsWith(client))),
+      ).toEqual([])
+      const unseen = CHOICES.flatMap(([file, name]) => {
+        const { from, to } = linesOf(readFileSync(path.join(dir, file), "utf8"), name)
+        return errors.some((error) => error.file === file && error.line >= from && error.line <= to)
+          ? []
+          : [`${file}: ${name}`]
+      })
+      expect(unseen).toEqual([])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 120_000)
+})
