@@ -11,13 +11,13 @@
 #
 #   export RUNBOOKS_TEST_GOOGLE_APPLICATION_CREDENTIALS=/path/to/key.json
 #   export RUNBOOKS_TEST_CLOUDSDK_CORE_PROJECT=my-project
-#   just build && resources/bin/runbooks-test test testdata/feature-demos/google-auth -v
+#   bun packages/cli/src/main.ts test testdata/feature-demos/google-auth -v
 #
 # Or point it at your existing Application Default Credentials:
 #
 #   gcloud auth application-default login
 #   export GOOGLE_CLOUD_PROJECT=my-project
-#   just build && resources/bin/runbooks-test test testdata/feature-demos/google-auth -v
+#   bun packages/cli/src/main.ts test testdata/feature-demos/google-auth -v
 
 version: 1
 
