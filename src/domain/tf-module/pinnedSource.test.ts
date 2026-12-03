@@ -3,19 +3,37 @@ import { execFileSync } from "node:child_process"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-import { Cause, Effect, Exit } from "effect"
+import { Cause, Effect, Exit, Layer } from "effect"
 import { ChildProcessSpawnerLive } from "../../layers/ChildProcessSpawner.ts"
-import { gitSourceAddress, localModuleSource, remoteModuleSource } from "./pinnedSource.ts"
+import { NodeFileSystemLive } from "../../layers/NodeFileSystem.ts"
+
+import {
+  gitSourceAddress,
+  isPlainTag,
+  localModuleSource,
+  remoteModuleSource,
+} from "./pinnedSource.ts"
+
+const GitLive = Layer.merge(ChildProcessSpawnerLive, NodeFileSystemLive)
 
 const run = async <A, E>(effect: Effect.Effect<A, E, never>) => {
   const exit = await Effect.runPromiseExit(effect)
   if (Exit.isSuccess(exit)) return { value: exit.value }
   return { error: (Cause.squash(exit.cause) as Error).message }
 }
-const local = (dir: string) =>
-  run(localModuleSource(dir).pipe(Effect.provide(ChildProcessSpawnerLive)))
+const local = (dir: string) => run(localModuleSource(dir).pipe(Effect.provide(GitLive)))
 const remote = (source: string, dir: string) =>
-  run(remoteModuleSource(source, dir).pipe(Effect.provide(ChildProcessSpawnerLive)))
+  run(remoteModuleSource(source, dir).pipe(Effect.provide(GitLive)))
+
+describe("isPlainTag", () => {
+  it("takes release names and refuses ones git could read as options", () => {
+    expect(isPlainTag("v1.2.0")).toBe(true)
+    expect(isPlainTag("release/2026-12+build")).toBe(true)
+    expect(isPlainTag("--output=x")).toBe(false)
+    expect(isPlainTag("a b")).toBe(false)
+    expect(isPlainTag("v1&evil")).toBe(false)
+  })
+})
 
 describe("gitSourceAddress", () => {
   it("writes https and scp-like remotes as Git sources, without credentials", () => {
@@ -69,6 +87,31 @@ describe("the source code in a repository points at", () => {
     })
   })
 
+  it("skips a tag git could read as an option, and never runs it", async () => {
+    // A tracked file in the module's folder, where git runs.
+    const victim = path.join(moduleDir(), "victim.tf")
+    fs.writeFileSync(victim, "# keep me\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "victim")
+    git("tag", "v1.0.0")
+    // git refuses to make a tag whose name starts with a dash, so plant one.
+    fs.writeFileSync(
+      path.join(repo, ".git", "refs", "tags", "--output=victim.tf"),
+      execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo }),
+    )
+    // No release holds the module now, so every tag gets compared.
+    fs.writeFileSync(path.join(moduleDir(), "variables.tf"), 'variable "other" {}\n')
+    expect((await local(moduleDir())).error).toContain("changed since its latest release, v1.0.0")
+    expect(fs.readFileSync(victim, "utf-8")).toBe("# keep me\n")
+  })
+
+  it("names the files Git doesn't track when they keep a release from holding the module", async () => {
+    git("tag", "v1.2.0")
+    fs.writeFileSync(path.join(moduleDir(), "extra.tf"), "# untracked\n")
+    const { error } = await local(moduleDir())
+    expect(error).toContain("files Git doesn't track (extra.tf)")
+  })
+
   it("is refused, naming the latest release, when the module changed since it", async () => {
     git("tag", "v1.2.0")
     fs.writeFileSync(path.join(moduleDir(), "main.tf"), "# new\n")
@@ -85,7 +128,7 @@ describe("the source code in a repository points at", () => {
     expect((await local(moduleDir())).error).toContain("changed since its latest release, v1.2.0")
     git("checkout", "--", ".")
     fs.writeFileSync(path.join(moduleDir(), "main.tf"), "# new\n")
-    expect((await local(moduleDir())).error).toContain("changed since its latest release, v1.2.0")
+    expect((await local(moduleDir())).error).toContain("files Git doesn't track (main.tf)")
   })
 
   it("is refused when no tag holds the module", async () => {

@@ -54,7 +54,14 @@ const describeHead = (dir: string) =>
   })
 
 /** How many releases, newest first, to compare a module's folder against. */
-const MAX_RELEASES_COMPARED = 200
+const MAX_RELEASES_COMPARED = 50
+
+/**
+ * Whether `tag` is a name code can carry in `?ref=` and git can't read as an
+ * option: letters, digits and `.`, `_`, `-`, `+`, `/`, not starting with `-`.
+ * A tag named otherwise is skipped.
+ */
+export const isPlainTag = (tag: string): boolean => /^[A-Za-z0-9._+/][A-Za-z0-9._+/-]*$/.test(tag)
 
 /**
  * The newest tag whose copy of the module's folder is the folder as it is on
@@ -67,7 +74,7 @@ const matchingRelease = (moduleDir: string) =>
     const atHead = yield* gitLines(moduleDir, ["tag", "--points-at", "HEAD", "--sort=-v:refname"])
     const merged = yield* gitLines(moduleDir, ["tag", "--merged", "HEAD", "--sort=-v:refname"])
     const tags = [
-      ...new Set([...(atHead ?? []), ...(merged ?? [])].map((t) => t.trim()).filter(Boolean)),
+      ...new Set([...(atHead ?? []), ...(merged ?? [])].map((t) => t.trim()).filter(isPlainTag)),
     ]
     const latest = tags[0]
     const untracked = yield* gitLines(moduleDir, [
@@ -77,12 +84,12 @@ const matchingRelease = (moduleDir: string) =>
       "--",
       ".",
     ])
-    if (untracked === undefined || untracked.some((line) => line.trim() !== "")) {
-      return { tag: undefined, latest }
-    }
+    if (untracked === undefined) return { tag: undefined, latest }
+    const newFiles = untracked.map((line) => line.trim()).filter(Boolean)
+    if (newFiles.length > 0) return { tag: undefined, latest, newFiles }
     for (const tag of tags.slice(0, MAX_RELEASES_COMPARED)) {
       // Exits 0, printing nothing, when the folder at the tag is the folder on disk.
-      const diff = yield* gitLines(moduleDir, ["diff", "--quiet", tag, "--", "."])
+      const diff = yield* gitLines(moduleDir, ["diff", "--quiet", `refs/tags/${tag}`, "--", "."])
       if (diff !== undefined) return { tag, latest }
     }
     return { tag: undefined, latest }
@@ -103,9 +110,15 @@ export const localModuleSource = (moduleDir: string) =>
         "The module isn't in a Git repository, so code in a repository has no release of it to point at. Open the runbook from its repository at a tag.",
       )
     }
-    const { tag, latest } = yield* matchingRelease(moduleDir)
+    const { tag, latest, newFiles } = yield* matchingRelease(moduleDir)
     if (!tag) {
       const head = yield* describeHead(moduleDir)
+      if (newFiles) {
+        const named = newFiles.slice(0, 3).join(", ") + (newFiles.length > 3 ? ", …" : "")
+        return yield* fail(
+          `The module's folder has files Git doesn't track (${named}), so no release holds the module as it is. Commit or remove them, then tag a release.`,
+        )
+      }
       return yield* fail(
         latest
           ? `The module has changed since its latest release, ${latest}: no release holds the module as it is at ${head}, so code can't point at one. Tag a release that includes the changes, or open the runbook at ${latest}.`
@@ -138,7 +151,7 @@ export const remoteModuleSource = (source: string, moduleDir: string) =>
       )
     }
     const tags = yield* gitLines(moduleDir, ["tag", "--points-at", "HEAD"])
-    if (!tags?.map((tag) => tag.trim()).includes(ref)) {
+    if (!isPlainTag(ref) || !tags?.map((tag) => tag.trim()).includes(ref)) {
       return yield* fail(
         `The source's ref, ${ref}, isn't a tag. Code that uses the module points at a release, so pin it to a tag, such as ?ref=v1.2.0.`,
       )
