@@ -18,30 +18,54 @@ import type { ForgeUser } from "./ForgeClient.ts"
 
 export type VcsProvider = "github" | "gitlab"
 
-/**
- * Tri-state detection result. `token` stays main-side.
- */
-export interface DetectionResult {
-  readonly outcome: "valid" | "invalid" | "unreachable" | "absent"
-  readonly token?: string
+/** A token a detection leg found, or a caller gave, and where from. `token` stays main-side. */
+interface FoundToken {
+  readonly token: string
+  /** Where it was found. Absent for one the caller gave (`validateDirect`). */
   readonly source?: "env" | "cli" | "config"
-  readonly user?: ForgeUser | undefined
-  readonly scopes?: string[] | undefined
-  /** When a valid token expires, as an ISO timestamp; undefined when it doesn't or isn't known. */
-  readonly expiresAt?: string | undefined
-  readonly warnings: string[]
-  readonly errorKind?: VcsTransportErrorKind
-  /** HTTP status of a failed validation (renderer distinguishes 401/403). */
-  readonly status?: number | undefined
-  /** Raw failure message (sanitized before crossing IPC). */
-  readonly error?: string | undefined
   /** The env var the token came from (env source). */
   readonly envVar?: string
   /** both-set-and-differ visibility hint (env source). */
   readonly divergenceHint?: string | undefined
-  /** Manual-UI hint copy (the keyring contracts). */
-  readonly hint?: string
 }
+
+/** Tri-state detection result, by `outcome`, each with only its own fields. */
+export type DetectionResult =
+  | {
+      /** Nothing to use was found. */
+      readonly outcome: "absent"
+      /** Manual-UI hint copy (the keyring contracts). */
+      readonly hint?: string
+    }
+  | (FoundToken & {
+      /** The forge took the token. */
+      readonly outcome: "valid"
+      readonly user: ForgeUser | undefined
+      readonly scopes: string[] | undefined
+      /** When it expires, as an ISO timestamp; undefined when it doesn't or isn't known. */
+      readonly expiresAt: string | undefined
+    })
+  | (FoundToken & {
+      /** The forge could not be reached to ask: no answer is no verdict on the token. */
+      readonly outcome: "unreachable"
+      readonly errorKind: VcsTransportErrorKind
+      /** HTTP status of the failed validation: 0 for none. */
+      readonly status: number | undefined
+      /** Raw failure message (sanitized before crossing IPC). */
+      readonly error: string | undefined
+    })
+  | (Omit<FoundToken, "token"> & {
+      /** The forge refused the token, or the login is known stale without asking. */
+      readonly outcome: "invalid"
+      /** Absent for a stale glab OAuth login, refused before its token is read. */
+      readonly token?: string
+      /** HTTP status of a failed validation (renderer distinguishes 401/403). */
+      readonly status?: number | undefined
+      /** Raw failure message (sanitized before crossing IPC). */
+      readonly error?: string | undefined
+      /** What to tell the person about it. */
+      readonly warnings: string[]
+    })
 
 export interface VcsCliStatusInfo {
   readonly gh: CliStatus
