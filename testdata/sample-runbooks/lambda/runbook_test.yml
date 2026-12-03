@@ -2,7 +2,8 @@
 # This runbook interacts with external services (GitHub, AWS, Terragrunt).
 # Its mise, gh, aws and terragrunt steps run against the stand-ins in
 # test-stubs/bin, which record each call in generated/.stub-calls/ and reach
-# no network. Its signed-in case signs in to AWS with the fake provider.
+# no network. Its signed-in case signs in to AWS for real, with the test
+# credentials under RUNBOOKS_TEST_, and the stand-ins create nothing there.
 
 version: 1
 
@@ -98,17 +99,18 @@ tests:
         path: terragrunt.hcl
         contains: "test-function"
 
-  # Only on the fakes. AWS_SECRET_ACCESS_KEY is the fake AWS provider's login
-  # (blocks/aws-auth/fake.ts): the baseline gate runs this fixture with
-  # RUNBOOKS_FAKE_CREDENTIALS=1 (SIGNS_IN_WITH_FAKES in
-  # baseline/gate/fixtures.ts), so aws-auth signs in with it. Run without
-  # the flag, AwsAuth's plugin reads a login only from both keys, finds
-  # AWS_ACCESS_KEY_ID empty, and calls nothing: aws-auth skips, and the case
-  # fails. Keep AWS_ACCESS_KEY_ID empty, so that in a job with a real one
-  # the plugin never sends the pair to AWS.
+  # Needs AWS credentials under RUNBOOKS_TEST_: RUNBOOKS_TEST_AWS_ACCESS_KEY_ID,
+  # RUNBOOKS_TEST_AWS_SECRET_ACCESS_KEY and, for temporary ones,
+  # RUNBOOKS_TEST_AWS_SESSION_TOKEN, as CI's Runbook Tests job exports them
+  # from its OIDC role. aws-auth signs in with them through AwsAuth's plugin,
+  # which checks them with STS. Without them it finds no login, and the case
+  # fails at aws-auth: expected success, got skip. The AWS names are empty,
+  # so the login comes only from those.
+  # The aws and terragrunt stand-ins take only that login, so a step passes
+  # only on the credential aws-auth hands it. They create nothing in AWS.
   # Its repository's seed has the pull request's branch, as after create-pr.
   - name: signed-in
-    description: Plan, apply and invoke the function, signed in to AWS with the fake provider
+    description: Plan, apply and invoke the function, signed in to AWS with the test credentials
 
     inputs:
       lambda-config.Environment: "non-prod"
@@ -127,7 +129,7 @@ tests:
     env:
       PATH: ${RUNBOOKS_TEST_DIR}/test-stubs/bin:/usr/bin:/bin
       AWS_ACCESS_KEY_ID: ""
-      AWS_SECRET_ACCESS_KEY: fake-aws-secret-0001
+      AWS_SECRET_ACCESS_KEY: ""
       AWS_SESSION_TOKEN: ""
       AWS_PROFILE: ""
       AWS_ROLE_ARN: ""
@@ -144,6 +146,7 @@ tests:
 
     steps:
       - block: aws-auth
+        env_prefix: RUNBOOKS_TEST_
         expect: success
       - block: lambda-config
         expect: success
