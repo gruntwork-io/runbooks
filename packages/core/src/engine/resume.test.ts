@@ -3103,6 +3103,30 @@ describe("saving a session", () => {
       )
       expect(held).toBe(true)
     })
+
+  it("tries a row the database refuses for good once a save, and saves nothing that needs it meanwhile", async () => {
+    const on = machine(EVERY_PART)
+    on.database.failing.add("putSession")
+    const tried = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const calls = () => ({
+          putSession: on.database.calls("putSession"),
+          putEvent: on.database.calls("putEvent"),
+        })
+        const before = calls()
+        // Three updates, each with each form's values still to save.
+        for (const text of ["a", "b", "c"]) yield* rb.set("note", { text })
+        const after = calls()
+        return {
+          putSession: after.putSession - before.putSession,
+          putEvent: after.putEvent - before.putEvent,
+        }
+      }),
+    )
+    expect(tried).toEqual({ putSession: 3, putEvent: 0 })
+  })
 })
 
 // ---------------------------------------------------------------------------
