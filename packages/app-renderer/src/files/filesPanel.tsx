@@ -255,7 +255,10 @@ function Divider({
     if (drag.width !== undefined) onSave(clampWidth(drag.pane + event.clientX - drag.x, drag.split))
   }
   // The browser took the pointer back: the width last dragged to is kept,
-  // as today's (useResizableSplit's endDrag).
+  // as today's (useResizableSplit's endDrag). Losing the pointer capture
+  // (lostpointercapture) doesn't end a drag, on purpose: on the Linux CI
+  // runner the X server releases it mid-drag with a move at its own
+  // pointer, and the drag goes on to its release (run 47061290994).
   const cancel = () => {
     if (drag === undefined) return
     setDrag(undefined)
