@@ -149,6 +149,21 @@ describe("AzureAuth's request", () => {
     expect(props({ defaultTab: "{{ .inputs.Tab }}" }).defaultTab).toBe("{{ .inputs.Tab }}")
   })
 
+  it("sends the cloud it names as the plugin's cloud setting, trimmed, and none for a blank cloud or none", () => {
+    expect(request(props({ cloud: "usgovernment" })).settings).toEqual({ cloud: "usgovernment" })
+    expect(request(props({ cloud: " public " })).settings).toEqual({ cloud: "public" })
+    expect(request(props({ cloud: "  " })).settings).toEqual({})
+    expect(request(props({})).settings).toEqual({})
+  })
+
+  it("refuses a cloud other than public or usgovernment, and takes one that reads a value", () => {
+    for (const cloud of ["gov", "AzureUSGovernment", "USGovernment", "china"])
+      expect(() => props({ cloud })).toThrow(
+        'it is "public" or "usgovernment": the Azure cloud the block signs in to',
+      )
+    expect(props({ cloud: "{{ .inputs.Cloud }}" }).cloud).toBe("{{ .inputs.Cloud }}")
+  })
+
   it("turns detection off with false, pins nothing a blank prop holds, requires no role with no name or for an empty list, and opens Azure CLI with no tab", () => {
     const asked = request(
       props({
@@ -221,6 +236,7 @@ describe("AzureAuth's request", () => {
       "AZURE_SUBSCRIPTION_ID",
       "ARM_SUBSCRIPTION_ID",
       "AZURE_SUBSCRIPTION_NAME",
+      "ARM_ENVIRONMENT",
       "ARM_CLIENT_ID",
       "AZURE_CLIENT_ID",
       "AZURE_PRINCIPAL_NAME",
@@ -345,6 +361,25 @@ describe("AzureAuth's props, as the parser reports them", () => {
     ])
   })
 
+  it("refuses a cloud it can't sign in to, at its prop and line, naming the two it can", () => {
+    expect(
+      errorsIn(
+        '<AzureAuth id="gov" title="t" cloud="gov" />',
+        '<AzureAuth id="fine" title="t" cloud="usgovernment" />',
+        '<AzureAuth id="later" title="t" cloud="{{ .inputs.Cloud }}" />',
+      ),
+    ).toEqual([
+      {
+        code: "badProp",
+        line: 1,
+        prop: "cloud",
+        message: expect.stringContaining(
+          'it is "public" or "usgovernment": the Azure cloud the block signs in to',
+        ),
+      },
+    ])
+  })
+
   it("refuses a second block source at detectCredentials", () => {
     expect(
       errorsIn(
@@ -391,6 +426,20 @@ describe("AzureAuth's instruction", () => {
         ].join("\n"),
       },
     ])
+  })
+
+  it("gives the az cloud set command for a cloud other than public, before the tenant", () => {
+    expect(steps({ cloud: "usgovernment", tenantId: "contoso.onmicrosoft.us" })).toEqual([
+      { kind: "text", markdown: "Sign in to Azure in tenant `contoso.onmicrosoft.us`." },
+      {
+        kind: "text",
+        markdown: [
+          "- Cloud: `az cloud set --name AzureUSGovernment`",
+          "- Tenant: `contoso.onmicrosoft.us`",
+        ].join("\n"),
+      },
+    ])
+    expect(steps({ cloud: "public" })).toEqual([{ kind: "text", markdown: "Sign in to Azure." }])
   })
 
   it("leaves out what a blank prop holds", () => {
@@ -1106,6 +1155,50 @@ describe("AzureAuth against the fake", () => {
     })
     expect(seen.ready.instruction?.[0]).toMatchObject({
       markdown: `Sign in to Azure in tenant \`${CONTOSO}\`.`,
+    })
+  })
+
+  it("signs in to the cloud a form gives, as of its latest Submit, fails on one it can't sign in to, and gives a run and its outputs the cloud", async () => {
+    const runbook = [
+      '<Form id="where">\n```yaml\n- name: Cloud\n  type: string\n  default: gov\n```\n</Form>',
+      `<AzureAuth id="azure" title="Sign in to Azure" inputsId="where" cloud="{{ .inputs.Cloud }}" tenantId="${CONTOSO}" subscriptionId="${MANAGEMENT}" detectCredentials={["env"]} />`,
+      '<Probe id="given" envFrom={["azure"]} />',
+    ].join("\n\n")
+    const seen = await trusted(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const refused = yield* viewWhen(s, "azure", (view) => view.status?._tag === "Failed")
+          const configuredBefore = s.calls().filter((call) => call.method === "configure").length
+          const where = { session: s.session, block: blockId("where") }
+          yield* s.client.SetValues({ ...where, values: { Cloud: "usgovernment" } })
+          yield* s.client.RunBlock(where)
+          const ready = yield* once(s, "azure", "Ready")
+          const run = yield* ran(s, "given")
+          const configures = s
+            .calls()
+            .filter((call) => call.method === "configure")
+            .map((call) => call.params["settings"])
+          return { refused, configuredBefore, ready, run, configures }
+        }),
+      { ARM_CLIENT_SECRET: SECRET },
+    )
+    expect(seen.refused.status).toMatchObject({
+      _tag: "Failed",
+      error: {
+        _tag: "PropError",
+        prop: "cloud",
+        message:
+          'is refused once filled: it is "public" or "usgovernment": the Azure cloud the block signs in to',
+      },
+    })
+    // Refused before the provider was asked anything.
+    expect(seen.configuredBefore).toBe(0)
+    expect(seen.configures).toEqual([{ cloud: "usgovernment" }])
+    expect(seen.ready.outputs["ARM_ENVIRONMENT"]).toEqual({ _tag: "Shown", value: "usgovernment" })
+    expect(seen.run.outputs["NAMES"]).toEqual({
+      _tag: "Shown",
+      value: "ARM_CLIENT_SECRET ARM_ENVIRONMENT AZURE_SUBSCRIPTION_ID AZURE_TENANT_ID",
     })
   })
 

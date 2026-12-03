@@ -8,8 +8,9 @@
  * suite holds it to what the real plugins do.
  *
  * It answers as the real plugins do: nothing but `notConfigured` before
- * `configure`; `invalidParams` for a bad method, field, pin or requirement
- * before it does anything else; `notSignedIn` for `env`, `targets` and
+ * `configure`; `invalidParams` for a setting's value its script doesn't
+ * list, and for a bad method, field, pin or requirement before it does
+ * anything else; `notSignedIn` for `env`, `targets` and
  * `select` before a sign-in; a credential that expires by `Clock`, so a
  * test moves it with `TestClock`, and that `env` refreshes within 5 minutes
  * of its expiry when it can be; a sign-in that waits for the person
@@ -116,10 +117,18 @@ export interface FakeScript {
   readonly prefix: string
   /**
    * The name of each value `env` gives, by part: `token`, a level's name,
-   * `credentialsFile`. Given, it is every name: a part it leaves out gives
-   * no value. Absent, each part is named from `prefix`.
+   * a setting's name, `credentialsFile`. Given, it is every name: a part it
+   * leaves out gives no value. Absent, each part is named from `prefix`.
    */
   readonly names?: { readonly [part: string]: string }
+  /**
+   * The settings `configure` takes, each with the values it may have, as
+   * the Azure plugin's `cloud` is `public` or `usgovernment`. Another value
+   * answers `invalidParams`, as a plugin's does. `env` gives the value
+   * under the setting's name (`names`). A setting it doesn't list is
+   * ignored.
+   */
+  readonly settings?: { readonly [setting: string]: ReadonlyArray<string> }
   readonly methods: ReadonlyArray<FakeMethod>
   readonly levels: ReadonlyArray<Wire.Level>
   /** The targets at each level, by level name. */
@@ -238,10 +247,13 @@ export const fakeName = (
 }
 
 /** Every name the fake may set: its `configure`'s `names`. */
-export const fakeNames = (script: Pick<FakeScript, "prefix" | "names" | "levels" | "file">) =>
+export const fakeNames = (
+  script: Pick<FakeScript, "prefix" | "names" | "levels" | "settings" | "file">,
+) =>
   [
     "token",
     ...script.levels.map((level) => level.name),
+    ...Object.keys(script.settings ?? {}),
     ...(script.file === true ? ["credentialsFile"] : []),
   ].flatMap((part) => fakeName(script, part) ?? [])
 
@@ -263,6 +275,8 @@ interface Configured {
   readonly script: FakeScript
   readonly stateDir: string
   readonly limits: { readonly [method: string]: number }
+  /** Each setting the script lists that `configure` gave, with its value. */
+  readonly settings: ReadonlyArray<readonly [setting: string, value: string]>
 }
 
 const refusal = (kind: Wire.ErrorKind, message: string, data?: PluginRefusal["data"]) =>
@@ -305,7 +319,21 @@ export const fakeCredentialPlugin =
             return yield* invalid("stateDir is not an absolute path.")
           const script = scriptOf(wire.settings ?? {})
           if (typeof script === "string") return yield* invalid(script)
-          configured = { script, stateDir: wire.stateDir, limits: wire.callTimeoutsMillis }
+          const takes = script.settings ?? {}
+          const settings = Object.entries(wire.settings ?? {}).filter(([setting]) =>
+            Object.hasOwn(takes, setting),
+          )
+          const refused = settings.find(([setting, value]) => !takes[setting]?.includes(value))
+          if (refused !== undefined)
+            return yield* invalid(
+              `settings.${refused[0]} is none of ${takes[refused[0]]?.join(", ")}.`,
+            )
+          configured = {
+            script,
+            stateDir: wire.stateDir,
+            limits: wire.callTimeoutsMillis,
+            settings,
+          }
           return {
             methods: script.methods.map((method) => ({
               name: method.name,
@@ -589,6 +617,11 @@ export const fakeCredentialPlugin =
                 to: ["env", "output"],
                 file: false,
               })
+          }
+          for (const [setting, value] of config.settings) {
+            const name = fakeName(script, setting)
+            if (name !== undefined)
+              values.push({ name, value, sensitive: false, to: ["env", "output"], file: false })
           }
           const fileName = fakeName(script, "credentialsFile")
           if (script.file === true && fileName !== undefined) {

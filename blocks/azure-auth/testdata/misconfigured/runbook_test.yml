@@ -44,6 +44,9 @@ tests:
       - block: role_unnamed
         expect: config_error
         error_contains: "requiredRoles"
+      - block: bad_cloud
+        expect: config_error
+        error_contains: 'it is "public" or "usgovernment"'
       - block: misspelled
         expect: config_error
         error_contains: 'names "create_ss", and no block has that id'
