@@ -237,10 +237,14 @@ app-build:
 
 # Start the rebuilt app in dev mode, its page from Vite's dev server (HMR), under the window's CSP.
 # It fetches the vendored boilerplate first, which Template and TemplateInline render with.
-app-dev: _electron-binary fetch-boilerplate
-    mise x node -- npx electron-vite dev -c electron.vite.app.config.ts --entry app-out/main/index.js
+# `just app-dev testdata/sample-runbooks/my-first-runbook` opens that runbook, a path from the
+# repo's root or a URL, as the app opens the one it is launched with (launchArgument).
+[doc("Start the rebuilt app in dev mode, optionally opening a runbook")]
+app-dev runbook="": _electron-binary fetch-boilerplate
+    mise x node -- npx electron-vite dev -c electron.vite.app.config.ts --entry app-out/main/index.js {{ if runbook == "" { "" } else { "-- " + quote(runbook) } }}
 
 # Build the rebuilt app and run its Playwright specs (e2e/). It fetches the
 # vendored boilerplate first, which Template and TemplateInline render with.
+[doc("Build the rebuilt app and run its Playwright specs (e2e/)")]
 app-test-e2e: app-build fetch-boilerplate
     mise x bun -- bunx playwright test --config e2e/playwright.config.ts
