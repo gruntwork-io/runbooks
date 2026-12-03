@@ -52,6 +52,7 @@ import {
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
 import { methodTab } from "@runbooks/core/credential/methodTab"
+import { shellPath, shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 
 /**
  * Every name the provider may set for a run (the plugin's `names`), the
@@ -278,28 +279,62 @@ export const request = (p: GoogleAuthProps): CredentialRequest => {
   }
 }
 
-/** `word` as bash reads it as one word: as it is when it holds nothing bash reads, single-quoted otherwise. */
-const shellWord = (word: string): string =>
-  /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`
-
 /**
  * Instruction mode's "Log into Google Cloud", with what the block names to
- * sign in by hand, and today's gcloud command for it, which reads the
- * Desktop OAuth client from GOOGLE_OAUTH_CLIENT_CREDENTIALS: Google's own
- * gcloud client is refused some scopes. It asks for the scopes the block
- * requires; with none, for gcloud's defaults.
+ * sign in by hand, and gcloud's command for it, which runs as copied: it
+ * asks Google for the scopes the block requires (gcloud's defaults with
+ * none), through the Desktop OAuth client `oauthClientFile` names, or
+ * gcloud's own, which Google refuses some scopes. Each word is quoted by
+ * the one owner (`shellWord`, `shellPath`); one that can't be pasted
+ * (`unsafeShellWord`: a control or invisible character, or too long)
+ * leaves its flag out, and a step says why.
  */
 export const instruction = (p: GoogleAuthProps): ReadonlyArray<InstructionStep> => {
   const project = given(p.project)
   const required = (p.scopes ?? []).flatMap((scope) => given(scope) ?? [])
+  const clientFile = given(p.oauthClientFile)
+  const scopes = required.length === 0 ? undefined : required.join(",")
+  const scopesWhy = scopes === undefined ? undefined : unsafeShellWord(scopes)
+  const fileWhy = clientFile === undefined ? undefined : unsafeShellWord(clientFile)
   const hints = [
     ["Project", project],
     ["Region", given(p.defaultRegion)],
     ["gcloud configuration", given(p.gcloudConfiguration)],
     ["Scopes", (required.length === 0 ? DEFAULT_SCOPES : required).join(", ")],
   ].flatMap(([label, value]) => (value ? [`- ${label}: ${inlineCode(value)}`] : []))
-  const login =
-    'gcloud auth application-default login --client-id-file="$GOOGLE_OAUTH_CLIENT_CREDENTIALS"'
+  // A separate word, not `--client-id-file=`: bash expands a `~` only at a word's start.
+  const askScopes = scopes !== undefined && scopesWhy === undefined
+  const useFile = clientFile !== undefined && fileWhy === undefined
+  const login = [
+    "gcloud auth application-default login",
+    ...(askScopes ? [`--scopes=${shellWord(scopes)}`] : []),
+    ...(useFile ? ["--client-id-file", shellPath(clientFile)] : []),
+  ].join(" ")
+  const leftOut = [
+    ...(scopesWhy === undefined
+      ? []
+      : [
+          `The command leaves out \`--scopes\`, as the scopes the block requires can't be pasted: ${scopesWhy}.`,
+        ]),
+    ...(fileWhy === undefined
+      ? []
+      : [
+          `The command leaves out \`--client-id-file\`, as oauthClientFile's path can't be pasted: ${fileWhy}.`,
+        ]),
+  ]
+  const asks: ReadonlyArray<InstructionStep> = [
+    ...(leftOut.length === 0 ? [] : [{ kind: "text" as const, markdown: leftOut.join(" ") }]),
+    ...(!askScopes
+      ? []
+      : [
+          {
+            kind: "text" as const,
+            markdown: useFile
+              ? "This command asks Google for the scopes the block requires, through the block's OAuth client."
+              : "This command asks Google for the scopes the block requires. If Google shows \"This app is blocked\", it refuses them to gcloud's own OAuth client: add `--client-id-file` and the path of your Desktop OAuth client's JSON file.",
+          },
+        ]),
+  ]
   return [
     {
       kind: "text",
@@ -308,11 +343,8 @@ export const instruction = (p: GoogleAuthProps): ReadonlyArray<InstructionStep> 
         : "Log into Google Cloud.",
     },
     { kind: "text", markdown: hints.join("\n") },
-    {
-      kind: "code",
-      language: "bash",
-      code: required.length === 0 ? login : `${login} --scopes=${shellWord(required.join(","))}`,
-    },
+    ...asks,
+    { kind: "code", language: "bash", code: login },
   ]
 }
 

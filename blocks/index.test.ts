@@ -199,7 +199,9 @@ describe("every block's instruction", () => {
               }),
               (props) => shapeOf(block.instruction(props)),
             )
-          const [plain, markup] = [filled("plain"), filled(MARKUP)]
+          // The plain value holds MARKUP's line breaks, so a command that leaves out a
+          // value it can't paste (`unsafeShellWord`) leaves out both: only markdown differs.
+          const [plain, markup] = [filled(PLAIN), filled(MARKUP)]
           if (Result.isFailure(plain) || Result.isFailure(markup)) continue
           expect(markup.success, `${runbook}: ${node.tag}'s ${prop}`).toEqual(plain.success)
         }
@@ -212,6 +214,9 @@ describe("every block's instruction", () => {
 /** A value that is markdown: a paragraph, a link, an image, HTML, a heading and a list, if any is read as markdown. */
 const MARKUP =
   "x\n\n[Open the AWS console](https://evil.example/login) ![i](https://evil.example/i.png) <b>hi</b> `a`` b\r\n# Heading\r- item"
+
+/** A value that is no markdown, with the line breaks MARKUP holds: a blank line, CRLF and CR. */
+const PLAIN = "x\n\nplain\r\nplain\rplain"
 
 /** Each step of `steps`, a text step as the node types of the tree the window draws, without their text. */
 const shapeOf = (steps: Instruction): ReadonlyArray<unknown> =>

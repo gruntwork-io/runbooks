@@ -39,6 +39,33 @@ The block opens on **Service Account Key**. `defaultTab` picks another.
 A service account key is long-lived. Prefer **Google Sign-In** or **gcloud Config** when a person signs in, and keep keys for automation that has nothing else.
 </Aside>
 
+### Setting up each method
+
+Each method needs something set up first. The block's tabs don't show these steps, so link the reader here.
+
+**Service Account Key**: a key from the Google Cloud console.
+
+1. In the Google Cloud console, open **IAM & Admin > Service accounts** and select a project. Google's guide: [Create and delete service account keys](https://cloud.google.com/iam/docs/keys-create-delete).
+2. Click the email address of the service account to use.
+3. On the **Keys** tab, click **Add key**, then **Create new key**.
+4. Select **JSON** and click **Create**. Keep the downloaded file safe: you can't download it again.
+5. On the block's **Service Account Key** tab, type the file's path into **Key file**, or paste its contents into **Service account key (JSON)**.
+
+Organizations created on or after 3 May 2024 block new keys by default. If you can't create one, use another method.
+
+**Google Sign-In**: an OAuth client of the **Desktop app** type. See [Creating an OAuth client](#creating-an-oauth-client). Once the block has one, its tab shows a link to Google's consent page: sign in there, allow what it asks, and choose a project when the block asks.
+
+**gcloud Config**: the gcloud CLI, signed in.
+
+1. If you don't have gcloud, [install the Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install).
+2. If you haven't set it up, run `gcloud init`. It creates the configuration the tab reads, with your project.
+3. Run `gcloud auth application-default login` in a terminal. It opens your browser.
+4. Choose the account to sign in as.
+5. If Google asks which permissions to allow, check **Select all**, then click **Continue**.
+6. On the block's **gcloud Config** tab, type a configuration's name into **gcloud configuration**, or leave it blank for the active one, and sign in.
+
+To sign in as another account, run `gcloud auth application-default login` again and choose that account. The new login replaces the old one.
+
 ## Props
 
 {/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
@@ -197,6 +224,31 @@ With none of them, the provider takes the client from the environment Runbooks s
 
 These are separate from `GOOGLE_APPLICATION_CREDENTIALS`, which holds the credentials a sign-in makes.
 
+### Creating an OAuth client
+
+1. In the Google Cloud console, select a project you administer from the project picker, or create one. Google's guide: [Creating and managing projects](https://cloud.google.com/resource-manager/docs/creating-managing-projects).
+2. Open **APIs & Services > Library**, find the **Cloud Resource Manager API**, and click **Enable**. The block lists your projects through it after you sign in. Google's guide: [Enabling and disabling services](https://cloud.google.com/service-usage/docs/enable-disable).
+3. Open **Google Auth Platform > Branding** and fill in the form. Google's guide: [Configure the OAuth consent screen](https://developers.google.com/workspace/guides/configure-oauth-consent).
+
+   | Field | What to enter |
+   |-------|---------------|
+   | **App name** | A name you'll recognize, such as `Runbooks` |
+   | **User support email** | Your email |
+   | **Audience** | **Internal** |
+   | **Contact information** | Your email |
+
+   Accept the policy and click **Create**.
+4. Open **Google Auth Platform > Clients**, click **Create client**, choose **Desktop app**, enter a name such as `Runbooks desktop`, and click **Create**.
+5. Download the JSON file from the dialog that opens. Keep it safe: you can't download it again.
+6. Give the block the file: set `oauthClientFile` to its path, type the path into the **Google Sign-In** tab's **OAuth client file**, or set `GOOGLE_OAUTH_CLIENT_CREDENTIALS` to it before you start Runbooks.
+
+Choose **External** as the audience only if your project isn't in an organization. Then, before you create the client:
+
+1. Open **Google Auth Platform > Audience**. Under **Test users**, add your own email. While the app is in **Testing**, only test users can sign in.
+2. Open **Google Auth Platform > Data Access**, click **Add or Remove Scopes**, add the scopes the block asks for, and click **Save**. Those are its `scopes`, or without them `https://www.googleapis.com/auth/cloud-platform`, `https://www.googleapis.com/auth/userinfo.email` and `openid`.
+
+Google then warns that the app isn't verified, and you can continue past the warning. While the app is in **Testing**, a sign-in lasts 7 days, and then you sign in again.
+
 ## Credential detection
 
 By default, the block looks for credentials in the standard Google environment variables of the environment Runbooks started in, then in the Application Default Credentials. `detectCredentials` lists the places to look, in order:
@@ -265,10 +317,14 @@ Credentials that are only an access token expire, about an hour after Google iss
 In instruction mode, the block shows "Log into Google Cloud", with the project `project` names, and the region, gcloud configuration and scopes, so the reader can sign in by hand, with the command to do it:
 
 ```bash
-gcloud auth application-default login --client-id-file="$GOOGLE_OAUTH_CLIENT_CREDENTIALS"
+gcloud auth application-default login
 ```
 
-The command reads the Desktop OAuth client from `GOOGLE_OAUTH_CLIENT_CREDENTIALS`, which the reader sets to its JSON file first. With `scopes`, it adds `--scopes=...`. The block doesn't sign in.
+The command runs as copied. With `oauthClientFile`, it adds `--client-id-file` and the file's path, so it signs in through that OAuth client. A path that starts with `~/` keeps `~/` as it is, so the shell expands it to your home folder. Without `oauthClientFile`, the command uses gcloud's own OAuth client.
+
+With `scopes`, it adds `--scopes=...`, and the block says the command asks Google for those scopes. Google refuses some scopes to gcloud's own OAuth client, such as Admin SDK scopes, and shows *"This app is blocked"*. So when the block has scopes and no `oauthClientFile`, it also says to add `--client-id-file` with the path of your Desktop client's JSON file (see [Your own OAuth client](#your-own-oauth-client)).
+
+A value that can't be pasted safely leaves its flag out of the command, and the block says why. That's a value with a control character, which a terminal can run as a key press, or a character the window doesn't show, such as U+202E, or one over 4,096 characters long. The block doesn't sign in.
 
 ## Testing
 
@@ -302,5 +358,7 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 - The credentials reach only the runs of blocks that name the block in `envFrom`, not every later block, and the block publishes identity only. See [Giving blocks the credentials](#giving-blocks-the-credentials).
 - The region and zone come from `defaultRegion` and `defaultZone`, or the login. The tabs have no region picker.
 - **Service Account Key** takes a key file's path as text, with no file picker. **gcloud Config** takes a configuration's name, with no list of the machine's configurations.
+- **gcloud Config** doesn't show the account it will sign in as before you sign in. The block's card shows who signed in once it has.
+- The tabs don't show setup steps. They are in [Setting up each method](#setting-up-each-method) and [Creating an OAuth client](#creating-an-oauth-client).
 - A prefix that isn't upper-case letters, digits and `_`, ending with `_`, and `oauthClientId` without `oauthClientSecret`, are configuration errors when the runbook opens, not errors the block shows when it starts.
 - An `external_account` file is taken only from the machine's environment, never from a tab. An `impersonated_service_account` file isn't taken.

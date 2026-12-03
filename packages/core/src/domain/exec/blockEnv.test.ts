@@ -1,6 +1,18 @@
 import { describe, it, expect } from "bun:test"
 import { spawnSync } from "node:child_process"
-import { exportLines, parseBlockEnv, sameBlockEnv, shellQuote } from "./blockEnv.ts"
+import * as nodeFs from "node:fs"
+import * as nodeOs from "node:os"
+import * as nodePath from "node:path"
+import {
+  exportLines,
+  MAX_SHELL_WORD,
+  parseBlockEnv,
+  sameBlockEnv,
+  shellPath,
+  shellQuote,
+  shellWord,
+  unsafeShellWord,
+} from "./blockEnv.ts"
 
 describe("parseBlockEnv", () => {
   it("gives a block without an env prop no variables", () => {
@@ -101,5 +113,171 @@ describe("exportLines", () => {
   it("writes one export per variable, in order", () => {
     expect(exportLines({ A: "1", B: "it's" })).toBe("export A='1'\nexport B='it'\\''s'")
     expect(shellQuote("")).toBe("''")
+  })
+})
+
+describe("a word of a command a person pastes", () => {
+  /** The shells installed here: sh always, and bash, zsh, dash and ksh when there. */
+  const SHELLS = ["sh", "bash", "zsh", "dash", "ksh"].filter(
+    (shell) => spawnSync("sh", ["-c", `command -v ${shell}`]).status === 0,
+  )
+  /** Each printable ASCII character but the letters and digits. */
+  const PUNCTUATION = Array.from({ length: 0x7f - 0x20 }, (_, i) =>
+    String.fromCharCode(0x20 + i),
+  ).filter((c) => !/[A-Za-z0-9]/.test(c))
+  const BARE = new Set("_@%+=:,./-")
+
+  /**
+   * Each argument a command line passes, run by `shell` in a fresh folder
+   * that is its HOME too, with a stub `args` on PATH printing each argument
+   * NUL-ended, and the files the line left there: none, but a file the
+   * globs could match.
+   */
+  const run = (shell: string, words: ReadonlyArray<string>) => {
+    const home = nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), "shell-word-"))
+    try {
+      const bin = nodePath.join(home, ".bin")
+      nodeFs.mkdirSync(bin)
+      nodeFs.writeFileSync(nodePath.join(bin, "args"), `#!/bin/sh\nprintf '%s\\0' "$@"\n`, {
+        mode: 0o755,
+      })
+      // What `*`, `?`, `[a]*` and `{a,b}` would match, were they bare.
+      nodeFs.writeFileSync(nodePath.join(home, "a-glob-target"), "")
+      const proc = spawnSync(shell, ["-c", `args ${words.join(" ")}`], {
+        cwd: home,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home },
+      })
+      return {
+        args: proc.stdout.split("\0").slice(0, -1),
+        status: proc.status,
+        left: nodeFs.readdirSync(home).filter((name) => ![".bin", "a-glob-target"].includes(name)),
+        home,
+      }
+    } finally {
+      nodeFs.rmSync(home, { recursive: true, force: true })
+    }
+  }
+
+  it("leaves bare only letters, digits and _ @ % + = : , . / -, and = only past the start", () => {
+    for (const c of PUNCTUATION) {
+      const word = `a${c}b`
+      expect([c, shellWord(word)]).toEqual([c, BARE.has(c) ? word : shellQuote(word)])
+    }
+    expect(shellWord("=ls")).toBe("'=ls'")
+    expect(shellWord("a=ls")).toBe("a=ls")
+    expect(shellWord("")).toBe("''")
+    expect(shellWord("ünïcode")).toBe("'ünïcode'")
+  })
+
+  // Each shell installed starts once: up to five processes, slower on a loaded machine.
+  it("passes each word to the program exactly in every shell, running nothing it holds", () => {
+    const words = [
+      ...PUNCTUATION.flatMap((c) => [`a${c}b`, `${c}a`, c]),
+      "=ls",
+      "*",
+      "a*",
+      "[a]*",
+      "{a,b}",
+      "~",
+      "~/x",
+      "~root",
+      "$HOME",
+      "a;touch semicolon",
+      "$(touch dollar)",
+      "`touch backtick`",
+      "a|touch pipe",
+      "a&touch amp",
+      "a>redirect",
+      "it's",
+      "line one\nline two",
+      "",
+    ]
+    for (const shell of SHELLS) {
+      const ran = run(shell, words.map(shellWord))
+      expect({ shell, ...ran, home: undefined }).toEqual({
+        shell,
+        args: words,
+        status: 0,
+        left: [],
+        home: undefined,
+      })
+    }
+  }, 30_000)
+
+  // Each shell installed starts once: up to five processes, slower on a loaded machine.
+  it("keeps a path's leading ~/ bare, so each shell expands it, quotes the rest, and quotes any other ~", () => {
+    const cases: ReadonlyArray<readonly [string, string, (home: string) => string]> = [
+      ["~/client.json", "~/client.json", (home) => `${home}/client.json`],
+      [
+        "~/Downloads/client_secret (1).json",
+        "~/'Downloads/client_secret (1).json'",
+        (home) => `${home}/Downloads/client_secret (1).json`,
+      ],
+      ["~/x;touch path", "~/'x;touch path'", (home) => `${home}/x;touch path`],
+      ["~/=ls", "~/'=ls'", (home) => `${home}/=ls`],
+      ["~/", "~/", (home) => `${home}/`],
+      ["~", "'~'", () => "~"],
+      ["~user/x", "'~user/x'", () => "~user/x"],
+      ["~1", "'~1'", () => "~1"],
+      ["~+/x", "'~+/x'", () => "~+/x"],
+      ["x~/y", "'x~/y'", () => "x~/y"],
+      ["/keys/client.json", "/keys/client.json", () => "/keys/client.json"],
+      ["=ls", "'=ls'", () => "=ls"],
+    ]
+    for (const [path, written] of cases) expect([path, shellPath(path)]).toEqual([path, written])
+    for (const shell of SHELLS) {
+      const ran = run(
+        shell,
+        cases.map(([path]) => shellPath(path)),
+      )
+      expect({ shell, args: ran.args, status: ran.status, left: ran.left }).toEqual({
+        shell,
+        args: cases.map(([, , expanded]) => expanded(ran.home)),
+        status: 0,
+        left: [],
+      })
+    }
+  }, 30_000)
+
+  it("refuses a control, format or default-ignorable character, and a line break but where it is text", () => {
+    for (const c of [
+      "\x01",
+      "\x05",
+      "\x1b",
+      "\x7f",
+      "\x85",
+      "\t",
+      "\r",
+      "\n",
+      "\u202e",
+      "\u200b",
+      "\ufeff",
+      "\ufe0f",
+      "\u034f",
+      "\u{e0041}",
+    ])
+      expect([c.codePointAt(0), unsafeShellWord(`a${c}b`)]).toEqual([
+        c.codePointAt(0),
+        expect.stringContaining(
+          `U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}`,
+        ),
+      ])
+    expect(unsafeShellWord("/x\x01touch MARKER;\x05")).toContain(
+      "U+0001, a control or invisible character",
+    )
+    expect(unsafeShellWord("line one\nline two", { lines: true })).toBeUndefined()
+    expect(unsafeShellWord("line one\r\nline two", { lines: true })).toContain("U+000D")
+    expect(unsafeShellWord("tab\there", { lines: true })).toContain("U+0009")
+    for (const fine of ["~/Downloads/client (1).json", "ünïcode 日本", "⚠", "it's", ""])
+      expect([fine, unsafeShellWord(fine)]).toEqual([fine, undefined])
+  })
+
+  it("refuses a word over MAX_SHELL_WORD characters, and takes one that long", () => {
+    expect(unsafeShellWord("a".repeat(MAX_SHELL_WORD))).toBeUndefined()
+    expect(unsafeShellWord("a".repeat(MAX_SHELL_WORD + 1))).toBe(
+      `it is ${MAX_SHELL_WORD + 1} characters long, over the ${MAX_SHELL_WORD} a command copied by hand takes`,
+    )
   })
 })
