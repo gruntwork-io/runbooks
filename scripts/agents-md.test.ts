@@ -26,6 +26,8 @@
  * README.md and the docs pages (the site's and each block's `docs.mdx`)
  * name only recipes the justfile has, by the same rule. Their paths and
  * file names are often a runbook's or a reader's, so they are not checked.
+ * The rule reads all code, so English in code that reads as `just <word>`
+ * (`just in time`, `echo just kidding`) fails it: rephrase it.
  */
 import { describe, expect, it } from "bun:test"
 import { existsSync, readFileSync, statSync } from "node:fs"
@@ -77,7 +79,10 @@ const ignoredIn = (root: string, file: string) =>
 const recipeProblemsOf = (code: string, recipes: ReadonlySet<string>): ReadonlyArray<string> =>
   Array.from(code.matchAll(/(?:^|[\s;&|(])just\s+([A-Za-z_][\w-]*)/gu), ([, recipe = ""]) => recipe)
     .filter((recipe) => !recipes.has(recipe))
-    .map((recipe) => `\`just ${recipe}\`: the justfile has no recipe ${recipe} (\`just --list\`)`)
+    .map(
+      (recipe) =>
+        `\`just ${recipe}\`: the justfile has no recipe ${recipe} (\`just --list\`); English in code that reads as \`just <word>\` fails too: rephrase it`,
+    )
 
 /**
  * Each problem with `markdown`: a path that is not under `root` and git does
