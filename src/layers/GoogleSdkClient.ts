@@ -737,6 +737,20 @@ export function describeCredentialFailure(
 }
 
 /**
+ * Why a request sent as the signed-in user failed. An expired sign-in says
+ * how to sign in again, rather than `invalid_grant`.
+ */
+export function sendFailureMessage(err: unknown, creds: GoogleCredentialRef, url: string): string {
+  const described = describeCredentialFailure(
+    err,
+    creds.kind === "service_account" || creds.kind === "access_token" ? creds.kind : "adc",
+  )
+  return described
+    ? `${described} Then authenticate again in the block that signed you in.`
+    : `Couldn't send the request to ${new URL(url).hostname}: ${errorMessage(err)}`
+}
+
+/**
  * Turn a failed `projects.get` into a verdict.
  *
  * Only an answer that names THIS project as missing or forbidden counts as
@@ -1164,10 +1178,7 @@ const impl: GoogleClientShape = {
         return sendHttp(request, headers)
       },
       catch: (err) =>
-        new GoogleAuthError({
-          message: `Couldn't send the request to ${new URL(request.url).hostname}: ${errorMessage(err)}`,
-          cause: err,
-        }),
+        new GoogleAuthError({ message: sendFailureMessage(err, creds, request.url), cause: err }),
     }),
 }
 
