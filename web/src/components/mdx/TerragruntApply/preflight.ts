@@ -81,3 +81,28 @@ export function verdictOf(state: PreflightState): "go" | "stop" | "ask" | "pendi
       return "go"
   }
 }
+
+/** Where the preflight is, as the first step of a run. */
+export interface PreflightStep {
+  readonly kind: "idle" | "running" | "passed" | "warn" | "failed"
+  /** What it checked or found, shown on hover. */
+  readonly detail?: string | undefined
+}
+
+/** Where the preflight is, as the first of a run's steps, with what it checked for the step's hover. */
+export function preflightStep(state: PreflightState): PreflightStep {
+  const verdict = verdictOf(state)
+  if (verdict === "pending") return { kind: state.kind === "running" ? "running" : "idle" }
+  if (state.kind !== "ready") return { kind: "failed" }
+  const tools = state.tools.map((tool) => `${tool.command} ${tool.version ?? ""}`.trim())
+  const checks = state.results.length
+  const detail = [
+    checks > 0 ? `${checks === 1 ? "1 check" : `${checks} checks`} passed` : "Passed",
+    tools.length > 0 ? `with ${tools.join(" and ")}` : "",
+  ]
+    .filter(Boolean)
+    .join(", ")
+  return verdict === "go"
+    ? { kind: "passed", detail }
+    : { kind: verdict === "ask" ? "warn" : "failed" }
+}

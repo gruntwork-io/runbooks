@@ -7,10 +7,7 @@ const AT = "2026-11-10T12:00:00.000Z"
 describe("RunLog", () => {
   it("opens while a run goes, before its first line", () => {
     render(<RunLog blockId="group" log={[]} status="running" />)
-    expect(screen.getByRole("button", { name: "View Logs" })).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    )
+    expect(screen.getByRole("button", { name: /^Logs/ })).toHaveAttribute("aria-expanded", "true")
     expect(screen.getByText("Running...")).toBeInTheDocument()
   })
 

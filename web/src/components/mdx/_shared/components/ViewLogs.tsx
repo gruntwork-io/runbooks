@@ -131,9 +131,22 @@ interface ViewLogsProps {
   blockId: string
   /** Absolute path to the on-disk log file, when one is available (e.g. desktop runs). */
   logFilePath?: string | null
+  /**
+   * "terminal" draws the bar dark too, as one console panel with a line
+   * count, so the logs never read as part of the block's own content.
+   */
+  tone?: "default" | "terminal"
 }
 
-export function ViewLogs({ logs, status, autoOpen = false, blockId, logFilePath }: ViewLogsProps) {
+export function ViewLogs({
+  logs,
+  status,
+  autoOpen = false,
+  blockId,
+  logFilePath,
+  tone = "default",
+}: ViewLogsProps) {
+  const terminal = tone === "terminal"
   const [showLogs, setShowLogs] = useState(autoOpen)
   // Whether the logs are blown up into a full-screen overlay.
   const [maximized, setMaximized] = useState(false)
@@ -392,11 +405,22 @@ export function ViewLogs({ logs, status, autoOpen = false, blockId, logFilePath 
         e.preventDefault()
         closeSearch(true)
       }}
-      className="border border-border rounded-sm"
+      className={
+        terminal
+          ? "overflow-hidden rounded-md border border-gray-700 bg-gray-900 [&>div.border-t]:border-gray-700 [&>div>div.border-t]:border-gray-700"
+          : "border border-border rounded-sm"
+      }
     >
       {/* Toggle button with Copy/Download actions. The toggle is as tall as
           the actions, so the bar doesn't grow when they appear. */}
-      <div className="flex items-center justify-between px-3 py-2 hover:bg-accent transition-colors">
+      <div
+        className={cn(
+          "flex items-center justify-between px-3 py-2 transition-colors",
+          terminal
+            ? "bg-gray-800 hover:bg-gray-700/70 [&_[data-slot=button]]:text-gray-400 [&_[data-slot=button]:hover]:bg-gray-700 [&_[data-slot=button]:hover]:text-gray-100"
+            : "hover:bg-accent",
+        )}
+      >
         <button
           type="button"
           aria-expanded={showLogs}
@@ -407,12 +431,30 @@ export function ViewLogs({ logs, status, autoOpen = false, blockId, logFilePath 
           className="flex items-center gap-2 text-left cursor-pointer flex-1 min-h-6"
         >
           {showLogs ? (
-            <ChevronDown className="size-4 text-muted-foreground" />
+            <ChevronDown
+              className={cn("size-4", terminal ? "text-gray-400" : "text-muted-foreground")}
+            />
           ) : (
-            <ChevronRight className="size-4 text-muted-foreground" />
+            <ChevronRight
+              className={cn("size-4", terminal ? "text-gray-400" : "text-muted-foreground")}
+            />
           )}
-          <SquareTerminal className="size-4 text-muted-foreground" />
-          <span className="text-sm text-foreground">View Logs</span>
+          <SquareTerminal
+            className={cn("size-4", terminal ? "text-gray-400" : "text-muted-foreground")}
+          />
+          {terminal ? (
+            <span className="whitespace-nowrap text-sm">
+              <span className="font-medium text-gray-100">Logs</span>
+              {logs.length > 0 && (
+                <span className="text-gray-400">
+                  {" "}
+                  · {logs.length} {logs.length === 1 ? "line" : "lines"}
+                </span>
+              )}
+            </span>
+          ) : (
+            <span className="whitespace-nowrap text-sm text-foreground">View Logs</span>
+          )}
         </button>
 
         {/* Action buttons. The copy-path button appears whenever an on-disk
