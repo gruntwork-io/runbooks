@@ -316,8 +316,10 @@ jobs:
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
     # app-package's fetch-boilerplate and fetch-plugins ask for each file up
-    # to 4 times, 5 minutes a try, and electron-builder's Electron download
-    # and apt have no time limit of their own.
+    # to 4 times, 5 minutes a try. electron-builder asks for Electron up to
+    # 4 times, 10 minutes a try, again on a 5xx or the CDN's 618, so the job
+    # needs no retry of its own as E2E Tests' install.js does. apt has no
+    # time limit of its own.
     timeout-minutes: 40
     steps:
       - name: Checkout code
