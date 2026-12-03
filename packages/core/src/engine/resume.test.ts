@@ -2763,6 +2763,42 @@ describe("a launch", () => {
     expect(found).toEqual({ agents: saved, launch: "NothingToResume", open: [[saved, "agent"]] })
   })
 
+  it("resumes neither the session a reset is replacing, which closes once the reset's opened, nor the one the reset is opening", async () => {
+    const on = machine(FORM)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const shown = (yield* launched({ path: RUNBOOK, launchedFrom: "/work/infra" })).session
+        // The reset waits to save its new session's row: the folder's last session is the one it replaces.
+        const savingRow = makeHold()
+        const savingEvent = makeHold()
+        on.database.holding.set("putSession", savingRow)
+        const resetting = yield* Effect.forkChild(engine.resetSession({ session: shown }))
+        yield* Deferred.await(savingRow.reached)
+        on.database.holding.delete("putSession")
+        const whileReplaced = sessionOf(yield* launch({ launchedFrom: "/work/infra" }))
+        // Then in its first saved event: its row is saved, so it is the folder's last session.
+        on.database.holding.set("putEvent", savingEvent)
+        yield* Deferred.succeed(savingRow.release, undefined)
+        yield* Deferred.await(savingEvent.reached)
+        on.database.holding.delete("putEvent")
+        const whileOpening = sessionOf(yield* launch({ launchedFrom: "/work/infra" }))
+        yield* Deferred.succeed(savingEvent.release, undefined)
+        const reset = yield* Fiber.join(resetting)
+        return {
+          whileReplaced,
+          whileOpening,
+          reset: reset._tag === "Opened" ? reset.session.session : reset._tag,
+          open: (yield* engine.listSessions).map(({ session }): string => session),
+        }
+      }),
+    )
+    expect(found.whileReplaced).toBe("NothingToResume")
+    expect(found.whileOpening).toBe("NothingToResume")
+    expect(found.open).toEqual([found.reset])
+  })
+
   it("shows the welcome screen when the session's runbook is gone, or the database can't say, warning why", async () => {
     const on = machine(FORM)
     const first = await start(
