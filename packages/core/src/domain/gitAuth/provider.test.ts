@@ -1361,7 +1361,7 @@ describe("a host typed at the host level", () => {
     const refused = {
       first: [
         "invalidParams",
-        "Sign-in with GitHub isn't set up for ghes.acme.dev: it needs the client ID of an OAuth app registered on that instance, and the block's oauthClientId gives none for ghes.acme.dev. Use a personal access token or 'gh auth login --hostname ghes.acme.dev' instead.",
+        "Sign-in with GitHub isn't set up for ghes.acme.dev: it needs the client ID of an OAuth app registered on that instance, and the block's oauthClientId gives none for ghes.acme.dev. Use a personal access token instead, or run: gh auth login --hostname ghes.acme.dev",
       ],
       started: [],
     }

@@ -499,6 +499,15 @@ describe("resolveOAuthClientId", () => {
     expect(msg).toContain(`gh auth login --hostname ${GHES}`)
     expect(msg.toLowerCase()).toContain("personal access token")
   })
+
+  it("oauthUnavailableMessage ends with gh's command, the host quoted as a shell needs it, and names none it can't paste", () => {
+    expect(oauthUnavailableMessage("[::1]:8443")).toMatch(
+      / Use a personal access token instead, or run: gh auth login --hostname '\[::1\]:8443'$/,
+    )
+    const unsafe = oauthUnavailableMessage("ghes\x1b[2J.example")
+    expect(unsafe).toMatch(/ Use a personal access token instead\.$/)
+    expect(unsafe).not.toContain("gh auth login")
+  })
 })
 
 // ---------------------------------------------------------------------------

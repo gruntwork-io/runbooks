@@ -56,6 +56,7 @@ import { methodTab } from "@runbooks/core/credential/methodTab"
 import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
 import { parseValueTemplate } from "@runbooks/core/document/valueTemplate"
 import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
+import { shellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { ENV_PREFIX_PATTERN } from "@runbooks/core/domain/env-prefix"
 import {
   DEFAULT_GITHUB_HOST,
@@ -650,10 +651,12 @@ export const instruction = (p: GitAuthProps): ReadonlyArray<InstructionStep> => 
           {
             kind: "code" as const,
             language: "bash",
+            // The host passed the props check's URL parse, so it holds no control or
+            // invisible character; only an IPv6 address's brackets need quotes.
             code:
               glabHost === undefined || at === ""
                 ? "glab auth login"
-                : `glab auth login --hostname ${glabHost}`,
+                : `glab auth login --hostname ${shellWord(glabHost)}`,
           },
         ]
       : []),

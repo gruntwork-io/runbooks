@@ -347,6 +347,23 @@ describe("VcsCredentialsLive — glab token binding in the GitLab CLI leg", () =
     expect([corp.outcome, dotcom.outcome]).toEqual(["valid", "absent"])
     expect(validated).toEqual(["http://git.corp.example glpat-corp"])
   })
+  it("ends glab's expired-token remediation with its command, the host quoted as a shell needs it", async () => {
+    const harness = makeHarness({
+      env: { HOME: "/home/u" },
+      files: {
+        [CONFIG]:
+          'hosts:\n    "[::1]:8443":\n        token: !!null abc123\n        is_oauth2: "true"\n        oauth2_expiry_date: 2000-01-02 15:04:05 -0700 MST\n',
+      },
+      // `glab auth status`, which refreshes the token, fails.
+      respond: respondWith({ "glab auth": () => ({ lines: [], exitCode: 1 }) }),
+    })
+    const stale = await harness.use((vcs) => vcs.detectGitLabCli("https://[::1]:8443"))
+    expect(stale).toMatchObject({
+      outcome: "invalid",
+      error:
+        "GitLab CLI token for [::1]:8443 has expired. To refresh it, run: glab auth login --hostname '[::1]:8443'",
+    })
+  })
 })
 
 describe("VcsCredentialsLive — cliStatus", () => {
