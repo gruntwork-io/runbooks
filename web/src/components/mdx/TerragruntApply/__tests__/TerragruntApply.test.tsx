@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { useEffect, useRef } from "react"
 import { TestWrapper } from "@/test/test-utils"
 import { useRunbookContext } from "@/contexts/useRunbook"
@@ -385,6 +385,26 @@ describe("TerragruntApply", () => {
       expect(await screen.findByText("Every unit matches the stack.")).toBeInTheDocument()
       expect(ctx!.blockOutputs["apply_budget"]!.values.group__group_id).toBe("g-123")
       expect(screen.getByRole("region", { name: "Outputs by unit" })).toBeInTheDocument()
+    })
+
+    it("plans every unit again after a stop, in the same panels", async () => {
+      preflight = {
+        kind: "unpushed",
+        tools: TOOLS,
+        message: "The clone has a change that isn't pushed.",
+      }
+      renderStack()
+      await signIn()
+      fireEvent.click(await screen.findByRole("button", { name: "Plan" }))
+      expect(await screen.findByText("Push the changes first")).toBeInTheDocument()
+      expect(calls("terragrunt-apply:plan")).toHaveLength(0)
+
+      preflight = { kind: "ready", tools: TOOLS, inputs: {} }
+      fireEvent.click(screen.getByRole("button", { name: "Plan every unit again" }))
+      await waitFor(() => expect(calls("terragrunt-apply:plan")).toHaveLength(2))
+      const group = screen.getByTestId("unit-group")
+      expect(await within(group).findByText(/Plan: 1 to create/)).toBeInTheDocument()
+      expect(within(group).getByRole("button", { name: "Apply" })).toBeInTheDocument()
     })
 
     it("says what went wrong when the stack doesn't generate", async () => {
