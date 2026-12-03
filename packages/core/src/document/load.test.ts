@@ -4,6 +4,7 @@ import { Effect, Schema } from "effect"
 import { RunbookPath } from "@runbooks/blocks-core/contract"
 import { FileNotFoundError } from "../errors/index.ts"
 import { FileSystem } from "../services/FileSystem.ts"
+import { errorsOf } from "../test-utils/blockNode.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { configErrors, type ParseResult, type RunbookDocument } from "./document.ts"
@@ -150,12 +151,12 @@ describe("loadRunbook", () => {
       "/rb/scripts/ok.sh": "echo ok\n",
     })
     if (result._tag === "Invalid") throw new Error("refused")
-    expect(result.document.blocks.map((b) => [b.idAsWritten, b.errors.map((e) => e.code)])).toEqual(
-      [
-        ["missing", ["badFile"]],
-        ["working", []],
-      ],
-    )
+    expect(
+      result.document.blocks.map((b) => [b.idAsWritten, errorsOf(b).map((e) => e.code)]),
+    ).toEqual([
+      ["missing", ["badFile"]],
+      ["working", []],
+    ])
     expect(fileHashes(result.document)).toEqual([
       ["scripts/ok.sh", fileHash(Buffer.from("echo ok\n"))],
     ])
@@ -304,7 +305,7 @@ describe("parseRunbook, given a path the loader could not use", () => {
       new Map([[toPath(path), fact]]),
     )
     if (result._tag === "Invalid") throw new Error("refused")
-    const errors = result.document.blocks[0]?.errors ?? []
+    const errors = errorsOf(result.document.blocks[0])
     expect(errors.map((e) => [e.code, e.location.prop])).toEqual([["badFile", "path"]])
     for (const part of parts) expect(errors[0]?.message).toContain(part)
     expect(fileHashes(result.document)).toEqual([])
@@ -319,7 +320,7 @@ describe("parseRunbook without the files", () => {
       appVersion: "0.31.0",
     })
     if (result._tag === "Invalid") throw new Error("refused")
-    expect(result.document.blocks[0]?.errors.map((e) => e.message)).toEqual([
+    expect(errorsOf(result.document.blocks[0]).map((e) => e.message)).toEqual([
       '`path` on <Run id="a"> names a.sh, which was not read. Load the runbook with loadRunbook, which reads the files its blocks name.',
     ])
     expect(fileHashes(result.document)).toEqual([])
@@ -391,7 +392,7 @@ describe("a block whose files name further files", () => {
     if (result._tag === "Invalid") throw new Error(result.errors.map((e) => e.message).join("\n"))
     const [node] = result.document.blocks
     // A further file's template references are checked as the block's own files' are.
-    expect(node?.errors.map((e) => e.message)).toEqual([
+    expect(errorsOf(node).map((e) => e.message)).toEqual([
       'shared/b.txt, a file <Bundle id="b"> names, reads {{ .outputs.b.x }}, and <Bundle id="b"> doesn\'t declare `x`. It declares no outputs.',
     ])
     expect(node?.files.map(String)).toEqual(["main", "shared", "deep"])
@@ -428,7 +429,7 @@ describe("a block whose files name further files", () => {
       { "/rb/hooks": "/rb/.git/hooks" },
     )
     if (result._tag === "Invalid") throw new Error(result.errors.map((e) => e.message).join("\n"))
-    expect(result.document.blocks[0]?.errors.map((e) => [e.code, e.message])).toEqual([
+    expect(errorsOf(result.document.blocks[0]).map((e) => [e.code, e.message])).toEqual([
       [
         "badFile",
         "<Bundle id=\"b\"> names ../outside, which is outside the runbook's folder. A block can only name files in its runbook's folder.",

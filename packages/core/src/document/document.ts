@@ -264,62 +264,6 @@ export type Edge = typeof Edge.Type
 // Nodes
 // ---------------------------------------------------------------------------
 
-/** One block as written, with its props decoded. */
-export const BlockNode = Schema.Struct({
-  /** Index in `RunbookDocument.blocks`; the tree's `block` nodes point here. */
-  index: Schema.Int,
-  /** The tag as written. An alias's tag differs from `block`. */
-  tag: Schema.String,
-  /** The registry block the tag resolves to. */
-  block: Schema.String,
-  class: BlockClass,
-  /** Absent only for a display block written without one. */
-  id: Schema.optionalKey(BlockId),
-  /** The id as the author wrote it, for messages. */
-  idAsWritten: Schema.optionalKey(Schema.String),
-  /**
-   * Decoded with the block's own schema, alias locks applied. Typed through
-   * the registry. Undefined when they don't decode, which `errors` says.
-   */
-  props: Schema.Unknown,
-  shared: SharedProps,
-  /**
-   * The inputs its run is given that its templates read
-   * (`{{ .inputs.<path> }}`), each once, in the order written: a field's
-   * name, or a map field's name and key (`tags.env`). They come from its own
-   * props and `env`, not from a script (`ScriptSource`), and not from a
-   * `title`, a `description` or a prop its block only shows (`ShownProps`),
-   * which are shown, not given to the run.
-   */
-  inputs: Schema.Array(Schema.String),
-  /**
-   * For a form that is a task's own (a form block in the task's markdown
-   * children): the task's index. Its values are the task's, so it is no
-   * progress step and has no Submit: the task's run is what uses them.
-   */
-  nestedIn: Schema.optionalKey(Schema.Int),
-  /**
-   * When it, and every block written inside it, shows: a display block's
-   * `showWhen` of its props, or a task's `showWhenBlock`. Absent: always.
-   * The block it names is checked as any reference is, and makes no edge.
-   */
-  showWhen: Schema.optionalKey(ShowCondition),
-  span: Span,
-  /**
-   * Each file and folder in the runbook's folder the block names, in the
-   * order the parser read them: its `runbookFiles`, then its
-   * `runbookFilesFrom`. None when its props don't decode. The document's
-   * hash covers each.
-   */
-  files: Schema.Array(RunbookPath),
-  /**
-   * The configuration errors in this block, in file order, each with a code
-   * from `BlockErrorCode`. A block with any is `Misconfigured` and never runs.
-   */
-  errors: Schema.Array(ConfigError),
-})
-export type BlockNode = typeof BlockNode.Type
-
 /**
  * A registry block of class `C`, with the class beside it, so a node's
  * `class` narrows its `block`. The parser takes any registry, so a node
@@ -394,6 +338,9 @@ export type MisconfiguredNode<C extends BlockClass = BlockClass> = NodeFields &
     readonly errors: Arr.NonEmptyReadonlyArray<ConfigError>
   }
 
+/** One block as written: configured, or misconfigured. */
+export type BlockNode = ConfiguredNode | MisconfiguredNode
+
 /** The `runbooks:` front matter and anything else the author put there. */
 export const FrontMatter = Schema.Struct({
   /** A version range the app must satisfy: ">= 0.31". */
@@ -406,19 +353,18 @@ export type FrontMatter = typeof FrontMatter.Type
 // The document
 // ---------------------------------------------------------------------------
 
-export const RunbookDocument = Schema.Struct({
+export interface RunbookDocument {
   /** The runbook file. */
-  file: Schema.String,
-  frontMatter: FrontMatter,
+  readonly file: string
+  readonly frontMatter: FrontMatter
   /** The mdast root, blocks replaced by `block` nodes. */
-  tree: TreeNode,
+  readonly tree: TreeNode
   /** Every block, in document order. */
-  blocks: Schema.Array(BlockNode),
-  edges: Schema.Array(Edge),
-  hash: DocumentHash,
-  warnings: Schema.Array(ConfigWarning),
-})
-export type RunbookDocument = typeof RunbookDocument.Type
+  readonly blocks: ReadonlyArray<BlockNode>
+  readonly edges: ReadonlyArray<Edge>
+  readonly hash: DocumentHash
+  readonly warnings: ReadonlyArray<ConfigWarning>
+}
 
 /**
  * What parsing returns. A runbook with an error whose code is in
@@ -454,5 +400,7 @@ export type ParseResult =
 export function configErrors(result: ParseResult): ReadonlyArray<ConfigError> {
   if (result._tag === "Invalid") return result.errors
   const { document } = result
-  return document.blocks.flatMap((node) => node.errors).sort(byPlace(document.file))
+  return document.blocks
+    .flatMap((node) => (node._tag === "Misconfigured" ? node.errors : []))
+    .sort(byPlace(document.file))
 }
