@@ -190,7 +190,7 @@ export function RemovedUnits({ removed }: { removed: readonly string[] }) {
           </span>
         ))}
         , so the block removed{" "}
-        {removed.length === 1 ? "its generated folder" : "their generated folders"}.
+        {removed.length === 1 ? "its generated folder" : "their generated folders"}.{" "}
         {removed.length === 1 ? "Its resources" : "Their resources"} still exist, and are still in
         state. Destroy a unit's resources before taking it out of a stack, or move them to a unit
         that keeps them.
