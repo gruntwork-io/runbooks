@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { execFileSync } from "node:child_process"
 import * as nodeFs from "node:fs"
 import * as fsPromises from "node:fs/promises"
 import * as os from "node:os"
 import * as nodePath from "node:path"
 import { Effect, Option, Predicate, Result, Stream } from "effect"
+import { passedBound } from "@runbooks/core/domain/git/cloneBounds"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
 import { fileSystemContract } from "@runbooks/core/test-utils/fileSystemContract"
 import {
@@ -480,5 +482,42 @@ describe("folderUse", () => {
       lstat: (p) => (p.endsWith("a") ? Promise.reject(new Error("ENOENT")) : reader.lstat(p)),
     }
     expect(await folderUse("/root", NO_BOUND, going)).toEqual({ bytes: 0, entries: 2 })
+  })
+})
+
+describe("folderUse, under a path longer than the system opens", () => {
+  /**
+   * A folder in `top` holding `levels` folders of `name`, one in the next,
+   * and in the last a file of `bytes` bytes. It is made from the bottom up,
+   * each folder moved into a new one by short paths, as no call can open
+   * the whole path.
+   */
+  const deepTree = (top: string, name: string, levels: number, bytes: number) => {
+    let made = nodePath.join(top, "0")
+    nodeFs.mkdirSync(made)
+    nodeFs.writeFileSync(nodePath.join(made, "big"), Buffer.alloc(bytes))
+    for (let level = 1; level <= levels; level++) {
+      const next = nodePath.join(top, String(level))
+      nodeFs.mkdirSync(next)
+      nodeFs.renameSync(made, nodePath.join(next, name))
+      made = next
+    }
+    return made
+  }
+
+  it("says the folder is past a bound, as what is under it can't be measured", async () => {
+    // 25 folders of 200 characters: past the longest path Linux (4,096) and macOS (1,024) open.
+    const top = nodePath.join(root, "deep")
+    nodeFs.mkdirSync(top)
+    try {
+      const deep = deepTree(top, "d".repeat(200), 25, 4_096)
+      const passed = await Effect.runPromise(
+        passedBound(deep).pipe(Effect.provide(NodeFileSystemLive)),
+      )
+      expect(Option.isSome(passed)).toBe(true)
+    } finally {
+      // rm walks the tree a folder at a time, where Node's rmSync opens each whole path.
+      execFileSync("rm", ["-rf", top])
+    }
   })
 })
