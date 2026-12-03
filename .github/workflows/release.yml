@@ -128,10 +128,9 @@ jobs:
           # Signing must leave the plugin binaries as their release signed
           # them (mac.signIgnore), or their pinned hashes no longer match.
           just check-plugins darwin-arm64 out/mac-arm64/Runbooks.app/Contents/Resources/bin
-          # The signed CLI renders with the boilerplate CLI and the WASM
+          # The signed CLI finds the boilerplate CLI, the WASM and the plugins
           # beside it. The runner is arm64, so only this pass's CLI runs here.
-          out/mac-arm64/Runbooks.app/Contents/Resources/bin/runbooks-test test \
-            blocks/template/testdata/generate blocks/template-inline/testdata/preview
+          just check-packaged-cli out/mac-arm64/Runbooks.app/Contents/Resources/bin
 
           # Preserve the arm64 auto-update manifest: the x64 pass below rewrites
           # latest-mac.yml from scratch with only its own artifacts (electron-
@@ -223,11 +222,9 @@ jobs:
       - name: Check the packaged plugins
         run: just check-plugins linux-amd64 out/linux-unpacked/resources/bin
 
-      # It renders with the boilerplate CLI and the WASM beside it.
+      # It finds the boilerplate CLI, the WASM and the plugins beside it.
       - name: Check the packaged CLI
-        run: >-
-          out/linux-unpacked/resources/bin/runbooks-test test
-          blocks/template/testdata/generate blocks/template-inline/testdata/preview
+        run: just check-packaged-cli out/linux-unpacked/resources/bin
 
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -284,12 +281,10 @@ jobs:
         shell: bash
         run: just check-plugins windows-amd64 out/win-unpacked/resources/bin
 
-      # It renders with the boilerplate CLI and the WASM beside it.
+      # It finds the boilerplate CLI, the WASM and the plugins beside it.
       - name: Check the packaged CLI
         shell: bash
-        run: >-
-          out/win-unpacked/resources/bin/runbooks-test.exe test
-          blocks/template/testdata/generate blocks/template-inline/testdata/preview
+        run: just check-packaged-cli out/win-unpacked/resources/bin
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

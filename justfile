@@ -247,6 +247,21 @@ app-build:
 cli-build $target_os="" $target_arch="":
     mise x bun -- bun scripts/cli/compile.ts ${target_os:+--os "$target_os"} ${target_arch:+--arch "$target_arch"}
 
+# The compiled CLI's file name in a bin folder (cli-build).
+runbooks_test := "runbooks-test" + if os() == "windows" { ".exe" } else { "" }
+
+# Run a packaged app's `runbooks`, runbooks-test in its bin folder (bin_dir,
+# such as out/linux-unpacked/resources/bin), on fixtures that need what the
+# package holds beside it: Template's and TemplateInline's render with the
+# boilerplate CLI and the WASM worker, and AwsAuth's "nothing to find" runs
+# the AWS plugin, here with no AWS_ variable to find. Exits 1 when a test
+# fails. A compiled `runbooks` never signs in against the fakes.
+#
+# Run a packaged app's runbooks-test on fixtures that use its bin and wasm folders
+check-packaged-cli $bin_dir:
+    "$bin_dir/{{runbooks_test}}" test blocks/template/testdata/generate blocks/template-inline/testdata/preview
+    env $(env | sed -n 's/^\(AWS_[A-Za-z0-9_]*\)=.*/-u \1/p') "$bin_dir/{{runbooks_test}}" test --test "nothing to find" blocks/aws-auth/testdata/detect
+
 # Start the rebuilt app in dev mode, its page from Vite's dev server (HMR), under the window's CSP.
 # It fetches the vendored boilerplate first, which Template and TemplateInline render with.
 # Its arguments are the app's command line, each passed as one argument ("$@"):
