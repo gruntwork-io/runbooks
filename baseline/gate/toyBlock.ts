@@ -354,7 +354,7 @@ function count(): number {
     for (const { file, added } of outside) console.log(`${file}: ${added} added`)
     const { total, fits } = registryLines(outside)
     console.log(
-      `The toy block in ${folder} adds ${total} lines outside it; a block may add at most ${REGISTRY_LINES}.`,
+      `The toy block in ${folder} adds ${total} ${total === 1 ? "line" : "lines"} outside it; a block may add at most ${REGISTRY_LINES}.`,
     )
     return fits
   })

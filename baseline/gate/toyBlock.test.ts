@@ -85,7 +85,7 @@ describe("each toy block", () => {
     const lines = counted.stdout.toString().split("\n")
     for (const toy of TOYS)
       expect(lines).toContain(
-        `The toy block in ${toy.folder} adds ${toy.lines.length} lines outside it; a block may add at most 2.`,
+        `The toy block in ${toy.folder} adds ${toy.lines.length} ${toy.lines.length === 1 ? "line" : "lines"} outside it; a block may add at most 2.`,
       )
     const empty = mkdtempSync(path.join(tmpdir(), "toy-numstat-"))
     try {
