@@ -370,7 +370,6 @@ describe("the plugin's process", () => {
     expect(result).toEqual({ kind: "timedOut", started: 1 })
   })
 
-  // Review of rebuild/main at ea085423, finding 30.
   it("says what a plugin that stopped last wrote to standard error, as a failure quotes it", async () => {
     const stopped = (stderr: string, signal?: string) =>
       withProvider(
@@ -409,7 +408,7 @@ describe("the plugin's process", () => {
     )
   })
 
-  // Review of #865 (T1-h): what a plugin offers as its version may be anything.
+  // What a plugin offers as its version may be anything.
   it("says the plugin speaks another protocol version, quoting only a short version number", async () => {
     const said = (offered: string) =>
       withProvider({}, (provider) => failureOf(provider.describe), {
@@ -730,7 +729,7 @@ describe("the secret rules", () => {
     })
   })
 
-  // Review of #923: quoteLines cuts a line at 1,000 characters, which could cut a secret in two.
+  // quoteLines cuts a line at 1,000 characters, which could cut a secret in two.
   it("does not show what a plugin that stopped wrote, when a line's cut splits a secret it knows", async () => {
     const error = await withProvider(
       { env: answers({ values: [value("CLOUD_TOKEN", RETURNED_SECRET, { sensitive: true })] }) },
@@ -757,7 +756,7 @@ describe("the secret rules", () => {
     })
   })
 
-  // Review of #923: the transport keeps the last 64 KiB, which may start partway through a secret.
+  // The transport keeps the last 64 KiB, which may start partway through a secret.
   it("quotes no first line of standard error the transport cut, which may hold part of a secret", async () => {
     const stopped = (
       stderrCut: boolean,
@@ -808,7 +807,7 @@ describe("the secret rules", () => {
     expect(quotesNoSecret(error).kind).toBe("providerFailed")
   })
 
-  // Review of #865 (T1-h): an unknown kind is quoted in the message.
+  // An unknown kind is quoted in the message.
   it("does not show an error whose kind, one this app does not know, quotes a secret env returned", async () => {
     const error = await withProvider(
       {

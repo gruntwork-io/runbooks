@@ -32,8 +32,9 @@
  * (`baseline/props.json`), which the rebuild carries. Code names a block
  * when a string is its tag or holds `<Tag`, or a key, JSX element or export
  * is named for it. Comments and prose are not checked: "Check" and "Template"
- * are words too. blocks/index.ts, blocks/views.ts and blocks/fakes.ts hold
- * one line per block, view or fake, and nothing else (`LINES`).
+ * are words too. blocks/index.ts, blocks/views.ts, blocks/fakes.ts and
+ * blocks/inProcess.ts hold one line per block, view, fake or in-process
+ * provider, and nothing else (`LINES`).
  *
  * plugin-binary-outside-owner: no file in the packages but the transport
  * owner names a plugin binary, so nothing else can start one. A binary is
@@ -117,6 +118,14 @@ const LINES: ReadonlyMap<string, LineForm> = new Map([
       line: /^export \{ (\w+) as (\w+) \} from "\.\/([\w-]+)\/fake\.ts"$/,
       holds:
         'one line per credential provider with a fake, naming the fake in its block\'s fake.ts, `export { AWS_FAKE as aws } from "./aws-auth/fake.ts"`',
+    },
+  ],
+  [
+    "blocks/inProcess.ts",
+    {
+      line: /^export \{ (\w+) as (\w+) \} from "\.\/([\w-]+)\/inProcess\.ts"$/,
+      holds:
+        'one line per credential provider served in process, naming its forms in its block\'s inProcess.ts, `export { GIT_IN_PROCESS as git } from "./git-auth/inProcess.ts"`',
     },
   ],
 ])

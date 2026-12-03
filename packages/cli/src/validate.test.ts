@@ -298,7 +298,6 @@ describe("the runbooks command line", () => {
     })
   })
 
-  // Review of rebuild/main at ea085423, finding 27.
   it("refuses --wizard, which would read the keyboard, as a flag it does not have", async () => {
     const asked = (argv: ReadonlyArray<string>) =>
       runCliForTest(argv, { registry: TOY_REGISTRY, cwd: folder.path })
@@ -317,7 +316,6 @@ describe("the runbooks command line", () => {
     expect(help.stdout).not.toContain("--wizard")
   })
 
-  // Review of rebuild/main at ea085423, finding 28.
   it("writes a refused command line's json report from what the parser read: the command, and the flag as written", async () => {
     const asked = (argv: ReadonlyArray<string>) =>
       runCliForTest(argv, { registry: TOY_REGISTRY, cwd: folder.path })
@@ -383,7 +381,7 @@ describe("the runbooks command line", () => {
     expect(run.stdout).toContain("--output")
   })
 
-  // Review of rebuild/main at ea085423, finding 46: it said open "lands with phase 3".
+  // Before the fix, the refusal said open "lands with phase 3".
   it("fails open, which is not built yet, saying how to open a runbook instead", async () => {
     for (const argv of [["open"], ["open", "./runbook"], ["./runbook"]]) {
       const run = await runCliForTest(argv, { registry: TOY_REGISTRY, cwd: folder.path })

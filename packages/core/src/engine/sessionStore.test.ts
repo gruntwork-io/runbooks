@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { DateTime, Effect, Logger, Option, Schema } from "effect"
+import { DateTime, Deferred, Effect, Fiber, Logger, Option, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId, RunbookPath, TaskFailed } from "@runbooks/blocks-core/contract"
 import type { RunbookDocument } from "../document/document.ts"
@@ -13,6 +13,7 @@ import type { EventRow } from "../services/SessionDatabase.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { type TestCipherOptions, testCiphertext } from "../test-utils/TestSessionCipher.ts"
 import {
+  makeHold,
   type MemorySessionDatabase,
   memorySessionDatabase,
 } from "../test-utils/TestSessionDatabase.ts"
@@ -314,9 +315,10 @@ describe("saving a session", () => {
       database.failing.add(call)
     const { result, warnings } = await withStore(
       Effect.gen(function* () {
-        // The session opens all the same, its row not saved.
+        // The session opens all the same, its row not saved, and says nothing of it yet.
         const saver = yield* keep()
         const failed = yield* Effect.all([
+          Effect.flip(saver.saveRow),
           Effect.flip(saver.put(blockId("form"), values({ a: "1" }), {})),
           Effect.flip(saver.drop(blockId("form"), "values")),
           Effect.flip(saver.review({ files: [] })),
@@ -331,31 +333,34 @@ describe("saving a session", () => {
     )
     expect(result.failed.map(({ _tag, action }) => `${_tag} ${action}`)).toEqual([
       "SessionDatabaseError putSession",
+      "SessionDatabaseError putEvent",
       "SessionDatabaseError deleteEvent",
-      "SessionDatabaseError putSession",
+      "SessionDatabaseError putEvent",
       "SessionDatabaseError putSession",
       "SessionDatabaseError putSession",
       "SessionDatabaseError putSession",
       "SessionDatabaseError putSession",
     ])
     expect(result.latest).toEqual({ _tag: "None" })
-    expect(warnings).toEqual([
-      "The session store could not putSession: disk error",
-      "The session store could not latest: disk error",
-    ])
+    expect(warnings).toEqual(["The session store could not latest: disk error"])
   })
 
-  it("saves the session's row before a block's state when the database refused the row at first", async () => {
+  it("saves the session's row the database refused at first once asked again, and then a block's state", async () => {
     const database = memorySessionDatabase()
     database.failing.add("putSession")
-    await withStore(
+    const { result } = await withStore(
       Effect.gen(function* () {
         const saver = yield* keep()
         database.failing.delete("putSession")
-        yield* Effect.exit(saver.put(blockId("form"), values({ a: "1" }), {}))
+        // A state needs its session's row.
+        const before = yield* Effect.flip(saver.put(blockId("form"), values({ a: "1" }), {}))
+        yield* saver.saveRow
+        yield* saver.put(blockId("form"), values({ a: "1" }), {})
+        return before
       }),
       { database },
     )
+    expect(result).toBeInstanceOf(SessionDatabaseError)
     expect(database.sessions().map(({ id }) => id)).toEqual([ID])
     expect(database.events().map(({ block, kind }) => ({ block, kind }))).toEqual([
       { block: "form", kind: "values" },
@@ -420,6 +425,31 @@ describe("a session's name", () => {
     expect(Option.map(result.latest, ({ name, trusted }) => ({ name, trusted }))).toEqual(
       Option.some({ name: "brave-badger", trusted: Option.some(hashOf("d")) }),
     )
+  })
+
+  it("keeps a rename made while the save of the trust waits, and the trust", async () => {
+    const database = memorySessionDatabase()
+    const saving = makeHold()
+    await withStore(
+      Effect.gen(function* () {
+        const saver = yield* keep()
+        database.holding.set("putSession", saving)
+        const trusting = yield* Effect.forkChild(saver.trust(hashOf("d")))
+        yield* Deferred.await(saving.reached)
+        database.holding.delete("putSession")
+        // Started at once, the rename goes as far as it can before the trust's save ends.
+        const renaming = yield* Effect.forkChild(saver.rename("prod-deploy"), {
+          startImmediately: true,
+        })
+        yield* Deferred.succeed(saving.release, undefined)
+        yield* Fiber.join(trusting)
+        yield* Fiber.join(renaming)
+      }),
+      { database },
+    )
+    expect(database.sessions().map(({ name, trusted }) => ({ name, trusted }))).toEqual([
+      { name: "prod-deploy", trusted: Option.some(hashOf("d")) },
+    ])
   })
 
   it("says which names saved sessions have, and none when the database can't say", async () => {

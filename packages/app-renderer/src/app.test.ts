@@ -62,7 +62,7 @@ const shownWith = (bridge: EngineBridge) =>
 
 describe("what the window shows", () => {
   it("says the engine failed when it fails getting the runbook's document, instead of asking forever", async () => {
-    // As main answered a runbook 500 blockquotes deep (runbooks-reviewer on #650).
+    // As main answered a runbook 500 blockquotes deep.
     const shown = await shownWith(
       answering({
         ListSessions: (requestId) => ({

@@ -1306,6 +1306,69 @@ describe("reloading a session's runbook", () => {
     )
   })
 
+  it("reloads when the database refuses to drop what it saved of a block the runbook no longer has", async () => {
+    const database = memorySessionDatabase()
+    const kept = '<Run id="kept" command="kept" outputs={["out"]} />'
+    const result = await withEngine(
+      runbookOf(kept, '<Run id="removed" command="removed" outputs={["out"]} />'),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.run("removed")
+        database.failing.add("deleteEvent")
+        return yield* rb.save(runbookOf(kept))
+      }),
+      { scripts: SCRIPTS, database },
+    )
+    expect(result).toEqual({ _tag: "Reloaded" })
+  })
+
+  it("drops what it saved of a block the runbook no longer has on its next update, when the database refused it at the reload", async () => {
+    const database = memorySessionDatabase()
+    const kept = '<Run id="kept" command="kept" outputs={["out"]} />'
+    const left = await withEngine(
+      runbookOf(kept, '<Run id="removed" command="removed" outputs={["out"]} />'),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.run("removed")
+        database.failing.add("deleteEvent")
+        yield* rb.save(runbookOf(kept))
+        database.failing.delete("deleteEvent")
+        // An update that changes nothing of the removed block.
+        yield* rb.run("kept")
+        // Before the close, which saves again whatever came before.
+        return database.events().filter(({ block }) => block === "removed")
+      }),
+      { scripts: SCRIPTS, database },
+    )
+    expect(left).toEqual([])
+  })
+
+  it("saves a block a reload brought back again once the drop of what it saved before goes in", async () => {
+    const database = memorySessionDatabase()
+    const other = formOf("other", ["note"])
+    const both = runbookOf(formOf("back", ["region"]), other)
+    const saved = await withEngine(
+      both,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("back", { region: "eu-west-1" })
+        database.failing.add("deleteEvent")
+        yield* rb.save(other)
+        // Back while the drop of what it saved before still waits.
+        yield* rb.save(both)
+        database.failing.delete("deleteEvent")
+        // The first update drops what `back` saved, and the second saves what it holds now.
+        yield* rb.set("other", { note: "a" })
+        yield* rb.set("other", { note: "b" })
+        return database.events().some(({ block, kind }) => block === "back" && kind === "values")
+      }),
+      { database },
+    )
+    expect(saved).toBe(true)
+  })
+
   it("saves a block it keeps against the new runbook when a save against the old one ends after the reload", async () => {
     const gate = makeGate()
     const database = memorySessionDatabase()

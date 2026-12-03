@@ -384,7 +384,7 @@ describe("the MCP tools", () => {
     expect(run.indexOf(USE_IT)).toBeLessThan(run.indexOf("ahead: true"))
     expect(headless.of("wait_for_block")).toMatch(NO_WINDOW)
     expect(headless.of("wait_for_block")).toMatch(/don't wait/i)
-    // Review of #1770, round 2, finding 1: what each sentence must still say.
+    // What each sentence must still say.
     // Headless, no one but the agent answers the folder's question.
     expect(run).toMatch(/no window is open to answer, so you do/i)
     // `ahead: true` only as the agent's own answer, for any folder there.
