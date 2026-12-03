@@ -132,6 +132,11 @@ describe("Validate Release in release.yml: the released app's data folder", () =
     expect({ code, out }).toEqual({ code: 0, out: expect.stringContaining(SHA) })
   })
 
+  it("passes this checkout's contract.ts, so a change that moves the folder fails here before a release", () => {
+    const { code, out } = guard(contract)
+    expect({ code, out }).toEqual({ code: 0, out: expect.stringContaining(SHA) })
+  })
+
   it("refuses a commit whose app keeps its data in another folder, at its line, saying what to change and why", () => {
     const text = withFolder("runbooks-rebuild")
     const { code, out } = guard(text)
