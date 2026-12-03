@@ -254,16 +254,17 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     },
   },
   "AGENTS.md": {
-    why: "Names the old tree's folders, which 6.5 deletes, and the old specs baseline/ maps.",
+    why: "Names the old tree's folders, which 6.5 deletes, the old specs baseline/ maps, and the two files that read the old tree until PR2.",
     until: "6.5 PR4, docs",
     names: {
-      "cli/": 2,
+      "cli/": 3,
       "electron/": 2,
       "electron/e2e/": 1,
       "src/": 2,
       "test/": 2,
-      "web/": 3,
+      "web/": 4,
       "web/e2e/": 1,
+      "web/e2e/fixtures.ts": 1,
     },
   },
   "docs/src/content/docs/development/workflow.md": {

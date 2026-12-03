@@ -30,7 +30,7 @@ The other folders:
 | `scripts/` | The repo's checks and tools: the lint rules (`scripts/oxlint-plugin.ts`), the import graph, the docs generators, the plugin lock |
 | `plugin/` | JSON Schemas of the plugin transport and the credential protocol, shared with gruntwork-io/runbooks-plugins |
 | `resources/` | `resources/plugins.lock`, the plugin binaries' pins. `just fetch-plugins` and `just fetch-boilerplate` fetch binaries beside it (git-ignored) |
-| `testdata/` | Sample runbooks and feature demos: the baseline's fixtures |
+| `testdata/` | Sample runbooks and feature demos: the baseline's fixtures. `testdata/test-fixtures/tls/` holds the TLS tests' certificates, which `scripts/gen-tls-fixtures.sh` writes |
 | `docs/` | The docs site (Astro and Starlight, its own `docs/package.json`). It serves each block's `blocks/<name>/docs.mdx` |
 | `build/` | Icons and macOS entitlements for packaging |
 | `.more9s/rebuild.md` | The rebuild's stack index |
@@ -41,7 +41,7 @@ The other folders:
 
 These recipes build or test the old tree, alone or with the new: `just dev`, `just dev-runbook`, `just build`, `just compile-test-cli`, `just test`, `just test-unit`, `just test-web`, `just test-integration`, `just test-e2e`, `just test-e2e-run`, `just test-runbooks`, `just package`, `just package-local`.
 
-The new tree reads nothing in the old. `baseline/` names each old spec in `electron/e2e/` and `web/e2e/` with the new specs that cover it, and a comment may cite where a port came from. `scripts/source/old-tree-references.ts` fails any other old path the new tree names, outside the files it pins for 6.5's later PRs.
+Until 6.5's PR2, two files in the new tree still read the old: `e2e/look/look.ts` imports `web/e2e/fixtures.ts`, and `scripts/no-nested-node-modules.ts` names the `node_modules` folders of `web/` and `cli/`. `baseline/` names old tests and code as keys: each old spec in `electron/e2e/` and `web/e2e/` with the new specs that cover it (`baseline/gate/e2eSpecs.ts`), each old security test with the new test that ports it (`baseline/security-tests.ts`), and each behaviour the rebuild changed (`baseline/behaviour-changes.ts`). A comment may cite where a port came from. See the Conventions rule for the check.
 
 ## Tooling
 
@@ -104,7 +104,8 @@ Each rule names the check that fails when it is broken, what that check covers, 
 - The window runs its effects with `Effect.runFork`. Lint (`no-restricted-properties`) bans `Effect.runPromise` in `packages/app-renderer/`; `Effect.runSync` and `Effect.runPromiseExit` pass it, and no check covers them.
 - Classes are a closed set: a client switches over `BlockClass` exhaustively, so a fifth class fails the typecheck. Blocks are an open set.
 - No unused file, export or dependency: knip (`knip.json`). Its `entry` globs take whole folders as entry points, among them `packages/core/src/{credential,document,domain,errors,plugin,services,test-utils}/**` and `packages/platform-node/src/layers/**`. Knip reports no entry file as unused and no unused export of one, so an unused file or export there passes. A new entry point goes in `entry`.
-- No invisible character written literally: write it as an escape. `scripts/source/invisible-characters.test.ts`.
+- No invisible character written literally: write it as an escape. `scripts/source/invisible-characters.test.ts`, over every tracked file git calls text.
+- The new tree names no path in the old tree in code. `scripts/source/old-tree-references.test.ts` reads code, code spans and fenced blocks, not comments or prose. A file one of 6.5's later PRs changes is pinned to each old path it names, with a count, until that PR. A folder named alone counts where a path must be: after `cd`, `pushd`, `working-directory:`, `--cwd` or `-C`, after `$GITHUB_WORKSPACE/` or `$PWD/`, or in a join from the root. No check sees a path built at run time, a backslash path, an indented code block, or a folder named alone elsewhere, such as `ls web`, `{"cwd": "web"}`, `directory: web` or `--filter web`.
 - A test step expects `skip` only of a credential block. `scripts/test-files/skips.test.ts`.
 - Each block's docs page holds the props table its schema gives. `scripts/docs/coverage.test.ts`; `just props-tables` writes it. Docs spelling: `docs/cspell.json`, `just test-docs` and the pre-commit hook (`.pre-commit-config.yaml`).
 - This file names only paths that exist (git-ignored ones aside), recipes the justfile has, and in kebab case only lint rules and plugins `.oxlintrc.json` turns on, or packages. `scripts/agents-md.test.ts`.
