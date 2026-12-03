@@ -113,7 +113,7 @@ describe("runbooks mcp, headless", () => {
     expect(ran.stderr).toContain(`Working folders, kept: ${path.join(home, made ?? "", "working")}`)
   })
 
-  // It ended with 0 here, as on a closed stdin.
+  // Before the fix, the command ended with 0 here, as on a closed stdin.
   it("closes the connection on a message over 4 MiB, saying so on stderr, and exits with messageTooLarge", () => {
     for (const argv of [["headless"], ["--app"]]) {
       const ran = mcpWith(argv, `${"x".repeat(4 * 1024 * 1024 + 1)}\n`)

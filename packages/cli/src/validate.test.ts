@@ -381,7 +381,7 @@ describe("the runbooks command line", () => {
     expect(run.stdout).toContain("--output")
   })
 
-  // It said open "lands with phase 3".
+  // Before the fix, the refusal said open "lands with phase 3".
   it("fails open, which is not built yet, saying how to open a runbook instead", async () => {
     for (const argv of [["open"], ["open", "./runbook"], ["./runbook"]]) {
       const run = await runCliForTest(argv, { registry: TOY_REGISTRY, cwd: folder.path })

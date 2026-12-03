@@ -636,7 +636,7 @@ describe("GitAuth's props, as the parser reports them", () => {
     ).toEqual([])
   })
 
-  // This host passed validate, and the
+  // Before the fix, such a host passed validate, and the
   // instruction mode's glab login command, copied, ran what it held.
   it("refuses an instance URL whose host holds a shell's characters or a user, as a GitHub host's", () => {
     const errors = errorsIn(
