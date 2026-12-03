@@ -1,10 +1,11 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import * as nodeFs from "node:fs"
 import * as nodeNet from "node:net"
 import * as os from "node:os"
 import * as nodePath from "node:path"
 import { Effect, Layer } from "effect"
+import { parseRemoteSource } from "@runbooks/core/remote-source"
 import {
   ERROR_TEXT_BOUNDS,
   ProcessSpawner,
@@ -93,6 +94,109 @@ describe("authHintForHost (golang parity)", () => {
 })
 
 // ---------------------------------------------------------------------------
+// The host in the command a hint names: a person pastes it, so the owner
+// quotes it (`shellWord`), and the command ends the hint, in no quotes of
+// its own, which a copy could take with it.
+// ---------------------------------------------------------------------------
+
+describe("the host in the command an auth hint names", () => {
+  /** The shells a person may paste into: one not installed here is a named skip, not a silent drop. */
+  const SHELLS = ["sh", "bash", "zsh", "dash", "ksh"].map((shell) => ({
+    shell,
+    installed: spawnSync("sh", ["-c", `command -v ${shell}`]).status === 0,
+  }))
+
+  /** The hint a failed clone of `source` gives, from the source as parsed. */
+  const hintFor = (source: string, opts: { hadToken: boolean; provider?: "github" | "gitlab" }) => {
+    const parsed = Effect.runSync(parseRemoteSource(source))
+    return classifyCloneError({
+      host: parsed.host,
+      owner: parsed.owner ?? "",
+      repo: parsed.repo ?? "",
+      stderr: "fatal: Authentication failed",
+      ...opts,
+    }).hint
+  }
+
+  /**
+   * Each argument `command` gives the program it names, run by `shell` in a
+   * fresh folder with a stub of that program on PATH printing each one
+   * NUL-ended, and a stub `id` that leaves a file if anything runs it.
+   */
+  const run = (shell: string, command: string) => {
+    const home = nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "auth-hint-"))
+    try {
+      const bin = nodePath.join(home, ".bin")
+      nodeFs.mkdirSync(bin)
+      for (const program of ["gh", "glab"])
+        nodeFs.writeFileSync(nodePath.join(bin, program), `#!/bin/sh\nprintf '%s\\0' "$@"\n`, {
+          mode: 0o755,
+        })
+      nodeFs.writeFileSync(nodePath.join(bin, "id"), `#!/bin/sh\ntouch "$HOME/ran-id"\n`, {
+        mode: 0o755,
+      })
+      const proc = spawnSync(shell, ["-c", command], {
+        cwd: home,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home },
+      })
+      return { args: proc.stdout.split("\0").slice(0, -1), left: nodeFs.readdirSync(home) }
+    } finally {
+      nodeFs.rmSync(home, { recursive: true, force: true })
+    }
+  }
+
+  it("quotes a host a shell would read, in the variable and the command, which ends the hint", () => {
+    expect(hintFor("https://gitlab.evil.com;id/o/r.git", { hadToken: false })).toBe(
+      "authentication required for gitlab.evil.com;id/o/r: set GITLAB_TOKEN and GITLAB_HOST='gitlab.evil.com;id', or run: glab auth login --hostname 'gitlab.evil.com;id'",
+    )
+    expect(
+      hintFor("https://ghe.example$(id)/o/r.git", { hadToken: true, provider: "github" }),
+    ).toBe(
+      "authentication failed for ghe.example$(id)/o/r (token may be invalid or expired): verify GH_ENTERPRISE_TOKEN and GH_HOST='ghe.example$(id)', or re-run: gh auth login --hostname 'ghe.example$(id)'",
+    )
+  })
+
+  it("names no command for a host that can't be pasted, and the generic hint", () => {
+    expect(authHintForHost(`gitlab.${"a".repeat(5000)}.example`)).toBeUndefined()
+    expect(authHintForHost("ghes.example.com", "github")).toEqual({
+      envRemedy: "GH_ENTERPRISE_TOKEN and GH_HOST=ghes.example.com",
+      cliCmd: "gh auth login --hostname ghes.example.com",
+    })
+  })
+
+  for (const { shell, installed } of SHELLS)
+    it.skipIf(!installed)(
+      `gives the CLI the host exactly, running nothing it holds, in ${shell}${installed ? "" : " (not installed here)"}`,
+      () => {
+        const cases = [
+          [
+            hintFor("https://gitlab.evil.com;id/o/r.git", { hadToken: false }),
+            "gitlab.evil.com;id",
+          ],
+          [
+            hintFor("https://ghe.example$(id)/o/r.git", { hadToken: true, provider: "github" }),
+            "ghe.example$(id)",
+          ],
+          [
+            hintFor("https://[::1]:8443/o/r.git", { hadToken: false, provider: "gitlab" }),
+            "[::1]:8443",
+          ],
+        ] as const
+        for (const [hint, host] of cases) {
+          const command = hint.split(/, or (?:re-)?run: /)[1] ?? ""
+          expect({ host, ...run(shell, command) }).toEqual({
+            host,
+            args: ["auth", "login", "--hostname", host],
+            left: [".bin"],
+          })
+        }
+      },
+    )
+})
+
+// ---------------------------------------------------------------------------
 // classifyCloneError: golang parity (TestClassifyCloneError); the
 // remote-open strings are contracts.
 // ---------------------------------------------------------------------------
@@ -108,7 +212,7 @@ describe("classifyCloneError (golang parity)", () => {
     })
     expect(result.kind).toBe("auth")
     expect(result.hint).toBe(
-      "authentication required for github.com/org/repo: set GITHUB_TOKEN, or run 'gh auth login'",
+      "authentication required for github.com/org/repo: set GITHUB_TOKEN, or run: gh auth login",
     )
   })
 
@@ -121,7 +225,7 @@ describe("classifyCloneError (golang parity)", () => {
       hadToken: true,
     })
     expect(result.hint).toBe(
-      "authentication failed for github.com/org/repo (token may be invalid or expired): verify GITHUB_TOKEN, or re-run 'gh auth login'",
+      "authentication failed for github.com/org/repo (token may be invalid or expired): verify GITHUB_TOKEN, or re-run: gh auth login",
     )
   })
 
@@ -134,7 +238,7 @@ describe("classifyCloneError (golang parity)", () => {
       hadToken: false,
     })
     expect(result.hint).toBe(
-      "authentication required for gitlab.com/group/proj: set GITLAB_TOKEN, or run 'glab auth login'",
+      "authentication required for gitlab.com/group/proj: set GITLAB_TOKEN, or run: glab auth login",
     )
   })
 
@@ -147,7 +251,7 @@ describe("classifyCloneError (golang parity)", () => {
       hadToken: false,
     })
     expect(result.hint).toBe(
-      "authentication required for gitlab.corp.example/group/proj: set GITLAB_TOKEN and GITLAB_HOST=gitlab.corp.example, or run 'glab auth login --hostname gitlab.corp.example'",
+      "authentication required for gitlab.corp.example/group/proj: set GITLAB_TOKEN and GITLAB_HOST=gitlab.corp.example, or run: glab auth login --hostname gitlab.corp.example",
     )
   })
 
@@ -328,7 +432,7 @@ describe("classifyCloneError: threads provider", () => {
     })
     expect(result).toEqual({
       kind: "auth",
-      hint: "authentication required for ghes.example.com/o/r: set GH_ENTERPRISE_TOKEN and GH_HOST=ghes.example.com, or run 'gh auth login --hostname ghes.example.com'",
+      hint: "authentication required for ghes.example.com/o/r: set GH_ENTERPRISE_TOKEN and GH_HOST=ghes.example.com, or run: gh auth login --hostname ghes.example.com",
     })
   })
 
@@ -342,7 +446,7 @@ describe("classifyCloneError: threads provider", () => {
       provider: "github",
     })
     expect(result.hint).toBe(
-      "authentication failed for ghes.example.com/o/r (token may be invalid or expired): verify GH_ENTERPRISE_TOKEN and GH_HOST=ghes.example.com, or re-run 'gh auth login --hostname ghes.example.com'",
+      "authentication failed for ghes.example.com/o/r (token may be invalid or expired): verify GH_ENTERPRISE_TOKEN and GH_HOST=ghes.example.com, or re-run: gh auth login --hostname ghes.example.com",
     )
   })
 
@@ -369,7 +473,7 @@ describe("classifyCloneError: threads provider", () => {
       provider: "github",
     })
     expect(result.hint).toBe(
-      "authentication required for acme.ghe.com/o/r: set GITHUB_TOKEN and GH_HOST=acme.ghe.com, or run 'gh auth login --hostname acme.ghe.com'",
+      "authentication required for acme.ghe.com/o/r: set GITHUB_TOKEN and GH_HOST=acme.ghe.com, or run: gh auth login --hostname acme.ghe.com",
     )
   })
 })
@@ -902,7 +1006,7 @@ describe("resolveRemoteRunbook (real git)", () => {
 
     expect(err.message).toBe(
       "authentication failed for git.example.com/org/missing (token may be invalid or expired): " +
-        "verify GH_ENTERPRISE_TOKEN and GH_HOST=git.example.com, or re-run 'gh auth login --hostname git.example.com'",
+        "verify GH_ENTERPRISE_TOKEN and GH_HOST=git.example.com, or re-run: gh auth login --hostname git.example.com",
     )
     expect(spawns.some((s) => s.args[0] === "ls-remote")).toBe(true)
     expect(spawns.some((s) => s.args[0] === "clone")).toBe(false)
