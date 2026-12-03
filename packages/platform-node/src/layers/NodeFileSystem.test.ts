@@ -27,10 +27,13 @@ afterEach(() => {
   nodeFs.rmSync(root, { recursive: true, force: true })
 })
 
-fileSystemContract("on disk", () => ({
-  fs: Effect.runSync(Effect.provide(FileSystem, NodeFileSystemLive)),
-  root,
-}))
+fileSystemContract("on disk", (links = {}) => {
+  for (const [at, to] of Object.entries(links)) {
+    nodeFs.mkdirSync(nodePath.dirname(nodePath.join(root, at)), { recursive: true })
+    nodeFs.symlinkSync(nodePath.join(root, to), nodePath.join(root, at))
+  }
+  return { fs: Effect.runSync(Effect.provide(FileSystem, NodeFileSystemLive)), root }
+})
 
 const readUpTo = (path: string, maxBytes: number) =>
   Effect.runPromise(

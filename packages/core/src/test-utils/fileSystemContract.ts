@@ -17,10 +17,20 @@ export interface FileSystemSubject {
   readonly root: string
 }
 
+/**
+ * Symbolic links for a subject to hold in `root` as it is made, as the
+ * FileSystemShape makes none: each at its path from `root`, to the path
+ * from `root` it maps to, written as an absolute path.
+ */
+type SubjectLinks = Readonly<Record<string, string>>
+
 /** Bounds folderUse never passes. */
 const NO_BOUND = { bytes: Infinity, entries: Infinity }
 
-export function fileSystemContract(name: string, make: () => FileSystemSubject): void {
+export function fileSystemContract(
+  name: string,
+  make: (links?: SubjectLinks) => FileSystemSubject,
+): void {
   describe(`${name}: the file system`, () => {
     it("reads what is there as each read runs, not as it is made", async () => {
       const { fs, root } = make()
@@ -145,6 +155,25 @@ export function fileSystemContract(name: string, make: () => FileSystemSubject):
         bytes: 0,
         entries: 0,
       })
+    })
+
+    it("measures a link as lstat sizes it, the length of the path it holds, and a folder named through a link or with a trailing slash as the folder", async () => {
+      const { fs, root } = make({ "repo/link": "repo/main.tf", alias: "repo" })
+      const at = (file: string) => path.join(root, file)
+      await Effect.runPromise(
+        Effect.all([
+          fs.mkdir(at("repo/empty"), { recursive: true }),
+          fs.writeFile(at("repo/main.tf"), "resource {}\n"),
+        ]),
+      )
+      const use = (dir: string) => Effect.runPromise(fs.folderUse(dir, NO_BOUND))
+      // main.tf (12 bytes), empty, and the link, whose bytes are those of the path it holds.
+      const whole = { bytes: 12 + Buffer.byteLength(at("repo/main.tf")), entries: 3 }
+      expect([await use(at("repo")), await use(at("alias")), await use(`${at("repo")}/`)]).toEqual([
+        whole,
+        whole,
+        whole,
+      ])
     })
 
     it("deletes a folder with the folders in it", async () => {
