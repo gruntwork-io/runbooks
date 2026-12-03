@@ -8,9 +8,10 @@ name: Build and Release
 #   3. `validate` confirms the draft exists, the tag is strict semver, and the
 #      draft targets a full commit SHA (so no new commits can slip in between
 #      draft creation and publishing). It also refuses a commit whose app keeps
-#      its data in another folder than the released app's, `runbooks`: users
-#      who update would start with none of their sessions or settings
-#      (APP_USER_DATA in packages/platform-node/src/mcp/contract.ts).
+#      its data in another folder than the released app's, `runbooks`, which
+#      the app imports each user's settings from: users who update would
+#      start with none of them (APP_USER_DATA in
+#      packages/platform-node/src/mcp/contract.ts).
 #   4. The per-platform `build-*` jobs build and package from that exact commit.
 #   5. `upload-assets` attaches the binaries + checksums to the draft release.
 #   6. The maintainer publishes the draft from the Releases page when ready.

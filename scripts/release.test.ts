@@ -144,7 +144,7 @@ describe("Validate Release in release.yml: the released app's data folder", () =
     expect(out).toStartWith(`::error file=${CONTRACT},line=${lineOf(text)}::`)
     for (const part of [
       'export const APP_USER_DATA = "runbooks-rebuild"',
-      "sessions or settings",
+      "imports each user's settings from there",
       'Set APP_USER_DATA to "runbooks"',
       "e2e/window.spec.ts",
       "docs/src/content/docs/commands/mcp.mdx",
