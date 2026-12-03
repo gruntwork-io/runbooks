@@ -126,7 +126,7 @@ describe("ConfiguredNode", () => {
   it("has props, and a misconfigured node has one error or more and no props", () => {
     expectTypeOf<ConfiguredNode>().toExtend<{ readonly props: unknown }>()
     expectTypeOf<ConfiguredNode>().not.toExtend<{ readonly errors: unknown }>()
-    expectTypeOf<MisconfiguredNode>().not.toExtend<{ readonly props: unknown }>()
+    expectTypeOf<MisconfiguredNode>().not.toHaveProperty("props")
     expectTypeOf<readonly []>().not.toExtend<MisconfiguredNode["errors"]>()
   })
 })
