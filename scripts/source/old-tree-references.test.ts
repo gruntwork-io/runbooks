@@ -463,13 +463,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "web/e2e/resize-runbook.spec.ts": 1,
     },
   },
-  "testdata/sample-runbooks/dual-clone/runbook_test.yml": {
-    why: "A test's description names the old spec its UI test came from. dual-clone.patch quotes the line as context, so a change to it breaks the patch.",
-    until: "the baseline's retirement",
-    names: {
-      "web/e2e/test-sample-runbooks.spec.ts": 1,
-    },
-  },
 }
 
 /** Each reference in `text`, as `line: path`. */
@@ -531,6 +524,31 @@ describe("referencesIn", () => {
     const text = '{ "include": ["src/**/*", "../../web/src/x.ts"] }'
     expect(named("packages/core/tsconfig.json", text)).toEqual(["1: web/src/x.ts"])
     expect(named("tsconfig.json", text)).toEqual(["1: src/**/*"])
+  })
+
+  it("reads a tool's config, a TOML file, a runbook and test data from their own folder", () => {
+    expect(
+      named(
+        "packages/core/vitest.config.ts",
+        'export default { include: ["src/domain/**/*.test.ts"] }',
+      ),
+    ).toEqual([])
+    expect(named("packages/core/bunfig.toml", 'preload = ["src/test-utils/setup.ts"]')).toEqual([])
+    expect(
+      named("testdata/sample-runbooks/a/runbook.mdx", "```bash\nmkdir -p web/src\n```"),
+    ).toEqual([])
+    expect(named("e2e/runbooks/a/check.sh", "cat src/types.ts")).toEqual([])
+    expect(
+      named("blocks/command/testdata/a/runbook_test.yml", "path: ../../../../web/src/x.ts"),
+    ).toEqual(["1: web/src/x.ts"])
+  })
+
+  // A plain path in other code is from the repo root, where bun runs the
+  // tests, so a made-up one in a test that matches the old tree counts too.
+  it("reads a plain path in a test's code from the repo root, a made-up one too", () => {
+    expect(named("packages/core/src/a.test.ts", 'const f = "src/services/a.ts"')).toEqual([
+      "1: src/services/a.ts",
+    ])
   })
 
   it("reads markdown's code spans, code blocks, link targets and tags, and not its prose or comments", () => {

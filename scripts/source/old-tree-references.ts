@@ -112,7 +112,7 @@ export function unpinned(
 /** Each place in `text`, the tracked file `file` (its path from the repo root), that names a path in the old tree. */
 export function referencesIn(file: string, text: string): Reference[] {
   const dir = path.posix.dirname(file)
-  const fromOwnFolder = OWN_FOLDER.test(path.posix.basename(file))
+  const fromOwnFolder = OWN_FOLDER.test(path.posix.basename(file)) || TEST_DATA.test(file)
   return piecesOf(file, text).flatMap((piece) =>
     Array.from(piece.text.matchAll(CANDIDATE)).flatMap((match): Reference[] => {
       const [named = "", dots = ""] = match
@@ -134,8 +134,22 @@ export function referencesIn(file: string, text: string): Reference[] {
 const CANDIDATE =
   /(?:(?<=\$\{\{?[^{}]*\}\}?\/)|(?<![\w.@~/\\$-]))((?:\.{1,2}\/)*)(?:cli|electron|src|test|web)\/[^\s"'`<>()[\]{},;|&:]*/g
 
-/** Files whose plain relative paths are from their own folder, as a tsconfig's `include` is, not from the repo root. */
-const OWN_FOLDER = /\.jsonc?$|^\.(?:gitignore|vercelignore|gitattributes)$/
+/**
+ * Files whose plain relative paths are from their own folder, not from the
+ * repo root: JSON and TOML configs, as a tsconfig's `include` is; a tool's
+ * `*.config.*` file, as Playwright's `testDir` and Astro's paths are; and
+ * the git and Vercel dotfiles.
+ */
+const OWN_FOLDER =
+  /\.jsonc?$|\.toml$|\.config\.[cm]?[jt]sx?$|^\.(?:gitignore|vercelignore|gitattributes)$/
+
+/**
+ * Runbooks and the data tests run them on: in a `testdata/` or `runbooks/`
+ * folder, whose paths are from their own folder too, as a runbook runs in
+ * its own working directory, never in the repo's. So a runbook's
+ * `mkdir web/src` is its own, and only a `../` out of it reaches the repo.
+ */
+const TEST_DATA = /(?:^|\/)(?:testdata|runbooks)\//
 
 const isOldFolder = (name: string): name is keyof typeof OLD_TREE => Object.hasOwn(OLD_TREE, name)
 
