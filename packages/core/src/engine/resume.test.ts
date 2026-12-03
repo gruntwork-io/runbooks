@@ -3108,6 +3108,70 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     expect(lost.gone).toBeUndefined()
   })
 
+  it("says what is gone of a block a reload keeps, at its new place, and nothing of a block of that id the reload changed, replaced, or dropped and brought back", async () => {
+    const checkedOf = (id: string, repo = id) =>
+      `<Checked id="${id}" url="https://example.com/acme/${repo}.git" />`
+    const { on, disk } = machineWithDisk(
+      ["kept", "changed", "replaced", "dropped"].map((id) => checkedOf(id)).join("\n\n"),
+    )
+    const made = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        const paths: string[] = []
+        for (const block of ["kept", "changed", "replaced", "dropped"]) {
+          yield* rb.run(block)
+          const path = (yield* rb.block(block)).outputs.path
+          if (path?._tag !== "Shown") throw new Error(`${block} gave no path`)
+          paths.push(path.value)
+        }
+        return paths
+      }),
+    )
+    await Effect.runPromise(Effect.forEach(made, (path) => disk.rm(path, { recursive: true })))
+    const seen = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* open
+        const { session } = rb.view
+        for (const block of ["kept", "changed", "replaced", "dropped"])
+          yield* withdrawn(session, block)
+        const said = yield* rb.block("kept")
+        // Another block first, so `kept` moves; `changed` names another repository; `replaced` is a Run.
+        yield* disk.writeFile(
+          RUNBOOK,
+          [
+            '<Run id="first" command="deploy" />',
+            checkedOf("kept"),
+            checkedOf("changed", "elsewhere"),
+            '<Run id="replaced" command="deploy" />',
+          ].join("\n\n"),
+        )
+        const reloaded = yield* engine.reloadRunbook(session, "read")
+        const after = {
+          kept: yield* rb.block("kept"),
+          changed: yield* rb.block("changed"),
+          replaced: yield* rb.block("replaced"),
+        }
+        yield* disk.writeFile(
+          RUNBOOK,
+          ["kept", "changed", "replaced", "dropped"].map((id) => checkedOf(id)).join("\n\n"),
+        )
+        const back = yield* engine.reloadRunbook(session, "read")
+        return { said, reloaded, after, back, dropped: yield* rb.block("dropped") }
+      }),
+    )
+    expect([seen.reloaded, seen.back]).toEqual([{ _tag: "Reloaded" }, { _tag: "Reloaded" }])
+    expect(seen.said.gone).toBeDefined()
+    expect(seen.after.kept.gone).toEqual(seen.said.gone)
+    expect(seen.after.replaced.tag).toBe("Run")
+    expect(seen.after.replaced.gone).toBeUndefined()
+    expect(seen.after.changed.gone).toBeUndefined()
+    expect(seen.dropped.gone).toBeUndefined()
+  })
+
   /**
    * Lets every fiber the step before forked or woke run until it waits:
    * each check runs in a fiber of its own (`checkResumed`), and applies its
