@@ -16,6 +16,7 @@ import {
   Option,
   Random,
   Redacted,
+  Scheduler,
   Schema,
   Stream,
 } from "effect"
@@ -2620,6 +2621,141 @@ describe("the saved sessions", () => {
       "LaunchRunbook",
     ])
     expect(on.database.sessions().map((saved) => saved.id)).toEqual([row.id])
+  })
+})
+
+/**
+ * A scheduler that interrupts the first fiber it runs at that fiber's
+ * `step`th step, wherever the step falls: the fiber yields there, and the
+ * interrupt, in a microtask, finds it waiting, before the step runs.
+ */
+class InterruptAt extends Scheduler.MixedScheduler {
+  private readonly step: number
+  private fiber: Fiber.Fiber<unknown, unknown> | undefined
+  private steps = 0
+  /** Whether the fiber got to its `step`th step, and so was interrupted there. */
+  reached = false
+  constructor(step: number) {
+    super()
+    this.step = step
+  }
+  override shouldYield(fiber: Fiber.Fiber<unknown, unknown>) {
+    this.fiber ??= fiber
+    if (fiber !== this.fiber || ++this.steps !== this.step) return super.shouldYield(fiber)
+    this.reached = true
+    queueMicrotask(() => fiber.interruptUnsafe())
+    return true
+  }
+}
+
+describe("a command interrupted at any step", () => {
+  const engineDo = <A, E>(use: (engine: Engine["Service"]) => Effect.Effect<A, E, Caller>) =>
+    Effect.flatMap(Engine, use)
+  const tagOf = <A extends { readonly _tag: string }, E extends { readonly _tag: string }, R>(
+    effect: Effect.Effect<A, E, R>,
+  ) =>
+    Effect.match(effect, { onFailure: ({ _tag }): string => _tag, onSuccess: ({ _tag }) => _tag })
+
+  /** A saved session that is not open. */
+  const savedSession = Effect.gen(function* () {
+    const { session } = (yield* open).view
+    yield* engineDo((engine) => engine.closeSession({ session }))
+    return session
+  })
+
+  /**
+   * On a new start of the app each time, prepares with `setUp`, then sends
+   * `command` interrupted at its first step, then its second, and so on
+   * until one ends before its step: gives what `after` finds each time.
+   */
+  const atEachStep = async <P>(
+    setUp: Effect.Effect<P, unknown, Engine | Caller>,
+    command: (prepared: P) => Effect.Effect<unknown, unknown, Engine | Caller>,
+    after: (prepared: P, on: Machine) => Effect.Effect<string, unknown, Engine | Caller>,
+  ) => {
+    const found: Array<{ readonly step: number; readonly answer: string }> = []
+    for (let step = 1; ; step++) {
+      const on = machine(FORM)
+      const scheduler = new InterruptAt(step)
+      const answer = await start(
+        on,
+        Effect.gen(function* () {
+          const prepared = yield* setUp
+          const sent = yield* Effect.forkChild(
+            Effect.provideService(command(prepared), Scheduler.Scheduler, scheduler),
+          )
+          yield* Fiber.await(sent)
+          return yield* after(prepared, on)
+        }).pipe(alwaysFirst),
+      )
+      if (!scheduler.reached) return found
+      found.push({ step, answer })
+    }
+  }
+
+  /** That every answer `found` is one of `answers`, and each of `answers` is found. */
+  const expectOnly = (
+    found: ReadonlyArray<{ readonly step: number; readonly answer: string }>,
+    answers: ReadonlyArray<string>,
+  ) => {
+    expect(found.filter(({ answer }) => !answers.includes(answer))).toEqual([])
+    expect(new Set(found.map(({ answer }) => answer))).toEqual(new Set(answers))
+  }
+
+  it("leaves a saved session to resume however a resume of it is interrupted", async () => {
+    const found = await atEachStep(
+      savedSession,
+      (saved) => engineDo((engine) => engine.resumeSession({ session: saved })),
+      (saved) => tagOf(engineDo((engine) => engine.resumeSession({ session: saved }))),
+    )
+    expectOnly(found, ["Opened"])
+  })
+
+  it("leaves a saved session to resume however an open of its runbook that resumes it is interrupted", async () => {
+    const found = await atEachStep(
+      savedSession,
+      () => engineDo((engine) => engine.openSession({ path: RUNBOOK })),
+      (saved) => tagOf(engineDo((engine) => engine.resumeSession({ session: saved }))),
+    )
+    expectOnly(found, ["Opened"])
+  })
+
+  it("leaves a saved session to resume however a delete of it is interrupted, unless it got to delete it", async () => {
+    const found = await atEachStep(
+      savedSession,
+      (saved) => engineDo((engine) => engine.deleteSavedSession({ session: saved })),
+      (saved, on) =>
+        Effect.map(
+          tagOf(engineDo((engine) => engine.resumeSession({ session: saved }))),
+          (answer) =>
+            `${on.database.sessions().some(({ id }) => id === saved) ? "saved" : "deleted"}: ${answer}`,
+        ),
+    )
+    expectOnly(found, ["saved: Opened", "deleted: UnknownSession"])
+  })
+
+  it("leaves the name a new session would have had free however its open is interrupted", async () => {
+    // With `alwaysFirst` each new session is offered `agile-acorn` first.
+    const found = await atEachStep(
+      Effect.gen(function* () {
+        // Open, so the open sent next starts a new session rather than resume it.
+        const { session } = (yield* open).view
+        yield* engineDo((engine) => engine.renameSession({ session, name: "first-one" }))
+        return session
+      }),
+      () => engineDo((engine) => engine.openSession({ path: RUNBOOK })),
+      (first, on) =>
+        Effect.gen(function* () {
+          const named = (yield* engineDo((engine) => engine.listSessions))
+            .map(({ name }) => name)
+            .concat(on.database.sessions().map(({ name }) => name))
+          const renamed = yield* engineDo((engine) =>
+            engine.renameSession({ session: first, name: "agile-acorn" }),
+          )
+          return `${named.includes("agile-acorn") ? "taken" : "free"}: ${renamed._tag}`
+        }),
+    )
+    expectOnly(found, ["free: Renamed", "taken: NameTaken"])
   })
 })
 
