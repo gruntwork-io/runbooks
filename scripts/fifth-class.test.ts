@@ -14,6 +14,7 @@
 import { describe, expect, it } from "bun:test"
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -82,14 +83,31 @@ interface CheckError {
   readonly code: string
 }
 
-/** A copy of the projects' tracked files, with the repository's packages linked in. */
+/**
+ * A copy of the projects' files as `bun check` reads them, with the
+ * repository's packages linked in: tracked files as they are now, and files
+ * not yet tracked that git doesn't ignore, as the baseline gate's toy blocks
+ * are while it runs. A tracked file deleted from the work tree is left out.
+ */
 function copyProjects(): string {
   const dir = mkdtempSync(path.join(tmpdir(), "fifth-class-"))
   const listed = Bun.spawnSync(
-    ["git", "ls-files", "-z", ...PROJECTS, "tsconfig.base.json", "tsconfig.packages.json"],
+    [
+      "git",
+      "ls-files",
+      "-z",
+      "--cached",
+      "--others",
+      "--exclude-standard",
+      ...PROJECTS,
+      "tsconfig.base.json",
+      "tsconfig.packages.json",
+    ],
     { cwd: ROOT },
   )
-  for (const file of listed.stdout.toString().split("\0").filter(Boolean)) {
+  const files = listed.stdout.toString().split("\0").filter(Boolean)
+  for (const file of new Set(files)) {
+    if (!existsSync(path.join(ROOT, file))) continue
     mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
     cpSync(path.join(ROOT, file), path.join(dir, file))
   }
