@@ -116,4 +116,11 @@ export interface TfModuleSpec {
   readonly authGroups: readonly string[]
   /** Problems in runbook_block.yml that don't stop the form, such as a key Runbooks doesn't know. */
   readonly warnings: readonly string[]
+  /** What's wrong with the block's `source`: a remote one not pinned to a tag. */
+  readonly sourceWarning?: string | undefined
+  /**
+   * Why code in a repository can't point at a release of a module beside the
+   * runbook. It matters only when the block generates into a clone.
+   */
+  readonly releaseWarning?: string | undefined
 }

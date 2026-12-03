@@ -408,6 +408,43 @@ describe("TfModule", () => {
     expect(invalidateGitFileTree).not.toHaveBeenCalled()
   })
 
+  it("waits for a running generate, so the next replaces exactly what it wrote", async () => {
+    renderBlock()
+    fireEvent.change(input("domain"), { target: { value: "example.com" } })
+    fireEvent.change(input("group_name"), { target: { value: "platform" } })
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }))
+    await screen.findByText("groups/platform/terragrunt.hcl")
+
+    // The next generate hangs until released, as a slow clone would.
+    let release: (value: typeof GENERATED) => void = () => {}
+    invoke.mockImplementationOnce(
+      () =>
+        new Promise<typeof GENERATED>((resolve) => {
+          release = resolve
+        }) as never,
+    )
+    const generates = () =>
+      invoke.mock.calls.filter(([channel]) => channel === "tf-module:generate")
+    fireEvent.change(input("group_name"), { target: { value: "eng" } })
+    await waitFor(() => expect(generates()).toHaveLength(2), { timeout: 2000 })
+
+    fireEvent.change(input("group_name"), { target: { value: "eng-platform" } })
+    // Long enough for the follow timer to fire: the new generate waits for the running one.
+    await new Promise((r) => {
+      setTimeout(r, 900)
+    })
+    expect(generates()).toHaveLength(2)
+
+    release({ ...GENERATED, written: ["groups/eng/terragrunt.hcl"] })
+    await waitFor(() => expect(generates()).toHaveLength(3), { timeout: 2000 })
+    expect(generates()[2]?.[1]).toEqual(
+      expect.objectContaining({
+        values: expect.objectContaining({ group_name: "eng-platform@example.com" }),
+        replaces: ["groups/eng/terragrunt.hcl"],
+      }),
+    )
+  })
+
   it("tries a failed generate again with the same inputs", async () => {
     generateError = new Error("The module couldn't be cloned: the network is down.")
     renderBlock()
