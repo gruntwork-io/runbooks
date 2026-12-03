@@ -191,6 +191,28 @@ describe("withStackLock", () => {
     expect(events.indexOf("second start")).toBeGreaterThan(events.indexOf("first end"))
     expect(events.indexOf("other end")).toBeLessThan(events.indexOf("first end"))
   })
+
+  it("runs units of one stack together, but never while the stack generates", async () => {
+    const events: string[] = []
+    const step = (name: string, ms: number) =>
+      Effect.gen(function* () {
+        events.push(`${name} start`)
+        yield* Effect.sleep(ms)
+        events.push(`${name} end`)
+      })
+    await Effect.runPromise(
+      Effect.all(
+        [
+          withStackLock(target("/w/one"), step("run a", 30), "run"),
+          withStackLock(target("/w/one"), step("run b", 1), "run"),
+          withStackLock(target("/w/one"), step("generate", 1)),
+        ],
+        { concurrency: "unbounded" },
+      ),
+    )
+    expect(events.indexOf("run b end")).toBeLessThan(events.indexOf("run a end"))
+    expect(events.indexOf("generate start")).toBeGreaterThan(events.indexOf("run a end"))
+  })
 })
 
 describe("stack fingerprint", () => {
@@ -203,6 +225,19 @@ describe("stack fingerprint", () => {
     write("accounts/dev/.terragrunt-stack/group/.terraform.lock.hcl", "")
     expect(await fingerprint()).toBe(before)
     write("accounts/dev/terragrunt.stack.hcl", 'unit { path = "other" }\n')
+    expect(await fingerprint()).not.toBe(before)
+  })
+
+  it("counts the local folders the stack's units come from", async () => {
+    write("units/group/terragrunt.hcl", "inputs = {}\n")
+    write(
+      "accounts/dev/terragrunt.stack.hcl",
+      'unit "group" {\n  source = "${get_repo_root()}/units/group"\n  path = "group"\n}\nunit "remote" {\n  source = "git::https://example.com/x.git//units/y?ref=v1"\n  path = "y"\n}\n',
+    )
+    const stack = path.join(clone, "accounts/dev")
+    const fingerprint = () => runtime.runPromise(fingerprintOf(clone, stack))
+    const before = await fingerprint()
+    write("units/group/terragrunt.hcl", "inputs = { v = 1 }\n")
     expect(await fingerprint()).not.toBe(before)
   })
 })
