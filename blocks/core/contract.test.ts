@@ -454,6 +454,28 @@ describe("what the compiler rejects", () => {
     expectTypeOf<{ url: "run" }>().not.toExtend<Refs>()
   })
 
+  it("a prop that names a block, left out of the block's references", () => {
+    // Left out, the parser checks no id it names, makes no edge for it and
+    // gives the run nothing for it.
+    const Props = Schema.Struct({
+      title: Schema.optionalKey(Schema.String),
+      repository: BlockId,
+      source: Schema.optionalKey(BlockId),
+      after: Schema.Array(BlockId),
+    })
+    type Refs = References<typeof Props.Type>
+    expectTypeOf<{ repository: "repository"; source: "run"; after: "run" }>().toExtend<Refs>()
+    expectTypeOf({}).not.toExtend<Refs>()
+    expectTypeOf<{ source: "run"; after: "run" }>().not.toExtend<Refs>()
+    expectTypeOf<{ repository: "repository"; after: "run" }>().not.toExtend<Refs>()
+    expectTypeOf<{ repository: "repository"; source: "run" }>().not.toExtend<Refs>()
+    expectTypeOf<{
+      references: { source: "run"; after: "run" }
+    }>().not.toExtend<Pick<TaskBlock<typeof Props.Type, never, never>, "references">>()
+    // A prop that names no block is listed only for a nested reference.
+    expectTypeOf({}).toExtend<References<{ readonly title?: string }>>()
+  })
+
   it("a nested reference whose ids are not block ids, or whose capability is not one", () => {
     const SourcesProps = Schema.Struct({
       url: Schema.String,
