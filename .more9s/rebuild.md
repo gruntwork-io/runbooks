@@ -79,7 +79,7 @@ The top of the stack passes, in CI:
 
 Status: planned, open, green (CI passed on the head), red, merged.
 "Green" excludes `Pull Request has non-contributor approval`, which fails on every PR until a human who has not pushed to it approves.
-L<number> names a PR of lead fixes whose body gives a row name this index uses for other work (4n, 4o, 4p, 4q, 4r) or names no row; the index's own PRs are L1132 and L1133. Row T1's parts are T1-1 to T1-44.
+L<number> names a PR of lead fixes whose body gives a row name this index uses for other work (4n, 4o, 4p, 4q, 4r) or names no row; the index's own PRs are L1132 and L1133. Row T1's parts are T1-1 to T1-44. The table has no rows for #1178 to #1777.
 
 Phase 0 was reordered on 2026-11-24 so dependencies point down the stack: the auth contract owns the credential lifecycle, and the engine protocol carries it.
 
@@ -525,205 +525,210 @@ Phase 0 was reordered on 2026-11-24 so dependencies point down the stack: the au
 | 4j7 | #970 | 4 | `rebuild/p4-required-message-names-label` | 4j6 | merged | a required field's message names the field by its label |
 | 4j8 | #971 | 4 | `rebuild/p4-contract-multiline-field` | 4j7 | merged | contract change: a string field may be multiline, drawn as a box of several lines |
 | L936 | #936 | 4 | `rebuild/ci-concurrency` | `rebuild/main` | merged | a pull request's newer head cancels the CI run of the one before |
-| 4j9 | #972 | 4 | `rebuild/p4-git-pull-request-block` | `rebuild/main` | ready | <GitPullRequest> (task): commit, push and open a pull or merge request from a named repository |
-| 4j10 | #973 | 4 | `rebuild/p4-pr-aliases` | 4j9 | ready | GitHubPullRequest and GitLabMergeRequest: GitPullRequest with its provider locked (row 4n) |
-| 4j11 | #974 | 4 | `rebuild/p4-git-pull-request-docs` | 4j10 | ready | GitPullRequest's docs page, with its aliases and what changed |
-| 4j12 | #975 | 4 | `rebuild/p4-git-pull-request-e2e` | 4j11 | ready | e2e/git-pull-request.spec.ts: GitPullRequest opens a pull request in the window, and adds a commit to it |
-| 4j13 | #976 | 4 | `rebuild/p4-pr-description-multiline` | 4j12 | ready | GitPullRequest's description is a box of several lines |
-| 4j14 | #977 | 4 | `rebuild/p4-pr-docs-show-when-block` | 4j13 | ready | GitPullRequest's docs list showWhenBlock, which it takes as every task does |
-| 4j15 | #978 | 4 | `rebuild/p4-pr-templated-branch-name` | 4j14 | ready | a prefilledBranchName that reads other values is the form's to refuse, not git's |
-| 4m1 | #979 | 4 | `rebuild/p4-device-flow-answers` | 4j15 | ready | a device flow's refusal and expiry are answers, not errors (API audit B2) |
-| 4m2 | #980 | 4 | `rebuild/p4-github-endpoints-apart` | 4m1 | ready | the GitHub client names a host's web origin and API base apart (API audit B5) |
-| 4m3 | #981 | 4 | `rebuild/p4-in-process-providers` | 4m2 | ready | an entry point serves a credential provider in process beside its plugins (lead's R1 for GitAuth) |
-| 4m4 | #982 | 4 | `rebuild/p4-engine-git-credential` | 4m3 | ready | the engine hands a task the git credential its gitAuthId names (lead's R2 for GitAuth) |
-| 4m5 | #983 | 4 | `rebuild/p4-gitlab-client-resolver` | 4m4 | ready | the GitLab client reaches an instance through a resolver a test can replace |
-| 4m6 | #984 | 4 | `rebuild/p4-git-auth-vocabulary` | 4m5 | ready | GitAuth's request vocabulary, shared by the block and its provider |
-| 4m7 | #985 | 4 | `rebuild/p4-lone-target-chosen` | 4m6 | ready | the engine chooses a before-sign-in level's lone target itself (lead's R3 for GitAuth) |
-| 4m8 | #986 | 4 | `rebuild/p4-contract-suite-no-pin-mismatch` | 4m7 | ready | the contract suite takes a provider with no pinMismatch scenario (lead's R4 for GitAuth) |
-| 4m9 | #987 | 4 | `rebuild/p4-git-auth-block` | 4m8 | ready | GitAuth's contract, with GitHubAuth and GitLabAuth as aliases (rows 4m, 4n) |
-| 4m10 | #988 | 4 | `rebuild/p4-git-provider-in-process` | 4m9 | ready | GitAuth's in-process git provider, checked by the contract suite over stand-ins |
-| 4m11 | #989 | 4 | `rebuild/p4-entry-points-git-provider` | 4m10 | ready | the app, runbooks test and runbooks mcp serve GitAuth's git provider in process |
-| 4m12 | #990 | 4 | `rebuild/p4-git-auth-filled-host` | 4m11 | ready | GitAuth checks a host or instance URL its props fill once filled |
-| 4m13 | #991 | 4 | `rebuild/p4-git-login-naming` | 4m12 | ready | the git provider names a login its host names nobody for by where its token came from |
-| 4m14 | #992 | 4 | `rebuild/p4-git-auth-docs` | 4m13 | ready | GitAuth's docs page |
-| 4m15 | #993 | 4 | `rebuild/p4-git-auth-e2e` | 4m14 | ready | GitAuth's e2e spec |
-| 4x1 | #997 | 4 | `rebuild/p4-lead-embedded-repos-doc` | 4m15 | ready | detectEmbeddedRepos' doc comment sits on detectEmbeddedRepos |
-| 4x2 | #998 | 4 | `rebuild/p4-lead-resolve-clone-paths-gone` | 4x1 | ready | resolveClonePaths is gone |
-| 4x3 | #999 | 4 | `rebuild/p4-lead-git-auth-is-template` | 4x2 | ready | GitAuth tells a prop that reads a value as core does |
-| 4j2a | #1000 | 4 | `rebuild/p4-pr-docs-values` | 4x3 | ready | GitPullRequest's docs: values in the title and description, when an empty Branch Name opens another request, and the files disclosure that went |
-| 4j2b | #1001 | 4 | `rebuild/p4-pr-run-again-message` | 4j2a | ready | a run with nothing new under a new branch says to run the block again, not to use Git Push |
-| 4j2c | #1002 | 4 | `rebuild/p4-pr-e2e-loopback` | 4j2b | ready | e2e/git-pull-request.spec.ts: the stand-in on 127.0.0.1 only, the GitLab test's git isolated, and the token looked for everywhere |
-| 4j2d | #1003 | 4 | `rebuild/p4-git-client-branch-queries` | 4j2c | ready | GitClient asks git for origin's default branch and whether a local branch exists |
-| 4j2e | #1004 | 4 | `rebuild/p4-pr-queries-through-git-client` | 4j2d | ready | GitPullRequest asks git about its repository through GitClient, so no git it runs gets the run's token |
-| 4j2f | #1005 | 4 | `rebuild/p4-pr-422-and-base-tests` | 4j2e | ready | GitPullRequest's tests: another 422 fails the run, and a bad base branch is refused |
-| 4j2g | #1006 | 4 | `rebuild/p4-pr-other-provider-login` | 4j2f | ready | GitPullRequest refuses a login gitAuthId names for another provider, not falling back to the run's token |
-| 4x4 | #1007 | 4 | `rebuild/p4-lead-resolve-head-no-diagnostic` | 4j2g | ready | resolveHead reads an unborn HEAD with no diagnostic turned off |
-| 4x5 | #1008 | 4 | `rebuild/p4-lead-clone-template-docs` | 4x4 | ready | GitClone's and Template's docs no longer say what isn't so |
-| 4z1 | #1026 | 4 | `rebuild/p4-git-auth-two-blocks-test` | 4x5 | ready | a task gets the git credential of the block it names, of two (review of #982) |
-| 4z2 | #1027 | 4 | `rebuild/p4-git-auth-glab-http` | 4z1 | ready | glab's token goes over plain http only where glab itself uses http (review of #988) |
-| 4z3 | #1028 | 4 | `rebuild/p4-git-auth-poll-floor` | 4z2 | ready | the device flow polls no faster than every 5 seconds, and waits 15 minutes at most (review of #988) |
-| 4z4 | #1029 | 4 | `rebuild/p4-git-auth-quoted-answer` | 4z3 | ready | a host's answer reaches the person only without the token it was sent (review of #988) |
-| 4z5 | #1030 | 4 | `rebuild/p4-git-auth-github-variable-name` | 4z4 | ready | a test that a GitHub variable's login is named by its variable (review of #991, N1) |
-| 4z6 | #1031 | 4 | `rebuild/p4-contract-pin-requirement-cases` | 4z5 | ready | the contract suite's pin and requirement cases are account cases, registered only when given (review of #986, R4) |
-| 4z7 | #1032 | 4 | `rebuild/p4-github-empty-access-token-test` | 4z6 | ready | a test that an empty access_token is no device flow grant (review of #979, B2b) |
-| 4z8 | #1033 | 4 | `rebuild/p4-git-auth-docs-changes` | 4z7 | ready | GitAuth's docs list the configuration errors, expiry, env_prefix and GitClone changes (review of #992) |
-| 4z9 | #1034 | 4 | `rebuild/p4-git-auth-default-tab` | 4z8 | ready | a defaultTab that names no method is a configuration error (review of #987) |
-| 4z10 | #1035 | 4 | `rebuild/p4-git-auth-detect-no-leak` | 4z9 | ready | the detect e2e test finds no detected token in a message, the page, main's output or the user data folder (review of #993) |
-| 4z2a | #1039 | 4 | `rebuild/p4-credential-method-tab` | 4z10 | ready | a credential block's defaultTab check is core's methodTab, which GitAuth uses |
-| 4z2b | #1040 | 4 | `rebuild/p4-aws-auth-default-tab` | 4z2a | ready | AwsAuth's defaultTab that names no tab is a configuration error, as GitAuth's is |
-| 4z2c | #1041 | 4 | `rebuild/p4-google-auth-default-tab` | 4z2b | ready | GoogleAuth's defaultTab that names no tab is a configuration error, as GitAuth's is |
-| 4z2d | #1042 | 4 | `rebuild/p4-azure-auth-default-tab` | 4z2c | ready | AzureAuth's defaultTab that names no tab is a configuration error, as GitAuth's is |
-| 4z2e | #1043 | 4 | `rebuild/p4-clone-paths-doc-comment` | 4z2d | ready | ResolvedClonePaths' doc comment goes with it (review of #998) |
-| 4z2f | #1044 | 4 | `rebuild/p4-git-auth-instance-url-unclosed-test` | 4z2e | ready | a test that an instanceUrl with an unclosed {{ is checked as written (review of #999) |
-| 4z2g | #1045 | 4 | `rebuild/p4-git-auth-device-flow-bounds` | 4z2f | ready | the device flow ends at its deadline whatever numbers the host sends (review of #1028) |
-| 4z2h | #1046 | 4 | `rebuild/p4-git-auth-quoted-controls` | 4z2g | ready | a host's quoted answer holds no control character a terminal acts on (review of #1029) |
-| 4z2i | #1047 | 4 | `rebuild/p4-git-clone-no-forge-token-vars` | 4z2h | ready | GitClone gives git no forge token variable, so a credential helper can't send a run's token to a host it isn't for |
-| 4z2j | #1048 | 4 | `rebuild/p4-git-pr-branch-query-fails-test` | 4z2i | ready | test that GitPullRequest says it could not ask git when asking for the branch to replace fails |
-| 4z2k | #1049 | 4 | `rebuild/p4-git-pr-gitauth-host-message` | 4z2j | ready | GitPullRequest says to name a login for origin's host in gitAuthId when the one it names is for another host |
-| 4h3a | #1059 | 4 | `rebuild/p4-git-auth-quoted-bare-compare` | 4z2k | ready | a token a host splits with a space, a line break or a zero-width character is still hidden (review of #1046) |
-| 4h1 | #1009 | 4 | `rebuild/p4-fence-text-prop` | 4h3a | ready | contract change: a block may take the last code fence in its children as a text prop |
-| 4h2 | #1010 | 4 | `rebuild/p4-preview-contract` | 4h1 | ready | contract change: a display or task block may name a file it shows rendered before a run |
-| 4h3 | #1011 | 4 | `rebuild/p4-chooser-written-true` | 4h2 | ready | contract change: a chooser may read whether a boolean prop is written true |
-| 4h4 | #1012 | 4 | `rebuild/p4-wasm-folder-per-entry` | 4h3 | ready | load the boilerplate WASM from the folder each entry point names |
-| 4h5 | #1013 | 4 | `rebuild/p4-preview-after-trust` | 4h4 | ready | contract change: the engine renders a block's preview after trust, within its bounds |
-| 4h6 | #1014 | 4 | `rebuild/p4-view-gets-preview` | 4h5 | ready | contract change: a block's own view gets the preview the engine sent it |
-| 4h7 | #1015 | 4 | `rebuild/p4-wasm-worker-thread` | 4h6 | ready | render a single template in a worker thread the runtime owns, so a time limit can stop it |
-| 4h8 | #1016 | 4 | `rebuild/p4-preview-limit-not-start` | 4h7 | ready | contract change: a preview's time limit counts its template's render, not the renderer's start |
-| 4h9 | #1017 | 4 | `rebuild/p4-template-helpers-blocks-core` | 4h8 | ready | contract change: what a template reads of a run, and a failure without its values, move to blocks-core |
-| 4h10 | #1018 | 4 | `rebuild/p4-view-blockers` | 4h9 | ready | contract change: a block's own view draws what something of its own waits for as the frame does |
-| 4h11 | #1019 | 4 | `rebuild/p4-instruction-draws-preview` | 4h10 | ready | contract change: instruction mode draws a task's preview above its instruction |
-| 4h12 | #1020 | 4 | `rebuild/p4-preview-waits-trust` | 4h11 | ready | contract change: a block that previews a file waits for trust, and the trust prompt asks for it |
-| 4h13 | #1021 | 4 | `rebuild/p4-instruction-view-previewed` | 4h12 | ready | contract change: a task's instruction is told whether its preview is drawn above it |
-| 4h14 | #1022 | 4 | `rebuild/p4-preview-limit-in-permit` | 4h13 | ready | a preview's time limit runs once its render has the worker, so one queued behind another's is not cut |
-| 4h15 | #1023 | 4 | `rebuild/p4-template-inline-block` | 4h14 | ready | <TemplateInline>, a display that shows its template rendered, or with generateFile a task whose Generate writes it (row 4h) |
-| 4h16 | #1024 | 4 | `rebuild/p4-template-inline-e2e` | 4h15 | ready | TemplateInline's e2e spec: rendered once trusted, again as values change, written only on Generate (row 4h) |
-| 4h2a | #1050 | 4 | `rebuild/p4-template-inline-stopped-go` | 4h16 | ready | a render that stops the WASM's Go fails, and the next renders in a fresh worker (review of #1015) |
-| 4h2b | #1051 | 4 | `rebuild/p4-template-inline-worker-cut` | 4h2a | ready | a preview's text crosses from the WASM's worker cut to the preview's bound, with its whole length (review of #1015) |
-| 4h2c | #1052 | 4 | `rebuild/p4-preview-misconfigured-test` | 4h2b | ready | a test that a block whose configuration is wrong gets no preview (review of #1013) |
-| 4h2d | #1053 | 4 | `rebuild/p4-preview-exact-bound-test` | 4h2c | ready | a test that a preview's text of exactly the bound shows whole, with no cut (review of #1013) |
-| 4h2e | #1054 | 4 | `rebuild/p4-contract-view-instruction-mode` | 4h2d | ready | contract change: a block's own view is told whether the window is in instruction mode (review of #1023) |
-| 4h2f | #1055 | 4 | `rebuild/p4-template-inline-instruction-mode` | 4h2e | ready | in instruction mode, TemplateInline's display gives its template, and asks for no trust it can't get (review of #1023) |
-| 4h2g | #1056 | 4 | `rebuild/p4-template-inline-redacted-paths` | 4h2f | ready | a refused file's path shows the values that fill it redacted (review of #1023) |
-| 4h2h | #1057 | 4 | `rebuild/p4-template-inline-docs-outputs` | 4h2g | ready | TemplateInline's docs say the template reads only the outputs it names (review of #1023) |
-| 4h2i | #1058 | 4 | `rebuild/p4-template-inline-view-limits` | 4h2h | ready | TemplateInline's view states the engine's limits, a template's in characters (review of #1023) |
-| 4h3b | #1060 | 4 | `rebuild/p4-template-redacted-paths` | 4h2i | ready | Template's refusals show a rendered file's path with the values that fill it redacted, as TemplateInline's do (review of #1056) |
-| 4h4a | #1063 | 4 | `rebuild/p4-display-as-written` | 4h3b | ready | contract change: a display block may keep props as written, so its view gets them unfilled (#1055's e2e at b27d28ea) |
-| 4h4b | #1064 | 4 | `rebuild/p4-template-inline-template-as-written` | 4h4a | ready | TemplateInline's display keeps its template as written, so instruction mode before trust shows it unfilled (#1055's e2e at b27d28ea) |
-| T1-1 | #1065 | 4 | `rebuild/t1-runs-output-costs-same-however` | 4h4b | ready | a run's output costs the same however many blocks a session has |
-| T1-2 | #1066 | 4 | `rebuild/t1-sessions-events-runs-log-are` | T1-1 | ready | a session's events and each run's log are bounded in characters |
-| T1-3 | #1067 | 4 | `rebuild/t1-call-after-plugin-stopped-while` | T1-2 | ready | the call after a plugin stopped while idle starts a fresh one |
-| T1-4 | #1068 | 4 | `rebuild/t1-event-stream-asked-for-after` | T1-3 | ready | an event stream asked for after SessionClosed ends at once |
-| T1-5 | #1069 | 4 | `rebuild/t1-github-gitlab-request-cancelled-timed` | T1-4 | ready | a GitHub or GitLab request is cancelled, timed and size-bounded |
-| T1-6 | #1070 | 4 | `rebuild/t1-reader-finds-agent-endpoint-files` | T1-5 | ready | a reader finds the agent endpoint files whole or not at all |
-| T1-7 | #1071 | 4 | `rebuild/t1-authors-style-cant-cover-block` | T1-6 | ready | an author's style can't cover a block or hide one |
-| T1-8 | #1072 | 4 | `rebuild/t1-runbooks-test-gives-error-block` | T1-7 | ready | runbooks test gives the error of a block the engine misconfigures |
-| T1-9 | #1073 | 4 | `rebuild/t1-forges-refusal-quoted-short-list` | T1-8 | ready | a forge's refusal is quoted short, and a list holds 64 MiB at most |
-| T1-10 | #1074 | 4 | `rebuild/t1-details-element-holds-block-draws` | T1-9 | ready | a details element that holds a block draws open |
-| T1-11 | #1075 | 4 | `rebuild/t1-forms-fields-fail-with-problem` | T1-10 | ready | a form's fields fail with each problem, placed where it is |
-| T1-12 | #1076 | 4 | `rebuild/t1-problem-boilerplateyml-error-line` | T1-11 | ready | each problem in a boilerplate.yml is an error at its line |
-| T1-13 | #1077 | 4 | `rebuild/t1-bad-pattern-runbooktestyml-fails-line` | T1-12 | ready | a bad pattern in runbook_test.yml fails at its line, before a run |
-| T1-14 | #1078 | 4 | `rebuild/t1-runbooks-wizard-refused-flag-cli` | T1-13 | ready | runbooks --wizard is refused as a flag the CLI does not have |
-| T1-15 | #1079 | 4 | `rebuild/t1-refused-command-lines-json-report` | T1-14 | ready | a refused command line's json report names its command and flag |
-| T1-16 | #1080 | 4 | `rebuild/t1-runbooksmaxparallel-below-1-refused-maxparallel` | T1-15 | ready | RUNBOOKS_MAX_PARALLEL below 1 is refused, as --max-parallel is |
-| T1-17 | #1081 | 4 | `rebuild/t1-every-registered-block-checked-for` | T1-16 | ready | every registered block is checked for docs, testdata and fixtures |
-| T1-18 | #1082 | 4 | `rebuild/t1-block-any-class-may-have` | T1-17 | ready | a block of any class may have a view without failing a test |
-| T1-19 | #1083 | 4 | `rebuild/t1-test-pins-runbooks-test-never` | T1-18 | ready | a test pins that runbooks test never reads a sensitive output |
-| T1-20 | #1084 | 4 | `rebuild/t1-test-pins-test-files-pattern` | T1-19 | ready | a test pins that a test file's pattern takes no flags |
-| T1-21 | #1085 | 4 | `rebuild/t1-test-pins-child-waits-for` | T1-20 | ready | a test pins that a child waits for a reader 8 MB behind |
-| T1-22 | #1086 | 4 | `rebuild/t1-test-pins-folders-dotfiles-are` | T1-21 | ready | a test pins that a folder's dotfiles are in the trust hash |
-| T1-23 | #1087 | 4 | `rebuild/t1-tests-click-fold-trust-reload` | T1-22 | ready | tests click the fold, trust and Reload script buttons |
-| T1-24 | #1088 | 4 | `rebuild/t1-credentials-kinds-timings-requirements-are` | T1-23 | ready | a credential's kinds, timings and requirements are the wire's |
-| T1-25 | #1089 | 4 | `rebuild/t1-core-block-code-may-load` | T1-24 | ready | core and block code may load only modules named as doing no I/O |
-| T1-26 | #1090 | 4 | `rebuild/t1-handwritten-usememo-usecallback-memo-fails` | T1-25 | ready | a hand-written useMemo, useCallback or memo fails the lint |
-| T1-27 | #1091 | 4 | `rebuild/t1-jsonparse-url-regexp-bigint-die` | T1-26 | ready | JSON.parse, URL, RegExp, BigInt or die in block code fails lint |
-| T1-28 | #1092 | 4 | `rebuild/t1-drop-aws-google-executor-logger` | T1-27 | ready | drop the AWS, Google, executor and logger code nothing runs |
-| T1-29 | #1093 | 4 | `rebuild/t1-drop-unused-exports-old-runbookoutput` | T1-28 | ready | drop the unused exports and the old RUNBOOK_OUTPUT parser |
-| T1-30 | #1094 | 4 | `rebuild/t1-import-graph-reads-file-starts` | T1-29 | ready | the import graph reads a file that starts with a #! line |
-| T1-31 | #1095 | 4 | `rebuild/t1-windows-stores-failure-lines-have` | T1-30 | ready | the window's stores and failure lines each have one owner |
-| T1-32 | #1096 | 4 | `rebuild/t1-templates-references-are-read-go` | T1-31 | ready | a template's references are read as Go reads its actions |
-| T1-33 | #1097 | 4 | `rebuild/t1-five-small-duplicates-have-owner` | T1-32 | ready | five small duplicates each have one owner |
-| T1-34 | #1098 | 4 | `rebuild/t1-just-list-says-appdev-runs` | T1-33 | ready | just --list says app-dev runs under the window's CSP |
-| T1-35 | #1099 | 4 | `rebuild/t1-forms-submit-state-value-two` | T1-34 | ready | a form's submit state is one value, not two sets that disagree |
-| T1-36 | #1100 | 4 | `rebuild/t1-sessions-close-state-so-closed` | T1-35 | ready | a session's close is one state, so closed always means closing |
-| T1-37 | #1101 | 4 | `rebuild/t1-session-chosen-only-while-trusted` | T1-36 | ready | a session is chosen only while trusted, by its trust's type |
-| T1-38 | #1102 | 4 | `rebuild/t1-blocked-status-refusal-names-least` | T1-37 | ready | a Blocked status or refusal names at least one blocker |
-| T1-39 | #1103 | 4 | `rebuild/t1-taskinput-has-own-doc-comment` | T1-38 | ready | taskInput has its own doc comment, and no cast goes unexplained |
-| T1-40 | #1104 | 4 | `rebuild/t1-runbooks-open-says-how-open` | T1-39 | ready | runbooks open says how to open a runbook, not when it lands |
-| T1-41 | #1105 | 4 | `rebuild/t1-apps-engine-fails-signin-with` | T1-40 | ready | the app's engine fails sign-in with core's no-provider layer |
-| T1-42 | #1106 | 4 | `rebuild/t1-servepage-names-only-pages-files` | T1-41 | ready | servePage names only the page's files; the engine's is its own |
-| T1-43 | #1107 | 4 | `rebuild/t1-runbook-assets-url-scheme-cores` | T1-42 | ready | a runbook asset's URL scheme is core's alone, the app's included |
-| T1-44 | #1108 | 4 | `rebuild/t1-reference-page-documents-clis-flags` | T1-43 | ready | a reference page documents the CLI's flags, reports and exits |
-| T1f1 | #1110 | 4 | `rebuild/t1f-window-test-any-order` | T1-44 | ready | the window collector test gives one result in any order |
-| T1f2 | #1111 | 4 | `rebuild/t1f-cli-reference-validate-open` | T1f1 | ready | the CLI reference says what validate misses and that open isn't built |
-| T1f3 | #1117 | 4 | `rebuild/t1f-github-path-names` | T1f2 | ready | GitHub's client builds request paths from GitHub names only |
-| T1f4 | #1118 | 4 | `rebuild/t1f-style-pushed-block-scroll` | T1f3 | ready | a block the author's markup pushes past the body's edge can be scrolled to, and the docs list the style kept (#1071's fix) |
-| T1f5 | #1119 | 4 | `rebuild/t1f-lint-import-meta` | T1f4 | ready | the lint keeps `import.meta` out of the core and the blocks, and pins each denied global (#1089's fix) |
-| T1f6 | #1120 | 4 | `rebuild/t1f-lint-throwing-pins` | T1f5 | ready | the lint test pins each throwing global and JSON.parse in every form (#1091's fix) |
-| T1f7 | #1121 | 4 | `rebuild/t1f-not-driven-fixtures` | T1f6 | ready | NOT_DRIVEN names each fixture of its blocks, and which spec opens it (#1081's fix) |
-| T1f8 | #1122 | 4 | `rebuild/t1f-credential-actions-exhaustive` | T1f7 | ready | a credential action added later fails the build until it is sorted (#1097's fix) |
-| T1n1 | #1123 | 4 | `rebuild/t1n-template-inline-git-redacted` | T1f8 | ready | TemplateInline's `.git` refusal names the part a value fills `<redacted>` |
-| T1n2 | #1124 | 4 | `rebuild/t1n-sensitive-path-redacted-tests` | T1n1 | ready | a test holds a refused path a sensitive output fills redacted, in Template and TemplateInline |
-| T1n3 | #1125 | 4 | `rebuild/t1n-token-echo-ignorables` | T1n2 | ready | a host's answer that echoes the token split by a character drawn as nothing still hides it |
-| T1n4 | #1126 | 4 | `rebuild/t1n-invisible-characters-test` | T1n3 | ready | a test refuses an invisible format character written literally in tracked source |
-| T1n5 | #1127 | 4 | `rebuild/t1n-as-written-not-markdown` | T1n4 | ready | a display that previews names the props it keeps as written, none of them markdown |
-| T1n6 | #1128 | 4 | `rebuild/t1n-test-durations-monotonic` | T1n5 | ready | `runbooks test` times durations and step limits by the monotonic clock |
-| T1n7 | #1129 | 4 | `rebuild/t1n-forge-status-line` | T1n6 | ready | a forge's refusal with no body says its status, `502 Bad Gateway` or `502` |
-| T1n8 | #1130 | 4 | `rebuild/t1n-cut-text-whole-characters` | T1n7 | ready | no cut of text a person reads leaves half a character (`cutText`) |
-| T1n9 | #1131 | 4 | `rebuild/t1n-oom-test-time-limit` | T1n8 | ready | the out-of-memory render test fails for its memory on a slow runner |
-| L1132 | #1132 | 4 | `rebuild/index-2026-11-30` | T1n9 | ready | the index: #815 to #996 merged, stacks #1061, #1109 and #1115 to row T1n, the human's rulings of 2026-11-29, follow-ups from tagged Gaps |
-| L1133 | #1133 | 4 | `rebuild/index-2026-11-30-waiting` | L1132 | ready | the index: Waiting holds GitPullRequest's base branch, TemplateInline's copy buttons and Generate's time limit (review of #1132) |
-| T1f9 | #1134 | 4 | `rebuild/t1f-no-test-import-no-eval` | L1133 | ready | the core's and the blocks' code imports no test file, and eval and the Function constructor fail its lint (review of #1119) |
-| T1f10 | #1135 | 4 | `rebuild/t1f-invisible-scan-all-files` | T1f9 | ready | the invisible-character scan reads every tracked text file, scripts and pages too (review of #1126) |
-| 4o1 | #1136 | 4 | `rebuild/p4-auth-id-alias-tests` | T1f10 | ready | a test holds each of the five `*AuthId` props as an `envFrom` source, with its warning |
-| 4o2 | #1137 | 4 | `rebuild/p4-auth-id-alias-no-self-conflict` | 4o1 | ready | an `*AuthId` naming a block `envFrom` names already adds no second source, and no warning that the block conflicts with itself |
-| 4o3 | #1138 | 4 | `rebuild/p4-auth-id-alias-whole-envfrom` | 4o2 | ready | an `*AuthId`'s warning names the whole `envFrom` to write when the block has `envFrom` or another `*AuthId` |
-| 4o4 | #1139 | 4 | `rebuild/p4-auth-id-alias-window-warning` | 4o3 | ready | the window's warnings list shows an `*AuthId`'s warning, with the `envFrom` to write |
-| T1f11 | #1140 | 4 | `rebuild/t1f-block-font-void-children` | 4o4 | ready | no markup around a block shrinks it or keeps it from being drawn (review of #1118) |
-| T1f12 | #1141 | 4 | `rebuild/t1f-block-text-unlinked-holders` | T1f11 | ready | a block's text is the page's whatever wraps it, and no link or line around a block is drawn (review of #1140) |
-| 4v1 | #1142 | 4 | `rebuild/p4-task-view-findings` | T1f12 | ready | a task's view gets what its run found, a failed or cancelled run's too |
-| 4v2 | #1143 | 4 | `rebuild/p4-task-view-nested-markdown` | 4v1 | ready | a task's view draws the markdown written inside a prop it shows, such as each tool's install hint |
-| 4v3 | #1144 | 4 | `rebuild/p4-task-view-run-again-label` | 4v2 | ready | a task's run button says its block's word for another run once one has ended, and its words can follow the values it reads |
-| 4v4 | #1145 | 4 | `rebuild/p4-prerequisites-tool-marks` | 4v3 | ready | Prerequisites marks each tool with what its check found, a failed check's too, shows an install hint only for a tool with a problem, and says Check again |
-| 4v5 | #1146 | 4 | `rebuild/p4-git-clone-use-this-repo` | 4v4 | ready | GitClone's button says Use this repo on the local source, as today's |
-| 4o5 | #1147 | 4 | `rebuild/p4-env-from-repeat-error` | 4v5 | ready | an `envFrom` that names a block twice is a configuration error (review of #1137) |
-| 4o6 | #1148 | 4 | `rebuild/p4-auth-id-alias-kind-error` | 4o5 | ready | an `*AuthId` that names another kind of block is a configuration error that says to name it in `envFrom` (review of #1138) |
-| 4w1 | #1149 | 4 | `rebuild/p4-watch-ready-event` | 4o6 | ready | contract change: a file watch says once it is watching |
-| 4w2 | #1150 | 4 | `rebuild/p4-watch-save-before-ready` | 4w1 | ready | a save made just as a runbook opens in watch mode reloads it, once its watch is ready |
-| 4w3 | #1151 | 4 | `rebuild/p4-cosmetic-props-contract` | 4w2 | ready | contract change: a block names the text props it only shows, which a reload may change and keep it |
-| 4w4 | #1152 | 4 | `rebuild/p4-reload-keeps-cosmetic-edit` | 4w3 | ready | a reload keeps a block whose own props changed only in those it declares cosmetic |
-| 4w5 | #1153 | 4 | `rebuild/p4-block-cosmetic-lists` | 4w4 | ready | editing a block's messages or title in watch mode keeps its run, form Submit or sign-in |
-| T1f13 | #1154 | 4 | `rebuild/t1f-no-markdown-over-a-block` | 4w5 | ready | no markdown is drawn over a block or lifts one out of reach, and a holder keeps no title (review of #1141) |
-| 4w6 | #1155 | 4 | `rebuild/p4-watch-ready-every-stream` | T1f13 | ready | a save made before a folder's or a reload's watch is ready is taken, and a runbook removed then says it can't be read (review of #1150) |
-| 4v6 | #1156 | 4 | `rebuild/p4-findings-not-json` | 4w6 | ready | what a run found that isn't JSON, or that a later runbooks can't keep, no longer breaks the block's view (review of #1142) |
-| 4v7 | #1157 | 4 | `rebuild/p4-nested-markdown-dot-check` | 4v6 | ready | a block whose prop name has a dot is a registry problem, and a shown prop given as null draws no nested markdown (review of #1143) |
-| 4v8 | #1158 | 4 | `rebuild/p4-labels-own-form-only` | 4v7 | ready | a task's run button never says a secret, and its words follow only its own form, which the window reads again (review of #1144) |
-| 4v9 | #1159 | 4 | `rebuild/p4-prerequisites-unchecked-dot` | 4v8 | ready | Prerequisites marks each tool with today's grey dot in instruction mode, and a resumed session keeps its marks as today's does (review of #1145) |
-| 4v10 | #1160 | 4 | `rebuild/p4-git-clone-after-run-docs` | 4v9 | ready | GitClone's docs say what its buttons do after a run, clone and reset, in place of today's clone again (review of #1146) |
-| T1f14 | #1161 | 4 | `rebuild/t1f-frame-clips-own-markdown` | 4v10 | ready | no markdown inside a block covers another block, and a holder keeps colspan and start (review of #1154) |
-| 4p1 | #1162 | 4 | `rebuild/p4-fs-read-error-not-missing` | T1f14 | ready | a path that is there but can't be read is a read error, not a missing file (API audit B7) |
-| 4p2 | #1163 | 4 | `rebuild/p4-forge-client-shared-types` | 4p1 | ready | GitHub's and GitLab's clients answer with one user, token check, ref and pull request type (API audit B6) |
-| 4p3 | #1164 | 4 | `rebuild/p4-gitlab-client-host-last` | 4p2 | ready | GitLab's client takes its instance last and lists refs by owner and repository, as GitHub's does (API audit B6) |
-| 4p4 | #1165 | 4 | `rebuild/p4-github-pr-labels-on-create` | 4p3 | ready | GitHub's client opens a pull request with its labels, and says in its answer when GitHub refused them (API audit B6) |
-| 4p5 | #1166 | 4 | `rebuild/p4-gitlab-create-pull-request` | 4p4 | ready | GitLab's client opens a merge request with the call GitHub's opens a pull request with (API audit B6) |
-| 4p6 | #1167 | 4 | `rebuild/p4-forge-one-token-check` | 4p5 | ready | a token check and a commit's author lookup make one call on whichever forge the provider names (API audit B6) |
-| 4p7 | #1168 | 4 | `rebuild/p4-gitlab-token-strict-host` | 4p6 | in review (draft) | a GitLab token for an instance that doesn't parse is sent nowhere, not to gitlab.com |
-| 4p8 | #1169 | 4 | `rebuild/p4-b7-core-callers` | 4p7 | ready | a runbook file, credential file or folder, or checkout that can't be read says so, not that it is missing (API audit B7) |
-| 4p9 | #1170 | 4 | `rebuild/p4-b7-cli-path-assertions` | 4p8 | ready | runbooks test fails a path assertion on a path it can't read, not_exists too, and says why (API audit B7) |
-| 4p10 | #1171 | 4 | `rebuild/p4-b7-launch-unreadable` | 4p9 | ready | a launch whose runbook path can't be read says why, not that nothing is there (API audit B7) |
-| 4p11 | #1172 | 4 | `rebuild/p4-b7-git-clone-unreadable` | 4p10 | ready | a local checkout GitClone can't read fails saying why, not that there is no folder (API audit B7) |
-| 4p12 | #1173 | 4 | `rebuild/p4-test-file-unreadable` | 4p11 | ready | runbooks test fails a runbook whose test file can't be read, where it dropped it as untested (API audit B7) |
-| 4w7 | #1175 | 4 | `rebuild/p4-fs-reads-when-run` | 4p12 | in review (draft) | each file system call reads or writes when it runs, a contract both layers are tested on (review of #1155) |
-| 4p13 | #1176 | 4 | `rebuild/p4-gitlab-host-shape` | 4w7 | in review (draft) | a GitLab instance whose host holds a shell's characters or a user is refused, as a GitHub host is (review of #1168) |
-| 4p14 | #1177 | 4 | `rebuild/p4-exists-doc-eacces` | 4p13 | in review (draft) | exists says it is false for a path that can't be read, and Node's stat is pinned on a folder the user can't search (review of #1162 and #1169) |
-| L1062 | #1062 | 4 | `rebuild/ci-stack-tip` | `rebuild/main` | ready | CI tests only a stack's tip, and the tip cancels the runs below it |
-| CI2a | #1112 | 4 | `rebuild/ci-summary-test` | L1062 | ready | a test runs CI Summary's script from test.yml under each case |
-| CI2b | #1113 | 4 | `rebuild/ci-stack-tip-pins` | CI2a | ready | tests pin stack-tip's fork field, its sha's anchors and a run's own head |
-| CI2c | #1114 | 4 | `rebuild/ci-gate-timeouts` | CI2b | ready | the gate jobs fail after 5 minutes rather than hold the tests |
-| CI2d | #1116 | 4 | `rebuild/ci-summary-success-only` | CI2c | ready | CI Summary fails a tested run that skipped a test job |
+| 4j9 | #972 | 4 | `rebuild/p4-git-pull-request-block` | `rebuild/main` | merged | <GitPullRequest> (task): commit, push and open a pull or merge request from a named repository |
+| 4j10 | #973 | 4 | `rebuild/p4-pr-aliases` | 4j9 | merged | GitHubPullRequest and GitLabMergeRequest: GitPullRequest with its provider locked (row 4n) |
+| 4j11 | #974 | 4 | `rebuild/p4-git-pull-request-docs` | 4j10 | merged | GitPullRequest's docs page, with its aliases and what changed |
+| 4j12 | #975 | 4 | `rebuild/p4-git-pull-request-e2e` | 4j11 | merged | e2e/git-pull-request.spec.ts: GitPullRequest opens a pull request in the window, and adds a commit to it |
+| 4j13 | #976 | 4 | `rebuild/p4-pr-description-multiline` | 4j12 | merged | GitPullRequest's description is a box of several lines |
+| 4j14 | #977 | 4 | `rebuild/p4-pr-docs-show-when-block` | 4j13 | merged | GitPullRequest's docs list showWhenBlock, which it takes as every task does |
+| 4j15 | #978 | 4 | `rebuild/p4-pr-templated-branch-name` | 4j14 | merged | a prefilledBranchName that reads other values is the form's to refuse, not git's |
+| 4m1 | #979 | 4 | `rebuild/p4-device-flow-answers` | 4j15 | merged | a device flow's refusal and expiry are answers, not errors (API audit B2) |
+| 4m2 | #980 | 4 | `rebuild/p4-github-endpoints-apart` | 4m1 | merged | the GitHub client names a host's web origin and API base apart (API audit B5) |
+| 4m3 | #981 | 4 | `rebuild/p4-in-process-providers` | 4m2 | merged | an entry point serves a credential provider in process beside its plugins (lead's R1 for GitAuth) |
+| 4m4 | #982 | 4 | `rebuild/p4-engine-git-credential` | 4m3 | merged | the engine hands a task the git credential its gitAuthId names (lead's R2 for GitAuth) |
+| 4m5 | #983 | 4 | `rebuild/p4-gitlab-client-resolver` | 4m4 | merged | the GitLab client reaches an instance through a resolver a test can replace |
+| 4m6 | #984 | 4 | `rebuild/p4-git-auth-vocabulary` | 4m5 | merged | GitAuth's request vocabulary, shared by the block and its provider |
+| 4m7 | #985 | 4 | `rebuild/p4-lone-target-chosen` | 4m6 | merged | the engine chooses a before-sign-in level's lone target itself (lead's R3 for GitAuth) |
+| 4m8 | #986 | 4 | `rebuild/p4-contract-suite-no-pin-mismatch` | 4m7 | merged | the contract suite takes a provider with no pinMismatch scenario (lead's R4 for GitAuth) |
+| 4m9 | #987 | 4 | `rebuild/p4-git-auth-block` | 4m8 | merged | GitAuth's contract, with GitHubAuth and GitLabAuth as aliases (rows 4m, 4n) |
+| 4m10 | #988 | 4 | `rebuild/p4-git-provider-in-process` | 4m9 | merged | GitAuth's in-process git provider, checked by the contract suite over stand-ins |
+| 4m11 | #989 | 4 | `rebuild/p4-entry-points-git-provider` | 4m10 | merged | the app, runbooks test and runbooks mcp serve GitAuth's git provider in process |
+| 4m12 | #990 | 4 | `rebuild/p4-git-auth-filled-host` | 4m11 | merged | GitAuth checks a host or instance URL its props fill once filled |
+| 4m13 | #991 | 4 | `rebuild/p4-git-login-naming` | 4m12 | merged | the git provider names a login its host names nobody for by where its token came from |
+| 4m14 | #992 | 4 | `rebuild/p4-git-auth-docs` | 4m13 | merged | GitAuth's docs page |
+| 4m15 | #993 | 4 | `rebuild/p4-git-auth-e2e` | 4m14 | merged | GitAuth's e2e spec |
+| 4x1 | #997 | 4 | `rebuild/p4-lead-embedded-repos-doc` | 4m15 | merged | detectEmbeddedRepos' doc comment sits on detectEmbeddedRepos |
+| 4x2 | #998 | 4 | `rebuild/p4-lead-resolve-clone-paths-gone` | 4x1 | merged | resolveClonePaths is gone |
+| 4x3 | #999 | 4 | `rebuild/p4-lead-git-auth-is-template` | 4x2 | merged | GitAuth tells a prop that reads a value as core does |
+| 4j2a | #1000 | 4 | `rebuild/p4-pr-docs-values` | 4x3 | merged | GitPullRequest's docs: values in the title and description, when an empty Branch Name opens another request, and the files disclosure that went |
+| 4j2b | #1001 | 4 | `rebuild/p4-pr-run-again-message` | 4j2a | merged | a run with nothing new under a new branch says to run the block again, not to use Git Push |
+| 4j2c | #1002 | 4 | `rebuild/p4-pr-e2e-loopback` | 4j2b | merged | e2e/git-pull-request.spec.ts: the stand-in on 127.0.0.1 only, the GitLab test's git isolated, and the token looked for everywhere |
+| 4j2d | #1003 | 4 | `rebuild/p4-git-client-branch-queries` | 4j2c | merged | GitClient asks git for origin's default branch and whether a local branch exists |
+| 4j2e | #1004 | 4 | `rebuild/p4-pr-queries-through-git-client` | 4j2d | merged | GitPullRequest asks git about its repository through GitClient, so no git it runs gets the run's token |
+| 4j2f | #1005 | 4 | `rebuild/p4-pr-422-and-base-tests` | 4j2e | merged | GitPullRequest's tests: another 422 fails the run, and a bad base branch is refused |
+| 4j2g | #1006 | 4 | `rebuild/p4-pr-other-provider-login` | 4j2f | merged | GitPullRequest refuses a login gitAuthId names for another provider, not falling back to the run's token |
+| 4x4 | #1007 | 4 | `rebuild/p4-lead-resolve-head-no-diagnostic` | 4j2g | merged | resolveHead reads an unborn HEAD with no diagnostic turned off |
+| 4x5 | #1008 | 4 | `rebuild/p4-lead-clone-template-docs` | 4x4 | merged | GitClone's and Template's docs no longer say what isn't so |
+| 4z1 | #1026 | 4 | `rebuild/p4-git-auth-two-blocks-test` | 4x5 | merged | a task gets the git credential of the block it names, of two (review of #982) |
+| 4z2 | #1027 | 4 | `rebuild/p4-git-auth-glab-http` | 4z1 | merged | glab's token goes over plain http only where glab itself uses http (review of #988) |
+| 4z3 | #1028 | 4 | `rebuild/p4-git-auth-poll-floor` | 4z2 | merged | the device flow polls no faster than every 5 seconds, and waits 15 minutes at most (review of #988) |
+| 4z4 | #1029 | 4 | `rebuild/p4-git-auth-quoted-answer` | 4z3 | merged | a host's answer reaches the person only without the token it was sent (review of #988) |
+| 4z5 | #1030 | 4 | `rebuild/p4-git-auth-github-variable-name` | 4z4 | merged | a test that a GitHub variable's login is named by its variable (review of #991, N1) |
+| 4z6 | #1031 | 4 | `rebuild/p4-contract-pin-requirement-cases` | 4z5 | merged | the contract suite's pin and requirement cases are account cases, registered only when given (review of #986, R4) |
+| 4z7 | #1032 | 4 | `rebuild/p4-github-empty-access-token-test` | 4z6 | merged | a test that an empty access_token is no device flow grant (review of #979, B2b) |
+| 4z8 | #1033 | 4 | `rebuild/p4-git-auth-docs-changes` | 4z7 | merged | GitAuth's docs list the configuration errors, expiry, env_prefix and GitClone changes (review of #992) |
+| 4z9 | #1034 | 4 | `rebuild/p4-git-auth-default-tab` | 4z8 | merged | a defaultTab that names no method is a configuration error (review of #987) |
+| 4z10 | #1035 | 4 | `rebuild/p4-git-auth-detect-no-leak` | 4z9 | merged | the detect e2e test finds no detected token in a message, the page, main's output or the user data folder (review of #993) |
+| 4z2a | #1039 | 4 | `rebuild/p4-credential-method-tab` | 4z10 | merged | a credential block's defaultTab check is core's methodTab, which GitAuth uses |
+| 4z2b | #1040 | 4 | `rebuild/p4-aws-auth-default-tab` | 4z2a | merged | AwsAuth's defaultTab that names no tab is a configuration error, as GitAuth's is |
+| 4z2c | #1041 | 4 | `rebuild/p4-google-auth-default-tab` | 4z2b | merged | GoogleAuth's defaultTab that names no tab is a configuration error, as GitAuth's is |
+| 4z2d | #1042 | 4 | `rebuild/p4-azure-auth-default-tab` | 4z2c | merged | AzureAuth's defaultTab that names no tab is a configuration error, as GitAuth's is |
+| 4z2e | #1043 | 4 | `rebuild/p4-clone-paths-doc-comment` | 4z2d | merged | ResolvedClonePaths' doc comment goes with it (review of #998) |
+| 4z2f | #1044 | 4 | `rebuild/p4-git-auth-instance-url-unclosed-test` | 4z2e | merged | a test that an instanceUrl with an unclosed {{ is checked as written (review of #999) |
+| 4z2g | #1045 | 4 | `rebuild/p4-git-auth-device-flow-bounds` | 4z2f | merged | the device flow ends at its deadline whatever numbers the host sends (review of #1028) |
+| 4z2h | #1046 | 4 | `rebuild/p4-git-auth-quoted-controls` | 4z2g | merged | a host's quoted answer holds no control character a terminal acts on (review of #1029) |
+| 4z2i | #1047 | 4 | `rebuild/p4-git-clone-no-forge-token-vars` | 4z2h | merged | GitClone gives git no forge token variable, so a credential helper can't send a run's token to a host it isn't for |
+| 4z2j | #1048 | 4 | `rebuild/p4-git-pr-branch-query-fails-test` | 4z2i | merged | test that GitPullRequest says it could not ask git when asking for the branch to replace fails |
+| 4z2k | #1049 | 4 | `rebuild/p4-git-pr-gitauth-host-message` | 4z2j | merged | GitPullRequest says to name a login for origin's host in gitAuthId when the one it names is for another host |
+| 4h3a | #1059 | 4 | `rebuild/p4-git-auth-quoted-bare-compare` | 4z2k | merged | a token a host splits with a space, a line break or a zero-width character is still hidden (review of #1046) |
+| 4h1 | #1009 | 4 | `rebuild/p4-fence-text-prop` | 4h3a | merged | contract change: a block may take the last code fence in its children as a text prop |
+| 4h2 | #1010 | 4 | `rebuild/p4-preview-contract` | 4h1 | merged | contract change: a display or task block may name a file it shows rendered before a run |
+| 4h3 | #1011 | 4 | `rebuild/p4-chooser-written-true` | 4h2 | merged | contract change: a chooser may read whether a boolean prop is written true |
+| 4h4 | #1012 | 4 | `rebuild/p4-wasm-folder-per-entry` | 4h3 | merged | load the boilerplate WASM from the folder each entry point names |
+| 4h5 | #1013 | 4 | `rebuild/p4-preview-after-trust` | 4h4 | merged | contract change: the engine renders a block's preview after trust, within its bounds |
+| 4h6 | #1014 | 4 | `rebuild/p4-view-gets-preview` | 4h5 | merged | contract change: a block's own view gets the preview the engine sent it |
+| 4h7 | #1015 | 4 | `rebuild/p4-wasm-worker-thread` | 4h6 | merged | render a single template in a worker thread the runtime owns, so a time limit can stop it |
+| 4h8 | #1016 | 4 | `rebuild/p4-preview-limit-not-start` | 4h7 | merged | contract change: a preview's time limit counts its template's render, not the renderer's start |
+| 4h9 | #1017 | 4 | `rebuild/p4-template-helpers-blocks-core` | 4h8 | merged | contract change: what a template reads of a run, and a failure without its values, move to blocks-core |
+| 4h10 | #1018 | 4 | `rebuild/p4-view-blockers` | 4h9 | merged | contract change: a block's own view draws what something of its own waits for as the frame does |
+| 4h11 | #1019 | 4 | `rebuild/p4-instruction-draws-preview` | 4h10 | merged | contract change: instruction mode draws a task's preview above its instruction |
+| 4h12 | #1020 | 4 | `rebuild/p4-preview-waits-trust` | 4h11 | merged | contract change: a block that previews a file waits for trust, and the trust prompt asks for it |
+| 4h13 | #1021 | 4 | `rebuild/p4-instruction-view-previewed` | 4h12 | merged | contract change: a task's instruction is told whether its preview is drawn above it |
+| 4h14 | #1022 | 4 | `rebuild/p4-preview-limit-in-permit` | 4h13 | merged | a preview's time limit runs once its render has the worker, so one queued behind another's is not cut |
+| 4h15 | #1023 | 4 | `rebuild/p4-template-inline-block` | 4h14 | merged | <TemplateInline>, a display that shows its template rendered, or with generateFile a task whose Generate writes it (row 4h) |
+| 4h16 | #1024 | 4 | `rebuild/p4-template-inline-e2e` | 4h15 | merged | TemplateInline's e2e spec: rendered once trusted, again as values change, written only on Generate (row 4h) |
+| 4h2a | #1050 | 4 | `rebuild/p4-template-inline-stopped-go` | 4h16 | merged | a render that stops the WASM's Go fails, and the next renders in a fresh worker (review of #1015) |
+| 4h2b | #1051 | 4 | `rebuild/p4-template-inline-worker-cut` | 4h2a | merged | a preview's text crosses from the WASM's worker cut to the preview's bound, with its whole length (review of #1015) |
+| 4h2c | #1052 | 4 | `rebuild/p4-preview-misconfigured-test` | 4h2b | merged | a test that a block whose configuration is wrong gets no preview (review of #1013) |
+| 4h2d | #1053 | 4 | `rebuild/p4-preview-exact-bound-test` | 4h2c | merged | a test that a preview's text of exactly the bound shows whole, with no cut (review of #1013) |
+| 4h2e | #1054 | 4 | `rebuild/p4-contract-view-instruction-mode` | 4h2d | merged | contract change: a block's own view is told whether the window is in instruction mode (review of #1023) |
+| 4h2f | #1055 | 4 | `rebuild/p4-template-inline-instruction-mode` | 4h2e | merged | in instruction mode, TemplateInline's display gives its template, and asks for no trust it can't get (review of #1023) |
+| 4h2g | #1056 | 4 | `rebuild/p4-template-inline-redacted-paths` | 4h2f | merged | a refused file's path shows the values that fill it redacted (review of #1023) |
+| 4h2h | #1057 | 4 | `rebuild/p4-template-inline-docs-outputs` | 4h2g | merged | TemplateInline's docs say the template reads only the outputs it names (review of #1023) |
+| 4h2i | #1058 | 4 | `rebuild/p4-template-inline-view-limits` | 4h2h | merged | TemplateInline's view states the engine's limits, a template's in characters (review of #1023) |
+| 4h3b | #1060 | 4 | `rebuild/p4-template-redacted-paths` | 4h2i | merged | Template's refusals show a rendered file's path with the values that fill it redacted, as TemplateInline's do (review of #1056) |
+| 4h4a | #1063 | 4 | `rebuild/p4-display-as-written` | 4h3b | merged | contract change: a display block may keep props as written, so its view gets them unfilled (#1055's e2e at b27d28ea) |
+| 4h4b | #1064 | 4 | `rebuild/p4-template-inline-template-as-written` | 4h4a | merged | TemplateInline's display keeps its template as written, so instruction mode before trust shows it unfilled (#1055's e2e at b27d28ea) |
+| T1-1 | #1065 | 4 | `rebuild/t1-runs-output-costs-same-however` | 4h4b | merged | a run's output costs the same however many blocks a session has |
+| T1-2 | #1066 | 4 | `rebuild/t1-sessions-events-runs-log-are` | T1-1 | merged | a session's events and each run's log are bounded in characters |
+| T1-3 | #1067 | 4 | `rebuild/t1-call-after-plugin-stopped-while` | T1-2 | merged | the call after a plugin stopped while idle starts a fresh one |
+| T1-4 | #1068 | 4 | `rebuild/t1-event-stream-asked-for-after` | T1-3 | merged | an event stream asked for after SessionClosed ends at once |
+| T1-5 | #1069 | 4 | `rebuild/t1-github-gitlab-request-cancelled-timed` | T1-4 | merged | a GitHub or GitLab request is cancelled, timed and size-bounded |
+| T1-6 | #1070 | 4 | `rebuild/t1-reader-finds-agent-endpoint-files` | T1-5 | merged | a reader finds the agent endpoint files whole or not at all |
+| T1-7 | #1071 | 4 | `rebuild/t1-authors-style-cant-cover-block` | T1-6 | merged | an author's style can't cover a block or hide one |
+| T1-8 | #1072 | 4 | `rebuild/t1-runbooks-test-gives-error-block` | T1-7 | merged | runbooks test gives the error of a block the engine misconfigures |
+| T1-9 | #1073 | 4 | `rebuild/t1-forges-refusal-quoted-short-list` | T1-8 | merged | a forge's refusal is quoted short, and a list holds 64 MiB at most |
+| T1-10 | #1074 | 4 | `rebuild/t1-details-element-holds-block-draws` | T1-9 | merged | a details element that holds a block draws open |
+| T1-11 | #1075 | 4 | `rebuild/t1-forms-fields-fail-with-problem` | T1-10 | merged | a form's fields fail with each problem, placed where it is |
+| T1-12 | #1076 | 4 | `rebuild/t1-problem-boilerplateyml-error-line` | T1-11 | merged | each problem in a boilerplate.yml is an error at its line |
+| T1-13 | #1077 | 4 | `rebuild/t1-bad-pattern-runbooktestyml-fails-line` | T1-12 | merged | a bad pattern in runbook_test.yml fails at its line, before a run |
+| T1-14 | #1078 | 4 | `rebuild/t1-runbooks-wizard-refused-flag-cli` | T1-13 | merged | runbooks --wizard is refused as a flag the CLI does not have |
+| T1-15 | #1079 | 4 | `rebuild/t1-refused-command-lines-json-report` | T1-14 | merged | a refused command line's json report names its command and flag |
+| T1-16 | #1080 | 4 | `rebuild/t1-runbooksmaxparallel-below-1-refused-maxparallel` | T1-15 | merged | RUNBOOKS_MAX_PARALLEL below 1 is refused, as --max-parallel is |
+| T1-17 | #1081 | 4 | `rebuild/t1-every-registered-block-checked-for` | T1-16 | merged | every registered block is checked for docs, testdata and fixtures |
+| T1-18 | #1082 | 4 | `rebuild/t1-block-any-class-may-have` | T1-17 | merged | a block of any class may have a view without failing a test |
+| T1-19 | #1083 | 4 | `rebuild/t1-test-pins-runbooks-test-never` | T1-18 | merged | a test pins that runbooks test never reads a sensitive output |
+| T1-20 | #1084 | 4 | `rebuild/t1-test-pins-test-files-pattern` | T1-19 | merged | a test pins that a test file's pattern takes no flags |
+| T1-21 | #1085 | 4 | `rebuild/t1-test-pins-child-waits-for` | T1-20 | merged | a test pins that a child waits for a reader 8 MB behind |
+| T1-22 | #1086 | 4 | `rebuild/t1-test-pins-folders-dotfiles-are` | T1-21 | merged | a test pins that a folder's dotfiles are in the trust hash |
+| T1-23 | #1087 | 4 | `rebuild/t1-tests-click-fold-trust-reload` | T1-22 | merged | tests click the fold, trust and Reload script buttons |
+| T1-24 | #1088 | 4 | `rebuild/t1-credentials-kinds-timings-requirements-are` | T1-23 | merged | a credential's kinds, timings and requirements are the wire's |
+| T1-25 | #1089 | 4 | `rebuild/t1-core-block-code-may-load` | T1-24 | merged | core and block code may load only modules named as doing no I/O |
+| T1-26 | #1090 | 4 | `rebuild/t1-handwritten-usememo-usecallback-memo-fails` | T1-25 | merged | a hand-written useMemo, useCallback or memo fails the lint |
+| T1-27 | #1091 | 4 | `rebuild/t1-jsonparse-url-regexp-bigint-die` | T1-26 | merged | JSON.parse, URL, RegExp, BigInt or die in block code fails lint |
+| T1-28 | #1092 | 4 | `rebuild/t1-drop-aws-google-executor-logger` | T1-27 | merged | drop the AWS, Google, executor and logger code nothing runs |
+| T1-29 | #1093 | 4 | `rebuild/t1-drop-unused-exports-old-runbookoutput` | T1-28 | merged | drop the unused exports and the old RUNBOOK_OUTPUT parser |
+| T1-30 | #1094 | 4 | `rebuild/t1-import-graph-reads-file-starts` | T1-29 | merged | the import graph reads a file that starts with a #! line |
+| T1-31 | #1095 | 4 | `rebuild/t1-windows-stores-failure-lines-have` | T1-30 | merged | the window's stores and failure lines each have one owner |
+| T1-32 | #1096 | 4 | `rebuild/t1-templates-references-are-read-go` | T1-31 | merged | a template's references are read as Go reads its actions |
+| T1-33 | #1097 | 4 | `rebuild/t1-five-small-duplicates-have-owner` | T1-32 | merged | five small duplicates each have one owner |
+| T1-34 | #1098 | 4 | `rebuild/t1-just-list-says-appdev-runs` | T1-33 | merged | just --list says app-dev runs under the window's CSP |
+| T1-35 | #1099 | 4 | `rebuild/t1-forms-submit-state-value-two` | T1-34 | merged | a form's submit state is one value, not two sets that disagree |
+| T1-36 | #1100 | 4 | `rebuild/t1-sessions-close-state-so-closed` | T1-35 | merged | a session's close is one state, so closed always means closing |
+| T1-37 | #1101 | 4 | `rebuild/t1-session-chosen-only-while-trusted` | T1-36 | merged | a session is chosen only while trusted, by its trust's type |
+| T1-38 | #1102 | 4 | `rebuild/t1-blocked-status-refusal-names-least` | T1-37 | merged | a Blocked status or refusal names at least one blocker |
+| T1-39 | #1103 | 4 | `rebuild/t1-taskinput-has-own-doc-comment` | T1-38 | merged | taskInput has its own doc comment, and no cast goes unexplained |
+| T1-40 | #1104 | 4 | `rebuild/t1-runbooks-open-says-how-open` | T1-39 | merged | runbooks open says how to open a runbook, not when it lands |
+| T1-41 | #1105 | 4 | `rebuild/t1-apps-engine-fails-signin-with` | T1-40 | merged | the app's engine fails sign-in with core's no-provider layer |
+| T1-42 | #1106 | 4 | `rebuild/t1-servepage-names-only-pages-files` | T1-41 | merged | servePage names only the page's files; the engine's is its own |
+| T1-43 | #1107 | 4 | `rebuild/t1-runbook-assets-url-scheme-cores` | T1-42 | merged | a runbook asset's URL scheme is core's alone, the app's included |
+| T1-44 | #1108 | 4 | `rebuild/t1-reference-page-documents-clis-flags` | T1-43 | merged | a reference page documents the CLI's flags, reports and exits |
+| T1f1 | #1110 | 4 | `rebuild/t1f-window-test-any-order` | T1-44 | merged | the window collector test gives one result in any order |
+| T1f2 | #1111 | 4 | `rebuild/t1f-cli-reference-validate-open` | T1f1 | merged | the CLI reference says what validate misses and that open isn't built |
+| T1f3 | #1117 | 4 | `rebuild/t1f-github-path-names` | T1f2 | merged | GitHub's client builds request paths from GitHub names only |
+| T1f4 | #1118 | 4 | `rebuild/t1f-style-pushed-block-scroll` | T1f3 | merged | a block the author's markup pushes past the body's edge can be scrolled to, and the docs list the style kept (#1071's fix) |
+| T1f5 | #1119 | 4 | `rebuild/t1f-lint-import-meta` | T1f4 | merged | the lint keeps `import.meta` out of the core and the blocks, and pins each denied global (#1089's fix) |
+| T1f6 | #1120 | 4 | `rebuild/t1f-lint-throwing-pins` | T1f5 | merged | the lint test pins each throwing global and JSON.parse in every form (#1091's fix) |
+| T1f7 | #1121 | 4 | `rebuild/t1f-not-driven-fixtures` | T1f6 | merged | NOT_DRIVEN names each fixture of its blocks, and which spec opens it (#1081's fix) |
+| T1f8 | #1122 | 4 | `rebuild/t1f-credential-actions-exhaustive` | T1f7 | merged | a credential action added later fails the build until it is sorted (#1097's fix) |
+| T1n1 | #1123 | 4 | `rebuild/t1n-template-inline-git-redacted` | T1f8 | merged | TemplateInline's `.git` refusal names the part a value fills `<redacted>` |
+| T1n2 | #1124 | 4 | `rebuild/t1n-sensitive-path-redacted-tests` | T1n1 | merged | a test holds a refused path a sensitive output fills redacted, in Template and TemplateInline |
+| T1n3 | #1125 | 4 | `rebuild/t1n-token-echo-ignorables` | T1n2 | merged | a host's answer that echoes the token split by a character drawn as nothing still hides it |
+| T1n4 | #1126 | 4 | `rebuild/t1n-invisible-characters-test` | T1n3 | merged | a test refuses an invisible format character written literally in tracked source |
+| T1n5 | #1127 | 4 | `rebuild/t1n-as-written-not-markdown` | T1n4 | merged | a display that previews names the props it keeps as written, none of them markdown |
+| T1n6 | #1128 | 4 | `rebuild/t1n-test-durations-monotonic` | T1n5 | merged | `runbooks test` times durations and step limits by the monotonic clock |
+| T1n7 | #1129 | 4 | `rebuild/t1n-forge-status-line` | T1n6 | merged | a forge's refusal with no body says its status, `502 Bad Gateway` or `502` |
+| T1n8 | #1130 | 4 | `rebuild/t1n-cut-text-whole-characters` | T1n7 | merged | no cut of text a person reads leaves half a character (`cutText`) |
+| T1n9 | #1131 | 4 | `rebuild/t1n-oom-test-time-limit` | T1n8 | merged | the out-of-memory render test fails for its memory on a slow runner |
+| L1132 | #1132 | 4 | `rebuild/index-2026-11-30` | T1n9 | merged | the index: #815 to #996 merged, stacks #1061, #1109 and #1115 to row T1n, the human's rulings of 2026-11-29, follow-ups from tagged Gaps |
+| L1133 | #1133 | 4 | `rebuild/index-2026-11-30-waiting` | L1132 | merged | the index: Waiting holds GitPullRequest's base branch, TemplateInline's copy buttons and Generate's time limit (review of #1132) |
+| T1f9 | #1134 | 4 | `rebuild/t1f-no-test-import-no-eval` | L1133 | merged | the core's and the blocks' code imports no test file, and eval and the Function constructor fail its lint (review of #1119) |
+| T1f10 | #1135 | 4 | `rebuild/t1f-invisible-scan-all-files` | T1f9 | merged | the invisible-character scan reads every tracked text file, scripts and pages too (review of #1126) |
+| 4o1 | #1136 | 4 | `rebuild/p4-auth-id-alias-tests` | T1f10 | merged | a test holds each of the five `*AuthId` props as an `envFrom` source, with its warning |
+| 4o2 | #1137 | 4 | `rebuild/p4-auth-id-alias-no-self-conflict` | 4o1 | merged | an `*AuthId` naming a block `envFrom` names already adds no second source, and no warning that the block conflicts with itself |
+| 4o3 | #1138 | 4 | `rebuild/p4-auth-id-alias-whole-envfrom` | 4o2 | merged | an `*AuthId`'s warning names the whole `envFrom` to write when the block has `envFrom` or another `*AuthId` |
+| 4o4 | #1139 | 4 | `rebuild/p4-auth-id-alias-window-warning` | 4o3 | merged | the window's warnings list shows an `*AuthId`'s warning, with the `envFrom` to write |
+| T1f11 | #1140 | 4 | `rebuild/t1f-block-font-void-children` | 4o4 | merged | no markup around a block shrinks it or keeps it from being drawn (review of #1118) |
+| T1f12 | #1141 | 4 | `rebuild/t1f-block-text-unlinked-holders` | T1f11 | merged | a block's text is the page's whatever wraps it, and no link or line around a block is drawn (review of #1140) |
+| 4v1 | #1142 | 4 | `rebuild/p4-task-view-findings` | T1f12 | merged | a task's view gets what its run found, a failed or cancelled run's too |
+| 4v2 | #1143 | 4 | `rebuild/p4-task-view-nested-markdown` | 4v1 | merged | a task's view draws the markdown written inside a prop it shows, such as each tool's install hint |
+| 4v3 | #1144 | 4 | `rebuild/p4-task-view-run-again-label` | 4v2 | merged | a task's run button says its block's word for another run once one has ended, and its words can follow the values it reads |
+| 4v4 | #1145 | 4 | `rebuild/p4-prerequisites-tool-marks` | 4v3 | merged | Prerequisites marks each tool with what its check found, a failed check's too, shows an install hint only for a tool with a problem, and says Check again |
+| 4v5 | #1146 | 4 | `rebuild/p4-git-clone-use-this-repo` | 4v4 | merged | GitClone's button says Use this repo on the local source, as today's |
+| 4o5 | #1147 | 4 | `rebuild/p4-env-from-repeat-error` | 4v5 | merged | an `envFrom` that names a block twice is a configuration error (review of #1137) |
+| 4o6 | #1148 | 4 | `rebuild/p4-auth-id-alias-kind-error` | 4o5 | merged | an `*AuthId` that names another kind of block is a configuration error that says to name it in `envFrom` (review of #1138) |
+| 4w1 | #1149 | 4 | `rebuild/p4-watch-ready-event` | 4o6 | merged | contract change: a file watch says once it is watching |
+| 4w2 | #1150 | 4 | `rebuild/p4-watch-save-before-ready` | 4w1 | merged | a save made just as a runbook opens in watch mode reloads it, once its watch is ready |
+| 4w3 | #1151 | 4 | `rebuild/p4-cosmetic-props-contract` | 4w2 | merged | contract change: a block names the text props it only shows, which a reload may change and keep it |
+| 4w4 | #1152 | 4 | `rebuild/p4-reload-keeps-cosmetic-edit` | 4w3 | merged | a reload keeps a block whose own props changed only in those it declares cosmetic |
+| 4w5 | #1153 | 4 | `rebuild/p4-block-cosmetic-lists` | 4w4 | merged | editing a block's messages or title in watch mode keeps its run, form Submit or sign-in |
+| T1f13 | #1154 | 4 | `rebuild/t1f-no-markdown-over-a-block` | 4w5 | merged | no markdown is drawn over a block or lifts one out of reach, and a holder keeps no title (review of #1141) |
+| 4w6 | #1155 | 4 | `rebuild/p4-watch-ready-every-stream` | T1f13 | merged | a save made before a folder's or a reload's watch is ready is taken, and a runbook removed then says it can't be read (review of #1150) |
+| 4v6 | #1156 | 4 | `rebuild/p4-findings-not-json` | 4w6 | merged | what a run found that isn't JSON, or that a later runbooks can't keep, no longer breaks the block's view (review of #1142) |
+| 4v7 | #1157 | 4 | `rebuild/p4-nested-markdown-dot-check` | 4v6 | merged | a block whose prop name has a dot is a registry problem, and a shown prop given as null draws no nested markdown (review of #1143) |
+| 4v8 | #1158 | 4 | `rebuild/p4-labels-own-form-only` | 4v7 | merged | a task's run button never says a secret, and its words follow only its own form, which the window reads again (review of #1144) |
+| 4v9 | #1159 | 4 | `rebuild/p4-prerequisites-unchecked-dot` | 4v8 | merged | Prerequisites marks each tool with today's grey dot in instruction mode, and a resumed session keeps its marks as today's does (review of #1145) |
+| 4v10 | #1160 | 4 | `rebuild/p4-git-clone-after-run-docs` | 4v9 | merged | GitClone's docs say what its buttons do after a run, clone and reset, in place of today's clone again (review of #1146) |
+| T1f14 | #1161 | 4 | `rebuild/t1f-frame-clips-own-markdown` | 4v10 | merged | no markdown inside a block covers another block, and a holder keeps colspan and start (review of #1154) |
+| 4p1 | #1162 | 4 | `rebuild/p4-fs-read-error-not-missing` | T1f14 | merged | a path that is there but can't be read is a read error, not a missing file (API audit B7) |
+| 4p2 | #1163 | 4 | `rebuild/p4-forge-client-shared-types` | 4p1 | merged | GitHub's and GitLab's clients answer with one user, token check, ref and pull request type (API audit B6) |
+| 4p3 | #1164 | 4 | `rebuild/p4-gitlab-client-host-last` | 4p2 | merged | GitLab's client takes its instance last and lists refs by owner and repository, as GitHub's does (API audit B6) |
+| 4p4 | #1165 | 4 | `rebuild/p4-github-pr-labels-on-create` | 4p3 | merged | GitHub's client opens a pull request with its labels, and says in its answer when GitHub refused them (API audit B6) |
+| 4p5 | #1166 | 4 | `rebuild/p4-gitlab-create-pull-request` | 4p4 | merged | GitLab's client opens a merge request with the call GitHub's opens a pull request with (API audit B6) |
+| 4p6 | #1167 | 4 | `rebuild/p4-forge-one-token-check` | 4p5 | merged | a token check and a commit's author lookup make one call on whichever forge the provider names (API audit B6) |
+| 4p7 | #1168 | 4 | `rebuild/p4-gitlab-token-strict-host` | 4p6 | merged | a GitLab token for an instance that doesn't parse is sent nowhere, not to gitlab.com |
+| 4p8 | #1169 | 4 | `rebuild/p4-b7-core-callers` | 4p7 | merged | a runbook file, credential file or folder, or checkout that can't be read says so, not that it is missing (API audit B7) |
+| 4p9 | #1170 | 4 | `rebuild/p4-b7-cli-path-assertions` | 4p8 | merged | runbooks test fails a path assertion on a path it can't read, not_exists too, and says why (API audit B7) |
+| 4p10 | #1171 | 4 | `rebuild/p4-b7-launch-unreadable` | 4p9 | merged | a launch whose runbook path can't be read says why, not that nothing is there (API audit B7) |
+| 4p11 | #1172 | 4 | `rebuild/p4-b7-git-clone-unreadable` | 4p10 | merged | a local checkout GitClone can't read fails saying why, not that there is no folder (API audit B7) |
+| 4p12 | #1173 | 4 | `rebuild/p4-test-file-unreadable` | 4p11 | merged | runbooks test fails a runbook whose test file can't be read, where it dropped it as untested (API audit B7) |
+| 4w7 | #1175 | 4 | `rebuild/p4-fs-reads-when-run` | 4p12 | merged | each file system call reads or writes when it runs, a contract both layers are tested on (review of #1155) |
+| 4p13 | #1176 | 4 | `rebuild/p4-gitlab-host-shape` | 4w7 | merged | a GitLab instance whose host holds a shell's characters or a user is refused, as a GitHub host is (review of #1168) |
+| 4p14 | #1177 | 4 | `rebuild/p4-exists-doc-eacces` | 4p13 | merged | exists says it is false for a path that can't be read, and Node's stat is pinned on a folder the user can't search (review of #1162 and #1169) |
+| L1062 | #1062 | 4 | `rebuild/ci-stack-tip` | `rebuild/main` | merged | CI tests only a stack's tip, and the tip cancels the runs below it |
+| CI2a | #1112 | 4 | `rebuild/ci-summary-test` | L1062 | merged | a test runs CI Summary's script from test.yml under each case |
+| CI2b | #1113 | 4 | `rebuild/ci-stack-tip-pins` | CI2a | merged | tests pin stack-tip's fork field, its sha's anchors and a run's own head |
+| CI2c | #1114 | 4 | `rebuild/ci-gate-timeouts` | CI2b | merged | the gate jobs fail after 5 minutes rather than hold the tests |
+| CI2d | #1116 | 4 | `rebuild/ci-summary-success-only` | CI2c | merged | CI Summary fails a tested run that skipped a test job |
 | 97 | none | 2 | the rest of the `rebuild/main` review's fixes | none | done | every group is fixed: #590 to #644, and group 10 in #657 |
 | 98 | #656 | A | `rebuild/pA-plugins-lock` | `rebuild/main` | merged (1414853f) | A.5 (`resources/plugins.lock` pinning v0.2.1 on five platforms, its loader); Google's and Azure's offline contract scenarios built in |
 | 99 | #657 | A | `rebuild/pA-plugins-recipes` | 98 | merged (000c8d21) | A.5 (fetch, check and bump recipes); group 10: CI checks `plugin/*.schema.json` against the pinned release's |
 | 100 | #658 | A | `rebuild/pA-plugins-packaging` | 99 | merged (ee863b8c) | A.6 (CI and release check the bundled binaries; `mac.signIgnore`; the reviewer built the packaged app on v0.2.1) |
+| 6.5-3 | #1778 | 6 | `rebuild/p6-oldtree-3-delete` | `rebuild/main` | merged (b2071302a) | 6.5 PR3: the old tree deleted, the 21 dependencies only it used, old-tree-gone.test.ts in the guard's place |
+| 6.5-4 | #1779 | 6 | `rebuild/p6-oldtree-4-docs` | 6.5-3 | merged (464844192) | 6.5 PR4: the docs name the rebuilt app's recipes and folders |
+| L1783 | #1783 | 6 | `rebuild/plugins-v0.3.3-azure-cloud` | `rebuild/main` | merged (squash, 764143c37) | the credential plugins pinned to v0.3.3 (runbooks-plugins #90 to #95 and #97); AzureAuth's `cloud` prop, ported from main's #1757 |
+| L1784 | #1784 | 6 | `rebuild/sync-main` | `rebuild/main` | merged (merge commit 03313fff7) | main merged in at 2b655cf8a: 14880a434 records d7136710 as merged (`merge -s ours`), and a745cb93a merges main with `-X no-renames`. The tree changed only package.json's version (0.34.0) and the GoogleAuth demo's `methods` section. Main's commits up to 2b655cf8a are ancestors of `rebuild/main`, so the next sync takes only main's newer commits. The release upticks past 0.34.0 |
+| L1780 | #1780 | 6 | `rebuild/divider-save-order` | `rebuild/main` | merged (merge commit 837db4ad5) | the divider saves in turn, a 4px drag threshold, a 16px grab box |
 
 On 2026-11-24 the human found the PRs were not properly stacked:
 - #496 lacked four index commits on `rebuild/main`. Every branch was rebased; trees were unchanged apart from this file.
@@ -748,6 +753,7 @@ The Rust sign-in binaries, on the gruntwork-io-team/rust-base template, as GitHu
 - 2026-11-29: #68 to #70 and #72 wait on the human's merge for 0.2.2; #66, #67 (AWS web identity) and #71 (Google `external_account` from a file) are drafts for 0.3.0. #774 and #775 here build the contract suite's detections that their templates are written against.
 - Later on 2026-11-29: Azure's federated sign-in is plugins #77 to #80 and #83, for 0.3.0. #82 holds #923's standard-error wording (`base.schema.json` sha256 50572e4d), which ships in 0.3.0 if it merges before #81; then one PR here changes `plugin/base.schema.json` and bumps the lock (`just check-plugin-schemas` compares bytes).
 - 2026-12-02: the three lines above are history. resources/plugins.lock pins all three plugins at 0.3.2, past the 0.2.2 and 0.3.0 they name: the 0.2.2 merge and release they wait on are done, and 0.3.0's lock bump with them.
+- 2026-12-03: #1783 (764143c37) pins all three plugins at v0.3.3 (tag e2b9fbca: runbooks-plugins #90 to #95 and #97) and ports AzureAuth's `cloud` prop.
 - Crates approved by the human: serde, serde_json, thiserror, tokio, reqwest (rustls), time, typify, jsonschema and tempfile (dev), aws-config, aws-sdk-sts/sso/ssooidc/iam/account, aws-runtime, aws-types, aws-smithy-http-client, rustls, base64, subtle, libc, windows-sys. Any other direct crate is ask-first; transitive ones are vetted in the PR body.
 
 ## Work products
@@ -801,17 +807,17 @@ The Rust sign-in binaries, on the gruntwork-io-team/rust-base template, as GitHu
 | A.4 | The Azure binary, wrapping `az` | runbooks-plugins | released v0.1.0 |
 | A.5 | `resources/plugins.lock`, the fetch recipe and the bump recipe | #656, #657; #662 (every pin checked against the release) | merged |
 | A.6 | The hash check before a binary starts | #572; #658 for the packaged bytes | #572, #658 merged |
-| 4.1 | The other 13 blocks, each with its docs page, tests and fixtures | rows 4a to 4m | merged: Chapter, DirPicker, Check, Finish, GitClone, GoogleAuth, Iframe, Prerequisites, Template, AzureAuth, and ShowWhen (row 4q); ready: GitPullRequest (#964 to #971 merged, #972 to #978 ready), GitAuth (row 4m), TemplateInline (row 4h) |
-| 4.2 | The four aliases | #973 (row 4j), #987 (row 4m) | ready |
-| 4.3 | GitAuth as an in-process provider | row 4m (#979 to #993) | ready |
-| 4.4 | The `*AuthId` aliases for `envFrom`, with their warning | #517 (built); #1136 to #1139, #1147, #1148 (row 4o: each alias tested, no second source, the whole `envFrom` in the warning, the window's list, a repeat and another kind refused) | #517 merged; row 4o ready |
-| 4.5 | The seven parallel shell packages | #1184 to #1188, #1203, #1204 (find in page, stack #1189); #1190 to #1194, #1225 to #1229, #1242 (agent access, stack #1195); #1196 to #1201, #1230 to #1235, #1243 (#1236 closed: #1229 holds its log-line wait), then stack #1281: #1273 to #1280, #1330, #1331, #1343, #1344 (system); stack #1210: #1205 to #1209, #1244 to #1251, #1272, #1292 to #1294 (command palette); stack #1267: #1252 to #1266, #1326 to #1329, #1335 to #1337, then #1447 (logs); stack #1342: #1295 to #1316, #1341, #1349 to #1375 (files panel); stack #1291, to #1449: #1282 to #1290, #1318 to #1325, #1332 to #1334, #1338 to #1340, #1345 to #1348, #1446, #1448, #1449 (sessions, with a launch that names no runbook, #1338 to #1340, #1345, #1346) | all seven merged (sessions as stack #1291, logs' copy test as #1447); the sessions e2e spec (e2e/sessions.spec.ts) and the menus', Header menu's and palette's parity with today's are open as #1450 to #1478 |
+| 4.1 | The other 13 blocks, each with its docs page, tests and fixtures | rows 4a to 4m | merged: Chapter, DirPicker, Check, Finish, GitClone, GoogleAuth, Iframe, Prerequisites, Template, AzureAuth and ShowWhen (row 4q); on 2026-11-30, GitPullRequest (#964 to #978), GitAuth (row 4m) and TemplateInline (row 4h) |
+| 4.2 | The four aliases | #973 (row 4j), #987 (row 4m) | merged (2026-11-30) |
+| 4.3 | GitAuth as an in-process provider | row 4m (#979 to #993) | merged (2026-11-30) |
+| 4.4 | The `*AuthId` aliases for `envFrom`, with their warning | #517 (built); #1136 to #1139, #1147, #1148 (row 4o: each alias tested, no second source, the whole `envFrom` in the warning, the window's list, a repeat and another kind refused) | #517 merged; row 4o merged (2026-11-30) |
+| 4.5 | The seven parallel shell packages | #1184 to #1188, #1203, #1204 (find in page, stack #1189); #1190 to #1194, #1225 to #1229, #1242 (agent access, stack #1195); #1196 to #1201, #1230 to #1235, #1243 (#1236 closed: #1229 holds its log-line wait), then stack #1281: #1273 to #1280, #1330, #1331, #1343, #1344 (system); stack #1210: #1205 to #1209, #1244 to #1251, #1272, #1292 to #1294 (command palette); stack #1267: #1252 to #1266, #1326 to #1329, #1335 to #1337, then #1447 (logs); stack #1342: #1295 to #1316, #1341, #1349 to #1375 (files panel); stack #1291, to #1449: #1282 to #1290, #1318 to #1325, #1332 to #1334, #1338 to #1340, #1345 to #1348, #1446, #1448, #1449 (sessions, with a launch that names no runbook, #1338 to #1340, #1345, #1346) | all seven merged (sessions as stack #1291, logs' copy test as #1447); the sessions e2e spec (e2e/sessions.spec.ts) and the menus', Header menu's and palette's parity with today's merged as #1450 to #1478 (stack #1479, 2026-11-30) |
 | 4.6 | The service fixes the API audit lists | #979, #980 (row 4m: B2, B5); #1162 to #1173, #1176, #1177 (row 4p: B6, one shape for the GitHub and GitLab clients; B7, a path that can't be read told from a missing one) | #979, #980 merged; row 4p merged, #1162 to #1178 as #1180; the browse calls' one shape waits for the block that browses (#1164, Follow-ups owed) |
 | 6.1 | The props-table generator for the docs, and docs coverage as a loop over the registry | #1381 to #1390, #1396 to #1400, #1414 to #1416 (stack #1442) | merged |
 | 6.2 | Authoring docs for `envFrom`, `$RUNBOOK_ENV`, exit code 2, non-persistent `cd` and trust | #1419 to #1430, #1432 to #1440, and their review fixes #1431, #1444 and #1445 (stack #1443) | merged |
 | 6.3 | A migration guide and changelog entries for the nine behaviour changes | #1402, #1403, #1417 and #1418 (stack #1442) | merged |
-| 6.4 | `AGENTS.md` rewritten for the new layout and the steps to add a block | phase 6 | planned |
-| 6.5 | The old tree deleted | #1759 (PR1: nothing outside the old tree uses it, and a guard keeps it so), #1776 (PR2: build, CI and tooling stop running it), #1778 (PR3: the deletion, the 21 dependencies only it used, old-tree-gone.test.ts in the guard's place); #1779 (PR4: the docs) | #1759 merged; #1776 ready; #1778 in review; #1779 draft |
+| 6.4 | `AGENTS.md` rewritten for the new layout and the steps to add a block | #1754 | merged (2cb9ffc19) |
+| 6.5 | The old tree deleted | #1759 (PR1: nothing outside the old tree uses it, and a guard keeps it so), #1776 (PR2: build, CI and tooling stop running it), #1778 (PR3: the deletion, the 21 dependencies only it used, old-tree-gone.test.ts in the guard's place); #1779 (PR4: the docs) | merged on 2026-12-03: #1759 (a470c5be9), #1776 (426229c39), #1778 (b2071302a), #1779 (464844192) |
 | 6.6 | Packaging: release.yml and package.json build, sign and package the rebuilt app (app-out/, the new CLI and its `runbooks-test` alias, TemplateInline's worker), with an e2e run on a packaged build. Not in the plan's list: added with the human's ruling of 2026-12-02. Owner: the lead. It re-proves release.yml's three build jobs, which the rebuilt app has never run through When it lands, revert what says the app isn't packaged yet: development/workflow.md's "Nothing packages the app yet" sentence, its `check-plugins` example on `out/mac-arm64/Runbooks.app` and its release-workflow paragraph; intro/installation.mdx's step 3; README.md's build section; .claude/skills/release/SKILL.md's note, and its media.md's build (runbooks-reviewer on #1779). | phase 6, after 6.5; until it lands release.yml's validate stops every run (#1776) | planned |
 
 ## The 18 decisions
@@ -951,17 +957,17 @@ Other rulings, not among the 18:
 | 2026-12-02 | A block that sets both `gitAuthId` and `githubAuthId` (main's #666): "A. Keep refusing" (item 4 of the mainline changes proposal of 2026-12-02) | none: as built |
 | 2026-12-02 | glab token renewals (main's #1622): "A. Keep it, and add the missing line to migrating.mdx" (item 5 of the mainline changes proposal of 2026-12-02) | #1764 |
 | 2026-12-02 | main's #1744, #667, #668 and #771 need nothing: "A. Agree: nothing to adopt" (item 6 of the mainline changes proposal of 2026-12-02) | none |
-| 2026-12-02 | Workforce-pool sign-ins (`external_account_authorized_user`) in the Google plugin: "B. Port it \| Note: include this as part of 0.3.3" (item 7 of the mainline changes proposal of 2026-12-02) | runbooks-plugins #93 (merged 2026-12-03), for v0.3.3 |
-| 2026-12-02 | The sync's four mechanical resolutions (main's version 0.34.0, the deleted authoring/blocks pages, testing.mdx's sentence, the 17 old-tree files): "B. No: say which in the note \| Note: We should uptick, 0.35+ (or whatever the next version tag is at time of release). Agree to the rest" (item 8 of the mainline changes proposal of 2026-12-02) | the sync PR |
-| 2026-12-02 | The sync's merge base: "A. Repair it, and merge the sync PR as a merge commit" (`git merge -s ours d7136710` first; item 9 of the mainline changes proposal of 2026-12-02) | the sync PR |
-| 2026-12-02 | Deleting the old tree doesn't wait for the sync: "A. Don't wait: delete when ready, and sync after with -X no-renames \| Note: We may do future comparisons for styling/behavior but we can do that against the tag release refs." (item 10 of the mainline changes proposal of 2026-12-02) | 6.5 (#1759, #1776, #1778, #1779), then the sync |
+| 2026-12-02 | Workforce-pool sign-ins (`external_account_authorized_user`) in the Google plugin: "B. Port it \| Note: include this as part of 0.3.3" (item 7 of the mainline changes proposal of 2026-12-02) | runbooks-plugins #93 (merged 2026-12-03), in v0.3.3, which #1783 pins |
+| 2026-12-02 | The sync's four mechanical resolutions (main's version 0.34.0, the deleted authoring/blocks pages, testing.mdx's sentence, the 17 old-tree files): "B. No: say which in the note \| Note: We should uptick, 0.35+ (or whatever the next version tag is at time of release). Agree to the rest" (item 8 of the mainline changes proposal of 2026-12-02) | #1784 (03313fff7); the release upticks past 0.34.0 |
+| 2026-12-02 | The sync's merge base: "A. Repair it, and merge the sync PR as a merge commit" (`git merge -s ours d7136710` first; item 9 of the mainline changes proposal of 2026-12-02) | #1784 (merge commit 03313fff7) |
+| 2026-12-02 | Deleting the old tree doesn't wait for the sync: "A. Don't wait: delete when ready, and sync after with -X no-renames \| Note: We may do future comparisons for styling/behavior but we can do that against the tag release refs." (item 10 of the mainline changes proposal of 2026-12-02) | 6.5 (#1759, #1776, #1778, #1779), then the sync, #1784 |
 | 2026-12-02 | GoogleAuth's `methods` port lands before the sync: "A. Land the methods port before the sync" (item 11 of the mainline changes proposal of 2026-12-02) | #1773, #1774 |
 | 2026-12-03 | The refused sign-in hint fix for AwsAuth, AzureAuth and GitAuth: "A. Apply it to #1772" (decision 1 of the round 2 decisions page of 2026-12-03) | #1772 |
 | 2026-12-03 | GitGuardian's flags on #1767's and #1759's test-only secrets: "A. I'll mark all three as test data in the dashboard \| Note: I cant mark it, just ignore it." (decision 2 of the round 2 decisions page of 2026-12-03) | none |
 | 2026-12-03 | A sensitive value decides a bare `{{ if }}`: "A. Keep it as built" (decision 3 of the round 2 decisions page of 2026-12-03) | #1763 |
 | 2026-12-03 | lambda's real AWS is the sign-in: "A. Sign-in only, as built \| Note: you don't need a real state bucket, you can configure local state and just run a plan- no need for an apply. This should create 0 resources." (decision 4 of the round 2 decisions page of 2026-12-03) | #1761; the local-state plan: Follow-ups owed |
-| 2026-12-03 | Workforce-pool sign-ins' token URL: "B. Also allow a list of regional STS hosts" (`sts.<region>.rep.googleapis.com`; decision 5 of the round 2 decisions page of 2026-12-03) | runbooks-plugins #95 |
-| 2026-12-03 | AzureAuth's `cloud` prop (main #1757, Azure Government): "A. Port it before the sync" (decision 6 of the round 2 decisions page of 2026-12-03) | runbooks-plugins #94, then a runbooks PR with the pin bump |
+| 2026-12-03 | Workforce-pool sign-ins' token URL: "B. Also allow a list of regional STS hosts" (`sts.<region>.rep.googleapis.com`; decision 5 of the round 2 decisions page of 2026-12-03) | runbooks-plugins #95, in v0.3.3, which #1783 pins |
+| 2026-12-03 | AzureAuth's `cloud` prop (main #1757, Azure Government): "A. Port it before the sync" (decision 6 of the round 2 decisions page of 2026-12-03) | runbooks-plugins #94; #1783 (764143c37) |
 
 Choices of my own that need a ruling (not among the 18). All 85 built so far, each with the decision, a suggestion, what it means and the suggestion's impact, are on the page https://claude.ai/artifact/JEuPt5qqeeB22XVE6c8SpL (2026-11-27), numbered 1 to 85; the human rules by those numbers, and an entry not ruled stays as built. The rows below are this index's list; the page's entries it lacked are added at the end as "Page n".
 
@@ -1085,7 +1091,7 @@ Choices of my own that need a ruling (not among the 18). All 85 built so far, ea
 - Whether a red stack tip holds a merge below it (#1062's question): the human's answer of 2026-11-30 covered statuses only.
 - Instruction mode's `code` step draws a script's invisible and bidirectional characters raw (today's app too): a bidirectional or zero-width character in a prop (`oauthClientFile`) shows reordered in the pasted text (#1758). The reviewer's options: marks with `user-select: none`, so a copy carries none, which then differs from what Run runs; or mark them in the display and copy the real bytes, as the command preview does.
 - Chips (stack #1725): only the waiting chip moves focus, so a plain block link to another page leaves focus on nothing; and whether a pencil goes beside the waiting chip.
-- Unruled: the divider drags only once a press moves past 4px (`DRAG_THRESHOLD`, #1780's 3990ac3d0); the released app took any move as a drag. Without it a jittered double-click saves a width, though in order, so the reset lands last.
+- Unruled: the divider drags only once a press moves past 4px (`DRAG_THRESHOLD`, #1780's 3990ac3d0, merged as 837db4ad5); the released app took any move as a drag. Without it a jittered double-click saves a width, though in order, so the reset lands last.
 - Unruled: main's #561, #554 and #563 (GitClone's browser buttons and SSH note) are documented as dropped (blocks/git-clone/docs.mdx:270) with no ruling row (runbooks-reviewer on #1778).
 
 ## Failed attempts
@@ -1126,7 +1132,7 @@ Choices of my own that need a ruling (not among the 18). All 85 built so far, ea
 | The cut note's character count is in UTF-16 code units (#673 review nit) | if it matters |
 | Decision 8 for Check: openclaw's Template file reads `check-root-hcl.has_root_hcl`, and script-env's test asserts on `print-title.title`; both Checks write those keys (#680 Gaps). No test checks reads by blocks not yet in the registry (TemplateInline, ShowWhen), and `electron/e2e/agent-access.spec.ts`'s `greet` writes `greeting` undeclared. The authors' table and the old docs lack declared outputs | phase 4, with Check; phase 6 docs |
 | The MDXContainer security tests' rendering half (the page shows literal props) | row 3g |
-| `rebuild/main` holds `main` to d7136710 (#585, #586); a later sync repeats the merge and the port command in #586's Evidence | before phase 6 |
+| `rebuild/main` holds `main` to d7136710 (#585, #586); a later sync repeats the merge and the port command in #586's Evidence | done in #1784 (03313fff7): `merge -s ours d7136710`, then main at 2b655cf8a with `-X no-renames`; main's commits up to 2b655cf8a are ancestors of `rebuild/main`, so the next sync takes only newer ones |
 | A block's errors show in place of its view (#522); #646 sends them | row 3g |
 | `showWhenBlock` is no reference: a reference is a wait edge, so `showWhenBlock={{ status: "fail" }}` would wait for its target to pass and hold the block for good. It is a condition on the target's latest result that makes no wait, on Command, Check and Finish (#793 Gaps; #525 removed the old type list) | row 4q, with `<ShowWhen>` |
 | `<Iframe>` passes the literal-only check: a test in the Iframe block's folder (#525 moved the core's case to `<Script>`) | phase 4, Iframe |
@@ -1387,10 +1393,10 @@ Choices of my own that need a ruling (not among the 18). All 85 built so far, ea
 | A host that echoes part of the token, or the token transformed (URL-encoded), isn't caught unless redactSecrets' shapes match it (#1029) | the next redaction change |
 | AwsAuth's, GoogleAuth's and AzureAuth's contract registrations don't require both scenarios: which cases each plugin answers is runbooks-plugins' fact, so it needs a run-time rule per plugin (#1031) | runbooks-plugins, per plugin |
 | AwsAuth, GoogleAuth and AzureAuth open their default tab for a `defaultTab` they don't know (#1034): #1039 to #1042 make it a configuration error | #1039 to #1042 |
-| #1773 (open), round 3, N4: marks grow a status up to 8x with no worst-case test (2,000 unit marks give a 16,082-character status, NotOffered 15,657); N5: the principal, target names, labels and SigningIn's url and code are unbounded and unmarked in the engine (tool.name or installUrl at 1 MB gives get_session 2,097,171, ResultTooLarge, and get_block 4.19 MB; a 1 MB principal, get_block 1,048,708; 1,000 methods, 1,108,095). The card draws tool.name raw (1 MB with U+202E), as does its ToolLink (authView.tsx:631-640); the agent text's state and NotOffered carry the provider's words unlabelled | after #1773 merges: the next credential view change |
-| #1773: `Ready.source` in "It found a login" has no hostile test, as the fake's sources are fixed words or a block id: in testCommand.test.ts, give the fake's detect result a source with ESC and U+202E and assert the marked, cut text (the source mutant survives 88/0; reviewer, not blocking) | after #1773 merges |
-| #1774 (open): no window spec reads a sign-in block's tab bar, so GitAuth's `methods` fixture (and AwsAuth's, AzureAuth's and GoogleAuth's) is NOT_OPENED_YET in baseline/step3.ts (`methods` in git-auth's `unopened`); the fixtures assert skip or success only, and only block.test.ts asserts which tabs a block offers. Owed: an e2e case that reads the tabs `methods` offers (#1774 review f1, low 1) | after #1774 merges: the next auth e2e change |
-| #1774's round 4: a one-tab bar; the provider's words naming gcloud; `oauth` alone on an enterprise host with no `oauthClientId` loads and can't sign in (a literal host could be refused at load); a prop only a left-out method reads isn't refused, while a detection source tied to one is (name the rule in the docs); no fixture combines `methods` with provider-from-input; GitAuth's `defaultTab` table row lacks "passed over"; methodTab.ts's header wrap; pre-existing: an unlocked GitLab start shows the oauth tab | after #1774 merges |
+| #1773, round 3, N4: marks grow a status up to 8x with no worst-case test (2,000 unit marks give a 16,082-character status, NotOffered 15,657); N5: the principal, target names, labels and SigningIn's url and code are unbounded and unmarked in the engine (tool.name or installUrl at 1 MB gives get_session 2,097,171, ResultTooLarge, and get_block 4.19 MB; a 1 MB principal, get_block 1,048,708; 1,000 methods, 1,108,095). The card draws tool.name raw (1 MB with U+202E), as does its ToolLink (authView.tsx:631-640); the agent text's state and NotOffered carry the provider's words unlabelled | the next credential view change |
+| #1773: `Ready.source` in "It found a login" has no hostile test, as the fake's sources are fixed words or a block id: in testCommand.test.ts, give the fake's detect result a source with ESC and U+202E and assert the marked, cut text (the source mutant survives 88/0; reviewer, not blocking) | the next credential view change |
+| #1774: no window spec reads a sign-in block's tab bar, so GitAuth's `methods` fixture (and AwsAuth's, AzureAuth's and GoogleAuth's) is NOT_OPENED_YET in baseline/step3.ts (`methods` in git-auth's `unopened`); the fixtures assert skip or success only, and only block.test.ts asserts which tabs a block offers. Owed: an e2e case that reads the tabs `methods` offers (#1774 review f1, low 1) | the next auth e2e change |
+| #1774's round 4: a one-tab bar; the provider's words naming gcloud; `oauth` alone on an enterprise host with no `oauthClientId` loads and can't sign in (a literal host could be refused at load); a prop only a left-out method reads isn't refused, while a detection source tied to one is (name the rule in the docs); no fixture combines `methods` with provider-from-input; GitAuth's `defaultTab` table row lacks "passed over"; methodTab.ts's header wrap; pre-existing: an unlocked GitLab start shows the oauth tab | the next `methods` change |
 | The old tree has #1045's cast (src/layers/GitHubHttpClient.ts:209-210, :243) (#1045) | none: phase 6 deletes the old tree |
 | `runbooks test`'s text report prints each message as it came (testReport.ts:26, :38, :42), so a host's words in any block's error reach the terminal unstripped (#1046) | the next test CLI row |
 | The worker's own exit is a second guard, so mutant N5 survives (#1050). Found by reading: the main thread's bundle renders (NodeWasmRuntime.ts `callBridge`, Template's path) have #1050's fault, so after a stopped Go every later bundle render fails, as "load", until the app restarts (#1050) | a commit of its own |
@@ -1416,8 +1422,8 @@ Choices of my own that need a ruling (not among the 18). All 85 built so far, ea
 | `{{ with }}`, `{{ range }}` and `index` reads of `.outputs` are not found as references (runbooks-reviewer) | the next template-reference change |
 | Azure, from runbooks-plugins #83: Azure DevOps OIDC isn't detected (SYSTEM_ACCESSTOKEN, SYSTEM_OIDCREQUESTURI, ARM_ADO_PIPELINE_SERVICE_CONNECTION_ID or ARM_OIDC_AZURE_SERVICE_CONNECTION_ID); a resumed request-URL or given-token sign-in comes back as a `cli` copy of the az folder that lapses with its token; detect passes over an http request URL (#83) or a relative token file (#78) without saying why; tests/common/id_token_proxy.rs repeats Google's proxy harness | runbooks-plugins: items 1 to 3 after 0.3.0, the harness once plugins #76 is on main |
 | runbooks-plugins #93 (workforce pool ADC, merged 2026-12-03) extends #90's gcloud account check to workforce logins; introspection's `scope` field is unverified, and a missing scope fails closed (`requirementNotMet`) | runbooks-plugins, with a live workforce pool login |
-| AzureAuth's `cloud` prop (main #1757) is ported before the sync (round 2, decision 6): runbooks-plugins #94 (open) takes `settings.cloud` (`public` or `usgovernment`; `az cloud set`; a relative /tenants URL; the .us issuer; ARM_ENVIRONMENT), and a runbooks PR follows the azure plugin's pin | runbooks-plugins #94, then a runbooks PR with the pin bump |
-| Workforce `token_url`: Google's global URL plus a list of regional STS hosts (round 2, decision 5) | runbooks-plugins #95 (open), for v0.3.3 |
+| AzureAuth's `cloud` prop (main #1757) is ported before the sync (round 2, decision 6): runbooks-plugins #94 takes `settings.cloud` (`public` or `usgovernment`; `az cloud set`; a relative /tenants URL; the .us issuer; ARM_ENVIRONMENT), and a runbooks PR follows the azure plugin's pin | done: runbooks-plugins #94, in v0.3.3; #1783 (764143c37) pins it and ports the prop |
+| Workforce `token_url`: Google's global URL plus a list of regional STS hosts (round 2, decision 5) | done: runbooks-plugins #95, in v0.3.3, which #1783 pins |
 | Block icons, provider marks and accents, one design for every block (GitPullRequest's and GitClone's icons, the GitHub and GitLab marks, AzureAuth's logo and blue accent, AWS's and Google's): the lead's R5 on row 4j, "not now" | a design row after phase 4's blocks |
 | baseline/standIns.ts:108-115 still names ShowWhen a display stand-in, though row 4q built it (the lead's review of row 4q) | the next baseline change |
 | The GitHub client put an origin's owner and repo into request paths raw, so `../../user/keys` sent the token to another API path (the lead, reading row T1): #1117 (row T1f) refuses names GitHub never gives and escapes the rest. GitLab's listRefs escapes a project path of ".." as "..", a dot segment in a URL; nothing calls it yet (#1117) | #1117; GitLab's client at its next change |
@@ -1558,7 +1564,7 @@ Choices of my own that need a ruling (not among the 18). All 85 built so far, ea
 | 8d6b61916's message (#1692, the long paths part) reasons that each description's 162-letter segment, "about 1300px at 16px, runs past a frame about 735px wide"; neither width was measured (the e2e wave's review) | the next long-paths e2e change: measure the frame in the test |
 | e2e/runbook-scrollbar.spec.ts:291 makes the system's colors light, so the loop's first pick of Light (:306-307) changes nothing it measures, and a `pickTheme` that did nothing would pass it (the e2e wave's review) | the next scrollbar e2e change |
 | e2e/runbook-scrollbar.spec.ts:329, the -1000 drag to the minimum, failed once in CI (637 vs 400; run 47038124705 attempt 1, 1 of the last 30 failed runs). Not the divider's saves (#1780): the step before is `pickTheme` (`theme` only, `runbookWidth` null throughout), and the drag follows `resize(app, page, 1280, 900)` from 1920; 637 is the untouched default, as a drag pressed where the handle was before the reflow would leave it. If it recurs: wait for the handle's box to settle after the resize; dragBy's steps aren't clamped to the window, and a move outside it may release pointer capture | if it recurs |
-| e2e/resize-runbook.spec.ts:93 failed (450 vs 636.5; run 47044400205 attempt 1, #1779 aaba433c4): a product bug, not a flake. After a double-click reset the window showed the default and settings.json held null, yet the engine applied a 450 after it, and the next reload drew 450. Width saves were unordered, the held width's `basis` rule hid the divergence, and any move during a press was a drag | done in #1780 (draft): saves in turn (`Following.keepWidth`), each held until its own answer, a 4px drag threshold, and a divider 16px to grab |
+| e2e/resize-runbook.spec.ts:93 failed (450 vs 636.5; run 47044400205 attempt 1, #1779 aaba433c4): a product bug, not a flake. After a double-click reset the window showed the default and settings.json held null, yet the engine applied a 450 after it, and the next reload drew 450. Width saves were unordered, the held width's `basis` rule hid the divergence, and any move during a press was a drag | done in #1780 (merged as 837db4ad5): saves in turn (`Following.keepWidth`), each held until its own answer, a 4px drag threshold, and a divider 16px to grab |
 | Flake under load, not in a PR's files: packages/platform-node/src/layers/NodeFileSystem.test.ts "watch > says it is ready once chokidar is, then reports a file written after" times out at 5000 ms (at ffad9a06a: the full run and 2 of 3 solo runs; at f72e50a1b: 1 of 5 solo; load about 10; runbooks-reviewer on #1778) | if it fails in CI: a bound tied to the watcher's ready event, not a fixed 5 s |
 | Flake under load: scripts/plugins/lock.test.ts "gives each try its own timeout" failed once in a full local `just test-unit` and passes alone (58 pass; runbooks-reviewer on #1779) | if it fails in CI |
 | Other `ChangeSettings` callers still fire without ordering: the palette's `changeSettings` (theme, instruction mode; packages/app-renderer/src/palette/windowCommands.ts:82) and `customCaDialog` (packages/app-renderer/src/system/customCaDialog.tsx:229). Each changes its own key, so two in flight for one key can land in either order (#1780's Gap 2) | the next settings change: `askToChange` behind a semaphore, as #1780 does for widths |
@@ -1578,8 +1584,8 @@ Choices of my own that need a ruling (not among the 18). All 85 built so far, ea
 | AGENTS.md's old-tree section names the old tree's folders and web/e2e/fixtures.ts, so scripts/agents-md.test.ts fails once the old tree is gone (#1759's simulated PR3, review round 3) | done in #1778 (6.5 PR3): the section says the folders are deleted and names old-tree-gone.test.ts |
 | The old tree's src/layers/NodeBundleProducer.ts:75 and :79 still say `boilerplate_version` in the justfile, which #1707 replaced with resources/boilerplate.lock (the old tree, so a row, not a fix) | none: row 6.5 deletes the old tree |
 | #1759's gaps: baseline's `appVersion()` is unobserved (no mutant kills); webview-guests.ts's `.find(...)!` and `as T` are copied; 6 of 49 security test names are declared twice; the guard is blind to paths built at run time; the root's vcs-auth-v2-design.md and pr-description.md were left for PR4, and #1779 (PR4, draft) doesn't delete them | #1779 or the next 6.5 PR (the first four not rechecked at aaba433c4) |
-| The sync (main into rebuild/main), measured by runbooks-reviewer on #1778: a merge of origin/main 2b655cf8a (base ac5431990) gives 35 CONFLICT lines and 34 unmerged paths at ffad9a06a, and 142 CONFLICT lines and 141 unmerged paths at f72e50a1b (the 142nd line is a directory rename split notice with no path): 126 DU, modify/delete (web 67, src 25, electron 13, docs 13, cli 8: main changed a file the rebuild deleted, a `git rm` each), 12 UU, 1 AA, 2 UA. 35 files main added under the five folders merge in clean, so the sync must end with a scripted `git rm -r cli electron src test web` in the same PR, or old-tree-gone.test.ts fails. By hand: .github/workflows/test.yml, bun.lock, docs/bun.lock, package.json, docs/cspell.json, docs authoring/{blocks.md, inputs-and-outputs.mdx, testing.mdx}, commands/mcp.mdx, packages/core/src/domain/git/operations.ts, packages/core/src/test-utils/TestLayer.ts, platform-node's operations.pr.test.ts, core exec/showWhenOutput.{ts,test.ts} (UA), testdata's show-when runbook.mdx (AA). Most churn among the modify/delete: GoogleAuth.test.tsx 480, GcloudConfigSelector.tsx 353, GitAuth.history.test.tsx 325, useGoogleAuth.test.ts 291, cli/test/executor.test.ts 273 | the sync PR, with the step in its proposal |
-| main's #562 (script-change listener) and #520 (Azure subscriptions) have no port: moot by the redesign, or done on the plugin side (inferred, runbooks-reviewer on #1778) | the sync's proposal says which |
+| The sync (main into rebuild/main), measured by runbooks-reviewer on #1778: a merge of origin/main 2b655cf8a (base ac5431990) gives 35 CONFLICT lines and 34 unmerged paths at ffad9a06a, and 142 CONFLICT lines and 141 unmerged paths at f72e50a1b (the 142nd line is a directory rename split notice with no path): 126 DU, modify/delete (web 67, src 25, electron 13, docs 13, cli 8: main changed a file the rebuild deleted, a `git rm` each), 12 UU, 1 AA, 2 UA. 35 files main added under the five folders merge in clean, so the sync must end with a scripted `git rm -r cli electron src test web` in the same PR, or old-tree-gone.test.ts fails. By hand: .github/workflows/test.yml, bun.lock, docs/bun.lock, package.json, docs/cspell.json, docs authoring/{blocks.md, inputs-and-outputs.mdx, testing.mdx}, commands/mcp.mdx, packages/core/src/domain/git/operations.ts, packages/core/src/test-utils/TestLayer.ts, platform-node's operations.pr.test.ts, core exec/showWhenOutput.{ts,test.ts} (UA), testdata's show-when runbook.mdx (AA). Most churn among the modify/delete: GoogleAuth.test.tsx 480, GcloudConfigSelector.tsx 353, GitAuth.history.test.tsx 325, useGoogleAuth.test.ts 291, cli/test/executor.test.ts 273 | done in #1784 (03313fff7): its script resolved the conflicts, and the tree changed only package.json's version (0.34.0) and the GoogleAuth demo's `methods` section |
+| main's #562 (script-change listener) and #520 (Azure subscriptions) have no port: moot by the redesign, or done on the plugin side (inferred, runbooks-reviewer on #1778) | for the human, with GitClone's dropped buttons under Waiting on the human: both predate d7136710, so #1784's list of main's PRs doesn't name them |
 | #1778's review, low: `serveForge` (packages/platform-node/src/test-utils/TlsStandIn.ts) binds 127.0.0.1 and nothing asserts it (a 0.0.0.0 mutant survives); old-tree-gone.test.ts's failure lists the file but names no replacement folder; `v0/sessions/dirs` is 0755 under a 0700 parent (the old test asserted `dirs` 0700; NodeSessionDatabase.test.ts covers only the DB folder and file; inferred from a mkdir probe); the session cipher's `setUsePlainTextEncryption` call is unconditional, with no comment saying why; `Cause.pretty` and raw errors print without redaction (packages/app-main/src/main.ts:454, :547, :553), the protection being `Redacted` types and per-site redaction (inferred) | the next change to each file; the `dirs` mode first: check it and pin it |
 | Invisible characters past the engine's 100 are counted, not marked: the text draws them as they are (#1731's Gaps) | the next change to the preview's invisible marks |
 | A task with a form of its own sends only the props it shows, so an inline script there would draw its facts with no text; no script task has one today (#1731's Gaps) | the first script task with a form |
