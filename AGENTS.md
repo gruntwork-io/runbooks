@@ -4,7 +4,7 @@
 
 **Runbooks** is a desktop application by [Gruntwork](https://gruntwork.io) that turns interactive MDX documents into executable workflows. The engine parses a runbook, keeps its session and runs its blocks. Electron's main process runs the engine and executes scripts on the user's machine; the React window draws the document and talks to the engine over IPC. The `runbooks` CLI runs the same engine for `test`, `validate` and `mcp`.
 
-This file describes the new tree, the rebuild. [The old tree](#the-old-tree) lists the released app's files.
+This file describes the rebuilt app. [The old tree](#the-old-tree) says what is left of the released app's.
 
 ## Layout
 
@@ -37,11 +37,9 @@ The other folders:
 
 ## The old tree
 
-`electron/`, `src/`, `cli/`, `web/` and `test/` are the released app. [Work product 6.5](.more9s/rebuild.md) deletes them. The new tree's TLS tests read their fixtures from `testdata/test-fixtures/tls/`, which `scripts/gen-tls-fixtures.sh` writes. The old tree gets no changes, fixes included (the human, 2026-11-29: "We are ignoring all fixes to the main/currently released app as we are replacing it with our rebuild.").
+The released app's folders, electron, src, cli, web and test at the repository's root, are deleted (work product 6.5 in [the rebuild's index](.more9s/rebuild.md)). The new tree's TLS tests read their fixtures from `testdata/test-fixtures/tls/`, which `scripts/gen-tls-fixtures.sh` writes. A release run stops at once until the packaging row (6.6) of the rebuild's index packages the rebuilt app (`.github/workflows/release.yml`).
 
-Nothing builds, runs, type-checks, lints or tests the old tree any more: no recipe, script or CI job reads it, `tsconfig.json` and `tsconfig.e2e.json` leave it out, and `.oxlintrc.json` ignores it. 6.5's PR3 deletes it and what still names it: `.oxlintrc.json`'s ignore, the entries for its files in `.oxfmtrc.json` and `.gitattributes`, its entries, projects and configs in `knip.json`, and this section. knip reads the old tree until then, so the dependencies only it imports still count as used; PR3 removes them in a commit of their own. A release run stops at once until the packaging row (6.6) of the rebuild's index packages the rebuilt app (`.github/workflows/release.yml`).
-
-`baseline/` names old tests and code: each old spec with the new specs that cover it (`baseline/gate/e2eSpecs.ts`; `baseline/baseline.ts` and `baseline/gate/e2eSpecs.test.ts` name the old specs too), each old security test with the new test that ports it (`baseline/security-tests.ts`), and each behaviour the rebuild changed (`baseline/behaviour-changes.ts`, with its patches in `baseline/behaviour-changes/`). 6.5's PR3 rewrites this section with the deletion. A comment may cite where a port came from. See the Conventions rule for the check.
+`baseline/` names old tests and code: each old spec with the new specs that cover it (`baseline/gate/e2eSpecs.ts`; `baseline/baseline.ts` and `baseline/gate/e2eSpecs.test.ts` name the old specs too), each old security test with the new test that ports it (`baseline/security-tests.ts`), and each behaviour the rebuild changed (`baseline/behaviour-changes.ts`, with its patches in `baseline/behaviour-changes/`). Their old paths are data there, naming what was ported. A comment may cite where a port came from.
 
 ## Tooling
 
@@ -72,7 +70,7 @@ Read `node_modules/effect/AGENTS.md` before writing Effect code.
 | `just app-dev` | Start the rebuilt app, its page from Vite's dev server |
 | `just app-build` | Build the rebuilt app into app-out |
 | `just app-test-e2e` | Build the rebuilt app and run its Playwright specs |
-| `just test-unit` | Run every bun test file but the old tree's, `docs/`'s and Playwright's specs: CI's unit tests |
+| `just test-unit` | Run every bun test file but `docs/`'s and Playwright's specs: CI's unit tests |
 | `bun packages/cli/src/main.ts test <path>` | Run a runbook's tests; `<path>/...` runs every runbook under a folder |
 | `just gate-fixtures` | Run the baseline's fixtures through the rebuilt `runbooks test` |
 | `just gate-e2e-specs`, `just gate-fakes`, `just gate-toy-block-count`, `just gate-toy-block` | The rest of the baseline gate |
@@ -86,7 +84,7 @@ Read `node_modules/effect/AGENTS.md` before writing Effect code.
 
 Each rule names the check that fails when it is broken, what that check covers, and what no check covers.
 
-- The core and the blocks do no I/O and import no SDK: they reach the OS through Effect services (`packages/core/src/services/`), whose layers are in `packages/platform-node/src/layers/`. In `packages/core/` and `blocks/`, lint (`no-restricted-imports` and `no-restricted-globals` in `.oxlintrc.json`) bans Node's I/O modules, the SDKs (`@aws-sdk/*`, `@smithy/*`, `@modelcontextprotocol/*`, `google-auth-library`, `chokidar`, `electron-updater`) and the I/O globals (`fetch`, `Bun`, `process` and others). `scripts/import-graph.test.ts` (`CORE_MAY_LOAD`) names each module from outside the tree that they may load; of Node's, only `node:path` and `node:crypto`.
+- The core and the blocks do no I/O and import no SDK: they reach the OS through Effect services (`packages/core/src/services/`), whose layers are in `packages/platform-node/src/layers/`. In `packages/core/` and `blocks/`, lint (`no-restricted-imports` and `no-restricted-globals` in `.oxlintrc.json`) bans Node's I/O modules, the SDKs (`@aws-sdk/*`, `@smithy/*`, `@modelcontextprotocol/*`, `chokidar`, `electron-updater`, and google-auth-library, which no package uses since the old tree went) and the I/O globals (`fetch`, `Bun`, `process` and others). `scripts/import-graph.test.ts` (`CORE_MAY_LOAD`) names each module from outside the tree that they may load; of Node's, only `node:path` and `node:crypto`.
 - I/O and SDKs belong to the packages that run on Node: `packages/platform-node/` (the layers and the MCP server), `packages/app-main/` and `packages/cli/`. `packages/ui/` compiles with no Node types (its `tsconfig.json` sets `types` to none), so a Node import in its source fails the typecheck. In `packages/app-renderer/` one passes the typecheck, and no check stops a Node import there or an SDK import in either.
 - The core keeps time through Effect (`Clock`, `Effect.sleep`), and so does a block's run. Lint bans only `setTimeout`, `setInterval` and `setImmediate`, in `packages/core/`, `blocks/core/` and each `blocks/<name>/block.ts`. `Date.now()` and `new Date()` pass it (`packages/core/src/domain/gitlab/auth.ts` calls `new Date()`), and no check covers them.
 - A problem in how a runbook is written is a configuration error. The parser reports each as a `ConfigError` (`packages/core/src/document/configError.ts`) at its place, and every client shows them at load, before anything runs. A block gives its own through its props schema (a prop the schema refuses is a `badProp`) and by failing its `fields` with `PropError`s. A failure while a block runs (an exit code, a network or sign-in error) is that block's status, shown in the block: a task's run fails with a `TaskError`, a credential block with a `CredentialFailure` (`blocks/core/contract.ts`). The contract's types are the check: `fields` can fail only with `PropError`s, and a task's run only with a `TaskError`.
@@ -104,7 +102,7 @@ Each rule names the check that fails when it is broken, what that check covers, 
 - Classes are a closed set: a client switches over `BlockClass` exhaustively, so a fifth class fails the typecheck. Blocks are an open set.
 - No unused file, export or dependency: knip (`knip.json`). Its `entry` globs take whole folders as entry points, among them `packages/core/src/{credential,document,domain,errors,plugin,services,test-utils}/**` and `packages/platform-node/src/layers/**`. Knip reports no entry file as unused and no unused export of one, so an unused file or export there passes. A new entry point goes in `entry`.
 - No invisible character written literally: write it as an escape. `scripts/source/invisible-characters.test.ts`, over every tracked file git calls text. No check reads a file with a NUL byte in its first 8,000 bytes, such as one in UTF-16, or a submodule's files.
-- The new tree names no path in the old tree in code. `scripts/source/old-tree-references.test.ts` reads code, and markdown's code spans, fenced blocks, link targets and tags, not comments or prose. A file one of 6.5's later PRs changes is pinned to each old path it names, with a count, until that PR. A folder named alone counts where a path must be: after `cd`, `pushd`, `working-directory:`, `--cwd` or `-C`, after `$GITHUB_WORKSPACE/` or `$PWD/`, or in a join from the root. No check sees a path built at run time, a backslash path, an indented code block, or a folder named alone elsewhere, such as `ls web`, `{"cwd": "web"}`, `directory: web` or `--filter web`.
+- No file comes back to the released app's folders: `scripts/source/old-tree-gone.test.ts` fails on a file tracked in electron, src, cli, web or test at the repository's root.
 - A test step expects `skip` only of a credential block. `scripts/test-files/skips.test.ts`.
 - Each block's docs page holds the props table its schema gives. `scripts/docs/coverage.test.ts`; `just props-tables` writes it. Docs spelling: `docs/cspell.json`, `just test-docs` and the pre-commit hook (`.pre-commit-config.yaml`).
 - This file names only paths that exist (git-ignored ones aside), recipes the justfile has, and in kebab case only lint rules and plugins `.oxlintrc.json` turns on, or packages. `scripts/agents-md.test.ts`.
@@ -152,7 +150,7 @@ Outside its folder, a block changes only its line in each registry file, its lin
 
 Maximize real code paths. Mock only at true boundaries. Prioritize coverage by risk, not line count. The services' fakes and contract suites are in `packages/core/src/test-utils/`.
 
-- **Unit**: `just test-unit` runs every bun test file but the old tree's, `docs/`'s (`just test-docs`) and Playwright's specs, as CI's unit job does, after `just fetch-boilerplate`, so a new folder's tests run with no change. For one folder: `bun test blocks/command`. The window's and the kit's tests run under bun with a page from `packages/ui/src/test-dom.ts`.
+- **Unit**: `just test-unit` runs every bun test file but `docs/`'s (`just test-docs`) and Playwright's specs, as CI's unit job does, after `just fetch-boilerplate`, so a new folder's tests run with no change. For one folder: `bun test blocks/command`. The window's and the kit's tests run under bun with a page from `packages/ui/src/test-dom.ts`.
 - **E2E**: `just app-test-e2e` builds the app and runs `e2e/` with `e2e/playwright.config.ts`. A spec runs against the build, not the source: after a change, `just app-build` before `bunx playwright test --config e2e/playwright.config.ts <spec>`.
 - **Runbook tests**: `bun packages/cli/src/main.ts test <path>`. Each block's testdata runs in the unit and e2e tests above; `just gate-fixtures` runs the baseline's fixtures, as CI's runbook test job does. Credential blocks sign in through the plugins `just fetch-plugins` fetches.
 - **Test files**: every runbook under `blocks/<name>/testdata/` has its test file, which `blocks/index.test.ts` checks. `testdata/` holds the baseline's 39 fixtures, 38 frozen and kitchen-sink: `baseline/baseline.test.ts` fails when one is gone or a test file appears anywhere else under `testdata/`. No check requires a runbook there to have one, and five have none. A new fixture goes in its block's testdata.
@@ -165,7 +163,6 @@ When fixing a bug caused by a repeated pattern, search for all instances before 
 ## Don't do this
 
 - **Don't use npm/yarn**: use bun.
-- **Don't change the old tree**: `electron/`, `src/`, `cli/`, `web/` and `test/`.
 - **Don't name a block outside its folder** and its registry lines.
 - **Don't add a block without its docs page, fixtures and tests.**
 - **Don't skip pre-commit hooks**: fix spelling or update `docs/cspell.json`.

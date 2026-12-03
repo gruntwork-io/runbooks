@@ -10,9 +10,26 @@ const NEW_TESTS: ReadonlyArray<readonly [string, string]> = [
   ...new Bun.Glob("{packages,blocks}/**/*.test.{ts,tsx}").scanSync(ROOT),
 ].map((file) => [file, readFileSync(path.join(ROOT, file), "utf8")] as const)
 
-/** Whether `source` declares a test or suite with exactly this name, in any quote style. */
+/**
+ * A call that runs a test or suite, starting its line and opened right before
+ * the name: `it(`, `test(`, `describe(`, or a table's `it.each(rows)(`. Not
+ * `.skip`, `.todo` or `.if`, which may not run it, nor a comment or a string
+ * that only holds the name.
+ */
+const RUNS = /\n[ \t]*(?:it|test|describe)(?:\.each\([^\n]*\))?\s*\(\s*$/
+
+/** How far before a name its call may open: past any line break between them. */
+const LOOK_BACK = 200
+
+/** Whether `source` runs a test or suite with exactly this name, in any quote style. */
 const declares = (source: string, name: string) =>
-  [`"${name}"`, `'${name}'`, `\`${name}\``].some((quoted) => source.includes(quoted))
+  [`"${name}"`, `'${name}'`, `\`${name}\``].some((quoted) => {
+    for (let at = source.indexOf(quoted); at !== -1; at = source.indexOf(quoted, at + 1)) {
+      const before = at > LOOK_BACK ? source.slice(at - LOOK_BACK, at) : `\n${source.slice(0, at)}`
+      if (RUNS.test(before)) return true
+    }
+    return false
+  })
 
 /** Whether the new tree declares the listed test `name`: under it, or under the name PORTED_AS gives, in its file. */
 const ported = (name: string): boolean => {
@@ -37,6 +54,24 @@ describe("security regression tests", () => {
       tests.flatMap(({ file, names }) => names.map((name) => `${file}: ${name}`)),
     )
     expect(all.length).toBe(new Set(all).size)
+  })
+
+  it("count a test only where a call runs it: not skipped, a todo, or a name in a comment", () => {
+    const name = "refuses a path outside the root"
+    expect(declares(`it("${name}", () => {})`, name)).toBe(true)
+    expect(declares(`describe(\n  '${name}',\n  () => {},\n)`, name)).toBe(true)
+    expect(declares(`test(\`${name}\`, () => {})`, name)).toBe(true)
+    expect(declares(`it.each(ROWS)("${name}", () => {})`, name)).toBe(true)
+    for (const source of [
+      `it.skip("${name}", () => {})`,
+      `describe.skip("${name}", () => {})`,
+      `it.todo("${name}")`,
+      `it.skip.each(ROWS)("${name}", () => {})`,
+      `test.if(false)("${name}", () => {})`,
+      `// it("${name}")\nit("another", () => {})`,
+      `const label = "${name}"`,
+    ])
+      expect(declares(source, name), source).toBe(false)
   })
 
   it("map only listed tests to another name", () => {

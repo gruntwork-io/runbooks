@@ -1,18 +1,13 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
-    "electron/main/index.ts",
-    "electron/preload/index.ts",
-    "electron/preload/embed.ts",
-    "web/src/main.tsx",
-    "cli/index.ts",
     "scripts/*.ts",
     "scripts/plugins/lock.ts",
     "scripts/boilerplate/lock.ts",
     "scripts/docs/write-props-tables.ts",
     "scripts/docs/site-pages.ts",
     ".github/scripts/**/*.mjs",
-    "{src,electron,cli,scripts,test}/**/*.test.ts",
+    "scripts/**/*.test.ts",
     "packages/cli/src/{main,writeTestFileSchema}.ts",
     "packages/app-main/src/{main,preload,embedPreload}.ts",
     "{packages,blocks,baseline}/**/*.test.{ts,tsx}",
@@ -31,29 +26,18 @@
     "packages/ui/src/{cn,button/index,test-dom}.ts"
   ],
   "project": [
-    "{src,electron,web,cli,scripts,test,e2e}/**/*.{ts,tsx}",
+    "{scripts,e2e}/**/*.{ts,tsx}",
     ".github/scripts/**/*.mjs",
     "{packages,blocks,baseline}/**/*.{ts,tsx}"
   ],
-  "ignore": ["docs/**", "testdata/**", "test/fixtures/**"],
+  "ignore": ["docs/**", "testdata/**"],
   "ignoreExportsUsedInFile": true,
-  "ignoreIssues": {
-    "web/src/components/ui/**": ["exports", "types"],
-    "web/src/types/boilerplateVariable.ts": ["enumMembers"]
-  },
   "ignoreBinaries": ["script", "osascript", "check", "mkfifo"],
   "ignoreDependencies": ["tailwindcss", "tw-animate-css"],
-  "vitest": {
-    "config": ["web/vitest.config.ts"]
-  },
   "electron-vite": {
     "config": ["electron.vite.app.config.ts"]
   },
   "playwright": {
-    "config": [
-      "web/playwright.config.ts",
-      "electron/e2e/playwright.config.ts",
-      "e2e/playwright.config.ts"
-    ]
+    "config": ["e2e/playwright.config.ts"]
   }
 }
