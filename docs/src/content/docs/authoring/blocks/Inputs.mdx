@@ -40,6 +40,7 @@ Inputs and [Template](/authoring/blocks/template/) both render forms to collect 
 
 - `path` (string). Path to a directory containing a `boilerplate.yml` (or `boilerplate.yaml`) file, or to the file itself, relative to the runbook. Required unless the block has inline YAML. [Runbook tests](/authoring/testing/) only read a file named `boilerplate.yml`.
 - `prefilledVariables` (object). An object of variable names to values that pre-populate the form fields. These values override any `default` values defined in the YAML.
+- `inputsId` (string | string[]). ID of other Inputs or Template block(s) whose values this form's [linked defaults](#defaults-built-from-another-form) can use.
 - `auth` (object). Binds each [lookup](#lookups) group the `boilerplate.yml` uses to an auth block, by id, such as `{{ google: "workspace" }}`.
 
 ## Declaring variables
@@ -114,6 +115,35 @@ Pre-populate form fields with specific values. These override any `default` valu
 `````
 
 `prefilledVariables` also sets [locked and hidden](/authoring/boilerplate/#x-locked) fields, which the user can't change. A runbook that loads a shared `boilerplate.yml` can use it to set their values for itself.
+
+## Defaults built from another form
+
+With `inputsId`, a variable's `default` can use the values of the blocks it names, as a Template's can. A runbook that asks for a name once can then show what follows from it in a later form, such as a locked field:
+
+`````mdx
+<Inputs id="account-name">
+```yaml
+variables:
+  - name: account_name
+    type: string
+```
+</Inputs>
+
+<Inputs id="group" inputsId="account-name">
+```yaml
+variables:
+  - name: domain
+    type: string
+    default: example.com
+  - name: group_email
+    type: string
+    default: "aws.{{ .account_name }}@{{ .domain }}"
+    x-locked: true
+```
+</Inputs>
+`````
+
+The Group Email field shows `aws.prod@example.com` once the first form has `prod`, and changes with either form.
 
 ## When other blocks get the values
 
