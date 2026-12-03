@@ -9,6 +9,8 @@ import { loadModule } from "../../../src/domain/tf-module/load.ts"
 import { modulePage } from "../../../src/domain/tf-module/modulePage.ts"
 import { TfModuleError } from "../../../src/errors/index.ts"
 import { unpinnedSourceWarning } from "../../../src/domain/tf-module/moduleSource.ts"
+import { localModuleSource } from "../../../src/domain/tf-module/pinnedSource.ts"
+import { isRemoteSource } from "../../../src/remote-source.ts"
 import type { TfModuleReadRequest } from "../../shared/channels.ts"
 
 export function registerTfModuleHandlers(): void {
@@ -23,11 +25,20 @@ export function registerTfModuleHandlers(): void {
         const dir = yield* moduleDir(params.source)
         const spec = yield* loadModule(dir)
         const page = yield* modulePage(params.source, dir)
-        const warning = unpinnedSourceWarning(params.source)
+        // Say now, not at Generate, when code can't point at a release of a
+        // module beside the runbook.
+        const unreleased = isRemoteSource(params.source)
+          ? undefined
+          : yield* localModuleSource(dir).pipe(
+              Effect.match({ onSuccess: () => undefined, onFailure: (error) => error.message }),
+            )
+        const warnings = [unpinnedSourceWarning(params.source), unreleased].filter(
+          (warning): warning is string => warning !== undefined,
+        )
         return {
           ...spec,
           ...(page ? { page } : {}),
-          ...(warning ? { warnings: [...spec.warnings, warning] } : {}),
+          ...(warnings.length > 0 ? { warnings: [...spec.warnings, ...warnings] } : {}),
         }
       }),
     ),
