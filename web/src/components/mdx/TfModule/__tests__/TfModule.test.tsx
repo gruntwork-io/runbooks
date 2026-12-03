@@ -12,7 +12,7 @@ import { useComponentIdRegistry } from "@/contexts/ComponentIdRegistry"
 import TfModule from "../TfModule"
 
 vi.mock("@/contexts/useGitWorkTree", () => ({
-  useGitWorkTree: () => ({ activeWorkTree: null, workTrees: [] }),
+  useGitWorkTree: () => ({ activeWorkTree: null, workTrees: [], invalidateGitFileTree: () => {} }),
 }))
 
 const DIRECTORY = "https://admin.googleapis.com/admin/directory/v1"
@@ -332,7 +332,10 @@ describe("TfModule", () => {
     // The next generate hangs until released, as a slow clone would.
     let release: (value: typeof GENERATED) => void = () => {}
     invoke.mockImplementationOnce(
-      () => new Promise<typeof GENERATED>((resolve) => (release = resolve)) as never,
+      () =>
+        new Promise<typeof GENERATED>((resolve) => {
+          release = resolve
+        }) as never,
     )
     const generates = () =>
       invoke.mock.calls.filter(([channel]) => channel === "tf-module:generate")
@@ -341,7 +344,9 @@ describe("TfModule", () => {
 
     fireEvent.change(input("group_name"), { target: { value: "eng-platform" } })
     // Long enough for the follow timer to fire: the new generate waits for the running one.
-    await new Promise((r) => setTimeout(r, 900))
+    await new Promise((r) => {
+      setTimeout(r, 900)
+    })
     expect(generates()).toHaveLength(2)
 
     release({ ...GENERATED, written: ["groups/eng/terragrunt.hcl"] })

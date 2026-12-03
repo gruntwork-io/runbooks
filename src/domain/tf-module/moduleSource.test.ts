@@ -5,12 +5,12 @@ describe("moduleSourceInfo", () => {
   it("names a module in a GitHub repository, its ref, and its folder there", () => {
     expect(
       moduleSourceInfo(
-        "git::https://github.com/fabricahq/infra-catalog.git//modules/google-group?ref=v0.14.0",
+        "git::https://github.com/acme/infra-catalog.git//modules/google-group?ref=v0.14.0",
       ),
     ).toEqual({
       name: "google-group",
       ref: "v0.14.0",
-      url: "https://github.com/fabricahq/infra-catalog/tree/v0.14.0/modules/google-group",
+      url: "https://github.com/acme/infra-catalog/tree/v0.14.0/modules/google-group",
     })
   })
 

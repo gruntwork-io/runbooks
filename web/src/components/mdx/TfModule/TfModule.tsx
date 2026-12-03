@@ -32,12 +32,14 @@ import { LookupEngineContext, useLookupEngine } from "./hooks/useLookupEngine"
 import type { TfModuleGenerated, TfModuleRepo } from "../../../../../electron/shared/channels"
 import { inputsKey } from "../../../../../src/domain/tf-module/inputsKey"
 import { useGitWorkTree } from "@/contexts/useGitWorkTree"
+import { useInstructionMode } from "@/contexts/useInstructionMode"
 import {
   formErrors,
   formValue,
   publishedValues,
   registryConfig,
   suffixFor,
+  pathError,
   unitPath,
   withoutSuffix,
   type FormValues,
@@ -64,8 +66,8 @@ import {
  *
  * @param props.id - Unique identifier for this block (required)
  * @param props.source - The module: a Git source such as
- *   `git::https://github.com/acme/catalog.git//modules/group?ref=v1.0.0`, or a
- *   folder relative to the runbook while working on the module
+ *   `git::https://github.com/acme/catalog.git//modules/group?ref=v1.0.0`, or its
+ *   folder relative to the runbook, which code points at by its release
  * @param props.template - The Boilerplate template for the code that uses the
  *   module, a folder relative to the runbook
  * @param props.path - Where the code goes in the cloned repository, a template
@@ -87,7 +89,12 @@ const NO_BINDING: Readonly<Record<string, string>> = {}
 const REGENERATE_MS = 500
 
 /** What's wrong with the block's props, if anything. */
-function propsError(id: string, source: string, template: string): AppError | null {
+function propsError(
+  id: string,
+  source: string,
+  template: string,
+  path: string | undefined,
+): AppError | null {
   if (!id) {
     return {
       message: "The <TfModule> block requires a non-empty 'id' prop.",
@@ -108,11 +115,18 @@ function propsError(id: string, source: string, template: string): AppError | nu
         "Set 'template' to a Boilerplate template folder, relative to the runbook, for the code that uses the module, such as a terragrunt.hcl or a main.tf.",
     }
   }
+  const badPath = pathError(path)
+  if (badPath) {
+    return {
+      message: `The <TfModule id="${id}"> block's 'path' isn't a template it can read.`,
+      details: `${badPath} 'path' reads the form's inputs as {{ .name }} or {{ .inputs.name }}, such as google-groups/{{ .inputs.group_name }}.`,
+    }
+  }
   return null
 }
 
 function TfModule({ id, source, template, path, auth = NO_BINDING }: TfModuleProps) {
-  const validationError = propsError(id, source, template)
+  const validationError = propsError(id, source, template, path)
 
   const {
     data: spec,
@@ -231,7 +245,7 @@ function TfModuleForm({
   onSubmit,
 }: TfModuleFormProps) {
   const api = useApi()
-  const { activeWorkTree } = useGitWorkTree()
+  const { activeWorkTree, invalidateGitFileTree } = useGitWorkTree()
   const { registerOutputs } = useRunbookContext()
   const [values, setValues] = useState<FormValues>(() => {
     const saved = Object.fromEntries(
@@ -269,19 +283,24 @@ function TfModuleForm({
   const published = publishedValues(spec, values)
   const engine = useLookupEngine(spec.definitions, auth, published)
   const repoPath = unitPath(path, id, published)
-  const repo: TfModuleRepo | undefined = activeWorkTree
-    ? {
-        worktreePath: activeWorkTree.localPath,
-        path: repoPath,
-        baseBranch: activeWorkTree.gitInfo.ref,
-      }
-    : undefined
+  // Instruction mode writes no files: Generate shows the code to copy, not written into the clone.
+  const { enabled: instructionMode } = useInstructionMode()
+  const repo: TfModuleRepo | undefined =
+    activeWorkTree && !instructionMode
+      ? {
+          worktreePath: activeWorkTree.localPath,
+          path: repoPath,
+          baseBranch: activeWorkTree.gitInfo.ref,
+        }
+      : undefined
   const request = { blockId: id, source, template, values: published, repo }
   const requestKey = JSON.stringify(request)
 
   const generate = async (req: typeof request) => {
     const generated = await generator.run(req)
     if (!generated) return
+    // The files panel shows the clone: refresh it to show what was written.
+    if (generated.written.length > 0) invalidateGitFileTree()
     const { code } = generated
     registerOutputs(id, {
       MODULE_SOURCE: source,
@@ -426,18 +445,15 @@ function TfModuleForm({
           </div>
         </div>
 
-        {spec.warnings.length > 0 && (
-          <div className="mb-5 rounded-md border border-warning/30 bg-warning-muted p-3 text-sm text-warning-foreground">
-            <p className="flex items-center gap-1.5 font-medium">
-              <TriangleAlert className="size-4" /> runbook_block.yml
-            </p>
-            <ul className="mt-1 list-disc pl-5">
-              {spec.warnings.map((warning) => (
-                <li key={warning}>{warning}</li>
-              ))}
-            </ul>
-          </div>
-        )}
+        <Warnings heading="runbook_block.yml" warnings={spec.warnings} />
+        <Warnings
+          heading="Module source"
+          warnings={[
+            spec.sourceWarning,
+            // Code written into a clone points at a release; without one, nothing does.
+            repo ? spec.releaseWarning : undefined,
+          ].filter((w): w is string => w !== undefined)}
+        />
 
         {spec.variables.map(
           (variable) =>
@@ -505,6 +521,23 @@ function TfModuleForm({
   )
 }
 
+/** Warnings about one thing the block reads, under its name. */
+function Warnings({ heading, warnings }: { heading: string; warnings: readonly string[] }) {
+  if (warnings.length === 0) return null
+  return (
+    <div className="mb-5 rounded-md border border-warning/30 bg-warning-muted p-3 text-sm text-warning-foreground">
+      <p className="flex items-center gap-1.5 font-medium">
+        <TriangleAlert className="size-4" /> {heading}
+      </p>
+      <ul className="mt-1 list-disc pl-5">
+        {warnings.map((warning) => (
+          <li key={warning}>{warning}</li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 type GenerationState =
   | { readonly kind: "idle" }
   | { readonly kind: "generating"; readonly last?: TfModuleGenerated | undefined }
@@ -525,7 +558,7 @@ type GenerateRequest = {
 
 /**
  * Writes the block's code, one generate at a time: each one replaces the
- * files the last one wrote, except ones changed since. A generate asked for
+ * files the last one wrote, edited or not. A generate asked for
  * while one runs waits for it, and only the newest one waiting runs, so two
  * never replace the same files and the record of what's written stays whole.
  */
