@@ -348,6 +348,47 @@ const isAbsolute = (file: string): boolean => isAbsolutePath(file)
 const unreadable = (file: string, message: string) =>
   Effect.fail(new RunbookUnreadable({ path: file, message }))
 
+/** What the engine keeps of an open session, from its open until it closes. */
+interface OpenEntry {
+  readonly session: Session
+  /** Who opened it: an agent closes only one an agent opened. */
+  readonly opener: Origin
+  /** Its watch mode, which a session that replaces it takes. */
+  readonly watch: WatchMode
+  /** The folder it was launched from, if any, which a session that replaces it takes. */
+  readonly launchedFrom: Option.Option<string>
+  /**
+   * What the person reviewed of its generated files, and what the engine
+   * last gave of them (review.ts): what a resumed session saved, at first.
+   * What they reviewed is saved as it changes, one change at a time.
+   */
+  readonly review: {
+    readonly state: Ref.Ref<ReviewState>
+    readonly save: (state: ReviewState) => Effect.Effect<void>
+    readonly one: Semaphore.Semaphore
+  }
+}
+
+/**
+ * Where a session id is in the engine. A command that opens, resumes,
+ * replaces or deletes a session checks its id's entry and takes it in one
+ * step, with no yield between, so an id has at most one Session. An id
+ * with no entry is not open, and nothing is doing anything with it.
+ *
+ * - `Opening`: a saved session being resumed, or a new one being started,
+ *   until it is open. A new one is saved before then, so it is its
+ *   runbook's latest meanwhile: an open of the runbook starts a session of
+ *   its own, and nothing resumes or deletes it.
+ * - `Replacing`: open, and a reset or a switch is replacing it. It closes
+ *   once its replacement opened, so nothing else replaces or resumes it.
+ * - `Deleting`: saved, not open, and being deleted. Nothing resumes it.
+ */
+type SessionEntry =
+  | { readonly _tag: "Opening" }
+  | { readonly _tag: "Open"; readonly open: OpenEntry }
+  | { readonly _tag: "Replacing"; readonly open: OpenEntry }
+  | { readonly _tag: "Deleting" }
+
 export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/core/engine/Engine") {
   /**
    * The engine for `registry`. It needs the services every block in the
@@ -508,62 +549,40 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           renderPreview: (template, variables, bounds) =>
             renderer.renderPreview(template, variables, bounds),
         }
-        const sessions = new Map<SessionId, Session>()
-        /** Who opened each open session: an agent closes only one an agent opened. */
-        const openers = new Map<SessionId, Origin>()
-        /** Each open session's watch mode, which a session that replaces it takes. */
-        const watches = new Map<SessionId, WatchMode>()
-        /** The folder each open session was launched from, if any, which a session that replaces it takes. */
-        const launches = new Map<SessionId, Option.Option<string>>()
-        /** Saved sessions being deleted, which nothing may resume meanwhile. */
-        const deleting = new Set<SessionId>()
-        /**
-         * Sessions being opened now, a saved one resumed or a new one
-         * started, until each is in `sessions`. A new one is saved before
-         * then, so it is its runbook's latest: an open meanwhile starts a
-         * session of its own, and nothing resumes or deletes it.
-         */
-        const opening = new Set<SessionId>()
-        /**
-         * The open session a reset or a switch is replacing now, by its id,
-         * so a second one at once is refused, as it is once the session has
-         * closed, and so is a resume of it (`openToShow`). One that closes
-         * and opens again meanwhile is another Session, which the
-         * replacement leaves open.
-         */
-        const beingReplaced = new Map<SessionId, Session>()
-        /**
-         * What the person reviewed of each open session's generated files,
-         * and what the engine last gave of them (review.ts), from its open
-         * until it closes: what a resumed session saved, at first. What
-         * they reviewed is saved as it changes, one change at a time.
-         */
-        const reviews = new Map<
-          SessionId,
-          {
-            readonly state: Ref.Ref<ReviewState>
-            readonly save: (state: ReviewState) => Effect.Effect<void>
-            readonly one: Semaphore.Semaphore
-          }
-        >()
+        /** Each session id's entry: the open sessions in the order they opened. */
+        const entries = new Map<SessionId, SessionEntry>()
+        /** The open session `session`'s entry, being replaced or not. */
+        const openOf = (session: SessionId): OpenEntry | undefined => {
+          const entry = entries.get(session)
+          return entry?._tag === "Open" || entry?._tag === "Replacing" ? entry.open : undefined
+        }
+        /** Every open session's entry, in the order they opened. */
+        const openEntries = (): ReadonlyArray<OpenEntry> =>
+          Array.from(entries.values()).flatMap((entry) =>
+            entry._tag === "Open" || entry._tag === "Replacing" ? [entry.open] : [],
+          )
+        /** Ends `session`'s `tag` entry, which the command that took it owns. */
+        const release = (session: SessionId, tag: "Opening" | "Deleting") =>
+          Effect.sync(() => {
+            if (entries.get(session)?._tag === tag) entries.delete(session)
+          })
         const reviewOf = (session: SessionId) => {
-          const found = reviews.get(session)
+          const found = openOf(session)
           return found === undefined
             ? Effect.fail(new UnknownSession({ session }))
-            : Effect.succeed(found)
+            : Effect.succeed(found.review)
         }
 
         /**
-         * The names of sessions opening, chosen and not yet theirs in
-         * `sessions`. Each name is chosen, or a rename checked, holding
+         * The names of sessions opening, chosen and not yet theirs in an
+         * open entry. Each name is chosen, or a rename checked, holding
          * `naming`: one open session's, one opening's and one saved
          * session's are three different names.
          */
         const claimed = new Set<string>()
         const naming = yield* Semaphore.make(1)
         const inUse = (name: string) =>
-          claimed.has(name) ||
-          Array.from(sessions.values()).some((session) => session.name() === name)
+          claimed.has(name) || openEntries().some(({ session }) => session.name() === name)
 
         /** The first of `sessionNameCandidates` no open, opening or saved session has, claimed. */
         const claimName = (id: SessionId) =>
@@ -593,19 +612,13 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               // Only while the id is still `found`'s: a reset or a switch closes the
               // session it replaces once its own opened, and by then that one may
               // have closed and opened again, as another Session under its id.
-              if (found.closing() && sessions.get(session) === found) {
-                sessions.delete(session)
-                openers.delete(session)
-                reviews.delete(session)
-                watches.delete(session)
-                launches.delete(session)
-              }
+              if (found.closing() && openOf(session)?.session === found) entries.delete(session)
             }),
           )
 
         /** What a session that replaces `replacing` opens in: its watch mode, or `off`. */
         const replacedWatch = (replacing: SessionId | undefined): WatchMode =>
-          (replacing === undefined ? undefined : watches.get(replacing)) ?? "off"
+          (replacing === undefined ? undefined : openOf(replacing)?.watch) ?? "off"
 
         /** Closes `replaced`, which the session `opened` replaces, once it opened, and gives `opened`. */
         const replace = <A extends { readonly _tag: string }>(
@@ -618,10 +631,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
 
         /**
          * Runs `replacement`, a reset or a switch that replaces the open
-         * session `session`, holding `session` in `beingReplaced` until it
-         * ends. UnknownSession when the session is not open, or another holds
-         * it. It is held in the step that checks it, as `resumeSaved` takes a
-         * resume: a yield between would let two replacements through.
+         * session `session`, its entry `Replacing` until it ends.
+         * UnknownSession when the session is not open, or another reset or
+         * switch is replacing it. The entry is taken in the step that checks
+         * it: a yield between would let two replacements through.
          */
         const withReplaced = <A, E, Requires>(
           session: SessionId,
@@ -629,28 +642,33 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         ) =>
           Effect.acquireUseRelease(
             Effect.suspend(() => {
-              const found = sessions.get(session)
-              if (found === undefined || beingReplaced.has(session))
-                return Effect.fail(new UnknownSession({ session }))
-              beingReplaced.set(session, found)
-              return Effect.succeed(found)
+              const entry = entries.get(session)
+              if (entry?._tag !== "Open") return Effect.fail(new UnknownSession({ session }))
+              entries.set(session, { _tag: "Replacing", open: entry.open })
+              return Effect.succeed(entry.open.session)
             }),
             replacement,
-            () => Effect.sync(() => beingReplaced.delete(session)),
+            (found) =>
+              Effect.sync(() => {
+                // Open again, unless it closed: the id may be another Session's by now.
+                const entry = entries.get(session)
+                if (entry?._tag === "Replacing" && entry.open.session === found)
+                  entries.set(session, { _tag: "Open", open: entry.open })
+              }),
           )
 
         /**
-         * The open session `session` for a command that answers its view, or
-         * undefined when it is not open. UnknownSession while a reset or a
-         * switch replaces it, since it closes once that one has opened.
+         * The open session `session`'s entry, for a command that answers its
+         * view, or undefined when it is not open. UnknownSession while a
+         * reset or a switch replaces it, since it closes once that one has
+         * opened.
          */
         const openToShow = (
           session: SessionId,
-        ): Effect.Effect<Session | undefined, UnknownSession> => {
-          const found = sessions.get(session)
-          return found !== undefined && beingReplaced.get(session) === found
-            ? Effect.fail(new UnknownSession({ session }))
-            : Effect.succeed(found)
+        ): Effect.Effect<OpenEntry | undefined, UnknownSession> => {
+          const entry = entries.get(session)
+          if (entry?._tag === "Replacing") return Effect.fail(new UnknownSession({ session }))
+          return Effect.succeed(entry?._tag === "Open" ? entry.open : undefined)
         }
 
         const newSessionId = Effect.map(Clock.currentTimeMillis, (millis) =>
@@ -659,12 +677,14 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           ),
         )
 
-        const lookup = (session: SessionId): Effect.Effect<Session, UnknownSession> => {
-          const found = sessions.get(session)
+        const lookupEntry = (session: SessionId): Effect.Effect<OpenEntry, UnknownSession> => {
+          const found = openOf(session)
           return found === undefined
             ? Effect.fail(new UnknownSession({ session }))
             : Effect.succeed(found)
         }
+        const lookup = (session: SessionId): Effect.Effect<Session, UnknownSession> =>
+          Effect.map(lookupEntry(session), (found) => found.session)
 
         /** The top folder of the repository `block`'s latest run registered, done. */
         const registered = (session: SessionId, block: BlockId) =>
@@ -834,21 +854,29 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             // session, in its own mode, and changes nothing of this one's.
             ...watcherOf(file, watch),
           })
-          sessions.set(session.id, session)
-          openers.set(session.id, opener)
-          reviews.set(session.id, {
-            state: Ref.makeUnsafe({
-              ...emptyReview,
-              ...Option.match(Option.flatMap(saved, savedReviewIn), {
-                onNone: () => ({}),
-                onSome: (review) => ({ reviewed: reviewedOf(review) }),
-              }),
-            }),
-            save: ({ reviewed }) => saver.review(savedReviewOf(reviewed)),
-            one: Semaphore.makeUnsafe(1),
+          // Its `Opening` entry, which its caller took, moves last, so the
+          // open sessions are in the order they opened.
+          entries.delete(session.id)
+          entries.set(session.id, {
+            _tag: "Open",
+            open: {
+              session,
+              opener,
+              watch,
+              launchedFrom: launched,
+              review: {
+                state: Ref.makeUnsafe({
+                  ...emptyReview,
+                  ...Option.match(Option.flatMap(saved, savedReviewIn), {
+                    onNone: () => ({}),
+                    onSome: (review) => ({ reviewed: reviewedOf(review) }),
+                  }),
+                }),
+                save: ({ reviewed }) => saver.review(savedReviewOf(reviewed)),
+                one: Semaphore.makeUnsafe(1),
+              },
+            },
           })
-          watches.set(session.id, watch)
-          launches.set(session.id, launched)
           // Trust comes back only for the content it was given for: `trust` refuses another hash.
           const trusted = Option.flatMap(saved, (found) => found.trusted)
           if (Option.isSome(trusted)) yield* session.trust(trusted.value, runner)
@@ -857,8 +885,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
 
         /**
          * Opens a new session of the loaded runbook, as `opened` does, under
-         * a new id and name. Each is held, in `opening` and `claimed`, until
-         * the session is open or has failed.
+         * a new id and name. The id's entry is `Opening`, and the name
+         * `claimed`, until the session is open or has failed.
          */
         const openedNew = Effect.fnUntraced(function* (
           file: string,
@@ -870,7 +898,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         ) {
           const id = yield* newSessionId
           const name = yield* claimName(id)
-          opening.add(id)
+          entries.set(id, { _tag: "Opening" })
           return yield* Effect.ensuring(
             opened(
               file,
@@ -883,10 +911,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               opener,
               launchedFrom,
             ),
-            Effect.sync(() => {
-              opening.delete(id)
-              claimed.delete(name)
-            }),
+            Effect.andThen(
+              release(id, "Opening"),
+              Effect.sync(() => claimed.delete(name)),
+            ),
           )
         })
 
@@ -911,10 +939,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           // would otherwise both resume it, as two sessions with one id.
           const saved = Option.filter(
             latest._tag === "Resumable" ? Option.some(latest.session) : Option.none(),
-            // One being deleted is none to resume: its folders are going.
-            (found) => !sessions.has(found.id) && !opening.has(found.id) && !deleting.has(found.id),
+            // One open, opening or being deleted (its folders are going) is none to resume.
+            (found) => !entries.has(found.id),
           )
-          if (Option.isSome(saved)) opening.add(saved.value.id)
+          if (Option.isSome(saved)) entries.set(saved.value.id, { _tag: "Opening" })
           const previousFinished =
             latest._tag === "Finished"
               ? Option.some({ at: latest.at, name: latest.name })
@@ -933,7 +961,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                 origin,
                 launchedFrom,
               ),
-              Effect.sync(() => opening.delete(id)),
+              release(id, "Opening"),
             )
           }
           return yield* openedNew(
@@ -958,9 +986,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           launchedFrom: Option.Option<string>,
         ) {
           // Taken in the step that checks it, as `openRunbook` takes a resume.
-          if (sessions.has(session) || opening.has(session) || deleting.has(session))
-            return yield* new UnknownSession({ session })
-          opening.add(session)
+          if (entries.has(session)) return yield* new UnknownSession({ session })
+          entries.set(session, { _tag: "Opening" })
           return yield* Effect.gen(function* () {
             const saved = yield* store.saved(session).pipe(Effect.mapError(sessionsUnreadable))
             if (Option.isNone(saved)) return yield* new UnknownSession({ session })
@@ -979,12 +1006,12 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               "person",
               launchedFrom,
             )
-          }).pipe(Effect.ensuring(Effect.sync(() => opening.delete(session))))
+          }).pipe(Effect.ensuring(release(session, "Opening")))
         })
 
         // Every session at once, so each one's running scripts are stopped together.
         yield* Effect.addFinalizer(() =>
-          Effect.forEach(Array.from(sessions.values()), (session) => session.close, {
+          Effect.forEach(openEntries(), ({ session }) => session.close, {
             concurrency: "unbounded",
             discard: true,
           }),
@@ -995,7 +1022,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           Stream.runForEach(settings.watch, ({ settings: { agentAccess } }) =>
             agentAccess
               ? Effect.void
-              : Effect.forEach(Array.from(sessions.values()), (session) => session.denyApprovals, {
+              : Effect.forEach(openEntries(), ({ session }) => session.denyApprovals, {
                   discard: true,
                 }),
           ),
@@ -1016,21 +1043,20 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
 
           closeSession: Effect.fn("Engine.closeSession")(function* ({ session }) {
             const { origin } = yield* Caller
-            const found = yield* lookup(session)
-            if (origin === "agent" && openers.get(session) !== "agent")
+            const found = yield* lookupEntry(session)
+            if (origin === "agent" && found.opener !== "agent")
               return yield* new Forbidden({
                 command: "CloseSession",
                 origin,
                 reason: "openedByPerson",
               })
-            yield* closing(session, found)
+            yield* closing(session, found.session)
           }),
 
           listSessions: Effect.sync(() =>
-            Array.from(sessions, ([id, s]) => ({
-              ...s.summary(),
-              // Every open session has its opener: both are set as it opens.
-              openedBy: openers.get(id) ?? "person",
+            openEntries().map(({ session, opener }) => ({
+              ...session.summary(),
+              openedBy: opener,
             })),
           ),
 
@@ -1085,8 +1111,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               if (Option.isNone(last)) return nothing
               const { id, runbook, finishedAt } = last.value
               const open = yield* openToShow(id)
-              if (open !== undefined && openers.get(id) !== "agent")
-                return { _tag: "Opened", session: open.view() } as const
+              if (open !== undefined && open.opener !== "agent")
+                return { _tag: "Opened", session: open.session.view() } as const
               if (!(yield* files.exists(runbook))) return nothing
               // A finished session is not resumed, and an agent's open one is not the
               // window's to take over: its runbook opens, as an open of it does.
@@ -1119,7 +1145,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               rows,
               (row) =>
                 Effect.map(files.exists(row.runbook), (runbookFound) => {
-                  const open = sessions.get(row.id)
+                  const open = openOf(row.id)?.session
                   return {
                     session: row.id,
                     // An open session's name is its own, saved or not.
@@ -1148,10 +1174,13 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               const watch = replacedWatch(replacing)
               const open = yield* openToShow(session)
               // An agent's open session is not the person's window's to take over.
-              if (open !== undefined && session !== replacing && openers.get(session) === "agent")
+              if (open !== undefined && session !== replacing && open.opener === "agent")
                 return { _tag: "SessionOpen" } as const
               if (open !== undefined)
-                return yield* replace({ _tag: "Opened", session: open.view() } as const, replaced)
+                return yield* replace(
+                  { _tag: "Opened", session: open.session.view() } as const,
+                  replaced,
+                )
               return yield* replace(yield* resumeSaved(session, watch, Option.none()), replaced)
             })
             return yield* replacing === undefined || replacing === session
@@ -1179,7 +1208,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                   replacedWatch(session),
                   "person",
                   // It takes over the launch folder of the session it replaces, as today's does.
-                  launches.get(session) ?? Option.none(),
+                  openOf(session)?.launchedFrom ?? Option.none(),
                 )
                 return yield* replace(started, { id: session, found })
               }),
@@ -1188,9 +1217,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
 
           deleteSavedSession: Effect.fn("Engine.deleteSavedSession")(function* ({ session }) {
             yield* personOnly("DeleteSavedSession")
-            if (sessions.has(session) || opening.has(session) || deleting.has(session))
-              return { _tag: "SessionOpen" } as const
-            deleting.add(session)
+            if (entries.has(session)) return { _tag: "SessionOpen" } as const
+            entries.set(session, { _tag: "Deleting" })
             return yield* Effect.gen(function* () {
               const row = yield* store.find(session).pipe(Effect.mapError(sessionsUnreadable))
               if (Option.isNone(row)) return yield* new UnknownSession({ session })
@@ -1199,7 +1227,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                 return { _tag: "NotTrashed", message: `The session was kept: ${kept}` } as const
               yield* store.forget(row.value.id)
               return { _tag: "Deleted" } as const
-            }).pipe(Effect.ensuring(Effect.sync(() => deleting.delete(session))))
+            }).pipe(Effect.ensuring(release(session, "Deleting")))
           }),
 
           events: ({ session, after }) =>
