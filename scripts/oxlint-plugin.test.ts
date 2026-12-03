@@ -405,6 +405,24 @@ describe("block-name-outside-its-folder", () => {
       'blocks/fakes.ts holds one line per credential provider with a fake, naming the fake in its block\'s fake.ts, `export { AWS_FAKE as aws } from "./aws-auth/fake.ts"`, and nothing else.',
     )
   })
+
+  it("holds blocks/inProcess.ts to one line per provider, each naming its block's inProcess.ts, so a provider adds one line", () => {
+    const found = lint({
+      ...tree,
+      "blocks/inProcess.ts": [
+        'export { GIT_IN_PROCESS as git } from "./git-auth/inProcess.ts"',
+        'import { gitCredentialProvider } from "@runbooks/core/domain/gitAuth/live"',
+        "export const vcs = { live: gitCredentialProvider }",
+        'export { GIT_IN_PROCESS as gitlab } from "@runbooks/core/domain/gitAuth/live"',
+      ].join("\n"),
+    })
+    expect(brief(found)).toEqual(
+      [2, 3, 4].map((line) => `block-name-outside-its-folder blocks/inProcess.ts:${line}`),
+    )
+    expect(found[0]?.message).toBe(
+      'blocks/inProcess.ts holds one line per credential provider served in process, naming its forms in its block\'s inProcess.ts, `export { GIT_IN_PROCESS as git } from "./git-auth/inProcess.ts"`, and nothing else.',
+    )
+  })
 })
 
 describe("plugin-binary-outside-owner", () => {
