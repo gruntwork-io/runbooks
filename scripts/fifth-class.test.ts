@@ -84,13 +84,14 @@ interface CheckError {
 }
 
 /**
- * A copy of the projects' files as `bun check` reads them, with the
- * repository's packages linked in: tracked files as they are now, and files
- * not yet tracked that git doesn't ignore, as the baseline gate's toy blocks
- * are while it runs. A tracked file deleted from the work tree is left out.
+ * Copies the projects' files in the repository at `root` into `into` as
+ * `bun check` reads them, with the repository's packages linked in: tracked
+ * files as they are now, and files not yet tracked that git doesn't ignore,
+ * as the baseline gate's toy blocks are while it runs. A tracked file
+ * deleted from the work tree is left out. `env` is git's, if not this
+ * process's.
  */
-function copyProjects(): string {
-  const dir = mkdtempSync(path.join(tmpdir(), "fifth-class-"))
+function copyProjects(root: string, into: string, env?: Record<string, string>): void {
   const listed = Bun.spawnSync(
     [
       "git",
@@ -103,27 +104,26 @@ function copyProjects(): string {
       "tsconfig.base.json",
       "tsconfig.packages.json",
     ],
-    { cwd: ROOT },
+    { cwd: root, ...(env && { env }) },
   )
   const files = listed.stdout.toString().split("\0").filter(Boolean)
   for (const file of new Set(files)) {
-    if (!existsSync(path.join(ROOT, file))) continue
-    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true })
-    cpSync(path.join(ROOT, file), path.join(dir, file))
+    if (!existsSync(path.join(root, file))) continue
+    mkdirSync(path.dirname(path.join(into, file)), { recursive: true })
+    cpSync(path.join(root, file), path.join(into, file))
   }
   // Each package but `.tmp`, where a build keeps what it emits, so the copy's stays in the copy.
-  mkdirSync(path.join(dir, "node_modules"))
-  for (const entry of readdirSync(path.join(ROOT, "node_modules")))
+  mkdirSync(path.join(into, "node_modules"))
+  for (const entry of readdirSync(path.join(root, "node_modules")))
     if (entry !== ".tmp")
-      symlinkSync(path.join(ROOT, "node_modules", entry), path.join(dir, "node_modules", entry))
+      symlinkSync(path.join(root, "node_modules", entry), path.join(into, "node_modules", entry))
   writeFileSync(
-    path.join(dir, "tsconfig.json"),
+    path.join(into, "tsconfig.json"),
     JSON.stringify({
       files: [],
       references: PROJECTS.map((project) => ({ path: `./${project}` })),
     }),
   )
-  return dir
 }
 
 /** Each error `bun check` finds in the copy at `dir`. */
@@ -155,8 +155,9 @@ function linesOf(text: string, name: string): { readonly from: number; readonly 
 
 describe("a fifth class", () => {
   it("fails the typecheck in each client, at each choice that names every class", () => {
-    const dir = copyProjects()
+    const dir = mkdtempSync(path.join(tmpdir(), "fifth-class-"))
     try {
+      copyProjects(ROOT, dir)
       // The copy as it is typechecks, so each error below is the fifth class's.
       expect(typeErrors(dir)).toEqual([])
       for (const [file, from, to] of FIFTH_CLASS) {
