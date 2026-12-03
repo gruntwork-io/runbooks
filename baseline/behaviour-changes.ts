@@ -319,17 +319,20 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   /**
    * GitClone's "What changed" (blocks/git-clone/docs.mdx, "Limits"). A clone
    * goes in the session's working folder, in Runbooks' own data, so its run
-   * stops where a remote runbook's clone stops: CLONE_DEADLINE_MS,
-   * CLONE_MAX_BYTES and CLONE_MAX_FILES (packages/core/src/services/GitClient.ts).
-   * An adopted checkout's clone is copied there too, so it is held to them.
-   * A folder Use existing takes is one the person put there, as it is, and
-   * isn't measured.
+   * stops where a remote runbook's clone stops: CLONE_DEADLINE_MS, and for
+   * a clone from Git URL, whose remote's size is unknown until git has
+   * written it, CLONE_MAX_BYTES and CLONE_MAX_FILES
+   * (packages/core/src/services/GitClient.ts). An adopted checkout's clone
+   * has only the time limit: the person picked the checkout and can see its
+   * size, and many monorepo checkouts pass 100,000 files. A folder Use
+   * existing takes is one the person put there, as it is, and isn't
+   * measured.
    */
   cloneLimits: {
     before:
       "A GitClone's clone runs until git ends, however long it takes and however much it writes",
     after:
-      "A run stops, and fails, at 10 minutes, and a clone, an adopted checkout's among them, at 2 GiB or 100,000 files and folders; a folder Use existing takes isn't measured",
+      "A run stops, and fails, at 10 minutes, an adopted checkout's among them, and a clone from Git URL at 2 GiB or 100,000 files and folders; an adopted checkout's clone and a folder Use existing takes aren't measured",
     unpinned:
       "No baseline fixture or old e2e spec clones a repository that takes 10 minutes, 2 GiB or 100,000 files and folders: the largest they clone is gruntwork-io/runbooks, 1,581 files and a 167 MiB pack. blocks/git-clone/block.test.ts and cli.test.ts test the new behaviour.",
   },
