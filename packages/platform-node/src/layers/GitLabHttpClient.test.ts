@@ -733,6 +733,25 @@ describe("GitLabHttpClient.findOpenPullRequest", () => {
     expect(Option.map(await find(), (found) => found.number)).toEqual(Option.some(7))
   })
 
+  // Review of #1767: a first page full of forks' requests from a branch of
+  // the same name hides the one on the second.
+  it("follows x-next-page after a full page, and finds the merge request there", async () => {
+    const pages: Array<string | null> = []
+    mockFetch((url) => {
+      const page = new URL(url).searchParams.get("page")
+      pages.push(page)
+      if (page !== "1") return json([mr()])
+      const forks = Array.from({ length: 100 }, (_, i) =>
+        mr({ iid: 100 + i, source_project_id: 1000 + i }),
+      )
+      return new Response(JSON.stringify(forks), {
+        headers: { "Content-Type": "application/json", "x-next-page": "2" },
+      })
+    })
+    expect(Option.map(await find(), (found) => found.number)).toEqual(Option.some(7))
+    expect(pages).toEqual(["1", "2"])
+  })
+
   it("fails with GitLab's status when it refuses the list", async () => {
     mockFetch(() => json({ message: "403 Forbidden" }, 403))
     const result = await Effect.runPromise(Effect.result(lookup))

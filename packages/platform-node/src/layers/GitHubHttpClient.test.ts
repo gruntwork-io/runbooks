@@ -721,6 +721,27 @@ describe("GitHubHttpClient.findOpenPullRequest", () => {
     ])
   })
 
+  // Review of #1767: a first page full of other repositories' requests
+  // from a branch of the same name hides the one on the second.
+  it("reads the next page after a full one, and finds the pull request there", async () => {
+    const pages: Array<string | null> = []
+    mockFetch((url) => {
+      const page = new URL(url).searchParams.get("page")
+      pages.push(page)
+      return json(
+        page === "1"
+          ? Array.from({ length: 100 }, (_, i) =>
+              pull({ number: 100 + i, head: { ref: "add-vpc", repo: { id: 1000 + i } } }),
+            )
+          : [pull()],
+      )
+    })
+    expect(await find()).toEqual(
+      Option.some({ url: "https://github.com/acme/infra/pull/20", number: 20, branch: "add-vpc" }),
+    )
+    expect(pages).toEqual(["1", "2"])
+  })
+
   it("asks the enterprise host it names", async () => {
     const urls: string[] = []
     mockFetch((url) => {
