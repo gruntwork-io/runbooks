@@ -16,6 +16,7 @@ import {
 } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { cutText } from "../cut-text.ts"
+import { markedInvisible } from "../document/invisible.ts"
 import { Identity, Level, Method, Target } from "./provider.ts"
 
 /**
@@ -173,10 +174,27 @@ export const TRANSITIONS: {
   Unavailable: ["Detecting", "SignedOut"],
 }
 
+const encodeError = Schema.encodeSync(CredentialError)
+const decodeError = Schema.decodeSync(CredentialError)
+
+/** `error` with `message` in place of its own, and every other field as it was. */
+export const withMessage = (error: CredentialError, message: string): CredentialError =>
+  decodeError({ ...encodeError(error), message })
+
+/** What a RequirementNotMet's status says in the engine's own words. */
+const LACKS = "The signed-in identity does not hold what the block requires."
+
 /**
  * The block's status for every client that does not draw the auth view:
  * dependents, the progress bar, the CLI and MCP. The block's env and
  * outputs exist only while it is `Done`, so `Expired` withdraws them.
+ *
+ * The provider's words in an error are for an agent or a terminal to
+ * read, so each invisible character in them is marked
+ * (`markedInvisible`). A RequirementNotMet's come after the engine's own
+ * sentence, labelled as the provider's, so none reads as the engine's.
+ * An Unavailable's error is the provider's or the engine's, which its
+ * message does not say, so it is not labelled.
  */
 export function statusOf(state: CredentialState): BlockStatus {
   switch (state._tag) {
@@ -195,7 +213,10 @@ export function statusOf(state: CredentialState): BlockStatus {
         _tag: "Failed",
         error: new CredentialError({
           kind: "requirementNotMet",
-          message: state.message ?? "The signed-in identity does not hold what the block requires.",
+          message:
+            state.message === undefined
+              ? LACKS
+              : `${LACKS} The provider said: ${markedInvisible(state.message)}`,
           unmet: state.unmet,
         }),
       }
@@ -205,7 +226,10 @@ export function statusOf(state: CredentialState): BlockStatus {
         error: new CredentialError({ kind: "expired", message: "The credential has expired." }),
       }
     case "Unavailable":
-      return { _tag: "Failed", error: state.error }
+      return {
+        _tag: "Failed",
+        error: withMessage(state.error, markedInvisible(state.error.message)),
+      }
   }
 }
 

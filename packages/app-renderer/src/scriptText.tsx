@@ -13,14 +13,10 @@
  * whatever a script holds, and nothing past it is drawn raw.
  */
 import type { ReactNode } from "react"
-import { INVISIBLE_CHARACTER } from "@runbooks/core/protocol"
+import { codePointName, INVISIBLE_CHARACTER } from "@runbooks/core/protocol"
 
 /** The marks one text draws, at most: past them the text stops, saying so. */
 export const MAX_MARKS = 1_000
-
-/** A code point as Unicode names it: U+202E, U+00AD. */
-export const codePointName = (codePoint: number): string =>
-  `U+${codePoint.toString(16).toUpperCase().padStart(4, "0")}`
 
 const COUNT = new Intl.NumberFormat("en-US")
 

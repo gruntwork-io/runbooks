@@ -88,7 +88,6 @@ import {
   Record as Rec,
   Redacted,
   Result,
-  Schema,
   Scope,
   Stream,
 } from "effect"
@@ -110,6 +109,7 @@ import {
   type MethodView,
   providerWords,
   TRANSITIONS,
+  withMessage,
 } from "../credential/lifecycle.ts"
 import type {
   Constraints,
@@ -519,12 +519,9 @@ const stillTakes = (opened: Opened, request: CredentialRequest, source: string):
     }
   })
 
-const encodeError = Schema.encodeSync(CredentialError)
-const decodeError = Schema.decodeSync(CredentialError)
-
-/** `error` with its message as every client gets it (`providerWordsIn`), and every other field as it was. */
+/** `error` with its message as every client gets it (`providerWordsIn`). */
 const errorShown = (error: CredentialError): CredentialError =>
-  decodeError({ ...encodeError(error), message: providerWords(error.message) })
+  withMessage(error, providerWords(error.message))
 
 /**
  * `next` with the provider's words in it as every client gets them: each

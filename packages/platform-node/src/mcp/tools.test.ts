@@ -724,7 +724,9 @@ describe("the MCP tools", () => {
         unmet: [{ kind: "scopes", scopes: ["repo"] }],
         message: PAGE,
       })
-      expect(block.structured?.result.status.error.message).toBe(PAGE)
+      expect(block.structured?.result.status.error.message).toBe(
+        `The signed-in identity does not hold what the block requires. The provider said: ${PAGE}`,
+      )
       // The page is in the state and the status: a block's result is a few pages, not two megabytes.
       expect(block.text.length).toBeLessThan(4 * MAX_PROVIDER_WORDS)
       expect((await call(mcp, "get_session", { session })).text.length).toBeLessThan(
