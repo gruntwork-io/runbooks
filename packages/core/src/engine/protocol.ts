@@ -921,6 +921,40 @@ export const FolderView = Schema.Struct({
 })
 export type FolderView = typeof FolderView.Type
 
+/**
+ * What a block of each class may carry beside what every block does: a
+ * page (`DocumentBlock.page`), a place in a task as its own form
+ * (`nestedIn`), previews, `finishesSession`, `messages` and labels
+ * (`BlockView.labels`). A block that carries more is refused.
+ */
+function carriedBy(blockClass: BlockClass): {
+  readonly page: boolean
+  readonly nested: boolean
+  readonly previews: boolean
+  readonly finishesSession: boolean
+  readonly messages: boolean
+  readonly labels: boolean
+} {
+  const none = {
+    page: false,
+    nested: false,
+    previews: false,
+    finishesSession: false,
+    messages: false,
+    labels: false,
+  }
+  switch (blockClass) {
+    case "display":
+      return { ...none, page: true, previews: true }
+    case "form":
+      return { ...none, nested: true }
+    case "task":
+      return { ...none, previews: true, finishesSession: true, messages: true, labels: true }
+    case "credential":
+      return none
+  }
+}
+
 export const BlockView = Schema.Struct({
   ...BlockSummary.fields,
   /**
@@ -1028,7 +1062,7 @@ export const BlockView = Schema.Struct({
   gone: Schema.optionalKey(Gone),
 }).check(
   Schema.makeFilter((view: { readonly class: BlockClass; readonly labels?: TaskLabels }) =>
-    view.labels !== undefined && view.class !== "task"
+    view.labels !== undefined && !carriedBy(view.class).labels
       ? "Expected labels on a task only."
       : undefined,
   ),
@@ -1610,7 +1644,7 @@ const placedBlock = {
 
 /** A page is a display block's. */
 const pageOnDisplay = (block: { readonly class: BlockClass; readonly page?: Page }) =>
-  block.page !== undefined && block.class !== "display"
+  block.page !== undefined && !carriedBy(block.class).page
     ? "Expected a page to be a display block."
     : undefined
 
@@ -1702,17 +1736,15 @@ export const DocumentBlock = Schema.Union([
         readonly previews?: true
         readonly page?: Page
       }) =>
-        block.nestedIn !== undefined && (block.class !== "form" || block.step)
+        block.nestedIn !== undefined && (!carriedBy(block.class).nested || block.step)
           ? "Expected a form nested in a task to be a form that is no step."
           : block.markdown !== undefined && block.props === undefined
             ? "Expected markdown trees only with the props they are of."
-            : block.finishesSession !== undefined && block.class !== "task"
+            : block.finishesSession !== undefined && !carriedBy(block.class).finishesSession
               ? "Expected finishesSession on a task only."
-              : block.messages !== undefined && block.class !== "task"
+              : block.messages !== undefined && !carriedBy(block.class).messages
                 ? "Expected messages on a task only."
-                : block.previews !== undefined &&
-                    block.class !== "display" &&
-                    block.class !== "task"
+                : block.previews !== undefined && !carriedBy(block.class).previews
                   ? "Expected previews on a display or task block only."
                   : pageOnDisplay(block),
     ),
