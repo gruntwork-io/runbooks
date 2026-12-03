@@ -168,8 +168,11 @@ jobs:
           # The cross-compiled CLI keeps a signature codesign calls invalid
           # ("code or signature have been modified"), where the arm64 one is
           # ad-hoc linker-signed: electron-builder's signing replaces it, so
-          # only a signed release's Intel CLI has a valid one. It needs a CPU
-          # with AVX2, as Bun's x64 runtime does on Linux and Windows too.
+          # only a signed release's Intel CLI has a valid one. Bun's x64
+          # runtime, here as on Linux and Windows, needs SSE4.2 (Intel Nehalem
+          # or AMD Bulldozer, or newer) and runs AVX2 code only on a CPU that
+          # has it, as Bun 1.4.3's docs say (bun-types' docs/installation.mdx);
+          # not tried on a CPU without AVX2.
           just cli-build darwin amd64
           package --mac --x64 --publish never
           just check-plugins darwin-amd64 out/mac/Runbooks.app/Contents/Resources/bin
