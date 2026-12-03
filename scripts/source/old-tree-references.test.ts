@@ -55,18 +55,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "web/src/css/App.css": 1,
     },
   },
-  "electron.vite.config.ts": {
-    why: "Builds the old app from electron/ and web/.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "electron/main/index.ts": 1,
-      "electron/preload/embed.ts": 1,
-      "electron/preload/index.ts": 1,
-      web: 1,
-      "web/index.html": 1,
-      "web/src": 1,
-    },
-  },
   "scripts/no-nested-node-modules.ts": {
     why: "Refuses a web/node_modules or cli/node_modules, which only the old tree's folders hold; package.json's scripts, the justfile and the old configs call it.",
     until: "6.5 PR2, build and CI",

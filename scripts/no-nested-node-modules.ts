@@ -7,9 +7,8 @@
 // two copies of react/effect. Entries starting with "." (.vite, .vite-temp,
 // .tmp) are tool caches, not packages, so they are allowed.
 //
-// Called from electron.vite.config.ts, web/vitest.config.ts and
-// web/playwright.config.ts, so a bare `bunx electron-vite` and a `bunx
-// vitest` or `bunx playwright` on web/ are guarded.
+// Called from web/vitest.config.ts and web/playwright.config.ts, so a `bunx
+// vitest` or `bunx playwright` on web/ is guarded.
 // Run directly (`bun scripts/no-nested-node-modules.ts`) by the justfile's
 // _no-nested-node-modules recipe and by every other package.json script that
 // type-checks or runs tests, typecheck and test, so every entry point

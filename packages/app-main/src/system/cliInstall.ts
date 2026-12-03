@@ -21,8 +21,8 @@
  * and install and uninstall only replace or remove a file that has it.
  *
  * The launchers are templates in ./cli-launcher/, whose notes say why each
- * line is there. They are imported as text, which Bun does natively and the
- * textImports plugin in electron.vite.config.ts does for the build, so they
+ * line is there. They are imported as text, which Bun does natively and
+ * electron.vite.app.config.ts's `moduleTypes` does for the build, so they
  * are bundled into the main process and nothing is read from disk at runtime.
  *
  * Everything that decides what to write, and whether a file is ours, is a pure

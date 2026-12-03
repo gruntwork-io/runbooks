@@ -1,7 +1,6 @@
 /**
  * Builds the rebuilt app, packages/app-main (main, the window's preload and a local embed's)
- * and packages/app-renderer, into app-out/. The old app builds from electron.vite.config.ts into dist/, and
- * neither build reads the other's files. `just app-build` and `just app-dev`
+ * and packages/app-renderer, into app-out/. `just app-build` and `just app-dev`
  * run this config.
  */
 import { readFileSync } from "node:fs"
