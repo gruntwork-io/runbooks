@@ -259,6 +259,7 @@ const withCloud = <A>(
     readonly formValues?: FormValues
     readonly envPrefixes?: ReadonlyMap<BlockId, string>
     readonly systemTrust?: SystemTrustShape
+    readonly secrets?: ReadonlyArray<Redacted.Redacted<string>>
     /** The providers, in place of `scripts`: the credential client over plugins in memory. */
     readonly providers?: Layer.Layer<CredentialProviders, never, FileSystem>
   } = {},
@@ -2888,6 +2889,30 @@ describe("signing in", () => {
       expect(message.length).toBe(MAX_PROVIDER_WORDS + "[U+202E]".length - 1)
     })
 
+    // `runbooks test` gives the engine the case's secrets: one the provider
+    // never reads from its environment is still taken out.
+    it("takes the entry point's secrets out of the provider's words for an id it refuses before sign-in", async () => {
+      const SECRET = "fake-entry-SECRET-0042"
+      let acted: unknown
+      await withCloud(
+        '<GitLogin id="git" />',
+        {
+          git: typedGit(() =>
+            Effect.fail(credentialError("providerFailed", `Refused with ${SECRET}.`)),
+          ),
+        },
+        (rb) =>
+          Effect.gen(function* () {
+            yield* rb.until("git", "SignedOut")
+            yield* rb.act("git", TOKEN_SIGN_IN)
+            yield* rb.until("git", "ChoosingTarget")
+            acted = yield* rb.act("git", choose("not a host"))
+          }),
+        { secrets: [Redacted.make(SECRET)] },
+      )
+      expect(acted).toMatchObject({ _tag: "NotOffered", message: "Refused with [REDACTED]." })
+    })
+
     it("leaves a defect in the provider's check a defect: the id is not answered as refused, and the block stays where it was", async () => {
       await withCloud(
         '<GitLogin id="git" />',
@@ -3089,6 +3114,45 @@ describe("signing in", () => {
         )
         expect(callsOf("cloud").filter((method) => method === "targets")).toEqual([])
       })
+
+      // The entry point's secrets, as `runbooks test` gives them, on both
+      // of a ready level's refusals: the level's listing and the typed id.
+      it.each([
+        [
+          "the level's listing fails",
+          {
+            targets: () =>
+              Effect.fail(credentialError("providerFailed", "Not listed: fake-entry-SECRET-0042.")),
+          },
+          "Not listed: [REDACTED].",
+        ],
+        ["the typed id is refused", {}, "Refused with [REDACTED]."],
+      ] as const)(
+        "takes the entry point's secrets out of the provider's words when %s, staying Ready",
+        async (_case, script, message) => {
+          let answered: ActResult | undefined
+          await withCloud(
+            '<CloudLogin id="cloud" account="111" />',
+            {
+              cloud: typedCloud(
+                () =>
+                  Effect.fail(
+                    credentialError("providerFailed", "Refused with fake-entry-SECRET-0042."),
+                  ),
+                script,
+              ),
+            },
+            (rb) =>
+              Effect.gen(function* () {
+                yield* rb.until("cloud", "Ready")
+                answered = yield* rb.act("cloud", role("Custom"))
+                expect((yield* rb.view("cloud")).credential?._tag).toBe("Ready")
+              }),
+            { secrets: [Redacted.make("fake-entry-SECRET-0042")] },
+          )
+          expect(answered).toMatchObject({ _tag: "NotOffered", message })
+        },
+      )
 
       it("gives up on a provider that does not list the level, as on any call, and refuses the id, staying Ready", async () => {
         const asked = Effect.runSync(Deferred.make<void>())
