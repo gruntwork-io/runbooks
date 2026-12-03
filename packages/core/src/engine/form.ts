@@ -233,7 +233,7 @@ function argumentsFix(unusable: UnusableArguments): string {
     case "noPattern":
       return "needs a pattern in its args"
     case "badPattern":
-      return "has a pattern that isn't a valid regular expression"
+      return `has a pattern, "${unusable.pattern}", that isn't a valid regular expression`
   }
 }
 

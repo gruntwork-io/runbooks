@@ -28,7 +28,7 @@ export type UnusableArguments =
   | { readonly reason: "noBounds" }
   | { readonly reason: "minAboveMax"; readonly min: number; readonly max: number }
   | { readonly reason: "noPattern" }
-  | { readonly reason: "badPattern" }
+  | { readonly reason: "badPattern"; readonly pattern: string }
 
 /** Why a form refuses `args` for a `kind` validation (`UnusableArguments`), or undefined when it takes them. */
 export function unusableArguments(
@@ -44,11 +44,12 @@ export function unusableArguments(
     }
     case "regex": {
       if (args.length === 0) return { reason: "noPattern" }
+      const pattern = String(args[0])
       try {
-        new RegExp(String(args[0]))
+        new RegExp(pattern)
         return undefined
       } catch {
-        return { reason: "badPattern" }
+        return { reason: "badPattern", pattern }
       }
     }
     // These take no arguments; a custom one is never checked.
