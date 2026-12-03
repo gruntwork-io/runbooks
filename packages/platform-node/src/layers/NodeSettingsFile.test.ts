@@ -171,7 +171,7 @@ describe("the settings store over the file", () => {
     })
   })
 
-  it("keeps today's settings on the first start, leaves today's files as they were, and marks them imported once", async () => {
+  it("keeps today's settings on the first start, leaves today's files as they were, and marks them imported, so they aren't read again", async () => {
     const legacy = nodePath.join(root, "legacy")
     nodeFs.mkdirSync(legacy)
     const today = {
@@ -219,5 +219,36 @@ describe("the settings store over the file", () => {
     nodeFs.rmSync(file)
     expect((await start()).settings).toEqual(DEFAULT_SETTINGS)
     expect(nodeFs.existsSync(file)).toBe(false)
+  })
+
+  it("writes nothing while today's files hold only the defaults, and imports them at a later start once they hold a setting", async () => {
+    const legacy = nodePath.join(root, "legacy")
+    nodeFs.mkdirSync(legacy)
+    nodeFs.writeFileSync(nodePath.join(legacy, "theme.json"), JSON.stringify({ theme: "system" }))
+    nodeFs.writeFileSync(
+      nodePath.join(legacy, "agent-access.json"),
+      JSON.stringify({ enabled: false, confirmRuns: true }),
+    )
+    const start = () =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          return yield* (yield* SettingsStore).get
+        }).pipe(
+          Effect.provide(SettingsStore.importing(legacy)),
+          Effect.provide(Layer.merge(nodeSettingsFile(data), NodeFileSystemLive)),
+        ),
+      )
+    expect((await start()).settings).toEqual(DEFAULT_SETTINGS)
+    expect(nodeFs.existsSync(file)).toBe(false)
+    expect(nodeFs.existsSync(nodePath.join(data, "settings.imported"))).toBe(false)
+
+    // Today's app, run again, saves a dark theme: the next start imports it.
+    nodeFs.writeFileSync(nodePath.join(legacy, "theme.json"), JSON.stringify({ theme: "dark" }))
+    expect((await start()).settings).toEqual({ ...DEFAULT_SETTINGS, theme: "dark" })
+    expect(JSON.parse(nodeFs.readFileSync(file, "utf8"))).toEqual({
+      version: 1,
+      settings: { theme: "dark" },
+    })
+    expect(nodeFs.existsSync(nodePath.join(data, "settings.imported"))).toBe(true)
   })
 })
