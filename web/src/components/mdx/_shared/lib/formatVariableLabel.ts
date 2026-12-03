@@ -8,6 +8,8 @@ export const formatVariableLabel = (name: string): string => {
   // Common IT acronyms that should be capitalized
   const itAcronyms = new Set([
     "aws",
+    "sso",
+    "usd",
     "gcp",
     "api",
     "sdk",
