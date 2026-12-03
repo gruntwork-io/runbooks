@@ -46,7 +46,7 @@ Any other change to a block starts it over, because what it ran or signed in to 
 
 - A script block forgets its last run and its outputs, so the blocks that read them wait for it again. A change to the script file it runs starts it over too.
 - A form keeps the values of the fields it still has, for you to submit again.
-- An auth block drops the sign-in it gave, and looks for one again: it tries the one it had only if it still fits the new props, so a sign-in never carries over to an account, project or role the block now pins.
+- An auth block drops the sign-in it gave, and looks for one again: it tries the one it had only if it still fits the new props, so a sign-in never carries over to an account, project or role the block now pins, nor from a source its `detectCredentials` no longer lists.
 
 What an agent asked to run is withdrawn on every reload, in a block it keeps too, so the agent asks again.
 
