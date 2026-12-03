@@ -50,6 +50,9 @@ const UrlProps = Schema.Struct({
   envFrom: Schema.optionalKey(Schema.Array(BlockId)),
 })
 
+/** Each of UrlProps' props that names blocks, as a form, task or credential block lists it. */
+const urlReferences = { dependsOn: "run", repository: "repository", envFrom: "env" } as const
+
 describe("BlockId", () => {
   const decode = Schema.decodeUnknownSync(BlockId)
 
@@ -227,7 +230,7 @@ describe("block definitions", () => {
       class: "task",
       props: UrlProps,
       children: none,
-      references: { repository: "repository" },
+      references: urlReferences,
       runbookFiles: () => [],
       provides: ["run"],
       effects: ["network"],
@@ -372,7 +375,7 @@ describe("what the compiler rejects", () => {
       class: "task",
       props: UrlProps,
       children: none,
-      references: {},
+      references: urlReferences,
       runbookFiles: () => [],
       provides: ["run", "repository"],
       effects: ["repository"],
@@ -450,8 +453,8 @@ describe("what the compiler rejects", () => {
 
   it("a capability alone on a prop that cannot name a block", () => {
     type Refs = References<typeof UrlProps.Type>
-    expectTypeOf<{ dependsOn: "run"; envFrom: "env" }>().toExtend<Refs>()
-    expectTypeOf<{ url: "run" }>().not.toExtend<Refs>()
+    expectTypeOf(urlReferences).toExtend<Refs>()
+    expectTypeOf<typeof urlReferences & { url: "run" }>().not.toExtend<Refs>()
   })
 
   it("a prop that names a block, left out of the block's references", () => {
@@ -472,8 +475,14 @@ describe("what the compiler rejects", () => {
     expectTypeOf<{
       references: { source: "run"; after: "run" }
     }>().not.toExtend<Pick<TaskBlock<typeof Props.Type, never, never>, "references">>()
+    type Props = typeof Props.Type
+    expectTypeOf({}).not.toExtend<FormBlock<Props>["references"]>()
+    expectTypeOf({}).not.toExtend<CredentialBlock<Props>["references"]>()
     // A prop that names no block is listed only for a nested reference.
     expectTypeOf({}).toExtend<References<{ readonly title?: string }>>()
+    // A display block waits for nothing, and the block its show condition
+    // names is checked from the condition, so it lists none.
+    expectTypeOf({}).toExtend<DisplayBlock<Props>["references"]>()
   })
 
   it("a nested reference whose ids are not block ids, or whose capability is not one", () => {
@@ -484,15 +493,20 @@ describe("what the compiler rejects", () => {
     })
     type Sources = NonNullable<typeof SourcesProps.Type.sources>
     type Refs = References<typeof SourcesProps.Type>
+    type DependsOnListed = { dependsOn: "run" }
     const ids = (sources: Sources) => sources.map((source) => source.block)
-    expectTypeOf<{ sources: { capability: "run"; ids: typeof ids } }>().toExtend<Refs>()
-    expectTypeOf<{ url: { capability: "run"; ids: () => [] } }>().toExtend<Refs>()
-    expectTypeOf<{ sources: "run" }>().not.toExtend<Refs>()
-    expectTypeOf<{ sources: { capability: "run" } }>().not.toExtend<Refs>()
-    expectTypeOf<{
-      sources: { capability: "run"; ids: () => ReadonlyArray<string> }
-    }>().not.toExtend<Refs>()
-    expectTypeOf<{ sources: { capability: "read"; ids: typeof ids } }>().not.toExtend<Refs>()
+    expectTypeOf<
+      DependsOnListed & { sources: { capability: "run"; ids: typeof ids } }
+    >().toExtend<Refs>()
+    expectTypeOf<DependsOnListed & { url: { capability: "run"; ids: () => [] } }>().toExtend<Refs>()
+    expectTypeOf<DependsOnListed & { sources: "run" }>().not.toExtend<Refs>()
+    expectTypeOf<DependsOnListed & { sources: { capability: "run" } }>().not.toExtend<Refs>()
+    expectTypeOf<
+      DependsOnListed & { sources: { capability: "run"; ids: () => ReadonlyArray<string> } }
+    >().not.toExtend<Refs>()
+    expectTypeOf<
+      DependsOnListed & { sources: { capability: "read"; ids: typeof ids } }
+    >().not.toExtend<Refs>()
     // Its function gets the prop's value, never `undefined`.
     expectTypeOf<Parameters<NonNullable<Refs["sources"]>["ids"]>[0]>().toEqualTypeOf<Sources>()
     type DependsOn = Extract<NonNullable<Refs["dependsOn"]>, NestedReference<BlockId>>
@@ -523,7 +537,7 @@ describe("what the compiler rejects", () => {
       class: "form",
       props: UrlProps,
       children: none,
-      references: {},
+      references: urlReferences,
       runbookFiles: () => [],
       provides: ["values"],
       effects: [],
