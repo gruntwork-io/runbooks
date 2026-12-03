@@ -73,7 +73,7 @@ test.describe("TemplateInline in the window", () => {
       await expect(generated).toHaveAttribute("data-outcome", "success")
       const written = filesNamed(userDataDir, "web.yaml")
       expect(written).toEqual([
-        expect.stringMatching(/^v0\/sessions\/dirs\/[\w-]+\/generated\/config\/web\.yaml$/),
+        expect.stringMatching(/^v1\/sessions\/dirs\/[\w-]+\/generated\/config\/web\.yaml$/),
       ])
       expect(fs.readFileSync(path.join(userDataDir, written[0]!), "utf8")).toBe(
         "service:\n  name: web\n  port: 8080\n",

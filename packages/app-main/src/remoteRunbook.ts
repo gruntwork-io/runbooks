@@ -39,6 +39,7 @@ import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { GitClient } from "@runbooks/core/services/GitClient"
 import type { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import { VcsCredentials } from "@runbooks/core/services/VcsCredentials"
+import { LAYOUT_FOLDER } from "./system/userData.ts"
 
 // ---------------------------------------------------------------------------
 // Why a clone failed, and what the user can do about it
@@ -242,7 +243,8 @@ function stderrOf(failure: GitError | SpawnError): string {
 // ---------------------------------------------------------------------------
 
 /** The folder, in the app's user data folder `userData`, that holds every clone. */
-export const clonesFolder = (userData: string): string => path.join(userData, "v0", "clones")
+export const clonesFolder = (userData: string): string =>
+  path.join(userData, LAYOUT_FOLDER, "clones")
 
 /**
  * Removes `clones` and every clone in it; nothing when it is not there. Main

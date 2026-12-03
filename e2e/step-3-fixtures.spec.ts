@@ -388,7 +388,7 @@ async function check(page: Page, userDataDir: string, assertion: Assertion) {
       return
     case "file_exists": {
       // The session's own folder: the launch opened one session, in a user data folder of its own.
-      const sessions = path.join(userDataDir, "v0", "sessions", "dirs")
+      const sessions = path.join(userDataDir, "v1", "sessions", "dirs")
       const [session, ...more] = fs.readdirSync(sessions)
       expect({ session, more }).toEqual({ session: expect.any(String), more: [] })
       const file = path.join(sessions, session!, "generated", assertion.path)

@@ -49,7 +49,7 @@ test.describe("Template in the window", () => {
       await expect(vpc).toHaveAttribute("data-outcome", "success")
       const written = filesNamed(userDataDir, "main.tf")
       expect(written).toEqual([
-        expect.stringMatching(/^v0\/sessions\/dirs\/[\w-]+\/generated\/main\.tf$/),
+        expect.stringMatching(/^v1\/sessions\/dirs\/[\w-]+\/generated\/main\.tf$/),
       ])
       const generated = path.join(userDataDir, path.dirname(written[0]!))
       expect(fs.readFileSync(path.join(generated, "main.tf"), "utf8")).toContain(

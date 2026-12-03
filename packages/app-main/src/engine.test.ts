@@ -69,7 +69,7 @@ const runStuck = (client: EngineClient, blocks: ReadonlyArray<BlockId>) =>
 
 /** The files the close fixture's traps wrote in `session`'s folder, one for each stopped script. */
 const stoppedIn = (session: string) =>
-  readdirSync(path.join(userData(), "v0", "sessions", "dirs", session)).filter((file) =>
+  readdirSync(path.join(userData(), "v1", "sessions", "dirs", session)).filter((file) =>
     file.startsWith("stopped-"),
   )
 
@@ -606,7 +606,7 @@ describe("the app's engine", () => {
     expect(file).toMatchObject({ settings: { theme: "dark", caBundleFile: ca } })
   })
 
-  it("keeps a session in v0/sessions/db/sessions.db, and resumes it, trusted and with its values, once the engine starts again", async () => {
+  it("keeps a session in v1/sessions/db/sessions.db, nothing in v0, and resumes it, trusted and with its values, once the engine starts again", async () => {
     const before = await withClient((client) =>
       Effect.gen(function* () {
         const session = yield* openTrusted(client, INPUTS_FIXTURE)
@@ -614,7 +614,9 @@ describe("the app's engine", () => {
         return session
       }),
     )
-    expect(existsSync(path.join(userData(), "v0", "sessions", "db", "sessions.db"))).toBe(true)
+    expect(existsSync(path.join(userData(), "v1", "sessions", "db", "sessions.db"))).toBe(true)
+    // Today's app keeps its sessions in v0: going back to it finds no database it refuses.
+    expect(existsSync(path.join(userData(), "v0"))).toBe(false)
     expect(await withClient(reopen)).toEqual({
       session: before,
       trusted: true,
@@ -684,7 +686,7 @@ describe("the app's engine", () => {
         return session
       }),
     )
-    const working = path.join(userData(), "v0", "sessions", "dirs", before)
+    const working = path.join(userData(), "v1", "sessions", "dirs", before)
     expect(readdirSync(working)).toContain("generated")
     const after = await withClient(
       (client) =>
@@ -730,10 +732,10 @@ describe("the app's engine", () => {
     })
     expect(readdirSync(trash).sort()).toEqual([found.first, found.second].sort())
     expect(readdirSync(path.join(trash, found.second))).toContain("generated")
-    expect(readdirSync(path.join(userData(), "v0", "sessions", "dirs"))).toEqual([])
+    expect(readdirSync(path.join(userData(), "v1", "sessions", "dirs"))).toEqual([])
   })
 
-  it("runs a session's tasks in its working folder, under v0/sessions/dirs in the user data folder", async () => {
+  it("runs a session's tasks in its working folder, under v1/sessions/dirs in the user data folder", async () => {
     const opened = await withClient((client) =>
       Effect.gen(function* () {
         const result = yield* client.OpenSession({ path: path.join(FIXTURE, "runbook.mdx") })
@@ -748,7 +750,7 @@ describe("the app's engine", () => {
       }),
     )
     expect(opened.status).toEqual({ _tag: "Done", outcome: "success" })
-    const working = path.join(userData(), "v0", "sessions", "dirs", opened.id)
+    const working = path.join(userData(), "v1", "sessions", "dirs", opened.id)
     expect(readFileSync(path.join(working, "generated", "made-by-setup.txt"), "utf8")).toBe(
       "made\n",
     )
@@ -769,7 +771,7 @@ describe("the app's engine", () => {
           )
           while (!(yield* started)) yield* Effect.sleep("20 millis")
           yield* client.CancelBlock(target)
-          const trapRan = path.join(userData(), "v0", "sessions", "dirs", session, "trap-ran")
+          const trapRan = path.join(userData(), "v1", "sessions", "dirs", session, "trap-ran")
           return {
             trapRan,
             ended: existsSync(trapRan),

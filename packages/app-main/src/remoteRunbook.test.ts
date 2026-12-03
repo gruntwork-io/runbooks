@@ -581,8 +581,8 @@ describe("classifyCloneError: SSH and owner-less sources", () => {
 // ---------------------------------------------------------------------------
 
 describe("clonesFolder", () => {
-  it("is v0/clones in the user data folder", () => {
-    expect(clonesFolder("/data/runbooks")).toBe(nodePath.join("/data/runbooks", "v0", "clones"))
+  it("is v1/clones in the user data folder", () => {
+    expect(clonesFolder("/data/runbooks")).toBe(nodePath.join("/data/runbooks", "v1", "clones"))
   })
 })
 
@@ -704,7 +704,7 @@ describe("resolveRemoteRunbook (real git)", () => {
     root = nodeFs.realpathSync(
       nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "runbooks-remote-open-")),
     )
-    clones = nodePath.join(root, "user data", "v0", "clones")
+    clones = nodePath.join(root, "user data", "v1", "clones")
 
     // git runs sandboxed: a HOME of its own, the test's global config and no
     // system config, and only the file and ssh transports, so no test can

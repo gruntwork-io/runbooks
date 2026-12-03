@@ -62,7 +62,7 @@ test.describe("Command in the window", () => {
     const made = fs
       .readdirSync(userDataDir, { recursive: true, encoding: "utf8" })
       .filter((file) => path.basename(file) === "made-by-setup.txt")
-    expect(made).toEqual([expect.stringMatching(/^v0\/sessions\/dirs\/[\w-]+\/generated\//)])
+    expect(made).toEqual([expect.stringMatching(/^v1\/sessions\/dirs\/[\w-]+\/generated\//)])
     expect(fs.readFileSync(path.join(userDataDir, made[0]!), "utf8")).toBe("made\n")
 
     await expect(consume.locator(".block-status")).toHaveText("Ready")

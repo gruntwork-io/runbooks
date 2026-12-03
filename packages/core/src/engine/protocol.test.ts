@@ -2307,7 +2307,7 @@ describe("engine protocol", () => {
       }),
     ).toEqual({ session })
     const answer = Schema.toCodecJson(SessionFolder)
-    const folder = { folder: "/data/v0/sessions/s1" }
+    const folder = { folder: "/data/v1/sessions/s1" }
     expect(Schema.decodeUnknownSync(answer)(JSON.parse(JSON.stringify(folder)))).toEqual(folder)
     expect(() => Schema.decodeUnknownSync(answer)({ folder: "sessions/s1" })).toThrow()
     const errors = Schema.decodeUnknownSync(Schema.toCodecJson(GetSessionFolder.errorSchema))

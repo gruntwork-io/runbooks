@@ -7,21 +7,22 @@
  *   settings file, the store keeps what today's app's own files hold: the
  *   theme, the custom CA and agent access (`legacySettings`, below). It
  *   writes nothing in today's folder.
- * - `v0/sessions/db/sessions.db`, the sessions database
+ * - `v1/sessions/db/sessions.db`, the sessions database
  *   (`nodeSessionDatabase`): what each session saves, so that opening its
  *   runbook again resumes it. Each payload is encrypted with the cipher the
  *   entry point passes in (`sessionCipher.ts`), and none is saved where it
  *   gives none. Where the file cannot be used, this run's sessions are kept
- *   in memory, with a warning. It is never today's app's database, which
- *   is in today's user data folder.
- * - `v0/sessions/dirs` and `v0/sessions/state`: each session's working
+ *   in memory, with a warning. Today's app's database is
+ *   `v0/sessions/db/sessions.db`, which this app never opens: neither app
+ *   reads the other's, so each keeps its own (`LAYOUT_FOLDER`).
+ * - `v1/sessions/dirs` and `v1/sessions/state`: each session's working
  *   folder and credential provider state, by session id. At each start the
  *   engine drops, with their folders, the sessions retention names
  *   (`SessionStore.expired`): unused for `MAX_SESSION_AGE_MILLIS`, or past
  *   the `MAX_KEPT_SESSIONS` used last. A working folder it drops, as one
  *   the person deletes, goes to the trash the entry point passes in
  *   (`sessions/trash.ts`).
- * - `v0/plugins`: where the transport owner copies each credential plugin
+ * - `v1/plugins`: where the transport owner copies each credential plugin
  *   it starts, a folder of its own per start, removed when it stops.
  *
  * It also gives the store of where agents reach the app (`AgentListener`),
@@ -82,6 +83,7 @@ import {
   type BoilerplateCli,
   wasmBoilerplate,
 } from "@runbooks/platform-node/layers/WasmBoilerplate"
+import { LAYOUT_FOLDER } from "./system/userData.ts"
 
 export interface AppEngineOptions {
   /** The app's user data folder. */
@@ -164,7 +166,7 @@ export const fakeCredentialsOn = (
  * `git` checks a token with the GitHub and GitLab clients the engine's tasks
  * use: `appEngine` provides them once, below this layer, so the provider and
  * a pull request block share one of each. The others are the plugins, each
- * start copied into `v0/plugins` in the user data folder.
+ * start copied into `v1/plugins` in the user data folder.
  */
 const credentialProviders = (
   options: AppEngineOptions,
@@ -179,7 +181,7 @@ const credentialProviders = (
         { git: gitCredentialProvider },
         nodeCredentialProviders({
           plugins: options.plugins,
-          runDir: path.join(options.userData, "v0", "plugins"),
+          runDir: path.join(options.userData, LAYOUT_FOLDER, "plugins"),
           caller: `runbooks/${options.appVersion}`,
           host: { platform: process.platform, arch: process.arch },
         }),
@@ -200,8 +202,8 @@ export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed |
     serveEngine({
       registry,
       appVersion: options.appVersion,
-      workingFolders: path.join(options.userData, "v0", "sessions", "dirs"),
-      stateFolders: path.join(options.userData, "v0", "sessions", "state"),
+      workingFolders: path.join(options.userData, LAYOUT_FOLDER, "sessions", "dirs"),
+      stateFolders: path.join(options.userData, LAYOUT_FOLDER, "sessions", "state"),
       processEnvironment: options.processEnvironment,
       ...(options.liveEnvironment === undefined
         ? {}
@@ -219,7 +221,7 @@ export const appEngine = (options: AppEngineOptions): Layer.Layer<EngineServed |
       SessionStore.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
-            nodeSessionDatabase(path.join(options.userData, "v0", "sessions", "db")),
+            nodeSessionDatabase(path.join(options.userData, LAYOUT_FOLDER, "sessions", "db")),
             options.sessionCipher,
           ),
         ),

@@ -1,6 +1,6 @@
 /**
  * Saved sessions, end to end: the app keeps each session in the sessions
- * database in its user data folder (v0/sessions/db/sessions.db,
+ * database in its user data folder (v1/sessions/db/sessions.db,
  * packages/app-main/src/engine.ts), encrypted with Electron's safeStorage
  * (packages/app-main/src/sessionCipher.ts), and resumes it when it opens
  * the runbook again.
@@ -51,7 +51,7 @@ test.describe("Saved sessions", () => {
     launch,
     userDataDir,
   }) => {
-    const file = path.join(userDataDir, "v0", "sessions", "db", "sessions.db")
+    const file = path.join(userDataDir, "v1", "sessions", "db", "sessions.db")
     fs.mkdirSync(path.dirname(file), { recursive: true })
     const garbage = "not a database\n".repeat(512)
     fs.writeFileSync(file, garbage)
