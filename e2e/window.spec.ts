@@ -226,6 +226,9 @@ test.describe("the rebuilt app's window", { tag: "@packaged" }, () => {
       })
       try {
         const { port } = devServer.address() as AddressInfo
+        // An app that loads the dev server's page fails in launch(), whose
+        // wait for the app's first draw times out, before the assertions
+        // below: they name what a packaged app loads when launch() returns.
         const { page } = await launch({
           env: { ELECTRON_RENDERER_URL: `http://127.0.0.1:${port}/` },
         })

@@ -308,8 +308,9 @@ jobs:
   # app-package`): the Playwright specs tagged @packaged against its
   # executable, and its runbooks-test on fixtures that use the bin and wasm
   # folders beside it. A packaged app refuses the fake credential providers,
-  # the agent test port and Linux's hardcoded session key, so the specs that
-  # need them run only in E2E Tests (e2e/playwright.packaged.config.ts).
+  # the agent test port, Linux's hardcoded session key and the test trash
+  # folder, so the specs that need them run only in E2E Tests
+  # (e2e/playwright.packaged.config.ts).
   test-e2e-packaged:
     name: Packaged E2E Tests
     needs: stack-tip
