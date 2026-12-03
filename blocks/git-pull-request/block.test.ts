@@ -1271,6 +1271,30 @@ describe("GitPullRequest's run", () => {
     )
   })
 
+  // Review of #1767: every other test's base is main.
+  it("looks for the request open into the Base Branch typed", async () => {
+    const result = await run(
+      {},
+      {
+        repo: { ...github(), current: "add-vpc", branches: new Set(["main", "add-vpc"]) },
+        github: alreadyThere,
+        open: (query) =>
+          query.baseBranch === "develop"
+            ? Effect.succeedSome({
+                url: "https://github.com/acme/infra/pull/21",
+                number: 21,
+                branch: "add-vpc",
+              })
+            : Effect.succeedNone,
+      },
+      { values: { branchName: "add-vpc", baseBranch: "develop" } },
+    )
+    expect(result.lookups.map((l) => l.query)).toEqual([
+      { owner: "acme", repo: "infra", baseBranch: "develop", headBranch: "add-vpc" },
+    ])
+    expect(result.outputs).toEqual({ PR_ID: "21", PR_URL: "https://github.com/acme/infra/pull/21" })
+  })
+
   it("ends as a warning with no outputs when no request open from the branch of the repository into the base is found, saying so and what the provider said", async () => {
     const result = await run(
       {},
