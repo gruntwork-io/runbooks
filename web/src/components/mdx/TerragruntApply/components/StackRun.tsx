@@ -13,6 +13,7 @@ import {
 } from "lucide-react"
 import { useApi } from "@/contexts/ApiContext"
 import { useRunbookContext } from "@/contexts/useRunbook"
+import { useSessionHistory } from "@/contexts/useSessionHistory"
 import { useAgentBlock } from "@/contexts/useAgentBridge"
 import { cleanIpcErrorMessage } from "@/lib/ipcError"
 import { sensitiveOutput } from "@/lib/outputValues"
@@ -28,6 +29,7 @@ import type {
 import type { StackUnit } from "../../../../../../electron/shared/channels"
 import { simulatedBlockInputs, useAuthEnv, useUnitRun, type UnitPlan } from "../hooks/useUnitRun"
 import { running, type RunPhase, type RunStatus } from "../runMachine"
+import { restoreStack, restoreUnitRun, restoredOutputs, stackUnitHistoryId } from "../savedRun"
 import type { PreflightState } from "../preflight"
 import { preflightStep, verdictOf } from "../preflight"
 import { Finding, Preflight, RemovedUnits, Waiting } from "./Findings"
@@ -204,9 +206,28 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
   const api = useApi()
   const { registerOutputs, blockInputs } = useRunbookContext()
   const { envs, signedOut, env, allOutputs } = useAuthEnv(auth, simulating)
-  const [listing, setListing] = useState<Listing>({ kind: "idle" })
+  const history = useSessionHistory()
+  // A resumed session starts from the units the stack last listed, and the
+  // outputs of each unit's run that it kept (see savedRun).
+  const [restored] = useState(() => {
+    const listed = restoreStack(history.saved(id, "run"))
+    if (!listed) return undefined
+    const unitOutputs = Object.fromEntries(
+      listed.units.flatMap((u) => {
+        const run = restoreUnitRun(history.saved(stackUnitHistoryId(id, u.name), "run"))
+        const values = restoredOutputs(run)
+        return values ? [[u.name, values]] : []
+      }),
+    )
+    return { ...listed, outputs: unitOutputs }
+  })
+  const [listing, setListing] = useState<Listing>(
+    restored ? { kind: "listed", removed: restored.removed } : { kind: "idle" },
+  )
   const [summaries, setSummaries] = useState<Readonly<Record<string, UnitSummary>>>({})
-  const [outputs, setOutputs] = useState<Readonly<Record<string, readonly ModuleOutputValue[]>>>({})
+  const [outputs, setOutputs] = useState<Readonly<Record<string, readonly ModuleOutputValue[]>>>(
+    restored?.outputs ?? {},
+  )
   // Why a unit stopped the stack's apply, until the next plan or apply.
   const [notes, setNotes] = useState<Readonly<Record<string, string>>>({})
   const [sequencing, setSequencing] = useState<"planning" | "applying" | undefined>()
@@ -216,7 +237,7 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
   const stopRequested = useRef(false)
 
   // The last units listed, kept while the stack is listed again, so each unit keeps its run.
-  const [units, setUnits] = useState<readonly StackUnit[]>([])
+  const [units, setUnits] = useState<readonly StackUnit[]>(restored?.units ?? [])
   const busy = sequencing !== undefined || Object.values(summaries).some((s) => s.busy)
   const done = units.length > 0 && units.every((u) => summaries[u.name]?.status === "current")
   const ready = units.filter((u) => summaries[u.name]?.status === "ready")
@@ -244,18 +265,13 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
     const next = { ...outputsRef.current, [unit]: unitOutputs }
     outputsRef.current = next
     setOutputs(next)
-    registerOutputs(
-      id,
-      Object.fromEntries(
-        Object.entries(next).flatMap(([name, values]) =>
-          values.map((o) => [
-            stackOutputKey(name, o.name),
-            o.sensitive ? sensitiveOutput(o.value) : o.value,
-          ]),
-        ),
-      ),
-    )
+    registerOutputs(id, stackOutputValues(next))
   }
+  useEffect(() => {
+    if (restored && Object.keys(restored.outputs).length > 0) {
+      registerOutputs(id, stackOutputValues(restored.outputs))
+    }
+  }, [id, registerOutputs, restored])
 
   /** Plans each unit in turn, stopping at the first that doesn't plan. */
   const planInOrder = async (queue: readonly StackUnit[]) => {
@@ -293,6 +309,7 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
     }
     setUnits(listed.units)
     setListing({ kind: "listed", removed: listed.removed })
+    history.record(id, "run", { units: listed.units, removed: listed.removed })
     await planInOrder(listed.units)
   }
 
@@ -585,6 +602,18 @@ export function StackRun({ id, header, worktreePath, stack, auth, simulating }: 
         </div>
       )}
     </div>
+  )
+}
+
+/** Every unit's outputs, as the stack block publishes them. */
+function stackOutputValues(outputs: Readonly<Record<string, readonly ModuleOutputValue[]>>) {
+  return Object.fromEntries(
+    Object.entries(outputs).flatMap(([name, values]) =>
+      values.map((o) => [
+        stackOutputKey(name, o.name),
+        o.sensitive ? sensitiveOutput(o.value) : o.value,
+      ]),
+    ),
   )
 }
 
