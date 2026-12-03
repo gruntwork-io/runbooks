@@ -50,6 +50,7 @@ import {
   type BlockView,
   type EngineClient,
   type EngineCommand,
+  type EngineEvent,
   Forbidden,
   LIMITS,
   type OutputView,
@@ -110,6 +111,7 @@ type CaseCommand =
   | "GetBlock"
   | "GetOutputs"
   | "ActOnCredential"
+  | "ReadEvents"
 
 type CommandOf<Tag extends CaseCommand> = Rpc.ExtractTag<EngineCommand, Tag>
 
@@ -167,8 +169,6 @@ const DEFAULT_TIMEOUT_MILLIS = 5 * 60 * 1000
 const CANCEL_WAIT_MILLIS = 10_000
 /** How long a credential block has to settle after the session is trusted. */
 const CREDENTIAL_WAIT_MILLIS = 30_000
-/** How often a credential step looks again at a block starting over, which has no state yet. */
-const STARTING_OVER_POLL_MILLIS = 100
 /** The log lines a step's report keeps: its last. */
 const REPORTED_LOG_LINES = 200
 /** The largest file a file assertion reads. */
@@ -438,33 +438,77 @@ interface Settled {
   readonly why: "timedOut" | "stopped" | undefined
 }
 
+/** A credential block that started over: no state, and Idle until the engine starts it again. */
+const startingOver = (view: BlockView): boolean =>
+  view.credential === undefined && view.status?._tag === "Idle"
+
+/**
+ * Whether `event` can end a credential block's starting over: it moves the
+ * block's state or status, or closes the session, after which no event
+ * comes.
+ */
+const movesCredential = (event: EngineEvent, block: BlockId): boolean =>
+  event._tag === "SessionClosed" ||
+  ((event._tag === "CredentialChanged" || event._tag === "BlockStatusChanged") &&
+    event.block === block)
+
+/**
+ * Waits for the engine to log an event that moves the credential block
+ * after `after`, a view's `sequence`, so none logged since that view is
+ * missed: "moved", or why the wait ended first, `millis` passed or Ctrl-C
+ * or SIGTERM. It reads the events a page at a time (`ReadEvents`), not as
+ * the window's stream (`Events`), since an agent's tools have no stream
+ * and `runCase` also drives a test over MCP.
+ */
+const nextMove = (s: Session, block: BlockId, after: number | undefined, millis: number) =>
+  Effect.gen(function* () {
+    const started = yield* Clock.monotonicTimeNanos
+    const read = Effect.gen(function* () {
+      let from = after
+      for (;;) {
+        const left = millis - (yield* millisSince(started))
+        if (left <= 0) return "timedOut" as const
+        const page = yield* s.client.ReadEvents({
+          session: s.session,
+          ...(from === undefined ? {} : { after: from }),
+          timeoutMillis: Math.min(left, LIMITS.maxWaitMillis),
+        })
+        if (page.events.some(({ event }) => movesCredential(event, block))) return "moved" as const
+        from = page.next ?? from
+      }
+    })
+    return yield* Effect.raceFirst(read, Deferred.await(s.stop).pipe(Effect.as("stopped" as const)))
+  })
+
 /**
  * Waits for a credential block to settle, up to `millis`: to stop running
  * (Detecting, Confirming, SigningIn) and to have a state. A block that
  * starts over, as what its props read changed, has no state, and is Idle,
  * not Running, until the engine starts it again, so WaitForBlock returns at
- * once: it is looked at again. It has no run to cancel: at the bound, or on
- * Ctrl-C or SIGTERM, it is read as it is then, and the test case's end
- * closes the session, which stops its provider's call.
+ * once: it is looked at again once the engine logs that it moved, its
+ * `CredentialChanged` to Detecting as `CredentialStartedOver` promises. It
+ * has no run to cancel: at the bound, or on Ctrl-C or SIGTERM, it is read
+ * as it is then, and the test case's end closes the session, which stops
+ * its provider's call.
  */
 const settleCredential = (s: Session, block: BlockId, millis: number) =>
   Effect.gen(function* () {
     const started = yield* Clock.monotonicTimeNanos
+    const left = Effect.map(millisSince(started), (since) => Math.max(1, millis - since))
     for (;;) {
-      const outcome = yield* waitFor(s, block, Math.max(1, millis - (yield* millisSince(started))))
-      const view =
-        typeof outcome === "string"
-          ? yield* s.client.GetBlock({ session: s.session, block })
+      const outcome = yield* waitFor(s, block, yield* left)
+      const ended =
+        typeof outcome !== "string" && startingOver(outcome)
+          ? yield* nextMove(s, block, outcome.sequence, yield* left)
           : outcome
-      const startingOver = view.credential === undefined && view.status?._tag === "Idle"
+      if (ended === "moved") continue
       // A wait that ended early has passed `millis`, or `stop` is done.
-      if (
-        !startingOver ||
-        (yield* millisSince(started)) >= millis ||
-        (yield* Deferred.isDone(s.stop))
-      )
-        return { view, why: typeof outcome === "string" ? outcome : undefined } satisfies Settled
-      yield* Effect.sleep(STARTING_OVER_POLL_MILLIS)
+      if (typeof ended === "string")
+        return {
+          view: yield* s.client.GetBlock({ session: s.session, block }),
+          why: ended,
+        } satisfies Settled
+      return { view: ended, why: undefined } satisfies Settled
     }
   })
 
@@ -1196,6 +1240,7 @@ const caseClientOf = (client: EngineClient): CaseClient => ({
   GetBlock: (payload) => client.GetBlock(payload),
   GetOutputs: (payload) => client.GetOutputs(payload),
   ActOnCredential: (payload) => client.ActOnCredential(payload),
+  ReadEvents: (payload) => client.ReadEvents(payload),
 })
 
 /**

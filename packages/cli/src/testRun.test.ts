@@ -57,6 +57,7 @@ const reportOf = (block: string, shown: unknown, refusal: unknown) => {
     CancelBlock: unsent("CancelBlock"),
     GetOutputs: unsent("GetOutputs"),
     ActOnCredential: unsent("ActOnCredential"),
+    ReadEvents: unsent("ReadEvents"),
     // No block is misconfigured: the case reads the document for those only.
     GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
   }
@@ -184,6 +185,7 @@ describe("a test case's step, as the engine answers", () => {
         CancelBlock: unsent("CancelBlock"),
         GetOutputs: unsent("GetOutputs"),
         ActOnCredential: unsent("ActOnCredential"),
+        ReadEvents: unsent("ReadEvents"),
         GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
       })
     const messages = []
@@ -234,6 +236,16 @@ describe("a sign-in step, as the engine answers", () => {
   const detecting = viewOf({ _tag: "Detecting" }, { _tag: "Running" })
   const found = viewOf({ _tag: "Found", identity, source: "env" }, { _tag: "Idle" })
   const confirming = viewOf({ _tag: "Confirming", identity, source: "env" }, { _tag: "Running" })
+  // Starting over: no state, and Idle until the engine starts it again, as of event 5.
+  const startingOver = Schema.decodeUnknownSync(BlockView)({
+    block: "cloud",
+    tag: "CloudLogin",
+    class: "credential",
+    status: { _tag: "Idle" },
+    actions: [],
+    outputs: {},
+    sequence: 5,
+  })
 
   /**
    * A step over a block that shows `before` until confirmed, then
@@ -265,6 +277,7 @@ describe("a sign-in step, as the engine answers", () => {
       // A credential block has no run to cancel: the engine refuses CancelBlock for it.
       CancelBlock: unsent("CancelBlock"),
       GetOutputs: unsent("GetOutputs"),
+      ReadEvents: unsent("ReadEvents"),
       GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
     }
     const live = Effect.runSync(Clock.clockWith(Effect.succeed))
@@ -293,16 +306,6 @@ describe("a sign-in step, as the engine answers", () => {
   })
 
   it("looks again at a block that starts over once the engine logs its next event, with no time passing", async () => {
-    // Starting over: no state, and Idle until the engine starts it again.
-    const startingOver = Schema.decodeUnknownSync(BlockView)({
-      block: "cloud",
-      tag: "CloudLogin",
-      class: "credential",
-      status: { _tag: "Idle" },
-      actions: [],
-      outputs: {},
-      sequence: 5,
-    })
     const signedIn = { _tag: "Ready", identity, source: "env" }
     const ready = { ...viewOf(signedIn, { _tag: "Done", outcome: "success" }), sequence: 6 }
     // The engine starts the block again while the step waits on its events, and logs that as event 6.
@@ -355,6 +358,39 @@ describe("a sign-in step, as the engine answers", () => {
     ])
     // After the look that showed it starting over, so no event logged since is missed.
     expect(asked).toEqual([5])
+  })
+
+  it("did not run after 30 seconds of the block starting over, if the engine logs nothing that moves it", async () => {
+    let now = 0
+    const client: CaseClient = {
+      GetBlock: () => Effect.succeed(startingOver),
+      WaitForBlock: () => Effect.succeed({ block: startingOver, timedOut: false }),
+      // Each read waits out its time and finds no event.
+      ReadEvents: ({ after, timeoutMillis }) =>
+        Effect.sync(() => {
+          now += timeoutMillis ?? 0
+          return { events: [], ...(after === undefined ? {} : { next: after }) }
+        }),
+      RunBlock: unsent("RunBlock"),
+      SetValues: unsent("SetValues"),
+      CancelBlock: unsent("CancelBlock"),
+      GetOutputs: unsent("GetOutputs"),
+      ActOnCredential: unsent("ActOnCredential"),
+      GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
+    }
+    const report = await caseReport(
+      '<CloudLogin id="cloud" />',
+      "cloud",
+      client,
+      clockOf(
+        () => BigInt(now) * 1_000_000n,
+        () => Effect.never,
+      ),
+    )
+    expect(now).toBe(30_000)
+    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
+      ["cloud", "idle", "Expected success, got idle: The block did not run."],
+    ])
   })
 
   it("is still running after 30 seconds of the block looking for a login, saying so", async () => {
