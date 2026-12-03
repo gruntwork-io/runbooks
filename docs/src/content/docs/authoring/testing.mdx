@@ -657,6 +657,14 @@ rb/runbook.mdx deploy | [Runbooks dropped 1200 lines here: the block's log kept 
 
 If the block ran again before the runner caught up, the runner can't count what the earlier run lost, and prints `[Runbooks may have dropped lines here: the block's log kept only its newest run]` after the last line it printed of that run. If it can't read the block's log, the line says so: `[runbooks test could not read 3 lines here from the block's log]`.
 
+As a test case ends, the runner waits up to 5 seconds in all for the log to print what's left, including what closing the case's session logs. If stderr is read too slowly for that, it stops waiting, and for each block whose lines it hasn't printed it prints one line saying how many:
+
+```text
+rb/runbook.mdx deploy | [Runbooks stopped waiting: 120 lines of the log may be missing]
+```
+
+A block that was still running, or ran again, may have logged more than the runner knows of, so its line has no count: `[Runbooks stopped waiting: lines of the log may be missing]`.
+
 ### Warnings
 
 The runner prints each runbook's configuration warnings, such as a [deprecated prop](/authoring/inputs-and-outputs/#credentials-from-sign-in-blocks), under the runbook's name and counts them in the summary line. In a JUnit report they go in the suite's `<system-err>`. A warning doesn't fail a test.
