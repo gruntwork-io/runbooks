@@ -135,6 +135,17 @@ describe("awsSendable", () => {
       region: "us-east-1",
     })
     expect(signedAs("api.pricing.us-east-1.amazonaws.com").service).toBe("pricing")
+    expect(signedAs("api.ecr-public.us-east-1.amazonaws.com").service).toBe("ecr-public")
+    expect(signedAs("api.detective.us-east-1.amazonaws.com").service).toBe("detective")
+    expect(signedAs("bedrock-agent.us-west-2.amazonaws.com").service).toBe("bedrock")
+    expect(signedAs("appstream2.us-east-1.amazonaws.com").service).toBe("appstream")
+    expect(signedAs("cloudhsmv2.us-east-1.amazonaws.com").service).toBe("cloudhsm")
+  })
+
+  it("signs a GovCloud global endpoint for us-gov-west-1", () => {
+    expect(
+      awsSendable(query("https://iam.us-gov.amazonaws.com/?Action=ListRoles&Version=2010-05-08")),
+    ).toMatchObject({ signing: { service: "iam", region: "us-gov-west-1" } })
   })
 
   it("refuses hosts that aren't AWS API endpoints, such as a bucket or API Gateway", () => {
