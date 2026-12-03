@@ -922,7 +922,9 @@ export const BoilerplateInputsForm: React.FC<BoilerplateInputsFormProps> = ({
 
         {Object.entries(lookups?.inputs ?? {}).map(([name, uses]) => {
           const variable = variablesByName.get(name)
-          if (!uses.prefill || !variable || variable.locked || sharedVarNames.has(name)) return null
+          // A locked or hidden field takes its prefill too: the sign-in, not
+          // the person, gives it its value.
+          if (!uses.prefill || !variable || sharedVarNames.has(name)) return null
           if (hidden.has(name)) return null
           return (
             <Prefill

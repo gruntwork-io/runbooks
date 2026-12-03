@@ -641,7 +641,7 @@ A field can suggest values from an API, fill itself from one, or offer a button 
 | `x-lookups` | Top level | Defines lookups, in groups, as [`lookups`](/authoring/lookups/#a-lookup) does |
 | `x-include` | Top level | Includes [shared definitions](/authoring/lookups/#shared-definitions), by a path relative to the `boilerplate.yml`, or to the runbook for an `<Inputs>` block's inline YAML |
 | `x-lookup` | A `string` or `list` variable | Suggests the lookup's rows as you type |
-| `x-prefill` | A `string` variable | Fills the field when it's empty and the lookup gives exactly one row |
+| `x-prefill` | A `string` variable | Fills the field when it's empty and the lookup gives exactly one row. An `x-locked` or `x-hidden` field is filled too, so a value from the sign-in, such as a customer ID, can show read-only or not at all |
 | `x-shortcut` | A `string` or `list` variable | A button, labelled by its `label`, that sets the field from the lookup's one row, or adds it to a list |
 
 ```yaml
