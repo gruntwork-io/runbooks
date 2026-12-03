@@ -176,6 +176,19 @@ const fileAt = (path: string, language: string, text: string) => ({
 })
 
 describe("a block's script files", () => {
+  it("each move the document's hash when they change, though `runbookFiles` leaves them out", async () => {
+    const hashWith = (deploy: string, teardown: string) =>
+      withEngine(
+        runbookOf('<ScriptsOnly id="deploy" path="deploy.sh" teardown="teardown.sh" />'),
+        Effect.flatMap(opened, (rb) => Effect.map(rb.document, (document) => document.hash)),
+        { "/rb/deploy.sh": deploy, "/rb/teardown.sh": teardown },
+      )
+    const first = await hashWith("echo v1\n", "echo t1\n")
+    expect(await hashWith("echo v1\n", "echo t1\n")).toEqual(first)
+    expect(await hashWith("echo v2\n", "echo t1\n")).not.toEqual(first)
+    expect(await hashWith("echo v1\n", "echo t2\n")).not.toEqual(first)
+  })
+
   it("are files the block names, read and hashed with the runbook, though `runbookFiles` leaves them out", async () => {
     await withEngine(
       runbookOf('<ScriptsOnly id="deploy" path="deploy.sh" />'),
