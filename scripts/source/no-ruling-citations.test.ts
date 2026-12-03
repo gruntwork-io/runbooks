@@ -180,6 +180,17 @@ describe("citations of rulings, decisions, reviews and audits", () => {
     expect(citationsIn("// A symlink is ruled\n// out: it could leave the folder.")).toEqual([])
   })
 
+  it.each([
+    "The decision\n* 12 runs.",
+    "The decision\n# 12 runs.",
+    "The decision\n> 3 runs.",
+    "The decision\n- 12 runs.",
+    "// The decision\n// - 12 runs.",
+    " * The decision\n * - 12 runs.",
+  ])("aren't made by joining a line to the list item, heading or quote after it: %p", (text) => {
+    expect(citationsIn(text)).toEqual([])
+  })
+
   // A form split by a long run of spaces cites nothing, and each gap is
   // bounded, so the pattern reads such a line in linear time, alone or
   // joined with the next.
