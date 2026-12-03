@@ -208,18 +208,24 @@ const isFile = (file: string) =>
   )
 
 /**
- * One Terragrunt run per stack folder at a time, across blocks: a stack's
- * generation replaces the folders its units run in.
+ * A lock per stack folder, across blocks. Generating a stack replaces the
+ * folders its units run in, so it runs alone; runs in units of the same stack
+ * share the lock, so independent units plan and apply at the same time.
  */
+const STACK_RUNS = 1024
 const stackLocks = new Map<string, Semaphore.Semaphore>()
-export const withStackLock = <A, E, R>(target: Target, effect: Effect.Effect<A, E, R>) => {
+export const withStackLock = <A, E, R>(
+  target: Target,
+  effect: Effect.Effect<A, E, R>,
+  use: "generate" | "run" = "generate",
+) => {
   if (target.kind !== "stack") return effect
   let lock = stackLocks.get(target.stack)
   if (!lock) {
-    lock = Semaphore.makeUnsafe(1)
+    lock = Semaphore.makeUnsafe(STACK_RUNS)
     stackLocks.set(target.stack, lock)
   }
-  return lock.withPermit(effect)
+  return lock.withPermits(use === "generate" ? STACK_RUNS : 1)(effect)
 }
 
 /** The stack's files each stack folder was last generated from, by stack folder. */
@@ -326,9 +332,10 @@ const resolveTarget = (target: Target, env: Record<string, string>, regenerate: 
   })
 
 /**
- * Each block's plan or apply while it runs, by block id. A block runs one at
- * a time, so a plan never starts in a unit that's being applied, and an
- * apply never starts while its plan is being replaced. `done` settles once
+ * Each block's plan or apply while it runs, by block and unit. A block runs
+ * one at a time in each unit, so a plan never starts in a unit that's being
+ * applied, and an apply never starts while its plan is being replaced. A
+ * whole-stack block runs its independent units at the same time. `done` settles once
  * Terragrunt has exited.
  */
 interface BlockRun {
@@ -548,13 +555,45 @@ async function unitFiles(root: string, dir: string): Promise<string[]> {
 }
 
 /**
+ * The folders in the clone a stack's units and stacks come from, when their
+ * source is a local path such as "${get_repo_root()}/units/group", and the
+ * ones those stacks name in turn. A remote source is pinned in the stack's
+ * own file.
+ */
+export async function localStackSources(
+  worktree: string,
+  stack: string,
+  seen = new Set<string>(),
+): Promise<string[]> {
+  const text = await fs.readFile(path.join(stack, "terragrunt.stack.hcl"), "utf8").catch(() => "")
+  const found: string[] = []
+  for (const [, source] of text.matchAll(/\bsource\s*=\s*"([^"]+)"/g)) {
+    const local = source!
+      .replace(/\$\{\s*get_repo_root\(\)\s*\}/g, worktree)
+      .replace(/\$\{\s*get_terragrunt_dir\(\)\s*\}/g, stack)
+    if (local.includes("${") || local.includes("::") || /^[a-z0-9.+-]+:\/\//i.test(local)) continue
+    const dir = path.resolve(stack, local)
+    if (seen.has(dir) || !(dir === worktree || dir.startsWith(worktree + path.sep))) continue
+    const stat = await fs.stat(dir).catch(() => undefined)
+    if (!stat?.isDirectory()) continue
+    seen.add(dir)
+    found.push(dir, ...(await localStackSources(worktree, dir, seen)))
+  }
+  return found
+}
+
+/**
  * What the unit's code is: a hash of its files, and the .hcl files in each
  * folder above it up to the clone's root, which it may include. For a unit of
- * a stack, pass the stack's folder: its units are generated from it.
+ * a stack, pass the stack's folder: its units are generated from it, and from
+ * the local folders its sources name, which count too.
  */
 export const fingerprintOf = (worktree: string, unit: string) =>
   Effect.promise(async () => {
     const files = await unitFiles(worktree, unit)
+    for (const source of await localStackSources(worktree, unit)) {
+      files.push(...(await unitFiles(worktree, source)))
+    }
     for (let dir = path.dirname(unit); dir.startsWith(worktree); dir = path.dirname(dir)) {
       for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
         if (entry.isFile() && entry.name.endsWith(".hcl")) {
@@ -564,7 +603,7 @@ export const fingerprintOf = (worktree: string, unit: string) =>
       if (dir === worktree) break
     }
     const hash = createHash("sha256")
-    for (const file of files.sort()) {
+    for (const file of [...new Set(files)].sort()) {
       hash.update(`${file}\0`)
       hash.update(await fs.readFile(path.join(worktree, file)))
       hash.update("\0")
@@ -612,7 +651,7 @@ async function blockRun<T, E>(
     send: (event: RunEvent) => void,
   ) => Effect.Effect<T, E, ManagedRuntime.ManagedRuntime.Services<typeof runtime>>,
 ): Promise<T> {
-  const busy = blockRuns.get(request.blockId)
+  const busy = blockRuns.get(planKey(request))
   if (busy) {
     throw fail(
       busy.kind === "apply"
@@ -631,7 +670,7 @@ async function blockRun<T, E>(
     }
   }
   const done = runtime.runPromise(program(send), { signal: controller.signal })
-  blockRuns.set(request.blockId, {
+  blockRuns.set(planKey(request), {
     runId: request.runId,
     kind,
     controller,
@@ -642,7 +681,7 @@ async function blockRun<T, E>(
   } catch (err) {
     throw controller.signal.aborted ? fail("Stopped.") : err
   } finally {
-    blockRuns.delete(request.blockId)
+    blockRuns.delete(planKey(request))
   }
 }
 
@@ -661,10 +700,11 @@ const preflight = (request: TerragruntApplyRequest) =>
         tools,
         message: unpushed,
       } satisfies TerragruntPreflight
+    const { removed } = yield* withStackLock(target, resolveTarget(target, env, true))
     return yield* withStackLock(
       target,
       Effect.gen(function* () {
-        const { unit, removed } = yield* resolveTarget(target, env, true)
+        const { unit } = yield* resolveTarget(target, env, false)
         const downloadDir = yield* downloadDirOf(request.blockId, unit)
         // Rendering evaluates the unit as a plan does, run_cmd and dependencies included.
         const rendered = renderedUnit(
@@ -692,6 +732,7 @@ const preflight = (request: TerragruntApplyRequest) =>
           ...found,
         } satisfies TerragruntPreflight
       }),
+      "run",
     )
   })
 
@@ -732,10 +773,11 @@ export function registerTerragruntApplyHandlers(): void {
         const target = yield* locate(params)
         const unpushed = yield* unpushedChanges(target.worktree)
         if (unpushed) return yield* fail(unpushed)
+        yield* withStackLock(target, resolveTarget(target, env, true))
         return yield* withStackLock(
           target,
           Effect.gen(function* () {
-            const { worktree, unit, stack } = yield* resolveTarget(target, env, true)
+            const { worktree, unit, stack } = yield* resolveTarget(target, env, false)
             const folder = yield* workFolder(params.blockId)
             const planFile = path.join(folder, `plan-${params.runId}.tfplan`)
             const where = {
@@ -792,6 +834,7 @@ export function registerTerragruntApplyHandlers(): void {
               ),
             )
           }),
+          "run",
         )
       }),
     ),
@@ -846,6 +889,7 @@ export function registerTerragruntApplyHandlers(): void {
               outputs: moduleOutputs(JSON.parse(outputs), []),
             } satisfies ApplyResult
           }),
+          "run",
         )
       }),
     ),
