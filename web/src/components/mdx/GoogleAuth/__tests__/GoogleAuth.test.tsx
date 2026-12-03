@@ -971,6 +971,33 @@ describe("GoogleAuth — required scopes", () => {
     })
   })
 
+  it("keeps the default scopes in the gcloud tab's command, since the login replaces the machine's", async () => {
+    installApi({
+      "google:env-credentials": () => insufficient,
+      "google:gcloud-configurations": () => ({
+        configurations: [],
+        configRoot: "/home/u/.config/gcloud",
+        adc: {
+          path: "/home/u/.config/gcloud/application_default_credentials.json",
+          type: "authorized_user",
+          clientEmail: "admin@example.com",
+        },
+      }),
+    })
+
+    renderBlock(
+      <>
+        <GoogleAuth id="gcp" detectCredentials={false} />
+        <NeedsScopes scopes={{ gcp: [DIRECTORY] }} />
+      </>,
+    )
+    fireEvent.click(await screen.findByRole("button", { name: "gcloud Config" }))
+
+    const command = await screen.findByText(/gcloud auth application-default login --scopes=/)
+    expect(command.textContent).toContain(CLOUD_PLATFORM)
+    expect(command.textContent).toContain(DIRECTORY)
+  })
+
   it("requires only the scopes the page's other blocks need of an ambient credential", async () => {
     installApi({ "google:env-credentials": () => ({ found: false }) })
 

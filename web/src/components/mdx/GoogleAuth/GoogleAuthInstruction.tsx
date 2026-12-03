@@ -96,6 +96,3 @@ export function GoogleAuthInstruction({
     />
   )
 }
-
-// A separate word, not `--client-id-file=`: a shell expands a leading `~` only
-// at the start of a word, and gcloud does not expand it.

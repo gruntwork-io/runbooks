@@ -139,6 +139,14 @@ describe("formatGcloudAdcLoginCommand", () => {
   })
 })
 
+describe("formatGcloudAdcLoginCommand quoting", () => {
+  it("quotes a scope a module declared with shell syntax in it, so a copied command can't run it", () => {
+    expect(formatGcloudAdcLoginCommand(["https://x/auth/y$(touch pwned)"])).toBe(
+      "gcloud auth application-default login --scopes='https://x/auth/y$(touch pwned)'",
+    )
+  })
+})
+
 describe("insufficientScopesErrorMessage", () => {
   it("sends the reader to Google Sign-In first, then gives the command", () => {
     expect(insufficientScopesErrorMessage([DIRECTORY], [CLOUD_PLATFORM, DIRECTORY])).toBe(

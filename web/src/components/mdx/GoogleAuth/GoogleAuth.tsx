@@ -673,7 +673,7 @@ function GoogleAuthInteractive({
                     setConfigSearch={auth.setConfigSearch}
                     adcInfo={auth.adcInfo}
                     adcPrincipal={auth.adcPrincipal}
-                    requiredScopes={scopes ?? []}
+                    requiredScopes={signInScopes ?? scopes ?? []}
                     oauthClientFile={clientFileForCommands}
                     hasOtherMethods={hasOtherMethods}
                     pinnedProject={resolvedProject}

@@ -96,7 +96,11 @@ export function formatGcloudAdcLoginCommand(
   clientFile?: string,
 ): string {
   const login = "gcloud auth application-default login"
-  const withScopes = scopes.length === 0 ? login : `${login} --scopes=${scopes.join(",")}`
+  // Quoted: scopes can come from a module's declarations, which a runbook doesn't control.
+  const withScopes =
+    scopes.length === 0 ? login : `${login} --scopes=${quoteForShell(scopes.join(","))}`
+  // A separate word, not `--client-id-file=`: a shell expands a leading `~` only
+  // at the start of a word, and gcloud does not expand it.
   return clientFile ? `${withScopes} --client-id-file ${quoteForShell(clientFile)}` : withScopes
 }
 

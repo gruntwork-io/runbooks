@@ -251,7 +251,7 @@ Other blocks can still reference embedded Inputs using the standard `inputsId` p
 A field can suggest values from an API, fill itself from one, or offer a button that does. Declare the lookups in the `boilerplate.yml` with [`x-` keys](/authoring/boilerplate/#lookups), and bind their groups to the runbook's auth blocks with `auth`:
 
 `````mdx
-<GoogleAuth id="workspace" scopes={["openid", "https://www.googleapis.com/auth/admin.directory.user.readonly"]} />
+<GoogleAuth id="workspace" />
 
 <Inputs id="team" auth={{ google: "workspace" }}>
 ```yaml

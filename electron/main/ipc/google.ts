@@ -660,7 +660,10 @@ function scopeCheckFailure(
     insufficientScopes: true,
     missingScopes: [...evaluation.missing],
     grantedScopes: [...evaluation.granted],
-    error: insufficientScopesErrorMessage(evaluation.missing, required),
+    // The login it suggests replaces the machine's credentials, so it keeps the default scopes too.
+    error: insufficientScopesErrorMessage(evaluation.missing, [
+      ...new Set([...DEFAULT_GOOGLE_SCOPES, ...required]),
+    ]),
   }
 }
 
