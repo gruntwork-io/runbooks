@@ -113,7 +113,7 @@ describe("runbooks mcp, headless", () => {
     expect(ran.stderr).toContain(`Working folders, kept: ${path.join(home, made ?? "", "working")}`)
   })
 
-  // #770's review: it ended with 0 here, as on a closed stdin.
+  // Before the fix, the command ended with 0 here, as on a closed stdin.
   it("closes the connection on a message over 4 MiB, saying so on stderr, and exits with messageTooLarge", () => {
     for (const argv of [["headless"], ["--app"]]) {
       const ran = mcpWith(argv, `${"x".repeat(4 * 1024 * 1024 + 1)}\n`)
@@ -131,7 +131,7 @@ describe("runbooks mcp, headless", () => {
     expect(ran.status).toBe(EXIT.success)
   })
 
-  // #1378's review: every test above that ends with 0 sent nothing first.
+  // Every test above that ends with 0 sent nothing first.
   it("answers initialize, then ends with 0 when the agent closes stdin, headless and with --app", () => {
     const initialize = {
       jsonrpc: "2.0",

@@ -956,7 +956,7 @@ describe("Engine", () => {
       })
     })
 
-    // runbooks-reviewer's nit on #1571: a reset's stop must not publish
+    // A reset's stop must not publish
     // again, for a moment, the outputs the reset withdraws.
     it("that a reset stopped keeps nothing, and a reset after a cancel withdraws what it kept", async () => {
       const second = makeGate()
@@ -1107,7 +1107,6 @@ describe("Engine", () => {
     )
   })
 
-  // Review of rebuild/main at ea085423, finding 32.
   it("ends an event stream asked for after SessionClosed, and a page after it does not wait", async () => {
     const database = memorySessionDatabase()
     const saving = makeHold()
@@ -1149,7 +1148,7 @@ describe("Engine", () => {
     )
   })
 
-  // Review of rebuild/main at ea085423, finding 36: closed is a state of the close.
+  // Closed is a state of the close.
   it("logs nothing after SessionClosed, though the session takes a trust before it is forgotten", async () => {
     const database = memorySessionDatabase()
     const saving = makeHold()
@@ -2843,7 +2842,6 @@ describe("Engine values", () => {
     )
   })
 
-  // Review of rebuild/main at ea085423, finding 25.
   it("makes each problem a form's fields fail with an error of its own, one in a file at its place there", async () => {
     await withEngine(
       '# Broken\n\n<BadForm id="broken" />',

@@ -42,7 +42,7 @@ const BLOCK_FOLDERS = readdirSync(import.meta.dir, { withFileTypes: true })
   .map((entry) => entry.name)
   .sort()
 
-// Review of rebuild/main at ea085423, finding 15: a block added to the
+// A block added to the
 // registry gets these checks with no list to edit.
 describe("every block in the registry", () => {
   it("is the block.ts of the folder its name names (AwsAuth: aws-auth), and each such folder's is in it", () => {
@@ -185,7 +185,7 @@ describe("every block's instruction", () => {
   })
 
   // A credential block's instruction is built from its props filled, so a
-  // value a form or an output gave may be anything (finding 2, 2026-11-29).
+  // value a form or an output gave may be anything.
   it("keeps each filled value of a credential block's props out of its markdown: a value that is markdown changes nothing the window draws", async () => {
     const seen = new Set<string>()
     for (const { runbook, node, block } of await testdataBlocks()) {

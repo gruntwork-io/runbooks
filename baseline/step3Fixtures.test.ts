@@ -119,13 +119,13 @@ describe("step 3's fixtures", () => {
       })
   })
 
-  // Review of #1768, finding 1: provider-from-input was missing here, and
+  // provider-from-input was missing here, and
   // only the e2e spec's own check, which runs in CI alone, saw it.
   it("name each fixture of a block the window's spec does not drive: opened by its spec, or with why not", () => {
     expect(notDrivenProblems()).toEqual([])
   })
 
-  // Review of #1768, round 2, finding 6: the spec's check and this one
+  // The spec's check and this one
   // were two copies, and differed; each rule, on a list that breaks it.
   it("say what is wrong with a list that breaks each rule", () => {
     const fixtures = ["a", "b", "c"].map(

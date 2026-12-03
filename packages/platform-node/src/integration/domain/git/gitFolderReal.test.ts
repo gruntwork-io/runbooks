@@ -7,7 +7,7 @@ import { gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
 
-// Row 4u (runbooks-reviewer on #831): a cloned repository is no one's
+// Row 4u: a cloned repository is no one's
 // review, and a link it holds can lead a write into its `.git`, where git
 // reads a file as config or runs it as a hook. gitFolderPartReal finds that;
 // only a real file system shows a link in the middle of a path. Layout, under a

@@ -177,8 +177,8 @@ test.describe("a runbook's assets", () => {
   // The audio loads only its metadata, so the seek reads past what Chromium
   // had: by a second range request, which fails unless the asset scheme is
   // `standard` (PIPELINE_ERROR_READ). Before the seek its end isn't buffered:
-  // unless the scheme is `stream`, Chromium reads the whole file at once
-  // (runbooks-reviewer on #651), so nothing else bounds what one asset reads.
+  // unless the scheme is `stream`, Chromium reads the whole file at once,
+  // so nothing else bounds what one asset reads.
   test("seeks within audio and video, the audio reading its end only for the seek", async ({
     launch,
   }, testInfo) => {
