@@ -16,6 +16,8 @@ export interface FileReveal {
   readonly worktreePath: string
   /** The files, from the clone's root. The first one that has changed is selected. */
   readonly paths: readonly string[]
+  /** The block that wrote them. */
+  readonly blockId?: string | undefined
 }
 
 interface WorkspaceRevealContextType {
@@ -23,7 +25,7 @@ interface WorkspaceRevealContextType {
   readonly reveal: FileReveal | null
   /** Whether the files panel has already shown the latest request. Each is shown once. */
   readonly shown: boolean
-  readonly revealFiles: (worktreePath: string, paths: readonly string[]) => void
+  readonly revealFiles: (worktreePath: string, paths: readonly string[], blockId?: string) => void
   /** Records that the request with this id was shown, so a view that mounts later skips it. */
   readonly markShown: (id: number) => void
   /** Drops the latest request, as when another runbook or session loads. */
@@ -47,11 +49,14 @@ export function WorkspaceRevealProvider({ children }: { children: ReactNode }) {
   const [shownId, setShownId] = useState<number | undefined>(undefined)
   // Ids keep counting after a clear, so a view never takes a new request for one it showed.
   const lastId = useRef(0)
-  const revealFiles = useCallback((worktreePath: string, paths: readonly string[]) => {
-    if (paths.length === 0) return
-    lastId.current += 1
-    setReveal({ id: lastId.current, worktreePath, paths })
-  }, [])
+  const revealFiles = useCallback(
+    (worktreePath: string, paths: readonly string[], blockId?: string) => {
+      if (paths.length === 0) return
+      lastId.current += 1
+      setReveal({ id: lastId.current, worktreePath, paths, blockId })
+    },
+    [],
+  )
   const markShown = useCallback((id: number) => setShownId(id), [])
   const clearReveal = useCallback(() => setReveal(null), [])
   const shown = reveal !== null && reveal.id === shownId
