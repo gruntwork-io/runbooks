@@ -26,5 +26,13 @@ export function RunLog({
 }) {
   const running = status === "running"
   if (log.length === 0 && !running) return null
-  return <ViewLogs logs={log.map(logEntry)} status={status} autoOpen={running} blockId={blockId} />
+  return (
+    <ViewLogs
+      logs={log.map(logEntry)}
+      status={status}
+      autoOpen={running}
+      blockId={blockId}
+      tone="terminal"
+    />
+  )
 }

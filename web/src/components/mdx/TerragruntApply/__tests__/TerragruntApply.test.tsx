@@ -227,7 +227,7 @@ describe("TerragruntApply", () => {
         AWS_SESSION_TOKEN: "",
       },
     })
-    expect(await screen.findByText(/Preflight passed/)).toBeInTheDocument()
+    expect(await screen.findByTitle(/1 check passed|Passed/)).toHaveTextContent("Preflight")
   })
 
   it("publishes the state's outputs when a plan changes nothing", async () => {
@@ -288,7 +288,7 @@ describe("TerragruntApply", () => {
 
     await waitFor(() => expect(calls("terragrunt-apply:plan")).toHaveLength(1))
     expect(calls("simulation:respond")[0]![1]).toEqual({ id: "aws.enabled", with: {} })
-    expect(await screen.findByText("Preflight passed: 1 check.")).toBeInTheDocument()
+    expect(await screen.findByTitle("1 check passed")).toHaveTextContent("Preflight")
     expect(calls("aws:send")).toHaveLength(0)
     expect(calls("terragrunt-apply:preflight")[0]![1]).toMatchObject({
       worktreePath: "",
@@ -366,20 +366,18 @@ describe("TerragruntApply", () => {
       ])
       expect(calls("terragrunt-apply:units")[0]![1]).toMatchObject({ stack: "accounts/dev" })
       expect(await screen.findByText("A unit left the stack")).toBeInTheDocument()
-      expect(await screen.findByText("2 units have changes.")).toBeInTheDocument()
+      expect(await screen.findByText("2 have changes")).toBeInTheDocument()
       // Closed, each row says where its unit is.
       expect(screen.getByTestId("unit-status-group")).toHaveTextContent("1 to create")
-      expect(screen.getByTestId("unit-status-account")).toHaveTextContent(
-        "1 to create · after group",
-      )
-      expect(screen.queryByRole("button", { name: "Apply" })).toBeNull()
+      expect(screen.getByTestId("unit-status-account")).toHaveTextContent("1 to create")
+      expect(screen.queryByRole("button", { name: /^Apply (group|account)$/ })).toBeNull()
       expect(screen.getByRole("button", { name: "Apply stack" })).toBeInTheDocument()
 
       openUnit("account")
       expect(await screen.findByText(/Apply "group" first/)).toBeInTheDocument()
-      expect(screen.queryByRole("button", { name: "Apply" })).toBeNull()
+      expect(screen.queryByRole("button", { name: /^Apply (group|account)$/ })).toBeNull()
       openUnit("group")
-      expect(screen.getAllByRole("button", { name: "Apply" })).toHaveLength(1)
+      expect(screen.getAllByRole("button", { name: /^Apply (group|account)$/ })).toHaveLength(1)
     })
 
     it("plans the units that depend on an applied unit again, and publishes outputs by unit", async () => {
@@ -392,7 +390,7 @@ describe("TerragruntApply", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Plan stack" }))
       await waitFor(() => expect(calls("terragrunt-apply:plan")).toHaveLength(2))
       openUnit("group")
-      const apply = await screen.findByRole("button", { name: "Apply" })
+      const apply = await screen.findByRole("button", { name: /^Apply (group|account)$/ })
       unitPlans.account = { resources: [] }
       fireEvent.click(apply)
       await waitFor(() => expect(calls("terragrunt-apply:apply")).toHaveLength(1))
@@ -400,7 +398,7 @@ describe("TerragruntApply", () => {
       // The account is planned again after the group's apply, and now changes nothing.
       await waitFor(() => expect(calls("terragrunt-apply:plan")).toHaveLength(3))
       expect((calls("terragrunt-apply:plan")[2]![1] as { unit: string }).unit).toBe("account")
-      expect(await screen.findByText("Every unit is up to date.")).toBeInTheDocument()
+      expect(await screen.findByText("all up to date")).toBeInTheDocument()
       expect(ctx!.blockOutputs["apply_budget"]!.values.group__group_id).toBe("g-123")
       expect(screen.getByRole("region", { name: "Outputs by unit" })).toBeInTheDocument()
     })
@@ -418,7 +416,7 @@ describe("TerragruntApply", () => {
       ])
       // The account's plan read the group's mocked outputs, so it's planned again before its apply.
       expect((calls("terragrunt-apply:plan")[2]![1] as { unit: string }).unit).toBe("account")
-      expect(await screen.findByText("Every unit is up to date.")).toBeInTheDocument()
+      expect(await screen.findByText("all up to date")).toBeInTheDocument()
     })
 
     it("stops the stack's apply at a unit whose plan changed, and opens it for review", async () => {
@@ -453,8 +451,12 @@ describe("TerragruntApply", () => {
       fireEvent.click(screen.getByRole("button", { name: "Plan stack" }))
       await waitFor(() => expect(calls("terragrunt-apply:plan")).toHaveLength(2))
       const group = screen.getByTestId("unit-group")
-      expect(await within(group).findByText(/Plan: 1 to create/)).toBeInTheDocument()
-      expect(within(group).getByRole("button", { name: "Apply" })).toBeInTheDocument()
+      expect(
+        await within(group).findByText("1 to create", { selector: "h4 span" }),
+      ).toBeInTheDocument()
+      expect(
+        within(group).getByRole("button", { name: /^Apply (group|account)$/ }),
+      ).toBeInTheDocument()
     })
 
     it("says what went wrong when the stack doesn't generate", async () => {
