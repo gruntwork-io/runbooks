@@ -16,8 +16,11 @@ import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { BlockView, EngineClient, RunResult, SessionId } from "@runbooks/core/protocol"
 import { FileReadError, FileWriteError } from "@runbooks/core/errors"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
-import { CLONE_SIZE_POLL_MS } from "@runbooks/core/domain/git/cloneBounds"
-import { CLONE_DEADLINE_MS, CLONE_MAX_FILES } from "@runbooks/core/services/GitClient"
+import {
+  CLONE_DEADLINE_MS,
+  CLONE_MAX_BYTES,
+  CLONE_MAX_FILES,
+} from "@runbooks/core/services/GitClient"
 import {
   ProcessSpawner,
   scopedSpawner,
@@ -2416,65 +2419,78 @@ describe("adopting a checkout", () => {
     expect(log.join("\n")).not.toContain("with the token")
   })
 
-  // The clone goes in the session's folder, in Runbooks' own data, as a clone from Git URL does.
-  describe(`stops a clone of the checkout past ${CLONE_MAX_FILES.toLocaleString("en-US")} files and folders, and removes it`, () => {
-    /** A checkout at MINE whose clone holds as many files as the bound, with their folder and .git. */
-    const past = (world: World = {}) =>
-      adoptable(
-        {},
-        {
-          remotes: {
-            [MINE]: { files: Array.from({ length: CLONE_MAX_FILES }, (_, i) => `files/${i}`) },
-          },
-          ...world,
-        },
-      )
-    /** The run's failure, and what the person can do instead: Repo Path clones every object all the same. */
-    const pastIn = (working: string) => ({
-      _tag: "Failed",
-      error: {
-        _tag: "TaskFailed",
-        message: `The clone passed 100,000 files and folders, the most Runbooks takes for one clone. Copy the checkout at ${MINE} to ${working}/infra yourself, then run the block again and choose Use existing, which uses the folder as it is.`,
-      },
-    })
+  // The person picked the checkout and can see its size, where a remote's is unknown until git
+  // has written it: the clone may be as large as the checkout, but no slower than one from Git URL.
+  describe("takes a clone of the checkout past 2 GiB and 100,000 files and folders, and stops it only at 10 minutes", () => {
+    /** A file system whose every measure of the clone's folder is past both bounds. */
+    const pastBoth = {
+      testClock: true as const,
+      served: (fs: FileSystemShape): Partial<FileSystemShape> => ({
+        folderUse: (dir, bounds) =>
+          dir.endsWith("/infra")
+            ? Effect.succeed({
+                bytes: CLONE_MAX_BYTES + 1,
+                entries: CLONE_MAX_FILES + 1,
+                tooLong: Option.none(),
+              })
+            : fs.folderUse(dir, bounds),
+      }),
+    }
 
-    it("as git ends, between two measures", async () => {
+    it("as git ends", async () => {
       // Time stands still, so no measure runs while git does.
-      const [[end], left, working] = await withSession(
+      const [[end], left] = await withSession(
         ADOPT,
-        (s) => Effect.all([adopt(s), isThere(s, "infra"), Effect.succeed(s.working)]),
-        past(),
-        { testClock: true },
+        (s) => Effect.all([adopt(s), isThere(s, "infra")]),
+        adoptable(),
+        pastBoth,
       )
-      expect(end).toMatchObject(pastIn(working))
-      expect(left).toBe(false)
+      expect(end).toEqual({ _tag: "Done", outcome: "success" })
+      expect(left).toBe(true)
     })
 
-    it(`at the measure ${CLONE_SIZE_POLL_MS} ms in, while git runs, and stops git`, async () => {
-      const [ended, killed, left, working] = await withSession(
+    it(`while git runs, until ${CLONE_DEADLINE_MS / 60_000} minutes, when it stops git and removes the clone`, async () => {
+      const [before, ended, killed, left] = await withSession(
         ADOPT,
         (s) =>
           Effect.gen(function* () {
             yield* madeMine(s)
             yield* s.set("c", { adoptCheckout: MINE })
             expect((yield* s.ask("c"))._tag).toBe("Started")
-            // Until git has written its last file, and waits to be stopped.
-            const last = `${s.working}/infra/files/${CLONE_MAX_FILES - 1}`
-            for (let turn = 0; turn < 10_000 && !(yield* s.fs.exists(last)); turn++)
+            for (let turn = 0; turn < 500 && !s.spawns.some((g) => g.args[0] === "clone"); turn++)
               yield* Effect.yieldNow
-            yield* TestClock.adjust(CLONE_SIZE_POLL_MS)
-            let end = yield* s.status("c")
-            for (let turn = 0; turn < 500 && end?._tag === "Running"; turn++) {
-              yield* Effect.yieldNow
-              end = yield* s.status("c")
-            }
-            return [end, s.killed(), yield* isThere(s, "infra"), s.working] as const
+            /** The block's status once what the clock woke has run. */
+            const settledStatus = Effect.gen(function* () {
+              for (let turn = 0; turn < 500; turn++) yield* Effect.yieldNow
+              return yield* s.status("c")
+            })
+            yield* TestClock.adjust(CLONE_DEADLINE_MS - 1)
+            const running = yield* settledStatus
+            yield* TestClock.adjust(1)
+            return [running, yield* settledStatus, s.killed(), yield* isThere(s, "infra")] as const
           }),
-        past({ hangs: true }),
-        { testClock: true },
+        adoptable({}, { hangs: true }),
+        pastBoth,
       )
-      expect(ended).toMatchObject(pastIn(working))
+      expect(before).toEqual({ _tag: "Running" })
+      expect(ended).toMatchObject({
+        _tag: "Failed",
+        error: { _tag: "TaskTimedOut", afterMillis: CLONE_DEADLINE_MS },
+      })
       expect(killed.map((args) => args[0])).toContain("clone")
+      expect(left).toBe(false)
+    })
+
+    it("where a clone from Git URL past them fails, as its remote's size is unknown", async () => {
+      const [ended, left] = await withSession(
+        ADOPT,
+        (s) => Effect.all([s.run("c"), isThere(s, "infra")]),
+        REMOTE,
+        pastBoth,
+      )
+      expect(messageOf(ended)).toStartWith(
+        "The clone passed 2 GiB, the most Runbooks takes for one clone.",
+      )
       expect(left).toBe(false)
     })
   })
