@@ -66,20 +66,40 @@ const LEFT_OUT = (file: string): boolean =>
   file.startsWith(".more9s/") || file === "scripts/source/no-ruling-citations.test.ts"
 
 /** A comment's leader at a line's start (`//`, `/*`, `{/*`, `*`, `#`, `<!--`, `>`), with the space around it. */
-const LEADER = /^\s*(?:\/\/+|\{?\/\*+|\*+|#+|<!--|>)?\s*/
+const LEADER = /^\s*(\/\/+|\{?\/\*+|\*+|#+|<!--|>)?\s*/
+
+/** A line's leader, as one kind for a comment's every line: `/**`, `{/*` and `*` are `*`, `///` is `/`. */
+const leaderOf = (line: string): string =>
+  (LEADER.exec(line)?.[1] ?? "").replace(/^\{?\/(?=\*)/, "").replace(/(.)\1+/g, "$1")
+
+/** A list item's, a heading's or a quote's start: no sentence wraps into one. */
+const ITEM = /^[-*+#>]\s/
+
+/**
+ * What of `next` carries on `line`'s sentence: `next`, its leader taken
+ * off when `line`'s comment has the same, or nothing when it starts a
+ * list item, a heading or a quote. A `*` or `#` is a leader only where
+ * the line before has it too, so "The decision" before "* 12" is two
+ * items, not "The decision 12".
+ */
+const continuation = (line: string, next: string | undefined): string | undefined => {
+  if (next === undefined) return undefined
+  const rest = leaderOf(next) === leaderOf(line) ? next.replace(LEADER, "") : next.trimStart()
+  return ITEM.test(rest) ? undefined : rest
+}
 
 /**
  * Each line of `text` that holds a citation, as `line: text`, once. Each
- * line is read joined with the next, that one's comment leader taken off,
- * so a citation wrapped across the two ("decision" ending one line and
- * "12" starting the next) is found, on the line it starts on. Only two
- * lines are joined, so the read stays as bounded as the forms.
+ * line is read joined with what of the next carries it on, so a citation
+ * wrapped across the two ("decision" ending one line and "12" starting
+ * the next) is found, on the line it starts on. Only two lines are
+ * joined, so the read stays as bounded as the forms.
  */
 const citationsIn = (text: string): string[] => {
   const lines = text.split("\n")
   return lines.flatMap((line, at) => {
-    const next = lines[at + 1]
-    const joined = next === undefined ? line : `${line} ${next.replace(LEADER, "")}`
+    const rest = continuation(line, lines[at + 1])
+    const joined = rest === undefined ? line : `${line} ${rest}`
     const start = joined.search(CITATION)
     return start !== -1 && start < line.length ? [`${at + 1}: ${line.trim()}`] : []
   })
