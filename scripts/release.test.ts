@@ -143,6 +143,10 @@ describe("Validate Release in release.yml: the released app's data folder", () =
       'Set APP_USER_DATA to "runbooks"',
       "e2e/window.spec.ts",
       "docs/src/content/docs/commands/mcp.mdx",
+      "In the same pull request, remove the notes that say every release stops here",
+      ".claude/skills/release/SKILL.md",
+      "release.yml's header",
+      '"Blocks a release" line in row 6.6 of .more9s/rebuild.md',
     ])
       expect({ part, found: out.includes(part) }).toEqual({ part, found: true })
   })
