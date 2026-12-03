@@ -3760,11 +3760,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * still asks for it when the render ends: a newer request interrupts this
    * one (`startRender`), waiting or rendering. What it renders is read at
    * its start, so the last to start renders what the block asks for last.
+   * It renders nothing for an ask that ended: a reload put that ask's block
+   * where the block before left this start.
    */
   const renderPreviewFor = (index: number): Effect.Effect<void> =>
     Effect.suspend(() => {
       const asked = previewAsked.get(index)
-      if (asked === undefined || trust._tag === "Untrusted") return Effect.void
+      if (asked === undefined || asked.ended || trust._tag === "Untrusted") return Effect.void
       const render: RenderPreview = trust.runner.renderPreview
       return Effect.gen(function* () {
         const last = previewStarts.get(index)
