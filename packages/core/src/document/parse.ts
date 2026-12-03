@@ -1519,11 +1519,6 @@ const isBlockElement = (node: MdxNode): boolean =>
   isBlockTag(node.name)
 
 /**
- * The last fenced code block among `node`'s children, at any depth but not
- * inside a block written in it, as today's TemplateInline takes its
- * template: its text as written, and where it is.
- */
-/**
  * The files `block` names with these props: those `runbookFiles` names,
  * then each of its scripts' files (`TaskBlock.scripts`) not among them, so
  * a script file is read, hashed and watched as one of its files whether or
@@ -1536,6 +1531,11 @@ function blockFiles(block: AnyBlock, props: unknown): ReadonlyArray<RunbookPath>
   return [...new Set([...named, ...files])]
 }
 
+/**
+ * The last fenced code block among `node`'s children, at any depth but not
+ * inside a block written in it, as today's TemplateInline takes its
+ * template: its text as written, and where it is.
+ */
 function lastFence(node: MdxNode): { readonly value: string; readonly span: Span } | undefined {
   let last: { readonly value: string; readonly span: Span } | undefined
   for (const child of node.children ?? []) {
