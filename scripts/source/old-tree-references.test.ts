@@ -563,13 +563,91 @@ describe("referencesIn", () => {
       "```sh",
       "cd cli/commands",
       "```",
+      "[dark]: ./web/public/c.svg",
     ].join("\n")
     expect(named("README.md", text)).toEqual([
       "6: cli/commands",
       "2: electron/main/index.ts",
       "2: web/public/a.svg",
+      "8: web/public/c.svg",
       "3: web/public/b.svg",
     ])
+  })
+
+  it("reads an .mdx page's import and export lines as code, and its prose not", () => {
+    const text = [
+      'import Logo from "../../web/src/Logo.tsx"',
+      "",
+      "The old page lived in web/src/pages.",
+      "",
+      'export const old = "web/src/pages/old.tsx"',
+    ].join("\n")
+    expect(named("docs/guide/a.mdx", text)).toEqual([
+      "1: web/src/Logo.tsx",
+      "5: web/src/pages/old.tsx",
+    ])
+  })
+
+  it("skips each script kind's `//` and `/* */` comments, and counts its strings", () => {
+    for (const file of ["a.ts", "a.tsx", "a.mts", "a.cts", "a.js", "a.jsx", "a.mjs", "a.cjs"])
+      expect([file, ...named(file, '// web/src/x\n/* web/src/y */ f("web/src/z")')]).toEqual([
+        file,
+        "2: web/src/z",
+      ])
+    for (const file of ["tsconfig.json", "a.jsonc"])
+      expect([
+        file,
+        ...named(file, '{\n  // web/src/x\n  "a": "web/src/z" /* web/src/y */\n}'),
+      ]).toEqual([file, "3: web/src/z"])
+  })
+
+  it("skips each `#`-commented kind's comments: a `#` that starts a line or follows a space", () => {
+    const kinds = [
+      "a.yml",
+      "a.yaml",
+      "a.sh",
+      "a.bash",
+      "a.py",
+      "a.toml",
+      "a.hcl",
+      "a.tf",
+      "justfile",
+      "Dockerfile",
+      ".gitignore",
+      ".vercelignore",
+      ".gitattributes",
+    ]
+    for (const file of kinds)
+      expect([
+        file,
+        ...named(file, "# web/src/x\nweb/src/y # web/src/z\necho a#web/src/w"),
+      ]).toEqual([file, "2: web/src/y", "3: web/src/w"])
+  })
+
+  it("reads a CSS file but its comments, and any other text file but its HTML comments, by line", () => {
+    const css = '/* web/src/a.css\n */\n@import "web/src/b.css";'
+    expect(named("packages/ui/a.css", css)).toEqual(["3: web/src/b.css"])
+    const notes = "<!-- web/src/a\n-->\n\nsee web/src/c"
+    expect(named("NOTES.txt", notes)).toEqual(["4: web/src/c"])
+  })
+
+  it("counts a path that starts a word, not one inside a name, a path or a substitution", () => {
+    const inside = [
+      "xsrc/types.ts",
+      "a.src/types.ts",
+      "@web/src/x",
+      "my-web/src/x",
+      "a/web/src/x",
+      "a\\web/src/x",
+      "~web/src/x",
+      "$src/types.ts",
+    ]
+    expect(named("NOTES.txt", inside.join("\n"))).toEqual([])
+    expect(named("NOTES.txt", "(web/src/x) =web/src/y")).toEqual(["1: web/src/x", "1: web/src/y"])
+  })
+
+  it("leaves a sentence's full stop off a path", () => {
+    expect(named("a.yml", "run: echo see web/src/x.ts.")).toEqual(["1: web/src/x.ts"])
   })
 
   it("counts a folder named alone after cd, pushd, working-directory:, --cwd or -C, and not elsewhere", () => {

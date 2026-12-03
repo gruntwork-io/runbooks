@@ -134,7 +134,8 @@ export function referencesIn(file: string, text: string): Reference[] {
       const fromRoot = path.posix.normalize(from === "file" ? path.posix.join(dir, named) : named)
       if (!isInOldTree(fromRoot)) return []
       const line = piece.line + linesIn(before)
-      return [{ line, path: fromRoot.replace(/[.,]+$/, "") }]
+      // A sentence's full stop after a path is not part of it.
+      return [{ line, path: fromRoot.replace(/\.+$/, "") }]
     }),
   )
 }
@@ -270,20 +271,8 @@ function piecesOf(file: string, text: string): Piece[] {
   return [{ line: 1, text: blank(text, /<!--[\s\S]*?-->/g) }]
 }
 
-/** Files with JavaScript's literals and `//` and `/* *\/` comments; bun.lock is JSON with them. */
-const SCRIPT_LIKE = new Set([
-  "ts",
-  "tsx",
-  "mts",
-  "cts",
-  "js",
-  "jsx",
-  "mjs",
-  "cjs",
-  "json",
-  "jsonc",
-  "lock",
-])
+/** Files with JavaScript's literals and `//` and `/* *\/` comments. */
+const SCRIPT_LIKE = new Set(["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "json", "jsonc"])
 
 /** Files, by extension or name, whose comments start with `#`. */
 const HASH_COMMENTED = new Set([
@@ -358,7 +347,7 @@ const MARKDOWN_CODE = [
   /(?<ticks>`+)(?<code>[^`](?:(?!\n\s*\n)[\s\S])*?)\k<ticks>(?!`)/g,
   // A link's or image's target, inline or by reference.
   /\]\(\s*<?(?<code>[^)\s>]+)/g,
-  /^\s*\[[^\]]+\]:\s*<?(?<code>[^\s>]+)/gm,
+  /^[ \t]*\[[^\]]+\]:[ \t]*<?(?<code>[^\s>]+)/gm,
   // An HTML or MDX tag, with its attributes.
   /(?<code><[A-Za-z][^<>]*>)/g,
 ]
