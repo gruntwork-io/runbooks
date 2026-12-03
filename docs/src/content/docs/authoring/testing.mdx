@@ -578,7 +578,7 @@ tests:
         expect: success
 ```
 
-A `set_outputs` that names an output the block's `outputs` prop doesn't list is an error at its line in `runbook_test.yml`. Without `set_outputs`, the step fails with `Needs input`, naming the outputs. A test with no `steps` leaves an `<Iframe>` with `outputs` that its `inputs` don't name as it is, and skips its step, so blocks that read its outputs stay blocked. An `<Iframe>` without `outputs` sets nothing, and its step succeeds.
+A `set_outputs` that names an output the block's `outputs` prop doesn't list is an error at its line in `runbook_test.yml`, unless the block has configuration errors: then its outputs can't be read, so the test runs and the step fails with those errors. Without `set_outputs`, the step fails with `Needs input`, naming the outputs. A test with no `steps` leaves an `<Iframe>` with `outputs` that its `inputs` don't name as it is, and skips its step, so blocks that read its outputs stay blocked. An `<Iframe>` without `outputs` sets nothing, and its step succeeds.
 
 ## Testing DirPicker blocks
 

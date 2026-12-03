@@ -105,12 +105,12 @@ import { CredentialAction, statusOf as credentialStatus } from "../credential/li
 import type { CredentialState } from "../credential/lifecycle.ts"
 import type { CredentialEnv } from "../credential/provider.ts"
 import { ConfigError, ConfigWarning } from "../document/configError.ts"
-import type {
-  BlockNode,
-  ConfiguredNode,
-  MisconfiguredNode,
-  ParseResult,
-  RunbookDocument,
+import {
+  type BlockNode,
+  type ConfiguredNode,
+  type ParseResult,
+  type RunbookDocument,
+  withError,
 } from "../document/document.ts"
 import type { ContentHash } from "../document/contentHash.ts"
 import type { TreeNode } from "../document/tree.ts"
@@ -863,16 +863,6 @@ const propsIn = (props: Schema.Json): EncodedProps =>
 /** The props of `props`, an encoded block's, that `names` names, as they are. */
 const pickedProps = (props: Schema.Json, names: ReadonlyArray<string>): EncodedProps =>
   Object.fromEntries(Object.entries(propsIn(props)).filter(([name]) => names.includes(name)))
-
-/**
- * `node` with `error` after any it has: misconfigured, so with no props, as
- * the parser makes a block it finds an error in.
- */
-const withError = (node: BlockNode, error: ConfigError): MisconfiguredNode => {
-  if (node._tag === "Misconfigured") return { ...node, errors: [...node.errors, error] }
-  const { _tag, props: _props, ...fields } = node
-  return { ...fields, _tag: "Misconfigured", errors: [error] }
-}
 
 /** A configuration error the engine found in a block when the session opened. */
 const openError = (

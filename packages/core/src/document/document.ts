@@ -341,6 +341,16 @@ export type MisconfiguredNode<C extends BlockClass = BlockClass> = NodeFields &
 /** One block as written: configured, or misconfigured. */
 export type BlockNode = ConfiguredNode | MisconfiguredNode
 
+/**
+ * `node` with `error` after any it has: misconfigured, so with no props, as
+ * the parser makes a block it finds an error in.
+ */
+export const withError = (node: BlockNode, error: ConfigError): MisconfiguredNode => {
+  if (node._tag === "Misconfigured") return { ...node, errors: [...node.errors, error] }
+  const { _tag, props: _props, ...fields } = node
+  return { ...fields, _tag: "Misconfigured", errors: [error] }
+}
+
 /** The `runbooks:` front matter and anything else the author put there. */
 export const FrontMatter = Schema.Struct({
   /** A version range the app must satisfy: ">= 0.31". */
