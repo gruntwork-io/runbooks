@@ -709,8 +709,8 @@ describe("the git provider's detection", () => {
     })
   })
 
-  // The human's ruling 10 (2026-12-02): "Plain-http GitLab instances:
-  // Refuse http:// unless the runbook explicitly opts in".
+  // A token sent over http:// goes unencrypted, so only the instance a block
+  // pins, with the runbook's opt-in, gets one.
   it("takes no token from a block's values for a GitLab instance over http://, in any case of the scheme, but at the instance the block pins", async () => {
     const token = "fake-gitlab-token-0001"
     for (const host of [

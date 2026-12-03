@@ -723,8 +723,8 @@ describe("Engine", () => {
           : [],
       )
 
-    // The human's ruling on #1571 (2026-12-01): a cancelled rerun of a done
-    // block is no longer done, and the run before is not put back.
+    // A cancelled rerun of a done block is no longer done, and the run before
+    // is not put back.
     it("of a done block is Cancelled, and keeps that run's outputs: a block that reads them runs with them, and one that names it in dependsOn or envFrom waits", async () => {
       const again = makeGate()
       const reads = reader()
@@ -4191,7 +4191,7 @@ describe("an agent's run of a block that reads a form not yet Submitted", () => 
     },
   })
 
-  it("is refused, naming the form, while a person's runs with the form's starting values (H1)", async () => {
+  it("is refused, naming the form, while a person's runs with the form's starting values", async () => {
     const { script, seen } = recorder()
     await withEngine(
       `${CONFIG}\n\n<Run id="deploy" command="record" inputsId={["config"]} />`,

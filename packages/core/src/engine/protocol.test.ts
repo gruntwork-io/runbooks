@@ -2511,7 +2511,7 @@ describe("engine protocol", () => {
     ).toThrow(/at \["event"\]\["block"\]/)
   })
 
-  it("serves every baseline MCP tool with a command (decision 12)", () => {
+  it("serves every baseline MCP tool with a command", () => {
     expect(Object.keys(BASELINE_MCP_TOOLS)).toHaveLength(10)
     for (const command of Object.values(BASELINE_MCP_TOOLS)) {
       expect(EngineProtocol.requests.has(command)).toBe(true)

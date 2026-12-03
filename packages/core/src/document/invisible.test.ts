@@ -10,9 +10,9 @@ import {
 const invisible = (codePoint: number): boolean =>
   INVISIBLE_CHARACTER.test(String.fromCodePoint(codePoint))
 
-// Each class the rule's two properties hold, and which way it goes (ruled
-// 2026-11-30): every one is invisible, listed where a text is shown, but
-// U+FE0F. A row per class, so a change to one fails its own row.
+// Each class the rule's two properties hold, and which way it goes: every one
+// is invisible, listed where a text is shown, but U+FE0F. A row per class, so
+// a change to one fails its own row.
 describe("which characters are invisible", () => {
   it.each([
     ["the zero-width space and joiner", [0x200b, 0x200d], true],

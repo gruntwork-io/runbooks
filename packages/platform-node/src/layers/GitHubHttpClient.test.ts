@@ -215,7 +215,7 @@ describe("GitHubHttpClient bounds", () => {
     expect(pages).toBe(needed)
   })
 
-  // The human's ruling: a whole list has 2 minutes, on top of each request's 30 seconds.
+  // A whole list has 2 minutes, on top of each request's 30 seconds.
   describe("a list's FORGE_HTTP.listMillis", () => {
     const fullPage = (page: number) =>
       Array.from({ length: 100 }, (_, i) => ({ name: `label-${page}-${i}` }))
@@ -686,8 +686,8 @@ describe("GitHubHttpClient pull requests", () => {
   })
 })
 
-// The human's ruling 4 (2026-12-02): "Adopt a pull request or merge
-// request that's already open? A. Port it".
+// Today's app takes the request already open from the branch, so the
+// rebuild does too.
 describe("GitHubHttpClient.findOpenPullRequest", () => {
   const query = { owner: "acme", repo: "infra", baseBranch: "main", headBranch: "add-vpc" }
   /** A pull request as GitHub lists one: open, from acme/infra's add-vpc into its main. */

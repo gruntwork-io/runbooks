@@ -1125,8 +1125,8 @@ tests:
     expect(seen.runs).toBe(1)
   })
 
-  // The human's ruling on #1571 (2026-12-01): a cancelled rerun of a done
-  // block is no longer done, but it keeps that run's outputs for its readers.
+  // A cancelled rerun of a done block is no longer done, but it keeps that
+  // run's outputs for its readers.
   it("reports a block cancelled on Ctrl-C as cancelled when it ran again after a pass, with the outputs it kept, a sensitive one hidden", async () => {
     runbook(
       '# Again\n\n<Script id="again" hangsAfter={1} outputs={["region=us-east-1", "token=t0ken-SECRET"]} sensitive={["token"]} />\n',
@@ -1540,10 +1540,9 @@ tests:
     expect(unprefixed!.steps[0]).toMatchObject({ block: "github", actual: "skip", passed: true })
   })
 
-  // A sign-in block's step looks for a login, whatever it expects. The
-  // human's ruling of 2026-11-30: so its `expect: skip` passes only when it
-  // finds none. A skip step asserted nothing: it passed whatever the block
-  // found (#942).
+  // A sign-in block's step looks for a login, whatever it expects, so its
+  // `expect: skip` passes only when it finds none. A skip step asserted
+  // nothing: it passed whatever the block found (#942).
   describe("a sign-in step", () => {
     const cloud: FakeScript = {
       ...FAKE_SCRIPT,

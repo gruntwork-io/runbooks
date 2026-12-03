@@ -52,7 +52,7 @@ interface ToolHints {
 }
 
 export interface ToolDescriptor {
-  /** The tool's name: decision 12's for the ten baseline commands, the tag in snake case for the rest. */
+  /** The tool's name: today's in-app server's for the ten baseline commands, the tag in snake case for the rest. */
   readonly name: string
   readonly title: string
   /** What an agent reads to choose the tool and its arguments. */
