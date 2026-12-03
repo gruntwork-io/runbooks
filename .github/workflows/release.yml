@@ -121,7 +121,9 @@ jobs:
           # electron-builder alone gets the signing and notarizing secrets:
           # every other command here runs the repository's code, cli-build's
           # Bun among them. They move out of the environment into `signing`,
-          # which `package` hands to electron-builder.
+          # which `package` exports in a subshell that runs only
+          # electron-builder: exported, not passed as arguments, so they never
+          # show in the process list.
           signing=(
             APPLE_ID="$APPLE_ID"
             APPLE_APP_SPECIFIC_PASSWORD="$APPLE_APP_SPECIFIC_PASSWORD"
@@ -137,7 +139,7 @@ jobs:
             signing+=(CSC_IDENTITY_AUTO_DISCOVERY=false)
           fi
           unset MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
-          package() { env "${signing[@]}" mise x node -- npx electron-builder "$@"; }
+          package() { (export "${signing[@]}" && mise x node -- npx electron-builder "$@"); }
 
           # arm64 pass (boilerplate arch arm64). `--publish never`: the
           # upload-assets job is the sole uploader; electron-builder must not
