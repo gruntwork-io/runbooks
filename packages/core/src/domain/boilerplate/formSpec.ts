@@ -354,7 +354,7 @@ function validationsOf(
 function argumentsFix(unusable: UnusableArguments): string {
   switch (unusable.reason) {
     case "noBounds":
-      return "needs two numbers, its least and greatest length, such as { type: length, min: 1, max: 20 }"
+      return "needs two finite numbers, its least and greatest length, such as { type: length, min: 1, max: 20 }"
     case "minAboveMax":
       return `puts its least length, ${unusable.min}, above its greatest, ${unusable.max}, so no value fits`
     case "noPattern":

@@ -16,7 +16,9 @@ import { optionMembershipError, type OptionFields } from "./options.ts"
  * - `noBounds`: a length without two finite numbers, its least and
  *   greatest. Given fewer than two, it skips the rule, so the field takes
  *   any value. Given a bound that is no number, it refuses every value
- *   ("Must be between NaN and 5 characters").
+ *   ("Must be between NaN and 5 characters"). An infinite bound it reads,
+ *   but would print ("Must be between 3 and Infinity characters"); a least
+ *   length alone is a regex, such as `^.{3,}$`.
  * - `minAboveMax`: a length whose least is above its greatest. It refuses
  *   every value ("Must be between 10 and 5 characters").
  * - `noPattern`: a regex without a pattern. It skips the rule.

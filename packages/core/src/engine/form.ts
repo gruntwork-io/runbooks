@@ -227,7 +227,7 @@ function problemsOf(field: Field, description: TreeNode | undefined): ReadonlyAr
 function argumentsFix(unusable: UnusableArguments): string {
   switch (unusable.reason) {
     case "noBounds":
-      return "needs two numbers in its args, its least and greatest length"
+      return "needs two finite numbers in its args, its least and greatest length"
     case "minAboveMax":
       return `puts its least length, ${unusable.min}, above its greatest, ${unusable.max}, so no value fits`
     case "noPattern":
