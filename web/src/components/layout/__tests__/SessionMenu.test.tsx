@@ -91,7 +91,7 @@ describe("SessionMenu", () => {
   })
 
   it("resets the session from the menu", async () => {
-    testApi.handle("native:reset-session", () => undefined)
+    testApi.handle("native:reset-session", () => ({ ok: true as const }))
     render(<Harness onRenamed={vi.fn()} />, withApi)
 
     await userEvent.click(screen.getByRole("button", { name: /^Session/ }))
@@ -216,7 +216,7 @@ describe("SessionMenu", () => {
     fireEvent.blur(field)
     expect(screen.getByRole("textbox", { name: "Session name" })).toBe(field)
 
-    finish({ name: "prod-deploy" })
+    renames[0]!.resolve({ name: "prod-deploy" })
     await waitFor(() => expect(shownName()).toHaveTextContent("prod-deploy"))
     expect(onRenamed).toHaveBeenCalledWith("prod-deploy")
   })
