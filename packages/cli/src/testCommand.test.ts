@@ -1835,6 +1835,22 @@ tests:
           message:
             "Expected success, got skip: No login was found to sign in with. accessDenied: The key [REDACTED] is not one the cloud knows.",
         },
+        {
+          // The engine redacts only what the cloud's provider runs with; a CI log takes out every secret of the case.
+          ends: "signed out, quoting a value another sign-in block's variable holds",
+          name: "GITHUB_TOKEN, which GitLogin reads and the cloud's provider doesn't get",
+          refuse: {
+            detect: {
+              kind: "accessDenied",
+              message: `The token ${SECRET} is not one the cloud knows.`,
+            },
+          },
+          testEnv: { GITHUB_TOKEN: SECRET },
+          processEnv: {},
+          secret: SECRET,
+          message:
+            "Expected success, got skip: No login was found to sign in with. accessDenied: The token [REDACTED] is not one the cloud knows.",
+        },
       ] satisfies ReadonlyArray<{
         readonly ends: string
         readonly name: string
