@@ -1850,7 +1850,13 @@ describe("walking a credential block's detection sources in order", () => {
     expect(JSON.stringify(state).length).toBeLessThan(MAX_UNMET_NAMES * (MAX_UNMET_NAME + 10) + 500)
   })
 
-  /** The state a detection the provider refuses as lacking `unmet` leaves the block in. */
+  /** The block's own CLOUD_TOKEN, which `refusedLacking`'s provider runs with. */
+  const UNMET_TOKEN = "tok-unmet-SECRET-0042"
+
+  /**
+   * The state a detection the provider refuses as lacking `unmet` leaves
+   * the block in, its provider running with UNMET_TOKEN.
+   */
   const refusedLacking = async (unmet: NonNullable<CredentialError["unmet"]>) => {
     let state: unknown
     await withCloud(
@@ -1865,9 +1871,105 @@ describe("walking a credential block's detection sources in order", () => {
         Effect.gen(function* () {
           state = yield* rb.until("cloud", "RequirementNotMet")
         }),
+      { processEnvironment: { CLOUD_TOKEN: UNMET_TOKEN } },
     )
     return state
   }
+
+  /** A name holding UNMET_TOKEN and a thousand of `letter`, and how the state keeps it. */
+  const longName = (letter: string) => `${UNMET_TOKEN}${letter.repeat(1_000)}`
+  const keptName = (letter: string) =>
+    `[REDACTED]${letter.repeat(MAX_UNMET_NAME - 1 - "[REDACTED]".length)}…`
+
+  // Review of #1773, round 3: no test held a role or its scope to the cut, nor counted roles.
+  it("keeps at most MAX_UNMET_NAMES roles, each role and scope redacted and cut, and counts the rest in unmetMore", async () => {
+    const others = Array.from({ length: 22 }, (_, at) => ({
+      role: `Role${at + 1}`,
+      scope: `/s${at + 1}`,
+    }))
+    expect(
+      await refusedLacking([
+        {
+          kind: "roles",
+          roles: [
+            { role: longName("r"), scope: longName("s") },
+            { role: longName("q") },
+            ...others,
+          ],
+        },
+      ]),
+    ).toEqual({
+      _tag: "RequirementNotMet",
+      message: "Lacks scopes.",
+      // 20 of the 24 roles.
+      unmet: [
+        {
+          kind: "roles",
+          roles: [
+            { role: keptName("r"), scope: keptName("s") },
+            { role: keptName("q") },
+            ...others.slice(0, MAX_UNMET_NAMES - 2),
+          ],
+        },
+      ],
+      unmetMore: 4,
+    })
+  })
+
+  it("keeps the first MAX_UNMET_NAMES names across scopes and roles, in order, leaving out a requirement with none kept", async () => {
+    const names = (prefix: string, count: number) =>
+      Array.from({ length: count }, (_, at) => `${prefix}${at + 1}`)
+    const roles = names("Role", 10).map((role) => ({ role }))
+    expect(
+      await refusedLacking([
+        { kind: "scopes", scopes: names("scope", 15) },
+        { kind: "roles", roles },
+        { kind: "scopes", scopes: names("later", 3) },
+      ]),
+    ).toEqual({
+      _tag: "RequirementNotMet",
+      message: "Lacks scopes.",
+      // 15 scopes and 5 roles; the other 5 roles and the 3 later scopes are counted.
+      unmet: [
+        { kind: "scopes", scopes: names("scope", 15) },
+        { kind: "roles", roles: roles.slice(0, 5) },
+      ],
+      unmetMore: 8,
+    })
+  })
+
+  // Review of #1773, round 3: an error's `unmet` (a last error, an Unavailable's, a method's) had no test.
+  it("keeps at most MAX_UNMET_NAMES of what a login lacks in a refused confirmation's last error, each cut, and counts the rest", async () => {
+    const scopes = [longName("s"), ...Array.from({ length: 24 }, (_, at) => `scope${at + 1}`)]
+    let state: unknown
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      {
+        cloud: cloud({
+          detect: () => found(who("111")),
+          env: Effect.fail(
+            credentialError("requirementNotMet", "Lacks scopes.", {
+              unmet: [{ kind: "scopes", scopes }],
+            }),
+          ),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Found")
+          yield* rb.act("cloud", { _tag: "Confirm" })
+          state = yield* rb.until("cloud", "SignedOut")
+        }),
+      { processEnvironment: { CLOUD_TOKEN: UNMET_TOKEN } },
+    )
+    expect(state).toMatchObject({
+      lastError: {
+        kind: "requirementNotMet",
+        unmet: [{ kind: "scopes", scopes: [keptName("s"), ...scopes.slice(1, MAX_UNMET_NAMES)] }],
+        unmetMore: 5,
+      },
+    })
+  })
 
   // Review of #1773, round 3: mcp.mdx said each name is at most 200; the ellipsis made a cut one 201.
   it("keeps a name of MAX_UNMET_NAME whole, and cuts a longer one to MAX_UNMET_NAME, its ellipsis included", async () => {
