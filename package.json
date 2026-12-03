@@ -10,9 +10,6 @@
   "type": "module",
   "main": "dist/main/index.js",
   "scripts": {
-    "dev": "install-electron && electron-vite dev",
-    "build": "electron-vite build",
-    "preview": "install-electron && electron-vite preview",
     "package": "electron-builder",
     "typecheck": "bun scripts/no-nested-node-modules.ts && bun check",
     "lint": "oxlint .",

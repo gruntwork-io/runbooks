@@ -32,28 +32,15 @@ _electron-binary:
     done
     mise x node -- node node_modules/electron/install.js
 
-# Start Electron app in dev mode with HMR. Depends on fetch-boilerplate so
-# the app always renders with the vendored boilerplate under resources/ —
-# the main process never falls back to a boilerplate on PATH.
-dev: _no-nested-node-modules _electron-binary fetch-boilerplate
-    mise x node -- npx electron-vite dev
-
-# Start Electron app pointing at a specific runbook
-dev-runbook path="testdata/sample-runbooks/my-first-runbook": _no-nested-node-modules _electron-binary fetch-boilerplate
-    mise x node -- npx electron-vite dev -- --runbook {{path}}
-
 # --- Build ---
-
-# Build the Electron app (main + preload + renderer)
-build: _no-nested-node-modules
-    mise x node -- npx electron-vite build
 
 # Fetch the boilerplate CLI and WASM build resources/boilerplate.lock pins,
 # from the gruntwork-io/boilerplate release it names, into resources/bin and
-# resources/wasm, so electron-builder.extraResources picks them up and the
-# main process points BOILERPLATE_BIN / BOILERPLATE_WASM_DIR at the vendored
-# copies. This is the only boilerplate the app ever runs: it is not
-# installed via mise and a copy on PATH is never used.
+# resources/wasm, so electron-builder.extraResources picks them up, and the
+# app and the CLI run the vendored copies
+# (packages/app-main/src/vendoredBoilerplate.ts,
+# packages/cli/src/vendoredBoilerplate.ts). This is the only boilerplate the
+# app ever runs: it is not installed via mise and a copy on PATH is never used.
 #
 # Defaults to the host os/arch (dev / local-packaging case). CI cross-packages
 # by passing explicit target os+arch, e.g. on an arm64 macOS runner building
@@ -242,14 +229,15 @@ typecheck: _no-nested-node-modules
 check: lint fmt-check knip typecheck
 
 # --- The rebuilt app (packages/app-main, packages/app-renderer) ---
-# Built by electron.vite.app.config.ts into app-out/, beside the old app.
+# Built by electron.vite.app.config.ts into app-out/.
 
 # Build the rebuilt app into app-out/
 app-build:
     mise x node -- npx electron-vite build -c electron.vite.app.config.ts
 
-# Start the rebuilt app in dev mode, its page from Vite's dev server (HMR), under the window's CSP
-app-dev: _electron-binary
+# Start the rebuilt app in dev mode, its page from Vite's dev server (HMR), under the window's CSP.
+# It fetches the vendored boilerplate first, which Template and TemplateInline render with.
+app-dev: _electron-binary fetch-boilerplate
     mise x node -- npx electron-vite dev -c electron.vite.app.config.ts --entry app-out/main/index.js
 
 # Build the rebuilt app and run its Playwright specs (e2e/). It fetches the
