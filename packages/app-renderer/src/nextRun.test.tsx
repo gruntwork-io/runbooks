@@ -431,7 +431,7 @@ describe("the invisible characters in a next run's script", () => {
     )
   })
 
-  // Review of #1731: the window marked only the engine's 100, and drew the
+  // The window marked only the engine's 100, and drew the
   // rest raw, so 100 fillers before a U+202E let it reverse the line.
   it.each([100, 10_000])(
     "marks one past the engine's list too: a U+202E after %p fillers, which the engine counts only",

@@ -163,7 +163,7 @@ const listedIn = (markup: string): ReadonlyArray<string> => {
 }
 
 describe("the trust prompt", () => {
-  // Review of rebuild/main at ea085423, finding 23: the button's click
+  // The button's click
   // failed no test.
   it("asks the engine to trust the session each time the person clicks its button", async () => {
     const user = userEvent.setup()

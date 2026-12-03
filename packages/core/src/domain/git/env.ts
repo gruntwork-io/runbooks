@@ -456,7 +456,7 @@ const populated = (
   Effect.gen(function* () {
     const fs = yield* FileSystem
     // A `.git` that can't be read counts as not there. That is safe here:
-    // git runs as the same user, so it can't enter one either (API audit B7).
+    // git runs as the same user, so it can't enter one either.
     if (!(yield* fs.exists(`${inFolder(cwd, gitlink)}/.git`))) return false
     const { exitCode } = yield* runGit(
       inherited,

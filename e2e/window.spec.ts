@@ -67,7 +67,7 @@ test.describe("the rebuilt app's window", { tag: "@packaged" }, () => {
     // EvalError, which the test catches, and this test's CI run on #1580
     // (46684052131) logged the inline script's refusal alone. Run from a
     // page's own script, a caught eval does log one ("Evaluating a string
-    // as JavaScript violates ..."), as runbooks-reviewer saw in headless
+    // as JavaScript violates ..."), as seen in headless
     // Chromium 143.
     test.use({ consoleErrors: { named: [/^Executing inline script violates /] } })
 

@@ -301,7 +301,7 @@ describe("the app's MCP listener", () => {
     }
   })
 
-  // Review of rebuild/main at ea085423, finding 35: `runbooks mcp --app`
+  // `runbooks mcp --app`
   // reads ENDPOINT_FILE on each call, so it may read while the app writes.
   it("shows a reader each of its files whole or not at all while it writes them", async () => {
     const partial: Array<{ readonly earlier: boolean; readonly text: string }> = []
