@@ -2338,8 +2338,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * again. Each write marks what it saved once the database has it, so one
    * the database refused is made again on the next update, and warned of
    * once (`refusalsWarned`). Then the session says whether it is saved
-   * (`sayNotSaved`): not when a write failed, and again when every write
-   * succeeded. It runs to its end, so each write it starts ends.
+   * (`sayNotSaved`): not when the row or a write but the name's failed, and
+   * again when none did. It runs to its end, so each write it starts ends.
    */
   const persist: Effect.Effect<void> = Effect.uninterruptible(
     saving.withPermit(
@@ -2351,14 +2351,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           runbookChanged = saver.runbookChanged(savedRunbook)
         }
         const problems = new Set<string>()
-        let lastRefusal: SessionDatabaseError | undefined
-        const noteRefusal = (error: SessionDatabaseError) =>
+        const warnOf = (error: SessionDatabaseError) =>
           Effect.suspend(() => {
-            lastRefusal = error
             const problem = problemOf(error)
             const told = refusalsWarned.has(problem) || problems.has(problem)
             problems.add(problem)
             return told ? Effect.void : Effect.logWarning(problem)
+          })
+        /** The last refusal that leaves part of the session unsaved: what `notSaved` says. */
+        let lastRefusal: SessionDatabaseError | undefined
+        const noteRefusal = (error: SessionDatabaseError) =>
+          Effect.suspend(() => {
+            lastRefusal = error
+            return warnOf(error)
           })
         const writes: Array<Effect.Effect<void>> = []
         const write = (save: Effect.Effect<void, SessionDatabaseError>, done: () => void) =>
@@ -2372,11 +2377,21 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           write(saver.finish(DateTime.toEpochMillis(finished.at)), () => {
             savedFinish = true
           })
+        // A name the database refuses, as one another Runbooks took, is tried
+        // again each save, and leaves the session saved: it keeps the name it
+        // saved, and every other part still goes in.
         if (sessionName !== savedName) {
           const name = sessionName
-          write(saver.rename(name), () => {
-            savedName = name
-          })
+          writes.push(
+            saver.rename(name).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  savedName = name
+                }),
+              ),
+              Effect.catch(warnOf),
+            ),
+          )
         }
         if (review !== undefined && review !== savedReview) {
           const reviewed = review
