@@ -2020,11 +2020,12 @@ export const LaunchResult = Schema.Union([
    * A launch that names no runbook found no session to resume: none was
    * launched from its folder, or none is saved, or the one that was has no
    * runbook file now, or another command is opening, replacing or deleting
-   * it now. The window shows its welcome screen, as today's does. So it
-   * does when the sessions database can't say, which the engine's log says,
-   * rather than `SessionsUnreadable`: a launch has nothing to resume either
-   * way, and the person opens a runbook from the welcome screen as from any
-   * other.
+   * it now: a launch has no session shown to try again from, so it answers
+   * this rather than `SessionBusy`. The window shows its welcome screen, as
+   * today's does. So it does when the sessions database can't say, which
+   * the engine's log says, rather than `SessionsUnreadable`: a launch has
+   * nothing to resume either way, and the person opens a runbook from the
+   * welcome screen as from any other.
    */
   Schema.TaggedStruct("NothingToResume", {}),
 ])
@@ -2260,6 +2261,16 @@ export type AgentAccessState = typeof AgentAccessState.Type
 
 export class UnknownSession extends Schema.TaggedError<UnknownSession>()("UnknownSession", {
   session: Schema.String,
+}) {}
+
+/**
+ * Another command is opening the session `session`, or a reset or a switch
+ * is replacing it, now: the command that got this opened and closed
+ * nothing. Once the other command ends, the session is open, or closed and
+ * saved, so the same command sent again gets an answer of its own.
+ */
+export class SessionBusy extends Schema.TaggedError<SessionBusy>()("SessionBusy", {
+  session: SessionId,
 }) {}
 
 export class UnknownBlock extends Schema.TaggedError<UnknownBlock>()("UnknownBlock", {
@@ -2588,16 +2599,22 @@ export class ListSavedSessions extends Rpc.make("ListSavedSessions", {
  * `SessionOpen`, and closes nothing. Opening it counts as using it: it is
  * the one its runbook resumes next, unless it is finished.
  * `SessionsUnreadable` when the database can't read it, and nothing closes.
- * `UnknownSession` for `session` when it is not saved, another command is
- * opening or deleting it now, or a reset or a switch is replacing it now,
- * as it closes once that one has opened; for `replacing` when it is not
- * open, or another reset or switch is replacing it now. Either way nothing
- * opens or closes.
+ * `UnknownSession` for `session` when it is not saved, or is being deleted
+ * now, and for `replacing` when it is not open. `SessionBusy` for either
+ * when another command is opening it, or a reset or a switch is replacing
+ * it, now: one being replaced closes once its replacement has opened.
+ * Either way nothing opens or closes.
  */
 export class ResumeSession extends Rpc.make("ResumeSession", {
   payload: { ...session, replacing: Schema.optionalKey(SessionId) },
   success: ResumeResult,
-  error: Schema.Union([UnknownSession, RunbookUnreadable, Forbidden, SessionsUnreadable]),
+  error: Schema.Union([
+    UnknownSession,
+    SessionBusy,
+    RunbookUnreadable,
+    Forbidden,
+    SessionsUnreadable,
+  ]),
 }) {}
 
 /**
@@ -2607,13 +2624,13 @@ export class ResumeSession extends Rpc.make("ResumeSession", {
  * person can switch back to it (`ResumeSession`). The new one takes the
  * folder its launch came from (`LaunchRunbook`'s `launchedFrom`), so a
  * launch there with no runbook resumes it. `UnknownSession` when the
- * session is not open, or another reset or switch is replacing it now:
- * nothing opens or closes.
+ * session is not open, and `SessionBusy` when another reset or switch is
+ * replacing it now: either way nothing opens or closes.
  */
 export class ResetSession extends Rpc.make("ResetSession", {
   payload: session,
   success: OpenResult,
-  error: Schema.Union([UnknownSession, RunbookUnreadable, Forbidden]),
+  error: Schema.Union([UnknownSession, SessionBusy, RunbookUnreadable, Forbidden]),
 }) {}
 
 /**

@@ -72,6 +72,7 @@ import {
   type OpenResult,
   type ResumeResult,
   type RunbookUnreadable,
+  type SessionBusy,
   SessionId,
   SessionsUnreadable,
   UnknownSession,
@@ -2159,7 +2160,7 @@ describe("the saved sessions", () => {
       target: SessionId,
     ) => Effect.Effect<
       ResumeResult,
-      UnknownSession | RunbookUnreadable | Forbidden | SessionsUnreadable,
+      UnknownSession | SessionBusy | RunbookUnreadable | Forbidden | SessionsUnreadable,
       Engine | Caller
     >
   > = {
@@ -2337,7 +2338,11 @@ describe("the saved sessions", () => {
     "reset" | "open",
     (
       shown: SessionId,
-    ) => Effect.Effect<OpenResult, UnknownSession | RunbookUnreadable | Forbidden, Engine | Caller>
+    ) => Effect.Effect<
+      OpenResult,
+      UnknownSession | SessionBusy | RunbookUnreadable | Forbidden,
+      Engine | Caller
+    >
   > = {
     reset: (shown) => engineDo((engine) => engine.resetSession({ session: shown })),
     open: () => engineDo((engine) => engine.openSession({ path: RUNBOOK })),
