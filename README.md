@@ -54,7 +54,7 @@ Prerequisites:
 - [just](https://just.systems/) — command runner
 
 ```bash
-# Install pinned tool versions (Node.js, bun)
+# Install pinned tool versions (Node.js, bun, just)
 mise install
 
 # Install dependencies
@@ -64,7 +64,7 @@ bun install
 just app-build
 ```
 
-Packaging the app for distribution returns with the packaging work, row 6.6 of `.more9s/rebuild.md`.
+Nothing packages the app for distribution yet, until packaging is ported to the rebuilt app.
 
 ## Development
 
@@ -78,7 +78,7 @@ Packaging the app for distribution returns with the packaging work, row 6.6 of `
    ```bash
    git clone https://github.com/gruntwork-io/runbooks.git
    cd runbooks
-   mise install    # Installs Node.js + bun
+   mise install    # Installs Node.js, bun and just
    bun install     # Installs npm dependencies
    ```
 
@@ -91,12 +91,18 @@ Packaging the app for distribution returns with the packaging work, row 6.6 of `
 4. Start the app in dev mode:
 
    ```bash
-   # Single command — HMR for React, watch-rebuild for main process
+   # HMR reloads the renderer. The main process and the preload scripts are
+   # built once: after changing code they run, stop it and run it again.
    just app-dev
 
    # Or open a specific runbook
    just app-dev testdata/sample-runbooks/my-first-runbook
+
+   # Or open it in watch mode, which reloads it each time you save runbook.mdx
+   just app-dev --watch testdata/sample-runbooks/my-first-runbook
    ```
+
+   The [development workflow](docs/src/content/docs/development/workflow.md) page says what each change needs, and covers testing, building and dependencies.
 
 ### Key commands
 
@@ -109,15 +115,9 @@ just test-unit       # bun unit tests
 just app-test-e2e    # Playwright E2E tests
 just lint            # oxlint
 just typecheck       # bun check
-just check           # lint + typecheck
+just check           # lint, fmt-check, knip and typecheck
 ```
 
-### Adding shadcn/ui components
+### Adding UI kit components
 
-This project uses [shadcn/ui](https://ui.shadcn.com/) for unstyled components to make use of battle-tested, accessible components. To add a new component, run this from the repo root:
-
-```bash
-bunx shadcn@latest add <component_name>
-```
-
-The CLI adds any packages the component needs to `dependencies` in the root `package.json`. Move them to `devDependencies`, because only the renderer uses them.
+The renderer's UI kit, `packages/ui/`, takes its components from [shadcn/ui](https://ui.shadcn.com/). The repo has no shadcn config, so add a component by hand, as [Adding UI kit components](docs/src/content/docs/development/workflow.md#adding-ui-kit-components) says: write it at `packages/ui/src/<name>.tsx`, add `@runbooks/ui/<name>` to the paths in `tsconfig.packages.json` and `packages/app-renderer/tsconfig.json`, and add the file to the UI kit's entries in `knip.json`. Add any package it needs with `bun add -d`, because only the renderer uses them.
