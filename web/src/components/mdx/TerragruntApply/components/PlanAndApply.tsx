@@ -72,7 +72,7 @@ function stepsDone(phase: RunPhase): number {
 }
 
 /** Where the run is along Init, Plan, Apply, and reading the outputs. */
-function StepRail({ phase }: { phase: RunPhase }) {
+export function StepRail({ phase }: { phase: RunPhase }) {
   const reached = stepsDone(phase)
   const running = phase.kind === "planning" || phase.kind === "applying"
   const ended = phase.kind === "failed" || phase.kind === "stopped"
@@ -430,9 +430,12 @@ function RunbookOutputs({
 export function OutputList({
   outputs: given,
   meta,
+  bare = false,
 }: {
   outputs: readonly ModuleOutputValue[]
   meta: readonly TfModuleOutput[]
+  /** Just the rows, without the heading and border, for a table that holds several lists. */
+  bare?: boolean
 }) {
   const [revealed, setRevealed] = useState<Set<string>>(() => new Set())
   if (given.length === 0) return null
@@ -442,11 +445,13 @@ export function OutputList({
   }
   const all = [...given].sort((a, b) => rank(a.name) - rank(b.name))
   const outputs = all.filter((o) => !isRunbookOutput(o.name))
-  return (
-    <Section title="Outputs">
+  const list = (
+    <>
       <RunbookOutputs outputs={all.filter((o) => isRunbookOutput(o.name))} meta={meta} />
       {outputs.length > 0 && (
-        <dl className="m-0 divide-y divide-border rounded-md border border-border bg-card">
+        <dl
+          className={`m-0 divide-y divide-border bg-card ${bare ? "" : "rounded-md border border-border"}`}
+        >
           {outputs.map((output) => {
             const info = meta.find((m) => m.name === output.name)
             const hidden = output.sensitive && !revealed.has(output.name)
@@ -507,8 +512,9 @@ export function OutputList({
           })}
         </dl>
       )}
-    </Section>
+    </>
   )
+  return bare ? list : <Section title="Outputs">{list}</Section>
 }
 
 interface PlanAndApplyProps {
@@ -669,16 +675,23 @@ export function PlanAndApply({
 
       {phase.kind === "planned" && (
         <div className="space-y-3">
-          {resourceList(`Plan: ${summary}`)}
+          {/* A plan with no changes is one line, with no empty table to filter. */}
+          {planned.length > 0 && resourceList(`Plan: ${summary}`)}
           {status === "stale" && (
             <Notice tone="warning">
               The unit changed since this plan. Plan again to apply it.
             </Notice>
           )}
           {status === "current" && (
-            <Notice tone="success">
-              Nothing to change: the infrastructure already matches the unit.
-            </Notice>
+            <p className="m-0 flex items-center gap-2 text-sm">
+              <span className="flex size-6 items-center justify-center rounded-full bg-success/15 text-success">
+                <Check className="size-3.5" />
+              </span>
+              <span className="font-semibold text-foreground">No changes</span>
+              <span className="text-muted-foreground">
+                The infrastructure already matches the unit.
+              </span>
+            </p>
           )}
           {status === "ready" && applyWaitsOn && <Notice tone="warning">{applyWaitsOn}</Notice>}
           <div className="flex flex-wrap items-center gap-2 pt-1">
