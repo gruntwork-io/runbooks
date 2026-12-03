@@ -382,10 +382,11 @@ const hostKeyHint = (url: string) => (stderr: string) => {
   if (!/host key verification failed/i.test(stderr)) return ""
   const remote = parseGitRemoteUrl(url)
   const host = remote?.hostname.replace(/^\[(.*)\]$/, "$1")
+  // Digits only: parseGitRemoteUrl takes a port from the URL parser or as `\d{1,5}`.
   const port = remote?.port
   const target =
-    host && unsafeShellWord(host) === undefined && (!port || unsafeShellWord(port) === undefined)
-      ? `${port ? `-p ${shellWord(port)} ` : ""}${shellWord(host)}`
+    host && unsafeShellWord(host) === undefined
+      ? `${port ? `-p ${port} ` : ""}${shellWord(host)}`
       : "<host>"
   return ` The SSH host key for ${remote?.host || "<host>"} isn't trusted yet. Add it to known_hosts, then clone again: ssh-keyscan ${target} >> ~/.ssh/known_hosts`
 }

@@ -406,6 +406,12 @@ describe("GitPullRequest's instruction", () => {
     ])
   })
 
+  it("keeps a line break in the title, which is text inside its quotes", () => {
+    expect(codeOf({ prefilledPullRequestTitle: "Add the VPC\\nand its subnets" })).toEqual([
+      ["gh pr create", "--title 'Add the VPC\nand its subnets'", "--body ''"].join(" \\\n  "),
+    ])
+  })
+
   it("is glab mr create --description on GitLab, with a placeholder for a missing title", () => {
     expect(codeOf({ provider: "gitlab" })).toEqual([
       ["glab mr create", "--title '<merge request title>'", "--description ''"].join(" \\\n  "),
