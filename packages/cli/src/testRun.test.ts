@@ -466,6 +466,40 @@ describe("a sign-in step, as the engine answers", () => {
     expect({ now, reads: reads.length }).toEqual({ now: 30_000, reads: 30 })
   })
 
+  it("reads on, page after page, past other blocks' events to the one that moves its block", async () => {
+    const signedIn = { _tag: "Ready", identity, source: "env" }
+    const ready = { ...viewOf(signedIn, { _tag: "Done", outcome: "success" }), sequence: 8 }
+    let moved = false
+    const asked: Array<number | undefined> = []
+    const deploy = (sequence: number) =>
+      [
+        sequence,
+        { _tag: "BlockStatusChanged", block: "deploy", status: { _tag: "Running" } },
+      ] as const
+    const client = startingOverClient(
+      Effect.sync(() => (moved ? ready : startingOver)),
+      atMostTen(asked, ({ after }) => {
+        switch (after) {
+          case 5:
+            return Effect.succeed(pageOf(6, deploy(6)))
+          case 6:
+            moved = true
+            return Effect.succeed(
+              pageOf(8, deploy(7), [
+                8,
+                { _tag: "CredentialChanged", block: "cloud", state: signedIn },
+              ]),
+            )
+          default:
+            return Effect.never
+        }
+      }),
+    )
+    const report = await caseReport(CLOUD, "cloud", client, still)
+    expect(report.steps.map((step) => [step.block, step.actual])).toEqual([["cloud", "success"]])
+    expect(asked).toEqual([5, 6])
+  })
+
   it("ends at once on Ctrl-C or SIGTERM while it waits on the engine's events, and stops reading them", async () => {
     const stop = Effect.runSync(Deferred.make<void>())
     let interrupted = false
