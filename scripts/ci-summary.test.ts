@@ -210,7 +210,8 @@ describe("Baseline Gate in test.yml", () => {
 })
 
 describe("Packaged E2E Tests in test.yml", () => {
-  const stepsOfJob = at(at(at(workflow, "jobs"), "test-e2e-packaged"), "steps")
+  const job = at(at(workflow, "jobs"), "test-e2e-packaged")
+  const stepsOfJob = at(job, "steps")
   const steps: ReadonlyArray<unknown> = Array.isArray(stepsOfJob) ? stepsOfJob : []
   const specs = steps.findIndex((step) => {
     const command = at(step, "run")
@@ -240,6 +241,16 @@ describe("Packaged E2E Tests in test.yml", () => {
       expect({ step: at(step, "name"), if: at(step, "if") }).toEqual({
         step: at(step, "name"),
         if: "${{ !cancelled() }}",
+      })
+  })
+
+  it("fails the job, and so CI Summary, when any step fails: no step or job continues on error", () => {
+    expect(at(job, "continue-on-error")).toBeUndefined()
+    expect(steps.length).toBeGreaterThan(specs)
+    for (const step of steps)
+      expect({ step: at(step, "name"), continueOnError: at(step, "continue-on-error") }).toEqual({
+        step: at(step, "name"),
+        continueOnError: undefined,
       })
   })
 })
