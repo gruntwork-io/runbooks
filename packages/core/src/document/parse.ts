@@ -21,6 +21,7 @@ import {
 import {
   type AnyBlock,
   type Registry,
+  type Resolved,
   resolveNode,
   resolveTag,
   shownPropsOf,
@@ -876,7 +877,17 @@ class Parse {
       // YAML that did not parse is already reported; its prop's absence is not news.
       const skip =
         yamlRead || childrenProp === undefined ? new Set<string>() : new Set([childrenProp])
-      this.badProps(index, props.failure.issue, written, span, where, block.children, fence, skip)
+      this.badProps(
+        index,
+        props.failure.issue,
+        written,
+        span,
+        where,
+        block.children,
+        fence,
+        skip,
+        resolved,
+      )
     } else {
       const noun = block.runbookFileNoun === undefined ? {} : { noun: block.runbookFileNoun }
       for (const file of block.runbookFiles(props.success)) {
@@ -1382,7 +1393,11 @@ class Parse {
     return envFrom.length > 0 ? { ...decoded.success, envFrom } : decoded.success
   }
 
-  /** One error per prop the schema refused. */
+  /**
+   * One error per prop the schema refused. A prop an alias locks held the
+   * alias's value, not the author's: its error names the alias, at the
+   * element.
+   */
   private badProps(
     index: number,
     issue: SchemaIssue.Issue,
@@ -1392,6 +1407,7 @@ class Parse {
     children: AnyBlock["children"],
     fence: { readonly span: Span } | undefined,
     skip: ReadonlySet<string> = new Set(),
+    resolved?: Resolved,
   ): void {
     const childrenProp =
       children.kind === "yaml" || children.kind === "fence" ? children.prop : undefined
@@ -1418,6 +1434,16 @@ class Parse {
     }
     for (const [prop, messages] of byProp) {
       if (skip.has(prop)) continue
+      if (resolved !== undefined && Object.hasOwn(resolved.locked, prop)) {
+        const of = resolved.block.name
+        this.error(
+          "badProp",
+          `<${where.tag}> sets \`${prop}\` itself, to a value <${of}> refuses: ${messages.join("; ")}. The fault is in how Runbooks defines <${where.tag}>, not in this runbook: use <${of}> and set \`${prop}\` yourself.`,
+          fallback,
+          { block: where, index, prop, received: kindOf(resolved.locked[prop]) },
+        )
+        continue
+      }
       // The children's prop written as an attribute is ignored, so it is not written.
       const value = prop === childrenProp ? undefined : written.get(prop)
       const missing = value === undefined && messages.every((m) => m === "Missing key")
@@ -1645,12 +1671,17 @@ function propKeys(schema: Schema.Top): ReadonlySet<string> | undefined {
   return collect(SchemaAST.toEncoded(schema.ast)) ? keys : undefined
 }
 
-/** What kind of value a prop holds, as `received` says it: never the text, which may be a secret. */
-function kindOf(value: PropValue): string {
+/**
+ * What kind of value a prop holds, as `received` says it: never the text,
+ * which may be a secret. An alias's lock may hold any of its schema's
+ * encoded values, not only what MDX can write.
+ */
+function kindOf(value: unknown): string {
   if (typeof value === "string") return "text"
   if (typeof value === "number") return "a number"
   if (typeof value === "boolean" || value === null) return String(value)
-  return Array.isArray(value) ? "a list" : "an object"
+  if (Array.isArray(value)) return "a list"
+  return typeof value === "object" ? "an object" : typeof value
 }
 
 /**
