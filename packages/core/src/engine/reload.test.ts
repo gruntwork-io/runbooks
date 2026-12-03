@@ -972,7 +972,7 @@ describe("reloading a session's runbook", () => {
         database.holding.set("putEvent", saving)
         yield* Deferred.succeed(gate.open, undefined)
         yield* Deferred.await(saving.reached)
-        expect((yield* rb.block("first")).status._tag).toBe("Done")
+        expect((yield* rb.block("first")).status?._tag).toBe("Done")
         // `shows` moves while it waits, and asks for what it asked.
         const reloading = yield* Effect.forkChild(
           rb.save(runbookOf('<Run id="new" command="none" />', first, shows)),
