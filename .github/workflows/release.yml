@@ -35,11 +35,11 @@ jobs:
     steps:
       # The build jobs package dist/ (package.json's `main` and `build.files`),
       # the released app's build, which no recipe makes any more. The packaging
-      # row of .more9s/rebuild.md points them at the rebuilt app; until it lands
+      # row (6.6) of .more9s/rebuild.md points them at the rebuilt app; until it lands
       # every release run stops here (the human's ruling of 2026-12-02).
       - name: No release build until the packaging row lands
         run: |
-          echo "::error::No release build: the rebuilt app is not packaged until the packaging row of .more9s/rebuild.md lands."
+          echo "::error::No release build: the rebuilt app is not packaged until the packaging row (6.6) of .more9s/rebuild.md lands."
           exit 1
 
       - name: Checkout code

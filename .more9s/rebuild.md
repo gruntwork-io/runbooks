@@ -812,6 +812,7 @@ The Rust sign-in binaries, on the gruntwork-io-team/rust-base template, as GitHu
 | 6.3 | A migration guide and changelog entries for the nine behaviour changes | #1402, #1403, #1417 and #1418 (stack #1442) | merged |
 | 6.4 | `AGENTS.md` rewritten for the new layout and the steps to add a block | phase 6 | planned |
 | 6.5 | The old tree deleted | phase 6 | planned |
+| 6.6 | Packaging: release.yml and package.json build, sign and package the rebuilt app (app-out/, the new CLI and its `runbooks-test` alias, TemplateInline's worker), with an e2e run on a packaged build. Not in the plan's list: added with the human's ruling of 2026-12-02. Owner: the lead | phase 6, after 6.5; until it lands release.yml's validate stops every run (#1776) | planned |
 
 ## The 18 decisions
 
@@ -928,6 +929,7 @@ Other rulings, not among the 18:
 | 2026-12-02 | testdata/kitchen-sink as a 39th frozen fixture: "Add it" (item 13 of the form of 2026-12-02) | #1708 |
 | 2026-12-02 | A failed read of the login shell's PATH: "Show a notice in the window" (item 14 of the form of 2026-12-02) | #1709, #1710 |
 | 2026-12-02 | A runbook test's answer to GitClone's folder question: "Keep the test's answer path-less" (item 15 of the form of 2026-12-02) | #1703, #1704 |
+| 2026-12-02 | rebuild/main builds no release until packaging lands: "Is it OK that rebuild/main can't build a release until packaging lands? A. Yes" (item 2 of the second form of 2026-12-02); the lead owns the packaging row | row 6.6; release.yml's guard (#1776) |
 
 Choices of my own that need a ruling (not among the 18). All 85 built so far, each with the decision, a suggestion, what it means and the suggestion's impact, are on the page https://claude.ai/artifact/JEuPt5qqeeB22XVE6c8SpL (2026-11-27), numbered 1 to 85; the human rules by those numbers, and an entry not ruled stays as built. The rows below are this index's list; the page's entries it lacked are added at the end as "Page n".
 
