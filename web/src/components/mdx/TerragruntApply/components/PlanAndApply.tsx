@@ -427,7 +427,7 @@ function RunbookOutputs({
  * own first, then a table of the rest, each value a link where it's a web
  * address.
  */
-function OutputList({
+export function OutputList({
   outputs: given,
   meta,
 }: {
@@ -525,6 +525,8 @@ interface PlanAndApplyProps {
   preflightStopped?: boolean
   /** Whether the preflight is running or waits on the user, so there's no plan to start. */
   holding: boolean
+  /** Why the plan can't be applied yet, such as a unit it depends on that isn't applied. */
+  applyWaitsOn?: ReactNode
   /** Runs the preflight, then the plan. */
   onPlan: () => void
   onApply: () => void
@@ -561,6 +563,7 @@ export function PlanAndApply({
   preflight,
   preflightStopped = false,
   holding,
+  applyWaitsOn,
   onPlan,
   onApply,
   onCancel,
@@ -677,8 +680,9 @@ export function PlanAndApply({
               Nothing to change: the infrastructure already matches the unit.
             </Notice>
           )}
+          {status === "ready" && applyWaitsOn && <Notice tone="warning">{applyWaitsOn}</Notice>}
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            {status === "ready" && (
+            {status === "ready" && !applyWaitsOn && (
               <Button type="button" onClick={onApply}>
                 <Play className="size-4" /> Apply
               </Button>
