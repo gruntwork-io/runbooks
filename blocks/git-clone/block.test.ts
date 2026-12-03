@@ -684,6 +684,18 @@ describe("GitClone's instruction", () => {
         markdown: `The command leaves out prefilledRef, as it can't be pasted: it holds U+0001, ${why} The command leaves out prefilledUrl, as it can't be pasted: it holds U+202E, ${why}`,
       },
     ])
+    expect(
+      steps({
+        prefilledUrl: "https://git.example.com/acme/infra",
+        prefilledLocalPath: "infra\x1b",
+      }).slice(1, 3),
+    ).toEqual([
+      { kind: "code", language: "bash", code: "git clone -- 'https://git.example.com/acme/infra'" },
+      {
+        kind: "text",
+        markdown: `The command leaves out prefilledLocalPath, as it can't be pasted: it holds U+001B, ${why}`,
+      },
+    ])
     expect(steps({ prefilledRepoDir: "~/code/in\u200bfra" }).slice(1)).toEqual([
       { kind: "code", language: "bash", code: "cd <path-to-your-checkout>" },
       {
@@ -1758,6 +1770,21 @@ describe("a clone", () => {
       error: {
         message: expect.stringContaining(
           "The SSH host key for git.example.com isn't trusted yet. Add it to known_hosts, then clone again: ssh-keyscan git.example.com >> ~/.ssh/known_hosts",
+        ),
+      },
+    })
+  })
+
+  it("names the port of a URL in git's bracketed [host:port] form in the command it suggests", async () => {
+    const ended = await withSession(
+      '<GitClone id="c" title="Clone" prefilledUrl="git@[git.example.com:2222]:acme/infra.git" />',
+      (s) => s.run("c"),
+      { cloneError: "Host key verification failed." },
+    )
+    expect(ended).toMatchObject({
+      error: {
+        message: expect.stringContaining(
+          "ssh-keyscan -p 2222 git.example.com >> ~/.ssh/known_hosts",
         ),
       },
     })

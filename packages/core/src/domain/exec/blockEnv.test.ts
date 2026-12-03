@@ -274,10 +274,11 @@ describe("a word of a command a person pastes", () => {
       expect([fine, unsafeShellWord(fine)]).toEqual([fine, undefined])
   })
 
-  it("refuses a word over MAX_SHELL_WORD characters, and takes one that long", () => {
-    expect(unsafeShellWord("a".repeat(MAX_SHELL_WORD))).toBeUndefined()
-    expect(unsafeShellWord("a".repeat(MAX_SHELL_WORD + 1))).toBe(
-      `it is ${MAX_SHELL_WORD + 1} characters long, over the ${MAX_SHELL_WORD} a command copied by hand takes`,
+  it("refuses a word over MAX_SHELL_WORD characters, 4096 as the docs say, and takes one that long", () => {
+    expect(MAX_SHELL_WORD).toBe(4096)
+    expect(unsafeShellWord("a".repeat(4096))).toBeUndefined()
+    expect(unsafeShellWord("a".repeat(4097))).toBe(
+      "it is 4097 characters long, over the 4096 a command copied by hand takes",
     )
   })
 })

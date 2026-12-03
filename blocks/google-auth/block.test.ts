@@ -381,6 +381,11 @@ describe("GoogleAuth's instruction", () => {
       `The command leaves out \`--scopes\`, as the scopes the block requires can't be pasted: it holds U+202E, ${why}`,
       "gcloud auth application-default login --client-id-file /keys/client.json",
     ])
+    // In a scope after the first: the block checks the whole list.
+    expect(texts({ scopes: ["openid", "email\x1b[2J"] }).slice(-2)).toEqual([
+      `The command leaves out \`--scopes\`, as the scopes the block requires can't be pasted: it holds U+001B, ${why}`,
+      "gcloud auth application-default login",
+    ])
     expect(texts({ oauthClientFile: `/${"k".repeat(5000)}.json` }).slice(-2)).toEqual([
       "The command leaves out `--client-id-file`, as oauthClientFile's path can't be pasted: it is 5006 characters long, over the 4096 a command copied by hand takes.",
       "gcloud auth application-default login",
