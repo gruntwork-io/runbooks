@@ -1505,8 +1505,13 @@ describe("Two GitPullRequest blocks on one page", () => {
     "pr-platform": { repository: "platform", branch: "runbook/platform-dns" },
   } as const
   type PrBlock = keyof typeof PAGE
+  /** Each block's own fake token, so a create that carried the other's shows. */
+  const TOKEN: Record<PrBlock, string> = {
+    "pr-infra": "fake-github-token-infra-7a1c",
+    "pr-platform": "fake-github-token-platform-3b2e",
+  }
   const pullRequest = (id: PrBlock) =>
-    `<GitPullRequest id="${id}" title="Open ${PAGE[id].repository}'s request" provider="github" repository="${PAGE[id].repository}" env={{ GITHUB_TOKEN: "${GITHUB}" }} prefilledPullRequestTitle="Change ${PAGE[id].repository}" prefilledBranchName="${PAGE[id].branch}" />`
+    `<GitPullRequest id="${id}" title="Open ${PAGE[id].repository}'s request" provider="github" repository="${PAGE[id].repository}" env={{ GITHUB_TOKEN: "${TOKEN[id]}" }} prefilledPullRequestTitle="Change ${PAGE[id].repository}" prefilledBranchName="${PAGE[id].branch}" />`
   // The toy Clone stands in for GitClone: a request reads only the repository a clone made.
   const PAGE_RUNBOOK = [
     '<Clone id="infra" url="https://github.com/acme/infra" />',
@@ -1519,10 +1524,11 @@ describe("Two GitPullRequest blocks on one page", () => {
    * A session of the page, its git a fake that keeps each clone's folder
    * apart, and GitHub a fake that numbers each request in the order it got
    * it. The create of a branch in `holds` waits, once it is `reached`, for
-   * `release`: the run is still running then.
+   * `release`: the run is still running then. The create of a branch in
+   * `fails` fails, as GitHub's 500 with FAILURE.
    */
   const onPage = <A>(
-    holds: ReadonlySet<string>,
+    { holds, fails = new Set() }: { holds: ReadonlySet<string>; fails?: ReadonlySet<string> },
     use: (page: {
       readonly client: EngineClient
       readonly session: SessionId
@@ -1531,6 +1537,8 @@ describe("Two GitPullRequest blocks on one page", () => {
       readonly release: Deferred.Deferred<void>
       /** The head branch of each create GitHub got, in order. */
       readonly opened: ReadonlyArray<string>
+      /** The token each create carried, by its head branch. */
+      readonly tokens: ReadonlyMap<string, string>
       /** The branches pushed from each clone's folder, by the folder's name. */
       readonly pushed: ReadonlyMap<string, ReadonlyArray<string>>
     }) => Effect.Effect<A, unknown>,
@@ -1538,6 +1546,7 @@ describe("Two GitPullRequest blocks on one page", () => {
     const reached = Deferred.makeUnsafe<void>()
     const release = Deferred.makeUnsafe<void>()
     const opened: string[] = []
+    const tokens = new Map<string, string>()
     const folders = new Map<string, { current: string; changes: StatusEntry[] }>()
     const pushed = new Map<string, string[]>()
     const name = (folder: string) => folder.split("/").at(-1) ?? folder
@@ -1572,10 +1581,13 @@ describe("Two GitPullRequest blocks on one page", () => {
       hasCommitsNotOnRemote: () => Effect.succeed(false),
     })
     const forge = makeTestGitHubClient({
-      createPullRequest: (_token, params, host) =>
+      createPullRequest: (token, params, host) =>
         Effect.gen(function* () {
           opened.push(params.headBranch)
+          tokens.set(params.headBranch, token)
           const number = opened.length
+          if (fails.has(params.headBranch))
+            return yield* Effect.fail(new GitHubApiError({ status: 500, message: FAILURE }))
           if (holds.has(params.headBranch)) {
             yield* Deferred.succeed(reached, undefined)
             yield* Deferred.await(release)
@@ -1603,7 +1615,7 @@ describe("Two GitPullRequest blocks on one page", () => {
           // Clone checks out no branch, so each request names the one it merges into.
           for (const id of Object.keys(PAGE))
             yield* client.SetValues({ ...target(id), values: { baseBranch: "main" } })
-          return yield* use({ client, session, target, reached, release, opened, pushed })
+          return yield* use({ client, session, target, reached, release, opened, tokens, pushed })
         }).pipe(
           Effect.provide(
             serveEngine({
@@ -1632,11 +1644,14 @@ describe("Two GitPullRequest blocks on one page", () => {
     )
   }
 
+  /** What GitHub says when a create in `fails` fails. */
+  const FAILURE = "pr-platform's create broke, 9f2d"
+
   /** The text of each line of a block's latest run, as its view shows it. */
   const linesOf = (view: BlockView) => view.log?.lines.map((line) => line.text) ?? []
 
   it("each shows only its own log, status, request and outputs, the second started while the first runs", async () => {
-    const seen = await onPage(new Set([PAGE["pr-infra"].branch]), (page) =>
+    const seen = await onPage({ holds: new Set([PAGE["pr-infra"].branch]) }, (page) =>
       Effect.gen(function* () {
         const { client, target } = page
         yield* client.RunBlock(target("pr-infra"))
@@ -1670,6 +1685,7 @@ describe("Two GitPullRequest blocks on one page", () => {
           outputs: yield* client.GetOutputs({ session: page.session }),
           events,
           opened: [...page.opened],
+          tokens: Object.fromEntries(page.tokens),
           pushed: Object.fromEntries(page.pushed),
         }
       }),
@@ -1734,8 +1750,13 @@ describe("Two GitPullRequest blocks on one page", () => {
     expect(published("pr-infra")).toEqual([shownAs("1", INFRA_URL)])
     expect(published("pr-platform")).toEqual([shownAs("2", PLATFORM_URL)])
 
-    // GitHub got one request from each branch, and each clone pushed its own branch.
+    // GitHub got one request from each branch, each with its block's token,
+    // and each clone pushed its own branch.
     expect(seen.opened).toEqual(["runbook/infra-vpc", "runbook/platform-dns"])
+    expect(seen.tokens).toEqual({
+      "runbook/infra-vpc": TOKEN["pr-infra"],
+      "runbook/platform-dns": TOKEN["pr-platform"],
+    })
     expect(seen.pushed).toEqual({
       infra: ["runbook/infra-vpc"],
       platform: ["runbook/platform-dns"],
@@ -1743,7 +1764,7 @@ describe("Two GitPullRequest blocks on one page", () => {
   })
 
   it("starts a rerun after a cancel mid-run with a log of its own: none of the cancelled run's lines", async () => {
-    const seen = await onPage(new Set([PAGE["pr-infra"].branch]), (page) =>
+    const seen = await onPage({ holds: new Set([PAGE["pr-infra"].branch]) }, (page) =>
       Effect.gen(function* () {
         const { client, target } = page
         yield* client.RunBlock(target("pr-infra"))
@@ -1791,5 +1812,66 @@ describe("Two GitPullRequest blocks on one page", () => {
       PR_URL: { _tag: "Shown", value: URL },
     })
     expect(seen.opened).toEqual(["runbook/infra-vpc", "runbook/infra-vpc-again"])
+  })
+
+  it("fails only the block whose request failed: the other, still running, ends well and shows none of the error", async () => {
+    const seen = await onPage(
+      {
+        holds: new Set([PAGE["pr-infra"].branch]),
+        fails: new Set([PAGE["pr-platform"].branch]),
+      },
+      (page) =>
+        Effect.gen(function* () {
+          const { client, target } = page
+          yield* client.RunBlock(target("pr-infra"))
+          yield* Deferred.await(page.reached)
+          yield* client.RunBlock(target("pr-platform"))
+          const platform = (yield* client.WaitForBlock({
+            ...target("pr-platform"),
+            timeoutMillis: 10_000,
+          })).block
+          const infraRunning = yield* client.GetBlock(target("pr-infra"))
+          yield* Deferred.succeed(page.release, undefined)
+          const infra = (yield* client.WaitForBlock({
+            ...target("pr-infra"),
+            timeoutMillis: 10_000,
+          })).block
+          const events: EventEnvelope[] = []
+          for (;;) {
+            const read = yield* client.ReadEvents({
+              session: page.session,
+              after: events.at(-1)?.sequence ?? 0,
+              limit: 1000,
+            })
+            if (read.events.length === 0) break
+            events.push(...read.events)
+          }
+          return { platform, infraRunning, infra, events }
+        }),
+    )
+    const URL = "https://github.com/acme/infra/pull/1"
+
+    // pr-platform failed with GitHub's words, in its own view.
+    expect(seen.platform.status).toMatchObject({ _tag: "Failed", error: { _tag: "TaskFailed" } })
+    expect(JSON.stringify(seen.platform)).toContain(FAILURE)
+
+    // pr-infra, running when pr-platform failed, ended well, and nothing of
+    // the failure reached its view or its events.
+    expect(seen.infraRunning.status).toEqual({ _tag: "Running" })
+    expect(JSON.stringify(seen.infraRunning)).not.toContain(FAILURE)
+    expect(seen.infra.status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(JSON.stringify(seen.infra)).not.toContain(FAILURE)
+    expect(linesOf(seen.infra).filter((line) => line.startsWith("Opened "))).toEqual([
+      `Opened pull request #1: ${URL}`,
+    ])
+    expect(seen.infra.outputs).toEqual({
+      PR_ID: { _tag: "Shown", value: "1" },
+      PR_URL: { _tag: "Shown", value: URL },
+    })
+    const infraEvents = seen.events.filter(
+      ({ event }) => "block" in event && event.block === blockId("pr-infra"),
+    )
+    expect(infraEvents.length).toBeGreaterThan(0)
+    expect(JSON.stringify(infraEvents)).not.toContain(FAILURE)
   })
 })
