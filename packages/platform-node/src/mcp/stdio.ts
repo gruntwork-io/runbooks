@@ -8,7 +8,7 @@ import type { McpServer } from "@modelcontextprotocol/server"
 import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio"
 import { Effect } from "effect"
 import type { EngineClient } from "@runbooks/core/protocol"
-import { MCP_LIMITS } from "./contract.ts"
+import { MCP_LIMITS, type ToolsServed } from "./contract.ts"
 import { makeMcpServer } from "./tools.ts"
 
 export interface StdioStreams {
@@ -61,8 +61,9 @@ class EndingTransport extends StdioServerTransport {
 }
 
 /**
- * Serves the tools, each call sent with `client`, on `streams` until the
- * agent closes `input`, or until interrupted, and gives how it ended. A
+ * Serves the tools, each call sent with `client`, their words for where
+ * they are `served`, on `streams` until the agent closes `input`, or until
+ * interrupted, and gives how it ended. A
  * problem the transport reports out of band is logged, never written to
  * `output`: a message over `MCP_LIMITS.maxRequestBytes` is one, and
  * closes the connection.
@@ -70,8 +71,10 @@ class EndingTransport extends StdioServerTransport {
 export const serveOnStdio = (
   client: EngineClient,
   version: string,
+  served: ToolsServed,
   streams: StdioStreams,
-): Effect.Effect<StdioEnd> => serveServerOnStdio(() => makeMcpServer(client, version), streams)
+): Effect.Effect<StdioEnd> =>
+  serveServerOnStdio(() => makeMcpServer(client, version, served), streams)
 
 /** Serves the tools `server` makes on `streams`, as `serveOnStdio` does. */
 export const serveServerOnStdio = (

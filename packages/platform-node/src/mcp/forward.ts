@@ -115,4 +115,7 @@ export const serveAppOnStdio = (
   version: string,
   streams: StdioStreams,
 ): Effect.Effect<StdioEnd> =>
-  serveServerOnStdio(() => makeToolServer(forwardToApp(userData, version), version), streams)
+  serveServerOnStdio(
+    () => makeToolServer(forwardToApp(userData, version), version, "window"),
+    streams,
+  )

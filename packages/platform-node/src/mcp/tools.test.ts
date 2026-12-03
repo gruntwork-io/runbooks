@@ -14,7 +14,7 @@ import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { MCP_LIMITS, TOOLS } from "./contract.ts"
+import { MCP_LIMITS, TOOLS, type ToolsServed } from "./contract.ts"
 import { makeMcpServer } from "./tools.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -225,14 +225,21 @@ interface Harness {
   readonly person: <A, E>(command: (client: EngineClient) => Effect.Effect<A, E>) => Promise<A>
 }
 
-/** Runs `use` with an MCP client of the tools over an agent's engine client, and a person's client. */
-const withTools = (settings: SettingsChange, use: (harness: Harness) => Promise<void>) =>
+/**
+ * Runs `use` with an MCP client of the tools over an agent's engine client,
+ * served beside a window unless `where` says otherwise, and a person's client.
+ */
+const withTools = (
+  settings: SettingsChange,
+  use: (harness: Harness) => Promise<void>,
+  where: ToolsServed = "window",
+) =>
   Effect.runPromise(
     Effect.gen(function* () {
       const person = yield* makeInProcessClient("person")
       const agent = yield* makeInProcessClient("agent")
       const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
-      yield* Effect.promise(() => makeMcpServer(agent, "0.31.0").connect(serverSide))
+      yield* Effect.promise(() => makeMcpServer(agent, "0.31.0", where).connect(serverSide))
       const mcp = new Client({ name: "test", version: "0.0.0" })
       yield* Effect.acquireRelease(
         Effect.promise(() => mcp.connect(clientSide)),
@@ -287,6 +294,83 @@ describe("the MCP tools", () => {
       const reset = tools.find((tool) => tool.name === "reset_block")
       expect(reset?.outputSchema?.properties).toEqual({ result: { type: "null" } })
     })
+  })
+
+  // The human's ruling 13 (2026-12-02), verbatim: "Your answer to GitClone's folder question approves an agent's run A. Keep: one answer approves | Note: If run in headless mode- there doesn't need to be a confirmation here. Does it make sense to simplify the contract to skip the approval?"
+  it("says where no window is open that nothing awaits approval and the agent answers a folder's question itself, and beside the window that the person answers there, with the same tools either way", async () => {
+    const listed = async (where: ToolsServed) => {
+      let said = {
+        tools: [] as Awaited<ReturnType<Client["listTools"]>>["tools"],
+        instructions: "",
+      }
+      await withTools(
+        AGENTS,
+        async ({ mcp }) => {
+          said = { tools: (await mcp.listTools()).tools, instructions: mcp.getInstructions() ?? "" }
+        },
+        where,
+      )
+      const of = (name: string) => said.tools.find((tool) => tool.name === name)?.description ?? ""
+      return { ...said, of }
+    }
+    const [headless, window] = [await listed("headless"), await listed("window")]
+    // The same tools and schemas wherever served: only the words differ.
+    expect(headless.tools.map((tool) => [tool.name, tool.inputSchema, tool.outputSchema])).toEqual(
+      window.tools.map((tool) => [tool.name, tool.inputSchema, tool.outputSchema]),
+    )
+    const NO_WINDOW = /no window is open/i
+    const NO_APPROVAL = /nothing awaits the person's approval/i
+    const USE_IT = 'existingFolder: { choice: "use", path }'
+
+    // Headless: no window, nothing awaits approval, and the agent answers
+    // a folder's question itself, the answer bound to that folder first.
+    for (const text of [
+      headless.instructions,
+      headless.of("run_block"),
+      headless.of("act_on_block"),
+    ]) {
+      expect(text).toMatch(NO_WINDOW)
+      expect(text).toMatch(NO_APPROVAL)
+      expect(text).not.toContain("wait_for_block")
+    }
+    expect(headless.of("open_session")).toMatch(NO_WINDOW)
+    expect(headless.instructions).toMatch(/you answer a block's question yourself/i)
+    const run = headless.of("run_block")
+    expect(run).toContain(USE_IT)
+    expect(run).toContain("cancel_block")
+    expect(run.indexOf(USE_IT)).toBeLessThan(run.indexOf("ahead: true"))
+    expect(headless.of("wait_for_block")).toMatch(NO_WINDOW)
+    expect(headless.of("wait_for_block")).toMatch(/don't wait/i)
+    // Review of #1770, round 2, finding 1: what each sentence must still say.
+    // Headless, no one but the agent answers the folder's question.
+    expect(run).toMatch(/no window is open to answer, so you do/i)
+    // `ahead: true` only as the agent's own answer, for any folder there.
+    expect(run).toMatch(/`ahead: true`[^]*only as your own explicit answer for any folder there/)
+    // Headless, a credential action awaits no approval.
+    expect(headless.of("act_on_block")).not.toMatch(/may await/i)
+    // Beside the window, the person may answer the folder's question there: the agent waits.
+    expect(window.of("run_block")).toMatch(
+      /The person may answer in the window: follow with wait_for_block\./,
+    )
+
+    // Beside the window, none of that: the person answers there, and the agent waits.
+    for (const text of [
+      window.instructions,
+      window.of("run_block"),
+      window.of("act_on_block"),
+      window.of("open_session"),
+      window.of("wait_for_block"),
+    ]) {
+      expect(text).not.toMatch(NO_WINDOW)
+      expect(text).not.toMatch(NO_APPROVAL)
+    }
+    for (const text of [window.instructions, window.of("run_block"), window.of("act_on_block")]) {
+      expect(text).toMatch(/window/)
+      expect(text).toContain("wait_for_block")
+    }
+    // Wherever served, an agent never deletes a folder.
+    for (const said of [headless, window])
+      expect(said.of("run_block")).toMatch(/only the person deletes a folder/i)
   })
 
   it("answers a success as { result }, its text the same JSON, and a typed error as { error }", async () => {
@@ -757,7 +841,7 @@ describe("the MCP tools", () => {
       GetSettings: () => Effect.die(new Error("the settings store broke")),
     } as unknown as EngineClient
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
-    await makeMcpServer(client, "0.31.0").connect(serverSide)
+    await makeMcpServer(client, "0.31.0", "window").connect(serverSide)
     const mcp = new Client({ name: "test", version: "0.0.0" })
     await mcp.connect(clientSide)
     try {

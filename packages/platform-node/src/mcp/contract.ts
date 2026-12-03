@@ -20,6 +20,8 @@
  *   server's engine client is made with origin "agent".
  * - A command in `PERSON_ONLY`, and a stream, has no tool. `ReadEvents`
  *   reads what `Events` streams, and `GetSettings` what `WatchSettings` does.
+ * - What a tool says of who answers what a call asks depends on where it
+ *   is served (`ToolsServed`): its name, schemas and results do not.
  */
 import { Schema } from "effect"
 import type { Rpc, RpcSchema } from "effect/rpc"
@@ -58,6 +60,17 @@ export interface ToolDescriptor {
   readonly hints: ToolHints
 }
 
+/**
+ * Where the tools are served, which says who answers what a call asks.
+ * `window`: beside the app's window, as the app's listener and
+ * `runbooks mcp --app` serve them, where the person trusts a runbook,
+ * approves an agent's run, and answers a block's question. `headless`:
+ * with no window, as `runbooks mcp` on its own serves them, with agent
+ * access on and `confirmAgentRuns` off, so nothing awaits approval and
+ * only the agent answers a question.
+ */
+export type ToolsServed = "window" | "headless"
+
 const READ: ToolHints = {
   readOnlyHint: true,
   destructiveHint: false,
@@ -85,134 +98,182 @@ const RUNS_FOR_REAL =
  * each.
  */
 const TAGGED_RESULT = "The result's `_tag` says what happened; the output schema lists each."
-const AWAITING_APPROVAL =
-  "AwaitingApproval means the person approves or denies it in the window: follow with wait_for_block, or read_events for its ApprovalResolved."
-
-/** What a run that meets the folder it makes already there answers, and what an agent may do then. */
+/** What a run that meets the folder it makes already there answers, wherever the tools are served. */
 const EXISTING_FOLDER =
-  "ExistingFolder means the folder the run makes is already there, and nothing ran: the block asks (get_block's `existingFolder`, its `path`) to delete it and run, use it, or cancel. Where the app shows the session, the person may answer in the window: follow with wait_for_block. With no window, as under `runbooks mcp` on its own, no one else answers: run it again with `existingFolder: { choice: \"use\", path }`, to use the folder as it is, or withdraw the question with cancel_block. An answer whose `path` is not the folder the block asks about now is not taken: the block asks again, or the run is Refused ExistingFolderGone. `ahead: true` in place of `path` answers ahead, for whatever folder the run meets, with no question: it skips the question and its checks, so send it only as your own explicit answer for any folder there. Only the person deletes a folder: an agent's `delete` is Forbidden."
+  "ExistingFolder means the folder the run makes is already there, and nothing ran: the block asks (get_block's `existingFolder`, its `path`) to delete it and run, use it, or cancel."
 
-/** Every agent's tool. A command the protocol gains fails the build here until it has one. */
-export const TOOLS: { readonly [C in AgentCommand]: ToolDescriptor } = {
-  ListSessions: {
-    name: "list_sessions",
-    title: "List sessions",
-    description:
-      "The sessions open in the engine, in the order they were opened: each one's id, name, runbook path, title, number of blocks, and who opened it (`openedBy`: person or agent; an agent closes only its own). Pass a session's id as `session` to the other tools.",
-    hints: READ,
+/** How an answer to that question is taken, wherever the tools are served. */
+const EXISTING_FOLDER_ANSWER =
+  "An answer whose `path` is not the folder the block asks about now is not taken: the block asks again, or the run is Refused ExistingFolderGone. `ahead: true` in place of `path` answers ahead, for whatever folder the run meets, with no question: it skips the question and its checks, so send it only as your own explicit answer for any folder there. Only the person deletes a folder: an agent's `delete` is Forbidden."
+
+/** What the tools say of who answers what a call asks, where they are served. */
+const WORDS: {
+  readonly [S in ToolsServed]: {
+    /** Who trusts a session, after "Nothing in a session runs until the person trusts the runbook as it is now". */
+    readonly trust: string
+    /** Whether a credential action that uses or forgets a login may wait, after "use or forget a login". */
+    readonly credentialWaits: string
+    /** What AwaitingApproval means, or that none is asked. */
+    readonly awaitingApproval: string
+    /** Who answers a question about a folder already there, and how. */
+    readonly existingFolder: string
+    /** What wait_for_block waits for of that question, after its own words: nothing more, or that no one answers. */
+    readonly heldQuestion: string
+  }
+} = {
+  window: {
+    trust:
+      ", in the window: one you open is untrusted, unless they trusted this runbook, unchanged since, in a session saved before.",
+    credentialWaits: ", so an agent's may await the person's approval.",
+    awaitingApproval:
+      "AwaitingApproval means the person approves or denies it in the window: follow with wait_for_block, or read_events for its ApprovalResolved.",
+    existingFolder:
+      'The person may answer in the window: follow with wait_for_block. Or answer it yourself: run it again with `existingFolder: { choice: "use", path }`, to use the folder as it is, or withdraw the question with cancel_block.',
+    heldQuestion: "",
   },
-  OpenSession: {
-    name: "open_session",
-    title: "Open a runbook",
-    description:
-      "Opens the runbook at an absolute `path` in a session, or resumes its saved session, unless a run finished that one: then the session is new, and its `previousFinished` says when the last one finished. Nothing in a session runs until the person trusts the runbook as it is now, in the window: one you open is untrusted, unless they trusted this runbook, unchanged since, in a session saved before. `watch` is `off` (the default) or `notice`: a mode that reloads the runbook keeps its trust, so only the person chooses one.",
-    hints: ENTER,
-  },
-  CloseSession: {
-    name: "close_session",
-    title: "Close a session",
-    description:
-      "Closes a session you opened with open_session: it denies the approvals it holds, stops its runs, each with its grace, and ends its events. A session the person opened, in the window or for you, is theirs to close: yours is Forbidden, `openedByPerson`.",
-    hints: { ...ENTER, destructiveHint: true },
-  },
-  GetSession: {
-    name: "get_session",
-    title: "Show a session",
-    description:
-      "A session: whether it is trusted, its `sequence` (the `after` for read_events), each block in order with its class, status, the approval it awaits, and the `actions` you may take on it now, and, once a run finished the session, which block's and when (`finished`).",
-    hints: READ,
-  },
-  GetDocument: {
-    name: "get_document",
-    title: "Show a session's runbook",
-    description:
-      "The session's runbook as written, as the window draws it: its hash, its markdown as a tree, and each block in document order, with its index, tag, id, class and where it is written. It changes only with a DocumentChanged event, which renews every index.",
-    hints: READ,
-  },
-  GetBlock: {
-    name: "get_block",
-    title: "Show a block",
-    description:
-      "One block: its status, the approval it awaits, a page of its latest run's log (from `logOffset`, at most `logLimit` lines; `total` counts them), its outputs, a form's fields with their values, defaults, validations and whether you reviewed them, a credential block's state, and the files its run touched. Sensitive values are Hidden.",
-    hints: READ,
-  },
-  GetScriptFiles: {
-    name: "get_script_files",
-    title: "Show a block's scripts",
-    description:
-      "The text of the files a task runs as scripts, as the session holds them: what a run would run.",
-    hints: READ,
-  },
-  SetValues: {
-    name: "set_inputs",
-    title: "Fill in a form",
-    description:
-      "Enters `values` in a form, or a task's own form, by field name, as if typed. Each value you enter counts as reviewed. A field get_block shows with `setBy: \"person\"` is the person's to set, in the window: yours is not entered. A value with `{{ }}` in it renders as a template, as a linked default does: boilerplate's functions, `shell` off; get_block shows what it comes to (`resolvedValue`), and one that can't render stays as typed. A field holding a template, a linked default or one typed, shows it in `parts`: `parts` here enters a value in place of one of them, by field and the part's `key`, as text (each part with that key stands for it), and `null` puts the part back; a value for a field takes out its parts' values. Returns once the renders of the fields you entered, and of the fields that read them, end, or after " +
-      LIMITS.maxRenderWaitMillis / 1000 +
-      " seconds at most, with each field's error, the fields still rendering (`rendering`: get_block shows what they come to, and any error, once they end), the values not entered and why, and the fields you have still not reviewed. Runs nothing: a form's values reach the blocks that read it once you run_block it, as its Submit button does.",
-    hints: ENTER,
-  },
-  ConfirmValues: {
-    name: "confirm_inputs",
-    title: "Confirm a form",
-    description:
-      "Accepts a form's values as shown, defaults included, as reviewed. Read each field's description first: a default can have consequences it explains. Runs nothing.",
-    hints: ENTER,
-  },
-  RunBlock: {
-    name: "run_block",
-    title: "Run a block",
-    description: `Runs a task, or submits a form: the block's main button. ${TAGGED_RESULT} A Refused result's \`reason\` says why, and what to do first. ${AWAITING_APPROVAL} ${EXISTING_FOLDER} ${RUNS_FOR_REAL}`,
-    hints: RUNS,
-  },
-  CancelBlock: {
-    name: "cancel_block",
-    title: "Stop a block",
-    description:
-      "Stops a task's run, and answers once it has ended, or withdraws a run that awaits approval, or the block's question about an existing folder (`existingFolder`), leaving the block as it was. With `existingFolder`, the folder that question names, it withdraws that question only, and nothing else: `notAsked` when the block no longer asks it, as once the person answered it.",
-    hints: ENTER,
-  },
-  ResetBlock: {
-    name: "reset_block",
-    title: "Reset a block",
-    description:
-      "Puts a block back to idle: withdraws its outputs, a run that awaits approval, and its question about an existing folder.",
-    hints: ENTER,
-  },
-  WaitForBlock: {
-    name: "wait_for_block",
-    title: "Wait for a block",
-    description:
-      "Waits until a block is neither running, awaiting approval, nor waiting for the person to say what to do with an existing folder, or `timeoutMillis` pass (at most 120000, 30000 if not given), then returns it as get_block does, with `timedOut`. Call it again while `timedOut` is true, with `logOffset` past the lines you have.",
-    hints: READ,
-  },
-  GetOutputs: {
-    name: "get_outputs",
-    title: "Show outputs",
-    description: "Every block's outputs so far, by block id. Sensitive outputs are Hidden.",
-    hints: READ,
-  },
-  ActOnCredential: {
-    name: "act_on_block",
-    title: "Act on a sign-in block",
-    description: `Takes an \`action\` on a credential block, one whose get_session \`actions\` hold \`credential\`: the input schema lists each action, and get_block's \`credential\` the block's state. ${APPROVED_CREDENTIAL_ACTIONS.join(", ")} (ChooseTarget once signed in) use or forget a login, so an agent's may await the person's approval. ${TYPED_TARGET} ${TAGGED_RESULT} ${AWAITING_APPROVAL} ${RUNS_FOR_REAL}`,
-    hints: RUNS,
-  },
-  ReadEvents: {
-    name: "read_events",
-    title: "Read a session's events",
-    description:
-      "The session's events after `after` (get_session's `sequence`, or a page's `next`), at most `limit`. With none yet, waits up to `timeoutMillis` for the next. An event names its block by id, or, for a block that may have none, by its index in get_document's `blocks`. ApprovalResolved says whether what you asked for was approved; `approved: false` means it did not start, whether the person denied it or it was withdrawn. The output schema lists every event.",
-    hints: READ,
-  },
-  GetSettings: {
-    name: "get_settings",
-    title: "Show settings",
-    description:
-      "The app's settings, among them `confirmAgentRuns` (whether your runs await the person's approval) and `instructionMode` (blocks show instructions and run nothing).",
-    hints: READ,
+  headless: {
+    trust:
+      ", and no window is open to trust one in: only the runbooks `runbooks mcp` was started with are trusted, and one you open stays untrusted.",
+    credentialWaits: ".",
+    awaitingApproval:
+      "No window is open, so nothing awaits the person's approval: `confirmAgentRuns` is off, and what you ask starts at once.",
+    existingFolder:
+      'No window is open to answer, so you do: run it again with `existingFolder: { choice: "use", path }`, the folder the block asks about, to use it as it is, or choose another local path, or withdraw the question with cancel_block.',
+    heldQuestion:
+      " No window is open to answer a block's question about a folder already there, so don't wait for an answer: give one with run_block, or withdraw the question with cancel_block.",
   },
 }
+
+/**
+ * Every agent's tool, its words for where it is `served`. A command the
+ * protocol gains fails the build here until it has one.
+ */
+export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: ToolDescriptor } => {
+  const words = WORDS[served]
+  return {
+    ListSessions: {
+      name: "list_sessions",
+      title: "List sessions",
+      description:
+        "The sessions open in the engine, in the order they were opened: each one's id, name, runbook path, title, number of blocks, and who opened it (`openedBy`: person or agent; an agent closes only its own). Pass a session's id as `session` to the other tools.",
+      hints: READ,
+    },
+    OpenSession: {
+      name: "open_session",
+      title: "Open a runbook",
+      description: `Opens the runbook at an absolute \`path\` in a session, or resumes its saved session, unless a run finished that one: then the session is new, and its \`previousFinished\` says when the last one finished. Nothing in a session runs until the person trusts the runbook as it is now${words.trust} \`watch\` is \`off\` (the default) or \`notice\`: a mode that reloads the runbook keeps its trust, so only the person chooses one.`,
+      hints: ENTER,
+    },
+    CloseSession: {
+      name: "close_session",
+      title: "Close a session",
+      description:
+        "Closes a session you opened with open_session: it denies the approvals it holds, stops its runs, each with its grace, and ends its events. A session the person opened, in the window or for you, is theirs to close: yours is Forbidden, `openedByPerson`.",
+      hints: { ...ENTER, destructiveHint: true },
+    },
+    GetSession: {
+      name: "get_session",
+      title: "Show a session",
+      description:
+        "A session: whether it is trusted, its `sequence` (the `after` for read_events), each block in order with its class, status, the approval it awaits, and the `actions` you may take on it now, and, once a run finished the session, which block's and when (`finished`).",
+      hints: READ,
+    },
+    GetDocument: {
+      name: "get_document",
+      title: "Show a session's runbook",
+      description:
+        "The session's runbook as written, as the window draws it: its hash, its markdown as a tree, and each block in document order, with its index, tag, id, class and where it is written. It changes only with a DocumentChanged event, which renews every index.",
+      hints: READ,
+    },
+    GetBlock: {
+      name: "get_block",
+      title: "Show a block",
+      description:
+        "One block: its status, the approval it awaits, a page of its latest run's log (from `logOffset`, at most `logLimit` lines; `total` counts them), its outputs, a form's fields with their values, defaults, validations and whether you reviewed them, a credential block's state, and the files its run touched. Sensitive values are Hidden.",
+      hints: READ,
+    },
+    GetScriptFiles: {
+      name: "get_script_files",
+      title: "Show a block's scripts",
+      description:
+        "The text of the files a task runs as scripts, as the session holds them: what a run would run.",
+      hints: READ,
+    },
+    SetValues: {
+      name: "set_inputs",
+      title: "Fill in a form",
+      description:
+        "Enters `values` in a form, or a task's own form, by field name, as if typed. Each value you enter counts as reviewed. A field get_block shows with `setBy: \"person\"` is the person's to set, in the window: yours is not entered. A value with `{{ }}` in it renders as a template, as a linked default does: boilerplate's functions, `shell` off; get_block shows what it comes to (`resolvedValue`), and one that can't render stays as typed. A field holding a template, a linked default or one typed, shows it in `parts`: `parts` here enters a value in place of one of them, by field and the part's `key`, as text (each part with that key stands for it), and `null` puts the part back; a value for a field takes out its parts' values. Returns once the renders of the fields you entered, and of the fields that read them, end, or after " +
+        LIMITS.maxRenderWaitMillis / 1000 +
+        " seconds at most, with each field's error, the fields still rendering (`rendering`: get_block shows what they come to, and any error, once they end), the values not entered and why, and the fields you have still not reviewed. Runs nothing: a form's values reach the blocks that read it once you run_block it, as its Submit button does.",
+      hints: ENTER,
+    },
+    ConfirmValues: {
+      name: "confirm_inputs",
+      title: "Confirm a form",
+      description:
+        "Accepts a form's values as shown, defaults included, as reviewed. Read each field's description first: a default can have consequences it explains. Runs nothing.",
+      hints: ENTER,
+    },
+    RunBlock: {
+      name: "run_block",
+      title: "Run a block",
+      description: `Runs a task, or submits a form: the block's main button. ${TAGGED_RESULT} A Refused result's \`reason\` says why, and what to do first. ${words.awaitingApproval} ${EXISTING_FOLDER} ${words.existingFolder} ${EXISTING_FOLDER_ANSWER} ${RUNS_FOR_REAL}`,
+      hints: RUNS,
+    },
+    CancelBlock: {
+      name: "cancel_block",
+      title: "Stop a block",
+      description:
+        "Stops a task's run, and answers once it has ended, or withdraws a run that awaits approval, or the block's question about an existing folder (`existingFolder`), leaving the block as it was. With `existingFolder`, the folder that question names, it withdraws that question only, and nothing else: `notAsked` when the block no longer asks it, as once the person answered it.",
+      hints: ENTER,
+    },
+    ResetBlock: {
+      name: "reset_block",
+      title: "Reset a block",
+      description:
+        "Puts a block back to idle: withdraws its outputs, a run that awaits approval, and its question about an existing folder.",
+      hints: ENTER,
+    },
+    WaitForBlock: {
+      name: "wait_for_block",
+      title: "Wait for a block",
+      description:
+        "Waits until a block is neither running, awaiting approval, nor waiting for the person to say what to do with an existing folder, or `timeoutMillis` pass (at most 120000, 30000 if not given), then returns it as get_block does, with `timedOut`. Call it again while `timedOut` is true, with `logOffset` past the lines you have." +
+        words.heldQuestion,
+      hints: READ,
+    },
+    GetOutputs: {
+      name: "get_outputs",
+      title: "Show outputs",
+      description: "Every block's outputs so far, by block id. Sensitive outputs are Hidden.",
+      hints: READ,
+    },
+    ActOnCredential: {
+      name: "act_on_block",
+      title: "Act on a sign-in block",
+      description: `Takes an \`action\` on a credential block, one whose get_session \`actions\` hold \`credential\`: the input schema lists each action, and get_block's \`credential\` the block's state. ${APPROVED_CREDENTIAL_ACTIONS.join(", ")} (ChooseTarget once signed in) use or forget a login${words.credentialWaits} ${TYPED_TARGET} ${TAGGED_RESULT} ${words.awaitingApproval} ${RUNS_FOR_REAL}`,
+      hints: RUNS,
+    },
+    ReadEvents: {
+      name: "read_events",
+      title: "Read a session's events",
+      description:
+        "The session's events after `after` (get_session's `sequence`, or a page's `next`), at most `limit`. With none yet, waits up to `timeoutMillis` for the next. An event names its block by id, or, for a block that may have none, by its index in get_document's `blocks`. ApprovalResolved says whether what you asked for was approved; `approved: false` means it did not start, whether the person denied it or it was withdrawn. The output schema lists every event.",
+      hints: READ,
+    },
+    GetSettings: {
+      name: "get_settings",
+      title: "Show settings",
+      description:
+        "The app's settings, among them `confirmAgentRuns` (whether your runs await the person's approval) and `instructionMode` (blocks show instructions and run nothing).",
+      hints: READ,
+    },
+  }
+}
+
+/** The tools as the app serves them, beside its window: their names are the same wherever served. */
+export const TOOLS = toolsFor("window")
 
 /** A fault of the MCP layer, not of the command. */
 export const McpFault = Schema.Union([
