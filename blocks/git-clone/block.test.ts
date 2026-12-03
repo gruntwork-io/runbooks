@@ -1,4 +1,8 @@
 import { describe, expect, it } from "bun:test"
+import { spawnSync } from "node:child_process"
+import * as nodeFs from "node:fs"
+import * as nodeOs from "node:os"
+import * as nodePath from "node:path"
 import { Deferred, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId, defineTask, type TaskInput, TaskFailed } from "@runbooks/blocks-core/contract"
@@ -645,7 +649,7 @@ describe("GitClone's instruction", () => {
       {
         kind: "code",
         language: "bash",
-        code: "git clone --branch 'release 1' 'https://git.example.com/acme/infra?x=$(id)' 'infra live'",
+        code: "git clone --branch 'release 1' -- 'https://git.example.com/acme/infra?x=$(id)' 'infra live'",
       },
       {
         kind: "text",
@@ -674,7 +678,7 @@ describe("GitClone's instruction", () => {
       }).slice(0, 3),
     ).toEqual([
       { kind: "text", markdown: "Clone this repository:" },
-      { kind: "code", language: "bash", code: "git clone <repository-url> 'infra'" },
+      { kind: "code", language: "bash", code: "git clone -- <repository-url> 'infra'" },
       {
         kind: "text",
         markdown: `The command leaves out prefilledRef, as it can't be pasted: it holds U+0001, ${why} The command leaves out prefilledUrl, as it can't be pasted: it holds U+202E, ${why}`,
@@ -689,6 +693,55 @@ describe("GitClone's instruction", () => {
     ])
   })
 
+  /** The shells a person may paste into: one not installed here is a named skip, not a silent drop. */
+  const SHELLS = ["sh", "bash", "zsh", "dash", "ksh"].map((shell) => ({
+    shell,
+    installed: spawnSync("sh", ["-c", `command -v ${shell}`]).status === 0,
+  }))
+
+  for (const { shell, installed } of SHELLS)
+    it.skipIf(!installed)(
+      `ends git's options with --, so a URL or folder that starts with - is no option, in ${shell}${installed ? "" : " (not installed here)"}`,
+      () => {
+        const home = nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), "git-clone-words-"))
+        try {
+          const bin = nodePath.join(home, ".bin")
+          nodeFs.mkdirSync(bin)
+          // A stub git that prints each argument it gets, NUL-ended.
+          nodeFs.writeFileSync(nodePath.join(bin, "git"), `#!/bin/sh\nprintf '%s\\0' "$@"\n`, {
+            mode: 0o755,
+          })
+          const [, clone] = steps({
+            prefilledUrl: "--upload-pack=touch MARKER",
+            prefilledRef: "-b",
+            prefilledLocalPath: "-c core.sshCommand=touch",
+          })
+          const proc = spawnSync(shell, ["-c", clone?.kind === "code" ? clone.code : ""], {
+            cwd: home,
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "pipe"],
+            env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home },
+          })
+          expect({
+            args: proc.stdout.split("\0").slice(0, -1),
+            left: nodeFs.readdirSync(home),
+          }).toEqual({
+            args: [
+              "clone",
+              "--branch",
+              "-b",
+              "--",
+              "--upload-pack=touch MARKER",
+              "-c core.sshCommand=touch",
+            ],
+            left: [".bin"],
+          })
+        } finally {
+          nodeFs.rmSync(home, { recursive: true, force: true })
+        }
+      },
+    )
+
   it("keeps a checkout's leading ~/ bare, so the shell expands it", () => {
     expect(steps({ prefilledRepoDir: "~/code/infra live" })[1]).toEqual({
       kind: "code",
@@ -701,7 +754,7 @@ describe("GitClone's instruction", () => {
     expect(steps({})[1]).toEqual({
       kind: "code",
       language: "bash",
-      code: "git clone <repository-url>",
+      code: "git clone -- <repository-url>",
     })
     expect(steps({ prefilledRepoDir: "infra live" })).toEqual([
       { kind: "text", markdown: "Switch to your local checkout of this repository:" },
