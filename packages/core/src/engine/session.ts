@@ -120,6 +120,7 @@ import {
   jsonHoldsReference,
 } from "../document/fill.ts"
 import { cutText } from "../cut-text.ts"
+import { TEMPLATE_EXPR_RE } from "../domain/boilerplate/templateString.ts"
 import { markdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
 import {
@@ -293,17 +294,14 @@ const cutNote = (cut: number): string =>
 /** The characters of its own a cut line keeps, with room for the longest note. */
 const CUT_LINE_KEEPS = LIMITS.maxLogLineLength - cutNote(Number.MAX_SAFE_INTEGER).length
 
-/** The most of a filled prop's text a PropError quotes. */
-const SHOWN_TEXT_CHARS = 40
-
 /**
- * A filled prop's text as a PropError quotes it: in double quotes, cut at
- * `SHOWN_TEXT_CHARS` on a character's boundary (`cutText`), so a long
- * answer can't swamp the message. A sensitive value fills as
- * `<redacted>`, so none is quoted.
+ * Where, in a filled prop's text, the first `{{ }}` it still holds starts:
+ * its character, from 1. A PropError says this, and quotes nothing of the
+ * text: a prop such as GoogleAuth's `oauthClientSecret` may hold a secret,
+ * as written or from an answer no form marks sensitive. A value's
+ * template quotes nothing of an action either (valueTemplate.ts).
  */
-const shownText = (text: string): string =>
-  JSON.stringify(text.length > SHOWN_TEXT_CHARS ? `${cutText(text, SHOWN_TEXT_CHARS)}…` : text)
+const templateAt = (text: string): number => (TEMPLATE_EXPR_RE.exec(text)?.index ?? 0) + 1
 
 /**
  * The renders of values' templates a session keeps (`valueRenders`) at
@@ -3266,7 +3264,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       : Result.fail(
           new PropError({
             prop: templated.prop,
-            message: `is refused once filled: it still holds {{ }}, which nothing fills in: ${shownText(templated.text)}`,
+            message: `is refused once filled: it still holds {{ }} at character ${templateAt(templated.text)}, which nothing fills in.`,
           }),
         )
   }

@@ -217,23 +217,25 @@ const fresh = defineTask({
 const REGISTRY: Registry = { ...TOY_REGISTRY, Script: script, Fresh: fresh }
 
 /**
- * The tag of the registry's git credential block, found by its provider, as
- * a test outside the block's folder may not name it.
+ * The tag of the registry's credential block for `provider`, found by it,
+ * as a test outside the block's folder may not name it.
  */
-const GIT_TAG = (() => {
+function credentialTag(provider: string): string {
   const registry: Registry = blocks
   const tag = Object.keys(registry).find((name) => {
     const entry = registry[name]!
     return (
       !isAlias(entry) &&
       blocksOf(registry, name).some(
-        (block) => block.class === "credential" && block.provider === "git",
+        (block) => block.class === "credential" && block.provider === provider,
       )
     )
   })
-  if (tag === undefined) throw new Error("the registry has no git credential block")
+  if (tag === undefined) throw new Error(`the registry has no ${provider} credential block`)
   return tag
-})()
+}
+
+const GIT_TAG = credentialTag("git")
 
 /** GitAuth's testdata: `github` looks only in the APP_ variables. */
 const GIT_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/git-auth/testdata/prefixed")
@@ -1454,6 +1456,78 @@ tests:
       ["unprefixed", "passed", undefined],
       ["neither", "passed", undefined],
     ])
+  })
+
+  // Review of #1768, round 2, finding 1: the engine quoted 40 characters
+  // of a prop that still held {{ }}, a secret prop's too.
+  it("prints nothing of a secret prop that still holds {{ }}, as written or from a plain answer, in the four sign-in blocks", async () => {
+    const SECRET = "FAKESECRET1234{{x}}tail"
+    const google = credentialTag("google")
+    const aws = credentialTag("aws")
+    const azure = credentialTag("azure")
+    const git = credentialTag("git")
+    const dir = runbook(
+      [
+        "# Secrets",
+        '<Form id="ask">\n```yaml\n- name: answer\n  type: string\n```\n</Form>',
+        `<${google} id="google" title="Google" oauthClientId="id" oauthClientSecret="${SECRET}" />`,
+        `<${google} id="googleid" title="Google" oauthClientId="${SECRET}" oauthClientSecret="s" />`,
+        `<${google} id="answered" title="Google" inputsId="ask" oauthClientId="id" oauthClientSecret="{{ .inputs.answer }}" />`,
+        `<${aws} id="awsurl" title="AWS" ssoStartUrl="${SECRET}" />`,
+        `<${aws} id="awsaccount" title="AWS" ssoAccountId="${SECRET}" ssoRoleName="Admin" />`,
+        `<${aws} id="awsrole" title="AWS" ssoAccountId="111111111111" ssoRoleName="${SECRET}" />`,
+        `<${azure} id="azure" title="Azure" tenantId="${SECRET}" />`,
+        `<${git} id="git" title="Git" provider="github" oauthClientId="${SECRET}" />`,
+      ].join("\n\n"),
+      [
+        "version: 1",
+        "tests:",
+        "  - name: secrets",
+        "    inputs:",
+        `      ask.answer: "${SECRET}"`,
+        "    steps:",
+        "      - block: ask",
+        "        expect: success",
+        ...[
+          "google",
+          "googleid",
+          "answered",
+          "awsurl",
+          "awsaccount",
+          "awsrole",
+          "azure",
+          "git",
+        ].flatMap((block) => [`      - block: ${block}`, "        expect: fail"]),
+      ].join("\n"),
+    )
+    const four = Object.fromEntries(
+      [google, aws, azure, git].map((tag) => [tag, (blocks as Registry)[tag]!]),
+    )
+    const { stdout, stderr } = await runCliForTest(["test", dir, "--output", "json"], {
+      registry: { ...REGISTRY, ...four },
+      cwd: folder.path,
+    })
+    const [test] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+    // The form's step shows its answer, which no form marks sensitive: the sign-in steps quote none of it.
+    expect(`${JSON.stringify(test!.steps.slice(1))}${stderr}`).not.toContain("FAKESECRET")
+    expect(
+      test!.steps.slice(1).map(({ block, actual, message }) => [block, actual, message]),
+    ).toEqual(
+      [
+        ["google", "oauthClientSecret"],
+        ["googleid", "oauthClientId"],
+        ["answered", "oauthClientSecret"],
+        ["awsurl", "ssoStartUrl"],
+        ["awsaccount", "ssoAccountId"],
+        ["awsrole", "ssoRoleName"],
+        ["azure", "tenantId"],
+        ["git", "oauthClientId"],
+      ].map(([block]) => [
+        block,
+        "fail",
+        "is refused once filled: it still holds {{ }} at character 15, which nothing fills in.",
+      ]),
+    )
   })
 
   it("signs GitAuth in with its provider at face value, as the entry point does, beside the ones it is given", async () => {

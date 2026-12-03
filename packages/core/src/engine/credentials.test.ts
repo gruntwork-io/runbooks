@@ -841,10 +841,10 @@ describe("detecting a credential", () => {
               ? status.error.message
               : undefined,
           )
-          expect(messages[0]).toContain(
-            'still holds {{ }}, which nothing fills in: "{{ upper .inputs.acct }}"',
-          )
-          expect(messages[1]).toContain('still holds {{ }}, which nothing fills in: "{{x}}"')
+          expect(messages).toEqual([
+            "is refused once filled: it still holds {{ }} at character 1, which nothing fills in.",
+            "is refused once filled: it still holds {{ }} at character 1, which nothing fills in.",
+          ])
           expect((yield* rb.status("secret"))?._tag).not.toBe("Failed")
         }),
     )
