@@ -339,7 +339,7 @@ describe("GoogleAuth — change project", () => {
 
   it("drops the no-project warning once a project is picked", async () => {
     installApi({
-      "google:env-credentials": () => ({ found: false }),
+      ...NO_CREDENTIALS,
       "google:validate-credentials": () => ({
         valid: true,
         account: { principal: "dev@example.com", accountType: "user" },
@@ -364,6 +364,48 @@ describe("GoogleAuth — change project", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Project Y/ }))
 
     expect(await screen.findByText("proj-y")).toBeInTheDocument()
+    expect(screen.queryByText(/no Google Cloud project is set/)).toBeNull()
+  })
+
+  it("replaces what it said about the previous project with what holds for the new one", async () => {
+    installApi({
+      ...NO_CREDENTIALS,
+      "google:validate-credentials": () => ({
+        valid: true,
+        account: { principal: "dev@example.com", accountType: "user" },
+        credentialType: "authorized_user",
+        projectId: "proj-x",
+        credentialsPath: "/tmp/runbooks-gcp-cp/adc.json",
+      }),
+      "google:projects": () => ({
+        projects: [
+          { projectId: "proj-x", displayName: "Project X" },
+          { projectId: "proj-y", displayName: "Project Y" },
+        ],
+      }),
+      "google:set-project": () => ({
+        ok: true,
+        projectName: "Project Y",
+        sessionEnvWarning: "Couldn't write the session's environment",
+      }),
+      "google:check-project": (args: { projectId: string }) =>
+        args.projectId === "proj-x"
+          ? { enabled: false, warning: "Project proj-x isn't readable" }
+          : { enabled: true },
+    })
+
+    renderBlock(<GoogleAuth id="gcp" />)
+
+    const keyField = await screen.findByLabelText("Service account key JSON")
+    fireEvent.change(keyField, { target: { value: SA_KEY } })
+    fireEvent.click(screen.getByRole("button", { name: "Authenticate" }))
+    expect(await screen.findByText(/proj-x isn't readable/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "Change Project" }))
+    fireEvent.click(await screen.findByRole("button", { name: /Project Y/ }))
+
+    expect(await screen.findByText(/Couldn't write the session's environment/)).toBeInTheDocument()
+    expect(screen.queryByText(/proj-x isn't readable/)).toBeNull()
     expect(screen.queryByText(/no Google Cloud project is set/)).toBeNull()
   })
 

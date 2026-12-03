@@ -342,6 +342,9 @@ export function useGoogleAuth({
     restored !== undefined && !resumes ? NOT_RESUMABLE_MESSAGE : null,
   )
   const [warningMessage, setWarningMessage] = useState<string | null>(null)
+  // Warnings about the project in force: its check and its session write. A
+  // new pick replaces them, so they're kept apart from the sign-in's own.
+  const [projectWarnings, setProjectWarnings] = useState<readonly string[]>([])
   const [accountInfo, setAccountInfo] = useState<GoogleAccountInfo | null>(() =>
     resumes && restored
       ? omitUndefined({
@@ -450,13 +453,10 @@ export function useGoogleAuth({
     setWarningMessage((prev) => (prev && prev !== warning ? `${prev}; ${warning}` : warning))
   }, [])
 
-  /** Take back one warning that no longer holds, keeping the others. */
-  const withdrawWarning = useCallback((warning: string) => {
-    setWarningMessage((prev) => {
-      if (!prev) return prev
-      const kept = prev.replace(`; ${warning}`, "").replace(`${warning}; `, "").replace(warning, "")
-      return kept || null
-    })
+  /** Accumulate advisory copy about the project in force. */
+  const appendProjectWarning = useCallback((warning?: string | null) => {
+    if (!warning) return
+    setProjectWarnings((prev) => (prev.includes(warning) ? prev : [...prev, warning]))
   }, [])
 
   /**
@@ -494,13 +494,13 @@ export function useGoogleAuth({
         // GoogleAuth block authenticated most recently.
         const data = await api.invoke("google:check-project", { blockId: id, projectId })
         if (data.warning) {
-          appendWarning(data.warning)
+          appendProjectWarning(data.warning)
         }
       } catch (error) {
         console.error("Failed to check Google Cloud project status:", error)
       }
     },
-    [api, id, appendWarning],
+    [api, id, appendProjectWarning],
   )
 
   /**
@@ -631,7 +631,7 @@ export function useGoogleAuth({
       setAuthStatus("authenticated")
       setDetectionStatus("done")
       setErrorMessage(null)
-      appendWarning(result.sessionEnvWarning)
+      appendProjectWarning(result.sessionEnvWarning)
 
       // A credential can authenticate without resolving a project (a gcloud
       // configuration with no `core/project`, an authorized_user document with no
@@ -639,15 +639,10 @@ export function useGoogleAuth({
       // are still published — the credential is real — but the success card has
       // to say the project is missing, or every later `gcloud`/`terraform` call
       // fails on "The project property must be set" with nothing to point at.
-      if (result.projectId) {
-        withdrawWarning(NO_PROJECT_WARNING)
-      } else {
-        appendWarning(NO_PROJECT_WARNING)
-      }
-
+      // The card's warning says so: see `shownWarning` below.
       await checkProjectStatus(result.projectId)
     },
-    [registerBlockOutputs, recordAuth, appendWarning, withdrawWarning, checkProjectStatus],
+    [registerBlockOutputs, recordAuth, appendProjectWarning, checkProjectStatus],
   )
 
   /**
@@ -671,6 +666,8 @@ export function useGoogleAuth({
       // Any commit attempt ends a "Change project" detour: success publishes new
       // outputs, and failure closes the picker.
       changingProjectRef.current = false
+      // What was said about the previous project doesn't hold for this one.
+      setProjectWarnings([])
       setSelectedProject(projectInfo)
       setAuthStatus("authenticating")
       setErrorMessage(null)
@@ -1320,6 +1317,7 @@ export function useGoogleAuth({
     setAuthStatus("pending")
     setErrorMessage(null)
     setWarningMessage(null)
+    setProjectWarnings([])
     setWaitingForBlockId(null)
     remainingSourcesRef.current = []
     detectionAttemptedRef.current = false
@@ -1384,6 +1382,7 @@ export function useGoogleAuth({
     setAuthStatus("authenticating")
     setErrorMessage(null)
     setWarningMessage(null)
+    setProjectWarnings([])
     invalidateBlockOutputs()
 
     // The field already shows the prop until the user edits it, so its value is
@@ -1691,6 +1690,7 @@ export function useGoogleAuth({
     setAuthStatus("authenticating")
     setErrorMessage(null)
     setWarningMessage(null)
+    setProjectWarnings([])
     // Withdrawn up front, not on completion: consent happens in a browser and the
     // block sits in this state for as long as the user takes.
     invalidateBlockOutputs()
@@ -1890,6 +1890,7 @@ export function useGoogleAuth({
     setAuthStatus("authenticating")
     setErrorMessage(null)
     setWarningMessage(null)
+    setProjectWarnings([])
     invalidateBlockOutputs()
 
     const requestedProject = project || selectedConfig?.project || ""
@@ -2031,6 +2032,7 @@ export function useGoogleAuth({
     setAuthStatus("pending")
     setErrorMessage(null)
     setWarningMessage(null)
+    setProjectWarnings([])
     setAccountInfo(null)
     setProjects([])
     setSelectedProject(null)
@@ -2259,13 +2261,26 @@ export function useGoogleAuth({
     recordAuth,
   ])
 
+  // A credential can authenticate without resolving a project (a gcloud
+  // configuration with no `core/project`, an authorized_user document with no
+  // quota project, a principal that cannot enumerate projects). The outputs
+  // are still published (the credential is real) but the success card has to
+  // say the project is missing, or every later `gcloud`/`terraform` call fails
+  // on "The project property must be set" with nothing to point at. Worked out
+  // from the state, so it goes as soon as a project is picked.
+  const noProject = authStatus === "authenticated" && !accountInfo?.projectId
+  const shownWarning =
+    [warningMessage, ...projectWarnings, noProject ? NO_PROJECT_WARNING : null]
+      .filter(Boolean)
+      .join("; ") || null
+
   return {
     // Core state
     authMethod,
     setAuthMethod,
     authStatus,
     errorMessage,
-    warningMessage,
+    warningMessage: shownWarning,
     accountInfo,
 
     // Detection state
