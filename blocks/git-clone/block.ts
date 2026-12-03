@@ -346,6 +346,9 @@ const instructionOf = (p: GitCloneProps): Instruction => {
   const clone = [
     "git clone",
     ...(ref ? [`--branch ${shellQuote(ref)}`] : []),
+    // Quotes don't stop git reading a word that starts with `-` as an option, such as
+    // `--upload-pack=<command>`, which it runs: `--` ends the options.
+    "--",
     url ? shellQuote(url) : "<repository-url>",
     ...(into ? [shellQuote(into)] : []),
   ].join(" ")
