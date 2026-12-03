@@ -1842,6 +1842,13 @@ describe("a session's name", () => {
   })
 })
 
+/** A saved session that is not open. */
+const savedSession = Effect.gen(function* () {
+  const { session } = (yield* open).view
+  yield* Effect.flatMap(Engine, (engine) => engine.closeSession({ session }))
+  return session
+})
+
 describe("the saved sessions", () => {
   const engineDo = <A, E>(use: (engine: Engine["Service"]) => Effect.Effect<A, E, Caller>) =>
     Effect.flatMap(Engine, use)
@@ -2371,6 +2378,129 @@ describe("the saved sessions", () => {
       expect(found.open).toEqual([found.again])
     })
 
+  /** `on`, its database's `call` dying while `dies()` says so, as a database with a bug would. */
+  const dyingAt = (on: Machine, call: "session" | "putSession", dies: () => boolean): Machine => ({
+    ...on,
+    database: {
+      ...on.database,
+      layer: Layer.effect(
+        SessionDatabase,
+        Effect.map(SessionDatabase, (database) => ({
+          ...database,
+          session: (id: string) =>
+            call === "session" && dies()
+              ? Effect.die(new Error("the read threw"))
+              : database.session(id),
+          putSession: (row: SessionRow) =>
+            call === "putSession" && dies()
+              ? Effect.die(new Error("the save threw"))
+              : database.putSession(row),
+        })),
+      ).pipe(Layer.provide(on.database.layer)),
+    },
+  })
+
+  it("resumes a saved session once a resume of it failed reading its runbook", async () => {
+    const on = machine(FORM)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const saved = yield* savedSession
+        const runbook = on.files[RUNBOOK]!
+        delete on.files[RUNBOOK]
+        const failed = yield* Effect.flip(
+          engineDo((engine) => engine.resumeSession({ session: saved })),
+        )
+        on.files[RUNBOOK] = runbook
+        const again = yield* engineDo((engine) => engine.resumeSession({ session: saved }))
+        return { failed: failed._tag, again: again._tag }
+      }),
+    )
+    expect(found).toEqual({ failed: "RunbookUnreadable", again: "Opened" })
+  })
+
+  it("resumes a saved session once an open of its runbook that resumed it died saving it", async () => {
+    let broken = false
+    const on = dyingAt(machine(FORM), "putSession", () => broken)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const saved = yield* savedSession
+        broken = true
+        const died = yield* Effect.exit(engineDo((engine) => engine.openSession({ path: RUNBOOK })))
+        broken = false
+        const again = yield* engineDo((engine) => engine.resumeSession({ session: saved }))
+        return { died: Exit.hasDies(died), again: again._tag }
+      }),
+    )
+    expect(found).toEqual({ died: true, again: "Opened" })
+  })
+
+  it("frees the name a new session took once its open died saving it", async () => {
+    let broken = false
+    const on = dyingAt(machine(FORM), "putSession", () => broken)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        // Open, so the open sent next starts a new session, offered `agile-acorn` first.
+        const { session } = (yield* open).view
+        yield* engineDo((engine) => engine.renameSession({ session, name: "first-one" }))
+        broken = true
+        const died = yield* Effect.exit(engineDo((engine) => engine.openSession({ path: RUNBOOK })))
+        broken = false
+        const renamed = yield* engineDo((engine) =>
+          engine.renameSession({ session, name: "agile-acorn" }),
+        )
+        return { died: Exit.hasDies(died), renamed: renamed._tag }
+      }).pipe(alwaysFirst),
+    )
+    expect(found).toEqual({ died: true, renamed: "Renamed" })
+  })
+
+  it("resumes a saved session once a delete of it died reading it", async () => {
+    let broken = false
+    const on = dyingAt(machine(FORM), "session", () => broken)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const saved = yield* savedSession
+        broken = true
+        const died = yield* Effect.exit(
+          engineDo((engine) => engine.deleteSavedSession({ session: saved })),
+        )
+        broken = false
+        const again = yield* engineDo((engine) => engine.resumeSession({ session: saved }))
+        return { died: Exit.hasDies(died), again: again._tag }
+      }),
+    )
+    expect(found).toEqual({ died: true, again: "Opened" })
+  })
+
+  it("closes, as the app quits, a session a reset is replacing", async () => {
+    const on = machine(FORM)
+    const logged: string[] = []
+    await start(
+      on,
+      Effect.gen(function* () {
+        const shown = (yield* open).view.session
+        yield* Effect.forkChild(
+          engineDo((engine) =>
+            Stream.runForEach(engine.events({ session: shown }), ({ event }) =>
+              Effect.sync(() => logged.push(event._tag)),
+            ),
+          ),
+        )
+        // The app quits while the reset waits in its new session's first save.
+        const held = makeHold()
+        on.database.holding.set("putSession", held)
+        yield* Effect.forkChild(engineDo((engine) => engine.resetSession({ session: shown })))
+        yield* Deferred.await(held.reached)
+        on.database.holding.delete("putSession")
+      }),
+    )
+    expect(logged.at(-1)).toBe("SessionClosed")
+  })
+
   // The first reset runs to its end before the second checks, so the second
   // finds the session closed, as it did before a reset held the session it
   // replaces. This pins only that `withReplaced` takes the entry in the step
@@ -2705,13 +2835,6 @@ describe("a command interrupted at any step", () => {
     effect: Effect.Effect<A, E, R>,
   ) =>
     Effect.match(effect, { onFailure: ({ _tag }): string => _tag, onSuccess: ({ _tag }) => _tag })
-
-  /** A saved session that is not open. */
-  const savedSession = Effect.gen(function* () {
-    const { session } = (yield* open).view
-    yield* engineDo((engine) => engine.closeSession({ session }))
-    return session
-  })
 
   /**
    * On a new start of the app each time, prepares with `setUp`, then sends
