@@ -1,5 +1,5 @@
-import { useState, useEffect } from "react"
-import { ChevronDown, Copy, Download, SquareTerminal, X } from "lucide-react"
+import { useState, useEffect, useRef } from "react"
+import { Bot, ChevronDown, Copy, Download, ShieldCheck, SquareTerminal, X } from "lucide-react"
 import logoDarkAlpha from "@/assets/runbooks-logo-dark-alpha.svg"
 import logoLightAlpha from "@/assets/runbooks-logo-light-alpha.svg"
 import {
@@ -37,6 +37,10 @@ interface HeaderProps {
   onOpenCommandPalette: () => void
   /** Called by the Session menu's Switch Session… item, once the menu has closed */
   onOpenSessions: () => void
+  /** Called by the menu's Custom CA Certificate… item, once the menu has closed */
+  onOpenCustomCa: () => void
+  /** Called by the menu's AI Agent Access… item, once the menu has closed */
+  onOpenAgentAccess: () => void
   onCloseRunbook: () => void
 }
 
@@ -55,6 +59,8 @@ interface HeaderProps {
  * @param props.onSessionRenamed - Called with the new name after a rename
  * @param props.onOpenCommandPalette - Called by the menu's Command Palette… item
  * @param props.onOpenSessions - Called by the Session menu's Switch Session… item
+ * @param props.onOpenCustomCa - Called by the menu's Custom CA Certificate… item
+ * @param props.onOpenAgentAccess - Called by the menu's AI Agent Access… item
  * @param props.onCloseRunbook - Called by the menu's Close Runbook item
  */
 export function Header({
@@ -66,9 +72,15 @@ export function Header({
   onSessionRenamed,
   onOpenCommandPalette,
   onOpenSessions,
+  onOpenCustomCa,
+  onOpenAgentAccess,
   onCloseRunbook,
 }: HeaderProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false)
+  // Set by the menu's Custom CA Certificate and AI Agent Access items. What
+  // they open opens once the menu has closed, so the closing menu doesn't take
+  // its focus.
+  const afterMenuClose = useRef<"custom-ca" | "agent-access" | null>(null)
   const { hasLogs, downloadRaw, downloadJson } = useDownloadLogs()
   const api = useApi()
   const { resolvedTheme } = useTheme()
@@ -163,7 +175,18 @@ export function Header({
               Menu
               <ChevronDown className="size-4" />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent
+              align="end"
+              onCloseAutoFocus={(event) => {
+                const open = afterMenuClose.current
+                if (open === null) return
+                afterMenuClose.current = null
+                // Keep the focus off the Menu button: what opens takes it.
+                event.preventDefault()
+                if (open === "agent-access") onOpenAgentAccess()
+                else onOpenCustomCa()
+              }}
+            >
               {/* First, as the visible way to learn the shortcut: on Windows
                   and Linux the native menu bar is hidden, so this is the only
                   place the palette is mentioned on screen. */}
@@ -197,6 +220,23 @@ export function Header({
               >
                 <X className="size-4" />
                 Close Runbook
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onClick={() => {
+                  afterMenuClose.current = "custom-ca"
+                }}
+              >
+                <ShieldCheck className="size-4" />
+                Custom CA Certificate…
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => {
+                  afterMenuClose.current = "agent-access"
+                }}
+              >
+                <Bot className="size-4" />
+                AI Agent Access…
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <ThemeToggle />

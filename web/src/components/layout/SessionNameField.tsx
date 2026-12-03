@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react"
+import { flushSync } from "react-dom"
 import { useApi } from "@/contexts/ApiContext"
 import { cn } from "@/lib/utils"
 import { errorMessage } from "../../../../src/errors/message"
@@ -47,8 +48,12 @@ export function SessionNameField({ name, onRenamed, onCancel }: SessionNameField
       const renamed = await api.invoke("session:rename", { name: requested })
       onRenamed(renamed.name)
     } catch (err) {
-      setError(errorMessage(err))
-      setIsSaving(false)
+      // focus() does nothing on a disabled field, and the page may have moved
+      // focus off it while saving, so the enabled field is rendered first.
+      flushSync(() => {
+        setError(errorMessage(err))
+        setIsSaving(false)
+      })
       inputRef.current?.focus()
     }
   }
