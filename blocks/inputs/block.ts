@@ -129,5 +129,4 @@ export const inputs = defineForm({
     p.path !== undefined
       ? fileForm({ ...p, path: p.path }, files)
       : Effect.succeed(withPrefilled(readBoilerplateForm(p.yaml).spec, p.prefilledVariables)),
-  plugins: [],
 })

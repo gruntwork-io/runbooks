@@ -39,7 +39,6 @@ const shell = defineTask({
   outputs: () => ({}),
   run: () => Stream.empty,
   instruction: () => [],
-  plugins: [],
 })
 
 const toy = {
@@ -170,7 +169,6 @@ describe("a view map drawing from the props the engine sends", () => {
         effects: [],
         outputs: () => ({}),
         fields: () => Effect.succeed({ fields: [], sections: [] }),
-        plugins: [],
         shown: { props: ["name"] },
       }),
     } satisfies Registry
@@ -206,7 +204,6 @@ describe("a view map drawing from the props the engine sends", () => {
         outputs: () => ({}),
         run: () => Stream.empty,
         instruction: () => [],
-        plugins: [],
         findings: Found,
       }),
     } satisfies Registry
@@ -291,7 +288,6 @@ describe("a view map drawing from the props the engine sends", () => {
       effects: [],
       outputs: () => ({}),
       fields: () => Effect.succeed({ fields: [], sections: [] }),
-      plugins: [],
       shown: { props: ["text", "keys"] },
     })
     const picked = {

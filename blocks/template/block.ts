@@ -328,5 +328,4 @@ export const template = defineTask({
   run: render,
   instruction: (p, reads) => instruction(p, reads.values),
   labels: { run: "Generate", running: "Generating" },
-  plugins: [],
 })

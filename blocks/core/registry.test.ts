@@ -59,7 +59,6 @@ const shell = defineTask({
       }),
     ),
   instruction: (p) => [{ kind: "code", language: p.shell, code: p.command }],
-  plugins: [],
 })
 
 const bash: Alias<typeof ShellProps> = {
@@ -97,7 +96,6 @@ const pickAsked = defineForm({
   effects: [],
   outputs: (p) => Object.fromEntries(p.keys.map((key) => [key, { field: key }])),
   fields: () => Effect.succeed({ fields: [], sections: [] }),
-  plugins: [],
 })
 
 /** A non-empty `keys` array makes a Pick a form. */
@@ -390,7 +388,6 @@ describe("registryProblems", () => {
       outputs: () => ({}),
       run: () => Stream.empty,
       instruction: () => [],
-      plugins: [],
       cosmetic: ["title"],
     })
     const broken = {

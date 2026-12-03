@@ -1618,9 +1618,9 @@ export const DocumentBlock = Schema.Union([
   Schema.TaggedStruct("Configured", {
     ...placedBlock,
     /**
-     * Whether it is a progress step: a form, task or credential block, unless
-     * its block's `step(props)` says not. A display block never is, and
-     * neither is a misconfigured one, nor a task's own form (`nestedIn`).
+     * Whether it is a progress step: a form, task or credential block. A
+     * display block never is, and neither is a misconfigured one, nor a
+     * task's own form (`nestedIn`).
      */
     step: Schema.Boolean,
     /**

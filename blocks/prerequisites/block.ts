@@ -119,6 +119,5 @@ export const prerequisites = defineTask({
     markdown: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
     nestedMarkdown: { yaml: listTexts },
   },
-  plugins: [],
   cosmetic: ["title", "successMessage", "warnMessage", "failMessage", "runningMessage"],
 })

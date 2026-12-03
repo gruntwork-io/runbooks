@@ -326,7 +326,6 @@ export const templateInlineFile = defineTask({
   run: (p, input) => Stream.fromEffect(generate(p, input)),
   instruction,
   labels: { run: "Generate", running: "Generating" },
-  plugins: [],
   preview: previewOf,
 })
 
