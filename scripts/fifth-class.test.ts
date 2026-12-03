@@ -77,6 +77,13 @@ const FIFTH_CLASS: ReadonlyArray<readonly [string, string, string]> = [
   ],
 ]
 
+/**
+ * The codes of the errors an edit in `FIFTH_CLASS` makes in its own file if
+ * it is wrong: a syntax error (TS1xxx), or a name that does not resolve
+ * (TS2304, TS2552). Errors cascade, so a wrong edit fails each choice too.
+ */
+const EDIT_FAULT = /^TS(?:1\d{3}|2304|2552)$/u
+
 interface CheckError {
   readonly file: string
   readonly line: number
@@ -212,6 +219,11 @@ describe("a fifth class", () => {
         writeFileSync(path.join(dir, file), text.replace(from, to))
       }
       const errors = typeErrors(dir)
+      const edited = new Set(FIFTH_CLASS.map(([file]) => file))
+      expect(
+        errors.filter(({ file, code }) => edited.has(file) && EDIT_FAULT.test(code)),
+        "the edits that add a fifth class do not typecheck as written",
+      ).toEqual([])
       expect(
         CLIENTS.filter((client) => !errors.some(({ file }) => file.startsWith(client))),
       ).toEqual([])
