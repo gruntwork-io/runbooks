@@ -247,6 +247,42 @@ describe("a sign-in step, as the engine answers", () => {
     sequence: 5,
   })
 
+  /** A page of the session's events, `[sequence, event]` each, as ReadEvents answers it. */
+  const pageOf = (next: number, ...events: ReadonlyArray<readonly [number, unknown]>) =>
+    Schema.decodeUnknownSync(Schema.toCodecJson(EventPage))({
+      events: events.map(([sequence, event]) => ({
+        session: SESSION,
+        sequence,
+        at: "2026-12-03T00:00:00.000Z",
+        event,
+      })),
+      next,
+    })
+
+  /** A client that shows the block as `look` gives it, never running, and answers ReadEvents with `readEvents`. */
+  const startingOverClient = (
+    look: Effect.Effect<BlockView>,
+    readEvents: CaseClient["ReadEvents"],
+  ): CaseClient => ({
+    GetBlock: () => look,
+    WaitForBlock: () => Effect.map(look, (block) => ({ block, timedOut: false })),
+    ReadEvents: readEvents,
+    RunBlock: unsent("RunBlock"),
+    SetValues: unsent("SetValues"),
+    CancelBlock: unsent("CancelBlock"),
+    GetOutputs: unsent("GetOutputs"),
+    ActOnCredential: unsent("ActOnCredential"),
+    GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
+  })
+
+  /** Time stands still: a step moves only when the engine answers. */
+  const still = clockOf(
+    () => 0n,
+    () => Effect.never,
+  )
+
+  const CLOUD = '<CloudLogin id="cloud" />'
+
   /**
    * A step over a block that shows `before` until confirmed, then
    * `confirmed`, each still running at the end of every wait, on a clock
@@ -311,48 +347,19 @@ describe("a sign-in step, as the engine answers", () => {
     // The engine starts the block again while the step waits on its events, and logs that as event 6.
     let moved = false
     const asked: Array<number | undefined> = []
-    const look = Effect.sync(() => (moved ? ready : startingOver))
-    const answers: Omit<CaseClient, "ReadEvents"> = {
-      GetBlock: () => look,
-      WaitForBlock: () => Effect.map(look, (block) => ({ block, timedOut: false })),
-      RunBlock: unsent("RunBlock"),
-      SetValues: unsent("SetValues"),
-      CancelBlock: unsent("CancelBlock"),
-      GetOutputs: unsent("GetOutputs"),
-      ActOnCredential: unsent("ActOnCredential"),
-      GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
-    }
-    const page = Schema.decodeUnknownSync(Schema.toCodecJson(EventPage))({
-      events: [
-        {
-          session: SESSION,
-          sequence: 6,
-          at: "2026-12-03T00:00:00.000Z",
-          event: { _tag: "CredentialChanged", block: "cloud", state: signedIn },
-        },
-      ],
-      next: 6,
-    })
-    const client = {
-      ...answers,
-      // None comes after event 6.
-      ReadEvents: ({ after }: { readonly after?: number }) => {
+    const client = startingOverClient(
+      Effect.sync(() => (moved ? ready : startingOver)),
+      ({ after }) => {
         asked.push(after)
+        // None comes after event 6.
         if ((after ?? 0) >= 6) return Effect.never
         moved = true
-        return Effect.succeed(page)
+        return Effect.succeed(
+          pageOf(6, [6, { _tag: "CredentialChanged", block: "cloud", state: signedIn }]),
+        )
       },
-    }
-    // Time stands still: the step moves only when the engine answers.
-    const report = await caseReport(
-      '<CloudLogin id="cloud" />',
-      "cloud",
-      client,
-      clockOf(
-        () => 0n,
-        () => Effect.never,
-      ),
     )
+    const report = await caseReport(CLOUD, "cloud", client, still)
     expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
       ["cloud", "success", "It found a login: fake-key@example.com, from env."],
     ])
@@ -362,24 +369,15 @@ describe("a sign-in step, as the engine answers", () => {
 
   it("did not run after 30 seconds of the block starting over, if the engine logs nothing that moves it", async () => {
     let now = 0
-    const client: CaseClient = {
-      GetBlock: () => Effect.succeed(startingOver),
-      WaitForBlock: () => Effect.succeed({ block: startingOver, timedOut: false }),
-      // Each read waits out its time and finds no event.
-      ReadEvents: ({ after, timeoutMillis }) =>
-        Effect.sync(() => {
-          now += timeoutMillis ?? 0
-          return { events: [], ...(after === undefined ? {} : { next: after }) }
-        }),
-      RunBlock: unsent("RunBlock"),
-      SetValues: unsent("SetValues"),
-      CancelBlock: unsent("CancelBlock"),
-      GetOutputs: unsent("GetOutputs"),
-      ActOnCredential: unsent("ActOnCredential"),
-      GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
-    }
+    // Each read waits out its time and finds no event.
+    const client = startingOverClient(Effect.succeed(startingOver), ({ after, timeoutMillis }) =>
+      Effect.sync(() => {
+        now += timeoutMillis ?? 0
+        return pageOf(after ?? 0)
+      }),
+    )
     const report = await caseReport(
-      '<CloudLogin id="cloud" />',
+      CLOUD,
       "cloud",
       client,
       clockOf(
