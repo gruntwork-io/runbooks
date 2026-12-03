@@ -73,6 +73,20 @@ const run = async (command: ReadonlyArray<string>, withBundle: boolean) => {
 }
 
 describe("a program a script runs, given the app's CA bundle", () => {
+  it("is given the bundle through each of the seven variables the app sets", () => {
+    // Named here, not read from CA_BUNDLE_ENV_VARS: a name dropped from the
+    // list fails this, where the programs below may read another one.
+    expect(caBundleEnv(bundle, {})).toEqual({
+      NODE_EXTRA_CA_CERTS: bundle,
+      SSL_CERT_FILE: bundle,
+      GIT_SSL_CAINFO: bundle,
+      CURL_CA_BUNDLE: bundle,
+      REQUESTS_CA_BUNDLE: bundle,
+      AWS_CA_BUNDLE: bundle,
+      CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE: bundle,
+    })
+  })
+
   it("node, through NODE_EXTRA_CA_CERTS", async () => {
     const script = `fetch(${JSON.stringify(standIn.origin)}).then((r) => console.log("status", r.status), (e) => { console.log("failed", e.cause?.code); process.exit(1) })`
     const refused = await run(["node", "-e", script], false)
