@@ -33,9 +33,8 @@
  * - GitLab signs in with a Personal Access Token only (`gitLabIssues`): a
  *   block that may sign in to GitLab, locked to it or letting the person
  *   choose it, must list `pat`, and one locked to GitLab lists nothing
- *   else. The provider never reads a value (`provider` and
- *   `hideProviderSelect` take none, and a host that reads one pins the
- *   provider written), so the rule holds as written.
+ *   else. A block locked to a `provider` that reads a value is checked
+ *   once filled, when the provider it is locked to is known.
  * - `detectCredentials` lists where to look for a login first: the
  *   environment (`"env"`, or under a prefix), the provider's CLI (`"cli"`:
  *   gh or glab), and a block's outputs (`{ block }`, at most one), which
@@ -526,6 +525,9 @@ const gitLabIssues = (
 ): ReadonlyArray<{ readonly path: ReadonlyArray<string>; readonly issue: string }> => {
   const listed = p.methods
   if (listed === undefined || listed.length === 0 || !providersOf(p).includes("gitlab")) return []
+  // Locked, as written, to a provider that reads a value: the fill names it, and the rule waits for it.
+  const locked = p.hideProviderSelect === true || writtenHost(p) !== undefined
+  if (locked && startOf(p) === undefined) return []
   const PAT = `"${METHODS.pat}" (${LABELS[METHODS.pat]})`
   if (pinnedProvider(p) === "gitlab")
     return listed.every((method) => method === METHODS.pat)
