@@ -2587,6 +2587,8 @@ export class ListSavedSessions extends Rpc.make("ListSavedSessions", {
  * `SessionOpen`, and closes nothing. Opening it counts as using it: it is
  * the one its runbook resumes next, unless it is finished.
  * `SessionsUnreadable` when the database can't read it, and nothing closes.
+ * `UnknownSession` for `replacing` when it is not open, or another reset
+ * or switch is replacing it now: nothing opens or closes.
  */
 export class ResumeSession extends Rpc.make("ResumeSession", {
   payload: { ...session, replacing: Schema.optionalKey(SessionId) },
@@ -2600,7 +2602,9 @@ export class ResumeSession extends Rpc.make("ResumeSession", {
  * once the new one has opened, in its watch mode, and stays saved, so the
  * person can switch back to it (`ResumeSession`). The new one takes the
  * folder its launch came from (`LaunchRunbook`'s `launchedFrom`), so a
- * launch there with no runbook resumes it.
+ * launch there with no runbook resumes it. `UnknownSession` when the
+ * session is not open, or another reset or switch is replacing it now:
+ * nothing opens or closes.
  */
 export class ResetSession extends Rpc.make("ResetSession", {
   payload: session,

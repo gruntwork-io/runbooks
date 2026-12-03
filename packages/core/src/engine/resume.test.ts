@@ -2169,6 +2169,33 @@ describe("the saved sessions", () => {
       expect(found.refused).toEqual(new UnknownSession({ session: found.shown }))
     })
 
+  it("lets a session a reset or a switch failed to replace be replaced once it has failed", async () => {
+    const on = machine(FORM)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const saved = (yield* open).view.session
+        const shown = (yield* open).view.session
+        yield* engineDo((engine) => engine.closeSession({ session: saved }))
+        const runbook = on.files[RUNBOOK]!
+        delete on.files[RUNBOOK]
+        const failed = yield* Effect.all([
+          Effect.flip(replacements.reset(shown, saved)),
+          Effect.flip(replacements.switch(shown, saved)),
+        ])
+        on.files[RUNBOOK] = runbook
+        const reset = yield* replacements.reset(shown, saved)
+        return {
+          failed: failed.map(({ _tag }) => _tag),
+          reset: reset._tag === "Opened" ? reset.session.session : reset._tag,
+          open: (yield* opens).map(({ session }): string => session),
+        }
+      }),
+    )
+    expect(found.failed).toEqual(["RunbookUnreadable", "RunbookUnreadable"])
+    expect(found.open).toEqual([found.reset])
+  })
+
   it("deletes a saved session: its folder to the trash, its state for good, and what it saved", async () => {
     const on = machine(FORM)
     const row = await leftAlone(on)
