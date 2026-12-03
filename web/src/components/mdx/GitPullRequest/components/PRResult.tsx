@@ -83,13 +83,16 @@ export function PRResultDisplay({
             </code>
           </div>
         </div>
-        {merge && (
+        {merge ? (
           <div className="pt-2">
             <MergeControl
               merge={merge}
               {...(mergeBlockedBy ? { blockedBy: mergeBlockedBy } : {})}
             />
           </div>
+        ) : (
+          // Merge is off for this pull request, such as one the clone no longer holds: say why.
+          mergeBlockedBy && <p className="pt-2 text-xs text-muted-foreground">{mergeBlockedBy}</p>
         )}
       </div>
 

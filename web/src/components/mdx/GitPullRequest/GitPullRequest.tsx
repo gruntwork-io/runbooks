@@ -57,7 +57,12 @@ import { useInstructionMode } from "@/contexts/useInstructionMode"
 import { GitPullRequestInstruction } from "./GitPullRequestInstruction"
 import type { AppError } from "@/types/error"
 import type { GitPullRequestProps, PRBlockStatus } from "./types"
-import { knownMergeConditions, mergeConditionsError, unmetMergeCondition } from "./mergeConditions"
+import {
+  knownMergeConditions,
+  mergeConditionsError,
+  pullRequestRepo,
+  unmetMergeCondition,
+} from "./mergeConditions"
 
 type GitPullRequestInternalProps = GitPullRequestProps & { __registryType?: BlockComponentType }
 
@@ -536,26 +541,46 @@ function GitPullRequestInteractive({
   // prResult so "create another" hides the previous PR's outputs.
   // The Merge button asks GitHub about the block's pull request once it's open.
   const mergeEnabled = allowPullRequestMerge && effectiveProvider === "github"
-  const prRef = useMemo(
-    () =>
-      mergeEnabled && prResult && activeWorkTree
-        ? {
-            worktreePath: activeWorkTree.localPath,
-            owner: activeWorkTree.gitInfo.repoOwner,
-            repo: activeWorkTree.gitInfo.repoName,
-            number: prResult.prNumber,
-          }
-        : undefined,
-    [mergeEnabled, prResult, activeWorkTree],
-  )
+  // The pull request's own repository, from its URL, so a clone that changed
+  // since it opened (Clone again, a restored session) can't redirect the merge.
+  const prRepo = prResult ? pullRequestRepo(prResult.prUrl) : undefined
+  const prOnClone =
+    !!prRepo &&
+    !!activeWorkTree &&
+    prRepo.owner.toLowerCase() === activeWorkTree.gitInfo.repoOwner.toLowerCase() &&
+    prRepo.repo.toLowerCase() === activeWorkTree.gitInfo.repoName.toLowerCase()
+  const prRef =
+    mergeEnabled && prResult && prRepo && prOnClone && activeWorkTree
+      ? {
+          worktreePath: activeWorkTree.localPath,
+          owner: prRepo.owner,
+          repo: prRepo.repo,
+          number: prResult.prNumber,
+        }
+      : undefined
   const prMerge = usePrMerge(prRef)
-  const mergeBlockedBy = unmetMergeCondition(
-    knownMergeConditions(allowPullRequestMergeConditions),
-    {
-      uncommittedFiles: cloneChanges.totalChanges,
-      checking: cloneChanges.isLoading,
-    },
+  // Commits on the clone's branch that the pull request's branch doesn't have yet.
+  const unpushed = useCommitsAhead(
+    mergeEnabled ? activeWorkTree?.localPath : undefined,
+    prResult?.branchName,
+    `${treeVersion}:${workspaceChanges?.length ?? 0}:${status}`,
   )
+  const mergeBlockedBy =
+    mergeEnabled && prResult && activeWorkTree && !prOnClone
+      ? "The clone isn't the repository this pull request is in anymore, so it can't be merged from here. Open it on GitHub."
+      : unmetMergeCondition(knownMergeConditions(allowPullRequestMergeConditions), {
+          uncommittedFiles: cloneChanges.totalChanges,
+          unpushedCommits: unpushed.count,
+          checking: cloneChanges.isLoading,
+        })
+
+  // A push moves the pull request's head, so what GitHub said about the old one no longer holds.
+  const lastStatus = useRef(status)
+  useEffect(() => {
+    const was = lastStatus.current
+    lastStatus.current = status
+    if (was === "pushing" && status === "success" && !pushError) prMerge.refresh(true)
+  }, [status, pushError, prMerge])
 
   const registeredOutputs = useOutputs(id)
   const outputValues = useMemo(() => {

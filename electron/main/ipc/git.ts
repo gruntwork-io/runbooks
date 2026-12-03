@@ -46,7 +46,7 @@ import {
   withGitHttpAuth,
 } from "../../../src/domain/git/url.ts"
 import { gitHostFromRemoteUrl } from "../../../src/domain/git/gitlab-host.ts"
-import { parseGitRemoteUrl } from "../../../src/domain/git/remote-url.ts"
+import { gitRemoteOwnerRepo, parseGitRemoteUrl } from "../../../src/domain/git/remote-url.ts"
 import { isGitHubHost, tryNormalizeGitHubHost } from "../../../src/domain/git/github-host.ts"
 import { gitSpawnEnv, resolveSshCommand } from "../../../src/domain/git/env.ts"
 import { GitClient } from "../../../src/services/GitClient.ts"
@@ -966,10 +966,36 @@ export function registerGitHandlers(): void {
     },
   )
 
+  /**
+   * The clone a pull request call names, refusing a pull request that isn't
+   * on the clone's origin, so a renderer can't point the token at another
+   * repository's pull request.
+   */
+  const prRepoPath = (params: GitHubPrRef) =>
+    Effect.gen(function* () {
+      const repoPath = yield* validateSessionPath(params.worktreePath)
+      const refuse = (stderr: string) =>
+        new GitError({ command: "check pull request", stderr, exitCode: 1 })
+      if (!Number.isSafeInteger(params.number) || params.number <= 0) {
+        return yield* refuse(`${String(params.number)} isn't a pull request number.`)
+      }
+      const remoteUrl = yield* (yield* GitClient)
+        .getRemoteUrl(repoPath)
+        .pipe(Effect.orElseSucceed(() => ""))
+      const origin = gitRemoteOwnerRepo(remoteUrl)
+      const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+      if (!origin || !same(origin.owner, params.owner) || !same(origin.repo, params.repo)) {
+        return yield* refuse(
+          `Pull request ${params.owner}/${params.repo}#${params.number} isn't on this clone's origin, so it wasn't checked or merged.`,
+        )
+      }
+      return repoPath
+    })
+
   ipcMain.handle("git:pr-merge-state", async (_event, params: GitHubPrRef) =>
     runAndUnwrap(
       Effect.gen(function* () {
-        const repoPath = yield* validateSessionPath(params.worktreePath)
+        const repoPath = yield* prRepoPath(params)
         const { token, host } = yield* resolveGitHubTokenForRepo(
           repoPath,
           "checking whether the pull request can merge",
@@ -983,7 +1009,7 @@ export function registerGitHandlers(): void {
   ipcMain.handle("git:pr-merge", async (_event, params: GitHubPrRef & { headSha: string }) =>
     runAndUnwrap(
       Effect.gen(function* () {
-        const repoPath = yield* validateSessionPath(params.worktreePath)
+        const repoPath = yield* prRepoPath(params)
         const { token, host } = yield* resolveGitHubTokenForRepo(
           repoPath,
           "merging the pull request",
