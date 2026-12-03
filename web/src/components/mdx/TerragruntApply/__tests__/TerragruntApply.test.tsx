@@ -313,10 +313,17 @@ describe("TerragruntApply", () => {
 
     const renderStack = () => renderBlock({ path: "", stack: "accounts/dev" })
 
-    it("plans every unit in the order they apply, and applies a unit only after the units it reads", async () => {
+    const openUnit = (name: string) =>
+      fireEvent.click(
+        within(screen.getByTestId(`unit-${name}`)).getByRole("button", {
+          name: new RegExp(`^${name}`),
+        }),
+      )
+
+    it("plans every unit in the order they apply, with a row for each that opens to its plan", async () => {
       renderStack()
       await signIn()
-      fireEvent.click(await screen.findByRole("button", { name: "Plan" }))
+      fireEvent.click(await screen.findByRole("button", { name: "Plan stack" }))
       await waitFor(() => expect(calls("terragrunt-apply:plan")).toHaveLength(2))
       expect(calls("terragrunt-apply:plan").map(([, p]) => (p as { unit: string }).unit)).toEqual([
         "group",
@@ -324,11 +331,20 @@ describe("TerragruntApply", () => {
       ])
       expect(calls("terragrunt-apply:units")[0]![1]).toMatchObject({ stack: "accounts/dev" })
       expect(await screen.findByText("A unit left the stack")).toBeInTheDocument()
+      expect(await screen.findByText("2 units have changes.")).toBeInTheDocument()
+      // Closed, each row says where its unit is.
+      expect(screen.getByTestId("unit-status-group")).toHaveTextContent("1 to create")
+      expect(screen.getByTestId("unit-status-account")).toHaveTextContent(
+        "1 to create · after group",
+      )
+      expect(screen.queryByRole("button", { name: "Apply" })).toBeNull()
+      expect(screen.getByRole("button", { name: "Apply stack" })).toBeInTheDocument()
+
+      openUnit("account")
       expect(await screen.findByText(/Apply "group" first/)).toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: "Apply" })).toBeNull()
+      openUnit("group")
       expect(screen.getAllByRole("button", { name: "Apply" })).toHaveLength(1)
-      expect(
-        screen.getByText(/0 of 2 units match the stack; 2 have plans to apply/),
-      ).toBeInTheDocument()
     })
 
     it("plans the units that depend on an applied unit again, and publishes outputs by unit", async () => {
@@ -338,7 +354,9 @@ describe("TerragruntApply", () => {
       }
       renderStack()
       await signIn()
-      fireEvent.click(await screen.findByRole("button", { name: "Plan" }))
+      fireEvent.click(await screen.findByRole("button", { name: "Plan stack" }))
+      await waitFor(() => expect(calls("terragrunt-apply:plan")).toHaveLength(2))
+      openUnit("group")
       const apply = await screen.findByRole("button", { name: "Apply" })
       unitPlans.account = { resources: [] }
       fireEvent.click(apply)
@@ -347,12 +365,43 @@ describe("TerragruntApply", () => {
       // The account is planned again after the group's apply, and now changes nothing.
       await waitFor(() => expect(calls("terragrunt-apply:plan")).toHaveLength(3))
       expect((calls("terragrunt-apply:plan")[2]![1] as { unit: string }).unit).toBe("account")
-      expect(await screen.findByText("Every unit matches the stack.")).toBeInTheDocument()
+      expect(await screen.findByText("Every unit is up to date.")).toBeInTheDocument()
       expect(ctx!.blockOutputs["apply_budget"]!.values.group__group_id).toBe("g-123")
       expect(screen.getByRole("region", { name: "Outputs by unit" })).toBeInTheDocument()
     })
 
-    it("plans every unit again after a stop, in the same panels", async () => {
+    it("applies the whole stack in order, planning a dependent unit again first", async () => {
+      renderStack()
+      await signIn()
+      fireEvent.click(await screen.findByRole("button", { name: "Plan stack" }))
+      await waitFor(() => expect(calls("terragrunt-apply:plan")).toHaveLength(2))
+      fireEvent.click(await screen.findByRole("button", { name: "Apply stack" }))
+      await waitFor(() => expect(calls("terragrunt-apply:apply")).toHaveLength(2))
+      expect(calls("terragrunt-apply:apply").map(([, p]) => (p as { unit: string }).unit)).toEqual([
+        "group",
+        "account",
+      ])
+      // The account's plan read the group's mocked outputs, so it's planned again before its apply.
+      expect((calls("terragrunt-apply:plan")[2]![1] as { unit: string }).unit).toBe("account")
+      expect(await screen.findByText("Every unit is up to date.")).toBeInTheDocument()
+    })
+
+    it("stops the stack's apply at a unit whose plan changed, and opens it for review", async () => {
+      renderStack()
+      await signIn()
+      fireEvent.click(await screen.findByRole("button", { name: "Plan stack" }))
+      await waitFor(() => expect(calls("terragrunt-apply:plan")).toHaveLength(2))
+      unitPlans.account = { resources: [change("aws_x.other")] }
+      fireEvent.click(await screen.findByRole("button", { name: "Apply stack" }))
+      expect(await screen.findByText("Review this unit")).toBeInTheDocument()
+      expect(screen.getByText(/Its plan changed once "group" applied/)).toBeInTheDocument()
+      expect(screen.getByTestId("unit-status-account")).toHaveTextContent("Needs review")
+      expect(calls("terragrunt-apply:apply").map(([, p]) => (p as { unit: string }).unit)).toEqual([
+        "group",
+      ])
+    })
+
+    it("plans every unit again after a stop, in the same rows", async () => {
       preflight = {
         kind: "unpushed",
         tools: TOOLS,
@@ -360,12 +409,13 @@ describe("TerragruntApply", () => {
       }
       renderStack()
       await signIn()
-      fireEvent.click(await screen.findByRole("button", { name: "Plan" }))
+      fireEvent.click(await screen.findByRole("button", { name: "Plan stack" }))
+      // A stopped preflight opens its unit.
       expect(await screen.findByText("Push the changes first")).toBeInTheDocument()
       expect(calls("terragrunt-apply:plan")).toHaveLength(0)
 
       preflight = { kind: "ready", tools: TOOLS, inputs: {} }
-      fireEvent.click(screen.getByRole("button", { name: "Plan every unit again" }))
+      fireEvent.click(screen.getByRole("button", { name: "Plan stack" }))
       await waitFor(() => expect(calls("terragrunt-apply:plan")).toHaveLength(2))
       const group = screen.getByTestId("unit-group")
       expect(await within(group).findByText(/Plan: 1 to create/)).toBeInTheDocument()
@@ -376,7 +426,7 @@ describe("TerragruntApply", () => {
       unitsError = "There's no terragrunt.stack.hcl in accounts/dev."
       renderStack()
       await signIn()
-      fireEvent.click(await screen.findByRole("button", { name: "Plan" }))
+      fireEvent.click(await screen.findByRole("button", { name: "Plan stack" }))
       expect(await screen.findByText("Couldn't generate the stack")).toBeInTheDocument()
       expect(screen.getByText(/no terragrunt.stack.hcl in accounts\/dev/)).toBeInTheDocument()
       expect(calls("terragrunt-apply:plan")).toHaveLength(0)
