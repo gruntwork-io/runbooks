@@ -1,6 +1,6 @@
 # GitAuth, from prefixed variables
 
-`github` reads only the `APP_` variables, so it never runs gh, and no token of the machine's reaches it. `runbooks test` and the app's dev mode take its token at face value; the app checks it with github.com, and `runbooks mcp` does too.
+`github` reads only the `APP_` variables, so it never runs gh, and no token of the machine's reaches it. `runbooks test`, and the app and `runbooks mcp` with the fake providers on, take its token at face value; otherwise the app and `runbooks mcp` check it with github.com.
 
 <GitHubAuth
   id="github"

@@ -7,7 +7,7 @@
  * listens on 127.0.0.1, and the offline cases get one that never answers.
  *
  * The account group has no pinMismatch case: a git sign-in is made at the
- * provider and host it is pinned to (the contract suite's doc, R4).
+ * provider and host it is pinned to, as the contract suite's doc says.
  */
 import { afterAll } from "bun:test"
 import { Effect, Layer, Option } from "effect"

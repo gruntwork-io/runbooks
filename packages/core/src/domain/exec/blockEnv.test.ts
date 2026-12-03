@@ -294,7 +294,7 @@ describe("a word of a command a person pastes", () => {
     )
   })
 
-  // Review of #1772, round 2, finding 4: no test held a default-ignorable character that is neither control nor format.
+  // No test held a default-ignorable character that is neither control nor format.
   it("names a word it leaves out with each character a terminal or the window may hide marked, a default-ignorable one too", () => {
     expect(namedWord("a\u3164b\u034Fc\uFE00d", 40)).toBe("a<U+3164>b<U+034F>c<U+FE00>d")
     expect(namedWord("\u202Eevil\u0001", 40)).toBe("<U+202E>evil<U+0001>")

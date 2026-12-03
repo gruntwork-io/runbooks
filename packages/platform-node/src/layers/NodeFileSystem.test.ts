@@ -146,7 +146,7 @@ describe("isSymbolicLink", () => {
   })
 })
 
-// API audit B7: every failure of these three was a FileNotFoundError.
+// Every failure of these three was a FileNotFoundError.
 describe("stat, realpath and isSymbolicLink", () => {
   /** What each of the three fails with at `at`: its tag, and its cause's code for a read error. */
   const failures = (at: string) =>
@@ -176,7 +176,7 @@ describe("stat, realpath and isSymbolicLink", () => {
     )
   })
 
-  // Review of #1162: a folder the user can't search is the commonest case,
+  // A folder the user can't search is the commonest case,
   // and CI runs as a user other than root, whom no mode stops.
   it("fail with a read error, its cause kept, in a folder the user can't search", async () => {
     if (process.getuid?.() === 0) return // root searches any folder
@@ -217,7 +217,7 @@ describe("walk", () => {
     expect(Result.isFailure(walked) && walked.failure._tag).toBe("FileReadError")
   })
 
-  // runbooks-reviewer on #634: a file removed between readdir and lstat
+  // A file removed between readdir and lstat
   // failed the whole walk. The reader removes it at that point.
   it("skips a file removed after its folder was read, and a folder removed before its own read", async () => {
     nodeFs.mkdirSync(nodePath.join(root, "gone-folder", "inner"), { recursive: true })
@@ -240,7 +240,7 @@ describe("walk", () => {
     ])
   })
 
-  // runbooks-reviewer on #1376: a folder replaced by a file mid-walk failed
+  // A folder replaced by a file mid-walk failed
   // the walk with ENOTDIR. The reader replaces each at its point.
   it("skips what was in a folder replaced by a file, before its own read or its entries' lstat; a file as the folder walked still fails", async () => {
     for (const folder of ["swapped", "swapped-later"]) {
@@ -323,25 +323,33 @@ describe("walk", () => {
 })
 
 describe("watch", () => {
-  it("says it is ready once chokidar is, then reports a file written after", async () => {
-    const file = nodePath.join(root, "runbook.mdx")
-    const events = await Effect.runPromise(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem
-        return yield* fs.watch([root], { depth: 0 }).pipe(
-          Stream.tap((event) =>
-            Effect.sync(() => {
-              if (event.type === "ready") nodeFs.writeFileSync(file, "# Saved\n")
-            }),
-          ),
-          Stream.take(2),
-          Stream.runCollect,
-          Effect.timeout("10 seconds"),
-        )
-      }).pipe(Effect.provide(NodeFileSystemLive)),
-    )
-    expect(events).toEqual([{ type: "ready" }, { type: "add", path: file }])
-  })
+  // The watch's own bound decides, and closing it closes the watcher: past
+  // bun's per-test timeout, bun would abandon the test with the watcher still
+  // open into the tests after it.
+  const BOUND_MILLIS = 10_000
+  it(
+    "says it is ready once chokidar is, then reports a file written after",
+    async () => {
+      const file = nodePath.join(root, "runbook.mdx")
+      const events = await Effect.runPromise(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem
+          return yield* fs.watch([root], { depth: 0 }).pipe(
+            Stream.tap((event) =>
+              Effect.sync(() => {
+                if (event.type === "ready") nodeFs.writeFileSync(file, "# Saved\n")
+              }),
+            ),
+            Stream.take(2),
+            Stream.runCollect,
+            Effect.timeout(BOUND_MILLIS),
+          )
+        }).pipe(Effect.provide(NodeFileSystemLive)),
+      )
+      expect(events).toEqual([{ type: "ready" }, { type: "add", path: file }])
+    },
+    BOUND_MILLIS + 5_000,
+  )
 })
 
 describe("watchErrorOf", () => {

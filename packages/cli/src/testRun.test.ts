@@ -1,7 +1,14 @@
 import { describe, expect, it } from "bun:test"
 import { Clock, Deferred, Effect, Result, Schema } from "effect"
 import { parseRunbook } from "@runbooks/core/document/parse"
-import { BlockView, DocumentView, Forbidden, RunResult, SessionId } from "@runbooks/core/protocol"
+import {
+  BlockView,
+  DocumentView,
+  EventPage,
+  Forbidden,
+  RunResult,
+  SessionId,
+} from "@runbooks/core/protocol"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { boundTestFile, parseTestFile, targetsOf } from "./testFile.ts"
@@ -50,29 +57,60 @@ const reportOf = (block: string, shown: unknown, refusal: unknown) => {
     CancelBlock: unsent("CancelBlock"),
     GetOutputs: unsent("GetOutputs"),
     ActOnCredential: unsent("ActOnCredential"),
+    ReadEvents: unsent("ReadEvents"),
     // No block is misconfigured: the case reads the document for those only.
     GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
   }
   return caseReport(`<Run id="${block}" command="${block}" />`, block, client)
 }
 
-/** The report of a test case of one step, `block` of `mdx`, over `client`, on Effect's clock or `clock`. */
-const caseReport = (mdx: string, block: string, client: CaseClient, clock?: Clock.Clock) => {
+const SESSION = Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed")
+
+/** The live clock, but for its monotonic time, which `nanos` gives, and its `sleep`. */
+const clockOf = (nanos: () => bigint, sleep: Clock.Clock["sleep"]): Clock.Clock => {
+  const live = Effect.runSync(Clock.clockWith(Effect.succeed))
+  return {
+    currentTimeMillisUnsafe: () => live.currentTimeMillisUnsafe(),
+    currentTimeMillis: live.currentTimeMillis,
+    currentTimeNanosUnsafe: () => live.currentTimeNanosUnsafe(),
+    currentTimeNanos: live.currentTimeNanos,
+    monotonicTimeNanosUnsafe: nanos,
+    monotonicTimeNanos: Effect.sync(nanos),
+    sleep,
+  }
+}
+
+/**
+ * The report of a test case of one step, `block` of `mdx`, over `client`,
+ * on Effect's clock or `clock`, stopped as Ctrl-C stops it when `stop` is
+ * done.
+ */
+const caseReport = (
+  mdx: string,
+  block: string,
+  client: CaseClient,
+  clock?: Clock.Clock,
+  stop?: Deferred.Deferred<void>,
+) => {
   const report = Effect.gen(function* () {
     const loaded = yield* loadedOf(
       mdx,
       `version: 1\ntests:\n  - name: race\n    steps:\n      - block: ${block}\n`,
     )
-    const stop = yield* Deferred.make<void>()
     return yield* runCase(
-      { registry: TOY_REGISTRY, verbose: false, stop, fuzzSeed: "race" },
+      {
+        registry: TOY_REGISTRY,
+        verbose: false,
+        stop: stop ?? (yield* Deferred.make<void>()),
+        fuzzSeed: "race",
+      },
       loaded,
       loaded.testFile.tests[0]!,
       () =>
         Effect.succeed(
           Result.succeed({
             client,
-            session: Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"),
+            session: SESSION,
             generated: "/rb/generated",
             environment: {},
           }),
@@ -161,6 +199,7 @@ describe("a test case's step, as the engine answers", () => {
         CancelBlock: unsent("CancelBlock"),
         GetOutputs: unsent("GetOutputs"),
         ActOnCredential: unsent("ActOnCredential"),
+        ReadEvents: unsent("ReadEvents"),
         GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
       })
     const messages = []
@@ -211,6 +250,52 @@ describe("a sign-in step, as the engine answers", () => {
   const detecting = viewOf({ _tag: "Detecting" }, { _tag: "Running" })
   const found = viewOf({ _tag: "Found", identity, source: "env" }, { _tag: "Idle" })
   const confirming = viewOf({ _tag: "Confirming", identity, source: "env" }, { _tag: "Running" })
+  // Starting over: no state, and Idle until the engine starts it again, as of event 5.
+  const startingOver = Schema.decodeUnknownSync(BlockView)({
+    block: "cloud",
+    tag: "CloudLogin",
+    class: "credential",
+    status: { _tag: "Idle" },
+    actions: [],
+    outputs: {},
+    sequence: 5,
+  })
+
+  /** A page of the session's events, `[sequence, event]` each, as ReadEvents answers it. */
+  const pageOf = (next: number, ...events: ReadonlyArray<readonly [number, unknown]>) =>
+    Schema.decodeUnknownSync(Schema.toCodecJson(EventPage))({
+      events: events.map(([sequence, event]) => ({
+        session: SESSION,
+        sequence,
+        at: "2026-12-03T00:00:00.000Z",
+        event,
+      })),
+      next,
+    })
+
+  /** A client that shows the block as `look` gives it, never running, and answers ReadEvents with `readEvents`. */
+  const startingOverClient = (
+    look: Effect.Effect<BlockView>,
+    readEvents: CaseClient["ReadEvents"],
+  ): CaseClient => ({
+    GetBlock: () => look,
+    WaitForBlock: () => Effect.map(look, (block) => ({ block, timedOut: false })),
+    ReadEvents: readEvents,
+    RunBlock: unsent("RunBlock"),
+    SetValues: unsent("SetValues"),
+    CancelBlock: unsent("CancelBlock"),
+    GetOutputs: unsent("GetOutputs"),
+    ActOnCredential: unsent("ActOnCredential"),
+    GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
+  })
+
+  /** Time stands still: a step moves only when the engine answers. */
+  const still = clockOf(
+    () => 0n,
+    () => Effect.never,
+  )
+
+  const CLOUD = '<CloudLogin id="cloud" />'
 
   /**
    * A step over a block that shows `before` until confirmed, then
@@ -242,19 +327,14 @@ describe("a sign-in step, as the engine answers", () => {
       // A credential block has no run to cancel: the engine refuses CancelBlock for it.
       CancelBlock: unsent("CancelBlock"),
       GetOutputs: unsent("GetOutputs"),
+      ReadEvents: unsent("ReadEvents"),
       GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
     }
     const live = Effect.runSync(Clock.clockWith(Effect.succeed))
-    const nanos = () => BigInt(now) * 1_000_000n
-    const waiting: Clock.Clock = {
-      currentTimeMillisUnsafe: () => live.currentTimeMillisUnsafe(),
-      currentTimeMillis: live.currentTimeMillis,
-      currentTimeNanosUnsafe: () => live.currentTimeNanosUnsafe(),
-      currentTimeNanos: live.currentTimeNanos,
-      monotonicTimeNanosUnsafe: nanos,
-      monotonicTimeNanos: Effect.sync(nanos),
-      sleep: (duration) => live.sleep(duration),
-    }
+    const waiting = clockOf(
+      () => BigInt(now) * 1_000_000n,
+      (duration) => live.sleep(duration),
+    )
     const report = await caseReport('<CloudLogin id="cloud" />', "cloud", client, waiting)
     return {
       report,
@@ -272,6 +352,188 @@ describe("a sign-in step, as the engine answers", () => {
         "running",
         "Expected success, got running: The block was still confirming the login it found at the end of the step's 30-second wait.",
       ],
+    ])
+  })
+
+  it("looks again at a block that starts over once the engine logs its next event, with no time passing", async () => {
+    const signedIn = { _tag: "Ready", identity, source: "env" }
+    const ready = { ...viewOf(signedIn, { _tag: "Done", outcome: "success" }), sequence: 6 }
+    // The engine starts the block again while the step waits on its events, and logs that as event 6.
+    let moved = false
+    const asked: Array<number | undefined> = []
+    const client = startingOverClient(
+      Effect.sync(() => (moved ? ready : startingOver)),
+      ({ after }) => {
+        asked.push(after)
+        // None comes after event 6.
+        if ((after ?? 0) >= 6) return Effect.never
+        moved = true
+        return Effect.succeed(
+          pageOf(6, [6, { _tag: "CredentialChanged", block: "cloud", state: signedIn }]),
+        )
+      },
+    )
+    const report = await caseReport(CLOUD, "cloud", client, still)
+    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
+      ["cloud", "success", "It found a login: fake-key@example.com, from env."],
+    ])
+    // After the look that showed it starting over, so no event logged since is missed.
+    expect(asked).toEqual([5])
+  })
+
+  // While a closing session's last save is held, the engine still finds it:
+  // each look shows the block as of SessionClosed, and a read after that
+  // answers at once with no event (engine.test.ts, "ends an event stream
+  // asked for after SessionClosed, and a page after it does not wait").
+  const CLOSED = "Expected success, got idle: The session closed before the block started again."
+
+  /** A read that fails the step past the 10th, so a step that reads again and again fails at once. */
+  const atMostTen = (asked: Array<number | undefined>, read: CaseClient["ReadEvents"]) =>
+    ((payload) => {
+      asked.push(payload.after)
+      return asked.length > 10
+        ? Effect.die("ReadEvents was sent more than 10 times")
+        : read(payload)
+    }) satisfies CaseClient["ReadEvents"]
+
+  it("ends, saying the session closed, when it closes while the step waits for the block to start again", async () => {
+    let closed = false
+    const asked: Array<number | undefined> = []
+    const client = startingOverClient(
+      Effect.sync(() => (closed ? { ...startingOver, sequence: 6 } : startingOver)),
+      atMostTen(asked, ({ after }) => {
+        if ((after ?? 0) >= 6) return Effect.succeed(pageOf(after ?? 0))
+        closed = true
+        return Effect.succeed(pageOf(6, [6, { _tag: "SessionClosed" }]))
+      }),
+    )
+    const report = await caseReport(CLOUD, "cloud", client, still)
+    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
+      ["cloud", "idle", CLOSED],
+    ])
+    expect(asked).toEqual([5])
+  })
+
+  it("ends, saying the session closed, when the look that shows the block starting over came after it closed", async () => {
+    const asked: Array<number | undefined> = []
+    const client = startingOverClient(
+      Effect.succeed({ ...startingOver, sequence: 6 }),
+      atMostTen(asked, ({ after }) => Effect.succeed(pageOf(after ?? 0))),
+    )
+    const report = await caseReport(CLOUD, "cloud", client, still)
+    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
+      ["cloud", "idle", CLOSED],
+    ])
+    expect(asked).toEqual([6])
+  })
+
+  it("did not run after 30 seconds of the block starting over, if every event that moves it leaves it starting over", async () => {
+    let now = 0
+    let sequence = 5
+    const reads: Array<number | undefined> = []
+    // Each read takes a second and finds the block's status logged again, still Idle with no state.
+    const client = startingOverClient(
+      Effect.sync(() => ({ ...startingOver, sequence })),
+      ({ after }) =>
+        Effect.sync(() => {
+          reads.push(after)
+          now += 1000
+          sequence += 1
+          return pageOf(sequence, [
+            sequence,
+            { _tag: "BlockStatusChanged", block: "cloud", status: { _tag: "Idle" } },
+          ])
+        }).pipe(
+          Effect.flatMap((page) =>
+            reads.length > 40
+              ? Effect.die("ReadEvents was sent more than 40 times")
+              : Effect.succeed(page),
+          ),
+        ),
+    )
+    const report = await caseReport(
+      CLOUD,
+      "cloud",
+      client,
+      clockOf(
+        () => BigInt(now) * 1_000_000n,
+        () => Effect.never,
+      ),
+    )
+    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
+      ["cloud", "idle", "Expected success, got idle: The block did not run."],
+    ])
+    expect({ now, reads: reads.length }).toEqual({ now: 30_000, reads: 30 })
+  })
+
+  it("reads on, page after page, past other blocks' events to the one that moves its block", async () => {
+    const signedIn = { _tag: "Ready", identity, source: "env" }
+    const ready = { ...viewOf(signedIn, { _tag: "Done", outcome: "success" }), sequence: 8 }
+    let moved = false
+    const asked: Array<number | undefined> = []
+    const deploy = (sequence: number) =>
+      [
+        sequence,
+        { _tag: "BlockStatusChanged", block: "deploy", status: { _tag: "Running" } },
+      ] as const
+    const client = startingOverClient(
+      Effect.sync(() => (moved ? ready : startingOver)),
+      atMostTen(asked, ({ after }) => {
+        if (after === 5) return Effect.succeed(pageOf(6, deploy(6)))
+        if (after !== 6) return Effect.never
+        moved = true
+        return Effect.succeed(
+          pageOf(8, deploy(7), [8, { _tag: "CredentialChanged", block: "cloud", state: signedIn }]),
+        )
+      }),
+    )
+    const report = await caseReport(CLOUD, "cloud", client, still)
+    expect(report.steps.map((step) => [step.block, step.actual])).toEqual([["cloud", "success"]])
+    expect(asked).toEqual([5, 6])
+  })
+
+  it("ends at once on Ctrl-C or SIGTERM while it waits on the engine's events, and stops reading them", async () => {
+    const stop = Effect.runSync(Deferred.make<void>())
+    let interrupted = false
+    // Ctrl-C comes while the read waits, and no event ever does.
+    const client = startingOverClient(Effect.succeed(startingOver), () =>
+      Deferred.succeed(stop, undefined).pipe(
+        Effect.andThen(Effect.never),
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            interrupted = true
+          }),
+        ),
+      ),
+    )
+    const report = await caseReport(CLOUD, "cloud", client, still, stop)
+    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
+      ["cloud", "idle", "Expected success, got idle: The block did not run."],
+    ])
+    expect(interrupted).toBe(true)
+  })
+
+  it("did not run after 30 seconds of the block starting over, if the engine logs nothing that moves it", async () => {
+    let now = 0
+    // Each read waits out its time and finds no event.
+    const client = startingOverClient(Effect.succeed(startingOver), ({ after, timeoutMillis }) =>
+      Effect.sync(() => {
+        now += timeoutMillis ?? 0
+        return pageOf(after ?? 0)
+      }),
+    )
+    const report = await caseReport(
+      CLOUD,
+      "cloud",
+      client,
+      clockOf(
+        () => BigInt(now) * 1_000_000n,
+        () => Effect.never,
+      ),
+    )
+    expect(now).toBe(30_000)
+    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
+      ["cloud", "idle", "Expected success, got idle: The block did not run."],
     ])
   })
 

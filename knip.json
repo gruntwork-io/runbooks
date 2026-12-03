@@ -12,7 +12,7 @@
     "packages/app-main/src/{main,preload,embedPreload}.ts",
     "{packages,blocks,baseline}/**/*.test.{ts,tsx}",
     "blocks/core/{contract,form,registry,status,template}.ts",
-    "blocks/{fakes,index,viewMap}.ts",
+    "blocks/{fakes,inProcess,index,viewMap}.ts",
     "packages/core/src/{credential,document,domain,errors,plugin,services,test-utils}/**/*.ts",
     "packages/core/src/{cut-text,path-validation,relative-path,remote-source,types}.ts",
     "packages/core/src/engine/{handlers,inProcess,preview,protocol,sessionStore,settings}.ts",
