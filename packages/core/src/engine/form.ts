@@ -19,6 +19,7 @@ import {
   type Section,
   templateText,
 } from "@runbooks/blocks-core/form"
+import { cutText } from "../cut-text.ts"
 import type { TreeNode } from "../document/tree.ts"
 import { markdownTree } from "../document/markdown.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
@@ -223,6 +224,9 @@ function problemsOf(field: Field, description: TreeNode | undefined): ReadonlyAr
   ]
 }
 
+/** How much of a refused pattern a message quotes: the pattern is the author's text, of any length. */
+const QUOTED_PATTERN_CHARS = 60
+
 /** What is wrong with a validation's arguments a form refuses, as a block's code wrote them in its `args`. */
 function argumentsFix(unusable: UnusableArguments): string {
   switch (unusable.reason) {
@@ -233,7 +237,7 @@ function argumentsFix(unusable: UnusableArguments): string {
     case "noPattern":
       return "needs a pattern in its args"
     case "badPattern":
-      return `has a pattern, "${unusable.pattern}", that isn't a valid regular expression`
+      return `has a pattern, ${JSON.stringify(cutText(unusable.pattern, QUOTED_PATTERN_CHARS))}, that isn't a valid regular expression`
   }
 }
 
