@@ -18,6 +18,7 @@ function renderPhase(phase: RunPhase, preflightStopped = false) {
       state={{ phase, log: [] }}
       status={phase.kind === "applied" ? "current" : "ready"}
       outputs={[]}
+      preflightStep={{ kind: "passed" }}
       preflight={<p>Preflight passed: 2 checks.</p>}
       holding={false}
       preflightStopped={preflightStopped}
@@ -47,7 +48,7 @@ describe("PlanAndApply", () => {
     expect(screen.getByRole("button", { name: /Stopping/ })).toBeDisabled()
   })
 
-  it("says it applied in one line, without the steps, the preflight or a mark on each resource", () => {
+  it("says it applied in one line, under the steps, without the preflight or a mark on each resource", () => {
     renderPhase({
       kind: "applied",
       inputs: "{}",
@@ -56,7 +57,7 @@ describe("PlanAndApply", () => {
     })
     expect(screen.getByText("Applied")).toBeInTheDocument()
     expect(screen.getByText("1 resource in the state")).toBeInTheDocument()
-    expect(screen.queryByRole("list", { name: "Steps" })).toBeNull()
+    expect(screen.getByRole("list", { name: "Steps" })).toHaveTextContent("Outputs")
     expect(screen.queryByText("Preflight passed: 2 checks.")).toBeNull()
     expect(screen.queryByLabelText("Done")).toBeNull()
   })
@@ -83,6 +84,7 @@ describe("PlanAndApply", () => {
     render(
       <PlanAndApply
         blockId="apply-group"
+        preflightStep={{ kind: "passed" }}
         state={{
           phase: {
             kind: "applied",
