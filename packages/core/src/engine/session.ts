@@ -1888,8 +1888,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const onDisk = new Map<BlockId, FilesOnDisk>()
   /**
    * What is gone of each task a resumed session started over, by id, as its
-   * block's check said (`BlockView.gone`), until the task runs again or is
-   * reset. Not saved.
+   * block's check said (`BlockView.gone`), until the task runs again, is
+   * reset, or a reload starts it over or drops it. Not saved.
    */
   const gone = new Map<BlockId, Gone>()
   /** Each form's folders, by block index, as last listed (`BlockView.folders`). */
@@ -5042,6 +5042,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             if (slot !== undefined && form !== held) formsChanged.push(slot)
           }
           moveTo(runs, before, nextSlots, isKept)
+          for (const block of gone.keys()) if (!isKept(block)) gone.delete(block)
           forms.clear()
           for (const [index, form] of nextForms) forms.set(index, form)
           starts.clear()
