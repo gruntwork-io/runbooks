@@ -2019,11 +2019,12 @@ export const LaunchResult = Schema.Union([
   /**
    * A launch that names no runbook found no session to resume: none was
    * launched from its folder, or none is saved, or the one that was has no
-   * runbook file now, or is being deleted. The window shows its welcome
-   * screen, as today's does. So it does when the sessions database can't
-   * say, which the engine's log says, rather than `SessionsUnreadable`: a
-   * launch has nothing to resume either way, and the person opens a runbook
-   * from the welcome screen as from any other.
+   * runbook file now, or another command is opening, replacing or deleting
+   * it now. The window shows its welcome screen, as today's does. So it
+   * does when the sessions database can't say, which the engine's log says,
+   * rather than `SessionsUnreadable`: a launch has nothing to resume either
+   * way, and the person opens a runbook from the welcome screen as from any
+   * other.
    */
   Schema.TaggedStruct("NothingToResume", {}),
 ])
@@ -2587,8 +2588,11 @@ export class ListSavedSessions extends Rpc.make("ListSavedSessions", {
  * `SessionOpen`, and closes nothing. Opening it counts as using it: it is
  * the one its runbook resumes next, unless it is finished.
  * `SessionsUnreadable` when the database can't read it, and nothing closes.
- * `UnknownSession` for `replacing` when it is not open, or another reset
- * or switch is replacing it now: nothing opens or closes.
+ * `UnknownSession` for `session` when it is not saved, another command is
+ * opening or deleting it now, or a reset or a switch is replacing it now,
+ * as it closes once that one has opened; for `replacing` when it is not
+ * open, or another reset or switch is replacing it now. Either way nothing
+ * opens or closes.
  */
 export class ResumeSession extends Rpc.make("ResumeSession", {
   payload: { ...session, replacing: Schema.optionalKey(SessionId) },
@@ -2636,10 +2640,11 @@ export class DeleteSavedSession extends Rpc.make("DeleteSavedSession", {
  * - Without `path`, the session most recently used of those launched from
  *   `launchedFrom`, or of all saved sessions when there is none: resumed as
  *   it was, or, when a run finished it, its runbook opened as `OpenSession`
- *   opens it. One the person has open already answers its view; one an
- *   agent has open is not the window's to take over (as `ResumeSession`'s
- *   `SessionOpen`), so its runbook opens as `OpenSession` opens it, in
- *   another session. `NothingToResume` when there is none to resume.
+ *   opens it. One the person has open already answers its view, unless a
+ *   reset or a switch is replacing it now; one an agent has open is not
+ *   the window's to take over (as `ResumeSession`'s `SessionOpen`), so its
+ *   runbook opens as `OpenSession` opens it, in another session.
+ *   `NothingToResume` when there is none to resume.
  * - `launchedFrom` is at most `LIMITS.maxLaunchFolderLength` characters.
  */
 export class LaunchRunbook extends Rpc.make("LaunchRunbook", {
