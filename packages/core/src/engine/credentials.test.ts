@@ -3922,6 +3922,39 @@ describe("a secret in the provider's words", () => {
     expectNoSecret(view)
   })
 
+  it("redacts it from a run's failure, and cuts it there, when the provider can't give the env", async () => {
+    let ended: unknown
+    // The env the block signs in with, then the run's, which fails.
+    let envCalls = 0
+    await withSecrets(
+      runbookOf(pinned, DEPLOY),
+      {
+        detect: () => found(who("111")),
+        env: Effect.suspend(() =>
+          (envCalls += 1) === 1
+            ? Effect.succeed(cloudEnv("tok-SECRET"))
+            : Effect.fail(credentialError("network", `${WORDS} ${"x".repeat(1_048_000)}`)),
+        ),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          yield* rb.start("deploy")
+          ended = yield* rb.wait("deploy")
+        }),
+    )
+    const message =
+      typeof ended === "object" && ended !== null && "error" in ended
+        ? String((ended.error as { message?: unknown }).message)
+        : ""
+    expect(message.startsWith(`cloud could not give the run its credentials: ${SHOWN} x`)).toBe(
+      true,
+    )
+    expect(message).toMatch(/… cut here: the provider's text is [\d,]+ characters long\.$/)
+    expect(message.length).toBeLessThan(MAX_PROVIDER_WORDS + 100)
+    expectNoSecret(ended)
+  })
+
   it("redacts it before the cut, so no part of it is left where the page ends", async () => {
     // A megabyte, the secret's 19 characters [REDACTED]'s 10.
     const note = "… cut here: the provider's text is 1,047,991 characters long."

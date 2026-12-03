@@ -525,19 +525,30 @@ const stillTakes = (opened: Opened, request: CredentialRequest, source: string):
   })
 
 /**
- * `next` with the provider's words in it as every client gets them: each
- * error's message and a RequirementNotMet's, and each method's reason it
- * can't be used. `secrets`, and each token `redactSecrets` knows, are
- * redacted from them: a provider may quote a value of the environment
- * it runs with, which the credential client does not know is a secret,
- * and a run's CI log or an agent's transcript may be public. Then they are cut to MAX_PROVIDER_WORDS (`providerWords`),
- * after the redaction so no part of a secret is left at the cut. A
- * plugin's line may be a megabyte, and a block's state and its status
- * each carry its words.
+ * A provider's words as every client gets them. `secrets`, and each token
+ * `redactSecrets` knows, are redacted: a provider may quote a value of
+ * the environment it runs with, which the credential client does not know
+ * is a secret, and a run's CI log or an agent's transcript may be public.
+ * Then they are cut to MAX_PROVIDER_WORDS (`providerWords`), after the
+ * redaction so no part of a secret is left at the cut: a plugin's line
+ * may be a megabyte.
+ */
+const shownWords = (text: string, secrets: ReadonlyArray<string>): string =>
+  providerWords(redactSecrets(text, secrets))
+
+/** `error` with its message as every client gets it (`shownWords`). */
+const shownError = (error: CredentialError, secrets: ReadonlyArray<string>): CredentialError =>
+  withMessage(error, shownWords(error.message, secrets))
+
+/**
+ * `next` with the provider's words in it as every client gets them
+ * (`shownWords`): each error's message and a RequirementNotMet's, and each
+ * method's reason it can't be used. A block's state and its status each
+ * carry them.
  */
 function providerWordsIn(next: Move, secrets: ReadonlyArray<string>): Move {
-  const words = (text: string) => providerWords(redactSecrets(text, secrets))
-  const errorShown = (error: CredentialError) => withMessage(error, words(error.message))
+  const words = (text: string) => shownWords(text, secrets)
+  const errorShown = (error: CredentialError) => shownError(error, secrets)
   switch (next._tag) {
     case "SignedOut":
       return {
@@ -1868,6 +1879,7 @@ export function makeCredentials(
           const { state, opened, turn } = credential
           if (state?._tag !== "Ready" || Option.isNone(opened))
             return Effect.fail(noLongerReady(credential))
+          // A run's failure quotes the provider's words (env.ts, `credentialFailed`): as the state does.
           return Effect.gen(function* () {
             const env = yield* bounded(opened.value.provider.env).pipe(
               Effect.catchIf(
@@ -1902,7 +1914,7 @@ export function makeCredentials(
               case "given":
                 return env
             }
-          })
+          }).pipe(Effect.mapError((error) => shownError(error, secretsOf(credential))))
         }),
       }
     },

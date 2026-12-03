@@ -131,7 +131,10 @@ export const taskSource = (
 
 /** What a Ready credential block gives a run: its provider's `env`, read as the run starts (`./credentials.ts`). */
 export interface CredentialHandle {
-  /** The provider refreshes first if it can. */
+  /**
+   * The provider refreshes first if it can. Its error's words are the
+   * provider's as a block's state holds them: redacted and cut.
+   */
   readonly env: Effect.Effect<CredentialEnv, CredentialError>
 }
 
