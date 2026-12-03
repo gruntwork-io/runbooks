@@ -59,7 +59,7 @@ const fakeRender = (template: string, variables: Readonly<Record<string, unknown
  */
 const withPreviews = <A, E>(
   runbook: string,
-  program: (calls: Call[]) => Effect.Effect<A, E, Engine | Caller>,
+  program: (calls: Call[]) => Effect.Effect<A, E, Engine | Caller | FileSystem>,
   render: (
     template: string,
     variables: Readonly<Record<string, unknown>>,
@@ -483,6 +483,34 @@ describe("a block's preview", () => {
           expect(shown).toEqual(["Rendering", "Failed"])
         }),
       () => Effect.fail(new RenderError({ message: 'function "bad" not defined' })),
+    )
+  })
+
+  it("shows each block its own preview once a reload moves blocks, never the one another block at its place had", async () => {
+    await withPreviews(
+      snippet('id="one" file="one.txt"', "ONE"),
+      () =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* rb.previewOnce(0, isRendered("ONE"))
+          // A new block first, whose render never ends, so `one` moves to place 1.
+          yield* (yield* FileSystem).writeFile(
+            RUNBOOK,
+            [
+              snippet('id="two" file="two.txt"', "TWO"),
+              snippet('id="one" file="one.txt"', "ONE"),
+            ].join("\n\n"),
+          )
+          expect(yield* (yield* Engine).reloadRunbook(rb.session, "read")).toEqual({
+            _tag: "Reloaded",
+          })
+          expect(yield* rb.preview(0)).toEqual({ _tag: "Rendering", file: "two.txt" })
+          // `one` keeps what it showed while it renders again at its new place.
+          expect(yield* rb.preview(1)).toEqual(rendered("one.txt", "ONE"))
+        }),
+      (template, variables) =>
+        template === "TWO" ? Effect.never : Effect.sync(() => fakeRender(template, variables)),
     )
   })
 })
