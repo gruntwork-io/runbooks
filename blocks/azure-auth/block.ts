@@ -45,10 +45,10 @@ import {
   type CredentialRequest,
   defineCredential,
   type DetectSource,
-  inlineCode,
   type InstructionStep,
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
+import { hintLines, pastedCode } from "@runbooks/core/credential/hints"
 import { methodTab } from "@runbooks/core/credential/methodTab"
 
 /**
@@ -231,26 +231,26 @@ export const request = (p: AzureAuthProps): CredentialRequest => {
 /**
  * Instruction mode's "Sign in to Azure", as today's: the tenant it pins
  * in the heading, then the tenant, the subscription and each role it
- * requires, at its scope or the subscription.
+ * requires, at its scope or the subscription. A value that can't be pasted
+ * is left out (`hintLines`), and its hint says why.
  */
 export const instruction = (p: AzureAuthProps): ReadonlyArray<InstructionStep> => {
   const tenant = given(p.tenantId)
-  const subscription = given(p.subscriptionId)
-  const hints = [
-    ...(tenant === undefined ? [] : [`- Tenant: ${inlineCode(tenant)}`]),
-    ...(subscription === undefined ? [] : [`- Subscription: ${inlineCode(subscription)}`]),
+  const shownTenant = pastedCode(tenant)
+  const hints = hintLines([
+    ["Tenant", tenant],
+    ["Subscription", given(p.subscriptionId)],
     ...rolesOf(p).map(
-      ({ role, scope }) =>
-        `- Required role: ${inlineCode(`${role} at ${scope ?? "subscription"}`)}`,
+      ({ role, scope }) => ["Required role", `${role} at ${scope ?? "subscription"}`] as const,
     ),
-  ]
+  ])
   return [
     {
       kind: "text",
       markdown:
-        tenant === undefined
+        shownTenant === undefined
           ? "Sign in to Azure."
-          : `Sign in to Azure in tenant ${inlineCode(tenant)}.`,
+          : `Sign in to Azure in tenant ${shownTenant}.`,
     },
     ...(hints.length === 0 ? [] : [{ kind: "text" as const, markdown: hints.join("\n") }]),
   ]

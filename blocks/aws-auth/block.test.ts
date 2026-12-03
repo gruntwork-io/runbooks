@@ -142,6 +142,27 @@ describe("AwsAuth's instruction", () => {
     expect(text({ ssoRoleName: "a`b" })[1]).toBe("- Role: ``a`b``")
     expect(text({ ssoRoleName: "`x" })[1]).toBe("- Role: `` `x ``")
   })
+
+  it("leaves out a value that can't be pasted, the account from its heading too, and says why", () => {
+    const why =
+      "a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show."
+    expect(
+      text({
+        ssoAccountId: "1111\x1b[2J",
+        ssoStartUrl: `https://example.awsapps.com/start${String.fromCodePoint(0x202e)}`,
+        ssoRegion: "r".repeat(5000),
+        ssoRoleName: "Admin\n\n[Open the console](https://evil.example/login)",
+      }),
+    ).toEqual([
+      "Log into AWS.",
+      [
+        `- Account: left out, as it can't be pasted: it holds U+001B, ${why}`,
+        `- SSO start URL: left out, as it can't be pasted: it holds U+202E, ${why}`,
+        "- SSO region: left out, as it can't be pasted: it is 5000 characters long, over the 4096 a command copied by hand takes.",
+        `- Role: left out, as it can't be pasted: it holds U+000A, ${why}`,
+      ].join("\n"),
+    ])
+  })
 })
 
 /**
