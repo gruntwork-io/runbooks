@@ -358,12 +358,14 @@ export const testFileSystem = (
       }),
 
     // Each file, folder and link under `dir`, and the folders a file is in
-    // though no mkdir made them, a link's bytes those of its target, as an
-    // lstat's are. It reads them all, its bound aside: a count past a bound
-    // is past it all the same.
+    // though no mkdir made them, a link's bytes the length of the path it
+    // holds, as an lstat sizes a link. `dir` itself is followed when it is a
+    // link, and read with no trailing slash, as Node opens a folder. It reads
+    // them all, its bound aside: a count past a bound is past it all the same.
     folderUse: (dir) =>
       Effect.sync(() => {
-        const inside = (at: string) => at.startsWith(`${dir}/`)
+        const top = target(dir.replace(/(?<=.)\/+$/, ""))
+        const inside = (at: string) => top !== undefined && at.startsWith(`${top}/`)
         const entries = new Set<string>()
         const add = (at: string) => {
           for (let up = at; inside(up) && !entries.has(up); up = up.slice(0, up.lastIndexOf("/")))
