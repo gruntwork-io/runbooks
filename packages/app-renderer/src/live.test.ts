@@ -315,6 +315,27 @@ describe("the window following a session", () => {
     )
   })
 
+  it("shows the session's view over what its events said before a jump, as the view is the later", async () => {
+    let session: Record<string, unknown> = {}
+    const main = fakeMain((tag, payload) =>
+      tag === "GetDocument"
+        ? documentOf(HASH, "Deploy", ["greet"])
+        : answering({ greet: task("greet") }, session)(tag, payload),
+    )
+    const running = { _tag: "Running", blocks: ["greet"] }
+    await following(main, (next) =>
+      Effect.gen(function* () {
+        expect((yield* next).reloadHeld).toBeUndefined()
+        // Event 6, dropped, cleared the held reload that 5 says: no later event says so again.
+        session = { sequence: 7 }
+        const held = event({ _tag: "ReloadHeldChanged", held: running })
+        nextEventIs(7)
+        main.stream("Events", [held, event({ _tag: "SessionRenamed", name: "deploy" })])
+        expect((yield* next).reloadHeld).toBeUndefined()
+      }),
+    )
+  })
+
   it("moves a block from Ready to Running to Done as its events say it changed", async () => {
     const engine: Engine = { greet: task("greet"), other: task("other") }
     const main = fakeMain(answering(engine))
