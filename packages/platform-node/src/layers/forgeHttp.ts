@@ -24,9 +24,8 @@ export const FORGE_HTTP = {
   maxPages: 100,
   /**
    * How long one list may take, all its pages included, on top of
-   * `requestMillis` for each request: one still reading fails. The human
-   * ruled: "A github/Gitlab List should have an overall time limit of 2
-   * minutes".
+   * `requestMillis` for each request: one still reading fails, so a list
+   * of slow pages can't hold a run for `maxPages` requests' time.
    */
   listMillis: 2 * 60_000,
   /**

@@ -15,7 +15,7 @@ const missing = (files: ReadonlyArray<string>) =>
   files.filter((f) => !existsSync(path.join(ROOT, f)))
 
 describe("the frozen baseline, against today's tree", () => {
-  // 38 frozen, and kitchen-sink, which ruling 13 of 2026-12-02 adds. Every
+  // 38 frozen, and kitchen-sink, which exercises every feature. Every
   // runbook_test.yml under testdata/ is one.
   it("names 39 fixtures, every one there is, and each exists", () => {
     const found = [...new Bun.Glob("testdata/**/runbook_test.yml").scanSync(ROOT)]
@@ -54,7 +54,7 @@ describe("the frozen baseline, against today's tree", () => {
     expect(missing([RUNBOOK_TEST_YML.docs])).toEqual([])
   })
 
-  it("maps the in-app server's ten MCP tools (decision 12) to the rebuilt server's, each by its name", () => {
+  it("maps the in-app server's ten MCP tools to the rebuilt server's, each by its name", () => {
     expect(Object.keys(BASELINE_MCP_TOOLS)).toHaveLength(10)
     expect(
       Object.entries(BASELINE_MCP_TOOLS).filter(([name, command]) => TOOLS[command].name !== name),

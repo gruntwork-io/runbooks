@@ -228,7 +228,7 @@ test.describe("GitAuth in the window", () => {
     await expect(
       blockOf(page, "untitled").getByLabel("Configuration errors", { exact: true }),
     ).toContainText("<GitAuth> needs the `title` prop.")
-    // Ruling 10 (2026-12-02): a GitLab instance over plain http:// needs allowPlainHttp.
+    // A GitLab instance over plain http:// gets the token unencrypted, so it needs allowPlainHttp.
     await expect(
       blockOf(page, "plain_http").getByLabel("Configuration errors", { exact: true }),
     ).toContainText(
@@ -423,8 +423,6 @@ test.describe("GitAuth in the window", () => {
     }
   })
 
-  // The human's ruling 7c's note (2026-12-02): "we need a special error or
-  // similar when a git auth expires to tell the user what just happened".
   test("expiry: a sign-in whose token GitHub says expires says the login has expired or is about to, five minutes before, and the block that names it waits for it again", async ({
     launch,
   }, testInfo) => {

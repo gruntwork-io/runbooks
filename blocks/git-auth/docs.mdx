@@ -126,8 +126,6 @@ A `{ block }` source in `detectCredentials` names its block as written.
 
 ### The provider from a form
 
-{/* The human's ruling 5 (2026-12-02): "Let GitAuth take its provider from an input? A. Port it". */}
-
 `provider` can be one value too, and nothing else, so a runbook asks "GitHub or GitLab?" once, and the block signs in to the answer:
 
 `````mdx
@@ -389,8 +387,8 @@ A test step's `env_prefix` has the block look in the environment under that pref
 - `methods` chooses the tabs the block shows. Earlier versions showed every method the provider had.
 - A request to GitHub or GitLab follows a redirect only within its own `https://` origin, at most 5 times, and a request to an `http://` instance follows none, so a token goes nowhere else. A `host` or `instanceUrl` that redirected to another host, or from `http://` to `https://`, now fails naming both: set the host it redirects to.
 - A GitLab `host` or `instanceUrl` that isn't one is a configuration error. It was `gitlab.com`, with no error.
-- A GitLab `instanceUrl` or `host` over `http://` is a configuration error unless the block sets `allowPlainHttp`. The token went to it unencrypted with no opt-in. See [Hosts](#hosts). {/* The human's ruling 10 (2026-12-02): "Plain-http GitLab instances: Refuse http:// unless the runbook explicitly opts in". */}
-- A `{ block }` source whose `GITLAB_HOST` names an instance over `http://` gives no token, unless the block pins that instance with `instanceUrl` and `allowPlainHttp`, and an environment `GITLAB_HOST` over `http://` binds its token to no host. The source's token went to the instance unencrypted, and the environment's to `https://` there. See [Credential detection](#credential-detection). {/* The human's ruling 10 (2026-12-02): "Plain-http GitLab instances: Refuse http:// unless the runbook explicitly opts in". */}
+- A GitLab `instanceUrl` or `host` over `http://` is a configuration error unless the block sets `allowPlainHttp`. The token went to it unencrypted with no opt-in. See [Hosts](#hosts).
+- A `{ block }` source whose `GITLAB_HOST` names an instance over `http://` gives no token, unless the block pins that instance with `instanceUrl` and `allowPlainHttp`, and an environment `GITLAB_HOST` over `http://` binds its token to no host. The source's token went to the instance unencrypted, and the environment's to `https://` there. See [Credential detection](#credential-detection).
 - A `host` or `instanceUrl` the URL parser reads as another host, such as a number, or over DNS's length limits, is a configuration error. See [Hosts](#hosts).
 - The `'cli'` source runs gh or glab, and finds nothing when neither is installed. It no longer reads their configuration files for a token. A token glab renews isn't followed: when it expires, the user signs in again.
 - The CA file glab's configuration names in a host's `ca_cert` is no longer trusted. Add the CA with **Custom CA Certificate…**. See [Custom CA certificates](/security/custom-ca-certificates/).
@@ -404,6 +402,6 @@ A test step's `env_prefix` has the block look in the environment under that pref
   - `provider` or `hideProviderSelect` on GitHubAuth or GitLabAuth, which set them. They were ignored.
   - `instanceUrl` with `provider="github"`. It was ignored.
   - A `defaultTab` that is neither `"oauth"` nor `"pat"`, such as `"PAT"`. The block opened on its default method. One that reads a value is checked once filled, and fails the block.
-- A token whose expiry the host gives reaches no run in the five minutes before it expires, and the block asks the user to sign in again. A run that starts before the block has moved fails, saying the login has expired or is about to, with a link to the block. Runs got it until the user signed in again, even once it had expired, and failed with what the host said. See [Expiring tokens](#expiring-tokens). {/* The human's ruling 7c's note (2026-12-02): "we need a special error or similar when a git auth expires to tell the user what just happened". */}
+- A token whose expiry the host gives reaches no run in the five minutes before it expires, and the block asks the user to sign in again. A run that starts before the block has moved fails, saying the login has expired or is about to, with a link to the block. Runs got it until the user signed in again, even once it had expired, and failed with what the host said. See [Expiring tokens](#expiring-tokens).
 - A GitClone of a private `github.com` or `gitlab.com` repository needs the GitAuth block named in its `gitAuthId` or `envFrom`. It used the session's token with neither.
 - A certificate error is the block's message, which says whether adding a CA certificate fixes it and where to add one, then quotes the error. It was a card headed **Invalid certificate chain** or **Server certificate problem**. See [Certificate errors](#certificate-errors).

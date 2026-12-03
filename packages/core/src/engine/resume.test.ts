@@ -798,7 +798,7 @@ describe("resuming a session", () => {
     expect(resumed.check).toEqual({ _tag: "Done", outcome: "success" })
   })
 
-  it("keeps the values of a session an older version saved and drops its runs (open decision 6)", async () => {
+  it("keeps the values of a session an older version saved and drops its runs", async () => {
     const on = machine(FORM_AND_DEPLOY)
     await start(on, fillAndDeploy)
     for (const row of on.database.events()) on.database.put({ ...row, version: 0 })
@@ -1315,8 +1315,8 @@ describe("resuming a session", () => {
     expect(resumed).toEqual(before)
   })
 
-  // The human's ruling 9 (2026-12-02): "GitPullRequest's base branch when
-  // Base Branch is empty: Today's: the checked-out branch", resumed too.
+  // A GitPullRequest's empty Base Branch is the branch its clone checked out,
+  // as in today's app, resumed too.
   it("brings back the branch a done run said its repository is on", async () => {
     const on = machine('<Branched id="repo" url="https://example.com/acme/infra.git" />')
     await start(
@@ -1429,7 +1429,7 @@ describe("resuming a session", () => {
     expect(await start(reset, statuses)).toEqual([{ _tag: "Idle" }, { _tag: "Idle" }])
   })
 
-  it("starts a session of its own for a runbook open already (open decision 18), and resumes the one closed last", async () => {
+  it("starts a session of its own for a runbook open already, and resumes the one closed last", async () => {
     const on = machine(FORM_AND_DEPLOY)
     const ids = await start(
       on,
@@ -2674,7 +2674,7 @@ describe("resuming a credential", () => {
     expect(log.filter(({ event }) => event._tag === "CredentialStartedOver")).toEqual([])
   })
 
-  it("brings back with no click a login the person confirmed for a block that pins nothing (open decision 7)", async () => {
+  it("brings back with no click a login the person confirmed for a block that pins nothing", async () => {
     const on = machine('<CloudLogin id="cloud" />')
     await start(
       on,

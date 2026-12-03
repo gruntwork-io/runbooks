@@ -6,10 +6,9 @@
  * so a plugin that writes there, and one that only checks it is there,
  * both find it owner-only.
  *
- * Built on open decision 15 (Windows) as "leave it as it is": Windows
- * keeps no permission bits, so there a directory or file counts as
- * owner-only, and the plugins set no ACLs either. Were Windows supported,
- * the check would read the ACL instead.
+ * Windows is left as it is: it keeps no permission bits, so there a
+ * directory or file counts as owner-only, and the plugins set no ACLs
+ * either. Were Windows supported, the check would read the ACL instead.
  */
 import { createHash } from "node:crypto"
 import path from "node:path"

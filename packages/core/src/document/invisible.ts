@@ -1,10 +1,10 @@
 /**
  * The characters a reader doesn't see, or that change how the text around
  * them reads, so the text a person reads is not the text that runs
- * (Trojan Source, CVE-2021-42574). One rule, ruled 2026-11-30, for the
- * repo's own scan (scripts/source/invisible-characters.test.ts), a next run's
- * scripts (`InvisibleCharacter` in the protocol, which a window marks
- * with this rule too) and a sign-in error's words (gitAuth/live.ts):
+ * (Trojan Source, CVE-2021-42574). One rule for the repo's own scan
+ * (scripts/source/invisible-characters.test.ts), a next run's scripts
+ * (`InvisibleCharacter` in the protocol, which a window marks with this
+ * rule too) and a sign-in error's words (gitAuth/live.ts):
  *
  * - Each format character (`\p{Cf}`): zero-width characters, the
  *   zero-width non-joiner Persian and Indic text use, direction marks, bidi

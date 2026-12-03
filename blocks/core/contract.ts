@@ -156,7 +156,7 @@ export type BlockId = typeof BlockId.Type
  * none, or a blank one, the block is a configuration error, and `hint` says
  * what to write, such as `name the chapter, such as title="Deploy"`. Chapter
  * names a page with it, and each block that gives a default title in today's
- * app requires one in its place (the human's ruling, 2026-11-29).
+ * app requires one in its place, as no block can default a shared prop.
  */
 export const requiredTitle = (hint: string) =>
   Schema.String.check(
@@ -733,9 +733,9 @@ export type TaskEvent<K extends string, F = never> =
 const WARNING_EXIT_CODE = 2
 
 /**
- * The exit-code table, the one for every task that runs a process (ruled
- * 2026-11-23). A process task ends its run's stream with this, given the
- * process's exit code; the engine then publishes or withdraws.
+ * The exit-code table, the one for every task that runs a process. A
+ * process task ends its run's stream with this, given the process's exit
+ * code; the engine then publishes or withdraws.
  *
  * | Exit  | Status  | Outputs and env | Satisfies `dependsOn` and `envFrom` |
  * | 0     | success | published       | yes |

@@ -794,11 +794,8 @@ function failure(error: Failure, kept: boolean, onPage: ReadonlySet<string>): Re
 
 /**
  * A run that failed for `credential.block`'s credential, with a link to that
- * block. The human's ruling 7c's note (2026-12-02): "we need a special error
- * or similar when a git auth expires to tell the user what just happened.
- * Also, clone/push blocks need the ability to click a link to go to the
- * gitauth block that it relies on if it errors". The run's words, which
- * say what happened for every kind (an expired login's are the engine's,
+ * block, where the person signs in again. The run's words, which say what
+ * happened for every kind (an expired login's are the engine's,
  * `credentialFailed`), then the link.
  */
 function credentialFailure(

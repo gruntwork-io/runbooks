@@ -260,10 +260,9 @@ export function statusOf(state: CredentialState): BlockStatus {
 }
 
 /**
- * Open decision 7: a detected login is used with no click when the block
- * pins what it should match, and waits in `Found` for confirmation when the
- * block pins nothing. Ruling "always confirm" makes this `true`; "never
- * confirm" makes it `false`.
+ * A detected login is used with no click when the block pins what it should
+ * match, as the pins check it, and waits in `Found` for confirmation when
+ * the block pins nothing, as then any login matches.
  */
 export function confirmsDetected(request: Pick<CredentialRequest, "pins">): boolean {
   return Object.keys(request.pins).length === 0

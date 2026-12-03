@@ -128,8 +128,8 @@ describe("GitAuth's request", () => {
     expect(request(props({ oauthScopes: [] })).settings.oauthScopes).toBeUndefined()
   })
 
-  // The human's ruling 8 (2026-12-02): "What a string oauthClientId means:
-  // Today's: for its host, or github.com".
+  // A string oauthClientId means what it does in today's app: the OAuth app
+  // for the host the block pins, or for github.com when it pins none.
   it("gives the provider a string OAuth app for the host the block pins, normalized", () => {
     const pinned = request(
       props({ host: "https://GHES.example.com/", oauthClientId: " Iv1.ghes " }),
@@ -445,8 +445,8 @@ describe("GitAuth's props, as the parser reports them", () => {
     expect(errors[2]?.message).toContain('set provider="gitlab"')
   })
 
-  // The human's ruling 10 (2026-12-02): "Plain-http GitLab instances:
-  // Refuse http:// unless the runbook explicitly opts in".
+  // An instance over http:// would get the token unencrypted, so the runbook
+  // has to opt in.
   it("refuses a GitLab instance over http:// at its prop, naming allowPlainHttp, unless the block sets it", () => {
     const errors = errorsIn(
       '<GitLabAuth id="a" title="t" instanceUrl="http://gitlab.corp.example" />',
@@ -697,8 +697,6 @@ describe("GitAuth's props, as the parser reports them", () => {
     }
   })
 
-  // The human's ruling 5 (2026-12-02): "Let GitAuth take its provider
-  // from an input? A. Port it".
   it("takes a provider that reads a value, checked once filled, and refuses any other, naming it", () => {
     const errors = errorsIn(
       FORM,
@@ -930,8 +928,8 @@ describe("an agent at GitAuth's host level, through the engine and the git provi
   })
 })
 
-// The human's ruling 5 (2026-12-02): "Let GitAuth take its provider from
-// an input? A. Port it".
+// Today's app takes GitAuth's provider from a form's input, so the rebuild
+// does too.
 describe("GitAuth's provider from a value", () => {
   const READS = { provider: "{{ .inputs.GitProvider }}", hideProviderSelect: true }
   /** Its props as the engine fills them, `GitProvider` answered with `answer`, or not at all. */

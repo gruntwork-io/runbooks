@@ -15,14 +15,13 @@
  *   it, and takes only CheckAgain, which starts the walk over. A source
  *   whose login the provider refuses is passed over too, and the first
  *   refusal is why the block is signed out if no later source has a login.
- *   A login that lacks what the block requires is passed over as well,
- *   for a later source's that meets it (the human, 2026-11-28: "cycle
- *   credentials if possible"). If none does, the first such login is why
- *   the block is RequirementNotMet, over any refusal.
- *   Once the walk ends, a later run of a source's block changes nothing.
- * - Open decision 7: a login detected for a block that pins nothing waits
- *   in Found for the person; one detected for a block that pins its
- *   targets is used with no click if they match. Confirmed, it is
+ *   A login that lacks what the block requires is passed over as well, for a
+ *   later source's that meets it. If none does, the first such login is why
+ *   the block is RequirementNotMet, over any refusal. Once the walk ends, a
+ *   later run of a source's block changes nothing.
+ * - A login detected for a block that pins nothing waits in Found for the
+ *   person, as any login would match; one detected for a block that pins
+ *   its targets is used with no click if they match. Confirmed, it is
  *   Confirming while the provider checks it. Cancel there starts detection
  *   over, at Detecting, as CheckAgain does: stopping the check can stop a
  *   plugin that held the found login. Ready always means every pinned

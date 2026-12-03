@@ -1833,8 +1833,8 @@ describe("a clone", () => {
   })
 })
 
-// The human's ruling 9 (2026-12-02): "GitPullRequest's base branch when
-// Base Branch is empty: Today's: the checked-out branch".
+// A GitPullRequest's empty Base Branch is the branch its GitClone checked
+// out, as in today's app.
 describe("the branch a GitClone checked out", () => {
   /** The branch each of `clones`, run in turn, gave `<Reads>`, which names its repository. */
   const branchesOf = (clones: ReadonlyArray<string>, world: World, local = false) => {
@@ -2423,8 +2423,6 @@ describe("adopting a checkout", () => {
     }
   })
 
-  // The human's ruling 11 (2026-12-02): "Adopt Checkout refuses Ubuntu
-  // 24.04's git B. Clone with --no-local and drop the version check".
   it("takes any git that honours safe.bareRepository, Ubuntu 24.04's 2.43.0 among them, as every use of a checkout on disk does, and refuses an older one before any git looks at the checkout", async () => {
     /** Whether a run whose git says `said`, and exits `exit`, adopts: Done, or the failure's message. */
     const adoptsWith = async (said: string, exit = 0) => {

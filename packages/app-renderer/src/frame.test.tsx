@@ -477,8 +477,8 @@ describe("a block's frame, as the engine has the block", () => {
     )
   })
 
-  // The human's ruling on #1571 (2026-12-01): a cancelled rerun of a done
-  // block is no longer done, and nothing is known of what it changed.
+  // A cancelled rerun of a done block is no longer done, and nothing is known
+  // of what it changed.
   it("says a block cancelled after a done run still gives that run's outputs to the blocks that read it, and may have changed things", () => {
     const cancelled = { _tag: "Failed", error: { _tag: "TaskCancelled" } }
     const shown = (fields: Record<string, unknown>) =>
@@ -910,8 +910,6 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown).not.toContain("Cancel producer")
   })
 
-  // The human's ruling 7c's note (2026-12-02): a run that failed for its
-  // sign-in says what happened, and links to the block it relies on.
   it("says a run failed for an expired login in the engine's words, and links to the block to sign in again at", () => {
     const shown = page(
       followingViews(

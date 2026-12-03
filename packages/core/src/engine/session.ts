@@ -2460,8 +2460,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * The first form the block reads that its readers get as it starts, not
    * yet Submitted, as what an agent's run waits for: the agent set or saw
    * values the run would not get. A person's runs with the starting values,
-   * as today's app does (H1); the human ruled an agent's refused
-   * (2026-11-28).
+   * as today's app does; an agent's is refused.
    */
   const unsubmittedFor = (
     slot: Slot,

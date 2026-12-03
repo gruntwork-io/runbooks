@@ -153,8 +153,7 @@ describe("runbooks mcp, headless", () => {
     }
   })
 
-  // The human's ruling 13 (2026-12-02): "A. Keep: one answer approves | Note: If run in headless
-  // mode- there doesn't need to be a confirmation here." Headless asks none, and says so.
+  // Headless, no person is there to confirm, so it asks none, and says so.
   it("tells the agent no window is open: nothing awaits approval, and it answers a folder's question itself", async () => {
     const transport = new StdioClientTransport({
       command: process.execPath,

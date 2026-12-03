@@ -132,8 +132,8 @@ describe("a run that does not end", () => {
     )
   })
 
-  // The human's ruling on #1571 (2026-12-01): a cancelled rerun of a done
-  // block is no longer done, but a block that reads its outputs still can.
+  // A cancelled rerun of a done block is no longer done, but a block that
+  // reads its outputs still can.
   it("publishes none of what it wrote when it is stopped, and after a done run keeps only that run's outputs", async () => {
     await withSession(runbookOf('["never", 0, "never"]'), (rb) =>
       Effect.gen(function* () {

@@ -73,7 +73,7 @@ export const scriptProps = {
         "A script file, relative to the runbook's folder, such as `scripts/deploy.sh`. A path that leaves the folder, such as `../deploy.sh`, is a configuration error. Write `command` or `path`, not both.",
     }),
   ),
-  /** The outputs the script writes to `$RUNBOOK_OUTPUT` (open decision 8). */
+  /** The outputs the script writes to `$RUNBOOK_OUTPUT`, the only ones the engine keeps. */
   outputs: Schema.optionalKey(
     Schema.Array(
       Schema.String.check(

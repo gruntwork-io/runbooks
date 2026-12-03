@@ -332,7 +332,8 @@ describe("the MCP tools", () => {
     })
   })
 
-  // The human's ruling 13 (2026-12-02), verbatim: "Your answer to GitClone's folder question approves an agent's run A. Keep: one answer approves | Note: If run in headless mode- there doesn't need to be a confirmation here. Does it make sense to simplify the contract to skip the approval?"
+  // Beside the window, the person's answer to GitClone's folder question approves the agent's run.
+  // Headless, no person is there to confirm, so the agent answers it itself.
   it("says where no window is open that nothing awaits approval and the agent answers a folder's question itself, and beside the window that the person answers there, with the same tools either way", async () => {
     const listed = async (where: ToolsServed) => {
       let said = {
@@ -799,8 +800,8 @@ describe("the MCP tools", () => {
     })
   })
 
-  // The human's ruling on #1571 (2026-12-01): a cancelled rerun of a done
-  // block is no longer done, but a block that reads its outputs still can.
+  // A cancelled rerun of a done block is no longer done, but a block that
+  // reads its outputs still can.
   it("shows a cancelled rerun as Cancelled, with the outputs of the done run before it, a sensitive one Hidden, which only a block that reads them runs with", async () => {
     againRuns = 0
     await withTools({ agentAccess: true, confirmAgentRuns: false }, async ({ mcp, person }) => {

@@ -203,7 +203,7 @@ describe("GitLabHttpClient bounds", () => {
     expect(pages).toBeLessThan(needed + 5)
   })
 
-  // The human's ruling: a whole list has 2 minutes, on top of each request's 30 seconds.
+  // A whole list has 2 minutes, on top of each request's 30 seconds.
   describe("a list's FORGE_HTTP.listMillis", () => {
     const pageNumber = (url: string) => Number(new URL(url).searchParams.get("page"))
 
@@ -672,8 +672,8 @@ describe("GitLabHttpClient.createPullRequest", () => {
   })
 })
 
-// The human's ruling 4 (2026-12-02): "Adopt a pull request or merge
-// request that's already open? A. Port it".
+// Today's app takes the request already open from the branch, so the
+// rebuild does too.
 describe("GitLabHttpClient.findOpenPullRequest", () => {
   /** A merge request as GitLab lists one: open, from the project's runbook/123 into its main. */
   const mr = (over: Record<string, unknown> = {}) => ({
