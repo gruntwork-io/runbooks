@@ -28,6 +28,14 @@ export function suggestionFor(row: Row, label?: string): Suggestion {
   return { value, label: shown, ...(detail ? { detail } : {}) }
 }
 
+/**
+ * Whether a row's value is plain text, not a template. A form value with
+ * `{{ }}` in it is a linked value, rendered against every input at Generate,
+ * so a row whose value an API user can edit could read a secret input into
+ * the generated files. Lookup data is data, so such a row isn't offered.
+ */
+export const hasLiteralValue = (row: Row): boolean => !text(row.value).includes("{{")
+
 /** Whether a row has a value containing what the user typed, ignoring case. */
 export function matchesQuery(row: Row, query: string): boolean {
   if (query === "") return true

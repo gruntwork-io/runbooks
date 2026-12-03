@@ -7,11 +7,15 @@ import { CodeBlock } from "../_shared/components/CodeBlock"
 import { BlockIdLabel } from "../_shared/components/BlockIdLabel"
 import { CompletionCheckbox } from "../_shared/components/CompletionCheckbox"
 import { useBlockCompletion } from "../_shared/hooks/useBlockCompletion"
+import { useBindingError } from "../_shared/hooks/useBindingError"
+import { lookupsError } from "../_shared/lib/lookupsError"
 import { useApiGetBoilerplateConfig } from "@/hooks/useApiGetBoilerplateConfig"
 import { useRunbookContext, useInputs, flattenInputs } from "@/contexts/useRunbook"
 import { buildBoilerplateInvocation } from "@/components/mdx/_shared/lib/instructionCommands"
 import { localOnlyValues, useSharedTemplateVars } from "./useSharedTemplateVars"
 import { useFormHistory } from "../_shared/hooks/useFormHistory"
+
+const NO_BINDING: Readonly<Record<string, string>> = {}
 
 interface TemplateInstructionProps {
   id: string
@@ -100,9 +104,19 @@ export function TemplateInstruction({
   )
 
   const { completed, toggle } = useBlockCompletion(id)
+  // The same checks as the interactive block, so a misdeclared or unbound form says so up front.
+  const declarationsError = lookupsError("<Template>", config?.lookups)
+  const bindingError = useBindingError(
+    config?.lookups,
+    auth ?? NO_BINDING,
+    "<Template>",
+    "its boilerplate.yml's",
+  )
 
   if (isLoading) return <LoadingDisplay message="Loading template configuration..." />
   if (error) return <ErrorDisplay error={error} />
+  const lookupProblem = declarationsError ?? bindingError
+  if (lookupProblem) return <ErrorDisplay error={lookupProblem} issueId={id} />
 
   return (
     <div

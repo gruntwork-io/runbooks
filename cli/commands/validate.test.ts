@@ -1,8 +1,10 @@
 import { describe, expect, it } from "bun:test"
+import { Effect } from "effect"
+import { NodeFileSystemLive } from "../../src/layers/NodeFileSystem.ts"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-import { folderProblem, templateFile } from "./validate.ts"
+import { folderProblem, templateFile, validateDir } from "./validate.ts"
 
 const withDir = (test: (dir: string) => void) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "validate-"))
@@ -54,5 +56,24 @@ describe("templateFile", () => {
       fs.writeFileSync(path.join(dir, "boilerplate.yml"), "")
       expect(templateFile(dir)).toBe(path.join(dir, "boilerplate.yml"))
     })
+  })
+})
+
+describe("validateDir", () => {
+  const run = (dir: string) =>
+    Effect.runPromise(validateDir(dir).pipe(Effect.provide(NodeFileSystemLive)))
+
+  it("fails a template whose boilerplate.yml isn't valid YAML, or isn't a mapping", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "validate-"))
+    try {
+      fs.writeFileSync(path.join(dir, "boilerplate.yml"), "variables: [\n")
+      expect((await run(dir))[0]).toMatch(/boilerplate\.yml: isn't valid YAML/)
+      fs.writeFileSync(path.join(dir, "boilerplate.yml"), "- a\n- b\n")
+      expect((await run(dir))[0]).toMatch(/isn't a YAML mapping/)
+      fs.writeFileSync(path.join(dir, "boilerplate.yml"), "variables: []\n")
+      expect(await run(dir)).toEqual([])
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

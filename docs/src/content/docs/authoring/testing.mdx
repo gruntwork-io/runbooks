@@ -264,10 +264,11 @@ A test only needs to set the variables it cares about. Every other variable of a
 - Otherwise, the value its field shows before anyone touches it: `false` for a `bool` (an unchecked checkbox), and for a `list` with an `x-schema` (a fixed row of fields), one element per schema key, `false` for a `bool` element and `""` for any other.
 - Any other variable without a default stays unset, as it does in the form, so set it in the test if a block uses it.
 
-Set the variable in the test in these two cases, where the runner doesn't start it the way the form does:
+Set the variable in the test in these three cases, where the runner doesn't start it the way the form does:
 
 - The `<Inputs>` block gives it a value with `prefilledVariables`. The runner ignores that prop.
 - Its `default` is built from other variables, such as `"{{ .ProjectName }}-state"`. The app fills in the other variables' values, but the runner uses the text as written.
+- It has an `x-prefill`. The app fills it from a [lookup](/authoring/lookups/) as the signed-in account sees it; the runner doesn't sign in or send lookups, so it stays unset.
 
 When a `<Template>` imports a block with `inputsId` and both define a variable, the app shows that variable read-only with the imported block's value, so the test gives it that value too. For example, setting `config.Environment` also sets `vpc.Environment` for `<Template id="vpc" inputsId="config" />`. With several `inputsId`s, the last one that has a value wins.
 

@@ -7,6 +7,7 @@
 import { existsSync, statSync } from "node:fs"
 import * as path from "node:path"
 import type { Command } from "commander"
+import YAML from "yaml"
 import { Effect, Layer, ManagedRuntime } from "effect"
 import { NodeFileSystemLive } from "../../src/layers/NodeFileSystem.ts"
 import { FileSystem } from "../../src/services/FileSystem.ts"
@@ -83,16 +84,24 @@ export function folderProblem(dir: string): Problem | undefined {
 }
 
 /** Each problem in the folder, as a line to print: a template's when it has a template file, otherwise a module's. */
-const validateDir = (dir: string) =>
+export const validateDir = (dir: string) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem
     const boilerplate = templateFile(dir)
-    const text =
-      boilerplate === undefined
-        ? undefined
-        : yield* fs.readFile(boilerplate).pipe(Effect.orElseSucceed(() => undefined))
-    if (boilerplate !== undefined && text !== undefined) {
-      const lookups = yield* readFormLookups(text, boilerplate, shownPath(boilerplate))
+    if (boilerplate !== undefined) {
+      const label = shownPath(boilerplate)
+      const text = yield* fs.readFile(boilerplate).pipe(Effect.orElseSucceed(() => undefined))
+      if (text === undefined) return [`${label}: can't be read.`]
+      // readFormLookups leaves a file that isn't YAML to the config's own parse, which validate doesn't run.
+      try {
+        const doc: unknown = YAML.parse(text)
+        if (doc !== null && (typeof doc !== "object" || Array.isArray(doc))) {
+          return [`${label}: isn't a YAML mapping, such as one with variables:.`]
+        }
+      } catch (err) {
+        return [`${label}: isn't valid YAML: ${err instanceof Error ? err.message : String(err)}`]
+      }
+      const lookups = yield* readFormLookups(text, boilerplate, label)
       return [...(lookups?.problems ?? [])]
     }
     const declarations = yield* readModuleDeclarations(dir)
