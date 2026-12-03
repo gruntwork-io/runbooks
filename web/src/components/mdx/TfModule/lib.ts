@@ -5,7 +5,11 @@
 import type { BoilerplateConfig } from "@/types/boilerplateConfig"
 import { BoilerplateVariableType } from "@/types/boilerplateVariable"
 import { failedCheck, failedCount } from "../../../../../src/domain/tf-module/validations"
-import { renderRowTemplate, templateFields } from "../../../../../src/domain/tf-module/rowTemplate"
+import {
+  renderRowTemplate,
+  rowTemplateError,
+  templateFields,
+} from "../../../../../src/domain/tf-module/rowTemplate"
 import type {
   TfModuleInputKind,
   TfModuleSpec,
@@ -262,11 +266,26 @@ export function registryConfig(spec: TfModuleSpec): BoilerplateConfig {
   }
 }
 
-/** Where the code goes in the repository: the block's `path`, a template over its inputs, or its id. */
+/**
+ * The block's `path` as the row-template syntax reads it: `{{ .inputs.name }}`,
+ * as other blocks' props write an input, is `{{ .name }}`.
+ */
+const pathTemplate = (template: string) =>
+  template.replace(/\{\{(-?\s*(?:if\s+)?)\.inputs\./g, "{{$1.")
+
+/** What's wrong with the block's `path` template, if anything. */
+export function pathError(template: string | undefined): string | undefined {
+  return template === undefined ? undefined : rowTemplateError(pathTemplate(template))
+}
+
+/**
+ * Where the code goes in the repository: the block's `path`, a template over
+ * its inputs (`{{ .name }}` or `{{ .inputs.name }}`), or its id.
+ */
 export function unitPath(
   template: string | undefined,
   blockId: string,
   values: Record<string, unknown>,
 ): string {
-  return template ? renderRowTemplate(template, values).trim() : blockId
+  return template ? renderRowTemplate(pathTemplate(template), values).trim() : blockId
 }
