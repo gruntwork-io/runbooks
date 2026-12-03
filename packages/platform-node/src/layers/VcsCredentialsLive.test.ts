@@ -1,6 +1,10 @@
-import { describe, it, expect, setSystemTime, afterEach, spyOn } from "bun:test"
+import { describe, it, expect, expectTypeOf, setSystemTime, afterEach, spyOn } from "bun:test"
 import { Effect, Layer, ManagedRuntime } from "effect"
-import { VcsCredentials, type VcsCredentialsShape } from "@runbooks/core/services/VcsCredentials"
+import {
+  type DetectionResult,
+  VcsCredentials,
+  type VcsCredentialsShape,
+} from "@runbooks/core/services/VcsCredentials"
 import { VcsCredentialsLive } from "./VcsCredentialsLive.ts"
 import { makeGitLabHttpClient } from "./GitLabHttpClient.ts"
 import { GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
@@ -121,6 +125,62 @@ describe("VcsCredentialsLive — detection leg outcomes", () => {
     const result = await harness.use((vcs) => vcs.detectGitHubCli("github.com"))
     expect(result.outcome).toBe("absent")
     expect(result.warnings).toEqual([])
+  })
+})
+
+describe("VcsCredentialsLive — what each outcome holds", () => {
+  /** The GitHub env leg for github.com, its token validated as `validateToken` answers. */
+  const envLeg = (validateToken: GitHubClientShape["validateToken"]) =>
+    makeHarness({ env: { GITHUB_TOKEN: "ghp_env" }, github: { validateToken } }).use((vcs) =>
+      vcs.detectGitHubEnv("github.com"),
+    )
+  const found = { token: "ghp_env", source: "env", envVar: "GITHUB_TOKEN" } as const
+
+  it("gives each outcome only its own fields", async () => {
+    const absent = await makeHarness().use((vcs) => vcs.detectGitHubEnv("github.com"))
+    expect(absent).toEqual({ outcome: "absent" })
+    expect(await envLeg(() => Effect.succeed({ user: OCTOCAT, scopes: ["repo"] }))).toEqual({
+      outcome: "valid",
+      ...found,
+      user: OCTOCAT,
+      scopes: ["repo"],
+    })
+    expect(
+      await envLeg(() => Effect.fail(new GitHubApiError({ status: 0, message: "fetch failed" }))),
+    ).toEqual({
+      outcome: "unreachable",
+      ...found,
+      errorKind: "tls",
+      status: 0,
+      error: "fetch failed",
+    })
+    expect(
+      await envLeg(() =>
+        Effect.fail(new GitHubApiError({ status: 401, message: "Bad credentials" })),
+      ),
+    ).toEqual({
+      outcome: "invalid",
+      ...found,
+      status: 401,
+      error: "Bad credentials",
+      warnings: ["GITHUB_TOKEN is not valid for github.com"],
+    })
+  })
+
+  it("types each outcome with only its own fields", () => {
+    type Of<O extends DetectionResult["outcome"]> = keyof Extract<
+      DetectionResult,
+      { readonly outcome: O }
+    >
+    type Found = "token" | "source" | "envVar" | "divergenceHint"
+    expectTypeOf<Of<"absent">>().toEqualTypeOf<"outcome" | "hint">()
+    expectTypeOf<Of<"valid">>().toEqualTypeOf<"outcome" | Found | "user" | "scopes" | "expiresAt">()
+    expectTypeOf<Of<"unreachable">>().toEqualTypeOf<
+      "outcome" | Found | "errorKind" | "status" | "error"
+    >()
+    expectTypeOf<Of<"invalid">>().toEqualTypeOf<
+      "outcome" | Found | "status" | "error" | "warnings"
+    >()
   })
 })
 
