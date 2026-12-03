@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertTriangle,
   CheckCircle,
@@ -35,6 +35,7 @@ import {
   unmetMergeCondition,
 } from "@/components/mdx/GitPullRequest/mergeConditions"
 import { useAgentBlock } from "@/contexts/useAgentBridge"
+import { BlockRunsContext, type BlockRunStatus } from "@/contexts/BlockRunsContext.types"
 import { useComponentIdRegistry } from "@/contexts/ComponentIdRegistry"
 import { useErrorReporting } from "@/contexts/useErrorReporting"
 import { useGitWorkTree } from "@/contexts/useGitWorkTree"
@@ -270,6 +271,24 @@ function GitCommitPush({
     ),
     ...(merged ? ["The pull request is merged"] : []),
   ]
+  // Blocks that name this one in `dependsOn`, such as a <Finish>, wait until
+  // it's done: its pull request merged, when the block can merge it, or else
+  // its files pushed.
+  const blockRuns = useContext(BlockRunsContext)
+  const runStatus: BlockRunStatus = commitPush.running
+    ? "running"
+    : commitPush.error
+      ? "fail"
+      : (mergeEnabled ? merged : pushed !== undefined)
+        ? "success"
+        : "pending"
+  const registerRun = blockRuns?.registerBlock
+  const reportRun = blockRuns?.reportRun
+  useEffect(() => registerRun?.(id, { stop: () => {} }), [registerRun, id])
+  useEffect(() => {
+    reportRun?.({ blockId: id, status: runStatus, exclusive: false })
+  }, [reportRun, id, runStatus])
+
   useAgentBlock(id, {
     type: "GitCommitPush",
     title,

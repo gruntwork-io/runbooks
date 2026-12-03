@@ -8,6 +8,7 @@ import {
   type PullRequestPlace,
 } from "@/contexts/ComponentIdRegistry"
 import { useRunbookContext } from "@/contexts/useRunbook"
+import { useBlockRuns } from "@/contexts/useBlockRuns"
 import type { WorkspaceFileChange } from "@/contexts/WorkspaceGitDataContext.types"
 import type { MergeState } from "../../../../../../src/domain/git/merge"
 import GitCommitPush from "../GitCommitPush"
@@ -300,5 +301,39 @@ describe("GitCommitPush", () => {
       await screen.findByText("The pull request is merged, so its branch takes no more pushes."),
     ).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Commit and push 2 files" })).toBeDisabled()
+  })
+
+  it("is done for blocks that depend on it once its pull request is merged", async () => {
+    mergeStates = [{ state: "merged", sha: "0123456789" }]
+    let status: string | undefined
+    function Probe() {
+      status = useBlockRuns().runs.commit?.status
+      return null
+    }
+    render(
+      <TestWrapper>
+        {[{ id: "live", kind: "GitClone" as const }, prBlock()].map((block) => (
+          <Fake key={block.id} {...block} />
+        ))}
+        <GitCommitPush id="commit" pullRequestId="pr" allowPullRequestMerge />
+        <Probe />
+      </TestWrapper>,
+    )
+    await waitFor(() => expect(status).toBe("success"))
+  })
+
+  it("is not done before it pushes", () => {
+    let status: string | undefined
+    function Probe() {
+      status = useBlockRuns().runs.commit?.status
+      return null
+    }
+    render(
+      <TestWrapper>
+        <GitCommitPush id="commit" />
+        <Probe />
+      </TestWrapper>,
+    )
+    expect(status).toBe("pending")
   })
 })
