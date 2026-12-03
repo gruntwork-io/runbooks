@@ -7,6 +7,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "bun:test"
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -21,6 +22,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { Schema } from "effect"
 import { TestReport } from "@runbooks/cli/contract"
+import { Platform } from "@runbooks/core/plugin/transport"
 import { cliFileName, compileCli, main, platformOf } from "./compile.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
@@ -31,6 +33,8 @@ if (HOST_PLATFORM._tag === "NotBuilt")
   throw new Error(`${HOST_PLATFORM.name} is no platform the app is built for.`)
 const PLATFORM = HOST_PLATFORM.platform
 const BOILERPLATE = process.platform === "win32" ? "boilerplate.exe" : "boilerplate"
+/** Every platform the app is built for. */
+const PLATFORMS = Platform.literals
 
 /** A packaged app's resources folder, in the test's temporary folder. */
 let resources = ""
@@ -234,8 +238,96 @@ describe("cli-build's script", () => {
   })
 
   it("names the compiled CLI runbooks-test, and runbooks-test.exe for Windows", () => {
-    expect(cliFileName("linux-amd64")).toBe("runbooks-test")
-    expect(cliFileName("darwin-arm64")).toBe("runbooks-test")
-    expect(cliFileName("windows-amd64")).toBe("runbooks-test.exe")
+    expect(
+      Object.fromEntries(PLATFORMS.map((platform) => [platform, cliFileName(platform)])),
+    ).toEqual({
+      "darwin-arm64": "runbooks-test",
+      "darwin-amd64": "runbooks-test",
+      "linux-arm64": "runbooks-test",
+      "linux-amd64": "runbooks-test",
+      "windows-amd64": "runbooks-test.exe",
+    })
+  })
+
+  // A stand-in for Bun, which records its arguments and exits with the code in its folder's `exit`.
+  let stand = ""
+  beforeAll(() => {
+    stand = realpathSync(mkdtempSync(path.join(tmpdir(), "cli-build-")))
+    writeFileSync(
+      path.join(stand, "bun"),
+      '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$(dirname "$0")/argv"\nexit "$(cat "$(dirname "$0")/exit")"\n',
+    )
+    chmodSync(path.join(stand, "bun"), 0o755)
+  })
+  afterAll(() => {
+    if (stand !== "") rmSync(stand, { recursive: true, force: true })
+  })
+
+  /** main with the stand-in for Bun, its root the stand-in's folder: its exit code, errors and Bun's arguments. */
+  const build = (argv: ReadonlyArray<string>, exitWith = "0") => {
+    const err: string[] = []
+    writeFileSync(path.join(stand, "exit"), exitWith)
+    const code = main(argv, {
+      root: stand,
+      bun: path.join(stand, "bun"),
+      host: HOST,
+      err: (line) => err.push(line),
+    })
+    const args = readFileSync(path.join(stand, "argv"), "utf8").trimEnd().split("\n")
+    return { code, err, args }
+  }
+
+  it("compiles for each platform with Bun's runtime for it, into resources/bin", () => {
+    const targets = PLATFORMS.map((platform) => {
+      const [os = "", arch = ""] = platform.split("-")
+      const { code, args } = build(["--os", os, "--arch", arch])
+      return {
+        platform,
+        code,
+        target: args.find((arg) => arg.startsWith("--target=")),
+        outfile: args.find((arg) => arg.startsWith("--outfile=")),
+      }
+    })
+    const outfile = (name: string) => `--outfile=${path.join(stand, "resources", "bin", name)}`
+    expect(targets).toEqual([
+      {
+        platform: "darwin-arm64",
+        code: 0,
+        target: "--target=bun-darwin-arm64",
+        outfile: outfile("runbooks-test"),
+      },
+      {
+        platform: "darwin-amd64",
+        code: 0,
+        target: "--target=bun-darwin-x64",
+        outfile: outfile("runbooks-test"),
+      },
+      {
+        platform: "linux-arm64",
+        code: 0,
+        target: "--target=bun-linux-arm64",
+        outfile: outfile("runbooks-test"),
+      },
+      {
+        platform: "linux-amd64",
+        code: 0,
+        target: "--target=bun-linux-x64",
+        outfile: outfile("runbooks-test"),
+      },
+      {
+        platform: "windows-amd64",
+        code: 0,
+        target: "--target=bun-windows-x64",
+        outfile: outfile("runbooks-test.exe"),
+      },
+    ])
+  })
+
+  it("exits 1 when bun build fails, naming the file it didn't compile", () => {
+    const { code, err } = build(["--os", "linux", "--arch", "amd64"], "3")
+    expect(code).toBe(1)
+    expect(err.join("\n")).toContain(
+      `bun build exited with 3: ${path.join(stand, "resources", "bin", "runbooks-test")} is not compiled.`,
+    )
   })
 })
