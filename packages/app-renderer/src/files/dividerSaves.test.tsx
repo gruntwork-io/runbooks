@@ -24,7 +24,9 @@ const { act, cleanup, fireEvent, render, screen } = await import("@testing-libra
 // main sent, then for the window's scheduled work. Each rule is a test.
 //
 // Main sends in order here. An answer and a `WatchSettings` chunk sent out
-// of order have a known counterexample, left to its own fix (an index row).
+// of order have a known counterexample, left to its own fix: the
+// "settings answer that reaches the window after a newer chunk" row of
+// .more9s/rebuild.md's Follow-ups owed.
 
 /** The seeds drawn: a failure names its seed, which draws its steps again. */
 const SEEDS = Array.from({ length: 200 }, (_, n) => n + 1)
