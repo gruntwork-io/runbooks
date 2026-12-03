@@ -513,6 +513,25 @@ describe("a block's preview", () => {
         template === "TWO" ? Effect.never : Effect.sync(() => fakeRender(template, variables)),
     )
   })
+
+  it("renders again for a block a reload puts at a place whose last block asked for the same render", async () => {
+    await withPreviews(
+      [snippet('id="a" file="x.txt"', "SAME"), snippet('id="b" file="x.txt"', "B")].join("\n\n"),
+      () =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* rb.previewOnce(0, isRendered("SAME"))
+          yield* rb.previewOnce(1, isRendered("B"))
+          // `a` goes, and `b`, now first, asks for what `a` asked for there.
+          yield* (yield* FileSystem).writeFile(RUNBOOK, snippet('id="b" file="x.txt"', "SAME"))
+          expect(yield* (yield* Engine).reloadRunbook(rb.session, "read")).toEqual({
+            _tag: "Reloaded",
+          })
+          expect(yield* rb.previewOnce(0, isRendered("SAME"))).toEqual(rendered("x.txt", "SAME"))
+        }),
+    )
+  })
 })
 
 describe("renderPreview", () => {
