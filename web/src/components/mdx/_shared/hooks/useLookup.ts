@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react"
 import { cleanIpcErrorMessage } from "@/lib/ipcError"
 import type { Row, Use } from "../../../../../../src/domain/lookups/types"
-import { matchesQuery } from "../lookupRows"
-import { useLookupEngineContext } from "../../_shared/hooks/useLookupEngine"
+import { hasLiteralValue, matchesQuery } from "../lib/lookupRows"
+import { useLookupEngineContext } from "./useLookupEngine"
 
 /** How long typing pauses before the lookup asks again. */
 const DEBOUNCE_MS = 200
@@ -60,7 +60,7 @@ export function useLookup(use: Use | undefined, query: string, active: boolean):
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [key, active])
 
-  const rows = answer?.rows ?? []
+  const rows = (answer?.rows ?? []).filter(hasLiteralValue)
   return {
     rows: sendsQuery ? rows : rows.filter((row) => matchesQuery(row, query)),
     error: answer?.error,

@@ -40,6 +40,12 @@ interface UseInputRegistrationOptions {
    * embedded Inputs), so the session's history has it as submitted throughout.
    */
   alwaysSubmitted: boolean
+  /**
+   * The values of the forms this one imports (`inputsId`), registered with its
+   * own, as a Template does, so a block reading this form can resolve the
+   * linked defaults that use them. The form's own values win a name both have.
+   */
+  importedValues?: Readonly<Record<string, unknown>>
 }
 
 interface UseInputRegistrationReturn {
@@ -75,6 +81,7 @@ export function useInputRegistration({
   validationError,
   extraError,
   alwaysSubmitted,
+  importedValues,
 }: UseInputRegistrationOptions): UseInputRegistrationReturn {
   // 1. ID registry
   const { isDuplicate, isNormalizedCollision, collidingId } = useComponentIdRegistry(
@@ -91,7 +98,22 @@ export function useInputRegistration({
   const { saved, noteValues } = useFormHistory(id)
   const [formState, setFormState] = useState<BoilerplateConfig | null>(null)
   const [hasSubmitted, setHasSubmitted] = useState(saved?.submitted ?? false)
-  const { registerInputs } = useRunbookContext()
+  const { registerInputs: registerOwn } = useRunbookContext()
+  // What was last registered, so the imported values can be registered again with it when they change.
+  const lastRegistered = useRef<
+    { data: Record<string, unknown>; config: BoilerplateConfig } | undefined
+  >(undefined)
+  const registerInputs = useCallback(
+    (blockId: string, data: Record<string, unknown>, config: BoilerplateConfig) => {
+      lastRegistered.current = { data, config }
+      registerOwn(blockId, { ...importedValues, ...data }, config)
+    },
+    [registerOwn, importedValues],
+  )
+  useEffect(() => {
+    const last = lastRegistered.current
+    if (last && importedValues) registerOwn(id, { ...importedValues, ...last.data }, last.config)
+  }, [id, importedValues, registerOwn])
 
   const hasSetFormState = useRef(false)
   useEffect(() => {
