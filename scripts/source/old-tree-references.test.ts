@@ -48,13 +48,6 @@ interface Allowed {
 
 /** The files that may name the old tree, the paths each may name, and why. */
 const ALLOWED: Readonly<Record<string, Allowed>> = {
-  "components.json": {
-    why: "shadcn's config, which writes UI components into web/.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "web/src/css/App.css": 1,
-    },
-  },
   "scripts/no-nested-node-modules.ts": {
     why: "Refuses a web/node_modules or cli/node_modules, which only the old tree's folders hold; package.json's scripts, the justfile and the old configs call it.",
     until: "6.5 PR2, build and CI",
@@ -87,39 +80,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     names: {
       "electron/e2e/**/*": 1,
       "test/**/*": 1,
-    },
-  },
-  "tsconfig.json": {
-    why: "References the old tree's projects, and maps shadcn's @/ to web/src.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "web/src/*": 1,
-      "web/tsconfig.json": 1,
-    },
-  },
-  "tsconfig.main.json": {
-    why: "The old app's main process project.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "electron/main/**/*": 1,
-      "electron/shared/**/*": 1,
-      "src/ini.d.ts": 1,
-      "src/node-crypto.d.ts": 1,
-    },
-  },
-  "tsconfig.preload.json": {
-    why: "The old app's preload project.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "electron/preload/**/*": 1,
-    },
-  },
-  "tsconfig.src.json": {
-    why: "The project of the old tree's src/ and cli/.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "cli/**/*": 1,
-      "src/**/*": 1,
     },
   },
   ".gitattributes": {
@@ -173,7 +133,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "electron/": 2,
       "src/": 2,
       "test/": 2,
-      "web/": 4,
+      "web/": 3,
     },
   },
   "docs/src/content/docs/development/workflow.md": {
