@@ -5054,6 +5054,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           moveTo(published, before, nextSlots, () => true)
           moveTo(statuses, before, nextSlots, () => true)
           moveTo(actionsLogged, before, nextSlots, () => true)
+          // Each block's preview goes with it to its new place and shows until its
+          // render ends. Every block renders again: a render running was asked for
+          // a place, which may be another block's now. A block with no id is not
+          // followed, and renders from nothing.
+          moveTo(previews, before, nextSlots, () => true)
+          moveTo(previewStarts, before, nextSlots, () => true)
+          previewAsked.clear()
           // What blocks hold is saved again, against the new runbook and its
           // files. Trust is only when a person chose this hash over one they
           // trusted or chose: after the watcher reloads, the hash saved stays
