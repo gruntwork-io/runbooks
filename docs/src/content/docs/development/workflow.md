@@ -65,7 +65,7 @@ To test one runbook, run `runbooks test` from source: `bun packages/cli/src/main
 just app-build
 ```
 
-Nothing packages the app yet, and the release workflow stops before it builds anything. Packaging returns with the packaging row (6.6) of the rebuild's index, `.more9s/rebuild.md`.
+Nothing packages the app yet, and the release workflow stops before it builds anything, until packaging is ported to the rebuilt app.
 
 ### Boilerplate pins
 
