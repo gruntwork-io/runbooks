@@ -8,7 +8,9 @@
  * Their fixtures are every folder of each block's own testdata, found when
  * this module loads, so a block or a fixture added is run with no list to
  * edit, and the baseline's own fixture of only step 3's blocks. Each folder
- * left out is named in `LEFT_OUT`, with why. A block is a folder under
+ * left out is named in `LEFT_OUT`, with why. What each of the three leaves
+ * out is here too (`AGENT_REFUSED`, `NOT_OVER_MCP`, `NOT_DRIVEN`), so
+ * step3Fixtures.test.ts checks each list names every fixture it must. A block is a folder under
  * blocks/ that holds a block.ts; blocks/index.test.ts checks those are the
  * registry's blocks, each with its docs.mdx and testdata.
  *
@@ -107,3 +109,99 @@ export const STEP_3_FIXTURES: ReadonlyArray<string> = [
   ...DEMOS,
   ...BLOCK_TESTDATA.filter((folder) => !Object.hasOwn(LEFT_OUT, folder)),
 ].map((folder) => `${folder}/runbook_test.yml`)
+
+/** How the window sees the fixtures of a block e2e/step-3-fixtures.spec.ts does not drive. */
+export interface NotDriven {
+  /** The spec, in e2e/, that opens the fixtures `opens` in the window. */
+  readonly spec: string
+  /** The block's fixtures `spec` opens, by their folders under its testdata. */
+  readonly opens: ReadonlyArray<string>
+  /** How `spec` drives them. */
+  readonly how: string
+  /** The block's other fixtures, each with why nothing opens it in the window. */
+  readonly unopened?: Readonly<Record<string, string>>
+}
+
+const NOT_OPENED_YET = "No spec opens it in the window yet."
+
+/**
+ * Blocks e2e/step-3-fixtures.spec.ts does not drive, by their folders
+ * under blocks/. The spec leaves their fixtures out; the test CLI runs
+ * them, and MCP all but those in NOT_OVER_MCP. A block not here is driven
+ * there by its class, so a new block is driven there or named here; one
+ * of a class the spec does not drive (its KINDS) fails its test. A
+ * fixture of a block here that is not in its `opens` or `unopened`, or a
+ * name in `opens` its spec does not hold as a string, fails
+ * step3Fixtures.test.ts and the spec.
+ */
+export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
+  chapter: {
+    spec: "chapter.spec.ts",
+    opens: ["chapters", "misconfigured"],
+    how: "chapter by chapter",
+  },
+  check: { spec: "check.spec.ts", opens: ["end-to-end", "waits"], how: "with the Check button" },
+  "dir-picker": {
+    spec: "dir-picker.spec.ts",
+    opens: ["misconfigured", "root-dir"],
+    how: "picking through the folder dropdowns",
+  },
+  finish: {
+    spec: "finish.spec.ts",
+    opens: ["end-to-end", "waits"],
+    how: "with the Finish button, and the session it finishes",
+  },
+  "git-auth": {
+    spec: "git-auth.spec.ts",
+    opens: ["detect", "misconfigured", "other-instance", "values"],
+    how: "in the app's dev mode, where a person signs the blocks in, and other-instance outside it, at GitHub's stand-in",
+    unopened: { prefixed: NOT_OPENED_YET, "provider-from-input": NOT_OPENED_YET },
+  },
+  "git-clone": {
+    spec: "git-clone.spec.ts",
+    opens: ["adopt", "end-to-end", "existing-folder", "untrusted-folders"],
+    how: "with a real git, and the trust prompt's words for a clone",
+    unopened: {
+      "credential-helper":
+        "It checks what git sends a host the run's token is not for, which the window does not show: blocks/git-clone/cli.test.ts runs it with a home whose git config names a credential helper that answers with GITHUB_TOKEN, and a host on 127.0.0.1 that answers 401 and keeps each Authorization header. What it checks, that git gets no token variable, is the block's run (blocks/git-clone/run.ts), which the app runs too.",
+    },
+  },
+  "git-pull-request": {
+    spec: "git-pull-request.spec.ts",
+    opens: ["end-to-end"],
+    how: "with a real git and a stand-in for GitHub's API",
+    unopened: {
+      "gitlab-merge-request":
+        "Its GitLabAuth signs in with a fake GITLAB_TOKEN, which the app would check with gitlab.com, and git-pull-request.spec.ts stands in for GitHub's API only: blocks/git-pull-request/cli.test.ts runs it through `runbooks test`, which takes the token at face value. MCP checks the token as the app does, so baseline/step3.ts keeps it from MCP (NOT_OVER_MCP).",
+    },
+  },
+  iframe: {
+    spec: "iframe.spec.ts",
+    opens: ["misconfigured", "pages", "picker"],
+    how: "where a frame's page sets its outputs, as no step here can",
+  },
+  prerequisites: {
+    spec: "prerequisites.spec.ts",
+    opens: ["end-to-end"],
+    how: "with the Check the tools button",
+  },
+  template: {
+    spec: "template.spec.ts",
+    opens: ["generate"],
+    how: "its form filled in and Generate clicked",
+    unopened: {
+      "linked-defaults":
+        "The window draws no field's `resolvedValue` or `unresolved` yet (Follow-ups owed, rows 3o and 3p), and a dropdown whose options wait as a text box: blocks/template/cli.test.ts runs it through `runbooks test`, and baseline/step3Fixtures.test.ts over MCP.",
+    },
+  },
+  "template-inline": {
+    spec: "template-inline.spec.ts",
+    opens: ["preview"],
+    how: "each file rendered once trusted and written only on Generate",
+    unopened: { misconfigured: NOT_OPENED_YET, values: NOT_OPENED_YET },
+  },
+}
+
+/** The block folder a fixture is in (blocks/<folder>/testdata/...), if any. */
+export const blockFolderOf = (fixture: string): string | undefined =>
+  /^blocks\/([^/]+)\//u.exec(fixture)?.[1]

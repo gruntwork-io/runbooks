@@ -56,7 +56,15 @@ import { TOOLS } from "@runbooks/platform-node/mcp/contract"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { unwrittenSkipMessage, unwrittenSkips } from "../scripts/test-files/skips.ts"
 import { RUNBOOKS_VERSION } from "../src/runbooks-version.ts"
-import { AGENT_REFUSED, BLOCK_TESTDATA, LEFT_OUT, NOT_OVER_MCP, STEP_3_FIXTURES } from "./step3.ts"
+import {
+  AGENT_REFUSED,
+  BLOCK_TESTDATA,
+  blockFolderOf,
+  LEFT_OUT,
+  NOT_DRIVEN,
+  NOT_OVER_MCP,
+  STEP_3_FIXTURES,
+} from "./step3.ts"
 
 const ROOT = path.resolve(import.meta.dir, "..")
 const MAIN = path.join(ROOT, "packages", "cli", "src", "main.ts")
@@ -120,6 +128,37 @@ describe("step 3's fixtures", () => {
         run: true,
         why: true,
       })
+  })
+
+  // Review of #1768, finding 1: provider-from-input was missing here, and
+  // only the e2e spec's own check, which runs in CI alone, saw it.
+  it("name each fixture of a block the window's spec does not drive: opened by its spec, or with why not", () => {
+    const fixturesOf = (block: string) =>
+      RUNBOOKS.filter((runbook) => blockFolderOf(runbook) === block)
+        .map((runbook) => path.basename(runbook))
+        .sort()
+    expect(
+      Object.fromEntries(
+        Object.entries(NOT_DRIVEN).map(([block, { opens, unopened }]) => [
+          block,
+          [...opens, ...Object.keys(unopened ?? {})].sort(),
+        ]),
+      ),
+    ).toEqual(
+      Object.fromEntries(Object.keys(NOT_DRIVEN).map((block) => [block, fixturesOf(block)])),
+    )
+    const unnamed = Object.entries(NOT_DRIVEN).flatMap(([block, { spec, opens, unopened }]) => {
+      const text = nodeFs.readFileSync(path.join(ROOT, "e2e", spec), "utf8")
+      return [
+        ...opens
+          .filter((name) => !text.includes(JSON.stringify(name)))
+          .map((name) => `e2e/${spec} does not open blocks/${block}/testdata/${name}`),
+        ...Object.entries(unopened ?? {})
+          .filter(([, why]) => why.length === 0)
+          .map(([name]) => `blocks/${block}/testdata/${name} is unopened with no why`),
+      ]
+    })
+    expect(unnamed).toEqual([])
   })
 
   it("expect an agent refused only in test cases they run", () => {
