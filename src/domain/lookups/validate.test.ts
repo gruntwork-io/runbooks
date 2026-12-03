@@ -110,7 +110,7 @@ lookups:
       request: { url: https://iam.amazonaws.com/ }
       fields: { value: id }
 `,
-      [],
+      [{ where: "variables.name.lookup", use: { from: "aws.x", with: { a: "1" } } }],
       ["name"],
     )
     expect(messages).toEqual([
@@ -119,6 +119,25 @@ lookups:
       expect.stringContaining(".inputs.missing isn't one of the form's inputs"),
       expect.stringContaining("aws.y has no field nope. Its fields are value"),
     ])
+  })
+
+  it("holds only the lookups a form reaches to its inputs", () => {
+    const yaml = `
+lookups:
+  aws:
+    auth: AwsAuth
+    used:
+      request: { url: "https://iam.amazonaws.com/?Action=ListRoles" }
+      fields: { value: id }
+    unused:
+      request: { url: "https://iam.amazonaws.com/?Action=ListRoles&G={{ .inputs.group }}" }
+      fields: { value: id }
+`
+    const use = { where: "variables.name.lookup", use: { from: "aws.used", with: {} } }
+    expect(problemsOf(yaml, [use], ["name"])).toEqual([])
+    expect(problemsOf(yaml, [{ ...use, use: { from: "aws.unused", with: {} } }], ["name"])).toEqual(
+      [expect.stringContaining(".inputs.group isn't one of the form's inputs")],
+    )
   })
 
   it("rejects lookups that chain in a circle", () => {
