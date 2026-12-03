@@ -143,21 +143,6 @@ export function resolveTag(
   return resolve(registry, tag, (chooser) => chooser.choose(written))
 }
 
-/**
- * The block a parsed block is (`BlockNode`), by its tag and the class the
- * parser recorded: a chooser's variant of that class. Everything after the
- * parser resolves a block by this, so only the parser reads the props as
- * written.
- */
-export function resolveNode(
-  registry: Registry,
-  node: { readonly tag: string; readonly class: BlockClass },
-): Resolved | undefined {
-  return resolve(registry, node.tag, (chooser) =>
-    chooser.variants.find((variant) => variant.class === node.class),
-  )
-}
-
 /** Every block `tag` may name: a block, an alias's block, or each of a chooser's variants. */
 export function blocksOf(registry: Registry, tag: string): ReadonlyArray<AnyBlock> {
   const entry = Object.hasOwn(registry, tag) ? registry[tag] : undefined
