@@ -771,7 +771,7 @@ export const gitAuth = defineCredential({
 })
 
 /** GitHubAuth: GitAuth for GitHub, its provider locked. */
-export const gitHubAuth: Alias<GitAuthProps> = {
+export const gitHubAuth: Alias<typeof GitAuthProps> = {
   name: "GitHubAuth",
   since: "0.4.1",
   of: "GitAuth",
@@ -779,7 +779,7 @@ export const gitHubAuth: Alias<GitAuthProps> = {
 }
 
 /** GitLabAuth: GitAuth for GitLab, its provider locked. */
-export const gitLabAuth: Alias<GitAuthProps> = {
+export const gitLabAuth: Alias<typeof GitAuthProps> = {
   name: "GitLabAuth",
   since: "0.17.0",
   of: "GitAuth",

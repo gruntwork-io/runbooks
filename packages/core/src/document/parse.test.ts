@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { createHash } from "node:crypto"
 import { Result, Schema } from "effect"
 import {
+  type Alias,
   BlockId,
   defineCredential,
   defineDisplay,
@@ -666,6 +667,76 @@ describe("parseRunbook", () => {
         tag: "Bash",
         block: "Run",
         props: { shell: "bash" },
+      })
+    })
+
+    describe("a value an alias locks that its block refuses", () => {
+      const Counted = Schema.Struct({
+        count: Schema.optionalKey(Schema.NumberFromString),
+        label: Schema.optionalKey(Schema.NonEmptyString),
+      })
+      const count = defineDisplay({
+        name: "Count",
+        since: "0.1.0",
+        class: "display",
+        props: Counted,
+        children: { kind: "none" },
+        references: {},
+        runbookFiles: () => [],
+        provides: [],
+        effects: [],
+      })
+      const lockedErrors = (locked: Readonly<Record<string, unknown>>) =>
+        configErrors(
+          parseRunbook(
+            "Some words.\n\n<CountThree />\n",
+            {
+              Count: count,
+              CountThree: { name: "CountThree", since: "0.1.0", of: "Count", locked },
+            },
+            { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+          ),
+        )
+
+      it("is the alias's fault, not the author's: the error names the alias, at its element", () => {
+        // `3` is `count` decoded, and the parser decodes a lock as written.
+        const found = lockedErrors({ count: 3 })
+        expect(found[0]?.message).toStartWith(
+          "<CountThree> sets `count` itself, to a value <Count> refuses: ",
+        )
+        expect(found[0]?.message).toEndWith("use <Count> and set `count` yourself.")
+        expect(
+          found.map((e) => [e.code, e.location.prop, e.location.span.start, e.received]),
+        ).toEqual([["badProp", "count", { line: 3, column: 1 }, "a number"]])
+      })
+
+      it("names the alias too for a lock its type takes, which only decoding refuses", () => {
+        const locked: Alias<typeof Counted>["locked"] = { label: "" }
+        const found = lockedErrors(locked)
+        expect(found[0]?.message).toStartWith(
+          "<CountThree> sets `label` itself, to a value <Count> refuses: ",
+        )
+        expect(found.map((e) => [e.code, e.location.prop, e.received])).toEqual([
+          ["badProp", "label", "text"],
+        ])
+      })
+
+      it("names the alias, not the author, when the author sets the prop too", () => {
+        const found = configErrors(
+          parseRunbook(
+            '<CountThree count="3" />\n',
+            {
+              Count: count,
+              CountThree: { name: "CountThree", since: "0.1.0", of: "Count", locked: { count: 3 } },
+            },
+            { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+          ),
+        )
+        expect(found.map((e) => [e.code, e.location.prop, e.location.span.start.column])).toEqual([
+          ["badProp", "count", 1],
+          ["lockedProp", "count", 13],
+        ])
+        expect(found[0]?.message).toStartWith("<CountThree> sets `count` itself, to a value")
       })
     })
 

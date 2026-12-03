@@ -40,15 +40,15 @@ export type Entry = AnyBlock | Alias<any> | AnyChooser
 /** MDX tag to entry. */
 export type Registry = { readonly [tag: string]: Entry }
 
-export const isAlias = (entry: Entry): entry is Alias<unknown> => "of" in entry
+export const isAlias = (entry: Entry): entry is Alias<Schema.Top> => "of" in entry
 
 export const isChooser = (entry: Entry): entry is AnyChooser => "variants" in entry
 
 /** The decoded props of a block or alias, or of any of a chooser's variants. */
 export type PropsOf<E> = E extends { readonly props: Schema.Codec<infer P, unknown> }
   ? P
-  : E extends Alias<infer P>
-    ? P
+  : E extends Alias<infer S>
+    ? S["Type"]
     : E extends { readonly variants: ReadonlyArray<infer V> }
       ? PropsOf<V>
       : never

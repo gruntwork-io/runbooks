@@ -1584,14 +1584,19 @@ export const defineCredential = <P, S extends keyof P & string = never>(
 
 /**
  * A second MDX tag for a block, with some props locked: GitHubAuth is GitAuth
- * with `provider="github"`. One registry line each.
+ * with `provider="github"`. One registry line each. `S` is the block's props
+ * schema.
  */
-export interface Alias<P> {
+export interface Alias<S extends Schema.Top> {
   readonly name: string
   readonly since: string
   readonly of: string
-  /** Props the alias sets. An author who sets one of them gets a configuration error. */
-  readonly locked: Partial<P>
+  /**
+   * Props the alias sets, as an author would write them: the parser adds
+   * them to the props as written and decodes them with the block's schema.
+   * An author who sets one of them gets a configuration error.
+   */
+  readonly locked: Partial<S["Encoded"]>
 }
 
 /** A block as a chooser names its variants: its name and class. */

@@ -94,7 +94,7 @@ const credential = (name: string, scope: string) =>
     instruction: () => [],
   })
 
-const alias = (name: string, of: string, locked: AnyProps): Alias<AnyProps> => ({
+const alias = (name: string, of: string, locked: AnyProps): Alias<typeof AnyProps> => ({
   name,
   since: "0.1.0",
   of,
