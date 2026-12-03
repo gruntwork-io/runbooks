@@ -367,6 +367,52 @@ describe("a sign-in step, as the engine answers", () => {
     expect(asked).toEqual([5])
   })
 
+  // While a closing session's last save is held, the engine still finds it:
+  // each look shows the block as of SessionClosed, and a read after that
+  // answers at once with no event (engine.test.ts, "ends an event stream
+  // asked for after SessionClosed, and a page after it does not wait").
+  const CLOSED = "Expected success, got idle: The session closed before the block started again."
+
+  /** A read that fails the step past the 10th, so a step that reads again and again fails at once. */
+  const atMostTen = (asked: Array<number | undefined>, read: CaseClient["ReadEvents"]) =>
+    ((payload) => {
+      asked.push(payload.after)
+      return asked.length > 10
+        ? Effect.die("ReadEvents was sent more than 10 times")
+        : read(payload)
+    }) satisfies CaseClient["ReadEvents"]
+
+  it("ends, saying the session closed, when it closes while the step waits for the block to start again", async () => {
+    let closed = false
+    const asked: Array<number | undefined> = []
+    const client = startingOverClient(
+      Effect.sync(() => (closed ? { ...startingOver, sequence: 6 } : startingOver)),
+      atMostTen(asked, ({ after }) => {
+        if ((after ?? 0) >= 6) return Effect.succeed(pageOf(after ?? 0))
+        closed = true
+        return Effect.succeed(pageOf(6, [6, { _tag: "SessionClosed" }]))
+      }),
+    )
+    const report = await caseReport(CLOUD, "cloud", client, still)
+    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
+      ["cloud", "idle", CLOSED],
+    ])
+    expect(asked).toEqual([5])
+  })
+
+  it("ends, saying the session closed, when the look that shows the block starting over came after it closed", async () => {
+    const asked: Array<number | undefined> = []
+    const client = startingOverClient(
+      Effect.succeed({ ...startingOver, sequence: 6 }),
+      atMostTen(asked, ({ after }) => Effect.succeed(pageOf(after ?? 0))),
+    )
+    const report = await caseReport(CLOUD, "cloud", client, still)
+    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
+      ["cloud", "idle", CLOSED],
+    ])
+    expect(asked).toEqual([6])
+  })
+
   it("did not run after 30 seconds of the block starting over, if the engine logs nothing that moves it", async () => {
     let now = 0
     // Each read waits out its time and finds no event.
