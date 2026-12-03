@@ -318,6 +318,18 @@ describe("workingDirOf", () => {
     })
     expect(await workingDirOf(download, unitDir)).toBe(path.join(download, hash(unitDir), "src"))
   })
+
+  // A source with a subfolder, such as git::…//modules/budget, runs OpenTofu in
+  // that subfolder of the copy, so a unit whose dependency isn't applied yet
+  // can still have its plan read without Terragrunt resolving that dependency.
+  it("finds the module's folder within the copy, for a source with a //subfolder", async () => {
+    const download = path.join(root, "download-subdir")
+    const unitDir = path.join(clone, "live/dev/.terragrunt-stack/budget")
+    fs.mkdirSync(unitDir, { recursive: true })
+    const module = path.join(download, hash(unitDir), "copy", "modules", "budget")
+    fs.mkdirSync(path.join(module, ".terraform"), { recursive: true })
+    expect(await workingDirOf(download, unitDir)).toBe(module)
+  })
 })
 
 const hasTofu = (() => {
