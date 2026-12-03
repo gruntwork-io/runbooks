@@ -9,19 +9,26 @@
  *   just gate-toy-block         (bun baseline/gate/toyBlock.ts run)
  *
  * `count` exits 1 if the patch adds more than two lines outside
- * blocks/toy/, naming each file it adds lines to.
+ * blocks/toy/, naming each file it adds lines to. It reads the whole
+ * patch's `git apply --numstat`, which needs no tree to apply to: the
+ * patch is the one record of the toy's lines.
  *
- * `run` applies the patch to the tree and, with the toy in it, runs the
- * typecheck, lint, format check, knip and the registry's tests; runs the
- * toy's fixtures through `runbooks test`, then through `runbooks mcp` as
- * an agent (baseline/step3Fixtures.test.ts); builds the app and drives
- * them in the window (e2e/step-3-fixtures.spec.ts). It then takes the
- * patch out again, so the tree is as it was, and exits 1 if any step
- * failed. A run killed before it took the patch out leaves the toy in;
- * the next run takes it out first. `--no-window` leaves out the build and
- * the window, for a machine where an e2e run would take the screen.
+ * `run` adds the toy to the tree: the patch's blocks/toy/ part, applied
+ * with `git apply --include`, and each line the patch adds to a registry
+ * file, appended to the end of that file (`registryLinesOf`), so the
+ * tree's own registry lines may be in any order and any number. With the
+ * toy in, it runs the typecheck, lint, format check, knip and the unit
+ * tests a block added must pass (`UNIT_TESTS`); runs the toy's fixtures
+ * through `runbooks test`, then through `runbooks mcp` as an agent
+ * (baseline/step3Fixtures.test.ts); builds the app and drives them in the
+ * window (e2e/step-3-fixtures.spec.ts). It then takes the folder and those
+ * lines out again, so the tree is as it was, byte for byte, and exits 1 if
+ * any step failed. A run killed before it took the toy out leaves it in,
+ * or part of it; the next run takes out what is there first. `--no-window`
+ * leaves out the build and the window, for a machine where an e2e run
+ * would take the screen.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { Schema } from "effect"
@@ -31,6 +38,21 @@ import { describeVerdict, testFilesOf, type Verdict, verdictOf, verdictPassed } 
 const ROOT = path.resolve(import.meta.dir, "../..")
 const PATCH = path.join(import.meta.dir, "toy-block.patch")
 const FOLDER = "blocks/toy/"
+
+/**
+ * The unit tests the gate runs with the toy in: the registry's, every
+ * script's (docs coverage, the site's pages, the import graph, the lint's
+ * rules, the test files' skips) and the frozen tags'. Not all of
+ * baseline/: its step3Fixtures.test.ts is what the CLI and MCP steps run
+ * for the toy, and its toyBlock.test.ts checks the patch against a tree
+ * without the toy.
+ */
+export const UNIT_TESTS = [
+  "blocks/index.test.ts",
+  "blocks/views.test.ts",
+  "scripts",
+  "baseline/baseline.test.ts",
+] as const
 
 /** The most lines a block may add outside its folder: its line in each of the registry's two files, the view map's only if it has a view. */
 export const REGISTRY_LINES = 2
@@ -291,25 +313,167 @@ function inTheWindow(fixtures: ReadonlyArray<string>, work: string): boolean {
   return ran && faults.length === 0
 }
 
-/** Takes the patch out if it is in the tree, and says whether the tree is then without it. */
-function takeOut(): boolean {
-  if (git("apply", "--reverse", "--check", PATCH).exitCode === 0) {
-    const out = git("apply", "--reverse", PATCH)
+/**
+ * A line the patch adds to a file outside the toy's folder: one of its
+ * registry lines.
+ */
+export interface RegistryLine {
+  readonly file: string
+  readonly line: string
+}
+
+/**
+ * The lines `patch` adds to files outside `folder`, each with its file, in
+ * the patch's order. The gate appends each to the end of its file, so a
+ * line's place in the patch's hunk, and the lines around it there, do not
+ * matter. A patch that removes or changes a line outside the folder can't
+ * be added that way, and throws.
+ */
+export function registryLinesOf(patch: string, folder: string): ReadonlyArray<RegistryLine> {
+  const lines: RegistryLine[] = []
+  let file: string | undefined
+  let inHunk = false
+  for (const text of patch.split("\n")) {
+    const header = /^diff --git a\/\S+ b\/(\S+)$/u.exec(text)
+    if (header) {
+      file = header[1]
+      inHunk = false
+    } else if (text.startsWith("@@")) inHunk = true
+    else if (inHunk && file !== undefined && !file.startsWith(folder)) {
+      if (text.startsWith("+")) lines.push({ file, line: text.slice(1) })
+      else if (text.startsWith("-"))
+        throw new Error(
+          `The patch removes a line of ${file}: it may only add lines outside ${folder}`,
+        )
+    }
+  }
+  return lines
+}
+
+/** `text`'s lines, each with its own line ending: "\r\n", "\n", or "" for a last line without one. */
+const linesOf = (text: string): ReadonlyArray<string> => (text === "" ? [] : text.split(/(?<=\n)/u))
+
+const withoutEnding = (line: string): string => line.replace(/\r?\n$/u, "")
+
+/**
+ * `text` with `line` as its last line, ended as the file's lines are
+ * ("\r\n" if any is), or `text` as it is if a line of it is `line` already.
+ * A file whose last line has no ending keeps it so: `line` goes after a
+ * new ending, and `withoutLine` takes both out.
+ */
+export function withLine(text: string, line: string): string {
+  const lines = linesOf(text)
+  if (lines.some((each) => withoutEnding(each) === line)) return text
+  const ending = text.includes("\r\n") ? "\r\n" : "\n"
+  const last = lines.at(-1)
+  return last === undefined || last.endsWith("\n")
+    ? `${text}${line}${ending}`
+    : `${text}${ending}${line}`
+}
+
+/**
+ * `text` without each line that is `line`, its ending with it. If the last
+ * line was `line` with no ending, the line before it loses the ending
+ * `withLine` gave it, so the file is again byte for byte as it was.
+ */
+export function withoutLine(text: string, line: string): string {
+  const lines = linesOf(text)
+  const kept = lines.filter((each) => withoutEnding(each) !== line)
+  if (kept.length === lines.length) return text
+  const joined = kept.join("")
+  return lines.at(-1) === line ? joined.replace(/\r?\n$/u, "") : joined
+}
+
+/** The toy's folder, its part of the patch, as `git apply` takes it. */
+const INCLUDE = `--include=${FOLDER}*`
+
+const gitIn = (root: string, ...args: ReadonlyArray<string>) =>
+  Bun.spawnSync(["git", ...args], { cwd: root, stdout: "pipe", stderr: "pipe" })
+
+const hasLine = (root: string, { file, line }: RegistryLine): boolean =>
+  linesOf(readFileSync(path.join(root, file), "utf8")).some((each) => withoutEnding(each) === line)
+
+/**
+ * Whether any of the toy is in the tree under `root`: its folder, as the
+ * patch adds it, or any of its registry lines, as a run killed before it
+ * took the toy out leaves them.
+ */
+export function toyIn(root: string, patch: string, lines: ReadonlyArray<RegistryLine>): boolean {
+  return (
+    gitIn(root, "apply", "--reverse", "--check", INCLUDE, patch).exitCode === 0 ||
+    lines.some((each) => hasLine(root, each))
+  )
+}
+
+/**
+ * Adds the toy to the tree under `root`: its folder from the patch, and
+ * each registry line at the end of its file. Says why not, or undefined
+ * once it is in.
+ */
+export function addToy(
+  root: string,
+  patch: string,
+  lines: ReadonlyArray<RegistryLine>,
+): string | undefined {
+  const applied = gitIn(root, "apply", INCLUDE, patch)
+  // blocks/toy/ is the gate's: a block of the tree's own there fails here,
+  // so no line of the registry's can be the toy's but one the gate wrote.
+  if (applied.exitCode !== 0)
+    return `The toy's folder does not apply: ${FOLDER} is the gate's own, and the tree may hold nothing there.\n${applied.stderr.toString()}`
+  for (const { file, line } of lines) {
+    const at = path.join(root, file)
+    writeFileSync(at, withLine(readFileSync(at, "utf8"), line))
+  }
+  return undefined
+}
+
+/**
+ * Takes the toy out of the tree under `root`, as much of it as is there:
+ * its folder, and each of its registry lines, wherever in its file. The
+ * lines are the toy's own: no other block can have one, since the gate
+ * owns blocks/toy/ (`addToy`). Says whether the tree is then without it.
+ */
+export function takeOutToy(
+  root: string,
+  patch: string,
+  lines: ReadonlyArray<RegistryLine>,
+): boolean {
+  if (gitIn(root, "apply", "--reverse", "--check", INCLUDE, patch).exitCode === 0) {
+    const out = gitIn(root, "apply", "--reverse", INCLUDE, patch)
     if (out.exitCode !== 0) console.error(out.stderr.toString())
   }
-  return git("apply", "--check", PATCH).exitCode === 0
+  for (const { file, line } of lines) {
+    const at = path.join(root, file)
+    writeFileSync(at, withoutLine(readFileSync(at, "utf8"), line))
+  }
+  return !toyIn(root, patch, lines)
+}
+
+/**
+ * Puts the toy in the tree under `root`, as `run` does before its steps:
+ * first takes out what a run that did not end left of it, then adds it.
+ * Says why not, or undefined once it is in.
+ */
+export function putToyIn(
+  root: string,
+  patch: string,
+  lines: ReadonlyArray<RegistryLine>,
+): string | undefined {
+  if (toyIn(root, patch, lines)) {
+    console.log("The toy block is in the tree, from a run that did not end: taking it out first.")
+    if (!takeOutToy(root, patch, lines))
+      return "The toy block is in the tree, and can't be taken out."
+  }
+  return addToy(root, patch, lines)
 }
 
 function run(window: boolean): number {
-  if (git("apply", "--reverse", "--check", PATCH).exitCode === 0) {
-    console.log("The toy block is in the tree, from a run that did not end: taking it out first.")
-    if (!takeOut()) return 1
-  }
+  const lines = registryLinesOf(readFileSync(PATCH, "utf8"), FOLDER)
   const numstat = git("apply", "--numstat", PATCH).stdout.toString()
   const fixtures = fixturesIn(numstat, FOLDER)
-  const applied = git("apply", PATCH)
-  if (applied.exitCode !== 0) {
-    console.error(`toy-block.patch does not apply to this tree:\n${applied.stderr.toString()}`)
+  const refused = putToyIn(ROOT, PATCH, lines)
+  if (refused !== undefined) {
+    console.error(refused)
     return 1
   }
   const work = mkdtempSync(path.join(tmpdir(), "baseline-toy-"))
@@ -320,10 +484,7 @@ function run(window: boolean): number {
     results.push(["lint", step("lint", [bun, "run", "lint"])])
     results.push(["format", step("format", [bun, "run", "fmt:check"])])
     results.push(["knip", step("knip", [bun, "run", "knip"])])
-    results.push([
-      "registry",
-      step("registry", [bun, "test", "blocks/index.test.ts", "blocks/views.test.ts"]),
-    ])
+    results.push(["unit tests", step("unit tests", [bun, "test", ...UNIT_TESTS])])
     results.push(["runbooks test", fixtures.length > 0 && throughTheCli(fixtures, work)])
     results.push(["runbooks mcp", fixtures.length > 0 && throughMcp(fixtures, work)])
     if (window) {
@@ -333,7 +494,7 @@ function run(window: boolean): number {
     }
   } finally {
     rmSync(work, { recursive: true, force: true })
-    results.push(["taken out", takeOut()])
+    results.push(["taken out", takeOutToy(ROOT, PATCH, lines)])
   }
   for (const [name, ok] of results) console.log(`${ok ? "PASS" : "FAIL"} ${name}`)
   return results.every(([, ok]) => ok) ? 0 : 1

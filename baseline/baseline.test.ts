@@ -32,11 +32,12 @@ describe("the frozen baseline, against today's tree", () => {
     expect(new Set([...E2E_SPECS, ...STEP_0_E2E_SPECS]).size).toBe(27)
   })
 
-  it("freezes 22 tags, and the docs still list every frozen prop", () => {
+  it("freezes 22 tags, and the docs still list every frozen tag with every frozen prop; a tag they add drops nothing", () => {
     const frozen = JSON.parse(read(PROPS_FILE)) as Record<string, string[]>
     const today = documentedProps()
     expect(Object.keys(frozen)).toHaveLength(22)
-    expect(sorted(Object.keys(today))).toEqual(sorted(Object.keys(frozen)))
+    // Each frozen tag is documented. The rebuild may add one: an addition drops nothing.
+    expect(sorted(Object.keys(frozen)).filter((tag) => !(tag in today))).toEqual([])
     const dropped = Object.entries(frozen).flatMap(([tag, props]) =>
       props.filter((p) => !today[tag]?.includes(p)).map((p) => `${tag}.${p}`),
     )
