@@ -520,6 +520,11 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
         /** Saved sessions an open is resuming now, so a second open at once starts a new one. */
         const resuming = new Set<SessionId>()
         /**
+         * Open sessions a reset or a switch is replacing now, so a second one
+         * at once is refused, as it is once the session has closed.
+         */
+        const beingReplaced = new Set<SessionId>()
+        /**
          * What the person reviewed of each open session's generated files,
          * and what the engine last gave of them (review.ts), from its open
          * until it closes: what a resumed session saved, at first. What
@@ -602,6 +607,29 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           opened._tag === "Opened" && replaced !== undefined
             ? Effect.as(closing(replaced.id, replaced.found), opened)
             : Effect.succeed(opened)
+
+        /**
+         * Runs `replacement`, a reset or a switch that replaces the open
+         * session `session`, holding `session` in `beingReplaced` until it
+         * ends. UnknownSession when the session is not open, or another holds
+         * it. It is held in the step that checks it, as `resumeSaved` takes a
+         * resume: a yield between would let two replacements through.
+         */
+        const withReplaced = <A, E, Requires>(
+          session: SessionId,
+          replacement: (found: Session) => Effect.Effect<A, E, Requires>,
+        ) =>
+          Effect.acquireUseRelease(
+            Effect.suspend(() => {
+              const found = sessions.get(session)
+              if (found === undefined || beingReplaced.has(session))
+                return Effect.fail(new UnknownSession({ session }))
+              beingReplaced.add(session)
+              return Effect.succeed(found)
+            }),
+            replacement,
+            () => Effect.sync(() => beingReplaced.delete(session)),
+          )
 
         const newSessionId = Effect.map(Clock.currentTimeMillis, (millis) =>
           decodeSessionId(
@@ -1066,45 +1094,56 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
 
           resumeSession: Effect.fn("Engine.resumeSession")(function* ({ session, replacing }) {
             yield* personOnly("ResumeSession")
-            const replaced =
-              replacing === undefined || replacing === session
-                ? undefined
-                : { id: replacing, found: yield* lookup(replacing) }
-            const watch = replacedWatch(replacing)
-            const open = sessions.get(session)
-            // An agent's open session is not the person's window's to take over.
-            if (open !== undefined && session !== replacing && openers.get(session) === "agent")
-              return { _tag: "SessionOpen" } as const
-            if (open !== undefined)
-              return yield* replace({ _tag: "Opened", session: open.view() } as const, replaced)
-            return yield* replace(yield* resumeSaved(session, watch, Option.none()), replaced)
+            const resume = Effect.fnUntraced(function* (
+              replaced: { readonly id: SessionId; readonly found: Session } | undefined,
+            ) {
+              const watch = replacedWatch(replacing)
+              const open = sessions.get(session)
+              // An agent's open session is not the person's window's to take over.
+              if (open !== undefined && session !== replacing && openers.get(session) === "agent")
+                return { _tag: "SessionOpen" } as const
+              if (open !== undefined)
+                return yield* replace({ _tag: "Opened", session: open.view() } as const, replaced)
+              return yield* replace(yield* resumeSaved(session, watch, Option.none()), replaced)
+            })
+            return yield* replacing === undefined || replacing === session
+              ? resume(undefined)
+              : withReplaced(replacing, (found) => resume({ id: replacing, found }))
           }),
 
           resetSession: Effect.fn("Engine.resetSession")(function* ({ session }) {
             yield* personOnly("ResetSession")
-            const found = yield* lookup(session)
-            const file = found.summary().path
-            const result = yield* load(file)
-            if (result._tag === "Invalid")
-              return { _tag: "Invalid", errors: result.errors, warnings: result.warnings } as const
-            const id = yield* newSessionId
-            const name = yield* claimName(id)
-            const started = yield* Effect.ensuring(
-              opened(
-                file,
-                result,
-                Option.none(),
-                Option.none(),
-                id,
-                name,
-                replacedWatch(session),
-                "person",
-                // It takes over the launch folder of the session it replaces, as today's does.
-                launches.get(session) ?? Option.none(),
-              ),
-              Effect.sync(() => claimed.delete(name)),
+            return yield* withReplaced(
+              session,
+              Effect.fnUntraced(function* (found: Session) {
+                const file = found.summary().path
+                const result = yield* load(file)
+                if (result._tag === "Invalid")
+                  return {
+                    _tag: "Invalid",
+                    errors: result.errors,
+                    warnings: result.warnings,
+                  } as const
+                const id = yield* newSessionId
+                const name = yield* claimName(id)
+                const started = yield* Effect.ensuring(
+                  opened(
+                    file,
+                    result,
+                    Option.none(),
+                    Option.none(),
+                    id,
+                    name,
+                    replacedWatch(session),
+                    "person",
+                    // It takes over the launch folder of the session it replaces, as today's does.
+                    launches.get(session) ?? Option.none(),
+                  ),
+                  Effect.sync(() => claimed.delete(name)),
+                )
+                return yield* replace(started, { id: session, found })
+              }),
             )
-            return yield* replace(started, { id: session, found })
           }),
 
           deleteSavedSession: Effect.fn("Engine.deleteSavedSession")(function* ({ session }) {
