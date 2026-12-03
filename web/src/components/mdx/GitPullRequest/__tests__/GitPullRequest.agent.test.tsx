@@ -38,6 +38,7 @@ vi.mock("@/contexts/useGitWorkTree", () => ({
   }),
 }))
 vi.mock("@/hooks/useGitFileChanges", () => ({
+  useCloneChanges: () => ({ changes: [], isLoading: false, error: null, refetch: vi.fn() }),
   useGitFileChanges: () => ({ changes: [], isLoading: false, error: null, refetch: vi.fn() }),
 }))
 vi.mock("../components/PRForm", () => ({ PRForm: () => <div>form</div> }))

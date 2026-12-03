@@ -48,12 +48,12 @@ Here Terragrunt runs with Google's credentials for the group, and the `prod` AWS
 | `path` | `string` | none | The unit's folder, relative to the clone's root. A template, so it can read another block's output, such as a `<TfModule>` block's `CODE_PATH`, or be written out, such as `aws/prod/global/budget`. Set `path` or `stack` |
 | `stack` | `string` | none | A stack's folder, the one with its `terragrunt.stack.hcl`, relative to the clone's root. A template, like `path`. See [Stacks](#stacks) |
 | `unit` | `string` | none | The unit of `stack` to run, by its path in the stack, such as `account/budget`. Without it, the block runs every unit of the stack. A template |
-| `gitCloneId` | `string` | none | The `<GitClone>` block whose clone holds the unit. Needed only when the runbook has more than one |
+| `gitCloneId` | `string` | none | The `<GitClone>` block whose clone holds the unit. Without it, the block uses the runbook's only `<GitClone>` block, or the nearest one above it |
 | `auth` | `string[]` | none | The auth blocks Terragrunt runs with, at most one of each kind: `<AwsAuth>`, `<GoogleAuth>`, `<GitHubAuth>`, `<GitLabAuth>` or `<GitAuth>`. Their credentials go on top of the session's environment |
 | `title` | `string` | `Apply with Terragrunt` | The block's heading. Supports inline markdown |
 | `description` | `string` | none | A line under the heading. Supports inline markdown |
 
-A block with both `path` and `stack`, neither, or `unit` without `stack`, a runbook with no `<GitClone>` block, several and no `gitCloneId`, or an `auth` list that names something other than an auth block, or two of one kind, shows an error in place of the block.
+A block with both `path` and `stack`, neither, or `unit` without `stack`, a runbook with no `<GitClone>` block, several and none above the block without a `gitCloneId`, or an `auth` list that names something other than an auth block, or two of one kind, shows an error in place of the block.
 
 The block waits for every output `path`, `stack` and `unit` read, so it stays disabled until, for example, the `<TfModule>` block has generated its code. It also waits until each block in `auth` is signed in. Above the plan, it shows who the run uses: for AWS, the account and region, and for Google, the account and project.
 

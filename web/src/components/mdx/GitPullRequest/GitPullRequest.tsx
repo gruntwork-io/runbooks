@@ -19,7 +19,6 @@ import { stringParam, useAgentBlock } from "@/contexts/useAgentBridge"
 import { maskOutputs } from "@/lib/outputValues"
 import type { BlockComponentType } from "@/contexts/ComponentIdRegistry"
 import { useErrorReporting } from "@/contexts/useErrorReporting"
-import { useGitWorkTree } from "@/contexts/useGitWorkTree"
 import { useRunbookContext, useAllOutputs, useOutputs } from "@/contexts/useRunbook"
 import { resolveTemplateReferences, type TemplateContext } from "@/lib/templateUtils"
 import {
@@ -33,7 +32,8 @@ import {
   deriveProviderFromRepoUrl,
   hostFromRepoUrl,
 } from "@/components/mdx/_shared/lib/gitProvider"
-import { useGitFileChanges } from "@/hooks/useGitFileChanges"
+import { useCloneChanges } from "@/hooks/useGitFileChanges"
+import { useClone } from "@/components/mdx/_shared/hooks/useClone"
 import { useSessionHistory } from "@/contexts/useSessionHistory"
 import {
   parseSavedForm,
@@ -43,6 +43,7 @@ import {
 } from "@/lib/sessionHistory"
 import { PR_PROVIDERS } from "./providers"
 import { useGitPullRequest } from "./hooks/useGitPullRequest"
+import { usePrMerge } from "./hooks/usePrMerge"
 import { useCommitsAhead } from "./hooks/useCommitsAhead"
 import { PRForm } from "./components/PRForm"
 import { PRResultDisplay } from "./components/PRResult"
@@ -56,6 +57,12 @@ import { useInstructionMode } from "@/contexts/useInstructionMode"
 import { GitPullRequestInstruction } from "./GitPullRequestInstruction"
 import type { AppError } from "@/types/error"
 import type { GitPullRequestProps, PRBlockStatus } from "./types"
+import {
+  knownMergeConditions,
+  mergeConditionsError,
+  pullRequestRepo,
+  unmetMergeCondition,
+} from "./mergeConditions"
 
 type GitPullRequestInternalProps = GitPullRequestProps & { __registryType?: BlockComponentType }
 
@@ -105,6 +112,10 @@ function GitPullRequestInteractive({
   githubAuthId,
   gitAuthId,
   provider: propProvider,
+  gitCloneId,
+  allowPullRequestMerge = false,
+  allowPullRequestMergeConditions = [],
+  changedFilesExpanded = false,
   __registryType = "GitPullRequest",
   autoCollapse,
 }: GitPullRequestInternalProps) {
@@ -126,7 +137,14 @@ function GitPullRequestInteractive({
     blockRef,
   )
   const { reportError, clearError } = useErrorReporting()
-  const { activeWorkTree, treeVersion } = useGitWorkTree()
+  const clone = useClone(gitCloneId, {
+    id,
+    block: `<${__registryType}>`,
+    holds: "the changes",
+    activeWithoutClone: true,
+  })
+  const activeWorkTree = clone.workTree
+  const treeVersion = clone.treeVersion
 
   // Runbook context for metadata
   const { runbookName } = useRunbookContext()
@@ -237,8 +255,9 @@ function GitPullRequestInteractive({
     history.record(id, "pull-request", saved)
   }, [history, id, status, prResult, prOutputs])
 
-  // Workspace changes for diff summary
-  const { changes: workspaceChanges } = useGitFileChanges()
+  // The clone's changes against the base branch, for the summary and the file list
+  const cloneChanges = useCloneChanges(activeWorkTree?.localPath)
+  const workspaceChanges = cloneChanges.changes
 
   const changeSummary = useMemo(() => {
     if (!workspaceChanges || workspaceChanges.length === 0) return null
@@ -454,8 +473,12 @@ function GitPullRequestInteractive({
 
   const handlePush = useCallback(() => {
     if (!activeWorkTree || !prResult) return
-    void pushChanges(activeWorkTree.localPath, prResult.branchName)
-  }, [activeWorkTree, prResult, pushChanges])
+    void pushChanges(
+      activeWorkTree.localPath,
+      prResult.branchName,
+      commitMessage.trim() || defaultCommitMessage,
+    )
+  }, [activeWorkTree, prResult, pushChanges, commitMessage, defaultCommitMessage])
 
   const handleCreateAnother = useCallback(() => {
     reset()
@@ -512,6 +535,49 @@ function GitPullRequestInteractive({
   // Block outputs for ViewOutputs: what MAIN actually registered (git:outputs),
   // so the panel can't show names downstream blocks can't reference. Gated on
   // prResult so "create another" hides the previous PR's outputs.
+  // The Merge button asks GitHub about the block's pull request once it's open.
+  const mergeEnabled = allowPullRequestMerge && effectiveProvider === "github"
+  // The pull request's own repository, from its URL, so a clone that changed
+  // since it opened (Clone again, a restored session) can't redirect the merge.
+  const prRepo = prResult ? pullRequestRepo(prResult.prUrl) : undefined
+  const prOnClone =
+    !!prRepo &&
+    !!activeWorkTree &&
+    prRepo.owner.toLowerCase() === activeWorkTree.gitInfo.repoOwner.toLowerCase() &&
+    prRepo.repo.toLowerCase() === activeWorkTree.gitInfo.repoName.toLowerCase()
+  const prRef =
+    mergeEnabled && prResult && prRepo && prOnClone && activeWorkTree
+      ? {
+          worktreePath: activeWorkTree.localPath,
+          owner: prRepo.owner,
+          repo: prRepo.repo,
+          number: prResult.prNumber,
+        }
+      : undefined
+  const prMerge = usePrMerge(prRef)
+  // Commits on the clone's branch that the pull request's branch doesn't have yet.
+  const unpushed = useCommitsAhead(
+    mergeEnabled ? activeWorkTree?.localPath : undefined,
+    prResult?.branchName,
+    `${treeVersion}:${workspaceChanges?.length ?? 0}:${status}`,
+  )
+  const mergeBlockedBy =
+    mergeEnabled && prResult && activeWorkTree && !prOnClone
+      ? "The clone isn't the repository this pull request is in anymore, so it can't be merged from here. Open it on GitHub."
+      : unmetMergeCondition(knownMergeConditions(allowPullRequestMergeConditions), {
+          uncommittedFiles: cloneChanges.totalChanges,
+          unpushedCommits: unpushed.count,
+          checking: cloneChanges.isLoading,
+        })
+
+  // A push moves the pull request's head, so what GitHub said about the old one no longer holds.
+  const lastStatus = useRef(status)
+  useEffect(() => {
+    const was = lastStatus.current
+    lastStatus.current = status
+    if (was === "pushing" && status === "success" && !pushError) prMerge.refresh(true)
+  }, [status, pushError, prMerge])
+
   const registeredOutputs = useOutputs(id)
   const outputValues = useMemo(() => {
     if (!prResult || !registeredOutputs?.length) return null
@@ -721,9 +787,20 @@ function GitPullRequestInteractive({
     },
   })
 
-  // Early return for validation errors (e.g. missing id prop)
-  if (validationError) {
-    return <ErrorDisplay error={validationError} />
+  const configError: AppError | null =
+    validationError ??
+    clone.error ??
+    (allowPullRequestMerge && effectiveProvider !== "github"
+      ? {
+          message: `The <${__registryType}> block's allowPullRequestMerge works with GitHub only.`,
+          details: `Remove allowPullRequestMerge, and merge the ${cfg.noun.lower} on ${cfg.label}.`,
+        }
+      : null) ??
+    mergeConditionsError(__registryType, allowPullRequestMerge, allowPullRequestMergeConditions)
+
+  // Early return for configuration errors (e.g. missing id prop)
+  if (configError) {
+    return <ErrorDisplay error={configError} />
   }
 
   if (isDuplicate || isNormalizedCollision) {
@@ -806,10 +883,12 @@ function GitPullRequestInteractive({
                 <AlertTriangle className="size-4 text-warning mt-0.5 shrink-0" />
                 <div>
                   <p className="text-sm font-medium text-warning-foreground m-0">
-                    No repository available
+                    Waiting for the clone
                   </p>
                   <p className="text-xs text-warning-foreground m-0 mt-0.5">
-                    Clone a repository using a GitClone block first.
+                    Clone the repository in the{" "}
+                    {clone.cloneId ? <BlockLink blockId={clone.cloneId} /> : "GitClone"} block
+                    above.
                   </p>
                 </div>
               </div>
@@ -861,6 +940,10 @@ function GitPullRequestInteractive({
                 status={effectiveStatus}
                 pushError={pushError}
                 changeSummary={changeSummary}
+                changes={cloneChanges}
+                {...(prRef ? { merge: prMerge } : {})}
+                {...(mergeBlockedBy ? { mergeBlockedBy } : {})}
+                changedFilesExpanded={changedFilesExpanded}
                 onPush={handlePush}
                 onCreateAnother={handleCreateAnother}
               />
@@ -904,6 +987,8 @@ function GitPullRequestInteractive({
                 status={effectiveStatus}
                 disabled={isFormDisabled}
                 changeSummary={changeSummary}
+                changes={cloneChanges}
+                changedFilesExpanded={changedFilesExpanded}
                 commitsAhead={commitsAhead.count}
                 refreshCommitsAhead={commitsAhead.refresh}
                 onSubmit={handleCreatePR}

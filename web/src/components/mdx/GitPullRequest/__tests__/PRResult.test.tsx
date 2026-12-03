@@ -13,6 +13,14 @@ function renderResult(cfg: (typeof PR_PROVIDERS)["github"], result: PRResult) {
       status="success"
       pushError={null}
       changeSummary={null}
+      changes={{
+        changes: [],
+        totalChanges: 0,
+        tooManyChanges: false,
+        isLoading: false,
+        fetchFileDiff: async () => {},
+      }}
+      changedFilesExpanded={false}
       onPush={() => {}}
       onCreateAnother={() => {}}
     />,

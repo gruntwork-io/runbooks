@@ -15,6 +15,8 @@ import { MarkdownEditor } from "./MarkdownEditor"
 import { LabelSelector } from "./LabelSelector"
 import { InfoTooltip } from "./InfoTooltip"
 import { CollapsibleToggle } from "./CollapsibleToggle"
+import { ChangedFiles } from "./ChangedFiles"
+import type { GitFileChangesContextType } from "@/contexts/WorkspaceGitDataContext.types"
 import type { PRProviderConfig } from "../providers"
 import type { GitLabel, PRBlockStatus, ChangeSummary } from "../types"
 
@@ -40,6 +42,10 @@ interface PRFormProps {
   availableLabels: GitLabel[]
   labelsLoading: boolean
   changeSummary: ChangeSummary | null
+  /** The clone's changes, which the pull request commits. */
+  changes: GitFileChangesContextType
+  /** Whether the list of changed files starts open. */
+  changedFilesExpanded: boolean
   /** Commits the branch already has that the base branch lacks; null when unknown. */
   commitsAhead: number | null
   /** Re-query commitsAhead, resolving with the fresh count. */
@@ -67,6 +73,8 @@ export function PRForm({
   availableLabels,
   labelsLoading,
   changeSummary,
+  changes,
+  changedFilesExpanded,
   commitsAhead,
   refreshCommitsAhead,
   status,
@@ -75,7 +83,7 @@ export function PRForm({
   onCancel,
 }: PRFormProps) {
   const [commitMessageExpanded, setCommitMessageExpanded] = useState(false)
-  const [whatFilesExpanded, setWhatFilesExpanded] = useState(false)
+  const [whatFilesExpanded, setWhatFilesExpanded] = useState(changedFilesExpanded)
   const [showNoChangesConfirm, setShowNoChangesConfirm] = useState(false)
   const [checkingCommits, setCheckingCommits] = useState(false)
 
@@ -217,31 +225,33 @@ export function PRForm({
         icon={<CircleHelp className="size-3.5" />}
       >
         <div className="mt-1.5 ml-5 text-xs text-muted-foreground leading-relaxed">
-          {changeSummary && changeSummary.fileCount > 0 ? (
-            <p className="m-0">
-              This {noun.lower} will commit{" "}
-              <span className="font-medium">{changeSummary.fileCount}</span>{" "}
-              {changeSummary.fileCount === 1 ? "file" : "files"}
-              {(changeSummary.additions > 0 || changeSummary.deletions > 0) && (
-                <>
-                  {" "}
-                  (
-                  {changeSummary.additions > 0 && (
-                    <span className="text-success font-medium">+{changeSummary.additions}</span>
-                  )}
-                  {changeSummary.additions > 0 && changeSummary.deletions > 0 && ", "}
-                  {changeSummary.deletions > 0 && (
-                    <span className="text-destructive font-medium">
-                      &minus;{changeSummary.deletions}
-                    </span>
-                  )}
-                  )
-                </>
-              )}{" "}
-              from the <span className="font-semibold">Changed files</span> tab in the workspace
-              panel. Review your changes there before creating the {noun.lower}.
-              {commitCount > 0 && <> It will also include the {commitsSentence}.</>}
-            </p>
+          {hasChanges ? (
+            <>
+              <p className="m-0">
+                This {noun.lower} will commit{" "}
+                <span className="font-medium">{changeSummary.fileCount}</span>{" "}
+                {changeSummary.fileCount === 1 ? "file" : "files"}
+                {(changeSummary.additions > 0 || changeSummary.deletions > 0) && (
+                  <>
+                    {" "}
+                    (
+                    {changeSummary.additions > 0 && (
+                      <span className="text-success font-medium">+{changeSummary.additions}</span>
+                    )}
+                    {changeSummary.additions > 0 && changeSummary.deletions > 0 && ", "}
+                    {changeSummary.deletions > 0 && (
+                      <span className="text-destructive font-medium">
+                        &minus;{changeSummary.deletions}
+                      </span>
+                    )}
+                    )
+                  </>
+                )}
+                . Review them before creating the {noun.lower}.
+                {commitCount > 0 && <> It will also include the {commitsSentence}.</>}
+              </p>
+              <ChangedFiles changes={changes} />
+            </>
           ) : commitCount > 0 ? (
             <p className="m-0">
               There are no uncommitted file changes. This {noun.lower} will include the{" "}
@@ -250,8 +260,7 @@ export function PRForm({
           ) : (
             <p className="m-0">
               No file changes detected yet. Run a command that modifies files in the cloned
-              repository, then check the <span className="font-semibold">Changed files</span> tab in
-              the workspace panel.
+              repository, and they show here.
             </p>
           )}
         </div>
