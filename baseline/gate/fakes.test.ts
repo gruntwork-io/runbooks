@@ -185,6 +185,13 @@ describe("the fakes gate's proofs", () => {
     const title = "trusts the CA (the system one)"
     expect(proofHolds(proof(title, "expect(on(true)).toBe(false)"), () => tagged)).toBe(true)
     expect(proofHolds(proof(title, "expect(on(false)).toBe(true)"), () => tagged)).toBe(false)
+    // bun's it( too.
+    const itTagged = tagged
+      .replace("test(\n", "it(\n")
+      .replace('test("removes it"', 'it("removes it"')
+    expect(itTagged).toStartWith("it(\n")
+    expect(proofHolds(proof(title, "expect(on(true)).toBe(false)"), () => itTagged)).toBe(true)
+    expect(proofHolds(proof(title, "expect(on(false)).toBe(true)"), () => itTagged)).toBe(false)
   })
 
   it("don't hold for a line after the test case's call closes: a describe's hook after it", () => {
