@@ -527,7 +527,7 @@ describe("a block's preview", () => {
             _tag: "Reloaded",
           })
           expect(yield* rb.preview(0)).toEqual({ _tag: "Rendering", file: "two.txt" })
-          // `one` keeps what it showed while it renders again at its new place.
+          // `one` keeps what it showed, at its new place.
           expect(yield* rb.preview(1)).toEqual(rendered("one.txt", "ONE"))
         }),
       (template, variables) =>

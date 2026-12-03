@@ -1904,9 +1904,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const previews = new Map<number, PreviewView>()
   /**
    * What each block's preview last asked to render, by block index, with its
-   * request as a key: a render that ends for another is stale, and dropped.
+   * request as a key, and whether that render ended and shows: a render that
+   * ends for another is stale, and dropped.
    */
-  const previewAsked = new Map<number, { readonly key: string; readonly request: PreviewRequest }>()
+  const previewAsked = new Map<
+    number,
+    { readonly key: string; readonly request: PreviewRequest; readonly ended: boolean }
+  >()
   /** When each block's latest render started, in milliseconds: the next starts `previewEveryMillis` after. */
   const previewStarts = new Map<number, number>()
   /** Why the session holds back the runbook on disk, refused or unread, until a reload takes one. */
@@ -3733,7 +3737,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       }
       const key = JSON.stringify(now.request)
       if (key === previewAsked.get(node.index)?.key) return []
-      previewAsked.set(node.index, { key, request: now.request })
+      previewAsked.set(node.index, { key, request: now.request, ended: false })
       const before = previews.get(node.index)
       if (before === undefined || before._tag === "Waiting")
         previews.set(node.index, { _tag: "Rendering", file: now.request.file })
@@ -3769,7 +3773,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         previewStarts.set(index, yield* Clock.currentTimeMillis)
         const view = yield* renderPreview(render, asked.request)
         yield* update(() => {
-          if (previewAsked.get(index)?.key === asked.key) previews.set(index, view)
+          if (previewAsked.get(index)?.key !== asked.key) return
+          previews.set(index, view)
+          previewAsked.set(index, { ...asked, ended: true })
         })
       })
     })
@@ -5074,13 +5080,20 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           moveTo(published, before, nextSlots, () => true)
           moveTo(statuses, before, nextSlots, () => true)
           moveTo(actionsLogged, before, nextSlots, () => true)
-          // Each block's preview goes with it to its new place and shows until its
-          // render ends. Every block renders again: a render running was asked for
-          // a place, which may be another block's now. A block with no id is not
-          // followed, and renders from nothing.
+          // Each block's preview, the render it asked for and when its last render
+          // started go with it to its new place. A render that has not ended, or
+          // not started, was asked for a place: a block that leaves it asks again.
+          // A block with no id is not followed, and renders from nothing.
+          const stay = new Set(
+            nextSlots.flatMap((slot) =>
+              before.get(slot.id)?.index === slot.index ? [slot.index] : [],
+            ),
+          )
+          for (const [index, asked] of previewAsked)
+            if (!asked.ended && !stay.has(index)) previewAsked.delete(index)
           moveTo(previews, before, nextSlots, () => true)
           moveTo(previewStarts, before, nextSlots, () => true)
-          previewAsked.clear()
+          moveTo(previewAsked, before, nextSlots, () => true)
           // What blocks hold is saved again, against the new runbook and its
           // files. Trust is only when a person chose this hash over one they
           // trusted or chose: after the watcher reloads, the hash saved stays

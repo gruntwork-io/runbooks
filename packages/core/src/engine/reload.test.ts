@@ -33,6 +33,7 @@ import {
 } from "../test-utils/TestCredentialProviders.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
 import {
+  makeHold,
   type MemorySessionDatabase,
   memorySessionDatabase,
 } from "../test-utils/TestSessionDatabase.ts"
@@ -944,6 +945,61 @@ describe("reloading a session's runbook", () => {
         expect([waited.block.status, waited.block.approval]).toEqual([{ _tag: "Idle" }, undefined])
       }),
       { scripts: { ...SCRIPTS, first: gated(gate) }, settings: { agentAccess: true } },
+    )
+  })
+
+  it("renders at its new place a block a reload moves before the render it asked for starts: that render is for its old place", () => {
+    const gate = makeGate()
+    const database = memorySessionDatabase()
+    const saving = makeHold()
+    const first = '<Run id="first" command="first" outputs={["out"]} />'
+    const shows = [
+      '<Snippet id="shows" file="out.txt">',
+      "```",
+      "{{ .outputs.first.out }}",
+      "```",
+      "</Snippet>",
+    ].join("\n")
+    return withEngine(
+      runbookOf(first, shows),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.start("first")
+        yield* Deferred.await(gate.taken)
+        // The run ends, and `shows` asks to render what it gave. The render
+        // starts once the run's save ends, which waits.
+        database.holding.set("putEvent", saving)
+        yield* Deferred.succeed(gate.open, undefined)
+        yield* Deferred.await(saving.reached)
+        expect((yield* rb.block("first")).status._tag).toBe("Done")
+        // `shows` moves while it waits, and asks for what it asked.
+        const reloading = yield* Effect.forkChild(
+          rb.save(runbookOf('<Run id="new" command="none" />', first, shows)),
+        )
+        const preview = Effect.map(
+          rb.session,
+          (view) => view.shown.find((shown) => shown.index === 2)?.preview,
+        )
+        for (let tries = 0; (yield* preview) === undefined; tries++) {
+          if (tries === 2_000) return yield* Effect.die(new Error("The reload never came."))
+          yield* Effect.sleep("1 millis")
+        }
+        yield* Deferred.succeed(saving.release, undefined)
+        expect(yield* Fiber.join(reloading)).toEqual({ _tag: "Reloaded" })
+        for (let tries = 0; (yield* preview)?._tag !== "Rendered"; tries++) {
+          if (tries === 2_000)
+            return yield* Effect.die(new Error(`It shows ${JSON.stringify(yield* preview)}.`))
+          yield* Effect.sleep("1 millis")
+        }
+      }),
+      {
+        scripts: {
+          ...SCRIPTS,
+          first: (input) => Stream.concat(gated(gate)(input), says("ran", "v")(input)),
+        },
+        database,
+      },
     )
   })
 
