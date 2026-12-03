@@ -173,7 +173,7 @@ const BOILERPLATE = appBoilerplate(
 // The app's user data folder, in the OS's app data folder: APP_USER_DATA,
 // today's app's folder too. A user who updates keeps today's settings,
 // which the app imports from it until it has settings of its own, and
-// each app keeps its own sessions there (`LAYOUT_FOLDER`). An app Electron
+// the app keeps its own sessions there, apart from today's (`LAYOUT_FOLDER`). An app Electron
 // starts from a file, as electron-vite and Playwright start this one, is
 // named "Electron", and every such app would share that name's folder.
 // `--user-data-dir` still chooses another, as `just app-dev` does.

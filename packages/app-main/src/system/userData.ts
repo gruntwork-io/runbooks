@@ -8,7 +8,8 @@
 /**
  * The folder, in the user data folder, that holds what this app keeps there
  * of its own: its sessions, clones and plugin copies. Today's app keeps its
- * sessions in `v0`, in a database this app can't read and that refuses
- * this app's, so each app keeps and resumes its own.
+ * sessions in `v0`, in a database this app can't read (its schema is
+ * today's version 1), so this app keeps its own here and leaves today's
+ * file as it is.
  */
 export const LAYOUT_FOLDER = "v1"

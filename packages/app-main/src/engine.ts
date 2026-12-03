@@ -14,8 +14,8 @@
  *   entry point passes in (`sessionCipher.ts`), and none is saved where it
  *   gives none. Where the file cannot be used, this run's sessions are kept
  *   in memory, with a warning. Today's app's database is
- *   `v0/sessions/db/sessions.db`, which this app never opens: neither app
- *   reads the other's, so each keeps its own (`LAYOUT_FOLDER`).
+ *   `v0/sessions/db/sessions.db`, which this app can't read and never
+ *   opens, so it keeps its own and leaves today's as it is (`LAYOUT_FOLDER`).
  * - `v1/sessions/dirs` and `v1/sessions/state`: each session's working
  *   folder and credential provider state, by session id. At each start the
  *   engine drops, with their folders, the sessions retention names

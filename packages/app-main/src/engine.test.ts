@@ -648,7 +648,7 @@ describe("the app's engine", () => {
       }),
     )
     expect(existsSync(path.join(userData(), "v1", "sessions", "db", "sessions.db"))).toBe(true)
-    // Today's app keeps its sessions in v0: going back to it finds no database it refuses.
+    // Today's app keeps its sessions in v0, which this app leaves alone: it makes nothing there.
     expect(existsSync(path.join(userData(), "v0"))).toBe(false)
     expect(await withClient(reopen)).toEqual({
       session: before,
