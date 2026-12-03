@@ -146,6 +146,7 @@ A user may have the repository checked out somewhere else on their machine, such
 - **Adopt Checkout** is the checkout's full path, such as `/Users/you/src/infrastructure-live`. Only the user sets it, in the window: the block has no prop for it, and an [AI agent](/commands/mcp/)'s `set_inputs` doesn't enter it. Empty, the block clones **Git URL**.
 - The checkout must be one of the repository **Git URL** names: its top folder, with commits, and with a remote that names that repository, as its own config stores it, as for [**Use existing**](#where-the-clone-goes).
 - A partial clone, such as a sparse clone, lacks files its commits name, so it fails the run before anything is cloned. A checkout is one when any config git reads there names a promisor remote: its own, a file it includes, its worktree's, or yours. git reads each `remote.<name>.promisor` itself, so any value it takes as true counts, `1`, `2` and `on` among them. A `remote.<name>.partialCloneFilter` or an `extensions.partialClone` counts whatever its value. It is one too when a pack in it came from a promisor remote, whatever its config says. A checkout that lacks an object all the same fails the clone, as git packs the objects: the log names the one git could not read, the message says to adopt a full checkout or clone from **Git URL**, and the clone is removed. Refusing a partial clone first is what keeps a Git without the fix for CVE-2024-32004 from fetching what the checkout lacks, with the command the checkout's own config names for it (`remote.<name>.uploadpack`).
+- Its clone is held to the [limits](#limits) a clone from **Git URL** is: 10 minutes, 2 GiB and 100,000 files and folders, as it goes in the session's working folder. For a checkout past them, copy it into the clone's folder and choose **Use existing**.
 - The clone checks out **Ref**, or else the branch the checkout has, and only **Repo Path** when it is set. **Ref** must be a branch or a tag the checkout has as its own, as `git branch` and `git tag` list them there. A branch it has only from a remote, such as `origin/dev`, or a commit's hash, fails the run with git's `Remote branch <ref> not found in upstream origin`.
 - Its `origin` is the checkout's remote that names the repository **Git URL** names: the checkout's `origin` when that one does, else the first that does, without a password or token its URL holds: an https URL's user and password, any URL's password, query and fragment. So pushes from the clone go to that repository, never to a path on disk or another host the checkout's `origin` names. The log says which remote it took. The outputs are a clone's, from **Git URL**.
 - In the clone, `origin/<branch>` is the checkout's own branch, not the host's: it holds the checkout's commits, pushed or not. So `git status` in the clone can say it is up to date with `origin/main` while the host lacks a commit both have. The first `git fetch` in the clone, from the host its `origin` now names, sets them to the host's.
@@ -164,7 +165,7 @@ A repository nobody has pushed to has no branch to check out. Cloning one, or us
 
 ## Limits
 
-A clone goes in the session's working folder, in Runbooks' own data, so Runbooks bounds what one clone may take there. A run stops, and fails, at:
+A clone goes in the session's working folder, in Runbooks' own data, so Runbooks bounds what one clone may take there. [Adopting a checkout](#adopting-a-checkout) copies it there too, so its clone is held to the same limits. A run stops, and fails, at:
 
 - **10 minutes**, for the whole run: a sparse clone's steps and an adopted checkout's clone included. The block says it timed out. In a [runbook test](#testing), the test's `timeout` limits the run instead.
 - **2 GiB** in the clone's folder, `.git` included, counted as the sum of its files' sizes.
@@ -172,7 +173,10 @@ A clone goes in the session's working folder, in Runbooks' own data, so Runbooks
 
 Runbooks measures the folder each second while git runs, and once more as git ends. A clone past either bound is stopped, its folder is removed as for any clone that fails, and the run's message names the bound: "The clone passed 2 GiB, the most Runbooks takes for one clone." A clone can pass 2 GiB by what git writes in the second before it is stopped.
 
-To clone less of a large repository, clone only the folder you need, with **Repo Path** (see [Cloning one folder](#cloning-one-folder)): git then fetches the history without its files, and only the files it checks out. An adopted checkout's clone holds every object of the checkout's branches and tags, with **Repo Path** or without.
+For a repository past a limit:
+
+- Clone only the folder you need, with **Repo Path** (see [Cloning one folder](#cloning-one-folder)): git then fetches the history without its files, and only the files it checks out. An adopted checkout's clone holds every object of the checkout's branches and tags, with **Repo Path** or without.
+- Or put a checkout in the clone's folder yourself: clone the repository there, or copy a checkout you have there, then run the block and choose [**Use existing**](#where-the-clone-goes). Runbooks doesn't measure a folder it uses as it is.
 
 ## Outputs
 
