@@ -240,7 +240,7 @@ function App() {
 
   // A block that shows its files opens the panel beside the runbook. When the
   // layout is narrow, the panel would take the runbook's place, so it stays put.
-  const { reveal } = useWorkspaceReveal()
+  const { reveal, clearReveal } = useWorkspaceReveal()
   const [prevRevealId, setPrevRevealId] = useState(reveal?.id)
   if (reveal?.id !== prevRevealId) {
     setPrevRevealId(reveal?.id)
@@ -309,7 +309,8 @@ function App() {
   useEffect(() => {
     resetWorkTrees()
     updateGeneratedFileTree(null)
-  }, [loadedSessionKey, resetWorkTrees, updateGeneratedFileTree])
+    clearReveal()
+  }, [loadedSessionKey, resetWorkTrees, updateGeneratedFileTree, clearReveal])
 
   // The files a resumed session's blocks wrote, once the check for this
   // session has read them. GeneratedFilesHistory shows them.

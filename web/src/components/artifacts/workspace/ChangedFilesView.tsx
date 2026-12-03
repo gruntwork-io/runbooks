@@ -63,6 +63,8 @@ interface ChangedFilesViewProps {
   onLoadDiff?: (filePath: string) => Promise<void>
   /** Files a block asks to show: the first changed one is selected, and each flashes. */
   reveal?: Pick<FileReveal, "id" | "paths"> | null | undefined
+  /** Called once the view has shown a request, so a later mount doesn't show it again. */
+  onRevealShown?: ((id: number) => void) | undefined
   /** Additional CSS classes */
   className?: string
 }
@@ -77,6 +79,7 @@ export const ChangedFilesView = ({
   isLoading = false,
   onLoadDiff,
   reveal,
+  onRevealShown,
   className = "",
 }: ChangedFilesViewProps) => {
   const [focusedPath, setFocusedPath] = useState<string | null>(null)
@@ -116,6 +119,7 @@ export const ChangedFilesView = ({
     // On the next frame, once the files' rows are drawn.
     const frame = requestAnimationFrame(() => {
       shownRevealId.current = reveal.id
+      onRevealShown?.(reveal.id)
       handleFileSelect(shown[0]!)
       setFlashing(new Set(shown))
     })
