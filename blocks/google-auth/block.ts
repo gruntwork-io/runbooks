@@ -112,7 +112,7 @@ const IDENTITY_OUTPUTS = [
 /** The provider's sign-in methods, the block's tabs, in its order. */
 const METHODS = ["service_account", "oauth", "gcloud"] as const
 
-/** The tab the block opens on without `defaultTab`. */
+/** The tab the block opens on without `defaultTab` or `methods`. */
 const DEFAULT_TAB: (typeof METHODS)[number] = "service_account"
 
 /** Each method's tab, by its id. */

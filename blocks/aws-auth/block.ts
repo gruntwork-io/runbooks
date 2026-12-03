@@ -66,7 +66,7 @@ const AWS_NAMES = [
 /** The provider's sign-in methods, the block's tabs, in its order. */
 const METHODS = ["credentials", "sso", "profile"] as const
 
-/** The tab the block opens on without `defaultTab`. */
+/** The tab the block opens on without `defaultTab` or `methods`. */
 const DEFAULT_TAB: (typeof METHODS)[number] = "credentials"
 
 /** Where the block looks for a login without `detectCredentials`. */

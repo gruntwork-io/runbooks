@@ -120,7 +120,7 @@ const IDENTITY_OUTPUTS = [
 /** The provider's sign-in methods, the block's tabs, in its order. */
 const METHODS = ["cli", "device_code", "service_principal"] as const
 
-/** The tab the block opens on without `defaultTab`. */
+/** The tab the block opens on without `defaultTab` or `methods`. */
 const DEFAULT_TAB: (typeof METHODS)[number] = "cli"
 
 /** Each method's tab, by its id. */
