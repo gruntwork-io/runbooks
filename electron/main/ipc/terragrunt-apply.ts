@@ -26,6 +26,7 @@ import { gitLines } from "../../../src/domain/tf-module/git.ts"
 import { loadModule } from "../../../src/domain/tf-module/load.ts"
 import { renderedUnit } from "../../../src/domain/terragrunt/render.ts"
 import {
+  runOpenTofu,
   runTerragrunt,
   TERRAGRUNT_INSTALL,
   type ToolRun,
@@ -182,7 +183,12 @@ const locate = (request: TerragruntApplyRequest) =>
       )
     }
     const unit = yield* validateSessionPath(path.join(worktree, relative))
-    return { kind: "unit", worktree, unit, relative } satisfies Target as Target
+    return {
+      kind: "unit",
+      worktree,
+      unit,
+      relative,
+    } satisfies Target as Target
   })
 
 const isFile = (file: string) =>
@@ -245,7 +251,10 @@ export const generate = (target: Extract<Target, { kind: "stack" }>, env: Record
     if (generatedFrom.get(stack) !== fingerprint || present.length === 0) {
       generatedFrom.delete(stack)
       // --source-update regenerates from a clean folder, so units taken out of the stack go.
-      yield* terragrunt(["stack", "generate", "--source-update"], { cwd: stack, env })
+      yield* terragrunt(["stack", "generate", "--source-update"], {
+        cwd: stack,
+        env,
+      })
       const now = new Set(yield* Effect.promise(() => generatedUnits(stack)))
       removed = present.filter((name) => !now.has(name))
       generatedFrom.set(stack, fingerprint)
@@ -256,7 +265,10 @@ export const generate = (target: Extract<Target, { kind: "stack" }>, env: Record
 /** The units generated in a stack's folder, in the order they apply. */
 const findUnits = (stack: string, env: Record<string, string>) =>
   Effect.map(
-    terragrunt(["find", "--json", "--dag", "--dependencies"], { cwd: stack, env }),
+    terragrunt(["find", "--json", "--dag", "--dependencies"], {
+      cwd: stack,
+      env,
+    }),
     (out) => stackUnits(JSON.parse(out)),
   )
 
@@ -284,7 +296,11 @@ const resolveTarget = (target: Target, env: Record<string, string>, regenerate: 
           `There's no terragrunt.hcl in ${target.relative}. The block applies the Terragrunt unit in that folder of the clone.`,
         )
       }
-      return { worktree: target.worktree, unit: target.unit, removed: [] } satisfies Resolved
+      return {
+        worktree: target.worktree,
+        unit: target.unit,
+        removed: [],
+      } satisfies Resolved
     }
     if (target.unitName === undefined) {
       return yield* fail("Name the unit of the stack to run.")
@@ -393,6 +409,38 @@ const downloadDirOf = (blockId: string, unit: string) =>
   Effect.map(workFolder(blockId), (folder) =>
     path.join(folder, "download", createHash("sha256").update(unit).digest("hex").slice(0, 16)),
   )
+
+/**
+ * The folder under `downloadDir` where Terragrunt ran OpenTofu for `unit`, or
+ * undefined when there's none. Terragrunt names it after a hash of the unit's
+ * folder, then one of its module's source; a dependency's outputs are read in
+ * a folder of its own beside it.
+ */
+export async function workingDirOf(downloadDir: string, unit: string): Promise<string | undefined> {
+  const hash = (dir: string) => createHash("sha1").update(dir).digest("base64url")
+  const real = await fs.realpath(unit).catch(() => unit)
+  for (const dir of new Set([unit, real])) {
+    const root = path.join(downloadDir, hash(dir))
+    const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => [])
+    let newest: { dir: string; at: number } | undefined
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      const candidate = path.join(root, entry.name)
+      const stat = await fs.stat(path.join(candidate, ".terraform")).catch(() => undefined)
+      if (stat && (!newest || stat.mtimeMs > newest.at))
+        newest = { dir: candidate, at: stat.mtimeMs }
+    }
+    if (newest) return newest.dir
+  }
+  return undefined
+}
+
+/** The OpenTofu or Terraform binary Terragrunt runs with `env`. */
+async function tofuBinary(env: Record<string, string>): Promise<string> {
+  const chosen = env.TG_TF_PATH ?? env.TERRAGRUNT_TFPATH
+  if (chosen) return chosen
+  return (await onPath("tofu", env)) ? "tofu" : "terraform"
+}
 
 /** The session's env with the bound auth blocks' credentials on top, refusing any other name. */
 const runEnv = (request: TerragruntApplyRequest) =>
@@ -528,7 +576,10 @@ const unitModule = (source: string, unit: string) =>
       : /^(\.\.?\/|\/)/.test(source)
         ? yield* validateSessionPath(path.resolve(unit, source.replace(/\/\//g, "/")))
         : undefined
-    if (!dir) return { moduleNote: `Runbooks can't fetch ${source} to read its checks.` }
+    if (!dir)
+      return {
+        moduleNote: `Runbooks can't fetch ${source} to read its checks.`,
+      }
     return { module: yield* loadModule(dir) }
   }).pipe(
     Effect.catch((err) =>
@@ -572,7 +623,12 @@ async function blockRun<T, E>(
     }
   }
   const done = runtime.runPromise(program(send), { signal: controller.signal })
-  blockRuns.set(request.blockId, { runId: request.runId, kind, controller, done })
+  blockRuns.set(request.blockId, {
+    runId: request.runId,
+    kind,
+    controller,
+    done,
+  })
   try {
     return await done
   } catch (err) {
@@ -592,7 +648,11 @@ const preflight = (request: TerragruntApplyRequest) =>
     const target = yield* locate(request)
     const unpushed = yield* unpushedChanges(target.worktree)
     if (unpushed)
-      return { kind: "unpushed", tools, message: unpushed } satisfies TerragruntPreflight
+      return {
+        kind: "unpushed",
+        tools,
+        message: unpushed,
+      } satisfies TerragruntPreflight
     return yield* withStackLock(
       target,
       Effect.gen(function* () {
@@ -601,7 +661,11 @@ const preflight = (request: TerragruntApplyRequest) =>
         // Rendering evaluates the unit as a plan does, run_cmd and dependencies included.
         const rendered = renderedUnit(
           JSON.parse(
-            yield* terragrunt(["render", "--format=json"], { cwd: unit, downloadDir, env }).pipe(
+            yield* terragrunt(["render", "--format=json"], {
+              cwd: unit,
+              downloadDir,
+              env,
+            }).pipe(
               Effect.timeoutOrElse({
                 duration: "5 minutes",
                 orElse: () =>
@@ -681,7 +745,16 @@ export function registerTerragruntApplyHandlers(): void {
                 onEvent,
                 onLog: send,
               })
-              const shown = yield* terragrunt(["show", "-json", planFile], where)
+              // OpenTofu itself reads the plan, in the folder Terragrunt planned in:
+              // Terragrunt would resolve the unit's dependencies again first, and
+              // fail for one whose dependencies aren't applied yet.
+              const workingDir = yield* Effect.promise(() => workingDirOf(where.downloadDir, unit))
+              const binary = yield* Effect.promise(() => tofuBinary(env))
+              const read = (subcommand: readonly string[]) =>
+                workingDir
+                  ? runOpenTofu(binary, subcommand, { cwd: workingDir, env })
+                  : terragrunt(subcommand, where)
+              const shown = yield* read(["show", "-json", planFile])
               // After the plan, so the lock file it writes is part of the unit it's for.
               const fingerprint = yield* fingerprintOf(worktree, stack ?? unit)
               savedPlans.set(key, {
@@ -692,7 +765,7 @@ export function registerTerragruntApplyHandlers(): void {
               })
               const resources = plannedResources(JSON.parse(shown))
               if (resources.length > 0) return { resources } satisfies PlanResult
-              const outputs = yield* terragrunt(["output", "-json"], where)
+              const outputs = yield* read(["output", "-json"])
               return {
                 resources,
                 outputs: moduleOutputs(JSON.parse(outputs), []),
