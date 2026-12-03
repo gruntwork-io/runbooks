@@ -737,6 +737,20 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     expect(printed).toEqual(["deploy | one", "deploy | two", "deploy | three"])
   })
 
+  it("reads the first lines of a run whose first event it took came after a drop", async () => {
+    const { printed } = await printedOf(
+      [
+        [0, logged("setup", "r1", 0, ["a"])],
+        [2, logged("deploy", "r2", 1, ["y"])],
+      ],
+      {
+        setup: { run: "r1", start: 0, lines: ["a"] },
+        deploy: { run: "r2", start: 0, lines: ["x", "y"] },
+      },
+    )
+    expect(printed).toEqual(["setup | a", "deploy | x", "deploy | y"])
+  })
+
   it("prints every line of the event after those it read", async () => {
     const { printed } = await printedOf(
       [

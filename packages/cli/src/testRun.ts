@@ -1240,7 +1240,10 @@ interface Printed {
   readonly run: RunId
   /** The place in the run's log of the next line to print. */
   next: number
-  /** The sequence of the event the log last printed the run's lines for, or read them at. */
+  /**
+   * The sequence of the event the log last printed the run's lines for, or
+   * read them at: -1 before either.
+   */
   at: number
 }
 
@@ -1275,8 +1278,12 @@ const unreadNote = (count: number) =>
  * oldest before an event holds them. The log reads from the block what it
  * missed:
  *
- * - When a run's next `LogLines` starts past the last line printed, it
- *   reads the lines between from the block, then prints the event's.
+ * - When a run's next `LogLines` starts past the last line printed, and
+ *   events were dropped since the log last took the run's lines, it reads
+ *   the lines between from the block, then prints the event's. With none
+ *   dropped, the engine dropped those lines before it sent them, as it
+ *   sends a run's lines from the oldest the block holds: the block holds
+ *   none of them, and the log says how many without reading.
  * - Before the session closes, once the log has taken every event logged so
  *   far, if any was dropped, it reads from each block what it has not
  *   printed, as no event will bring it.
@@ -1314,13 +1321,13 @@ export const streamLogs = (
      * printed another run, and in place of the rest of that one, if events
      * were dropped since, that it may have lost lines.
      */
-    const printedOf = (block: BlockId, run: RunId, sequence: number) =>
+    const printedOf = (block: BlockId, run: RunId) =>
       Effect.gen(function* () {
         const printed = printing.get(block)
         if (printed?.run === run) return printed
         if (printed !== undefined && jumped !== undefined && jumped > printed.at)
           yield* print(block, EARLIER_RUN_NOTE)
-        const started: Printed = { run, next: 0, at: sequence }
+        const started: Printed = { run, next: 0, at: -1 }
         printing.set(block, started)
         return started
       })
@@ -1360,9 +1367,11 @@ export const streamLogs = (
         next = envelope.sequence + 1
         const { event } = envelope
         if (event._tag === "LogLines") {
-          const printed = yield* printedOf(event.block, event.run, envelope.sequence)
+          const printed = yield* printedOf(event.block, event.run)
           if (event.offset > printed.next) {
-            yield* readLines(event.block, event.run, printed.next, event.offset)
+            if (jumped !== undefined && jumped > printed.at)
+              yield* readLines(event.block, event.run, printed.next, event.offset)
+            else yield* print(event.block, droppedNote(event.offset - printed.next))
             printed.next = event.offset
           }
           // Lines a read printed already, as the close's does before their event comes.
@@ -1403,7 +1412,7 @@ export const streamLogs = (
             const read = yield* Effect.result(client.GetBlock({ session, block, logLimit: 0 }))
             const log = Result.isSuccess(read) ? read.success.log : undefined
             if (log === undefined) continue
-            const printed = yield* printedOf(block, log.run, sequence)
+            const printed = yield* printedOf(block, log.run)
             if (log.total > printed.next) yield* readLines(block, log.run, printed.next, log.total)
             printed.next = Math.max(printed.next, log.total)
             printed.at = sequence
