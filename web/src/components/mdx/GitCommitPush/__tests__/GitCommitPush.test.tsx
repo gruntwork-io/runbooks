@@ -130,6 +130,12 @@ function renderBlock(
   )
 }
 
+/** Shows the block's run status, as blocks that depend on it see it. */
+function RunProbe() {
+  return <div data-testid="run-status">{useBlockRuns().runs.commit?.status ?? ""}</div>
+}
+const runStatus = () => screen.getByTestId("run-status").textContent
+
 const pushCalls = () => invoke.mock.calls.filter(([name]) => name === "git:push")
 
 describe("GitCommitPush", () => {
@@ -305,35 +311,25 @@ describe("GitCommitPush", () => {
 
   it("is done for blocks that depend on it once its pull request is merged", async () => {
     mergeStates = [{ state: "merged", sha: "0123456789" }]
-    let status: string | undefined
-    function Probe() {
-      status = useBlockRuns().runs.commit?.status
-      return null
-    }
     render(
       <TestWrapper>
         {[{ id: "live", kind: "GitClone" as const }, prBlock()].map((block) => (
           <Fake key={block.id} {...block} />
         ))}
         <GitCommitPush id="commit" pullRequestId="pr" allowPullRequestMerge />
-        <Probe />
+        <RunProbe />
       </TestWrapper>,
     )
-    await waitFor(() => expect(status).toBe("success"))
+    await waitFor(() => expect(runStatus()).toBe("success"))
   })
 
   it("is not done before it pushes", () => {
-    let status: string | undefined
-    function Probe() {
-      status = useBlockRuns().runs.commit?.status
-      return null
-    }
     render(
       <TestWrapper>
         <GitCommitPush id="commit" />
-        <Probe />
+        <RunProbe />
       </TestWrapper>,
     )
-    expect(status).toBe("pending")
+    expect(runStatus()).toBe("pending")
   })
 })
