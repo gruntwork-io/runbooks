@@ -150,7 +150,7 @@ A resumed session's **Generated** panel lists the files its blocks wrote, and hi
 
 ## Where sessions are stored
 
-Sessions live in the `v1/sessions` folder of the app's data directory. Earlier versions keep theirs in `v0/sessions`, in the same directory: each version keeps and resumes its own, and doesn't read the other's.
+Sessions live in the `v1/sessions` folder of the app's data directory. Earlier versions kept theirs in `v0/sessions`, in the same directory, which this version doesn't read and leaves as it is: see [Saved sessions and settings](/authoring/migrating/#saved-sessions-and-settings).
 
 | OS | Path |
 |----|------|
@@ -170,11 +170,14 @@ Sessions live in the `v1/sessions` folder of the app's data directory. Earlier v
             - 2026-10-02T14-03-11-482Z-k3x9qa.log The full log of each script run
       - generated/
       - my-cloned-repo/
+  - state/
+    - 0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70/ One directory per session, deleted for good with it
+      - google-bbdefa2950f4/ The files a sign-in block wrote, such as its credentials
 </FileTree>
 
 Every \<Command\> and \<Check\> run, and every final check of a \<Finish\> block, writes its full log to `.runbooks/logs` in the session's directory, in a directory named after the block's `id`. **Copy log file path** on a block copies the path of its last run's log, in a resumed session too. Runbooks keeps the logs as long as the session.
 
-The database records each session's name, its runbook, when it started and was last used, the runbook content you trusted, when you finished its runbook, the directory it was last launched from, and its history: what each block last saved of its values, its run and its sign-in, and the generated files you reviewed. A session's directory is `sessions/dirs/<id>`, named after its id, a UUID that never changes, not after its name. To get the directory of the open session, click the folder button next to its name in the title bar. For any other session, look its id up by its name, from the `v1` folder:
+The database records each session's name, its runbook, when it started and was last used, a hash of the runbook content you trusted, when you finished its runbook, the directory it was last launched from, and its history: what each block last saved of its values, its run and its sign-in, and the generated files you reviewed. A session's directory is `sessions/dirs/<id>`, named after its id, a UUID that never changes, not after its name. To get the directory of the open session, click the folder button next to its name in the title bar. For any other session, look its id up by its name, from the `v1` folder:
 
 ```bash
 sqlite3 sessions/db/sessions.db "SELECT id FROM sessions WHERE name = 'elegant-elephant'"
@@ -182,21 +185,19 @@ sqlite3 sessions/db/sessions.db "SELECT id FROM sessions WHERE name = 'elegant-e
 
 ## What is encrypted
 
-The environment can hold credentials: cloud keys an auth block exported, or a token a script set. So can the history: a password typed into a form, a script's sensitive output, a secret a script printed to its log, or the keys and token an auth block signed in with. Runbooks encrypts the environment and the content of every history entry with the operating system's credential store before writing them to the database: Keychain on macOS, DPAPI on Windows, and a secret service such as GNOME Keyring or KWallet on Linux.
+The history can hold secrets: a password typed into a form, a script's outputs, sensitive ones too, what it wrote to `$RUNBOOK_ENV`, the end of its log with anything it printed, the text of the generated files you reviewed, and the keys and token an auth block signed in with. Runbooks encrypts the content of every history entry with the operating system's credential store before writing it to the database: Keychain on macOS, DPAPI on Windows, and a secret service such as GNOME Keyring or KWallet on Linux.
 
-On Linux without a secret service, Runbooks saves neither. A resumed session there starts from the environment Runbooks was launched with and with its blocks as new, and keeps its directory and files.
+Where it can't encrypt, as on Linux without a secret service, or after you refuse the Keychain's prompt on macOS, Runbooks saves no history entry, and writes a warning to its log. A session resumed there has its blocks as new, and keeps its directory and files.
 
-The rest of the database is not encrypted, including which block each history entry belongs to and when it was added. Neither are the files in a session's directory. Those include the full log of every script run, with anything the script printed.
+The rest of the database is not encrypted: each session's name, its runbook, when it started, was last used and was finished, the directory it was last launched from and the hash of the content you trusted, and for each history entry, its block, what kind of entry it is, when it was saved, and the hashes of the runbook and files it was saved with. Neither are the files in a session's directory. Those include the full log of every script run, with anything the script printed.
 
-<Aside type="note">
-[\<GoogleAuth\>](/authoring/blocks/googleauth/) writes credentials to a temporary file that is deleted when Runbooks quits, and the history keeps no Google credential. A resumed session drops the variables that point to that file. The block signs in again where it can, as [Resuming a session](#resuming-a-session) describes.
-</Aside>
+Nor are the files sign-in blocks write in `sessions/state`, such as [\<GoogleAuth\>](/authoring/blocks/googleauth/)'s credentials file and [\<AzureAuth\>](/authoring/blocks/azureauth/)'s Azure CLI sign-in. Runbooks makes each block's directory there readable by you only, and refuses a credential file that others can read. On Windows the block restricts its files itself. Signing out deletes a block's files. Deleting a session deletes its `state` directory for good, not to the Trash, as it holds sign-ins.
 
 ## Deleting sessions
 
 Runbooks keeps a session for 90 days after you last used it, and keeps the 100 sessions you used most recently. Each time it starts, it deletes up to 50 sessions past either limit, the least recently used first, as if you had deleted them: each one's history is deleted, and its directory goes to the Trash. A session whose directory can't be moved to the Trash is kept, for the next start to try again. Until then, sessions' cloned repositories add up, and so do their histories and their logs: every script run adds a history entry and a log file.
 
-To delete a session, open **Switch Session…**, click the trash icon next to it, and click the red trash icon to confirm. Its history is deleted. Its directory, with the files its blocks generated, the repositories they cloned and the logs of its script runs, goes to the Trash (the Recycle Bin on Windows), named after the session's id. Restore it from there if you deleted the session by mistake; the files come back, but the session doesn't. If the directory can't be moved to the Trash, Runbooks says why and keeps the session. An open session can't be deleted: switch to another one first.
+To delete a session, open **Switch Session…**, click the trash icon next to it, and click the red trash icon to confirm. Its history is deleted, and so, for good, are the files its sign-in blocks wrote. Its directory, with the files its blocks generated, the repositories they cloned and the logs of its script runs, goes to the Trash (the Recycle Bin on Windows), named after the session's id. Restore it from there if you deleted the session by mistake; the files come back, but the session doesn't. If the directory can't be moved to the Trash, Runbooks says why and keeps the session. An open session can't be deleted: switch to another one first.
 
 To remove every session, quit Runbooks and delete the `sessions` folder.
 
