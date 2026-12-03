@@ -1,5 +1,5 @@
 /**
- * The twenty-seven behaviour changes the rebuild makes on purpose
+ * The twenty-eight behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -44,6 +44,7 @@ export type BehaviourChange =
   | "plainHttpGitLab"
   | "commandPreview"
   | "waitingChipLinks"
+  | "cloneLimits"
 
 interface Change {
   readonly before: string
@@ -314,6 +315,23 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "Clicking a chip that waits for a block's output puts a box in its place to type a value",
     after:
       "It goes to that block and focuses it; the pencil beside the chip puts the box in its place",
+  },
+  /**
+   * GitClone's "What changed" (blocks/git-clone/docs.mdx, "Limits"). A clone
+   * goes in the session's working folder, in Runbooks' own data, so its run
+   * stops where a remote runbook's clone stops: CLONE_DEADLINE_MS,
+   * CLONE_MAX_BYTES and CLONE_MAX_FILES (packages/core/src/services/GitClient.ts).
+   * An adopted checkout's clone is copied there too, so it is held to them.
+   * A folder Use existing takes is one the person put there, as it is, and
+   * isn't measured.
+   */
+  cloneLimits: {
+    before:
+      "A GitClone's clone runs until git ends, however long it takes and however much it writes",
+    after:
+      "A run stops, and fails, at 10 minutes, and a clone, an adopted checkout's among them, at 2 GiB or 100,000 files and folders; a folder Use existing takes isn't measured",
+    unpinned:
+      "No baseline fixture or old e2e spec clones a repository that takes 10 minutes, 2 GiB or 100,000 files and folders: the largest they clone is gruntwork-io/runbooks, 1,581 files and a 167 MiB pack. blocks/git-clone/block.test.ts and cli.test.ts test the new behaviour.",
   },
 }
 
