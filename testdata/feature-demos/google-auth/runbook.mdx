@@ -174,9 +174,9 @@ The file is read directly; the `gcloud` binary is never invoked. It may hold eit
 
 ### 2d. Active gcloud Configuration
 
-The `'gcloud'` source reads your **active** gcloud configuration (`config_default` and friends under `configurations/` in the gcloud config root) for `core.project`, `core.account`, `compute.region`, and `compute.zone`, and backs it with the same ADC file.
+The `'gcloud'` source reads your **active** gcloud configuration (`config_default` and friends under `configurations/` in the gcloud config root) for `core.project`, `compute.region`, and `compute.zone`, and backs it with the same ADC file. For a user's login, it also checks that `core.account` is the account the credentials sign in as.
 
-This is the closest analogue to an AWS named profile, with one important difference: a gcloud configuration is not self-sufficient. A configuration that names a project but has no Application Default Credentials behind it is shown as **Configuration found, but no Application Default Credentials** and cannot be selected. Run `gcloud auth application-default login` to make it usable.
+This is the closest analogue to an AWS named profile, with one important difference: a gcloud configuration is not self-sufficient. A configuration that names a project but has no Application Default Credentials behind it gives no login: the block says there are none and to run `gcloud auth application-default login`. A configuration set up for another user than that login is refused, with a message naming both.
 
 ```mdx
 <GoogleAuth
@@ -189,7 +189,7 @@ This is the closest analogue to an AWS named profile, with one important differe
 <GoogleAuth
   id="gcloud-source"
   title="Active gcloud Configuration"
-  description="Uses the project and account from your active gcloud configuration. The gcloud CLI is never invoked -- the configuration files are read directly."
+  description="Uses the project, region and zone from your active gcloud configuration, with your Application Default Credentials. The gcloud CLI is never invoked -- the configuration files are read directly."
   detectCredentials={['gcloud']}
   gcloudConfiguration="default"
 />
@@ -471,7 +471,7 @@ When you specify `googleAuthId` on a Command or Check, that block uses the speci
 | `{['env']}` | Check `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CREDENTIALS`, access token vars |
 | `{[{ env: { prefix: 'PROD_' } }]}` | Check `PROD_GOOGLE_APPLICATION_CREDENTIALS`, etc. |
 | `{['adc']}` | Check the well-known `application_default_credentials.json` |
-| `{['gcloud']}` | Use the active gcloud configuration's project, account, and ADC |
+| `{['gcloud']}` | Use the active gcloud configuration's project, region and zone, with the ADC file |
 | `{[{ block: 'cmd-id' }]}` | Use a credential from a Command block's output |
 | `{false}` | No auto-detection; manual auth only |
 | `{[{ block: 'cmd-id' }, 'env']}` | Wait for block first; fall back to env if block fails |

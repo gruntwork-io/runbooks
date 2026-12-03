@@ -180,7 +180,7 @@ Three cases differ from earlier versions:
 
 - An `*AuthId` that names anything but an auth block of its kind, such as `awsAuthId` naming a `<GoogleAuth>`, is a configuration error that says to name the block in `envFrom`.
 - `githubAuthId` is the old name of `gitAuthId`, and is read as it. A GitLab sign-in's `GITLAB_TOKEN` now reaches the run too, where earlier versions passed only `GITHUB_TOKEN` and `GITHUB_USER`.
-- A block that has both `githubAuthId` and `gitAuthId` is a configuration error. Earlier versions used `gitAuthId`.
+- A block that has both `githubAuthId` and `gitAuthId` is a configuration error. Earlier versions read both.
 
 On `<GitClone>` and the pull request blocks, `gitAuthId` is the block's own prop and gives no warning, and `githubAuthId` is its old name, with a warning.
 
