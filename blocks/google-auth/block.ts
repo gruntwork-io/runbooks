@@ -300,7 +300,8 @@ export const instruction = (p: GoogleAuthProps): ReadonlyArray<InstructionStep> 
     ["Project", project],
     ["Region", given(p.defaultRegion)],
     ["gcloud configuration", given(p.gcloudConfiguration)],
-    ["Scopes", (required.length === 0 ? DEFAULT_SCOPES : required).join(", ")],
+    // Joined as the command joins them, so the hint and the command leave the same list out.
+    ["Scopes", (required.length === 0 ? DEFAULT_SCOPES : required).join(",")],
   ])
   const shownProject = pastedCode(project)
   // A separate word, not `--client-id-file=`: bash expands a `~` only at a word's start.
