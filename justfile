@@ -178,8 +178,11 @@ gate-toy-block *flags: fetch-boilerplate
     mise x bun -- bun baseline/gate/toyBlock.ts run {{flags}}
 
 # Check that each entry that runs blocks picks the real credential providers
-# and loads the fake ones only behind a guard (baseline/gate/fakes.ts).
-# Exits 1, naming each entry and the imports to the file, while one does not.
+# and loads the fake ones only behind a guard, and that the app's main
+# process passes `app.isPackaged` to its test-only switches (the session key,
+# the agent port, the trash folder), so a packaged app ignores them
+# (baseline/gate/fakes.ts). Exits 1, naming each entry and the imports to the
+# file, or the switch, while one does not.
 gate-fakes:
     mise x bun -- bun baseline/gate/fakes.ts
 
