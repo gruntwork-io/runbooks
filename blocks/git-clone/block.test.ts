@@ -16,6 +16,7 @@ import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { BlockView, EngineClient, RunResult, SessionId } from "@runbooks/core/protocol"
 import { FileReadError, FileWriteError } from "@runbooks/core/errors"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
+import { CLONE_DEADLINE_MS, CLONE_MAX_FILES } from "@runbooks/core/services/GitClient"
 import {
   ProcessSpawner,
   scopedSpawner,
@@ -1829,6 +1830,59 @@ describe("a clone", () => {
     expect(ended).toMatchObject({ _tag: "Failed", error: { _tag: "TaskCancelled" } })
     // The clone's own git, not just the short questions each run asks.
     expect(killed.map((args) => args[0])).toContain("clone")
+    expect(left).toBe(false)
+  })
+
+  it(`stops a clone still running at ${CLONE_DEADLINE_MS / 60_000} minutes, and not before, and removes the clone it was making`, async () => {
+    const [before, ended, killed, left] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.start("c")
+          for (let turn = 0; turn < 500 && !s.spawns.some((g) => g.args[0] === "clone"); turn++)
+            yield* Effect.yieldNow
+          yield* TestClock.adjust(CLONE_DEADLINE_MS - 1)
+          const running = yield* s.status("c")
+          yield* TestClock.adjust(1)
+          let end = yield* s.status("c")
+          for (let turn = 0; turn < 500 && end?._tag === "Running"; turn++) {
+            yield* Effect.yieldNow
+            end = yield* s.status("c")
+          }
+          return [running, end, s.killed(), yield* isThere(s, "infra")] as const
+        }),
+      { ...REMOTE, hangs: true },
+      { testClock: true },
+    )
+    expect(before).toEqual({ _tag: "Running" })
+    expect(ended).toMatchObject({
+      _tag: "Failed",
+      error: { _tag: "TaskTimedOut", afterMillis: CLONE_DEADLINE_MS },
+    })
+    expect(killed.map((args) => args[0])).toContain("clone")
+    expect(left).toBe(false)
+  })
+
+  it(`stops a clone whose folder holds more than ${CLONE_MAX_FILES.toLocaleString("en-US")} files and folders, and removes it`, async () => {
+    // As many files as the bound: with their folder and .git, the clone holds more entries.
+    const many = Array.from({ length: CLONE_MAX_FILES }, (_, i) => `files/${i}`)
+    const [ended, left] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          const end = yield* s.run("c")
+          return [end, yield* isThere(s, "infra")] as const
+        }),
+      { remotes: { [REPO_URL]: { files: many } } },
+    )
+    expect(ended).toMatchObject({
+      _tag: "Failed",
+      error: {
+        _tag: "TaskFailed",
+        message:
+          "The clone passed 100,000 files and folders, the most Runbooks takes for one clone.",
+      },
+    })
     expect(left).toBe(false)
   })
 })
