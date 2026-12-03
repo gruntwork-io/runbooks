@@ -14,6 +14,8 @@ Runbooks keeps a session for every runbook you open. A session is what the runbo
 
 Runbooks saves the session after every change, so quitting the app keeps it.
 
+If Runbooks can't save the session, as when the disk is full or another program holds its [database](#where-sessions-are-stored), a note above the runbook says that the session is not being saved, and why. Runbooks tries again at the session's next change, and the note goes once a save succeeds. Until then, quitting the app loses what changed since the last save: opening the runbook again brings the session back as it was then. An [agent](/commands/mcp/) sees the same note as `notSaved` in `get_session`, and as a `NotSavedChanged` event in `read_events`.
+
 ## Session names
 
 Every session has a name made of an adjective and a noun, such as `elegant-elephant`. The title bar shows it after the runbook's name, labelled **Session**, along with [how far through the runbook you are](/authoring/blocks/#progress). The window title starts with the session's name too.
