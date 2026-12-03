@@ -7,7 +7,49 @@
  * so it must stay free of Node and Electron imports.
  */
 
+import type { ValidationKind } from "@runbooks/blocks-core/form"
 import { optionMembershipError, type OptionFields } from "./options.ts"
+
+/**
+ * Why `validateVariableValue` can't use a validation's arguments, which it
+ * then skips, so the field would take any value: a length without two
+ * numbers, its least and greatest (`noBounds`); a regex without a pattern
+ * (`noPattern`), or with one that doesn't compile (`badPattern`).
+ */
+export type UnusableArguments = "noBounds" | "noPattern" | "badPattern"
+
+/** Why the validator can't use `args` for a `kind` validation, or undefined when it can. */
+export function unusableArguments(
+  kind: ValidationKind,
+  args: ReadonlyArray<unknown>,
+): UnusableArguments | undefined {
+  switch (kind) {
+    case "length": {
+      const bounds = args.slice(0, 2).map(Number)
+      return bounds.length === 2 && bounds.every(Number.isFinite) ? undefined : "noBounds"
+    }
+    case "regex": {
+      if (args.length === 0) return "noPattern"
+      try {
+        new RegExp(String(args[0]))
+        return undefined
+      } catch {
+        return "badPattern"
+      }
+    }
+    // These take no arguments; a custom one is never checked.
+    case "required":
+    case "email":
+    case "url":
+    case "alpha":
+    case "digit":
+    case "alphanumeric":
+    case "semver":
+    case "countrycode2":
+    case "custom":
+      return undefined
+  }
+}
 
 /**
  * A validation rule in the shape parseBoilerplateConfig emits. Typed

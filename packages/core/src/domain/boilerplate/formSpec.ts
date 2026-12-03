@@ -31,6 +31,7 @@ import { nearest } from "../../document/nearest.ts"
 import { nodeAt, parseYaml, yamlData } from "../../document/yamlData.ts"
 import { optionFields, optionItemsOf, parseOptionsReference } from "./options.ts"
 import { parseShowWhen, showWhenProblems } from "./showWhen.ts"
+import { type UnusableArguments, unusableArguments } from "./validators.ts"
 
 /** What is wrong in a boilerplate config, and where in its data. */
 export interface ConfigProblem {
@@ -330,9 +331,12 @@ function validationsOf(
     const args = Array.isArray(written["args"])
       ? written["args"]
       : [written["regex"], written["min"], written["max"]].filter((arg) => arg !== undefined)
-    const unusable = argumentsProblem(kind, args)
+    const unusable = unusableArguments(kind, args)
     if (unusable !== undefined) {
-      report([...at, index], `the ${kind} validation of the field "${name}" ${unusable}`)
+      report(
+        [...at, index],
+        `the ${kind} validation of the field "${name}" ${ARGUMENTS_FIX[unusable]}`,
+      )
       return []
     }
     return [
@@ -346,40 +350,12 @@ function validationsOf(
   return { validations, required: validations.some(({ kind }) => kind === "required") }
 }
 
-/**
- * Why a validation's arguments can't be used, as the validator reads them
- * (`validators.ts`): a length's two bounds, a regex's pattern. The
- * validator skips a rule it can't use, so the field would take any value.
- */
-function argumentsProblem(kind: ValidationKind, args: ReadonlyArray<unknown>): string | undefined {
-  switch (kind) {
-    case "length": {
-      const bounds = args.slice(0, 2).map(Number)
-      return bounds.length === 2 && bounds.every(Number.isFinite)
-        ? undefined
-        : "needs two numbers, its least and greatest length, such as { type: length, min: 1, max: 20 }"
-    }
-    case "regex": {
-      if (args.length === 0) return "needs a pattern, such as { type: regex, regex: ^[a-z]+$ }"
-      try {
-        new RegExp(String(args[0]))
-        return undefined
-      } catch {
-        return "has a pattern that isn't a valid regular expression"
-      }
-    }
-    // These take no arguments; a custom one is never checked.
-    case "required":
-    case "email":
-    case "url":
-    case "alpha":
-    case "digit":
-    case "alphanumeric":
-    case "semver":
-    case "countrycode2":
-    case "custom":
-      return undefined
-  }
+/** What a runbook author writes to fix each validation's arguments the validator can't use. */
+const ARGUMENTS_FIX: { readonly [U in UnusableArguments]: string } = {
+  noBounds:
+    "needs two numbers, its least and greatest length, such as { type: length, min: 1, max: 20 }",
+  noPattern: "needs a pattern, such as { type: regex, regex: ^[a-z]+$ }",
+  badPattern: "has a pattern that isn't a valid regular expression",
 }
 
 /** A map's or a tuple's entry schema: each key's type, a type it doesn't know being text. */
