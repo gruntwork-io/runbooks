@@ -45,7 +45,7 @@
   "ignoreBinaries": ["script", "osascript", "check", "mkfifo"],
   "ignoreDependencies": ["tailwindcss", "tw-animate-css"],
   "vitest": {
-    "config": ["web/vitest.config.ts", "vitest.integration.config.ts"]
+    "config": ["web/vitest.config.ts"]
   },
   "playwright": {
     "config": [

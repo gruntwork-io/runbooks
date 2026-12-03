@@ -12,8 +12,8 @@
 // `bunx electron-vite`/`bunx vitest`/`bunx playwright` on web/ are guarded.
 // Run directly (`bun scripts/no-nested-node-modules.ts`) by the justfile's
 // _no-nested-node-modules recipe and by every other package.json script that
-// type-checks or runs tests: typecheck, test, test:backend, test:watch,
-// test:coverage and test:integration, so every entry point
+// type-checks or runs tests: typecheck, test, test:backend, test:watch and
+// test:coverage, so every entry point
 // asks for the same one-time cleanup.
 import { readdirSync } from "node:fs"
 import path from "node:path"

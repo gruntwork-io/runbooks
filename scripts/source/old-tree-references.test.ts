@@ -153,13 +153,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "src/**/*": 1,
     },
   },
-  "vitest.integration.config.ts": {
-    why: "Runs the old tree's integration suites in test/integration/.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "test/integration/**/*.test.ts": 1,
-    },
-  },
   ".gitattributes": {
     why: "Keeps electron/main/cli-launcher/* LF in every checkout while the files are there.",
     until: "6.5 PR3, the deletion",
