@@ -545,7 +545,8 @@ export class RunbookSession {
         stoppedAt = block.id
         needsConfirmation = {
           block_id: block.id,
-          confirmation_text: String(block.props.confirmationText ?? ""),
+          confirmation_text:
+            typeof block.props.confirmationText === "string" ? block.props.confirmationText : "",
           next: "Ask the user to confirm, then run_block this block.",
         }
         break
