@@ -32,6 +32,31 @@
 export const INVISIBLE_CHARACTER =
   /(?!\uFE0F)(?![\t\n\r])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u
 
+/** A code point as Unicode names it: U+202E, U+00AD. A window's mark and a text's say it alike. */
+export const codePointName = (codePoint: number): string =>
+  `U+${codePoint.toString(16).toUpperCase().padStart(4, "0")}`
+
+const COUNT = new Intl.NumberFormat("en-US")
+
+/** A run of one invisible character, the character captured. */
+const INVISIBLE_RUN = new RegExp(`(${INVISIBLE_CHARACTER.source})\\1*`, "gu")
+
+/**
+ * `text` with each run of one invisible character (`INVISIBLE_CHARACTER`)
+ * written as a mark that names its code point, as a window marks it in
+ * what it draws (app-renderer's `ScriptText`): `[U+202E]`, or
+ * `[U+200B ×3]` for a run of three. For text an agent or a terminal
+ * reads, where no mark can be drawn: ESC and BEL can't start a terminal
+ * sequence, and U+202E can't reorder the line.
+ */
+export function markedInvisible(text: string): string {
+  return text.replace(INVISIBLE_RUN, (run: string, character: string) => {
+    const name = codePointName(character.codePointAt(0) ?? 0)
+    const count = run.length / character.length
+    return count === 1 ? `[${name}]` : `[${name} ×${COUNT.format(count)}]`
+  })
+}
+
 /** Where an invisible character is in a text, as the repo's scan names one: `line:column U+XXXX`. */
 export interface InvisibleAt {
   /** Its line, from 1, the text split at each `\n`. */

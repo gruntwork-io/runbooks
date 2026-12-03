@@ -20,7 +20,7 @@
  * renderer can bundle it.
  */
 import { cutText } from "../../cut-text.ts"
-import { INVISIBLE_CHARACTER } from "../../document/invisible.ts"
+import { codePointName, INVISIBLE_CHARACTER } from "../../document/invisible.ts"
 
 /** A block's env templates by variable name, as `parseBlockEnv` accepts them. */
 export type BlockEnv = Readonly<Record<string, string>>
@@ -165,7 +165,7 @@ export function unsafeShellWord(
   const found = /[\t\n\r]|\uFE0F/u.exec(kept) ?? INVISIBLE_CHARACTER.exec(kept)
   if (found === null) return undefined
   const at = found[0].codePointAt(0) ?? 0
-  return `it holds U+${at.toString(16).toUpperCase().padStart(4, "0")}, a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show`
+  return `it holds ${codePointName(at)}, a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show`
 }
 
 /**
@@ -186,7 +186,7 @@ export function namedWord(word: string, max: number): string {
   const kept = cutText(word, max)
   const marked = kept.replace(
     REFUSED_CHARACTER,
-    (found) => `<U+${(found.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}>`,
+    (found) => `<${codePointName(found.codePointAt(0) ?? 0)}>`,
   )
   return kept.length < word.length ? `${marked}…` : marked
 }

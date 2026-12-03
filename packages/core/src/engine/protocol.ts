@@ -99,6 +99,9 @@ export { providerWords } from "../credential/lifecycle.ts"
  */
 export { INVISIBLE_CHARACTER } from "../document/invisible.ts"
 
+/** How a mark names a code point, the window's and the engine's alike. */
+export { codePointName } from "../document/invisible.ts"
+
 // ---------------------------------------------------------------------------
 // Identifiers and limits
 // ---------------------------------------------------------------------------

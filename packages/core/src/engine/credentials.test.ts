@@ -176,6 +176,9 @@ const cloud =
 const signedIn = (identity: Identity): SignInEvent => ({ _tag: "SignedIn", identity })
 const WAITING: SignInEvent = { _tag: "Waiting" }
 
+/** What a RequirementNotMet's status says in the engine's own words, before the provider's. */
+const LACKS = "The signed-in identity does not hold what the block requires."
+
 const credentialError = (kind: CredentialError["kind"], message: string, more = {}) =>
   new CredentialError({ kind, message, ...more })
 
@@ -3528,11 +3531,11 @@ describe("a login that cannot be used", () => {
             unmet,
             message: "Missing Contributor.",
           })
-          // An agent's and the CLI's status carry the provider's words, as the window does.
+          // An agent's and the CLI's status carry the provider's words after the engine's, labelled.
           const status = yield* rb.status("cloud")
           expect(status?._tag === "Failed" && status.error).toMatchObject({
             kind: "requirementNotMet",
-            message: "Missing Contributor.",
+            message: `${LACKS} The provider said: Missing Contributor.`,
             unmet,
           })
           expect(yield* rb.status("deploy")).toEqual(WAITING_FOR_CLOUD)
@@ -3559,11 +3562,11 @@ describe("a login that cannot be used", () => {
             unmet,
             message: "No repo scope.",
           })
-          // An agent's and the CLI's status carry the provider's words, as the window does.
+          // An agent's and the CLI's status carry the provider's words after the engine's, labelled.
           const status = yield* rb.status("cloud")
           expect(status?._tag === "Failed" && status.error).toMatchObject({
             kind: "requirementNotMet",
-            message: "No repo scope.",
+            message: `${LACKS} The provider said: No repo scope.`,
             unmet,
           })
           yield* rb.act("cloud", { _tag: "SignOut" })
@@ -3725,7 +3728,9 @@ describe("the provider's words, in each place the state carries them", () => {
             message: PAGE,
           })
           const status = yield* rb.status("cloud")
-          expect(status?._tag === "Failed" && status.error.message).toBe(PAGE)
+          expect(status?._tag === "Failed" && status.error.message).toBe(
+            `${LACKS} The provider said: ${PAGE}`,
+          )
           expect(JSON.stringify(yield* rb.view("cloud")).length).toBeLessThan(VIEW_BOUND)
         }),
     )

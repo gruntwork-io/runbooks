@@ -1695,6 +1695,45 @@ tests:
       ])
     })
 
+    // A plugin's line may be a megabyte: the step says the engine's sentence,
+    // then a page of the provider's words, labelled, each invisible character marked.
+    it("fails with a page of the provider's words, labelled and marked, when the login it found lacks what the block requires", async () => {
+      runbook(CLOUD, skipThenBlocked("").replace("expect: skip", "expect: success"))
+      const words = `\x1b[31m${"x".repeat(1_048_000 - 5)}`
+      const note = "… cut here: the provider's text is 1,048,000 characters long."
+      const { stdout } = await runCliForTest(["test", "rb", "--output", "json"], {
+        registry: REGISTRY,
+        cwd: folder.path,
+        credentialProviders: fakeCredentialProviders({
+          cloud: { ...cloud, refuse: { detect: { kind: "requirementNotMet", message: words } } },
+        }),
+      })
+      const [step] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests[0]!.steps
+      expect([step?.block, step?.actual, step?.message]).toEqual([
+        "cloud",
+        "fail",
+        `Expected success, got fail: requirementNotMet: The signed-in identity does not hold what the block requires. The provider said: [U+001B][31m${"x".repeat(2_000 - note.length - 5)}${note}`,
+      ])
+    })
+
+    it("marks each invisible character of a refused login's error in the step's message", async () => {
+      runbook(CLOUD, skipThenBlocked("").replace("expect: skip", "expect: success"))
+      const { stdout } = await runCliForTest(["test", "rb", "--output", "json"], {
+        registry: REGISTRY,
+        cwd: folder.path,
+        credentialProviders: fakeCredentialProviders({
+          cloud: {
+            ...cloud,
+            refuse: { detect: { kind: "accessDenied", message: "\x1b[2JNo \u202eesrever." } },
+          },
+        }),
+      })
+      const [step] = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests[0]!.steps
+      expect(step?.message).toBe(
+        "Expected success, got skip: No login was found to sign in with. accessDenied: [U+001B][2JNo [U+202E]esrever.",
+      )
+    })
+
     // The credential client takes out only the secrets it was handed: a
     // value the provider read from the environment gets past it.
     describe("whose provider's error quotes a value of the block's environment", () => {

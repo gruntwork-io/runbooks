@@ -58,6 +58,7 @@ import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRen
 import type { GitClient } from "@runbooks/core/services/GitClient"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { redactSecrets, secretValues } from "@runbooks/core/domain/vcs/redact"
+import { markedInvisible } from "@runbooks/core/document/invisible"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
 import type { AssertionReport, ExpectedStatus, StepReport, TestCaseReport } from "./contract.ts"
@@ -529,10 +530,13 @@ type CredentialFailure = Extract<
  * A credential block's error, as a step's message. The credential client
  * scrubs only the secrets it was handed, and a provider may quote a value
  * it read from the environment, so the environment's secrets are redacted
- * here too. A run's CI log is often public.
+ * here too. A run's CI log is often public. A report is read in a
+ * terminal, so each invisible character is marked (`markedInvisible`): a
+ * signed-out block's last error comes from its state, which the engine
+ * does not mark.
  */
 function credentialFailure(error: CredentialFailure, secrets: Session["secrets"]): string {
-  return redactSecrets(`${error.kind}: ${error.message}`, secrets)
+  return markedInvisible(redactSecrets(`${error.kind}: ${error.message}`, secrets))
 }
 
 /**
