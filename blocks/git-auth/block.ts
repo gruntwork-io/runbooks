@@ -15,6 +15,10 @@
  *   the provider to `provider` (github by default); `host`, or GitLab's
  *   `instanceUrl`, pins the host and with it the provider. A token is held
  *   by provider and host, never matched to a remote by its host name.
+ *   `provider` may be one value alone, `{{ .inputs.GitProvider }}`, and
+ *   `host` and `instanceUrl` may read values: the block fails until it has
+ *   them, starts over on the provider it names when it changes, and
+ *   refuses any other.
  *   A GitLab instance over plain http:// gets the token unencrypted, so
  *   the block pins one only with `allowPlainHttp`: without it, an
  *   http:// `instanceUrl` or GitLab `host` is a configuration error. A
@@ -34,7 +38,7 @@
  * - Its outputs are identity: the provider, the user and the host. The
  *   token reaches a run only through `envFrom`, or a task's `gitAuthId`.
  */
-import { Option, Redacted, Schema } from "effect"
+import { Option, Redacted, Result, Schema } from "effect"
 import {
   type Alias,
   BlockId,
@@ -47,7 +51,10 @@ import {
   type OutputDecls,
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
+import { cutText } from "@runbooks/core/cut-text"
 import { methodTab } from "@runbooks/core/credential/methodTab"
+import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
+import { parseValueTemplate } from "@runbooks/core/document/valueTemplate"
 import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
 import { ENV_PREFIX_PATTERN } from "@runbooks/core/domain/env-prefix"
 import {
@@ -69,6 +76,7 @@ import {
   GITLAB_NAMES,
   type GitProvider,
   IDENTITY_OUTPUTS,
+  isGitProvider,
   METHODS,
   normalizeHost,
   NOT_A_HOST,
@@ -114,15 +122,25 @@ const given = (text: string | undefined): string | undefined => {
 }
 
 interface Written {
-  readonly provider?: GitProvider
+  readonly provider?: string
   readonly hideProviderSelect?: boolean
   readonly host?: string
   readonly instanceUrl?: string
 }
 
-/** The provider the block starts on: GitLab's with an `instanceUrl`, else `provider`, `DEFAULT_PROVIDER` by default. */
-const startOf = (p: Written): GitProvider =>
-  given(p.instanceUrl) !== undefined ? "gitlab" : (p.provider ?? DEFAULT_PROVIDER)
+/**
+ * The provider the block starts on: GitLab's with an `instanceUrl`, else
+ * `provider`, `DEFAULT_PROVIDER` by default. Undefined while `provider`
+ * reads a value it isn't filled with yet, `{{ .inputs.GitProvider }}`:
+ * the props as written, whose checks that need the provider wait for the
+ * fill, as a host's that reads a value does. Filled props name one, or
+ * the fill refuses them (`Provider`).
+ */
+const startOf = (p: Written): GitProvider | undefined => {
+  if (given(p.instanceUrl) !== undefined) return "gitlab"
+  if (p.provider === undefined) return DEFAULT_PROVIDER
+  return isGitProvider(p.provider) ? p.provider : undefined
+}
 
 /** The host the block pins, as written: GitLab's `instanceUrl` over `host`. */
 const writtenHost = (p: Written): string | undefined => given(p.instanceUrl) ?? given(p.host)
@@ -134,7 +152,8 @@ const pinnedProvider = (p: Written): GitProvider | undefined =>
 /** The host the block pins, normalized, if any (the props check refuses one that doesn't parse). */
 const pinnedHost = (p: Written): string | undefined => {
   const host = writtenHost(p)
-  return host === undefined ? undefined : normalizeHost(startOf(p), host)
+  const start = startOf(p)
+  return host === undefined || start === undefined ? undefined : normalizeHost(start, host)
 }
 
 /** A scheme of plain http, as written, in any case. */
@@ -172,6 +191,9 @@ const schemeAndHost = (written: string): string | undefined => {
 const plainHttpIssues = (
   p: Written & { readonly allowPlainHttp?: boolean },
 ): ReadonlyArray<{ readonly path: ReadonlyArray<string>; readonly issue: string }> => {
+  // A provider that reads a value is checked once filled: GitLab's
+  // instance may then be pinned, or GitHub's host, which this refuses.
+  if (startOf(p) === undefined) return []
   const written = writtenHost(p)
   const pinsGitLab = written !== undefined && startOf(p) === "gitlab"
   // allowPlainHttp allows only a GitLab instance the block pins: anywhere
@@ -227,7 +249,9 @@ const httpsWhateverFills = (written: string): boolean =>
  * (`plainHttpIssues`). Only the props as written show it, so it is one of
  * the block's `writtenChecks`: beside `{{ .inputs.Url }}` the prop allows a
  * value that fills to http://, and the fill must not refuse one that fills
- * to https://.
+ * to https://. A `provider` that reads a value is judged too: on GitLab
+ * the flag allows nothing for an instance over https://, and on GitHub
+ * nothing at all, which the fill refuses (`plainHttpIssues`).
  */
 const httpsPinIssues = (
   p: Written & { readonly allowPlainHttp?: boolean },
@@ -236,7 +260,7 @@ const httpsPinIssues = (
   if (
     p.allowPlainHttp !== true ||
     written === undefined ||
-    startOf(p) !== "gitlab" ||
+    startOf(p) === "github" ||
     !httpsWhateverFills(written)
   )
     return []
@@ -249,12 +273,93 @@ const httpsPinIssues = (
   ]
 }
 
+/** The most of a value `provider` refuses that its error shows. */
+const SHOWN_VALUE_CHARS = 40
+
+/**
+ * A value `provider` refuses, as its error quotes it: in double quotes,
+ * cut at SHOWN_VALUE_CHARS on a character's boundary (`cutText`), and
+ * each invisible character written as its escape, `\u202e`, so none can
+ * hide in the message or reorder it. `provider` names a provider: it
+ * holds no secret.
+ */
+const shownValue = (value: string): string =>
+  Array.from(
+    JSON.stringify(
+      value.length > SHOWN_VALUE_CHARS ? `${cutText(value, SHOWN_VALUE_CHARS)}…` : value,
+    ),
+    (character) =>
+      INVISIBLE_CHARACTER.test(character)
+        ? character
+            .split("")
+            .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`)
+            .join("")
+        : character,
+  ).join("")
+
+/**
+ * Whether `text` is one value and nothing else, `{{ .inputs.GitProvider }}`
+ * or `{{ .outputs.<block>.<key> }}`, as the value grammar reads it
+ * (`parseValueTemplate`). The fill leaves any other action as written, a
+ * function or a typo such as `{{ .input.GitProvider }}`, and text beside
+ * the value makes it no provider.
+ */
+const isOneValue = (text: string): boolean => {
+  const parsed = parseValueTemplate(text)
+  return (
+    Result.isSuccess(parsed) &&
+    parsed.success.length === 1 &&
+    parsed.success[0]?._tag === "Reference"
+  )
+}
+
+/**
+ * The human's ruling 5 (2026-12-02): "Let GitAuth take its provider from
+ * an input? A. Port it". `provider`: "github" or "gitlab", or one value
+ * that names one, `{{ .inputs.GitProvider }}`, checked once filled, as
+ * `host` is. Anything else is refused, naming it: as written, a
+ * configuration error; filled, the block's PropError, a value that itself
+ * holds `{{ }}` among them.
+ */
+const Provider = Schema.String.check(
+  Schema.makeFilter((provider: string) => {
+    if (isGitProvider(provider) || isOneValue(provider)) return undefined
+    const named = `it names ${shownValue(provider)}, which is no provider: "github" or "gitlab"`
+    return provider.includes("{{")
+      ? `${named}, nor one value alone, such as {{ .inputs.GitProvider }}`
+      : named
+  }),
+)
+
+/**
+ * A `host` written as text, which pins the provider the block starts on:
+ * refused when it is no host of that provider. While `provider` reads a
+ * value, the provider is not known: refused only when it is neither
+ * provider's, and checked again once filled.
+ */
+const hostIssues = (
+  start: GitProvider | undefined,
+  host: string,
+): ReadonlyArray<{ readonly path: ReadonlyArray<string>; readonly issue: string }> => {
+  const takes = start === undefined ? GIT_PROVIDERS : [start]
+  if (takes.some((provider) => normalizeHost(provider, host) !== undefined)) return []
+  return [
+    {
+      path: ["host"],
+      issue:
+        start === undefined
+          ? `${NOT_A_HOST.github}, nor ${NOT_A_HOST.gitlab.replace(/^not /, "")}`
+          : NOT_A_HOST[start],
+    },
+  ]
+}
+
 const GitAuthProps = Schema.Struct({
   title: requiredTitle('name it, such as title="Sign in to GitHub"'),
   provider: Schema.optionalKey(
-    Schema.Literals(GIT_PROVIDERS).annotate({
+    Provider.annotate({
       description:
-        "The provider the block starts on: it looks for that provider's login first. An `instanceUrl` starts it on GitLab.",
+        'The provider the block starts on, "github" or "gitlab": it looks for that provider\'s login first. An `instanceUrl` starts it on GitLab. It may be one value alone, such as `{{ .inputs.GitProvider }}`: the block waits for it, starts over when it changes, and fails on any other value.',
       default: DEFAULT_PROVIDER,
     }),
   ),
@@ -351,16 +456,8 @@ const GitAuthProps = Schema.Struct({
               },
             ]
           : []),
-      ...(instanceUrl === undefined &&
-      host !== undefined &&
-      !isTemplateString(host) &&
-      normalizeHost(start, host) === undefined
-        ? [
-            {
-              path: ["host"],
-              issue: NOT_A_HOST[start],
-            },
-          ]
+      ...(instanceUrl === undefined && host !== undefined && !isTemplateString(host)
+        ? hostIssues(start, host)
         : []),
       ...plainHttpIssues(p),
       ...clientHosts.flatMap((name) =>
@@ -385,12 +482,14 @@ const sourceOf = (source: typeof Source.Type): DetectSource => {
   return { kind: "env", prefix: Option.fromUndefinedOr(source.env.prefix) }
 }
 
-/** The providers the block offers, the one it starts on first. */
+/** The providers the block offers, the one it starts on first: both, as written, while `provider` reads a value. */
 const providersOf = (p: GitAuthProps): ReadonlyArray<GitProvider> => {
   const pinned = pinnedProvider(p)
   if (pinned !== undefined) return [pinned]
   const start = startOf(p)
-  return [start, ...GIT_PROVIDERS.filter((provider) => provider !== start)]
+  return start === undefined
+    ? GIT_PROVIDERS
+    : [start, ...GIT_PROVIDERS.filter((provider) => provider !== start)]
 }
 
 /**
@@ -511,9 +610,19 @@ export const gitCredential = (
  * Instruction mode's "Log into GitHub" (or GitLab), as today's block words
  * it: the scopes the login needs, and for GitLab, glab's login command.
  * A block that pins no provider starts on `provider`, as today's did.
+ * While `provider` reads a value that has none, "Log into GitHub or
+ * GitLab." alone, as main's block says (#1498): the scopes and the
+ * command are each provider's.
  */
 export const instruction = (p: GitAuthProps): ReadonlyArray<InstructionStep> => {
   const provider = startOf(p)
+  if (provider === undefined)
+    return [
+      {
+        kind: "text",
+        markdown: `Log into ${GIT_PROVIDERS.map((each) => PROVIDER_LABELS[each]).join(" or ")}.`,
+      },
+    ]
   const host = pinnedHost(p)
   const scopes =
     p.oauthScopes === undefined

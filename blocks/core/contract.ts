@@ -800,7 +800,11 @@ export const endWithExitCode = (exitCode: number): Stream.Stream<TaskEvent<never
 // `{{ end }}` do not pair, keeps every `{{ if }}`, `{{ else }}` and
 // `{{ end }}` in it as written, and its references still fill. A
 // reference with no value stays as written in text a block shows; in a
-// credential block's own props it fails the block (`CredentialBlock`).
+// credential block's own props it fails the block (`CredentialBlock`). So
+// does a credential block's own prop that still holds `{{ }}` once every
+// reference in it has filled: an action left as written, a constant's
+// `{{`, or a value that holds one, which the fill puts in as text and
+// never fills. The block would read it as a value still to come.
 //
 // Markdown. A display block's markdown props (`DisplayBlock.markdown`)
 // reach the window as trees, which the core parses as it parses a field's
@@ -1361,9 +1365,11 @@ export class CredentialError extends Schema.TaggedError<CredentialError>()("Cred
  *   task's own, or any under the test runner's live form values) is read
  *   as it is. Its title and description read each change, as any block's.
  * - A reference that has no value once nothing blocks it (a field no form
- *   it reads has, an output its block did not give), or props its schema
- *   refuses once filled, fail it with `PropError`, until what it reads
- *   changes.
+ *   it reads has, an output its block did not give), props its schema
+ *   refuses once filled, or a prop that still holds `{{ }}` once filled
+ *   (Filling, above), fail it with `PropError`, until what it reads
+ *   changes. What its title, its description and the props it shows
+ *   (`shown`) read fails nothing.
  * - When the request its props make changes, or something blocks it
  *   again, its lifecycle starts over as a reloaded block's does: its call
  *   stops, its login is withdrawn, and its first detection tries that

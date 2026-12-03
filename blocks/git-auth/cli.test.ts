@@ -84,7 +84,14 @@ const runbooksTest = async (runbook: string) => {
 }
 
 describe("runbooks test, on GitAuth's testdata", () => {
-  const RUNBOOKS = ["detect", "misconfigured", "other-instance", "prefixed", "values"]
+  const RUNBOOKS = [
+    "detect",
+    "misconfigured",
+    "other-instance",
+    "prefixed",
+    "provider-from-input",
+    "values",
+  ]
 
   it("finds its runbooks", () => {
     expect(nodeFs.readdirSync(TESTDATA).sort()).toEqual(RUNBOOKS)

@@ -169,6 +169,7 @@ describe("a fill", () => {
       Result.succeed({
         value: { title: "Hi Ada", tags: ["{{ .inputs.gone }}"], count: 2 },
         missing: [{ prop: "tags", written: "{{ .inputs.gone }}" }],
+        templated: [],
       }),
     )
     // Written, the title is not empty; filled, it is.
@@ -178,6 +179,38 @@ describe("a fill", () => {
         message: "Expected a value with a length of at least 1",
       }),
     )
+  })
+
+  // Review of #1768, finding 2: a value that holds `{{ }}` filled in,
+  // as a credential block's prop, read as a value still to come.
+  it("names each prop whose text, every reference filled, still holds {{ }}: an action left as written, a constant's, a value's", () => {
+    const Props = Schema.Struct({
+      a: Schema.String,
+      b: Schema.String,
+      c: Schema.Array(Schema.String),
+      d: Schema.String,
+      e: Schema.String,
+    })
+    const from = sources({ answer: "{{ .inputs.nope }}", plain: "github" })
+    const result = fillProps(
+      Props,
+      {
+        a: "{{ upper .inputs.plain }}",
+        b: '{{ "{{" }}x}}',
+        c: ["ok", "at {{ .inputs.answer }}"],
+        // A reference with no value is `missing`, not templated.
+        d: "{{ .inputs.gone }}",
+        e: "{{ .inputs.plain }}",
+      },
+      from,
+    )
+    if (Result.isFailure(result)) throw new Error(result.failure.message)
+    expect(result.success.templated).toEqual([
+      { prop: "a", text: "{{ upper .inputs.plain }}" },
+      { prop: "b", text: "{{x}}" },
+      { prop: "c", text: "at {{ .inputs.nope }}" },
+    ])
+    expect(result.success.missing).toEqual([{ prop: "d", written: "{{ .inputs.gone }}" }])
   })
 
   it("says whether a text reads a value, in an action or in a condition it evaluates", () => {

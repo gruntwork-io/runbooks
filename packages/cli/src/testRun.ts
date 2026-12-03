@@ -324,7 +324,9 @@ function endedAs(
           return { actual: "fail", message: credentialFailure(error, secrets), view }
         case "TaskBlocked":
           return { actual: "blocked", message: `Waiting for ${error.by.join(", ")}`, view }
+        // Its message follows the prop's name, as the window says it.
         case "PropError":
+          return { actual: "fail", message: `\`${error.prop}\` ${error.message}`, view }
         case "PathOutsideRoot":
           return { actual: "fail", message: error.message, view }
       }

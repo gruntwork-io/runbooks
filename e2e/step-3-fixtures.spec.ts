@@ -1,10 +1,11 @@
 /**
  * Step 3's Done when, in the app, kept for every block since: each of
  * `STEP_3_FIXTURES` (every block's), the list the test CLI and MCP run
- * (baseline/step3Fixtures.test.ts), but a block's in NOT_DRIVEN, opened in the
- * window and driven through each test case as its `runbook_test.yml` says,
- * as `runbooks test` drives it (packages/cli/src/testRun.ts) but as a
- * person does, through what the window shows:
+ * (baseline/step3Fixtures.test.ts), but a block's in NOT_DRIVEN
+ * (baseline/step3.ts), opened in the window and driven through each test
+ * case as its `runbook_test.yml` says, as `runbooks test` drives it
+ * (packages/cli/src/testRun.ts) but as a person does, through what the
+ * window shows:
  *
  * - Each test case launches the app on a user data folder of its own, the
  *   test case's `env` on top of this process's, with the fake credential
@@ -32,7 +33,7 @@ import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
 import YAML from "yaml"
-import { STEP_3_FIXTURES } from "../baseline/step3.ts"
+import { blockFolderOf, NOT_DRIVEN, notDrivenProblems, STEP_3_FIXTURES } from "../baseline/step3.ts"
 import { expect, FIRST_DRAW, test, trust } from "./fixtures.ts"
 
 const ROOT = path.join(import.meta.dirname, "..")
@@ -77,101 +78,6 @@ interface TestCase {
   readonly steps: ReadonlyArray<Step> | undefined
   readonly assertions: ReadonlyArray<Assertion>
 }
-
-/** How the window sees the fixtures of a block this spec does not drive. */
-interface NotDriven {
-  /** The spec, in e2e/, that opens the fixtures `opens` in the window. */
-  readonly spec: string
-  /** The block's fixtures `spec` opens, by their folders under its testdata. */
-  readonly opens: ReadonlyArray<string>
-  /** How `spec` drives them. */
-  readonly how: string
-  /** The block's other fixtures, each with why nothing opens it in the window. */
-  readonly unopened?: Readonly<Record<string, string>>
-}
-
-const NOT_OPENED_YET = "No spec opens it in the window yet."
-
-/**
- * Blocks this spec does not drive, by their folders under blocks/. Their
- * fixtures are left out here; the test CLI runs them, and MCP all but
- * those baseline/step3.ts keeps from it (NOT_OVER_MCP). A block not here
- * is driven here by its class, so a new block is driven here or named
- * here; one of a class this spec does not drive (KINDS) fails its test. A
- * fixture of a block here that is not in its `opens` or `unopened` fails
- * the spec, and so does a name in `opens` its spec does not hold as a
- * string.
- */
-const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
-  chapter: {
-    spec: "chapter.spec.ts",
-    opens: ["chapters", "misconfigured"],
-    how: "chapter by chapter",
-  },
-  check: { spec: "check.spec.ts", opens: ["end-to-end", "waits"], how: "with the Check button" },
-  "dir-picker": {
-    spec: "dir-picker.spec.ts",
-    opens: ["misconfigured", "root-dir"],
-    how: "picking through the folder dropdowns",
-  },
-  finish: {
-    spec: "finish.spec.ts",
-    opens: ["end-to-end", "waits"],
-    how: "with the Finish button, and the session it finishes",
-  },
-  "git-auth": {
-    spec: "git-auth.spec.ts",
-    opens: ["detect", "misconfigured", "other-instance", "values"],
-    how: "in the app's dev mode, where a person signs the blocks in, and other-instance outside it, at GitHub's stand-in",
-    unopened: { prefixed: NOT_OPENED_YET },
-  },
-  "git-clone": {
-    spec: "git-clone.spec.ts",
-    opens: ["adopt", "end-to-end", "existing-folder", "untrusted-folders"],
-    how: "with a real git, and the trust prompt's words for a clone",
-    unopened: {
-      "credential-helper":
-        "It checks what git sends a host the run's token is not for, which the window does not show: blocks/git-clone/cli.test.ts runs it with a home whose git config names a credential helper that answers with GITHUB_TOKEN, and a host on 127.0.0.1 that answers 401 and keeps each Authorization header. What it checks, that git gets no token variable, is the block's run (blocks/git-clone/run.ts), which the app runs too.",
-    },
-  },
-  "git-pull-request": {
-    spec: "git-pull-request.spec.ts",
-    opens: ["end-to-end"],
-    how: "with a real git and a stand-in for GitHub's API",
-    unopened: {
-      "gitlab-merge-request":
-        "Its GitLabAuth signs in with a fake GITLAB_TOKEN, which the app would check with gitlab.com, and git-pull-request.spec.ts stands in for GitHub's API only: blocks/git-pull-request/cli.test.ts runs it through `runbooks test`, which takes the token at face value. MCP checks the token as the app does, so baseline/step3.ts keeps it from MCP (NOT_OVER_MCP).",
-    },
-  },
-  iframe: {
-    spec: "iframe.spec.ts",
-    opens: ["misconfigured", "pages", "picker"],
-    how: "where a frame's page sets its outputs, as no step here can",
-  },
-  prerequisites: {
-    spec: "prerequisites.spec.ts",
-    opens: ["end-to-end"],
-    how: "with the Check the tools button",
-  },
-  template: {
-    spec: "template.spec.ts",
-    opens: ["generate"],
-    how: "its form filled in and Generate clicked",
-    unopened: {
-      "linked-defaults":
-        "The window draws no field's `resolvedValue` or `unresolved` yet (Follow-ups owed, rows 3o and 3p), and a dropdown whose options wait as a text box: blocks/template/cli.test.ts runs it through `runbooks test`, and baseline/step3Fixtures.test.ts over MCP.",
-    },
-  },
-  "template-inline": {
-    spec: "template-inline.spec.ts",
-    opens: ["preview"],
-    how: "each file rendered once trusted and written only on Generate",
-    unopened: { misconfigured: NOT_OPENED_YET, values: NOT_OPENED_YET },
-  },
-}
-
-/** The block folder a fixture is in (blocks/<folder>/testdata/...), if any. */
-const blockFolderOf = (fixture: string) => /^blocks\/([^/]+)\//u.exec(fixture)?.[1]
 
 /**
  * The classes of block this spec drives, as `runbooks test` takes their
@@ -511,30 +417,7 @@ async function everyBlock(page: Page): Promise<ReadonlyArray<Step>> {
 
 test("drives each block's fixtures, or names each in NOT_DRIVEN, opened by a spec or with why not", () => {
   // Each block folder not in NOT_DRIVEN is in DRIVEN, so a block is driven or named here.
-  const folders = [...new Set(STEP_3_FIXTURES.flatMap((fixture) => blockFolderOf(fixture) ?? []))]
-  expect(Object.keys(NOT_DRIVEN).filter((folder) => !folders.includes(folder))).toEqual([])
-  const fixturesOf = (folder: string) =>
-    STEP_3_FIXTURES.filter((fixture) => blockFolderOf(fixture) === folder)
-      .map((fixture) => path.basename(path.dirname(fixture)))
-      .sort()
-  expect(
-    Object.fromEntries(
-      Object.entries(NOT_DRIVEN).map(([folder, { opens, unopened }]) => [
-        folder,
-        [...opens, ...Object.keys(unopened ?? {})].sort(),
-      ]),
-    ),
-  ).toEqual(
-    Object.fromEntries(Object.keys(NOT_DRIVEN).map((folder) => [folder, fixturesOf(folder)])),
-  )
-  expect(
-    Object.entries(NOT_DRIVEN).flatMap(([folder, { spec, opens }]) => {
-      const text = fs.readFileSync(path.join(ROOT, "e2e", spec), "utf8")
-      return opens
-        .filter((name) => !text.includes(JSON.stringify(name)))
-        .map((name) => `e2e/${spec} does not open blocks/${folder}/testdata/${name}`)
-    }),
-  ).toEqual([])
+  expect(notDrivenProblems()).toEqual([])
 })
 
 const DRIVEN = STEP_3_FIXTURES.filter((fixture) => {
