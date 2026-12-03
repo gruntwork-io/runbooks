@@ -29,19 +29,21 @@
  * It also gives the store of where agents reach the app (`AgentListener`),
  * which the engine serves and the app's listener sets (`agentAccess.ts`).
  *
- * GitAuth's `git` provider runs in process: it checks each token with its
- * host, reads gh's and glab's logins, and offers Sign in with GitHub. Every
- * other credential block signs in through the plugin its provider names,
- * from the vendored plugins the entry point gives (`nodeCredentialProviders`).
- * In dev mode (`fakeCredentialsOn`), credential blocks sign in against the fakes
+ * The providers in `@runbooks/blocks/inProcess` run in process, live:
+ * GitAuth's `git` checks each token with its host, reads gh's and glab's
+ * logins, and offers Sign in with GitHub. Every other credential block
+ * signs in through the plugin its provider names, from the vendored plugins
+ * the entry point gives (`nodeCredentialProviders`). In dev mode
+ * (`fakeCredentialsOn`), credential blocks sign in against the fakes
  * (`@runbooks/blocks/fakes`), which run in memory and start no binary, and
- * `git` takes a token at face value, as `runbooks test` does, asking no
- * host and running neither CLI.
+ * the in-process providers take what they find at face value, as `runbooks
+ * test` does: `git` asks no host and runs neither CLI.
  */
 import path from "node:path"
-import { Layer, type Stream } from "effect"
+import { Layer, Record as Rec, type Stream } from "effect"
 import * as registry from "@runbooks/blocks"
 import * as fakeScripts from "@runbooks/blocks/fakes"
+import * as inProcessProviders from "@runbooks/blocks/inProcess"
 import { fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { withInProcess } from "@runbooks/core/credential/inProcess"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
@@ -49,10 +51,6 @@ import { AgentListener } from "@runbooks/core/domain/agentAccess/listener"
 import { CliInstaller } from "@runbooks/core/domain/system/cliInstaller"
 import type { RemoteRunbooks } from "@runbooks/core/domain/system/remoteRunbooks"
 import { TrustedCustomCa } from "@runbooks/core/domain/system/customCa"
-import {
-  faceValueGitCredentialProvider,
-  gitCredentialProvider,
-} from "@runbooks/core/domain/gitAuth/live"
 import { type LiveEnvironment, serveEngine } from "@runbooks/core/handlers"
 import type { CustomCaView, EngineServed } from "@runbooks/core/protocol"
 import type { FileSystem } from "@runbooks/core/services/FileSystem"
@@ -165,10 +163,11 @@ export const fakeCredentialsOn = (
 
 /**
  * What credential blocks sign in with, in dev mode or not. Outside dev mode,
- * `git` checks a token with the GitHub and GitLab clients the engine's tasks
- * use: `appEngine` provides them once, below this layer, so the provider and
- * a pull request block share one of each. The others are the plugins, each
- * start copied into `v1/plugins` in the user data folder.
+ * the in-process providers are live: `git` checks a token with the GitHub
+ * and GitLab clients the engine's tasks use, which `appEngine` provides
+ * once, below this layer, so the provider and a pull request block share
+ * one of each. The others are the plugins, each start copied into
+ * `v1/plugins` in the user data folder.
  */
 const credentialProviders = (
   options: AppEngineOptions,
@@ -178,9 +177,12 @@ const credentialProviders = (
   GitHubClient | GitLabClient | ProcessSpawner | FileSystem
 > =>
   fakeCredentialsOn(options.packaged, options.processEnvironment)
-    ? withInProcess({ git: faceValueGitCredentialProvider }, fakeCredentialProviders(fakeScripts))
+    ? withInProcess(
+        Rec.map(inProcessProviders, ({ faceValue }) => faceValue),
+        fakeCredentialProviders(fakeScripts),
+      )
     : withInProcess(
-        { git: gitCredentialProvider },
+        Rec.map(inProcessProviders, ({ live }) => live),
         nodeCredentialProviders({
           plugins: options.plugins,
           runDir: path.join(options.userData, LAYOUT_FOLDER, "plugins"),

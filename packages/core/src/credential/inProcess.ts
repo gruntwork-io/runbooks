@@ -1,7 +1,9 @@
 /**
  * Providers served in process, beside the ones an entry point starts as
  * plugins or fakes. GitAuth's `git` provider is TypeScript in the app, not
- * a binary, so the entry points wrap their `CredentialProviders` with it.
+ * a binary: `@runbooks/blocks/inProcess` holds it, by its name, in both its
+ * forms, and each entry point serves the form its run asks for over its
+ * `CredentialProviders` (`withInProcess`).
  */
 import { Effect, Layer, type Scope } from "effect"
 import type { CredentialError } from "@runbooks/blocks-core/contract"
@@ -15,6 +17,18 @@ import { type CredentialProvider, CredentialProviders, type ProviderConfig } fro
 export type InProcessProvider = (
   config: ProviderConfig,
 ) => Effect.Effect<CredentialProvider, CredentialError, Scope.Scope>
+
+/** An in-process provider's two forms, each built from the services it needs. */
+export interface InProcessForms<R> {
+  /** What the app and `runbooks mcp` sign in with: it checks what it finds with the service it is for. */
+  readonly live: Effect.Effect<InProcessProvider, never, R>
+  /**
+   * What `runbooks test`, and a run from source with the fakes on
+   * (`fakeCredentialsOn`), sign in with: it takes what it finds at face
+   * value and sends it nowhere.
+   */
+  readonly faceValue: Effect.Effect<InProcessProvider>
+}
 
 /**
  * `rest`'s providers, with each name in `table` served in process instead.
