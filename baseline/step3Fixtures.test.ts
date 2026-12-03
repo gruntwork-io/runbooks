@@ -413,5 +413,6 @@ const openOverMcp =
         client: mcpClientOf(mcp),
         session: opened.session,
         generated: path.join(working.value, opened.session, "generated"),
+        environment,
       })
     })
