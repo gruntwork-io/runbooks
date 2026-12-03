@@ -297,7 +297,7 @@ describe("a sign-in step, as the engine answers", () => {
   })
 })
 
-describe("--verbose's log, when the session drops events before the log takes them", () => {
+describe("--verbose's log, when a block's lines miss its events", () => {
   const SESSION = Schema.decodeSync(SessionId)("6f1c1f5e-3c7a-4f0e-9a51-2b8c1f0d7e44")
   const AT = DateTime.makeUnsafe("2026-12-03T00:00:00Z")
   const envelopeOf = Schema.decodeUnknownSync(EventEnvelope)
@@ -462,6 +462,23 @@ describe("--verbose's log, when the session drops events before the log takes th
       "deploy | one",
       expect.stringMatching(/^deploy \| \[.*\b1 line\b.*kept only its newest\]$/),
       "deploy | three",
+      "deploy | four",
+    ])
+  })
+
+  it("says how many lines the block's log dropped before an event held them, with no event dropped", async () => {
+    // A script that writes more than the block's log keeps between two of the engine's sends of
+    // its lines: the next event starts past them, though its sequence follows the last.
+    const { printed } = await printedOf(
+      [
+        [0, logged("deploy", "r1", 0, ["one"])],
+        [1, logged("deploy", "r1", 3, ["four"])],
+      ],
+      { deploy: { run: "r1", start: 3, lines: ["four"] } },
+    )
+    expect(printed).toEqual([
+      "deploy | one",
+      expect.stringMatching(/^deploy \| \[.*\b2 lines\b.*kept only its newest\]$/),
       "deploy | four",
     ])
   })

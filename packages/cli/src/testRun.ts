@@ -1217,15 +1217,17 @@ const unreadNote = (count: number) =>
  * Prints each log line of the session with `print`, by its block, while the
  * test case runs, until `close`.
  *
- * The session keeps its last `LIMITS.keptEvents` events, so the log, behind
- * a script that writes faster than it prints, can find events dropped
- * before it took them: the jump in `sequence` shows it. A block's log keeps
- * its latest run's newest lines (`MAX_RUN_LOG_LINES` in the engine), and the
- * log reads from it what the dropped events held:
+ * A run's lines can miss the log's events two ways. The session keeps its
+ * last `LIMITS.keptEvents` events, so the log, behind a script that writes
+ * faster than it prints, can find events dropped before it took them: the
+ * jump in `sequence` shows it. And a block's log keeps its latest run's
+ * newest lines (`MAX_RUN_LOG_LINES` in the engine), so a script that writes
+ * more than that between two of the engine's sends of its lines loses the
+ * oldest before an event holds them. The log reads from the block what it
+ * missed:
  *
- * - When a run's next `LogLines` starts past the last line printed, the
- *   lines between were in dropped events: the log reads them from the
- *   block, then prints the event's.
+ * - When a run's next `LogLines` starts past the last line printed, it
+ *   reads the lines between from the block, then prints the event's.
  * - Before the session closes, once the log has taken every event logged so
  *   far, if any was dropped, it reads from each block what it has not
  *   printed, as no event will bring it.
