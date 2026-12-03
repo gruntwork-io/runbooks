@@ -2019,13 +2019,13 @@ export const LaunchResult = Schema.Union([
   /**
    * A launch that names no runbook found no session to resume: none was
    * launched from its folder, or none is saved, or the one that was has no
-   * runbook file now, or another command is opening, replacing or deleting
-   * it now: a launch has no session shown to try again from, so it answers
-   * this rather than `SessionBusy`. The window shows its welcome screen, as
-   * today's does. So it does when the sessions database can't say, which
-   * the engine's log says, rather than `SessionsUnreadable`: a launch has
-   * nothing to resume either way, and the person opens a runbook from the
-   * welcome screen as from any other.
+   * runbook file now, or another command is opening, replacing, closing or
+   * deleting it now: a launch has no session shown to try again from, so
+   * it answers this rather than `SessionBusy`. The window shows its welcome
+   * screen, as today's does. So it does when the sessions database can't
+   * say, which the engine's log says, rather than `SessionsUnreadable`: a
+   * launch has nothing to resume either way, and the person opens a runbook
+   * from the welcome screen as from any other.
    */
   Schema.TaggedStruct("NothingToResume", {}),
 ])
@@ -2264,10 +2264,11 @@ export class UnknownSession extends Schema.TaggedError<UnknownSession>()("Unknow
 }) {}
 
 /**
- * Another command is opening the session `session`, or a reset or a switch
- * is replacing it, now: the command that got this opened and closed
- * nothing. Once the other command ends, the session is open, or closed and
- * saved, so the same command sent again gets an answer of its own.
+ * Another command is opening or closing the session `session`, or a reset
+ * or a switch is replacing it, now: the command that got this opened and
+ * closed nothing. Once the other command ends, the session is open, or
+ * closed and saved, so the same command sent again gets an answer of its
+ * own.
  */
 export class SessionBusy extends Schema.TaggedError<SessionBusy>()("SessionBusy", {
   session: SessionId,
@@ -2602,8 +2603,9 @@ export class ListSavedSessions extends Rpc.make("ListSavedSessions", {
  * `UnknownSession` for `session` when it is not saved, or is being deleted
  * now, and for `replacing` when it is not open. `SessionBusy` for either
  * when another command is opening it, or a reset or a switch is replacing
- * it, now: one being replaced closes once its replacement has opened.
- * Either way nothing opens or closes.
+ * it, now, and for `session` when another command is closing it now: one
+ * being replaced or closed closes once that command ends. Either way
+ * nothing opens or closes.
  */
 export class ResumeSession extends Rpc.make("ResumeSession", {
   payload: { ...session, replacing: Schema.optionalKey(SessionId) },
@@ -2658,7 +2660,8 @@ export class DeleteSavedSession extends Rpc.make("DeleteSavedSession", {
  *   `launchedFrom`, or of all saved sessions when there is none: resumed as
  *   it was, or, when a run finished it, its runbook opened as `OpenSession`
  *   opens it. One the person has open already answers its view, unless a
- *   reset or a switch is replacing it now; one an agent has open is not
+ *   reset or a switch is replacing it, or another command is closing it,
+ *   now; one an agent has open is not
  *   the window's to take over (as `ResumeSession`'s `SessionOpen`), so its
  *   runbook opens as `OpenSession` opens it, in another session.
  *   `NothingToResume` when there is none to resume.
