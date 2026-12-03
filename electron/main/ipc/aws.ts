@@ -105,9 +105,17 @@ export function registerAwsHandlers(): void {
     async (_event, params: EnvCredentialsConfirmParams = {}) => handleEnvCredentialsConfirm(params),
   )
 
-  ipcMain.handle("aws:send", async (_event, params: IpcChannelMap["aws:send"]["params"]) =>
-    runtime.runPromise(sendAsAws(params.credentials, params.request)),
-  )
+  ipcMain.handle("aws:send", async (_event, params: IpcChannelMap["aws:send"]["params"]) => {
+    const creds = params?.credentials
+    if (
+      !creds ||
+      typeof creds.accessKeyId !== "string" ||
+      typeof creds.secretAccessKey !== "string"
+    ) {
+      throw new Error("Sign in with the AwsAuth block first: the request has no AWS credentials.")
+    }
+    return runtime.runPromise(sendAsAws(creds, params.request))
+  })
 
   ipcMain.handle("aws:check-region", async (_event, params: ValidatePayload) => {
     const credentials = unwrapCredentials(params)

@@ -197,7 +197,8 @@ export interface GoogleClientShape {
 
   /**
    * Sends `request` with the credential's access token, refreshing it when it
-   * has expired, and bills it to `quotaProjectId` when given. Returns Google's
+   * has expired, and bills it to `quotaProjectId` when given and the credential
+   * is a user's sign-in (a bare access token bills its own project). Returns Google's
    * answer whatever its status, and fails only when no answer arrives.
    * Callers check the request first: this sends anything.
    */
