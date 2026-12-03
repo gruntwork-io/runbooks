@@ -36,7 +36,7 @@ import {
 } from "../../src/domain/prerequisites/spec.ts"
 import type { BoilerplateConfig, BoilerplateVariable } from "../../src/types.ts"
 import { AUTH_BLOCK_TYPES, BLOCK_TYPES, PR_BLOCK_TYPES } from "./blockTypes.ts"
-import { gateProblem } from "../../src/domain/admonition/gate.ts"
+import { gateProblem, isGated } from "../../src/domain/admonition/gate.ts"
 import { errorMessage } from "../../src/errors/message.ts"
 
 // ---------------------------------------------------------------------------
@@ -415,11 +415,9 @@ export class InputValidator {
     return results
   }
 
-  /** Only an Admonition with an id sets an output when it's confirmed, so only those are steps. */
+  /** Only an Admonition with an id and confirmationText sets an output when it's confirmed, so only those are steps. */
   private parseGatedAdmonitions(elements: readonly MdxElement[]): ParsedComponent[] {
-    const components = findComponents(elements, "Admonition").filter(
-      (comp) => comp.props.id !== undefined,
-    )
+    const components = findComponents(elements, "Admonition").filter((comp) => isGated(comp.props))
     for (const comp of components) {
       this.configErrors.push(...validateComponent(comp))
     }
@@ -761,7 +759,7 @@ function validateComponent(comp: ParsedComponent): ConfigError[] {
       break
 
     case "Admonition": {
-      const problem = gateProblem({ ...comp.props, id: stringProp(comp.props, "id") })
+      const problem = gateProblem(comp.props)
       if (problem) errors.push({ componentType: comp.type, componentId: comp.id, message: problem })
       break
     }

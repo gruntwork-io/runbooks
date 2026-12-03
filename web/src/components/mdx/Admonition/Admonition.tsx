@@ -20,14 +20,15 @@ import {
   CONFIRMED_OUTPUT,
   GATE_PURPOSE,
   gateProblem,
+  isGated,
 } from "../../../../../src/domain/admonition/gate"
 
 export type AdmonitionType = "note" | "info" | "warning" | "danger"
 
 interface AdmonitionProps {
   /**
-   * Makes the confirmation an output, `CONFIRMED`, that later blocks can wait
-   * on. Needs `confirmationText`.
+   * With `confirmationText`, makes the confirmation an output, `CONFIRMED`,
+   * that later blocks can wait on.
    */
   id?: string
   type: AdmonitionType
@@ -102,10 +103,10 @@ const VALID_ADMONITION_TYPES = Object.keys(admonitionConfig) as AdmonitionType[]
  * With an `id` too, the confirmation is an output later blocks can wait on.
  */
 export function Admonition(props: AdmonitionProps) {
-  return props.id === undefined ? (
-    <Callout {...props} />
+  return isGated(props) ? (
+    <GatedAdmonition {...props} id={props.id ?? ""} />
   ) : (
-    <GatedAdmonition {...props} id={props.id} />
+    <Callout {...props} />
   )
 }
 
@@ -128,15 +129,31 @@ function GatedAdmonition(props: AdmonitionProps & { id: string }) {
   )
   const history = useSessionHistory()
   const { registerOutputs } = useRunbookContext()
+  const { reportError, clearError } = useErrorReporting()
   const [confirmed, setConfirmed] = useState(
     () => parseSavedConfirmation(history.saved(id, "confirmation")) !== undefined,
   )
-
-  useEffect(() => {
-    if (confirmed && id) registerOutputs(id, { [CONFIRMED_OUTPUT]: "true" })
-  }, [confirmed, id, registerOutputs])
-
   const error = gateError(props)
+  const broken = error !== null || isDuplicate
+
+  // The runbook's error summary lists a gate it can't use, as it does other blocks' errors.
+  const errorMessage = error?.message
+  useEffect(() => {
+    if (!errorMessage) return
+    reportError({
+      componentId: id,
+      componentType: "Admonition",
+      severity: "error",
+      message: errorMessage,
+    })
+    return () => clearError(id)
+  }, [errorMessage, id, reportError, clearError])
+
+  // A block whose props are wrong, or whose id another block has, sets no output.
+  useEffect(() => {
+    if (confirmed && !broken) registerOutputs(id, { [CONFIRMED_OUTPUT]: "true" })
+  }, [confirmed, broken, id, registerOutputs])
+
   if (error) return <ErrorDisplay error={error} />
   if (isDuplicate) {
     return (
@@ -149,6 +166,7 @@ function GatedAdmonition(props: AdmonitionProps & { id: string }) {
   }
 
   const confirm = () => {
+    if (confirmed) return
     setConfirmed(true)
     history.record(id, "confirmation", { confirmed: true } satisfies SavedConfirmation)
   }
@@ -189,13 +207,14 @@ function Callout({
     () => (description ? resolveTemplateReferences(description, templateCtx) : description),
     [description, templateCtx],
   )
-  const resolvedConfirmationText = useMemo(
-    () =>
-      confirmationText
-        ? resolveTemplateReferences(confirmationText, templateCtx)
-        : confirmationText,
-    [confirmationText, templateCtx],
-  )
+  const resolvedConfirmationText = useMemo(() => {
+    const resolved = confirmationText
+      ? resolveTemplateReferences(confirmationText, templateCtx)
+      : confirmationText
+    // A gate always needs its button: a label whose template resolves to
+    // nothing still gets one.
+    return gate && !resolved?.trim() ? "Confirm" : resolved
+  }, [confirmationText, templateCtx, gate])
   // Check localStorage on mount to see if user has permanently hidden this
   const [isVisible, setIsVisible] = useState(
     () => !(allowPermanentHide && storageKey) || shouldShowAlert(`admonition_hide_${storageKey}`),

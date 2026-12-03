@@ -84,6 +84,42 @@ describe("Admonition with an id", () => {
     expect(screen.getByText(/can't use allowPermanentHide/)).toBeInTheDocument()
   })
 
+  it("stays a plain callout with an id but no confirmationText, as it was before", () => {
+    render(
+      <TestWrapper>
+        <Admonition id="mail-arrived" type="note" description="Just a note" />
+      </TestWrapper>,
+    )
+    expect(screen.getByText("Just a note")).toBeInTheDocument()
+    expect(screen.queryByText(/needs confirmationText/)).not.toBeInTheDocument()
+    expect(screen.queryByRole("button")).not.toBeInTheDocument()
+  })
+
+  it("refuses a type it doesn't know", () => {
+    renderGate({ type: "tip" as never })
+    expect(screen.getByText(/has type "tip"/)).toBeInTheDocument()
+  })
+
+  it("records a confirmation once, however often it's confirmed", async () => {
+    renderGate()
+    fireEvent.click(screen.getByRole("button", { name: "It arrived" }))
+    await waitFor(() => expect(confirmed()).toEqual({ CONFIRMED: "true" }))
+    expect(record).toHaveBeenCalledTimes(1)
+  })
+
+  it("still has a button when its label's template resolves to nothing", () => {
+    renderGate({ confirmationText: "{{ .inputs.Missing }}" })
+    expect(screen.getByRole("button", { name: /Confirm|Missing/ })).toBeInTheDocument()
+  })
+
+  it("sets no output while its props are wrong, even if it was confirmed before", async () => {
+    saved = { "mail-arrived:confirmation": { confirmed: true } }
+    renderGate({ closable: true })
+    await waitFor(() => expect(ctx).toBeDefined())
+    expect(screen.getByText(/can't be closable/)).toBeInTheDocument()
+    expect(confirmed()).toBeUndefined()
+  })
+
   it("refuses an id another block has", async () => {
     render(
       <TestWrapper>
