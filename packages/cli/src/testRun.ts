@@ -50,6 +50,7 @@ import {
   type BlockView,
   type EngineClient,
   type EngineCommand,
+  type EventEnvelope,
   Forbidden,
   LIMITS,
   type OutputView,
@@ -111,7 +112,7 @@ type CaseCommand =
   | "GetOutputs"
   | "ActOnCredential"
 
-type CommandOf<Tag extends CaseCommand> = Rpc.ExtractTag<EngineCommand, Tag>
+type CommandOf<Tag extends EngineCommand["_tag"]> = Rpc.ExtractTag<EngineCommand, Tag>
 
 /** Why a command got no answer from the engine: its transport's failure, or a middleware's refusal. */
 interface Undelivered {
@@ -126,6 +127,20 @@ export type CaseClient = {
   readonly [Tag in CaseCommand]: (
     payload: Rpc.PayloadConstructor<CommandOf<Tag>>,
   ) => Effect.Effect<Rpc.Success<CommandOf<Tag>>, Rpc.Error<CommandOf<Tag>> | Undelivered>
+}
+
+/** The commands `--verbose`'s log sends besides `Events`, which it follows. */
+type LogCommand = "CloseSession"
+
+/** How `--verbose`'s log follows a test case's session and closes it, and gets the engine's answers. */
+export type LogClient = {
+  readonly [Tag in LogCommand]: (
+    payload: Rpc.PayloadConstructor<CommandOf<Tag>>,
+  ) => Effect.Effect<Rpc.Success<CommandOf<Tag>>, Rpc.Error<CommandOf<Tag>> | Undelivered>
+} & {
+  readonly Events: (
+    payload: Rpc.PayloadConstructor<CommandOf<"Events">>,
+  ) => Stream.Stream<EventEnvelope, Rpc.Error<CommandOf<"Events">> | Undelivered>
 }
 
 /** A test case's session, open and trusted. */
@@ -1151,30 +1166,43 @@ const engineFor = <R extends Registry>(
     Layer.provide(NoSavedSessions),
   )
 
-/**
- * Streams each log line of the session to `options.log` while the test case
- * runs. The stream ends when the session closes.
- */
-const streamLogs = <R extends Registry>(
-  options: RunOptions<R>,
-  loaded: Loaded,
-  client: EngineClient,
-  session: SessionId,
-) =>
-  client.Events({ session }).pipe(
-    Stream.runForEach((envelope) => {
-      const { event } = envelope
-      if (event._tag !== "LogLines") return Effect.void
-      return Effect.forEach(event.lines, (line) =>
-        options.log(`${loaded.label} ${event.block} | ${line.text}`),
-      )
-    }),
-    Effect.ignore,
-    Effect.forkScoped,
-  )
-
 /** How long the log stream has to print the last lines once the session closes. */
 const LOG_DRAIN_MILLIS = 5_000
+
+/** A test case's log, as `--verbose` prints it while the case runs. */
+export interface CaseLog {
+  /** Closes the session, and waits for the log to print its last lines. */
+  readonly close: Effect.Effect<void>
+}
+
+/**
+ * Prints each log line of the session with `print`, by its block, while the
+ * test case runs, until `close`.
+ */
+export const streamLogs = (
+  client: LogClient,
+  session: SessionId,
+  print: (block: BlockId, text: string) => Effect.Effect<void>,
+): Effect.Effect<CaseLog, never, Scope.Scope> =>
+  Effect.gen(function* () {
+    const fiber = yield* client.Events({ session }).pipe(
+      Stream.runForEach(({ event }) =>
+        event._tag === "LogLines"
+          ? Effect.forEach(event.lines, (line) => print(event.block, line.text))
+          : Effect.void,
+      ),
+      Effect.ignore,
+      Effect.forkScoped,
+    )
+    return {
+      close: client
+        .CloseSession({ session })
+        .pipe(
+          Effect.andThen(Fiber.join(fiber).pipe(Effect.timeout(LOG_DRAIN_MILLIS))),
+          Effect.ignore,
+        ),
+    }
+  })
 
 const failedCase = (name: string, started: bigint, message: string) =>
   Effect.map(millisSince(started), (durationMillis): TestCaseReport => ({
@@ -1229,18 +1257,13 @@ const openInProcess =
       const { session, trust } = opened.session
       // Closing the session cancels what still runs, and ends the log stream
       // once its last lines are printed.
-      const logs = options.verbose ? yield* streamLogs(options, loaded, client, session) : undefined
+      const logs = options.verbose
+        ? yield* streamLogs(client, session, (block, text) =>
+            options.log(`${loaded.label} ${block} | ${text}`),
+          )
+        : undefined
       yield* Effect.addFinalizer(() =>
-        client
-          .CloseSession({ session })
-          .pipe(
-            Effect.andThen(
-              logs === undefined
-                ? Effect.void
-                : Fiber.join(logs).pipe(Effect.timeout(LOG_DRAIN_MILLIS)),
-            ),
-            Effect.ignore,
-          ),
+        logs === undefined ? Effect.ignore(client.CloseSession({ session })) : logs.close,
       )
       const trusted = yield* client.TrustSession({ session, hash: trust.hash })
       if (trusted._tag !== "Trusted") return Result.fail("The runbook changed while it was opened.")
