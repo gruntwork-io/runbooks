@@ -1238,6 +1238,36 @@ describe("Engine", () => {
     expect(status).toEqual({ _tag: "Done", outcome: "success" })
   })
 
+  it("leaves no run saved for a block reset while the save of its run's end waits", async () => {
+    const database = memorySessionDatabase()
+    const gate = makeGate()
+    const ending = makeHold()
+    const runs = await withEngine(
+      '<Run id="a" command="gated" />',
+      { gated: gated(gate) },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("a")
+        yield* Deferred.await(gate.taken)
+        // The run ends, and its end is saved on a slow disk.
+        database.holding.set("putEvent", ending)
+        yield* Deferred.succeed(gate.open, undefined)
+        yield* Deferred.await(ending.reached)
+        database.holding.delete("putEvent")
+        // Started at once, the reset goes as far as it can before that save ends.
+        const resetting = yield* Effect.forkChild(rb.reset("a"), { startImmediately: true })
+        yield* Deferred.succeed(ending.release, undefined)
+        yield* Fiber.join(resetting)
+        // Before the close, which saves again whatever came before.
+        return database.events().filter(({ kind }) => kind === "run")
+      }),
+      "person",
+      database,
+    )
+    expect(runs).toEqual([])
+  })
+
   it("keeps two sessions of one runbook apart", async () => {
     await withEngine(
       '<Run id="a" command="emit" outputs={["region"]} />',
