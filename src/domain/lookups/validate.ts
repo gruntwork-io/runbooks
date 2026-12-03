@@ -96,19 +96,20 @@ export interface Uses {
 export function checkDefinitions(definitions: Definitions, uses: Uses): Problem[] {
   const problems: Problem[] = []
   // A shared include may define lookups this form never uses, which can read
-  // inputs it doesn't have; only what the form reaches is held to its inputs.
+  // inputs it doesn't have. So the form's own definitions, and the included
+  // ones it reaches, are held to its inputs; other included ones aren't.
   const reached = reachedDefinitions(
     definitions,
     uses.lookups.map((u) => u.use),
     uses.preflight,
   )
-  const inputsFor = (kind: "lookup" | "check", id: string) =>
-    reached.has(`${kind}:${id}`) ? uses.inputs : undefined
+  const inputsFor = (kind: "lookup" | "check", def: LookupDef | CheckDef) =>
+    def.source === uses.source || reached.has(`${kind}:${def.id}`) ? uses.inputs : undefined
   for (const lookup of Object.values(definitions.lookups)) {
-    checkRequest(lookup, "lookup", definitions, inputsFor("lookup", lookup.id), problems)
+    checkRequest(lookup, "lookup", definitions, inputsFor("lookup", lookup), problems)
   }
   for (const check of Object.values(definitions.checks)) {
-    checkRequest(check, "check", definitions, inputsFor("check", check.id), problems)
+    checkRequest(check, "check", definitions, inputsFor("check", check), problems)
     for (const [key, text] of [
       ["message", check.message],
       ["fix", check.fix],
@@ -120,7 +121,7 @@ export function checkDefinitions(definitions: Definitions, uses: Uses): Problem[
         check,
         "text",
         definitions,
-        inputsFor("check", check.id),
+        inputsFor("check", check),
         problems,
       )
     }
