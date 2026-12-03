@@ -1,7 +1,14 @@
 import { describe, expect, it } from "bun:test"
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client"
 import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
-import { BlockId, defineTask, type TaskError, type TaskEvent } from "@runbooks/blocks-core/contract"
+import {
+  BlockId,
+  CredentialError,
+  defineTask,
+  type TaskError,
+  type TaskEvent,
+} from "@runbooks/blocks-core/contract"
+import { MAX_PROVIDER_WORDS } from "@runbooks/core/credential/lifecycle"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import { type EngineClient, type SettingsChange } from "@runbooks/core/protocol"
@@ -190,6 +197,34 @@ const gitProvider = (): ScriptedProvider => ({
   env: Effect.succeed({ values: [], expiresAt: Option.none() }),
 })
 
+/** A runbook whose one block's provider refuses each login it finds as lacking a scope, in a megabyte of words. */
+const REFUSING = "/rb/refusing.mdx"
+
+/** A megabyte of words, as a plugin's line may hold, and the page of them every client gets. */
+const MEGABYTE = "x".repeat(1_048_000)
+const NOTE = "… cut here: the provider's text is 1,048,000 characters long."
+const PAGE = `${"x".repeat(MAX_PROVIDER_WORDS - NOTE.length)}${NOTE}`
+
+/** `<CloudLogin>`'s provider, whose detection finds a login it says lacks the repo scope. */
+const refusingProvider = (): ScriptedProvider => ({
+  info: {
+    methods: [{ name: "sso", label: "SSO", fields: [] }],
+    levels: [],
+    sources: [],
+    requirements: ["scopes"],
+    names: [],
+  },
+  detect: () =>
+    Effect.fail(
+      new CredentialError({
+        kind: "requirementNotMet",
+        message: MEGABYTE,
+        unmet: [{ kind: "scopes", scopes: ["repo"] }],
+      }),
+    ),
+  env: Effect.succeed({ values: [], expiresAt: Option.none() }),
+})
+
 const served = (settings: SettingsChange) =>
   serveEngine({
     registry: REGISTRY,
@@ -201,7 +236,7 @@ const served = (settings: SettingsChange) =>
     Layer.provideMerge(testSettingsStore(settings)),
     Layer.provideMerge(makeTestBoilerplate()),
     Layer.provideMerge(makeTestGitClient()),
-    Layer.provide(testCredentialProviders({ git: gitProvider }, [])),
+    Layer.provide(testCredentialProviders({ git: gitProvider, cloud: refusingProvider }, [])),
     Layer.provide(testSessionStore()),
     Layer.provide(
       makeTestFileSystem({
@@ -212,6 +247,7 @@ const served = (settings: SettingsChange) =>
         [LINKED]: LINKED_TEXT,
         [AGAIN]: AGAIN_TEXT,
         [SIGNIN]: '<GitLogin id="git" />',
+        [REFUSING]: '<CloudLogin id="cloud" scopes={["repo"]} />',
       }),
     ),
   )
@@ -669,6 +705,31 @@ describe("the MCP tools", () => {
         _tag: "Ready",
         identity: { targets: { host: { id: "github.com" } } },
       })
+    })
+  })
+
+  it("gives a page of a provider's megabyte of words, in get_block's state and status and in get_session", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person((client) => openTrusted(client, REFUSING))
+      const read = () => call(mcp, "get_block", { session, block: "cloud" })
+      for (
+        let i = 0;
+        i < 100 && (await read()).structured?.result.credential?._tag !== "RequirementNotMet";
+        i++
+      )
+        await Bun.sleep(10)
+      const block = await read()
+      expect(block.structured?.result.credential).toEqual({
+        _tag: "RequirementNotMet",
+        unmet: [{ kind: "scopes", scopes: ["repo"] }],
+        message: PAGE,
+      })
+      expect(block.structured?.result.status.error.message).toBe(PAGE)
+      // The page is in the state and the status: a block's result is a few pages, not two megabytes.
+      expect(block.text.length).toBeLessThan(4 * MAX_PROVIDER_WORDS)
+      expect((await call(mcp, "get_session", { session })).text.length).toBeLessThan(
+        4 * MAX_PROVIDER_WORDS,
+      )
     })
   })
 

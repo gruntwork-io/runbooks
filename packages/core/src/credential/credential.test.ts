@@ -7,8 +7,10 @@ import {
   type CredentialState,
   CredentialState as CredentialStateSchema,
   type CredentialStateTag,
+  MAX_PROVIDER_WORDS,
   TRANSITIONS,
   confirmsDetected,
+  providerWords,
   statusOf,
 } from "./lifecycle.ts"
 import {
@@ -305,6 +307,38 @@ describe("credential lifecycle", () => {
   it("asks to confirm a detected login only when the block pins nothing (decision 7)", () => {
     expect(confirmsDetected({ pins: {} })).toBe(true)
     expect(confirmsDetected({ pins: { account: "123456789012" } })).toBe(false)
+  })
+})
+
+describe("a provider's words", () => {
+  // U+1F600 is two UTF-16 code units: "😀".
+  const SMILE = "\u{1f600}"
+
+  it("keeps words that fit a page whole", () => {
+    const page = "x".repeat(MAX_PROVIDER_WORDS)
+    expect(providerWords(page)).toBe(page)
+    expect(providerWords("No repo scope.")).toBe("No repo scope.")
+  })
+
+  it("cuts longer words to a page in all, saying how many characters they held, and leaves what it gave unchanged", () => {
+    const note = "… cut here: the provider's text is 1,048,000 characters long."
+    const cut = providerWords("x".repeat(1_048_000))
+    expect(cut).toBe(`${"x".repeat(MAX_PROVIDER_WORDS - note.length)}${note}`)
+    expect(cut).toHaveLength(MAX_PROVIDER_WORDS)
+    expect(providerWords(cut)).toBe(cut)
+    // A character past U+FFFF is one character, though two code units.
+    expect(providerWords(SMILE.repeat(1_048_000)).endsWith(note)).toBe(true)
+  })
+
+  it("never ends in the first half of a character past U+FFFF, where the cut falls inside it", () => {
+    const note = "… cut here: the provider's text is 3,000 characters long."
+    const kept = MAX_PROVIDER_WORDS - note.length
+    // The pair's first unit is the last the cut keeps.
+    const straddling = `${"x".repeat(kept - 1)}${SMILE}${"x".repeat(3_000 - kept)}`
+    expect(providerWords(straddling)).toBe(`${"x".repeat(kept - 1)}${note}`)
+    // The pair's second unit is the last it keeps: the character is whole.
+    const whole = `${"x".repeat(kept - 2)}${SMILE}${"x".repeat(3_001 - kept)}`
+    expect(providerWords(whole)).toBe(`${"x".repeat(kept - 2)}${SMILE}${note}`)
   })
 })
 

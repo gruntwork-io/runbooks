@@ -25,7 +25,11 @@ import { TestClock } from "effect/testing"
 import { BlockId, CredentialError } from "@runbooks/blocks-core/contract"
 import type { AnyBlock } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
-import { type CredentialStateTag, TRANSITIONS } from "../credential/lifecycle.ts"
+import {
+  type CredentialStateTag,
+  MAX_PROVIDER_WORDS,
+  TRANSITIONS,
+} from "../credential/lifecycle.ts"
 import { FAKE_SCRIPT, type FakeScript, fakeCredentialPlugin } from "../credential/fake.ts"
 import { CREDENTIAL_LIMITS, pluginCredentialProviders } from "../credential/plugin.ts"
 import {
@@ -3688,6 +3692,96 @@ describe("a login that cannot be used", () => {
             error: { kind: "providerFailed" },
           })
         }),
+    )
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The provider's words
+// ---------------------------------------------------------------------------
+
+describe("the provider's words, in each place the state carries them", () => {
+  /** A megabyte of words, as a plugin's line may hold, and the page of them every client gets. */
+  const MEGABYTE = "x".repeat(1_048_000)
+  const NOTE = "… cut here: the provider's text is 1,048,000 characters long."
+  const PAGE = `${"x".repeat(MAX_PROVIDER_WORDS - NOTE.length)}${NOTE}`
+  /** The longest a block's view may be with a page of words in its state and its status. */
+  const VIEW_BOUND = 4 * MAX_PROVIDER_WORDS
+
+  it("cuts a RequirementNotMet's message to a page, in the state, the status and the block's view", async () => {
+    const unmet = [{ kind: "scopes" as const, scopes: ["repo"] }]
+    await withCloud(
+      '<CloudLogin id="cloud" scopes={["repo"]} />',
+      {
+        cloud: cloud({
+          detect: () => Effect.fail(credentialError("requirementNotMet", MEGABYTE, { unmet })),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.until("cloud", "RequirementNotMet")).toEqual({
+            _tag: "RequirementNotMet",
+            unmet,
+            message: PAGE,
+          })
+          const status = yield* rb.status("cloud")
+          expect(status?._tag === "Failed" && status.error.message).toBe(PAGE)
+          expect(JSON.stringify(yield* rb.view("cloud")).length).toBeLessThan(VIEW_BOUND)
+        }),
+    )
+  })
+
+  it("cuts a refused login's error to a page", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      { cloud: cloud({ detect: () => Effect.fail(credentialError("accessDenied", MEGABYTE)) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          const state = yield* rb.until("cloud", "SignedOut")
+          expect(state._tag === "SignedOut" && state.lastError?.message).toBe(PAGE)
+          expect(JSON.stringify(yield* rb.view("cloud")).length).toBeLessThan(VIEW_BOUND)
+        }),
+    )
+  })
+
+  it("cuts an Unavailable's error to a page, in the state and the status", async () => {
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      { cloud: cloud({ detect: () => Effect.fail(credentialError("toolMissing", MEGABYTE)) }) },
+      (rb) =>
+        Effect.gen(function* () {
+          const state = yield* rb.until("cloud", "Unavailable")
+          expect(state._tag === "Unavailable" && state.error.message).toBe(PAGE)
+          const status = yield* rb.status("cloud")
+          expect(status?._tag === "Failed" && status.error.message).toBe(PAGE)
+          expect(JSON.stringify(yield* rb.view("cloud")).length).toBeLessThan(VIEW_BOUND)
+        }),
+    )
+  })
+
+  it("cuts an unavailable method's reason to a page", async () => {
+    const unusable = cloud({
+      info: {
+        ...CLOUD_INFO,
+        methods: CLOUD_INFO.methods.map((method) =>
+          method.name === "keys"
+            ? { ...method, unavailable: credentialError("toolMissing", MEGABYTE) }
+            : method,
+        ),
+      },
+    })
+    await withCloud('<CloudLogin id="cloud" detect={false} />', { cloud: unusable }, (rb) =>
+      Effect.gen(function* () {
+        const state = yield* rb.until("cloud", "SignedOut")
+        expect(
+          state._tag === "SignedOut" &&
+            state.methods.map((method) => [method.name, method.unavailable?.message]),
+        ).toEqual([
+          ["sso", undefined],
+          ["keys", PAGE],
+        ])
+        expect(JSON.stringify(yield* rb.view("cloud")).length).toBeLessThan(VIEW_BOUND)
+      }),
     )
   })
 })
