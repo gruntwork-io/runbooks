@@ -407,7 +407,8 @@ describe("a form's problems", () => {
   })
 
   // A block's code builds its spec, so no YAML parse checked these: the
-  // validator would skip each, and the field would take any value.
+  // validator would skip some, so the field took any value, and refuse
+  // every value with others.
   it("are a validation whose arguments the validator can't use: a length without two numbers, a regex without a pattern that compiles", () => {
     const spec = toyFormSpec([
       field("zip", { validations: [{ kind: "regex", args: ["[0-9"] }] }),

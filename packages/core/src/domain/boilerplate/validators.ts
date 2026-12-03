@@ -11,14 +11,18 @@ import type { ValidationKind } from "@runbooks/blocks-core/form"
 import { optionMembershipError, type OptionFields } from "./options.ts"
 
 /**
- * Why `validateVariableValue` can't use a validation's arguments, which it
- * then skips, so the field would take any value: a length without two
- * numbers, its least and greatest (`noBounds`); a regex without a pattern
- * (`noPattern`), or with one that doesn't compile (`badPattern`).
+ * Why a form refuses a validation's arguments, by what
+ * `validateVariableValue` would do with them:
+ * - `noBounds`: a length without two finite numbers, its least and
+ *   greatest. Given fewer than two, it skips the rule, so the field takes
+ *   any value. Given a bound that is no number, it refuses every value
+ *   ("Must be between NaN and 5 characters").
+ * - `noPattern`: a regex without a pattern. It skips the rule.
+ * - `badPattern`: a regex whose pattern doesn't compile. It skips the rule.
  */
 export type UnusableArguments = "noBounds" | "noPattern" | "badPattern"
 
-/** Why the validator can't use `args` for a `kind` validation, or undefined when it can. */
+/** Why a form refuses `args` for a `kind` validation (`UnusableArguments`), or undefined when it takes them. */
 export function unusableArguments(
   kind: ValidationKind,
   args: ReadonlyArray<unknown>,

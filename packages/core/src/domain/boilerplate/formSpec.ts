@@ -297,8 +297,8 @@ function optionsOf(
  * case, its message its `description` or `message`, its arguments its
  * `args`, or else its `regex`, `min` and `max`. A name it doesn't know, a
  * name with arguments (`length(1,5)`) among them, is `custom`: never checked.
- * A length without two numeric bounds, or a regex without a pattern that
- * compiles, is a problem: the validator would skip it.
+ * Arguments the validator would skip or refuse every value with
+ * (`unusableArguments`) are a problem.
  */
 function validationsOf(
   raw: unknown,

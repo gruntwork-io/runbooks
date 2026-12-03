@@ -235,8 +235,8 @@ const ARGUMENTS_FIX: { readonly [U in UnusableArguments]: string } = {
  * in the order the window draws them, or why it cannot be made: for each
  * field in `spec`'s order, a description nested too deep for the window to
  * draw (`markdownTree`), a multiline field that is not a string, or a
- * validation whose arguments the validator can't use and would skip
- * (`unusableArguments`); then each linked default that never renders as
+ * validation whose arguments the validator would skip or refuse every
+ * value with (`unusableArguments`); then each linked default that never renders as
  * written (a `{{` left open, control actions that don't pair, more parts
  * than a value may hold), or reads itself (`linkProblems`).
  */
