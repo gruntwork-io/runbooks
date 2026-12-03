@@ -191,7 +191,7 @@ describe("a tool list that cannot be read", () => {
     ])
   })
 
-  it("refuses versionArgs instruction mode couldn't show in a command to paste: a control or invisible character, or too long", () => {
+  it("refuses a versionArgs argument the block can't show as it runs: a control or invisible character, or too long, naming it", () => {
     expect(
       problems({
         tools: [{ name: "kubectl", versionArgs: ["version", "--client\x01;touch x\x05"] }],
@@ -199,12 +199,15 @@ describe("a tool list that cannot be read", () => {
     ).toEqual([
       [
         "tools.0.versionArgs",
-        `"kubectl": \`versionArgs\` are shown in a command to paste, and one can't be: it holds U+0001, a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show`,
+        `"kubectl": \`versionArgs\` argument 2, "--client<U+0001>;touch x<U+0005>", can't be shown in the command the block runs and gives to paste: it holds U+0001, a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show`,
       ],
     ])
     expect(problems({ tools: [{ name: "kubectl", versionArgs: ["\u202eversion"] }] })).toEqual([
-      ["tools.0.versionArgs", expect.stringContaining("it holds U+202E")],
+      ["tools.0.versionArgs", expect.stringContaining('argument 1, "<U+202E>version"')],
     ])
+    expect(
+      problems({ tools: [{ name: "bash", versionArgs: ["-c", `echo ${"x".repeat(5000)}`] }] }),
+    ).toEqual([["tools.0.versionArgs", expect.stringContaining('argument 2, "echo xxx')]])
   })
 
   it("refuses a tool listed twice, and two tools whose outputs would have the same names", () => {
@@ -329,5 +332,12 @@ describe("what a tool list declares and runs", () => {
       `bash -c 'echo it'\\''s $HOME'`,
       `docker version --format '{{ .Client.Version }}'`,
     ])
+  })
+
+  it("takes a script with line breaks in versionArgs, which the command to paste holds in quotes", () => {
+    const script = "import sys\nprint(sys.version)"
+    expect(checkCommands(read({ tools: [{ name: "python3", versionArgs: ["-c", script] }] }))).toBe(
+      `python3 -c 'import sys\nprint(sys.version)'`,
+    )
   })
 })
