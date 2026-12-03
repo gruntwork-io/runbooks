@@ -174,10 +174,10 @@ Sessions live in the `v1/sessions` folder of the app's data directory. Earlier v
 
 Every \<Command\> and \<Check\> run, and every final check of a \<Finish\> block, writes its full log to `.runbooks/logs` in the session's directory, in a directory named after the block's `id`. **Copy log file path** on a block copies the path of its last run's log, in a resumed session too. Runbooks keeps the logs as long as the session.
 
-The database records each session's name, its runbook, its directory, its working directory, its cloned repositories, the directory it was last launched from, the host each of its git tokens belongs to, when you finished its runbook, its environment, and its history. A session's directory is named after its id, a UUID that never changes, not after its name. To get the directory of the open session, click the folder button next to its name in the title bar. For any other session, look its name up:
+The database records each session's name, its runbook, when it started and was last used, the runbook content you trusted, when you finished its runbook, the directory it was last launched from, and its history: what each block last saved of its values, its run and its sign-in, and the generated files you reviewed. A session's directory is `sessions/dirs/<id>`, named after its id, a UUID that never changes, not after its name. To get the directory of the open session, click the folder button next to its name in the title bar. For any other session, look its id up by its name, from the `v1` folder:
 
 ```bash
-sqlite3 sessions/db/sessions.db "SELECT dir FROM sessions WHERE name = 'elegant-elephant'"
+sqlite3 sessions/db/sessions.db "SELECT id FROM sessions WHERE name = 'elegant-elephant'"
 ```
 
 ## What is encrypted
