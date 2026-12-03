@@ -1,7 +1,12 @@
 import { Effect } from "effect"
 import { GitError, type SpawnError } from "../../errors/index.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
-import { ProcessSpawner, collectOutput } from "../../services/ProcessSpawner.ts"
+import {
+  COLLECTED_OUTPUT_BOUNDS,
+  type OutputBounds,
+  ProcessSpawner,
+  collectOutput,
+} from "../../services/ProcessSpawner.ts"
 import { shellQuote } from "../exec/blockEnv.ts"
 import { withGitConfig } from "./url.ts"
 
@@ -352,6 +357,20 @@ const LIST_CONFIG = ["config", "--list", "--show-scope", "-z"]
  * the fsmonitor a repository's config could name.
  */
 const LIST_INDEX = ["ls-files", "--stage", "-z", "--", ":/"]
+
+/**
+ * How much of LIST_INDEX's output gitSpawnEnvIn reads: 67,108,864
+ * characters (64 MiB), and COLLECTED_OUTPUT_BOUNDS' lines. The index lists
+ * every entry of the work tree: this checkout's 1,558 files list in
+ * 151,325 characters, 97 an entry. A clone holds at most CLONE_MAX_FILES
+ * (100,000) entries, under 10 MB at that; a person's own checkout may hold
+ * more, and this reads about 690,000 entries of that size. Past it
+ * gitSpawnEnvIn fails, as past MAX_GITLINKS: what the rest name is unknown.
+ */
+export const INDEX_LIST_BOUNDS: OutputBounds = {
+  chars: 64 * 1024 ** 2,
+  lines: COLLECTED_OUTPUT_BOUNDS.lines,
+}
 
 /** An index entry that is a gitlink: a commit of another repository, as a submodule is. */
 const GITLINK = /^160000 [0-9a-f]+ \d\t/

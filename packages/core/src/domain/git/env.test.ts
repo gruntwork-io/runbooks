@@ -1,8 +1,16 @@
 import { describe, it, expect } from "bun:test"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Result } from "effect"
 import path from "node:path"
-import { GITLINK_CONCURRENCY, gitSpawnEnvIn, MAX_GITLINK_DEPTH, MAX_GITLINKS } from "./env.ts"
+import {
+  GITLINK_CONCURRENCY,
+  gitSpawnEnvIn,
+  INDEX_LIST_BOUNDS,
+  MAX_GITLINK_DEPTH,
+  MAX_GITLINKS,
+} from "./env.ts"
+import { GitError } from "../../errors/index.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
+import { COLLECTED_OUTPUT_BOUNDS, type OutputLine } from "../../services/ProcessSpawner.ts"
 import { makeTestFileSystem, testFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
 
@@ -465,6 +473,78 @@ describe("gitSpawnEnvIn", () => {
         _tag: "GitError",
         stderr: expect.stringContaining(`at most ${MAX_GITLINK_DEPTH} deep`),
       })
+    })
+  })
+
+  describe("what it reads of git's answers", () => {
+    /** Stdout of `length` characters on one line, in pieces of 65,536 but the last, all one string. */
+    const oneLine = (length: number, text = ""): OutputLine[] => {
+      const piece = "x".repeat(65_536)
+      const whole = Math.floor((length - text.length) / piece.length)
+      const rest = length - text.length - whole * piece.length
+      return [
+        ...Array.from({ length: whole }, () => ({
+          line: piece,
+          source: "stdout" as const,
+          continues: true as const,
+        })),
+        { line: "x".repeat(rest) + text, source: "stdout" as const },
+      ]
+    }
+    /** gitSpawnEnvIn in /repo, git answering its config read with `config` and its index with `index`, and the gits it ran. */
+    const readWith = async (config: OutputLine[], index: OutputLine[] = []) => {
+      const spawner = makeRecordingSpawner((_command, args) =>
+        args[0] === "config"
+          ? { lines: config, exitCode: 0 }
+          : args[0] === "ls-files"
+            ? { lines: index, exitCode: 0 }
+            : { lines: [], exitCode: 128 },
+      )
+      // A .git in every gitlink, so git is asked whether it enters each.
+      const files = Layer.succeed(FileSystem, {
+        ...testFileSystem(),
+        exists: () => Effect.succeed(true),
+      })
+      const result = await Effect.runPromise(
+        gitSpawnEnvIn("/repo", {}).pipe(
+          Effect.provide(Layer.merge(spawner.layer, files)),
+          Effect.result,
+        ),
+      )
+      return { result, ran: spawner.calls.map(({ args }) => args[0]) }
+    }
+
+    it(`stops a config list of more than ${COLLECTED_OUTPUT_BOUNDS.chars} characters with a GitError, so no git runs without the guards`, async () => {
+      const { result } = await readWith(oneLine(COLLECTED_OUTPUT_BOUNDS.chars))
+      expect(result).toEqual(
+        Result.fail(
+          new GitError({
+            command: "git config --list",
+            stderr: "Runbooks stopped git config --list: it printed more than 4,194,304 characters",
+            exitCode: 1,
+          }),
+        ),
+      )
+    })
+
+    it(`reads an index past ${COLLECTED_OUTPUT_BOUNDS.chars} characters to its last gitlink, and stops one of more than ${INDEX_LIST_BOUNDS.chars}`, async () => {
+      // An entry that is no gitlink, then a gitlink: 5 MiB on one line, as `-z` lists them.
+      const gitlink = `\x00160000 ${"a".repeat(40)} 0\tsub\x00`
+      const past = await readWith([], oneLine(5 * 1024 ** 2 - 1, gitlink))
+      expect(past.result._tag).toBe("Success")
+      // It asked whether git enters sub: it read the gitlink at the end.
+      expect(past.ran).toEqual(["config", "ls-files", "rev-parse"])
+      // Its pieces are all one string: 64 MiB costs the test no memory.
+      const { result } = await readWith([], oneLine(INDEX_LIST_BOUNDS.chars))
+      expect(result).toEqual(
+        Result.fail(
+          new GitError({
+            command: "git ls-files",
+            stderr: "Runbooks stopped git ls-files: it printed more than 67,108,864 characters",
+            exitCode: 1,
+          }),
+        ),
+      )
     })
   })
 
