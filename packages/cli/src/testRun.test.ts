@@ -305,13 +305,10 @@ describe("a sign-in step, as the engine answers", () => {
     })
     const signedIn = { _tag: "Ready", identity, source: "env" }
     const ready = { ...viewOf(signedIn, { _tag: "Done", outcome: "success" }), sequence: 6 }
-    // The engine starts the block again just after it answers the first look, and logs that as event 6.
+    // The engine starts the block again while the step waits on its events, and logs that as event 6.
     let moved = false
-    const look = Effect.sync(() => {
-      const shown = moved ? ready : startingOver
-      moved = true
-      return shown
-    })
+    const asked: Array<number | undefined> = []
+    const look = Effect.sync(() => (moved ? ready : startingOver))
     const answers: Omit<CaseClient, "ReadEvents"> = {
       GetBlock: () => look,
       WaitForBlock: () => Effect.map(look, (block) => ({ block, timedOut: false })),
@@ -335,9 +332,13 @@ describe("a sign-in step, as the engine answers", () => {
     })
     const client = {
       ...answers,
-      // Event 6 to a read after an earlier one, once logged; none comes after it.
-      ReadEvents: ({ after }: { readonly after?: number }) =>
-        moved && (after ?? 0) < 6 ? Effect.succeed(page) : Effect.never,
+      // None comes after event 6.
+      ReadEvents: ({ after }: { readonly after?: number }) => {
+        asked.push(after)
+        if ((after ?? 0) >= 6) return Effect.never
+        moved = true
+        return Effect.succeed(page)
+      },
     }
     // Time stands still: the step moves only when the engine answers.
     const report = await caseReport(
@@ -352,6 +353,8 @@ describe("a sign-in step, as the engine answers", () => {
     expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
       ["cloud", "success", "It found a login: fake-key@example.com, from env."],
     ])
+    // After the look that showed it starting over, so no event logged since is missed.
+    expect(asked).toEqual([5])
   })
 
   it("is still running after 30 seconds of the block looking for a login, saying so", async () => {
