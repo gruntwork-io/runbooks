@@ -3250,44 +3250,58 @@ describe("saving a session", () => {
     expect(warnings).toEqual(["The session store could not putSession: disk error"])
   })
 
+  /** The session another Runbooks keeps, as `takeName` says. */
+  const ELSEWHERE = decodeId("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70")
+  /** What another Runbooks does to the same database as `on`'s. */
+  const elsewhere = <A, E>(on: Machine, effect: Effect.Effect<A, E, SessionStore>) =>
+    Effect.provide(effect, testSessionStore({ database: on.database }))
+
+  /**
+   * Renames the session `name`, which another Runbooks's session takes
+   * after this one checked that no session has it, before its save.
+   */
+  const renameTaken = (on: Machine, rb: Opened, name: string) =>
+    Effect.gen(function* () {
+      const engine = yield* Engine
+      const renamed = makeHold()
+      on.database.holding.set("putSession", renamed)
+      const renaming = yield* Effect.forkChild(
+        engine.renameSession({ session: rb.view.session, name }),
+      )
+      yield* Deferred.await(renamed.reached)
+      on.database.holding.delete("putSession")
+      yield* elsewhere(
+        on,
+        Effect.flatMap(SessionStore, (store) =>
+          store.keep({
+            id: ELSEWHERE,
+            name,
+            runbook: "/rb/other.mdx",
+            runbookHash: rb.view.trust.hash,
+            createdAt: 0,
+            firstSequence: 0,
+          }),
+        ),
+      )
+      yield* Deferred.succeed(renamed.release, undefined)
+      yield* Fiber.join(renaming)
+    })
+
   it("keeps saving a name another Runbooks took, warning once, until it is free", async () => {
     const on = machine(EVERY_PART)
-    const other = decodeId("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70")
-    /** What another Runbooks does to the same database. */
-    const elsewhere = <A, E>(effect: Effect.Effect<A, E, SessionStore>) =>
-      Effect.provide(effect, testSessionStore({ database: on.database }))
     const { result, warnings } = await start(
       on,
       warned(
         Effect.gen(function* () {
           const rb = yield* open
-          const engine = yield* Engine
-          // The other Runbooks takes the name after this one checked that no session has it.
-          const renamed = makeHold()
-          on.database.holding.set("putSession", renamed)
-          const renaming = yield* Effect.forkChild(
-            engine.renameSession({ session: rb.view.session, name: "prod-deploy" }),
-          )
-          yield* Deferred.await(renamed.reached)
-          on.database.holding.delete("putSession")
-          yield* elsewhere(
-            Effect.flatMap(SessionStore, (store) =>
-              store.keep({
-                id: other,
-                name: "prod-deploy",
-                runbook: "/rb/other.mdx",
-                runbookHash: rb.view.trust.hash,
-                createdAt: 0,
-                firstSequence: 0,
-              }),
-            ),
-          )
-          yield* Deferred.succeed(renamed.release, undefined)
-          yield* Fiber.join(renaming)
+          yield* renameTaken(on, rb, "prod-deploy")
           for (const text of ["a", "b", "c"]) yield* rb.set("note", { text })
           const held = on.database.sessions().find(({ id }) => id === rb.view.session)?.name
           // The other Runbooks gives the name up.
-          yield* elsewhere(Effect.flatMap(SessionStore, (store) => store.forget(other)))
+          yield* elsewhere(
+            on,
+            Effect.flatMap(SessionStore, (store) => store.forget(ELSEWHERE)),
+          )
           yield* rb.set("note", { text: "d" })
           return {
             held,
@@ -3298,8 +3312,29 @@ describe("saving a session", () => {
     )
     expect(result).toEqual({ held: expect.not.stringMatching("prod-deploy"), freed: "prod-deploy" })
     expect(warnings).toEqual([
-      `The session store could not putSession: Session ${other} is called prod-deploy.`,
+      `The session store could not putSession: Session ${ELSEWHERE} is called prod-deploy.`,
     ])
+  })
+
+  it("says nothing of a name another Runbooks took: every other part is still saved", async () => {
+    const on = machine(EVERY_PART)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const engine = yield* Engine
+        yield* renameTaken(on, rb, "prod-deploy")
+        yield* rb.set("form", { region: "eu-west-1" })
+        const notSaved = (yield* engine.getSession({ session: rb.view.session })).notSaved
+        const events = yield* rb.close
+        return {
+          notSaved,
+          values: savedText(on.database, "form", "values").includes("eu-west-1"),
+          changes: events.filter(({ event }) => event._tag === "NotSavedChanged"),
+        }
+      }),
+    )
+    expect(found).toEqual({ notSaved: undefined, values: true, changes: [] })
   })
 })
 
