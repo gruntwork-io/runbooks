@@ -10,7 +10,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 The `<TfModule>` block renders a form for an OpenTofu module's inputs. The form comes from the module itself, so a runbook doesn't restate what the module already says:
 
-- The module's `variable` blocks give each input's name, type, default, and validation. They can be in any of the module's `.tf` and `.tofu` files, the same files OpenTofu reads; `variables.tf` is only a convention.
+- The module's `variable` blocks give each input's name, type, default, and validation. They can be in any of the module's `.tf` and `.tofu` files; `variables.tf` is only a convention. The block doesn't read `.tf.json` files or apply override files.
 - An optional `runbook_block.yml` beside it says how to present them: labels, which inputs come first, what each option means, presets, and lookups that suggest values.
 
 How the module is used is the runbook's choice, not the module's: one runbook may write a Terragrunt unit for an infrastructure repository, another a plain OpenTofu or Terraform configuration. So the runbook gives the block a [template](#the-template) for that code.
@@ -74,7 +74,7 @@ Otherwise you can fill in the form, but **Generate** refuses to write the code i
 
 ## How the form is built
 
-Every input the module declares appears: those `runbook_block.yml` lists first, in its order, then the rest in the order the module declares them.
+Every input the module declares appears: those `runbook_block.yml` lists first, in its order, then the rest in the order the module declares them: file by file in file-name order, and in each file from top to bottom.
 
 - **Required inputs.** An input without a default is required, and is marked with `*`.
 - **Primary and advanced inputs.** Inputs `runbook_block.yml` marks `primary` show first; the rest sit under **Advanced options**. Without any `primary` marks, the required inputs show first.

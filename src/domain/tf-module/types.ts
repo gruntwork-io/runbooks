@@ -116,7 +116,7 @@ export interface TfModuleSpec {
    * one, the form shows the mark of the module's first provider it knows.
    */
   readonly logo?: string
-  /** In the order the module declares them. */
+  /** In the order the module declares them: by file name, then top to bottom. */
   readonly outputs: readonly TfModuleOutput[]
   /** The module's folder on GitHub, at the ref the block reads, when it lives there. */
   readonly page?: string

@@ -202,7 +202,9 @@ describe("loadModule", () => {
 
     it("whose suffix reads an input the module doesn't declare", async () => {
       write("runbook_block.yml", 'variables:\n  name:\n    suffix: "@{{ .domain }}"\n')
-      expect(await failure(dir)).toContain(`suffix reads "domain"`)
+      expect(await failure(dir)).toContain(
+        `suffix reads "domain", which the module doesn't declare`,
+      )
     })
 
     it("whose prefill fills an input that isn't a string", async () => {
@@ -276,7 +278,7 @@ describe("loadModule", () => {
     })
   })
 
-  it("reads inputs from every file OpenTofu reads, not only variables.tf", async () => {
+  it("reads inputs from every .tf and .tofu file, not only variables.tf", async () => {
     const dir = nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "tf-module-"))
     const write = (name: string, content: string) =>
       nodeFs.writeFileSync(nodePath.join(dir, name), content)
@@ -288,7 +290,8 @@ describe("loadModule", () => {
       write("extra.tofu", 'variable "region" {\n  type = string\n}\n')
       write("runbook_block.yml", "variables:\n  cidr:\n    label: CIDR block\n")
       const spec = await loaded(dir)
-      expect(spec.variables.map((v) => v.name).sort()).toEqual(["cidr", "name", "region"])
+      // Listed inputs first, then the rest by file name, then top to bottom.
+      expect(spec.variables.map((v) => v.name)).toEqual(["cidr", "region", "name"])
       expect(byName(spec, "cidr").label).toBe("CIDR block")
     } finally {
       nodeFs.rmSync(dir, { recursive: true, force: true })

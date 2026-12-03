@@ -465,7 +465,7 @@ export function readmeTitle(readme: string | undefined): string | undefined {
   return match ? match[1] : undefined
 }
 
-/** An output as outputs.tf declares it. */
+/** An output as an `output` block in one of the module's files declares it. */
 export interface TfOutput {
   readonly name: string
   readonly description: string
