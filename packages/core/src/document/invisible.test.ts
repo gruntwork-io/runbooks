@@ -1,6 +1,11 @@
 import { describe, expect, it } from "bun:test"
 import { INVISIBLE_CHARACTER as PROTOCOL_INVISIBLE_CHARACTER } from "../engine/protocol.ts"
-import { INVISIBLE_CHARACTER, invisibleCharactersIn } from "./invisible.ts"
+import {
+  codePointName,
+  INVISIBLE_CHARACTER,
+  invisibleCharactersIn,
+  markedInvisible,
+} from "./invisible.ts"
 
 const invisible = (codePoint: number): boolean =>
   INVISIBLE_CHARACTER.test(String.fromCodePoint(codePoint))
@@ -55,6 +60,29 @@ describe("which characters are invisible", () => {
   it("keeps no state between calls, so a scan makes its own global copy", () => {
     expect(INVISIBLE_CHARACTER.flags).toBe("u")
     expect([invisible(0x200b), invisible(0x200b)]).toEqual([true, true])
+  })
+})
+
+describe("a text's invisible characters marked for a reader with no window", () => {
+  it("writes each as a mark naming its code point, as the window's marks read: ESC, BEL, NUL, DEL, C1, U+202E and the bidi isolates", () => {
+    expect(
+      markedInvisible(
+        "\x1b[31mred \x07 \x00 \x7f \x9b \u202eesrever \u2066isolated\u2069 \u{e0041}",
+      ),
+    ).toBe(
+      "[U+001B][31mred [U+0007] [U+0000] [U+007F] [U+009B] [U+202E]esrever [U+2066]isolated[U+2069] [U+E0041]",
+    )
+  })
+
+  it("writes a run of one character as one mark with its count, and keeps what lays a text out and U+FE0F", () => {
+    expect(markedInvisible("a\u200b\u200b\u200bb\u200b\u200cc")).toBe(
+      "a[U+200B ×3]b[U+200B][U+200C]c",
+    )
+    expect(markedInvisible("\u{1f600}\ufe0f\tline\r\nnext")).toBe("\u{1f600}\ufe0f\tline\r\nnext")
+  })
+
+  it("names a code point as Unicode does, in four hex digits at least", () => {
+    expect([0x1b, 0x202e, 0xe0041].map(codePointName)).toEqual(["U+001B", "U+202E", "U+E0041"])
   })
 })
 

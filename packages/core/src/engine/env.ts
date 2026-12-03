@@ -20,6 +20,7 @@ import {
 import { blocksOf, type Registry } from "@runbooks/blocks-core/registry"
 import type { CredentialEnv } from "../credential/provider.ts"
 import { isReservedEnvName } from "../document/envName.ts"
+import { markedInvisible } from "../document/invisible.ts"
 import { renderValueTemplate, type ValueSources } from "../document/valueTemplate.ts"
 import { RUN_ENV_LIMITS } from "./envLimits.ts"
 
@@ -131,7 +132,10 @@ export const taskSource = (
 
 /** What a Ready credential block gives a run: its provider's `env`, read as the run starts (`./credentials.ts`). */
 export interface CredentialHandle {
-  /** The provider refreshes first if it can. */
+  /**
+   * The provider refreshes first if it can. Its error's words are the
+   * provider's as a block's state holds them: redacted and cut.
+   */
   readonly env: Effect.Effect<CredentialEnv, CredentialError>
 }
 
@@ -142,7 +146,9 @@ export interface CredentialHandle {
  * "we need a special error or similar when a git auth expires to tell the
  * user what just happened". So an expired login, within the engine's
  * five minutes before its expiry or past it, says so in plain words, and
- * where to sign in again; any other kind keeps the provider's words. These
+ * where to sign in again; any other kind keeps the provider's words, each
+ * invisible or control character marked as the block's status marks it
+ * (`markedInvisible`), since a status line and a CI log draw it raw. These
  * are the words every client shows: the window's frame adds only the link
  * (app-renderer's `credentialFailure`). `what` is what the run wanted of
  * the block.
@@ -156,7 +162,7 @@ export const credentialFailed = (
     message:
       error.kind === "expired"
         ? `The login at ${block} has expired or is about to. Sign in again there, then run this block again.`
-        : `${block} could not give the run ${what}: ${error.message}`,
+        : `${block} could not give the run ${what}: ${markedInvisible(error.message)}`,
     credential: { block, kind: error.kind },
   })
 

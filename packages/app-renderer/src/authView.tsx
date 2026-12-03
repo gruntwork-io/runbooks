@@ -50,10 +50,11 @@ import {
   useState,
 } from "react"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
-import { type BlockView, MAX_TYPED_TARGET } from "@runbooks/core/protocol"
+import { type BlockView, MAX_TYPED_TARGET, providerWords, unmetName } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { BlockLink } from "./blockLink.tsx"
 import { linkTarget } from "./markdown.tsx"
+import { ScriptText } from "./scriptText.tsx"
 
 type State = NonNullable<BlockView["credential"]>
 type Identity = Extract<State, { readonly _tag: "Ready" }>["identity"]
@@ -116,7 +117,10 @@ export function AuthView({
       return (
         <>
           {state.lastError === undefined ? null : (
-            <p className="form-error" role="alert">{`Not signed in: ${state.lastError.message}`}</p>
+            <p className="form-error" role="alert">
+              {"Not signed in: "}
+              <ProviderText text={state.lastError.message} />
+            </p>
           )}
           <div className="auth-check-again">
             <button type="button" onClick={() => send({ _tag: "CheckAgain" })}>
@@ -160,8 +164,11 @@ export function AuthView({
       return (
         <>
           <p className="form-error" role="alert">
-            {`The login lacks what the block requires: ${state.unmet.map(unmetWords).join("; ")}.`}
+            {"The login lacks what the block requires: "}
+            <ScriptText text={state.unmet.map(unmetWords).join("; ")} />
+            {state.unmetMore === undefined ? "" : `, and ${state.unmetMore} more`}.
           </p>
+          {state.message === undefined ? null : <ProviderWords text={state.message} />}
           {state.identity === undefined ? null : <IdentityCard identity={state.identity} />}
           <Buttons
             buttons={[
@@ -199,7 +206,10 @@ export function AuthView({
     case "Unavailable":
       return (
         <>
-          <p className="form-error" role="alert">{`Can't sign in: ${state.error.message}`}</p>
+          <p className="form-error" role="alert">
+            {"Can't sign in: "}
+            <ProviderText text={state.error.message} />
+          </p>
           {state.error.tool === undefined ? null : (
             <ToolLink name={state.error.tool.name} url={state.error.tool.installUrl} />
           )}
@@ -371,7 +381,7 @@ function Targets({
             />
             {refused === undefined ? null : (
               <p id={`${id}-refused`} className="form-error" role="alert">
-                {refused}
+                <ProviderText text={refused} />
               </p>
             )}
           </div>
@@ -483,7 +493,10 @@ function SignIn({
             </Button>
           </div>
         ) : (
-          <p className="form-error">{`${method.label} can't be used: ${method.unavailable.message}`}</p>
+          <p className="form-error">
+            {`${method.label} can't be used: `}
+            <ProviderText text={method.unavailable.message} />
+          </p>
         )}
       </form>
     </>
@@ -635,11 +648,37 @@ const labelOf = (method: Method, name: string) =>
 const targetName = (target: { readonly id: string; readonly name: string }) =>
   target.name === target.id ? target.id : `${target.name} (${target.id})`
 
+/**
+ * A provider's words, which may hold text the runbook gave it, drawn as
+ * plain text: no markup or link, each invisible character marked where it
+ * is (`ScriptText`), cut to a page as the engine cuts them
+ * (`providerWords`), saying so. Every place the card draws them, inside a
+ * sentence of its own or alone.
+ */
+function ProviderText({ text }: { readonly text: string }) {
+  return <ScriptText text={providerWords(text)} />
+}
+
+/** A provider's message under the card's own sentence, its line breaks kept (`ProviderText`). */
+function ProviderWords({ text }: { readonly text: string }) {
+  return (
+    <p className="auth-provider-words">
+      <ProviderText text={text} />
+    </p>
+  )
+}
+
+/**
+ * What a login lacks, in words: each name cut as the engine cuts it
+ * (`unmetName`), not the whole, so the names after a long one still show.
+ */
 const unmetWords = (
   unmet: Extract<State, { readonly _tag: "RequirementNotMet" }>["unmet"][number],
 ): string =>
   unmet.kind === "scopes"
-    ? `scopes ${unmet.scopes.join(", ")}`
+    ? `scopes ${unmet.scopes.map(unmetName).join(", ")}`
     : `roles ${unmet.roles
-        .map((role) => (role.scope === undefined ? role.role : `${role.role} at ${role.scope}`))
+        .map(({ role, scope }) =>
+          scope === undefined ? unmetName(role) : `${unmetName(role)} at ${unmetName(scope)}`,
+        )
         .join(", ")}`

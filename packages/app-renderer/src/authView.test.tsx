@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Redacted, Schema } from "effect"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
-import { BlockView, MAX_TYPED_TARGET } from "@runbooks/core/protocol"
+import { BlockView, MAX_TYPED_TARGET, MAX_UNMET_NAME } from "@runbooks/core/protocol"
 import { installDom } from "./testDom.ts"
 
 // The common auth view as a person uses it: each state the engine sends,
@@ -617,6 +617,170 @@ describe("the common auth view", () => {
     expect(screen.getByRole("alert").textContent).toBe(
       "The login lacks what the block requires: scopes repo, admin; roles Owner.",
     )
+  })
+
+  it("draws the provider's words under the card's own sentence as plain text, each invisible character marked, cut past a page", () => {
+    const unmet = [{ kind: "scopes", scopes: ["repo"] }]
+    const hostile = [
+      "<b>bold</b> [a link](https://evil.example) ![i](https://evil.example/i.png)",
+      "\x1b[31mred\x1b[0m and \u202eesrever",
+      "line two",
+    ].join("\n")
+    drawn({ _tag: "RequirementNotMet", unmet, message: hostile })
+    // The alert keeps the card's own sentence alone, as the e2e fixtures read it.
+    expect(screen.getByRole("alert").textContent).toBe(
+      "The login lacks what the block requires: scopes repo.",
+    )
+    const words = document.querySelector(".auth-provider-words")
+    expect(words?.querySelectorAll("b, a, img, h1, li")).toHaveLength(0)
+    expect([...(words?.querySelectorAll("mark") ?? [])].map((mark) => mark.textContent)).toEqual([
+      "U+001B",
+      "U+001B",
+      "U+202E",
+    ])
+    expect(words?.textContent).toBe(
+      "<b>bold</b> [a link](https://evil.example) ![i](https://evil.example/i.png)\nU+001B[31mredU+001B[0m and U+202Eesrever\nline two",
+    )
+    cleanup()
+
+    // A megabyte, as a plugin's line may be, draws a page of it, 2,000 code units, and says where it stops.
+    const note = "… cut here: the provider's text is 1,048,000 characters long."
+    drawn({ _tag: "RequirementNotMet", unmet, message: "x".repeat(1_048_000) })
+    expect(document.querySelector(".auth-provider-words")?.textContent).toBe(
+      `${"x".repeat(2_000 - note.length)}${note}`,
+    )
+    cleanup()
+
+    // A character past U+FFFF that the cut falls inside is left out whole, not drawn half.
+    const straddling = `${"x".repeat(2_000 - note.length - 1)}\u{1f600}${"x".repeat(1_048_000)}`
+    drawn({ _tag: "RequirementNotMet", unmet, message: straddling })
+    expect(document.querySelector(".auth-provider-words")?.textContent).toBe(
+      `${"x".repeat(2_000 - note.length - 1)}… cut here: the provider's text is ${(2_000 - note.length + 1_048_000).toLocaleString("en-US")} characters long.`,
+    )
+  })
+
+  describe("a hostile provider's words, wherever the card draws them", () => {
+    /** Markup, an escape sequence, a bidi override and a line break, as a plugin may send them. */
+    const HOSTILE =
+      "<b>bold</b> [a link](https://evil.example) \x1b[31mred\x1b[0m \u202eesrever\nline two"
+    /** HOSTILE as the card draws it: the markup as text, each invisible character a mark naming it. */
+    const DRAWN =
+      "<b>bold</b> [a link](https://evil.example) U+001B[31mredU+001B[0m U+202Eesrever\nline two"
+    /** A megabyte of words, as a plugin's line may hold, and the page of them the card draws. */
+    const MEGABYTE = "x".repeat(1_048_000)
+    const PAGE = (note: string) => `${"x".repeat(2_000 - note.length)}${note}`
+    const NOTE = "… cut here: the provider's text is 1,048,000 characters long."
+
+    /** Expects `element` to draw `text` between the card's own `before` and `after`, with no markup and the marks HOSTILE holds. */
+    const expectDrawn = (element: Element | null, before: string, after: string) => {
+      expect(element?.querySelectorAll("b, a, img")).toHaveLength(0)
+      expect(
+        [...(element?.querySelectorAll("mark") ?? [])].map((mark) => mark.textContent),
+      ).toEqual(["U+001B", "U+001B", "U+202E"])
+      expect(element?.textContent).toBe(`${before}${DRAWN}${after}`)
+    }
+
+    it("draws a signed-out block's last error in its alert as plain text, marked and cut to a page", () => {
+      const signedOut = (message: string) => ({
+        _tag: "SignedOut",
+        methods: METHODS,
+        lastError: { _tag: "CredentialError", kind: "accessDenied", message },
+      })
+      drawn(signedOut(HOSTILE))
+      expectDrawn(screen.getByRole("alert"), "Not signed in: ", "")
+      cleanup()
+      drawn(signedOut(MEGABYTE))
+      expect(screen.getByRole("alert").textContent).toBe(`Not signed in: ${PAGE(NOTE)}`)
+    })
+
+    it("draws an unavailable block's error in its alert as plain text, marked and cut to a page", () => {
+      const unavailable = (message: string) => ({
+        _tag: "Unavailable",
+        error: { _tag: "CredentialError", kind: "toolMissing", message },
+      })
+      drawn(unavailable(HOSTILE))
+      expectDrawn(screen.getByRole("alert"), "Can't sign in: ", "")
+      cleanup()
+      drawn(unavailable(MEGABYTE))
+      expect(screen.getByRole("alert").textContent).toBe(`Can't sign in: ${PAGE(NOTE)}`)
+    })
+
+    it("draws why a method can't be used as plain text, marked and cut to a page", () => {
+      const unusable = (message: string) => ({
+        _tag: "SignedOut",
+        methods: [
+          {
+            name: "sso",
+            label: "AWS SSO",
+            fields: [],
+            defaults: {},
+            unavailable: { _tag: "CredentialError", kind: "toolMissing", message },
+          },
+        ],
+      })
+      drawn(unusable(HOSTILE))
+      const reason = () => screen.getByRole("tabpanel").querySelector(".form-error")
+      expectDrawn(reason(), "AWS SSO can't be used: ", "")
+      cleanup()
+      drawn(unusable(MEGABYTE))
+      expect(reason()?.textContent).toBe(`AWS SSO can't be used: ${PAGE(NOTE)}`)
+    })
+
+    it("draws the scopes and roles a login lacks in the alert's sentence as plain text, marked, each cut as the engine cuts it", () => {
+      drawn({ _tag: "RequirementNotMet", unmet: [{ kind: "scopes", scopes: [HOSTILE] }] })
+      expectDrawn(
+        screen.getByRole("alert"),
+        "The login lacks what the block requires: scopes ",
+        ".",
+      )
+      cleanup()
+      drawn({
+        _tag: "RequirementNotMet",
+        unmet: [
+          { kind: "scopes", scopes: [MEGABYTE] },
+          { kind: "roles", roles: [{ role: MEGABYTE, scope: `/${MEGABYTE}` }, { role: MEGABYTE }] },
+        ],
+      })
+      const cut = `${"x".repeat(MAX_UNMET_NAME - 1)}…`
+      expect(screen.getByRole("alert").textContent).toBe(
+        `The login lacks what the block requires: scopes ${cut}; roles ${cut} at /${"x".repeat(MAX_UNMET_NAME - 2)}…, ${cut}.`,
+      )
+    })
+
+    // Review of #1773, round 3: the card cut the joined names to a page, so 20 long ones hid the count after them.
+    it("draws every name of what a login lacks, so the count of the rest at the end shows", () => {
+      const names = Array.from({ length: 20 }, (_, at) => `${at}`.padEnd(MAX_UNMET_NAME, "s"))
+      drawn({ _tag: "RequirementNotMet", unmet: [{ kind: "scopes", scopes: names }], unmetMore: 6 })
+      expect(screen.getByRole("alert").textContent).toBe(
+        `The login lacks what the block requires: scopes ${names.join(", ")}, and 6 more.`,
+      )
+    })
+
+    it("draws the refusal of a typed target in its alert as plain text, marked and cut to a page", async () => {
+      const refusing = async (words: string) => {
+        lived(
+          {
+            _tag: "ChoosingTarget",
+            level: {
+              name: "host",
+              label: "Host",
+              chosen: "beforeSignIn",
+              typed: { label: "Other instance…", placeholder: "gitlab.example.com" },
+            },
+            options: [],
+            chosen: {},
+          },
+          () => words,
+        )
+        const user = userEvent.setup()
+        await user.click(screen.getByRole("button", { name: "Other instance…" }))
+        await user.type(screen.getByRole("textbox", { name: "Host" }), "gitlab.acme.dev{Enter}")
+        return screen.findByRole("alert")
+      }
+      expectDrawn(await refusing(HOSTILE), "", "")
+      cleanup()
+      expect((await refusing(MEGABYTE)).textContent).toBe(PAGE(NOTE))
+    })
   })
 
   it("says why it can't sign in, with a link to the tool it needs, and offers to look again", async () => {

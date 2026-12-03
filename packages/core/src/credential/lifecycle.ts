@@ -12,9 +12,12 @@ import { Schema } from "effect"
 import {
   CredentialError,
   type CredentialRequest,
+  LeftOut,
   Requirement,
 } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
+import { cutText } from "../cut-text.ts"
+import { markedInvisible } from "../document/invisible.ts"
 import { Identity, Level, Method, Target } from "./provider.ts"
 
 /**
@@ -25,6 +28,52 @@ import { Identity, Level, Method, Target } from "./provider.ts"
  * so a change here is a protocol change.
  */
 export const EXPIRY_WARNING_MILLIS = 5 * 60_000
+
+/**
+ * The most of a provider's words, such as an error's message, that a
+ * client is given or draws, in UTF-16 code units, the cut's note
+ * included: a page, well below the plugin's 1,048,576-byte line.
+ */
+export const MAX_PROVIDER_WORDS = 2_000
+
+const COUNT = new Intl.NumberFormat("en-US")
+
+/** Each character past U+FFFF, which takes two UTF-16 code units. */
+const ASTRAL = /[\u{10000}-\u{10FFFF}]/gu
+
+/** What cut words end with: how long they were, in characters (code points). */
+const cutNote = (text: string): string =>
+  `… cut here: the provider's text is ${COUNT.format(text.length - (text.match(ASTRAL)?.length ?? 0))} characters long.`
+
+/**
+ * A provider's words as every client gets them: `text` whole when it
+ * fits MAX_PROVIDER_WORDS, else its start and a note of how long it was,
+ * in MAX_PROVIDER_WORDS in all, never ending in half a character
+ * (`cutText`). Words it gave back come back unchanged, so the engine and
+ * a window that both cut agree.
+ */
+export function providerWords(text: string): string {
+  if (text.length <= MAX_PROVIDER_WORDS) return text
+  const note = cutNote(text)
+  return cutText(text, MAX_PROVIDER_WORDS - note.length) + note
+}
+
+/**
+ * The longest name of what a login lacks (a scope or role in `unmet`)
+ * that a block's state keeps, in UTF-16 code units: a longer one is cut to
+ * fit with an ellipsis.
+ */
+export const MAX_UNMET_NAME = 200
+
+/**
+ * A name of what a login lacks as every client gets it: `name` whole when
+ * it fits MAX_UNMET_NAME, else its start and "…" in MAX_UNMET_NAME in all,
+ * never ending in half a character (`cutText`). A name it gave back comes
+ * back unchanged, so the engine and a window that both cut agree.
+ */
+export function unmetName(name: string): string {
+  return name.length <= MAX_UNMET_NAME ? name : `${cutText(name, MAX_UNMET_NAME - 1)}…`
+}
 
 /** A sign-in method as the view draws it: the provider's method with the block's defaults filled in. */
 export const MethodView = Schema.Struct({
@@ -78,6 +127,14 @@ export const CredentialState = Schema.Union([
      */
     identity: Schema.optionalKey(Identity),
     unmet: Schema.Array(Requirement),
+    /** How many scopes and roles it lacks that `unmet` leaves out (the engine's `shownUnmet`). */
+    unmetMore: Schema.optionalKey(LeftOut),
+    /**
+     * The provider's `requirementNotMet` message, in its words: what the
+     * login lacks, such as the scopes it names. Text it was given may be in
+     * it, so a window draws it as plain text, bounded.
+     */
+    message: Schema.optionalKey(Schema.String),
   }),
   Schema.TaggedStruct("Ready", { identity: Identity, source: Schema.String }),
   /** Within `EXPIRY_WARNING_MILLIS` of expiry, or past it. `identity.expiresAt` says which. */
@@ -137,10 +194,32 @@ export const TRANSITIONS: {
   Unavailable: ["Detecting", "SignedOut"],
 }
 
+const encodeError = Schema.encodeSync(CredentialError)
+const decodeError = Schema.decodeSync(CredentialError)
+
+/**
+ * `error` with the provider's words in place of its own: `message`, and
+ * `unmet` and `unmetMore` when given; every other field as it was.
+ */
+export const withWords = (
+  error: CredentialError,
+  words: Pick<CredentialError, "message"> & Partial<Pick<CredentialError, "unmet" | "unmetMore">>,
+): CredentialError => decodeError({ ...encodeError(error), ...words })
+
+/** What a RequirementNotMet's status says in the engine's own words. */
+const LACKS = "The signed-in identity does not hold what the block requires."
+
 /**
  * The block's status for every client that does not draw the auth view:
  * dependents, the progress bar, the CLI and MCP. The block's env and
  * outputs exist only while it is `Done`, so `Expired` withdraws them.
+ *
+ * The provider's words in an error are for an agent or a terminal to
+ * read, so each invisible character in them is marked
+ * (`markedInvisible`). A RequirementNotMet's come after the engine's own
+ * sentence, labelled as the provider's, so none reads as the engine's.
+ * An Unavailable's error is the provider's or the engine's, which its
+ * message does not say, so it is not labelled.
  */
 export function statusOf(state: CredentialState): BlockStatus {
   switch (state._tag) {
@@ -159,8 +238,12 @@ export function statusOf(state: CredentialState): BlockStatus {
         _tag: "Failed",
         error: new CredentialError({
           kind: "requirementNotMet",
-          message: "The signed-in identity does not hold what the block requires.",
+          message:
+            state.message === undefined
+              ? LACKS
+              : `${LACKS} The provider said: ${markedInvisible(state.message)}`,
           unmet: state.unmet,
+          ...(state.unmetMore === undefined ? {} : { unmetMore: state.unmetMore }),
         }),
       }
     case "Expired":
@@ -169,7 +252,10 @@ export function statusOf(state: CredentialState): BlockStatus {
         error: new CredentialError({ kind: "expired", message: "The credential has expired." }),
       }
     case "Unavailable":
-      return { _tag: "Failed", error: state.error }
+      return {
+        _tag: "Failed",
+        error: withWords(state.error, { message: markedInvisible(state.error.message) }),
+      }
   }
 }
 

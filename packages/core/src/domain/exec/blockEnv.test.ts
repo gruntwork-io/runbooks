@@ -265,6 +265,10 @@ describe("a word of a command a person pastes", () => {
       "\ufe0f",
       "\u034f",
       "\u{e0041}",
+      // Format characters that are not default-ignorable: only \p{Cf} refuses them.
+      "\u0600",
+      "\u06dd",
+      "\ufff9",
     ])
       expect([c.codePointAt(0), unsafeShellWord(`a${c}b`)]).toEqual([
         c.codePointAt(0),
@@ -294,6 +298,7 @@ describe("a word of a command a person pastes", () => {
   it("names a word it leaves out with each character a terminal or the window may hide marked, a default-ignorable one too", () => {
     expect(namedWord("a\u3164b\u034Fc\uFE00d", 40)).toBe("a<U+3164>b<U+034F>c<U+FE00>d")
     expect(namedWord("\u202Eevil\u0001", 40)).toBe("<U+202E>evil<U+0001>")
+    expect(namedWord("a\u0600b\u06DDc\uFFF9d", 40)).toBe("a<U+0600>b<U+06DD>c<U+FFF9>d")
     expect(namedWord("x".repeat(41), 40)).toBe(`${"x".repeat(40)}…`)
   })
 })

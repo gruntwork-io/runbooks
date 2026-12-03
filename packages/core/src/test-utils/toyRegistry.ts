@@ -4,7 +4,7 @@
  * it (`runbooks/block-name-outside-its-folder`), and the core's tests test
  * the core, not a block.
  */
-import { Effect, Option, Schema, Stream } from "effect"
+import { Array as Arr, Effect, Option, Schema, Stream } from "effect"
 import {
   type Alias,
   BlockId,
@@ -370,6 +370,7 @@ const gitLogin = defineCredential({
     pins: {},
     requirements: [],
     settings: {},
+    methods: Option.none(),
     defaultMethod: Option.none(),
     methodDefaults: {},
   }),
@@ -395,9 +396,11 @@ const CloudSource = Schema.Union([Schema.Literal("env"), Schema.Struct({ block: 
  * per-method field defaults. Its provider is named "cloud". `keysFrom` names
  * a block directly, a source after the environment. `sources` lists the
  * sources in place of the environment, naming its blocks inside its
- * entries, as AwsAuth's `detectCredentials` does. Shows `note`, which a
- * reload may change and keep its login (`cosmetic`). Its scope is
- * AwsAuth's, "aws", so `awsAuthId` may name it.
+ * entries, as AwsAuth's `detectCredentials` does. `named` lists sources
+ * the provider names itself, after those. `methods` lists the sign-in
+ * methods it offers, as written: an empty list offers every one. Shows
+ * `note`, which a reload may change and keep its login (`cosmetic`). Its
+ * scope is AwsAuth's, "aws", so `awsAuthId` may name it.
  */
 const cloudLogin = defineCredential({
   name: "CloudLogin",
@@ -410,10 +413,12 @@ const cloudLogin = defineCredential({
     prefix: Schema.optionalKey(Schema.String),
     keysFrom: Schema.optionalKey(BlockId),
     sources: Schema.optionalKey(Schema.Array(CloudSource)),
+    named: Schema.optionalKey(Schema.Array(Schema.String)),
     scopes: Schema.optionalKey(Schema.Array(Schema.String)),
     /** Never empty, as AwsAuth's region. */
     region: Schema.optionalKey(Schema.NonEmptyString),
     method: Schema.optionalKey(Schema.String),
+    methods: Schema.optionalKey(Schema.Array(Schema.String)),
     defaults: Schema.optionalKey(
       Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
     ),
@@ -445,6 +450,7 @@ const cloudLogin = defineCredential({
                 : { kind: "outputs" as const, from: source.block },
             ) ?? [{ kind: "env" as const, prefix: Option.fromUndefinedOr(p.prefix) }]),
             ...(p.keysFrom === undefined ? [] : [{ kind: "outputs" as const, from: p.keysFrom }]),
+            ...(p.named ?? []).map((name) => ({ kind: "named" as const, name })),
           ],
     pins: {
       ...(p.account === undefined ? {} : { account: p.account }),
@@ -452,6 +458,10 @@ const cloudLogin = defineCredential({
     },
     requirements: p.scopes === undefined ? [] : [{ kind: "scopes", scopes: p.scopes }],
     settings: p.region === undefined ? {} : { defaultRegion: p.region },
+    methods:
+      p.methods !== undefined && Arr.isReadonlyArrayNonEmpty(p.methods)
+        ? Option.some(p.methods)
+        : Option.none(),
     defaultMethod: Option.fromUndefinedOr(p.method),
     methodDefaults: p.defaults ?? {},
   }),

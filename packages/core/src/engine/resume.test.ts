@@ -2774,6 +2774,55 @@ describe("resuming a credential", () => {
     expect(state._tag).toBe("Ready")
   })
 
+  it("takes back a login signed in with a method only while the edited block still offers that method", async () => {
+    const BLOCK = '<CloudLogin id="cloud" account="111" role="Admin" detect={false}'
+    const offering = (finds: () => ScriptedProvider) => (): ScriptedProvider => ({
+      ...finds(),
+      info: {
+        ...CLOUD_INFO,
+        methods: [
+          { name: "sso", label: "SSO", fields: [] },
+          { name: "keys", label: "Keys", fields: [] },
+        ],
+      },
+      signIn: () => Stream.make({ _tag: "SignedIn", identity: WHO } as const),
+    })
+    const outcomes: Array<unknown> = []
+    for (const [methods, settles] of [
+      ['["keys", "sso"]', "Ready"],
+      ['["keys"]', "SignedOut"],
+    ] as const) {
+      const on = machine(`${BLOCK} />`)
+      await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* rb.until("cloud", "SignedOut")
+          yield* rb.act("cloud", { _tag: "SignIn", method: "sso", fields: {} })
+          expect(yield* rb.until("cloud", "Ready")).toMatchObject({ source: "sso" })
+        }),
+        { providers: { cloud: offering(findsNothing) } },
+      )
+      on.files[RUNBOOK] = `${BLOCK} methods={${methods}} />`
+      const calls: ProviderCall[] = []
+      const state = await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          return yield* rb.until("cloud", settles)
+        }),
+        { providers: { cloud: offering(inSavedValues) }, calls },
+      )
+      outcomes.push([state._tag, detectedIn(calls)])
+    }
+    expect(outcomes).toEqual([
+      ["Ready", [["values"]]],
+      ["SignedOut", []],
+    ])
+  })
+
   it("opens no provider for a resumed session that is not trusted", async () => {
     const on = machine(PINNED)
     await start(on, signedIn, { providers: { cloud: inEnvironment } })

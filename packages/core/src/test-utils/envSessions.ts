@@ -368,6 +368,8 @@ export const withEnvSession = <A>(
     readonly envPrefixes?: ReadonlyMap<BlockId, string>
     /** What reads the system's trust store again, as the app's main gives it: none, unless given. */
     readonly systemTrust?: SystemTrustShape
+    /** Values taken out of every provider's words, as `runbooks test` gives them (`EngineOptions.secrets`). */
+    readonly secrets?: ReadonlyArray<Redacted.Redacted<string>>
   },
   use: UseEnvSession<A>,
 ): Promise<A> => {
@@ -462,6 +464,7 @@ export const withEnvSession = <A>(
             : { liveEnvironment: setup.liveEnvironment }),
           ...(setup.formValues === undefined ? {} : { formValues: setup.formValues }),
           ...(setup.envPrefixes === undefined ? {} : { envPrefixes: setup.envPrefixes }),
+          ...(setup.secrets === undefined ? {} : { secrets: setup.secrets }),
         }),
       ),
       setup.systemTrust === undefined

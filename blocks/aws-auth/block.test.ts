@@ -42,6 +42,7 @@ describe("AwsAuth's request", () => {
       pins: {},
       requirements: [],
       settings: {},
+      methods: Option.none(),
       defaultMethod: Option.some("credentials"),
       methodDefaults: {
         credentials: { defaultRegion: "us-east-1" },

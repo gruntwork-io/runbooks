@@ -1274,6 +1274,18 @@ export interface CredentialRequest {
   readonly requirements: ReadonlyArray<Requirement>
   /** Neither secret nor identity: region, zone. */
   readonly settings: { readonly [name: string]: string }
+  /**
+   * The sign-in methods the block offers, by name, in the order its tabs
+   * show them, each once however often it is named. None offers every one
+   * its provider describes, in the provider's order. The engine offers
+   * only these: the view lists no other, a SignIn with another is
+   * NotOffered, and a login it held is taken back only by a way it still
+   * takes (a method it offers, or a source it detects from). A name the
+   * provider does not describe leaves the block Unavailable: the block was
+   * written for another version of the provider.
+   */
+  readonly methods: Option.Option<Arr.NonEmptyReadonlyArray<string>>
+  /** The method the view opens on, when the block offers it and it is available. */
   readonly defaultMethod: Option.Option<string>
   /** Field defaults per sign-in method: sso: { startUrl, region }. */
   readonly methodDefaults: { readonly [method: string]: { readonly [field: string]: string } }
@@ -1315,14 +1327,19 @@ export const MAX_CHECKED_TARGETS = 10
  */
 export const MAX_TARGET_CHARS = 253
 const CheckedTarget = Schema.String.check(Schema.isMaxLength(MAX_TARGET_CHARS))
-/** How many targets a list left out, present only when it left some. */
-const MoreTargets = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+/** How many a list left out, present only when it left some: targets in `checked`, names in `unmet`. */
+export const LeftOut = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 
 export class CredentialError extends Schema.TaggedError<CredentialError>()("CredentialError", {
   kind: CredentialErrorKind,
   message: Schema.String,
   /** For `requirementNotMet`: what the identity lacks. */
   unmet: Schema.optionalKey(Schema.Array(Requirement)),
+  /**
+   * How many scopes and roles the identity lacks that `unmet` leaves out,
+   * where the engine kept only the first (packages/core's `shownUnmet`).
+   */
+  unmetMore: Schema.optionalKey(LeftOut),
   /** For `toolMissing`: the tool and where to get it. */
   tool: Schema.optionalKey(Schema.Struct({ name: Schema.String, installUrl: Schema.String })),
   /**
@@ -1337,11 +1354,11 @@ export class CredentialError extends Schema.TaggedError<CredentialError>()("Cred
   checked: Schema.optionalKey(
     Schema.Struct({
       refused: Schema.Array(CheckedTarget).check(Schema.isMaxLength(MAX_CHECKED_TARGETS)),
-      refusedMore: Schema.optionalKey(MoreTargets),
+      refusedMore: Schema.optionalKey(LeftOut),
       unchecked: Schema.Array(
         Schema.Struct({ target: CheckedTarget, limit: Schema.Literals(["count", "time"]) }),
       ).check(Schema.isMaxLength(MAX_CHECKED_TARGETS)),
-      uncheckedMore: Schema.optionalKey(MoreTargets),
+      uncheckedMore: Schema.optionalKey(LeftOut),
     }),
   ),
 }) {}

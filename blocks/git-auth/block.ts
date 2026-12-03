@@ -560,6 +560,7 @@ export const request = (p: GitAuthProps): CredentialRequest => {
       ...(scopesOf(p).length === 0 ? {} : { [SETTINGS.oauthScopes]: scopesOf(p).join(" ") }),
       ...clientIdSettings(p),
     },
+    methods: Option.none(),
     defaultMethod: Option.some(
       offersOAuth(p) && startOf(p) === "github" && p.defaultTab !== METHODS.pat
         ? METHODS.oauth
