@@ -76,7 +76,7 @@ If a job fails, read its log (`gh run view <id> --log-failed`) and report it. A 
 CI packages only the Linux app, as a folder (`electron-builder --dir`), and tests that. Nothing before the release build makes or runs these, so a green build doesn't prove them:
 
 - The signed and notarized macOS app.
-- The Windows package and its compiled CLI.
+- The Windows package. The release job builds it and runs `check-packaged-cli` on its CLI, but nobody has run the app on Windows hardware.
 - The installers: `--dir` writes no dmg, zip, AppImage, deb or nsis.
 - The Intel Mac's CLI, which the release never runs either (`check-packaged-cli` runs on the arm64 pass only), and whose cross-compiled signature is valid only once electron-builder signs it.
 
