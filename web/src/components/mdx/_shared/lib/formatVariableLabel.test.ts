@@ -106,4 +106,8 @@ describe("formatVariableLabel", () => {
       expect(formatVariableLabel("mongodbCollection")).toBe("MongoDB Collection")
     })
   })
+  it("capitalizes SSO and USD", () => {
+    expect(formatVariableLabel("sso_groups")).toBe("SSO Groups")
+    expect(formatVariableLabel("budget_limit_usd")).toBe("Budget Limit USD")
+  })
 })
