@@ -24,7 +24,9 @@
  * - Why the session holds back a reload is its view's `reloadHeld`, then
  *   each `ReloadHeldChanged`'s, which clears it when it has no `held`.
  *   That the session stopped watching is its view's `unwatched`, or the
- *   `Unwatched` event's, and nothing clears it.
+ *   `Unwatched` event's, and nothing clears it. Why the session is not
+ *   saved is its view's `notSaved`, then each `NotSavedChanged`'s, which
+ *   clears it when it has no `notSaved`.
  * - What a block shows, filled (its title and description, and a display
  *   block's props), is its view's `shown`, then each `ShownChanged`'s, by
  *   the block's place in the runbook. A block with none shows its text as
@@ -67,6 +69,7 @@ import {
   type EngineClient,
   type EngineEvent,
   LIMITS,
+  type NotSaved,
   type ReloadHeld,
   type SessionId,
   type SessionView,
@@ -106,6 +109,8 @@ export interface Live {
   readonly reloadHeld?: ReloadHeld
   /** Why the session watches nothing, once it stopped. */
   readonly unwatched?: Unwatched
+  /** Why the session is not saved, while it isn't. */
+  readonly notSaved?: NotSaved
   /** What the person calls the session, as the engine had it after the last batch. Absent until the session is read. */
   readonly name?: string
   /** How the session opened, as its view said when the window first read it. Absent until then. */
@@ -138,6 +143,8 @@ interface Stale {
   held: { readonly now: ReloadHeld | undefined } | undefined
   /** What the batch's `Unwatched` gives, if one does. */
   unwatched: Unwatched | undefined
+  /** What the batch's last `NotSavedChanged` gives, if one does: `now` absent clears it. */
+  notSaved: { readonly now: NotSaved | undefined } | undefined
   /** The name the batch's last `SessionRenamed` gives, if one does. */
   name: string | undefined
   closed: boolean
@@ -205,8 +212,8 @@ function mark(
     // The session's warnings are not drawn yet.
     case "Warning":
       return
-    // Whether the session is saved is not drawn yet.
     case "NotSavedChanged":
+      stale.notSaved = { now: event.notSaved }
       return
     // Nothing draws that the session finished yet. The run that finished it
     // has its own `BlockStatusChanged`, in the same step, which reads its block.
@@ -304,6 +311,7 @@ export const follow = (
   let document = opened
   let held: ReloadHeld | undefined
   let unwatched: Unwatched | undefined
+  let notSaved: NotSaved | undefined
   let name: string | undefined
   let openedAs: Opened | undefined
   const show = (ended?: string) =>
@@ -315,6 +323,7 @@ export const follow = (
       ...(trust === undefined ? {} : { trust }),
       ...(held === undefined ? {} : { reloadHeld: held }),
       ...(unwatched === undefined ? {} : { unwatched }),
+      ...(notSaved === undefined ? {} : { notSaved }),
       ...(name === undefined ? {} : { name }),
       ...(openedAs === undefined ? {} : { opened: openedAs }),
       ...(ended === undefined ? {} : { ended }),
@@ -326,6 +335,7 @@ export const follow = (
     trust = view.trust
     held = view.reloadHeld
     unwatched = view.unwatched
+    notSaved = view.notSaved
     name = view.name
     openedAs = {
       ...(view.resumed === undefined ? {} : { resumed: view.resumed }),
@@ -370,6 +380,7 @@ export const follow = (
           document: false,
           held: undefined,
           unwatched: undefined,
+          notSaved: undefined,
           name: undefined,
           closed: false,
         }
@@ -406,6 +417,7 @@ export const follow = (
         trust = stale.trust ?? trust
         if (stale.held !== undefined) held = stale.held.now
         unwatched = stale.unwatched ?? unwatched
+        if (stale.notSaved !== undefined) notSaved = stale.notSaved.now
         name = stale.name ?? name
         closed ||= stale.closed
         show(closed ? CLOSED : undefined)

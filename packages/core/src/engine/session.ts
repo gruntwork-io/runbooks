@@ -180,6 +180,7 @@ import {
   type RunResult,
   type SessionId,
   type SessionSummary,
+  type NotSaved,
   type SessionView,
   type SetValuesResult,
   ShownView,
@@ -264,6 +265,7 @@ import type { RunRoots } from "./roots.ts"
 import {
   fileHashesOf,
   logStoreError,
+  notSavedOf,
   type Resume,
   sameRecord,
   type Saved,
@@ -1947,6 +1949,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   let heldShown: ReloadHeld | undefined
   /** Why the session watches nothing, once its watcher stopped. */
   let unwatched: Unwatched | undefined
+  /** Why the session is not saved, from a save the database refused until one succeeds. */
+  let notSaved: NotSaved | undefined
   /** The run that finished the session, once one did (`TaskBlock.finishesSession`). */
   let finished: Finished | undefined
   /** Whether `SessionFinished` is logged: it comes once, in the step `finished` is set in. */
@@ -2313,22 +2317,39 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * Saves the trust, the finish, the name, the review, and each block's
-   * form, submit, run and credential, that changed since the last save. Each write marks what it saved once
-   * the database has it, so one the database refused is made again on the
-   * next update. It runs to its end, so each write it starts ends.
+   * form, submit, run and credential, that changed since the last save.
+   * Each write marks what it saved once the database has it, so one the
+   * database refused is made again on the next update. Then the session
+   * says whether it is saved (`sayNotSaved`): not when a write failed, and
+   * again when every write succeeded. It runs to its end, so each write it
+   * starts ends.
    */
   const persist: Effect.Effect<void> = Effect.uninterruptible(
     saving.withPermit(
       Effect.suspend(() => {
-        const writes: Array<Effect.Effect<void>> = []
-        const write = (save: Effect.Effect<void, SessionDatabaseError>, done: () => void) =>
-          writes.push(save.pipe(Effect.andThen(Effect.sync(done)), Effect.catch(logStoreError)))
-        const record = saved
         // First, so each state saved after a reload records the runbook it was saved against.
+        let runbookChanged: Effect.Effect<void> = Effect.void
         if (savedRunbook !== document.hash.runbook) {
           savedRunbook = document.hash.runbook
-          writes.push(saver.runbookChanged(savedRunbook))
+          runbookChanged = saver.runbookChanged(savedRunbook)
         }
+        const writes: Array<Effect.Effect<void>> = []
+        let lastRefusal: SessionDatabaseError | undefined
+        const write = (save: Effect.Effect<void, SessionDatabaseError>, done: () => void) =>
+          writes.push(
+            save.pipe(
+              Effect.andThen(Effect.sync(done)),
+              Effect.catch((error) =>
+                Effect.andThen(
+                  Effect.sync(() => {
+                    lastRefusal = error
+                  }),
+                  logStoreError(error),
+                ),
+              ),
+            ),
+          )
+        const record = saved
         if (trust._tag === "Trusted" && trust.chosen && !record.trust)
           write(saver.trust(document.hash.combined), () => {
             record.trust = true
@@ -2393,10 +2414,31 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             else write(loginWrite, marked)
           }
         }
-        return Effect.all(writes, { discard: true })
+        if (writes.length === 0) return runbookChanged
+        return Effect.all([runbookChanged, ...writes], { discard: true }).pipe(
+          Effect.andThen(
+            Effect.suspend(() =>
+              sayNotSaved(lastRefusal === undefined ? undefined : notSavedOf(lastRefusal)),
+            ),
+          ),
+        )
       }),
     ),
   )
+
+  /**
+   * Takes `next` as `SessionView.notSaved`, and logs `NotSavedChanged` when
+   * it changed. Not once the session is closing: nothing is logged after
+   * `SessionClosed`, and no window or agent acts on it then.
+   */
+  const sayNotSaved = (next: NotSaved | undefined): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      if (closing() || next?.message === notSaved?.message) return Effect.void
+      notSaved = next
+      return updateRunning((emit) =>
+        emit({ _tag: "NotSavedChanged", ...(next === undefined ? {} : { notSaved: next }) }),
+      )
+    })
 
   const byId = (block: BlockId): Effect.Effect<Slot, UnknownBlock> => {
     const slot = slots.find((candidate) => candidate.id === block)
@@ -3657,7 +3699,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * nothing: a run's lines cost the same in a session of any size. Its end,
    * which other blocks read, goes through `update` (`finish`). Only a run's
    * own fibers call it, and a session's close ends them before it marks
-   * the session closed, so no step of it comes after.
+   * the session closed, so no step of it comes after. `sayNotSaved` calls
+   * it too, for whether the session is saved, which nothing reads either,
+   * and never once the session is closing.
    */
   const updateRunning = (
     change: (emit: (event: EngineEvent) => void) => void,
@@ -5307,6 +5351,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ...(previousFinished === undefined ? {} : { previousFinished }),
       ...(heldShown === undefined ? {} : { reloadHeld: heldShown }),
       ...(unwatched === undefined ? {} : { unwatched }),
+      ...(notSaved === undefined ? {} : { notSaved }),
       ...(finished === undefined ? {} : { finished }),
     }),
 
