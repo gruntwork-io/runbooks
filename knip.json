@@ -49,7 +49,6 @@
   },
   "playwright": {
     "config": [
-      "playwright.config.ts",
       "web/playwright.config.ts",
       "electron/e2e/playwright.config.ts",
       "e2e/playwright.config.ts"

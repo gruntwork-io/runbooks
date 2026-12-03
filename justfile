@@ -263,7 +263,7 @@ clean:
 # --- Test ---
 
 # Run all tests
-test: test-unit test-e2e test-runbooks test-docs
+test: test-unit app-test-e2e test-runbooks test-docs
 
 # Run backend unit tests (Bun test runner)
 # test/** is excluded: test/integration/ is the Node-environment Vitest suite
@@ -286,16 +286,6 @@ test-integration: _no-nested-node-modules
 
 # Run all unit tests
 test-unit: test-backend test-web test-integration
-
-# Run Playwright E2E tests (requires build)
-test-e2e: build fetch-boilerplate
-    mise x bun -- bunx playwright test --config web/playwright.config.ts
-    mise x bun -- bunx playwright test --config electron/e2e/playwright.config.ts --workers=1
-
-# Run Playwright E2E tests without rebuilding (CI calls `just build` separately)
-test-e2e-run: _no-nested-node-modules fetch-boilerplate
-    mise x bun -- bunx playwright test --config web/playwright.config.ts
-    mise x bun -- bunx playwright test --config electron/e2e/playwright.config.ts --workers=1
 
 # Run automated runbook tests via compiled CLI
 test-runbooks: build compile-test-cli
@@ -393,6 +383,7 @@ app-build:
 app-dev: _electron-binary
     mise x node -- npx electron-vite dev -c electron.vite.app.config.ts --entry app-out/main/index.js
 
-# Build the rebuilt app and run its Playwright specs (e2e/)
-app-test-e2e: app-build
+# Build the rebuilt app and run its Playwright specs (e2e/). It fetches the
+# vendored boilerplate first, which Template and TemplateInline render with.
+app-test-e2e: app-build fetch-boilerplate
     mise x bun -- bunx playwright test --config e2e/playwright.config.ts

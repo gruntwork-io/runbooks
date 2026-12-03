@@ -48,14 +48,6 @@ interface Allowed {
 
 /** The files that may name the old tree, the paths each may name, and why. */
 const ALLOWED: Readonly<Record<string, Allowed>> = {
-  ".github/workflows/test.yml": {
-    why: "The old app's e2e job uploads its results from web/test-results/ and electron/e2e/test-results/.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "electron/e2e/test-results/": 1,
-      "web/test-results/": 1,
-    },
-  },
   "components.json": {
     why: "shadcn's config, which writes UI components into web/.",
     until: "6.5 PR2, build and CI",
@@ -76,15 +68,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     },
   },
   justfile: {
-    why: "The old app's recipes: build, test-web, test-e2e-run and the like.",
+    why: "The old app's recipes: build, test-web, compile-test-cli and the like.",
     until: "6.5 PR2, build and CI",
     names: {
       "cli/index.ts": 1,
-      "electron/e2e/playwright.config.ts": 2,
       "test/**": 1,
       web: 1,
       "web/**": 1,
-      "web/playwright.config.ts": 2,
     },
   },
   "package.json": {
@@ -92,19 +82,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     until: "6.5 PR2, build and CI",
     names: {
       "electron/": 2,
-      "electron/e2e/playwright.config.ts": 1,
       "src/": 2,
       "test/**": 2,
       web: 2,
       "web/**": 2,
-      "web/playwright.config.ts": 1,
-    },
-  },
-  "playwright.config.ts": {
-    why: "The old app's Playwright config, over electron/e2e.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "electron/e2e": 1,
     },
   },
   "scripts/no-nested-node-modules.ts": {

@@ -24,9 +24,7 @@
     "test:web": "cd web && vitest run",
     "test:integration": "bun scripts/no-nested-node-modules.ts && vitest run --config vitest.integration.config.ts",
     "test:watch": "bun scripts/no-nested-node-modules.ts && bun test --watch src/ electron/",
-    "test:coverage": "bun scripts/no-nested-node-modules.ts && bun test --coverage src/ electron/",
-    "test:e2e": "bunx playwright test --config web/playwright.config.ts",
-    "test:electron-e2e": "bun scripts/no-nested-node-modules.ts && bunx playwright test --config electron/e2e/playwright.config.ts"
+    "test:coverage": "bun scripts/no-nested-node-modules.ts && bun test --coverage src/ electron/"
   },
   "dependencies": {
     "@aws-sdk/client-account": "^3.1163.0",

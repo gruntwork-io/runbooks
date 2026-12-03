@@ -293,17 +293,10 @@ jobs:
         if: steps.pw-cache.outputs.cache-hit == 'true'
         run: bunx playwright install-deps chromium
 
-      - name: Build Electron app
-        run: just build
-
       - name: Install Xvfb
         run: sudo apt-get install -y xvfb
 
-      - name: Run E2E tests
-        run: xvfb-run --auto-servernum just test-e2e-run
-
       - name: Run the rebuilt app's E2E tests
-        if: ${{ !cancelled() }}
         # Without -noreset, Xvfb resets when its last client leaves and closes
         # a launch still connecting as the other worker's app quits
         # (e2e/x-server.ts). The screen is xvfb-run's default.
@@ -315,8 +308,6 @@ jobs:
         with:
           name: playwright-results
           path: |
-            web/test-results/
-            electron/e2e/test-results/
             e2e/test-results/
           retention-days: 30
           if-no-files-found: ignore
