@@ -234,6 +234,13 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
       }
       if (args[0] === "ls-files" && world.checkouts?.[fromWorking(cwd ?? "")]?.index !== undefined)
         return answer([], 128, ["fatal: index file corrupt"])
+      // Asked when the index can't be listed: a checkout is a work tree.
+      if (args[0] === "rev-parse" && args[1] === "--is-inside-work-tree")
+        return world.checkouts?.[fromWorking(cwd ?? "")] === undefined
+          ? answer([], 128, [
+              "fatal: not a git repository (or any of the parent directories): .git",
+            ])
+          : answer(["true"])
       if (args[0] !== "-C") return answer([], 0)
       const folder = args[1] ?? ""
       const rest = args.slice(2).join(" ")

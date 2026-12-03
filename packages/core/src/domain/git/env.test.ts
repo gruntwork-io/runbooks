@@ -7,6 +7,7 @@ import { FileSystem } from "../../services/FileSystem.ts"
 import {
   COLLECTED_OUTPUT_BOUNDS,
   ERROR_TEXT_BOUNDS,
+  MAX_WHOLE_LINE_CHARS,
   type OutputLine,
 } from "../../services/ProcessSpawner.ts"
 import { makeTestFileSystem, testFileSystem } from "../../test-utils/TestFileSystem.ts"
@@ -574,18 +575,56 @@ describe("gitSpawnEnvIn", () => {
       })
     })
 
-    it(`reads an index of more than ${COLLECTED_OUTPUT_BOUNDS.lines} lines to its last gitlink`, async () => {
+    it(`reads an index of more than ${COLLECTED_OUTPUT_BOUNDS.lines} lines to its last gitlink, whose path holds a line break`, async () => {
       // A path may hold line breaks, so `-z`'s listing comes in lines too.
+      const [entry, rest] = gitlinkAt("sub\nmodule").split("\n")
       const lines: OutputLine[] = [
         ...Array.from({ length: COLLECTED_OUTPUT_BOUNDS.lines }, () => ({
           line: "f",
           source: "stdout" as const,
         })),
-        { line: `f\x00${gitlinkAt("sub")}`, source: "stdout" },
+        { line: `f\x00${entry}`, source: "stdout" },
+        { line: rest!, source: "stdout" },
       ]
       expect(await readIndexes({ "/repo": lines })).toEqual({
         failure: undefined,
-        asked: ["/repo/sub"],
+        asked: ["/repo/sub\nmodule"],
+      })
+    })
+
+    it(`reads a gitlink's entry of ${MAX_WHOLE_LINE_CHARS} characters, and fails one of more: no path is that long`, async () => {
+      /** An index whose one entry is a gitlink's of `length` characters, in pieces. */
+      const longGitlink = (length: number) => {
+        const entry = gitlinkAt("s".repeat(length - gitlinkAt("").length + 1))
+        return [
+          { line: entry.slice(0, 40_000), source: "stdout" as const, continues: true as const },
+          { line: entry.slice(40_000), source: "stdout" as const },
+        ]
+      }
+      expect((await readIndexes({ "/repo": longGitlink(MAX_WHOLE_LINE_CHARS) })).failure).toBe(
+        undefined,
+      )
+      expect(await readIndexes({ "/repo": longGitlink(MAX_WHOLE_LINE_CHARS + 1) })).toEqual({
+        failure:
+          "Runbooks stopped git ls-files: it listed a gitlink of more than 65,536 characters",
+        asked: [],
+      })
+    })
+
+    it(`stops reading an index once it lists more than ${MAX_GITLINKS} gitlinks`, async () => {
+      // Past them, an entry it would fail on if it read on.
+      const index: OutputLine[] = [
+        {
+          line: [
+            ...Array.from({ length: MAX_GITLINKS + 1 }, (_, i) => gitlinkAt(`s${i}`)),
+            gitlinkAt("s".repeat(MAX_WHOLE_LINE_CHARS)),
+          ].join(""),
+          source: "stdout",
+        },
+      ]
+      expect(await readIndexes({ "/repo": index })).toEqual({
+        failure: `Runbooks reads the config of at most ${MAX_GITLINKS} gitlinks in a work tree, nested ones included, and /repo holds more.`,
+        asked: [],
       })
     })
 

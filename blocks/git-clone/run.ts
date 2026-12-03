@@ -886,9 +886,21 @@ const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
     // The checkout's config, read first: no git that runs in it runs a
     // hook, filter or other command that config names.
     const env = yield* gitSpawnEnvIn(folder, inherited).pipe(
-      Effect.mapError(() =>
-        failed(`git could not read the config in ${written}, so Runbooks can't run git there.`),
-      ),
+      Effect.mapError((error) => {
+        if (error._tag === "SpawnError")
+          return failed(`Runbooks can't run git in ${written}: git could not start there.`)
+        // The checkout's config and index, in git's words, are the checkout's text.
+        const said = quoted(
+          error.stderr
+            .split("\n")
+            .filter((line) => line !== "")
+            .at(-1) ?? "",
+          undefined,
+        )
+        return failed(
+          `Runbooks can't run git in ${written}: ${error.command} failed there (exit ${error.exitCode})${said ? `: ${said}` : ""}.`,
+        )
+      }),
     )
     // A path git names that is gone resolves to itself; one that can't be
     // read fails, as compared unresolved it may not match its checkout.
