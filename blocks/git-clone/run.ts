@@ -111,9 +111,30 @@ const QUERY_TIMEOUT_MS = 30_000
 
 const failed = (message: string) => new TaskFailed({ message })
 
-/** The failure of a clone whose folder holds more than `bound` allows, naming the bound. */
-const pastBound = (bound: CloneBound) =>
-  failed(`The clone passed ${boundText(bound)}, the most Runbooks takes for one clone.`)
+/**
+ * The failure of a clone into `folder` that holds more than `bound` allows,
+ * naming the bound, and what the person can do instead: clone less, with
+ * Repo Path, when the clone is from Git URL and sets none; or put a checkout
+ * in `folder` themselves and choose Use existing, which takes the folder as
+ * it is, unmeasured. An adopted checkout's clone (`adopting`, its path) holds
+ * every object with Repo Path or without, so for it, only a copy helps.
+ */
+const pastBound = (
+  bound: CloneBound,
+  folder: string,
+  from: { readonly adopting: string } | { readonly repoPath: string | undefined },
+) => {
+  const useIt = `${folder} yourself, then run the block again and choose Use existing, which uses the folder as it is.`
+  const instead =
+    "adopting" in from
+      ? `Copy the checkout at ${from.adopting} to ${useIt}`
+      : from.repoPath === undefined
+        ? `To clone less, set Repo Path to the one folder you need. Or clone the repository into ${useIt}`
+        : `Clone the repository into ${useIt}`
+  return failed(
+    `The clone passed ${boundText(bound)}, the most Runbooks takes for one clone. ${instead}`,
+  )
+}
 
 /**
  * The variables gh and glab read a token from, for their own commands and
@@ -616,16 +637,22 @@ const clone = (
                 unsecret,
               ),
             )
+      const past = (bound: CloneBound) =>
+        pastBound(
+          bound,
+          folder,
+          adopted === undefined ? { repoPath: repoPath.success } : { adopting },
+        )
       // Whichever ends first: git, or a measure of the folder past a bound, which stops git.
       const watched = Stream.interruptWhen(
         Stream.concat(cloned, pointed),
-        Effect.flatMap(watchBounds(folder), (bound) => Effect.fail(pastBound(bound))),
+        Effect.flatMap(watchBounds(folder), (bound) => Effect.fail(past(bound))),
       )
       const done = Stream.unwrap(
         Effect.gen(function* () {
           // A clone that ends between two measures is measured once more.
           const passed = yield* passedBound(folder)
-          if (Option.isSome(passed)) return yield* pastBound(passed.value)
+          if (Option.isSome(passed)) return yield* past(passed.value)
           if (!(yield* hasCommits(folder, env))) return yield* yield* noCommits(folder, env)
           if (adopted !== undefined) {
             const lacking = yield* unwritten(folder, env)
