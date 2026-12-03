@@ -62,6 +62,11 @@ describe("isDefault", () => {
     expect(isDefault(input({ default: null }), "ou-ab12-cd34ef56")).toBe(false)
   })
 
+  it("counts no value, a cleared number or JSON field, as the default whatever it is", () => {
+    expect(isDefault(input({ kind: "number", default: 3 }), null)).toBe(true)
+    expect(isDefault(input({ kind: "json", default: { a: 1 } }), undefined)).toBe(true)
+  })
+
   it("compares maps whatever their key order", () => {
     expect(isDefault(input({ kind: "map", default: { a: 1, b: 2 } }), { b: 2, a: 1 })).toBe(true)
     expect(isDefault(input({ kind: "list", default: ["default"] }), ["default"])).toBe(true)

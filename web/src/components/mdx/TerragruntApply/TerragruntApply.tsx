@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useRunbookContext } from "@/contexts/useRunbook"
+import { useInstructionMode } from "@/contexts/useInstructionMode"
 import { useAgentBlock } from "@/contexts/useAgentBridge"
 import {
   useComponentIdRegistry,
@@ -35,6 +36,7 @@ import { useUnitRun, type UnitTarget } from "./hooks/useUnitRun"
 import { running } from "./runMachine"
 import { restoredOutputs } from "./savedRun"
 import { preflightStep, verdictOf } from "./preflight"
+import { TerragruntApplyInstruction } from "./TerragruntApplyInstruction"
 
 /**
  * TerragruntApply block: plans and applies one Terragrunt unit in the
@@ -155,7 +157,17 @@ function useAuthBlocks(auth: readonly string[]): { blocks: BoundBlock[]; error: 
   return { blocks, error: null }
 }
 
-function TerragruntApply({
+/**
+ * Branches on instruction mode before any run hooks, so nothing plans or
+ * applies while the runbook says nothing runs.
+ */
+function TerragruntApply(props: TerragruntApplyProps) {
+  const { enabled: instructionMode } = useInstructionMode()
+  if (instructionMode) return <TerragruntApplyInstruction {...props} />
+  return <TerragruntApplyInteractive {...props} />
+}
+
+function TerragruntApplyInteractive({
   id,
   path = "",
   stack = "",
@@ -178,16 +190,13 @@ function TerragruntApply({
   const { workTree } = clone
 
   // The props wait on every output they read, such as the <TfModule> block's CODE_PATH.
-  const deps = useMemo(
-    () => requireAllOutputs(extractTemplateDependenciesFromString(`${path}\n${stack}\n${unit}`)),
-    [path, stack, unit],
+  const deps = requireAllOutputs(
+    extractTemplateDependenciesFromString(`${path}\n${stack}\n${unit}`),
   )
   const { unmetInputDeps, unmetOutputDeps, hasAllDependencies, inputs, outputs } =
     useTemplateDependencies(deps)
-  const resolved = useMemo(() => {
-    const fill = (text: string) => resolveTemplateReferences(text, { inputs, outputs })
-    return { path: fill(path), stack: fill(stack), unit: fill(unit) }
-  }, [path, stack, unit, inputs, outputs])
+  const fill = (text: string) => resolveTemplateReferences(text, { inputs, outputs })
+  const resolved = { path: fill(path), stack: fill(stack), unit: fill(unit) }
 
   if (isDuplicate) {
     return (
@@ -278,9 +287,9 @@ function Runner({ id, header, worktreePath, target, auth }: RunnerProps) {
     if (restored) registerOutputs(id, outputValues(restored))
   }, [id, registerOutputs, restored])
 
-  const plan = async () => {
-    // A plan that changes nothing leaves the block done, so its outputs are the state's.
-    const result = await unitRun.plan()
+  // A plan that changes nothing leaves the block done, so its outputs are the state's.
+  const plan = async (anyway = false) => {
+    const result = await (anyway ? unitRun.planAnyway() : unitRun.plan())
     if (result?.outputs) publish(result.outputs)
   }
 
@@ -326,7 +335,7 @@ function Runner({ id, header, worktreePath, target, auth }: RunnerProps) {
       {
         name: "plan",
         description: "Plan the unit, as the block's Plan button does, and show what would change.",
-        changes: false,
+        changes: true,
         ...(signedOut.length > 0
           ? { unavailable: "Sign in with the block's auth blocks first." }
           : busy
@@ -409,7 +418,7 @@ function Runner({ id, header, worktreePath, target, auth }: RunnerProps) {
             <Preflight
               state={preflight.state}
               // Only when nothing is running: a plan never starts beside another run.
-              {...(running(run.state.phase) ? {} : { onPlanAnyway: () => void run.plan() })}
+              {...(running(run.state.phase) ? {} : { onPlanAnyway: () => void plan(true) })}
             />
           }
           preflightStep={preflightStep(preflight.state)}

@@ -702,6 +702,10 @@ tests:
         expect: fail
 ```
 
+## Testing TerragruntApply blocks
+
+[`<TerragruntApply>`](/authoring/blocks/terragruntapply/) blocks never run in tests either, since they would plan and apply real infrastructure. A step that names one must use `expect: skip`, and a test with no `steps` expects them to skip. Their outputs never exist under test.
+
 ## Testing Prerequisites blocks
 
 A step for a `<Prerequisites>` block looks for its tools and reads their versions as the app does, on the PATH the test runs with: the environment `runbooks test` started with, the test's `env`, and what earlier steps exported. The step's status is the check's: `success` when every tool is found (one tool of an [`anyOf` list](/authoring/blocks/prerequisites/#alternatives) is enough), `warn` when only optional ones aren't, and `fail` when a required one isn't. A step that succeeds or warns publishes the block's [outputs](/authoring/blocks/prerequisites/#outputs).

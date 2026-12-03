@@ -3,11 +3,12 @@
  * phase holds, which events move it on, and what it means for the inputs as
  * they are now. Pure, so the transitions are tested without the main process.
  */
-import type {
-  ApplyResult,
-  PlanResult,
-  ResourceProgress,
-  RunEvent,
+import {
+  planChanges,
+  type ApplyResult,
+  type PlanResult,
+  type ResourceProgress,
+  type RunEvent,
 } from "../../../../../src/domain/terragrunt/run"
 
 export type RunStep = Extract<RunEvent, { kind: "step" }>["step"]
@@ -189,7 +190,7 @@ export function runStatus(phase: RunPhase, inputs: string): RunStatus {
     return phase.kind === "planned" || phase.kind === "applied" ? "stale" : "none"
   switch (phase.kind) {
     case "planned":
-      return phase.plan.resources.length === 0 ? "current" : "ready"
+      return planChanges(phase.plan) ? "ready" : "current"
     case "applied":
       return "current"
     case "stopped":

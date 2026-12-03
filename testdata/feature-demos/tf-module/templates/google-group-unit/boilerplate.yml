@@ -2,6 +2,6 @@
 # The <TfModule> block renders it with ModuleSource and InputsHcl, the inputs the unit sets.
 variables:
   - name: ModuleSource
-    description: Where the code finds the module, such as git::https://github.com/fabricahq/infra-catalog.git//modules/google-group?ref=v0.14.0
+    description: Where the code finds the module, such as git::https://github.com/acme/infra-catalog.git//modules/google-group?ref=v0.14.0
   - name: InputsHcl
     description: The inputs the unit sets, written as HCL attributes

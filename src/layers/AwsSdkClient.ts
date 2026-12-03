@@ -359,7 +359,7 @@ const impl: AwsClientShape = {
       },
       catch: (err) =>
         new AwsAuthError({
-          message: `Couldn't send the request to ${new URL(request.url).hostname}: ${errorMessage(err)}`,
+          message: `Couldn't send the request to ${hostOf(request.url)}: ${errorMessage(err)}`,
           cause: err,
         }),
     }),
@@ -372,14 +372,39 @@ class Sha256 extends Hash {
   }
 }
 
-/** A URL's query string as SigV4 reads it: each name with its value, or its values when repeated. */
-function queryOf(url: URL): Record<string, string | string[]> {
+/**
+ * A URL's query string as SigV4 reads it: each name with its value, or its
+ * values when repeated. Only percent-escapes are decoded, as AWS decodes
+ * them: a `+` is a plus, not a space, as it is in the URL that's sent.
+ */
+export function queryOf(url: URL): Record<string, string | string[]> {
   const query: Record<string, string | string[]> = {}
-  for (const name of new Set(url.searchParams.keys())) {
-    const values = url.searchParams.getAll(name)
-    query[name] = values.length === 1 ? (values[0] ?? "") : values
+  for (const pair of url.search.slice(1).split("&")) {
+    if (!pair) continue
+    const at = pair.indexOf("=")
+    const name = decodeQueryPart(at === -1 ? pair : pair.slice(0, at))
+    const value = at === -1 ? "" : decodeQueryPart(pair.slice(at + 1))
+    const seen = query[name]
+    query[name] = seen === undefined ? value : [...(Array.isArray(seen) ? seen : [seen]), value]
   }
   return query
+}
+
+function decodeQueryPart(part: string): string {
+  try {
+    return decodeURIComponent(part)
+  } catch {
+    return part
+  }
+}
+
+/** The host a URL names, or the URL itself when it isn't one, for a message. */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname
+  } catch {
+    return url
+  }
 }
 
 function classifyProfile(name: string, block: Record<string, string | undefined>): ProfileInfo {

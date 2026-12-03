@@ -32,13 +32,12 @@ export function registerTfModuleHandlers(): void {
           : yield* localModuleSource(dir).pipe(
               Effect.match({ onSuccess: () => undefined, onFailure: (error) => error.message }),
             )
-        const warnings = [unpinnedSourceWarning(params.source), unreleased].filter(
-          (warning): warning is string => warning !== undefined,
-        )
+        const sourceWarning = unpinnedSourceWarning(params.source)
         return {
           ...spec,
           ...(page ? { page } : {}),
-          ...(warnings.length > 0 ? { warnings: [...spec.warnings, ...warnings] } : {}),
+          ...(sourceWarning ? { sourceWarning } : {}),
+          ...(unreleased ? { releaseWarning: unreleased } : {}),
         }
       }),
     ),
