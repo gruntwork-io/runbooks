@@ -236,12 +236,15 @@ app-build:
 
 # Start the rebuilt app in dev mode, its page from Vite's dev server (HMR), under the window's CSP.
 # It fetches the vendored boilerplate first, which Template and TemplateInline render with.
+# Its arguments are the app's command line, each passed as one argument ("$@"):
 # `just app-dev testdata/sample-runbooks/my-first-runbook` opens that runbook, a path from the
-# repo's root or a URL, as the app opens the one it is launched with (launchArgument). A path
-# that starts with `-` reads as a switch: write it as ./-x.
-[doc("Start the rebuilt app in dev mode, optionally opening a runbook")]
-app-dev runbook="": _electron-binary fetch-boilerplate
-    mise x node -- npx electron-vite dev -c electron.vite.app.config.ts --entry app-out/main/index.js {{ if runbook == "" { "" } else { "-- " + quote(runbook) } }}
+# repo's root or a URL, as the app opens the one it is launched with (launchArgument), and
+# `just app-dev --watch <path>` opens it in watch mode, which reloads it on each save
+# (watchModeOf). A path that starts with `-` reads as a switch: write it as ./-x.
+[positional-arguments]
+[doc("Start the rebuilt app in dev mode; arguments go to the app: a runbook, --watch")]
+app-dev *args: _electron-binary fetch-boilerplate
+    mise x node -- npx electron-vite dev -c electron.vite.app.config.ts --entry app-out/main/index.js -- "$@"
 
 # Build the rebuilt app and run its Playwright specs (e2e/). It fetches the
 # vendored boilerplate first, which Template and TemplateInline render with.
