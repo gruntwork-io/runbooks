@@ -4,7 +4,8 @@ import base from "./playwright.config.ts"
 
 /**
  * The specs tagged @packaged, run against the app `just app-package` packages
- * for this host in out/, unsigned, rather than the build in app-out/. A
+ * for this host in out/, unsigned, rather than the build in app-out/, and
+ * those tagged @packaged-only, which check what only a packaged app does. A
  * packaged app refuses the fake credential providers, the agent test port and
  * Linux's hardcoded session key whatever its environment says, and loads no
  * start gate (fixtures.ts), so a spec that needs one of those, or main's
@@ -12,7 +13,9 @@ import base from "./playwright.config.ts"
  */
 export default defineConfig<{ readonly packagedApp: string | undefined }>({
   ...base,
+  // @packaged-only too, which the base config leaves out.
   grep: /@packaged\b/,
+  grepInvert: [],
   use: { ...base.use, packagedApp: packagedExecutable() },
 })
 
