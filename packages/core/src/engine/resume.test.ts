@@ -1570,6 +1570,38 @@ describe("resuming a session", () => {
     )
     expect(deployed).toBeUndefined()
   })
+
+  it("saves on its next update what the database refused once: the trust, and a run", async () => {
+    const on = machine(FORM_AND_DEPLOY)
+    const saved = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        on.database.failing.add("putSession")
+        on.database.failing.add("putEvent")
+        yield* rb.trust
+        yield* rb.run("deploy")
+        on.database.failing.delete("putSession")
+        on.database.failing.delete("putEvent")
+        // An update that changes neither the trust nor the run.
+        yield* rb.set("form", { region: "eu-west-1" })
+        // Before the close, which saves the row whatever came before.
+        return {
+          trusted: on.database.sessions().map(({ trusted }) => Option.isSome(trusted)),
+          runs: on.database
+            .events()
+            .filter(({ kind }) => kind === "run")
+            .map(({ block }) => block),
+        }
+      }),
+    )
+    expect(saved).toEqual({ trusted: [true], runs: ["deploy"] })
+    const deploy = await start(
+      on,
+      Effect.andThen(open, (rb) => rb.block("deploy")),
+    )
+    expect(deploy.status).toEqual({ _tag: "Done", outcome: "success" })
+  })
 })
 
 // ---------------------------------------------------------------------------
@@ -1735,6 +1767,21 @@ describe("a session's name", () => {
       Effect.map(open, (rb) => rb.view.name),
     )
     expect(again).toBe("prod-deploy")
+  })
+
+  it("is saved on the session's next update when the database refused it once", async () => {
+    const on = machine(FORM)
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        on.database.failing.add("putSession")
+        yield* rename(rb.view.session, "prod-deploy")
+        on.database.failing.delete("putSession")
+        yield* rb.set("form", { region: "eu-west-1" })
+      }),
+    )
+    expect(on.database.sessions().map(({ name }) => name)).toEqual(["prod-deploy"])
   })
 
   it("refuses a name a session may not have, one another open or saved session has, and an agent's rename", async () => {

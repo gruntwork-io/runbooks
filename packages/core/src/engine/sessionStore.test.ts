@@ -327,6 +327,38 @@ describe("saving a session", () => {
     expect(result).toEqual({ _tag: "None" })
     expect(warnings).toHaveLength(7)
   })
+
+  it("saves the session's row before a block's state when the database refused the row at first", async () => {
+    const database = memorySessionDatabase()
+    database.failing.add("putSession")
+    await withStore(
+      Effect.gen(function* () {
+        const saver = yield* keep()
+        database.failing.delete("putSession")
+        yield* Effect.exit(saver.put(blockId("form"), values({ a: "1" }), {}))
+      }),
+      { database },
+    )
+    expect(database.sessions().map(({ id }) => id)).toEqual([ID])
+    expect(database.events().map(({ block, kind }) => ({ block, kind }))).toEqual([
+      { block: "form", kind: "values" },
+    ])
+  })
+
+  it("saves when the session finished again when the database refused it once", async () => {
+    const database = memorySessionDatabase()
+    await withStore(
+      Effect.gen(function* () {
+        const saver = yield* keep()
+        database.failing.add("putSession")
+        yield* Effect.exit(saver.finish(1_500))
+        database.failing.delete("putSession")
+        yield* Effect.exit(saver.finish(1_500))
+      }),
+      { database },
+    )
+    expect(database.sessions().map(({ finishedAt }) => finishedAt)).toEqual([Option.some(1_500)])
+  })
 })
 
 describe("a session's name", () => {
