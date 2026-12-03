@@ -321,7 +321,9 @@ In instruction mode, the block shows "Log into GitHub" or "Log into GitLab", wit
 glab auth login --hostname gitlab.example.com
 ```
 
-A host a shell would read as more than a name, such as an IPv6 address in brackets, is quoted: `glab auth login --hostname '[::1]:8443'`. The block doesn't sign in.
+A host a shell would read as more than a name, such as an IPv6 address in brackets, is quoted: `glab auth login --hostname '[::1]:8443'`.
+
+A scope that can't be pasted safely is left out, and the block says why: one with a line break or a control character, which a terminal can run as a key press, a character the window doesn't show, such as U+202E, or one over 4,096 characters long. The block doesn't sign in.
 
 ## Testing
 

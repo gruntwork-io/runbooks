@@ -39,9 +39,9 @@ import {
   defineCredential,
   type DetectSource,
   requiredTitle,
-  inlineCode,
   type InstructionStep,
 } from "@runbooks/blocks-core/contract"
+import { hintLines, pastedCode } from "@runbooks/core/credential/hints"
 import { methodTab } from "@runbooks/core/credential/methodTab"
 
 /** Every name the provider may set for a run, the keys among them. */
@@ -165,19 +165,23 @@ export const request = (p: AwsAuthProps): CredentialRequest => {
   }
 }
 
-/** Instruction mode's "Log into AWS", with the SSO details to sign in by hand. */
+/**
+ * Instruction mode's "Log into AWS", with the SSO details to sign in by
+ * hand. A value that can't be pasted is left out (`hintLines`); an account
+ * the heading can't name is a hint that says why.
+ */
 export const instruction = (p: AwsAuthProps): ReadonlyArray<InstructionStep> => {
-  const hints = [
+  const account = pastedCode(p.ssoAccountId)
+  const hints = hintLines([
+    ["Account", account === undefined ? p.ssoAccountId : undefined],
     ["SSO start URL", p.ssoStartUrl],
     ["SSO region", p.ssoRegion],
     ["Role", p.ssoRoleName],
-  ].flatMap(([label, value]) => (value ? [`- ${label}: ${inlineCode(value)}`] : []))
+  ])
   return [
     {
       kind: "text",
-      markdown: p.ssoAccountId
-        ? `Log into AWS in the ${inlineCode(p.ssoAccountId)} account.`
-        : "Log into AWS.",
+      markdown: account === undefined ? "Log into AWS." : `Log into AWS in the ${account} account.`,
     },
     ...(hints.length === 0 ? [] : [{ kind: "text" as const, markdown: hints.join("\n") }]),
   ]

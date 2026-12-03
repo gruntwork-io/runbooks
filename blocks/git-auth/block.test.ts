@@ -299,6 +299,25 @@ describe("GitAuth's instruction", () => {
       { kind: "text", markdown: "Log into GitHub." },
     ])
   })
+
+  it("leaves out a scope that can't be pasted, and says why", () => {
+    const why =
+      "a control or invisible character, which a terminal may run as a key when pasted or the window doesn't show."
+    expect(instruction(props({ oauthScopes: ["repo", "x\x1b[2J", "s".repeat(5000)] }))).toEqual([
+      { kind: "text", markdown: "Log into GitHub." },
+      {
+        kind: "text",
+        markdown: `Make sure your login has these scopes: \`repo\`. A scope the block names is left out, as it can't be pasted: it holds U+001B, ${why}`,
+      },
+    ])
+    expect(instruction(props({ oauthScopes: [String.fromCodePoint(0x202e)] }))).toEqual([
+      { kind: "text", markdown: "Log into GitHub." },
+      {
+        kind: "text",
+        markdown: `A scope the block names is left out, as it can't be pasted: it holds U+202E, ${why}`,
+      },
+    ])
+  })
 })
 
 describe("GitAuth's glab command, pasted", () => {
