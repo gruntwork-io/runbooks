@@ -2007,7 +2007,11 @@ export type ResumeResult = typeof ResumeResult.Type
 export const DeleteResult = Schema.Union([
   /** Its saved state is gone, and its folder is in the system's trash. */
   Schema.TaggedStruct("Deleted", {}),
-  /** It is open, so nothing was deleted: close it, or switch to another, first. */
+  /**
+   * It is open, or another command is opening it or deleting it now, so
+   * nothing was deleted: close it, or switch to another, first. One being
+   * opened is open once that command ends, and so is answered as one open.
+   */
   Schema.TaggedStruct("SessionOpen", {}),
   /** Its folder could not be moved to the trash, as `message` says, so nothing was deleted. */
   Schema.TaggedStruct("NotTrashed", { message: Schema.String }),
