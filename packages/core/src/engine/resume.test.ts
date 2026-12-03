@@ -1123,6 +1123,52 @@ describe("resuming a session", () => {
     ])
   })
 
+  it("saves on its next update a review the database refused once", async () => {
+    const on = machine(FORM_AND_DEPLOY)
+    const folder = await start(
+      on,
+      Effect.andThen(open, (rb) =>
+        Effect.flatMap(Engine, (engine) =>
+          Effect.map(engine.getGeneratedFiles({ session: rb.view.session }), (read) => read.folder),
+        ),
+      ),
+    )
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem
+        yield* fs.mkdir(folder, { recursive: true })
+        yield* fs.writeFile(`${folder}/main.tf`, "a\n")
+      }).pipe(Effect.provide(on.fileSystem)),
+    )
+    const generated = Effect.gen(function* () {
+      const rb = yield* open
+      const engine = yield* Engine
+      return { rb, engine, session: rb.view.session }
+    })
+    await start(
+      on,
+      Effect.gen(function* () {
+        const { rb, engine, session } = yield* generated
+        yield* engine.getGeneratedFiles({ session })
+        on.database.failing.add("putEvent")
+        yield* engine.reviewGeneratedFiles({
+          session,
+          files: [{ path: "main.tf", hash: hashOf("a\n") }],
+        })
+        on.database.failing.delete("putEvent")
+        // An update that changes no review.
+        yield* rb.set("form", { region: "eu-west-1" })
+      }),
+    )
+    const resumed = await start(
+      on,
+      Effect.flatMap(generated, ({ engine, session }) => engine.getGeneratedFiles({ session })),
+    )
+    expect(resumed.files.map(({ path, review }) => [path, review])).toEqual([
+      ["main.tf", undefined],
+    ])
+  })
+
   it("forgets a reviewed generated file once it is gone, so it is new again in a resumed session", async () => {
     const on = machine(DEPLOY)
     const generated = Effect.gen(function* () {
