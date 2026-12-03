@@ -32,8 +32,10 @@ import { usePrMerge } from "@/components/mdx/GitPullRequest/hooks/usePrMerge"
 import {
   knownMergeConditions,
   mergeConditionsError,
+  pullRequestRepo,
   unmetMergeCondition,
 } from "@/components/mdx/GitPullRequest/mergeConditions"
+import { useCommitsAhead } from "@/components/mdx/GitPullRequest/hooks/useCommitsAhead"
 import { useAgentBlock } from "@/contexts/useAgentBridge"
 import { BlockRunsContext, type BlockRunStatus } from "@/contexts/BlockRunsContext.types"
 import { useComponentIdRegistry } from "@/contexts/ComponentIdRegistry"
@@ -141,27 +143,39 @@ function GitCommitPush({
 
   // Merging the pull request, when the runbook allows it
   const mergeEnabled = allowPullRequestMerge && provider === "github" && !!pullRequestId
-  const prRef = useMemo(
-    () =>
-      mergeEnabled && target.pr && workTree
-        ? {
-            worktreePath: workTree.localPath,
-            owner: workTree.gitInfo.repoOwner,
-            repo: workTree.gitInfo.repoName,
-            number: target.pr.number,
-          }
-        : undefined,
-    [mergeEnabled, target.pr, workTree],
-  )
+  // The pull request's own repository, from its URL, so a clone that changed
+  // since it opened can't redirect the merge.
+  const prRepo = target.pr ? pullRequestRepo(target.pr.url) : undefined
+  const prOnClone =
+    !!prRepo &&
+    !!workTree &&
+    prRepo.owner.toLowerCase() === workTree.gitInfo.repoOwner.toLowerCase() &&
+    prRepo.repo.toLowerCase() === workTree.gitInfo.repoName.toLowerCase()
+  const prRef =
+    mergeEnabled && target.pr && prRepo && prOnClone && workTree
+      ? {
+          worktreePath: workTree.localPath,
+          owner: prRepo.owner,
+          repo: prRepo.repo,
+          number: target.pr.number,
+        }
+      : undefined
   const prMerge = usePrMerge(prRef)
   const merged = prMerge.state?.state === "merged"
-  const mergeBlockedBy = unmetMergeCondition(
-    knownMergeConditions(allowPullRequestMergeConditions),
-    {
-      uncommittedFiles: changes.totalChanges,
-      checking: changes.isLoading,
-    },
+  // Commits on the clone's branch that the pull request's branch doesn't have yet.
+  const unpushed = useCommitsAhead(
+    mergeEnabled ? workTree?.localPath : undefined,
+    target.pr?.branch,
+    `${changes.totalChanges}:${pushed?.commitSha ?? ""}`,
   )
+  const mergeBlockedBy =
+    mergeEnabled && target.pr && workTree && !prOnClone
+      ? "The clone isn't the repository this pull request is in anymore, so it can't be merged from here. Open it on GitHub."
+      : unmetMergeCondition(knownMergeConditions(allowPullRequestMergeConditions), {
+          uncommittedFiles: changes.totalChanges,
+          unpushedCommits: unpushed.count,
+          checking: changes.isLoading,
+        })
 
   useEffect(() => {
     if (isDuplicate) {
@@ -194,6 +208,8 @@ function GitCommitPush({
     })
     invalidateGitFileTree()
     if (!done) return
+    // The push moved the pull request's head, so Merge waits for GitHub's answer about it.
+    prMerge.refresh(true)
     registerOutputs(id, {
       BRANCH: done.branch,
       ...(done.commitSha ? { COMMIT_SHA: done.commitSha } : {}),
@@ -210,6 +226,7 @@ function GitCommitPush({
     chosen,
     provider,
     invalidateGitFileTree,
+    prMerge,
     registerOutputs,
     id,
   ])
@@ -480,11 +497,13 @@ function GitCommitPush({
                 Commits to{" "}
                 <code className="bg-muted px-1 py-0.5 rounded font-mono">{target.pr.branch}</code>
               </div>
-              {prRef && (
+              {prRef ? (
                 <MergeControl
                   merge={prMerge}
                   {...(mergeBlockedBy ? { blockedBy: mergeBlockedBy } : {})}
                 />
+              ) : (
+                mergeBlockedBy && <p className="text-xs text-muted-foreground">{mergeBlockedBy}</p>
               )}
             </div>
           )}
