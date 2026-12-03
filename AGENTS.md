@@ -37,11 +37,11 @@ The other folders:
 
 ## The old tree
 
-`electron/`, `src/`, `cli/`, `web/` and `test/` are the released app, with the root configs that build and test it: `electron.vite.config.ts`, `playwright.config.ts`, `vitest.config.ts`, `vitest.integration.config.ts`, `tsconfig.main.json`, `tsconfig.preload.json` and `components.json`. [Work product 6.5](.more9s/rebuild.md) deletes them, all but `test/fixtures/tls/`: the new tree's TLS tests read it (`e2e/custom-ca.spec.ts`, which `tsconfig.e2e.json` compiles with `test/**`, and unit tests in `packages/` and `blocks/git-clone/`), and `scripts/gen-tls-fixtures.sh` writes it. The old tree gets no changes, fixes included (the human, 2026-11-29: "We are ignoring all fixes to the main/currently released app as we are replacing it with our rebuild.").
+`electron/`, `src/`, `cli/`, `web/` and `test/` are the released app, with the root configs that build and test it: `electron.vite.config.ts`, `playwright.config.ts`, `vitest.config.ts`, `vitest.integration.config.ts`, `tsconfig.main.json`, `tsconfig.preload.json` and `components.json`. [Work product 6.5](.more9s/rebuild.md) deletes them. The new tree's TLS tests read their fixtures from `testdata/test-fixtures/tls/`, which `scripts/gen-tls-fixtures.sh` writes. The old tree gets no changes, fixes included (the human, 2026-11-29: "We are ignoring all fixes to the main/currently released app as we are replacing it with our rebuild.").
 
 These recipes build or test the old tree, alone or with the new: `just dev`, `just dev-runbook`, `just build`, `just compile-test-cli`, `just test`, `just test-unit`, `just test-web`, `just test-integration`, `just test-e2e`, `just test-e2e-run`, `just test-runbooks`, `just package`, `just package-local`.
 
-Until 6.5, the new tree reads the old in four places: specs in `e2e/` import helpers from `electron/e2e/`; three tests in `baseline/` import `src/runbooks-version.ts`; `baseline/security-tests.test.ts` reads the old tests that `baseline/security-tests.ts` names, in `src/` and `electron/`; and `baseline/gate/e2eSpecs.ts` names each old spec in `electron/e2e/` and `web/e2e/` with the new specs that cover it.
+The new tree reads nothing in the old. `baseline/` names each old spec in `electron/e2e/` and `web/e2e/` with the new specs that cover it, and a comment may cite where a port came from. `scripts/source/old-tree-references.ts` fails any other old path the new tree names, outside the files it pins for 6.5's later PRs.
 
 ## Tooling
 
@@ -165,7 +165,7 @@ When fixing a bug caused by a repeated pattern, search for all instances before 
 ## Don't do this
 
 - **Don't use npm/yarn**: use bun.
-- **Don't change the old tree**: `electron/`, `src/`, `cli/`, `web/`, and `test/` but `test/fixtures/tls/`.
+- **Don't change the old tree**: `electron/`, `src/`, `cli/`, `web/` and `test/`.
 - **Don't name a block outside its folder** and its registry lines.
 - **Don't add a block without its docs page, fixtures and tests.**
 - **Don't skip pre-commit hooks**: fix spelling or update `docs/cspell.json`.
