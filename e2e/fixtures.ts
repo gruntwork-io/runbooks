@@ -58,7 +58,10 @@ export interface Launched {
   /**
    * What the main process has written to its standard output and error so
    * far, from when its app starts: all of it but what main writes as it
-   * loads, before `app.whenReady()`.
+   * loads, before `app.whenReady()`. A packaged launch's throws: with no
+   * start gate the fixture listens only once the app runs, so it can miss
+   * any of main's output, and an assertion that output holds no secret
+   * would pass on nothing.
    */
   readonly output: () => string
   /**
@@ -119,9 +122,8 @@ export const test = base.extend<{
   /**
    * The packaged app's executable to launch in place of the build in
    * app-out/, from a config's `use`; none unless set. A packaged app loads
-   * no `-r` module, so its launches have no start gate: `output` holds
-   * what main writes once the fixture listens, and the window's first page
-   * may log before the fixture hears it.
+   * no `-r` module, so its launches have no start gate: `output` throws,
+   * and the window's first page may log before the fixture hears it.
    */
   packagedApp: string | undefined
   /**
@@ -236,7 +238,18 @@ export const test = base.extend<{
         throw new Error(`${packagedApp} started an app that is not packaged.`)
       const page = await app.firstWindow()
       await expectFirstDraw(page)
-      return { app, page, output: () => output, errors: () => ofTheApp(heard) }
+      return {
+        app,
+        page,
+        output: () => {
+          if (packagedApp !== undefined)
+            throw new Error(
+              "A packaged launch has no start gate, so its output() may miss any of main's output: read it in a spec that isn't tagged @packaged.",
+            )
+          return output
+        },
+        errors: () => ofTheApp(heard),
+      }
     })
     // A page's console messages reach Playwright over that page's own
     // session, and what a test reads through main (runAsPage) over another,
