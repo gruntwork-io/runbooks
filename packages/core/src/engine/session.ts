@@ -573,8 +573,9 @@ type Running = Extract<RunState, { readonly _tag: "Running" }>
 interface Run {
   readonly id: RunId
   /**
-   * Its block as it ran. Read only while it runs: a reload waits until no
-   * run runs, and moves a run it keeps to its block's new place in `runs`.
+   * Its block as it ran. Its place holds only while it runs: a reload waits
+   * until no run runs, and moves a run it keeps to its block's new place in
+   * `runs`.
    */
   readonly slot: Slot
   readonly log: Window<LogLine>
@@ -3933,11 +3934,22 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const isCurrent = (run: Run) => runs.get(run.slot.index) === run
 
   /**
+   * The block whose run `run` is now: none once the block ran or was reset,
+   * or a reload started it over or dropped it. A reload that keeps the
+   * block moves the run to its new place, which `Run.slot` does not say.
+   */
+  const holderOf = (run: Run): Slot | undefined => {
+    for (const [index, held] of runs) if (held === run) return slotAt.get(index)
+    return undefined
+  }
+
+  /**
    * Asks `run`'s block whether what the run left is still there
    * (`TaskBlock.checkResumed`). One that is gone starts the block over, as a
    * reset does, and the block's view says what is gone, unless the block
-   * ran, was reset or moved with a reload since: the answer is not about
-   * the run it has then. A check that fails says nothing, so the run stays.
+   * ran, was reset, or a reload started it over or dropped it since: the
+   * answer is not about the run it has then. A check that fails says
+   * nothing, so the run stays.
    */
   const checkRun = (run: Run, runner: Runner, env: RunEnv) =>
     Effect.gen(function* () {
@@ -3952,10 +3964,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       if (Exit.isFailure(answer) || Option.isNone(answer.value)) return
       const found = answer.value.value
       yield* update((emit) => {
-        if (!isCurrent(run)) return
-        emit({ _tag: "OutputsWithdrawn", block: slot.id })
-        runs.delete(slot.index)
-        gone.set(slot.id, found)
+        const holder = holderOf(run)
+        if (holder === undefined) return
+        emit({ _tag: "OutputsWithdrawn", block: holder.id })
+        runs.delete(holder.index)
+        gone.set(holder.id, found)
       })
     })
 
