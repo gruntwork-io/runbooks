@@ -7,6 +7,8 @@ import {
   EventEnvelope,
   EventPage,
   Forbidden,
+  GetBlock,
+  LIMITS,
   RunResult,
   SessionId,
   SessionView,
@@ -566,13 +568,6 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     readonly lines: ReadonlyArray<string>
   }
 
-  /** What the log asks of a block. */
-  interface GetBlockPayload {
-    readonly block: string
-    readonly logOffset?: number
-    readonly logLimit?: number
-  }
-
   /** A `LogLines` event of `block`'s run `run`, its lines from place `offset`. */
   const logged = (block: string, run: string, offset: number, lines: ReadonlyArray<string>) => ({
     _tag: "LogLines",
@@ -582,12 +577,62 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     lines: lines.map((text) => ({ stream: "stdout", text })),
   })
 
+  /** `count` lines of a run's log from place `from`, each naming its place. */
+  const linesFrom = (from: number, count: number) =>
+    Array.from({ length: count }, (_, at) => `line ${from + at}`)
+
+  type Segment =
+    | { readonly lines: readonly [number, number] }
+    | { readonly dropped: number }
+    | { readonly other: string }
+
+  /**
+   * What the log printed of `linesFrom` lines, in order: each run of lines
+   * whose places follow one another, as its first and last place; each note
+   * that the block's log dropped lines, as its count; anything else as is.
+   */
+  const segmentsOf = (printed: ReadonlyArray<string>): ReadonlyArray<Segment> => {
+    const segments: Segment[] = []
+    for (const entry of printed) {
+      const text = entry.slice(entry.indexOf(" | ") + 3)
+      const line = /^line (\d+)$/u.exec(text)?.[1]
+      const dropped =
+        /^\[Runbooks dropped (\d+) lines? here: the block's log kept only its newest\]$/u.exec(
+          text,
+        )?.[1]
+      const last = segments.at(-1)
+      if (line === undefined) {
+        segments.push(dropped === undefined ? { other: text } : { dropped: Number(dropped) })
+      } else if (last !== undefined && "lines" in last && last.lines[1] + 1 === Number(line)) {
+        segments[segments.length - 1] = { lines: [last.lines[0], Number(line)] }
+      } else {
+        segments.push({ lines: [Number(line), Number(line)] })
+      }
+    }
+    return segments
+  }
+
+  /** The lines `segments` printed or counted. */
+  const totalOf = (segments: ReadonlyArray<Segment>) =>
+    segments.reduce(
+      (total, segment) =>
+        total +
+        ("lines" in segment
+          ? segment.lines[1] - segment.lines[0] + 1
+          : "dropped" in segment
+            ? segment.dropped
+            : 0),
+      0,
+    )
+
   /**
    * What the log prints, as `block | text`, of a session that kept `events`
    * (each with its sequence: one left out was dropped) and logs `closing`
    * and then SessionClosed once it is closed, whose blocks hold `held`.
    * `readable` says whether a block's log can be read, and the session's
-   * can't once it is closed.
+   * can't once it is closed. `reads` counts the reads that asked for lines.
+   * A read the engine's schema refuses kills the log, as it does over the
+   * in-process client.
    */
   const printedOf = (
     events: ReadonlyArray<readonly [number, unknown]>,
@@ -633,9 +678,14 @@ describe("--verbose's log, when a block's lines miss its events", () => {
                   warnings: [],
                 }),
               ),
-            GetBlock: ({ block, logOffset = 0, logLimit = 200 }: GetBlockPayload) =>
+            GetBlock: (payload: unknown) =>
               Effect.gen(function* () {
-                reads++
+                const {
+                  block,
+                  logOffset = 0,
+                  logLimit = LIMITS.defaultLogLimit,
+                } = Schema.decodeUnknownSync(GetBlock.payloadSchema)(payload)
+                if (logLimit > 0) reads++
                 if (options.readable === false || (yield* Deferred.isDone(closed)))
                   return yield* new UnknownSession({ session: SESSION })
                 const log = held[block]!
@@ -721,21 +771,43 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     ])
   })
 
-  it("says how many lines the block's log dropped before an event held them, with no event dropped", async () => {
+  it("says how many lines the block's log dropped before an event held them, with no event dropped, and reads none", async () => {
     // A script that writes more than the block's log keeps between two of the engine's sends of
-    // its lines: the next event starts past them, though its sequence follows the last.
-    const { printed } = await printedOf(
+    // its lines: the next event starts past them, though its sequence follows the last. The
+    // engine sends a run's lines from the oldest the block holds, so the block holds none of them.
+    const { printed, reads } = await printedOf(
       [
         [0, logged("deploy", "r1", 0, ["one"])],
         [1, logged("deploy", "r1", 3, ["four"])],
       ],
       { deploy: { run: "r1", start: 3, lines: ["four"] } },
     )
-    expect(printed).toEqual([
-      "deploy | one",
-      expect.stringMatching(/^deploy \| \[.*\b2 lines\b.*kept only its newest\]$/),
-      "deploy | four",
-    ])
+    expect({ printed, reads }).toEqual({
+      printed: [
+        "deploy | one",
+        expect.stringMatching(/^deploy \| \[.*\b2 lines\b.*kept only its newest\]$/),
+        "deploy | four",
+      ],
+      reads: 0,
+    })
+  })
+
+  it("prints a burst's lines the block kept in order after one line counting the rest, and reads none, with no event dropped", async () => {
+    // 30,000 lines between two of the engine's sends: the block keeps the newest 10,000, and
+    // its first event starts there.
+    const { printed, reads } = await printedOf(
+      [
+        [0, logged("deploy", "r1", 20_000, linesFrom(20_000, 5000))],
+        [1, logged("deploy", "r1", 25_000, linesFrom(25_000, 5000))],
+      ],
+      { deploy: { run: "r1", start: 20_000, lines: linesFrom(20_000, 10_000) } },
+    )
+    const segments = segmentsOf(printed)
+    expect({ segments, total: totalOf(segments), reads }).toEqual({
+      segments: [{ dropped: 20_000 }, { lines: [20_000, 29_999] }],
+      total: 30_000,
+      reads: 0,
+    })
   })
 
   it("says how many lines it could not read when the block's log can't be read", async () => {
