@@ -119,7 +119,8 @@ describe("markdownTree", () => {
     const deepest = markdownTree(quoted(MAX_NESTING - 2))
     expect(deepest === undefined ? undefined : depthOf(deepest)).toBe(MAX_NESTING)
     expect(markdownTree(quoted(MAX_NESTING - 1))).toBeUndefined()
-    expect(markdownTree(quoted(10_000))).toBeUndefined()
+    // Past where a walk that takes a stack frame a level runs out of stack, in every runtime.
+    expect(markdownTree(quoted(60_000))).toBeUndefined()
   })
 })
 
