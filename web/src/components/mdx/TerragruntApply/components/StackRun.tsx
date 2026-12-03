@@ -856,7 +856,7 @@ function StackUnitRun({
       >
         <button
           type="button"
-          className="flex min-w-0 items-center gap-2 text-left"
+          className="flex min-w-0 cursor-pointer items-center gap-2 text-left"
           aria-expanded={open}
           aria-controls={bodyId}
           onClick={(e) => {
