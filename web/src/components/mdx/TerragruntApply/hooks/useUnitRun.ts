@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { useAllOutputs, useRunbookContext } from "@/contexts/useRunbook"
+import { useAllOutputs } from "@/contexts/useRunbook"
 import { normalizeBlockId } from "@/lib/utils"
 import { buildAuthEnvVars, buildGoogleAuthEnvVars } from "../../_shared/hooks/useScriptExecution"
 import { authFacts, signedIn } from "../../_shared/lib/authFacts"
@@ -63,21 +63,11 @@ export function callerOf(block: BoundBlock, allOutputs: ReturnType<typeof useAll
   return user ? `${block.kind.replace("Auth", "")} as ${user}` : block.kind.replace("Auth", "")
 }
 
-/** In simulation mode, every block's inputs, by block id, for the simulated unit to read. */
-export function simulatedBlockInputs(
-  blockInputs: ReturnType<typeof useRunbookContext>["blockInputs"],
-): Record<string, Record<string, unknown>> {
-  return Object.fromEntries(
-    Object.entries(blockInputs).map(([blockId, { values }]) => [blockId, values]),
-  )
-}
-
 /** The env vars the auth blocks give Terragrunt, and the blocks that aren't signed in. */
-export function useAuthEnv(auth: readonly BoundBlock[], simulating: boolean) {
+export function useAuthEnv(auth: readonly BoundBlock[]) {
   const allOutputs = useAllOutputs()
   const envs = auth.map((block) => ({ block, env: envOf(block, allOutputs) }))
-  // simulation.yml answers for the units, so nobody needs to sign in.
-  const signedOut = simulating ? [] : envs.filter((entry) => !entry.env).map((entry) => entry.block)
+  const signedOut = envs.filter((entry) => !entry.env).map((entry) => entry.block)
   const env = Object.assign({}, ...envs.map((entry) => entry.env ?? {})) as Record<string, string>
   return { envs, signedOut, env, allOutputs }
 }
@@ -97,17 +87,9 @@ export function useUnitRun(
   worktreePath: string,
   target: UnitTarget,
   auth: readonly BoundBlock[],
-  simulating: boolean,
 ) {
-  const { blockInputs } = useRunbookContext()
-  const { envs, signedOut, env, allOutputs } = useAuthEnv(auth, simulating)
-  const request: TerragruntApplyRequest = {
-    blockId,
-    worktreePath,
-    ...target,
-    env,
-    ...(simulating ? { blockInputs: simulatedBlockInputs(blockInputs) } : {}),
-  }
+  const { envs, signedOut, env, allOutputs } = useAuthEnv(auth)
+  const request: TerragruntApplyRequest = { blockId, worktreePath, ...target, env }
   const where = "path" in target ? target.path : `${target.stack}\0${target.unit}`
   const run = useTerragruntRun(request, `${worktreePath}\0${where}`)
   const preflight = usePreflight(request, auth)

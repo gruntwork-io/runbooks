@@ -37,11 +37,9 @@ type UnitRun = ReturnType<typeof useUnitRun>
 export function RunsAs({
   envs,
   allOutputs,
-  simulating,
 }: {
   envs: UnitRun["envs"]
   allOutputs: UnitRun["allOutputs"]
-  simulating: boolean
 }) {
   if (envs.length === 0) return <>the session's own credentials</>
   return (
@@ -50,10 +48,6 @@ export function RunsAs({
         <span key={block.id}>
           {env ? (
             callerOf(block, allOutputs)
-          ) : simulating ? (
-            <span>
-              nobody, simulated for <BlockLink blockId={block.id} />
-            </span>
           ) : (
             <span className="text-warning-foreground">
               not signed in to <BlockLink blockId={block.id} />
