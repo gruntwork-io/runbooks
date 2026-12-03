@@ -1,4 +1,4 @@
-import { useMemo, useRef, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useRunbookContext } from "@/contexts/useRunbook"
 import { useAgentBlock } from "@/contexts/useAgentBridge"
 import {
@@ -34,6 +34,7 @@ import { RunsAs, WhatItRuns } from "./components/WhatItRuns"
 import { StackRun } from "./components/StackRun"
 import { useUnitRun, type UnitTarget } from "./hooks/useUnitRun"
 import { running } from "./runMachine"
+import { restoredOutputs } from "./savedRun"
 import { preflightStep, verdictOf } from "./preflight"
 
 /**
@@ -308,12 +309,13 @@ function Runner({ id, header, worktreePath, target, auth }: RunnerProps) {
   const { envs, signedOut, run, preflight, moduleOutputs, allOutputs } = unitRun
 
   const publish = (outputs: readonly ModuleOutputValue[]) =>
-    registerOutputs(
-      id,
-      Object.fromEntries(
-        outputs.map((o) => [o.name, o.sensitive ? sensitiveOutput(o.value) : o.value]),
-      ),
-    )
+    registerOutputs(id, outputValues(outputs))
+
+  // A resumed session's run hands blocks below its outputs again.
+  const [restored] = useState(() => restoredOutputs(run.restored))
+  useEffect(() => {
+    if (restored) registerOutputs(id, outputValues(restored))
+  }, [id, registerOutputs, restored])
 
   const plan = async () => {
     // A plan that changes nothing leaves the block done, so its outputs are the state's.
@@ -461,6 +463,10 @@ function Runner({ id, header, worktreePath, target, auth }: RunnerProps) {
     </div>
   )
 }
+
+/** A unit's outputs, as a block publishes them. */
+const outputValues = (outputs: readonly ModuleOutputValue[]) =>
+  Object.fromEntries(outputs.map((o) => [o.name, o.sensitive ? sensitiveOutput(o.value) : o.value]))
 
 /** The block's title, with Terragrunt's logo. */
 function BlockHeader({
