@@ -712,11 +712,6 @@
     }
   ],
   "ignorePatterns": [
-    "electron/**",
-    "src/**",
-    "cli/**",
-    "web/**",
-    "test/**",
     "dist",
     "out",
     "node_modules",

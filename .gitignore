@@ -1,5 +1,5 @@
-# Ignore the binary (root only — an unanchored pattern would also swallow
-# test/fixtures/runbooks/, hiding the e2e runbook fixtures from git)
+# Ignore the binary (root only: an unanchored pattern would also swallow
+# any folder named runbooks, hiding what it holds from git)
 /runbooks
 
 # Editor directories and files
@@ -54,7 +54,6 @@ resources/wasm/
 resources/.boilerplate-version
 
 # Ignore electron-vite build-time scratch configs
-electron.vite.config.*.mjs
 electron.vite.app.config.*.mjs
 
 # The rebuilt app's build (just app-build)

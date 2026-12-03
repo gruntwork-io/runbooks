@@ -150,7 +150,7 @@ describe("namesOf", () => {
       "no-restricted-imports",
       "react-compiler",
       "runbooks",
-      "google-auth-library",
+      "chokidar",
       "canvas-confetti",
     ]
     expect(known.filter((name) => !names.has(name))).toEqual([])
