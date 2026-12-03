@@ -176,4 +176,25 @@ scenarios:
       expect.stringContaining("the module defines no lookup or check google.gone"),
     ])
   })
+
+  it("fails to record a lookup whose rows path matches no list", async () => {
+    const declarations = await live(readModuleDeclarations(moduleDir))
+    const result = await live(
+      recordModule(
+        moduleDir,
+        declarations,
+        {
+          ...context({
+            "admin.googleapis.com": { people: [] },
+            "serviceusage.googleapis.com": { state: "ENABLED" },
+          }),
+          definitions: declarations.definitions,
+        },
+        { keepValues: false },
+      ),
+    )
+    expect(result.failures).toEqual([
+      expect.stringContaining("google.people: the answer has no list at users"),
+    ])
+  })
 })
