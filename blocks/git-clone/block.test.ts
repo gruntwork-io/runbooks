@@ -2448,12 +2448,6 @@ describe("adopting a checkout", () => {
         Effect.gen(function* () {
           working = s.working
           const ran = yield* adopt(s)
-          console.log(
-            "DBG",
-            made,
-            JSON.stringify(ran[0]),
-            s.spawns.map((g) => g.args.join(" ")).join(" | "),
-          )
           return [
             ran,
             s.spawns.map((g) => g.args[0]),
