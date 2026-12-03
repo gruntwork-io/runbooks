@@ -106,7 +106,9 @@ Defining a check doesn't run it: `preflight` lists the checks to run before the 
 
 - **Passed:** a successful answer that meets `expect`.
 - **Failed:** a successful answer that doesn't. It shows `message` and `fix`.
-- **Couldn't check:** an error answer, a network error, or an answer without the field `expect` reads. It shows what went wrong, never `message`, since a 403 doesn't mean the API is off.
+- **Couldn't check:** an error answer, a network error, an answer without the field an `equals` reads, or a `minRows` path that holds something other than a list. It shows what went wrong, never `message`, since a 403 doesn't mean the API is off.
+
+A missing field reads as absent for `exists`, and a missing list as no rows for `minRows`, since an API with no results often leaves the list out.
 
 ## Shared definitions
 
