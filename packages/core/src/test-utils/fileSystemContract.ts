@@ -9,13 +9,16 @@
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
 import { Effect, Stream } from "effect"
-import type { FileSystemShape } from "../services/FileSystem.ts"
+import type { FileSystemShape, FolderUse } from "../services/FileSystem.ts"
 
 /** A file system with an empty folder, `root`, by its real path. */
 export interface FileSystemSubject {
   readonly fs: FileSystemShape
   readonly root: string
 }
+
+/** Bounds folderUse never passes. */
+const NO_BOUND = { bytes: Infinity, entries: Infinity }
 
 export function fileSystemContract(name: string, make: () => FileSystemSubject): void {
   describe(`${name}: the file system`, () => {
@@ -38,6 +41,7 @@ export function fileSystemContract(name: string, make: () => FileSystemSubject):
         isSymbolicLink: fs.isSymbolicLink(at("new.sh")),
         realpath: fs.realpath(at("new.sh")),
         walk: Effect.map(Stream.runCollect(fs.walk(root)), (entries) => entries.map((e) => e.path)),
+        folderUse: fs.folderUse(root, NO_BOUND),
         copyFile: fs.copyFile(at("new.sh"), at("copy.sh")),
       }
       const ran = await Effect.runPromise(
@@ -58,6 +62,7 @@ export function fileSystemContract(name: string, make: () => FileSystemSubject):
         isSymbolicLink: false,
         realpath: at("new.sh"),
         walk: [at("new.sh")],
+        folderUse: { bytes: 3, entries: 1 },
         copyFile: undefined,
       })
       expect(await Effect.runPromise(fs.readFile(at("copy.sh")))).toBe("new")
@@ -116,6 +121,30 @@ export function fileSystemContract(name: string, make: () => FileSystemSubject):
       const again = await Effect.runPromise(Effect.flip(fs.mkdir(at("made"))))
       expect(again._tag).toBe("FileWriteError")
       expect((again.cause as { readonly code?: string }).code).toBe("EEXIST")
+    })
+
+    it("measures a folder all the way down, its folders too, and stops once past a bound", async () => {
+      const { fs, root } = make()
+      const at = (file: string) => path.join(root, file)
+      await Effect.runPromise(
+        Effect.all([
+          fs.mkdir(at("repo/.git/objects"), { recursive: true }),
+          fs.writeFile(at("repo/.git/HEAD"), "ref: refs/heads/main\n"),
+          fs.writeFile(at("repo/main.tf"), "resource {}\n"),
+          fs.mkdir(at("repo/empty")),
+        ]),
+      )
+      const use = (bounds: FolderUse) => Effect.runPromise(fs.folderUse(at("repo"), bounds))
+      // .git, .git/objects, .git/HEAD (21 bytes), main.tf (12 bytes) and empty.
+      const whole = { bytes: 33, entries: 5 }
+      expect(await use(NO_BOUND)).toEqual(whole)
+      expect(await use(whole)).toEqual(whole)
+      expect((await use({ bytes: 32, entries: Infinity })).bytes).toBeGreaterThan(32)
+      expect((await use({ bytes: Infinity, entries: 4 })).entries).toBeGreaterThan(4)
+      expect(await Effect.runPromise(fs.folderUse(at("missing"), NO_BOUND))).toEqual({
+        bytes: 0,
+        entries: 0,
+      })
     })
 
     it("deletes a folder with the folders in it", async () => {

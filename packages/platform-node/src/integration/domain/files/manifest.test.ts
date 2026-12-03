@@ -463,6 +463,7 @@ describe("applyDiffFromContent idempotency", () => {
       canonicalPath: (p) => Effect.succeed(p),
       isContainedInReal: () => Effect.succeed(true),
       walk: () => Stream.empty,
+      folderUse: () => Effect.succeed({ bytes: 0, entries: 0 }),
       watch: () => Stream.empty,
     })
 
