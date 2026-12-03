@@ -428,11 +428,8 @@ export async function workingDirOf(downloadDir: string, unit: string): Promise<s
   const real = await fs.realpath(unit).catch(() => unit)
   for (const dir of new Set([unit, real])) {
     const root = path.join(downloadDir, hash(dir))
-    const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => [])
     let newest: { dir: string; at: number } | undefined
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue
-      const candidate = path.join(root, entry.name)
+    for (const candidate of await initializedDirs(root, 6)) {
       const stat = await fs.stat(path.join(candidate, ".terraform")).catch(() => undefined)
       if (stat && (!newest || stat.mtimeMs > newest.at))
         newest = { dir: candidate, at: stat.mtimeMs }
@@ -440,6 +437,26 @@ export async function workingDirOf(downloadDir: string, unit: string): Promise<s
     if (newest) return newest.dir
   }
   return undefined
+}
+
+/**
+ * The folders under `root` that hold a `.terraform` folder, `depth` levels
+ * down at most. Terragrunt copies the whole source into `root/<hash>/`, and
+ * runs OpenTofu in the module's folder within it: `root/<hash>` itself, or,
+ * for a source such as `git::…//modules/budget`, `root/<hash>/modules/budget`.
+ */
+async function initializedDirs(root: string, depth: number): Promise<string[]> {
+  if (depth === 0) return []
+  const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => [])
+  const found: string[] = []
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name === ".terraform" || entry.name === ".git") continue
+    const dir = path.join(root, entry.name)
+    const initialized = await fs.stat(path.join(dir, ".terraform")).catch(() => undefined)
+    if (initialized?.isDirectory()) found.push(dir)
+    found.push(...(await initializedDirs(dir, depth - 1)))
+  }
+  return found
 }
 
 /** The OpenTofu or Terraform binary Terragrunt runs with `env`. */
@@ -795,7 +812,8 @@ export function registerTerragruntApplyHandlers(): void {
               const read = (subcommand: readonly string[]) =>
                 workingDir
                   ? runOpenTofu(binary, subcommand, { cwd: workingDir, env })
-                  : terragrunt(subcommand, where)
+                  : // Its errors in the run's log, since they're why the plan can't be read
+                    terragrunt(subcommand, { ...where, onLog: send })
               const shown = yield* read(["show", "-json", planFile])
               // After the plan, so the lock file it writes is part of the unit it's for.
               const fingerprint = yield* fingerprintOf(worktree, stack ?? unit)
