@@ -62,7 +62,7 @@ const shell = defineTask({
   plugins: [],
 })
 
-const bash: Alias<typeof ShellProps.Type> = {
+const bash: Alias<typeof ShellProps> = {
   name: "Bash",
   since: "0.31.0",
   of: "Shell",

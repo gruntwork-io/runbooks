@@ -257,7 +257,7 @@ export const gitPullRequest = defineTask({
  * words and instruction are the provider's, from the locked prop.
  */
 
-export const gitHubPullRequest: Alias<GitPullRequestProps> = {
+export const gitHubPullRequest: Alias<typeof GitPullRequestProps> = {
   name: "GitHubPullRequest",
   // It first shipped in v0.11.0 (643473eb), as a block of its own.
   since: "0.11.0",
@@ -265,7 +265,7 @@ export const gitHubPullRequest: Alias<GitPullRequestProps> = {
   locked: { provider: "github" },
 }
 
-export const gitLabMergeRequest: Alias<GitPullRequestProps> = {
+export const gitLabMergeRequest: Alias<typeof GitPullRequestProps> = {
   name: "GitLabMergeRequest",
   // It first shipped in v0.17.0 (3c834a0e), with GitPullRequest.
   since: "0.17.0",

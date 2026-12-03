@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "bun:test"
 import { Context, Effect, Option, Redacted, Result, Schema, Stream } from "effect"
 import {
+  type Alias,
   BEFORE_TRUST,
   BlockClass,
   BlockId,
@@ -577,6 +578,14 @@ describe("what the compiler rejects", () => {
     expectTypeOf<{ readonly _tag: "Prop"; readonly prop: "nope" }>().not.toExtend<Source>()
     expectTypeOf<{ readonly _tag: "File"; readonly path: string }>().not.toExtend<Source>()
     expectTypeOf<{ readonly _tag: "File"; readonly path: RunbookPath }>().toExtend<Source>()
+  })
+
+  it("an alias that locks a prop's decoded value, not the value as an author writes it", () => {
+    // The parser decodes a lock with the props as written.
+    const Counted = Schema.Struct({ count: Schema.optionalKey(Schema.NumberFromString) })
+    type Locked = Alias<typeof Counted>["locked"]
+    expectTypeOf<{ readonly count: "3" }>().toExtend<Locked>()
+    expectTypeOf<{ readonly count: 3 }>().not.toExtend<Locked>()
   })
 })
 

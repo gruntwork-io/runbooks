@@ -62,7 +62,7 @@ const toy = {
     since: "0.31.0",
     of: "Shell",
     locked: { shell: "bash" },
-  } satisfies Alias<typeof ShellProps.Type>,
+  } satisfies Alias<typeof ShellProps>,
 } satisfies Registry
 
 type Views = ViewsFor<typeof toy>
