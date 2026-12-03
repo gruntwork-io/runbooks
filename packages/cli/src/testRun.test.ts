@@ -1,7 +1,14 @@
 import { describe, expect, it } from "bun:test"
 import { Clock, Deferred, Effect, Result, Schema } from "effect"
 import { parseRunbook } from "@runbooks/core/document/parse"
-import { BlockView, DocumentView, Forbidden, RunResult, SessionId } from "@runbooks/core/protocol"
+import {
+  BlockView,
+  DocumentView,
+  EventPage,
+  Forbidden,
+  RunResult,
+  SessionId,
+} from "@runbooks/core/protocol"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { boundTestFile, parseTestFile, targetsOf } from "./testFile.ts"
@@ -56,6 +63,22 @@ const reportOf = (block: string, shown: unknown, refusal: unknown) => {
   return caseReport(`<Run id="${block}" command="${block}" />`, block, client)
 }
 
+const SESSION = Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed")
+
+/** The live clock, but for its monotonic time, which `nanos` gives, and its `sleep`. */
+const clockOf = (nanos: () => bigint, sleep: Clock.Clock["sleep"]): Clock.Clock => {
+  const live = Effect.runSync(Clock.clockWith(Effect.succeed))
+  return {
+    currentTimeMillisUnsafe: () => live.currentTimeMillisUnsafe(),
+    currentTimeMillis: live.currentTimeMillis,
+    currentTimeNanosUnsafe: () => live.currentTimeNanosUnsafe(),
+    currentTimeNanos: live.currentTimeNanos,
+    monotonicTimeNanosUnsafe: nanos,
+    monotonicTimeNanos: Effect.sync(nanos),
+    sleep,
+  }
+}
+
 /** The report of a test case of one step, `block` of `mdx`, over `client`, on Effect's clock or `clock`. */
 const caseReport = (mdx: string, block: string, client: CaseClient, clock?: Clock.Clock) => {
   const report = Effect.gen(function* () {
@@ -72,7 +95,7 @@ const caseReport = (mdx: string, block: string, client: CaseClient, clock?: Cloc
         Effect.succeed(
           Result.succeed({
             client,
-            session: Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"),
+            session: SESSION,
             generated: "/rb/generated",
             environment: {},
           }),
@@ -245,16 +268,10 @@ describe("a sign-in step, as the engine answers", () => {
       GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
     }
     const live = Effect.runSync(Clock.clockWith(Effect.succeed))
-    const nanos = () => BigInt(now) * 1_000_000n
-    const waiting: Clock.Clock = {
-      currentTimeMillisUnsafe: () => live.currentTimeMillisUnsafe(),
-      currentTimeMillis: live.currentTimeMillis,
-      currentTimeNanosUnsafe: () => live.currentTimeNanosUnsafe(),
-      currentTimeNanos: live.currentTimeNanos,
-      monotonicTimeNanosUnsafe: nanos,
-      monotonicTimeNanos: Effect.sync(nanos),
-      sleep: (duration) => live.sleep(duration),
-    }
+    const waiting = clockOf(
+      () => BigInt(now) * 1_000_000n,
+      (duration) => live.sleep(duration),
+    )
     const report = await caseReport('<CloudLogin id="cloud" />', "cloud", client, waiting)
     return {
       report,
@@ -272,6 +289,68 @@ describe("a sign-in step, as the engine answers", () => {
         "running",
         "Expected success, got running: The block was still confirming the login it found at the end of the step's 30-second wait.",
       ],
+    ])
+  })
+
+  it("looks again at a block that starts over once the engine logs its next event, with no time passing", async () => {
+    // Starting over: no state, and Idle until the engine starts it again.
+    const startingOver = Schema.decodeUnknownSync(BlockView)({
+      block: "cloud",
+      tag: "CloudLogin",
+      class: "credential",
+      status: { _tag: "Idle" },
+      actions: [],
+      outputs: {},
+      sequence: 5,
+    })
+    const signedIn = { _tag: "Ready", identity, source: "env" }
+    const ready = { ...viewOf(signedIn, { _tag: "Done", outcome: "success" }), sequence: 6 }
+    // The engine starts the block again just after it answers the first look, and logs that as event 6.
+    let moved = false
+    const look = Effect.sync(() => {
+      const shown = moved ? ready : startingOver
+      moved = true
+      return shown
+    })
+    const answers: Omit<CaseClient, "ReadEvents"> = {
+      GetBlock: () => look,
+      WaitForBlock: () => Effect.map(look, (block) => ({ block, timedOut: false })),
+      RunBlock: unsent("RunBlock"),
+      SetValues: unsent("SetValues"),
+      CancelBlock: unsent("CancelBlock"),
+      GetOutputs: unsent("GetOutputs"),
+      ActOnCredential: unsent("ActOnCredential"),
+      GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
+    }
+    const page = Schema.decodeUnknownSync(Schema.toCodecJson(EventPage))({
+      events: [
+        {
+          session: SESSION,
+          sequence: 6,
+          at: "2026-12-03T00:00:00.000Z",
+          event: { _tag: "CredentialChanged", block: "cloud", state: signedIn },
+        },
+      ],
+      next: 6,
+    })
+    const client = {
+      ...answers,
+      // Event 6 to a read after an earlier one, once logged; none comes after it.
+      ReadEvents: ({ after }: { readonly after?: number }) =>
+        moved && (after ?? 0) < 6 ? Effect.succeed(page) : Effect.never,
+    }
+    // Time stands still: the step moves only when the engine answers.
+    const report = await caseReport(
+      '<CloudLogin id="cloud" />',
+      "cloud",
+      client,
+      clockOf(
+        () => 0n,
+        () => Effect.never,
+      ),
+    )
+    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
+      ["cloud", "success", "It found a login: fake-key@example.com, from env."],
     ])
   })
 
