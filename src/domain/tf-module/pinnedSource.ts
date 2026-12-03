@@ -4,8 +4,10 @@
  * release, so that code points at a tag:
  *
  * - A `source` that's a folder beside the runbook names a module in the
- *   runbook's own repository. The code uses that repository's URL at the tag
- *   its checkout is at, which is the ref the runbook was opened at.
+ *   runbook's own repository. The code uses that repository's URL at the
+ *   newest tag whose copy of the module is the one on disk: the tag the
+ *   runbook was opened at, or the module's last release when it was opened
+ *   at a branch.
  * - A remote `source` names its own `?ref=`, which must be a tag.
  */
 import { Effect } from "effect"
@@ -51,10 +53,47 @@ const describeHead = (dir: string) =>
     return commit ? `the commit ${commit}` : "no commit"
   })
 
+/** How many releases, newest first, to compare a module's folder against. */
+const MAX_RELEASES_COMPARED = 200
+
+/**
+ * The newest tag whose copy of the module's folder is the folder as it is on
+ * disk, uncommitted changes included: the release that holds the module the
+ * form shows. A tag at HEAD comes first. Nothing when no tag holds it, or the
+ * folder has files git doesn't track.
+ */
+const matchingRelease = (moduleDir: string) =>
+  Effect.gen(function* () {
+    const atHead = yield* gitLines(moduleDir, ["tag", "--points-at", "HEAD", "--sort=-v:refname"])
+    const merged = yield* gitLines(moduleDir, ["tag", "--merged", "HEAD", "--sort=-v:refname"])
+    const tags = [
+      ...new Set([...(atHead ?? []), ...(merged ?? [])].map((t) => t.trim()).filter(Boolean)),
+    ]
+    const latest = tags[0]
+    const untracked = yield* gitLines(moduleDir, [
+      "ls-files",
+      "--others",
+      "--exclude-standard",
+      "--",
+      ".",
+    ])
+    if (untracked === undefined || untracked.some((line) => line.trim() !== "")) {
+      return { tag: undefined, latest }
+    }
+    for (const tag of tags.slice(0, MAX_RELEASES_COMPARED)) {
+      // Exits 0, printing nothing, when the folder at the tag is the folder on disk.
+      const diff = yield* gitLines(moduleDir, ["diff", "--quiet", tag, "--", "."])
+      if (diff !== undefined) return { tag, latest }
+    }
+    return { tag: undefined, latest }
+  })
+
 /**
  * The source for a module in a folder of a Git checkout: the checkout's
- * `origin` at the tag HEAD is at. Fails, naming the ref, when HEAD isn't
- * exactly at a tag or the module has uncommitted changes.
+ * `origin` at the newest tag whose copy of the module is the one on disk.
+ * The checkout needn't be at that tag: on a branch whose module hasn't
+ * changed since its last release, that release is the module the form shows.
+ * Fails, naming the latest release, when no tag holds the module as it is.
  */
 export const localModuleSource = (moduleDir: string) =>
   Effect.gen(function* () {
@@ -64,22 +103,18 @@ export const localModuleSource = (moduleDir: string) =>
         "The module isn't in a Git repository, so code in a repository has no release of it to point at. Open the runbook from its repository at a tag.",
       )
     }
-    const tag = first(yield* gitLines(moduleDir, ["describe", "--tags", "--exact-match", "HEAD"]))
+    const { tag, latest } = yield* matchingRelease(moduleDir)
     if (!tag) {
       const head = yield* describeHead(moduleDir)
       return yield* fail(
-        `The runbook is open at ${head}, which isn't a tag. Code it writes points at its module's release, so open the runbook at a tag, such as with ?ref=v1.2.0.`,
+        latest
+          ? `The module has changed since its latest release, ${latest}: no release holds the module as it is at ${head}, so code can't point at one. Tag a release that includes the changes, or open the runbook at ${latest}.`
+          : `The runbook's repository has no release of the module: no tag at ${head} or before it includes it. Tag a release, such as v1.0.0, so code can point at it.`,
       )
     }
     // The module's folder from the repository's root, as git spells it, with a trailing slash.
     const prefix = yield* gitLines(moduleDir, ["rev-parse", "--show-prefix"])
     const folder = (first(prefix) ?? "").replace(/\/$/, "")
-    const changed = yield* gitLines(moduleDir, ["status", "--porcelain", "--", "."])
-    if (changed === undefined || changed.some((line) => line.trim() !== "")) {
-      return yield* fail(
-        `The module has changes that aren't in ${tag}, so ${tag} isn't the module the form shows. Commit them and tag a release, or discard them.`,
-      )
-    }
     const origin = first(yield* gitLines(moduleDir, ["remote", "get-url", "origin"]))
     const address = origin ? gitSourceAddress(origin) : undefined
     if (!address) {
