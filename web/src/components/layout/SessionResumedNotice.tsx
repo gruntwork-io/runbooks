@@ -38,10 +38,11 @@ export function SessionResumedNotice({
           {finishedAt !== undefined &&
             ` You finished this runbook in it (${formatTimeAgo(finishedAt)}), so opening the runbook again won't resume it.`}
         </p>
+        {/* Under what it acts on, where the reading ends. */}
+        <Button variant="outline" size="sm" className="mt-2" onClick={onStartNew}>
+          Start new session
+        </Button>
       </div>
-      <Button variant="outline" size="sm" className="shrink-0" onClick={onStartNew}>
-        Start new session
-      </Button>
       <button
         type="button"
         aria-label="Dismiss"

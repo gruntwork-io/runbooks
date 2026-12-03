@@ -125,7 +125,7 @@ function App() {
     return cleanup
   }, [api])
 
-  // The native "Switch Session…" menu item. The header menu's item and the
+  // The native "Switch Session…" menu item. The Session menu's item and the
   // notice that a finished runbook opened in a new session open it too.
   useEffect(() => api.on("menu:switch-session", () => setIsSessionsOpen(true)), [api])
 

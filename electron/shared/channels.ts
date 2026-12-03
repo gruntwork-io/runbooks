@@ -123,7 +123,7 @@ export interface IpcChannelMap {
      * `sessionId` identifies the session the runbook was opened in: File > Reset
      * Session reloads the same runbook under a new one. `sessionName` is what
      * the title bar shows it as, e.g. `elegant-elephant`, and `sessionDir` is
-     * the session's own directory, which the title bar's folder button copies.
+     * the session's own directory, which the Session menu copies.
      * `blockStates` is what the session's history says each block was left as,
      * which the blocks start from. `sessionResumedFrom` is when a saved session
      * was last used, on the load that resumed it; a new session, and a reload

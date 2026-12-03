@@ -31,7 +31,7 @@ Press **Cmd+K** on macOS, or **Ctrl+K** on Windows and Linux, to open the comman
 :::
 
 :::tip[Progress]
-The bar along the bottom of the title bar fills in as you work through the runbook, and the count next to the session name says how many of its steps are done. Each block you act on is a step, such as a Check that passed or an account you signed in to. See [Progress](/authoring/blocks/#progress) for when each block counts as done.
+The bar along the bottom of the title bar fills in as you work through the runbook. Each block you act on is a step, such as a Check that passed or an account you signed in to. See [Progress](/authoring/blocks/#progress) for when each block counts as done.
 :::
 
 ![Runbooks Example Screenshot 2](../../../assets/screenshots/intro/runbooks-example-2.webp)

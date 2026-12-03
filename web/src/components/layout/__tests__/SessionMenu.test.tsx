@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event"
 import { useState, type ReactNode } from "react"
 import { ApiProvider } from "@/contexts/ApiContext"
 import { makeTestApi, type TestApi } from "@/test/test-api"
-import { SessionName } from "../SessionName"
+import { SessionMenu } from "../SessionMenu"
 
 // The IPC boundary is the only thing faked: the main process owns the
 // session and knows the other sessions' names.
@@ -15,64 +15,92 @@ const withApi = {
   ),
 }
 
-/** The name as the header holds it: renaming is the header's state, the name the app's. */
-function Harness({ onRenamed }: { onRenamed: (name: string) => void }) {
+/** The menu as the header holds it: the name is the app's state. */
+function Harness({
+  onRenamed,
+  onOpenSessions = vi.fn(),
+}: {
+  onRenamed: (name: string) => void
+  onOpenSessions?: () => void
+}) {
   const [name, setName] = useState("elegant-elephant")
-  const [isRenaming, setIsRenaming] = useState(false)
   return (
     <>
-      <SessionName
-        name={name}
-        isRenaming={isRenaming}
-        onRenamingChange={setIsRenaming}
-        onRenamed={(renamed) => {
+      <SessionMenu
+        sessionName={name}
+        sessionDir="/sessions/0190-elegant"
+        onSessionRenamed={(renamed) => {
           setName(renamed)
           onRenamed(renamed)
         }}
+        onOpenSessions={onOpenSessions}
       />
       <button>Elsewhere</button>
     </>
   )
 }
 
-/** Render the name and click it; returns the field and the onRenamed spy. */
+/** The session's name on the menu's button. */
+const shownName = () => screen.getByTestId("session-name")
+
+/** Render the menu and pick Rename Session; returns the field and the onRenamed spy. */
 async function startRenaming() {
   const onRenamed = vi.fn()
   render(<Harness onRenamed={onRenamed} />, withApi)
-  fireEvent.click(screen.getByRole("button", { name: "Rename session elegant-elephant" }))
-  return { field: screen.getByRole("textbox", { name: "Session name" }), onRenamed }
+  await userEvent.click(screen.getByRole("button", { name: /^Session/ }))
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Rename Session" }))
+  const field = await screen.findByRole("textbox", { name: "Session name" })
+  await waitFor(() => expect(field).toHaveFocus())
+  return { field, onRenamed }
 }
 
-describe("SessionName", () => {
+describe("SessionMenu", () => {
   beforeEach(() => {
     testApi = makeTestApi()
   })
 
-  it("copies the name from the button before it, and stays a name", async () => {
+  it("names the session on its button, with no button to copy the name", () => {
+    render(<Harness onRenamed={vi.fn()} />, withApi)
+
+    expect(shownName()).toHaveTextContent("elegant-elephant")
+    expect(screen.queryByRole("button", { name: "Copy session name" })).not.toBeInTheDocument()
+  })
+
+  it("copies the session's directory from the menu, and says so", async () => {
     const user = userEvent.setup()
     render(<Harness onRenamed={vi.fn()} />, withApi)
 
-    await user.click(screen.getByRole("button", { name: "Copy session name" }))
+    await user.click(screen.getByRole("button", { name: /^Session/ }))
+    await user.click(await screen.findByRole("menuitem", { name: "Copy session directory" }))
 
-    expect(await navigator.clipboard.readText()).toBe("elegant-elephant")
-    expect(await screen.findByRole("tooltip")).toHaveTextContent("Session name copied")
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument()
+    expect(await navigator.clipboard.readText()).toBe("/sessions/0190-elegant")
+    expect(
+      await screen.findByRole("menuitem", { name: "Session directory copied" }),
+    ).toBeInTheDocument()
     expect(testApi.invoke).not.toHaveBeenCalled()
   })
 
-  it("hints at what each control does when hovered", async () => {
-    const user = userEvent.setup()
-    render(<Harness onRenamed={vi.fn()} />, withApi)
+  it("opens the Sessions dialog once the menu has closed", async () => {
+    const onOpenSessions = vi.fn()
+    render(<Harness onRenamed={vi.fn()} onOpenSessions={onOpenSessions} />, withApi)
 
-    await user.hover(screen.getByRole("button", { name: "Copy session name" }))
-    expect(await screen.findByRole("tooltip")).toHaveTextContent("Copy session name")
-    await user.unhover(screen.getByRole("button", { name: "Copy session name" }))
+    await userEvent.click(screen.getByRole("button", { name: /^Session/ }))
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Switch Session…" }))
 
-    await user.hover(screen.getByRole("button", { name: "Rename session elegant-elephant" }))
-    await waitFor(() => expect(screen.getByRole("tooltip")).toHaveTextContent("Rename session"))
+    await waitFor(() => expect(onOpenSessions).toHaveBeenCalledTimes(1))
   })
 
-  it("turns into a field with the name selected when clicked", async () => {
+  it("resets the session from the menu", async () => {
+    testApi.handle("native:reset-session", () => ({ ok: true as const }))
+    render(<Harness onRenamed={vi.fn()} />, withApi)
+
+    await userEvent.click(screen.getByRole("button", { name: /^Session/ }))
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Reset Session" }))
+
+    expect(testApi.invoke).toHaveBeenCalledWith("native:reset-session")
+  })
+
+  it("turns into a field with the name selected when Rename is chosen", async () => {
     const { field } = await startRenaming()
 
     expect(field).toHaveValue("elegant-elephant")
@@ -89,9 +117,7 @@ describe("SessionName", () => {
     await userEvent.keyboard("prod-deploy{Enter}")
 
     expect(testApi.invoke).toHaveBeenCalledWith("session:rename", { name: "prod-deploy" })
-    expect(
-      await screen.findByRole("button", { name: "Rename session prod-deploy" }),
-    ).toBeInTheDocument()
+    await waitFor(() => expect(shownName()).toHaveTextContent("prod-deploy"))
     expect(onRenamed).toHaveBeenCalledWith("prod-deploy")
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument()
   })
@@ -145,11 +171,17 @@ describe("SessionName", () => {
 
     await userEvent.keyboard("prod-deploy{Escape}")
 
-    expect(
-      screen.getByRole("button", { name: "Rename session elegant-elephant" }),
-    ).toBeInTheDocument()
+    await waitFor(() => expect(shownName()).toHaveTextContent("elegant-elephant"))
     expect(testApi.invoke).not.toHaveBeenCalled()
     expect(onRenamed).not.toHaveBeenCalled()
+  })
+
+  it("gives the focus back to the Session button once the rename ends", async () => {
+    await startRenaming()
+
+    await userEvent.keyboard("{Escape}")
+
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Session/ })).toHaveFocus())
   })
 
   it("leaves the name as it was when the field loses focus", async () => {
@@ -158,9 +190,7 @@ describe("SessionName", () => {
     await userEvent.keyboard("prod-deploy")
     await userEvent.click(screen.getByRole("button", { name: "Elsewhere" }))
 
-    expect(
-      screen.getByRole("button", { name: "Rename session elegant-elephant" }),
-    ).toBeInTheDocument()
+    await waitFor(() => expect(shownName()).toHaveTextContent("elegant-elephant"))
     expect(testApi.invoke).not.toHaveBeenCalled()
   })
 
@@ -180,9 +210,7 @@ describe("SessionName", () => {
     await userEvent.clear(field)
     await userEvent.keyboard(" elegant-elephant {Enter}")
 
-    expect(
-      screen.getByRole("button", { name: "Rename session elegant-elephant" }),
-    ).toBeInTheDocument()
+    await waitFor(() => expect(shownName()).toHaveTextContent("elegant-elephant"))
     expect(testApi.invoke).not.toHaveBeenCalled()
   })
 
@@ -197,9 +225,7 @@ describe("SessionName", () => {
     expect(screen.getByRole("textbox", { name: "Session name" })).toBe(field)
 
     renames[0]!.resolve({ name: "prod-deploy" })
-    expect(
-      await screen.findByRole("button", { name: "Rename session prod-deploy" }),
-    ).toBeInTheDocument()
+    await waitFor(() => expect(shownName()).toHaveTextContent("prod-deploy"))
     expect(onRenamed).toHaveBeenCalledWith("prod-deploy")
   })
 
@@ -227,9 +253,7 @@ describe("SessionName", () => {
 
     await userEvent.keyboard("{Enter}")
 
-    expect(
-      screen.getByRole("button", { name: "Rename session elegant-elephant" }),
-    ).toBeInTheDocument()
+    await waitFor(() => expect(shownName()).toHaveTextContent("elegant-elephant"))
     expect(testApi.invoke).not.toHaveBeenCalled()
   })
 })
