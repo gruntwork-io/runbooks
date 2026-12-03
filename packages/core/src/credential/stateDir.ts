@@ -6,9 +6,12 @@
  * so a plugin that writes there, and one that only checks it is there,
  * both find it owner-only.
  *
- * Windows is left as it is: it keeps no permission bits, so there a
- * directory or file counts as owner-only, and the plugins set no ACLs
- * either. Were Windows supported, the check would read the ACL instead.
+ * On Windows the owner-only check here does nothing: it reads permission
+ * bits, which Windows doesn't keep (the file system gives no mode there,
+ * and `isOwnerOnly` counts none as owner-only). Windows restricts a file
+ * with its ACL, and a plugin that writes files here (Google's, Azure's)
+ * gives them an owner-only one with icacls. Reading the ACL here is a
+ * follow-up.
  */
 import { createHash } from "node:crypto"
 import path from "node:path"

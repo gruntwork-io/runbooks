@@ -112,9 +112,10 @@ const failed = (message: string) => new TaskFailed({ message })
 
 /**
  * A failure for the token `source` gave the run, `kind` saying why, which the
- * window links to that block (`TaskFailed.credential`), where the person
- * signs in again. A token no block gave, the base environment's or the
- * block's own `env`, links to none.
+ * window links to that block (`TaskFailed.credential`), the login the run
+ * relied on: for `accessDenied` the person signs in again there, and for
+ * `pinMismatch` the message says to name another block. A token no block
+ * gave, the base environment's or the block's own `env`, links to none.
  */
 const credentialFailed = (
   message: string,

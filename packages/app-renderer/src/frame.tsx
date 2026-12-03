@@ -794,7 +794,7 @@ function failure(error: Failure, kept: boolean, onPage: ReadonlySet<string>): Re
 
 /**
  * A run that failed for `credential.block`'s credential, with a link to that
- * block, where the person signs in again. The run's words, which say what
+ * block, the one the run relied on. The run's words, which say what
  * happened for every kind (an expired login's are the engine's,
  * `credentialFailed`), then the link.
  */

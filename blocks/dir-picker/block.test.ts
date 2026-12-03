@@ -259,7 +259,8 @@ describe("DirPicker", () => {
           by: [{ _tag: "WaitingFor", block: blockId("target"), capability: "run" }],
         })
         yield* s.set("target", "production/us-east-1")
-        // A form gives its readers nothing until its first Submit.
+        // A form's outputs exist only while it is submitted, so the path
+        // set here reaches no reader yet.
         expect(yield* s.outputs("target")).toEqual({})
         expect(yield* s.submit("target")).toEqual({ _tag: "Submitted" })
         expect(yield* s.status("target")).toEqual({ _tag: "Done", outcome: "success" })

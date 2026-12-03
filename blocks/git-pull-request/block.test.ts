@@ -833,8 +833,8 @@ describe("GitPullRequest's run", () => {
     })
   })
 
-  // A failure for the token links to the block that gave it, where the person
-  // signs in again.
+  // A refused token's failure links to the block that gave it, where the
+  // person signs in again.
   describe("when the host refuses the token", () => {
     const refusing = (status: number) => (): Effect.Effect<never, GitHubApiError> =>
       Effect.fail(new GitHubApiError({ status, message: "Bad credentials" }))
@@ -1180,7 +1180,8 @@ describe("GitPullRequest's run", () => {
     }
   })
 
-  // As in today's app.
+  // 0.34.0 opens the request into the branch the clone checked out, and an
+  // empty Base Branch keeps that.
   it("merges into the branch the clone checked out when Base Branch is empty: the default branch, or the branch its ref named", async () => {
     for (const checkedOut of ["main", "release/1.2"]) {
       const result = await run(
@@ -1259,8 +1260,8 @@ describe("GitPullRequest's run", () => {
     expect(later.opened).toHaveLength(1)
   })
 
-  // Today's app takes the request already open from the branch, so the
-  // rebuild does too.
+  // Since 0.34.0 (main's #1602) the app takes the request already open
+  // from the branch, so the rebuild does too.
   const alreadyThere = () =>
     Effect.fail(
       new GitHubApiError({
@@ -1900,8 +1901,9 @@ describe("GitPullRequest's run", () => {
 // Two requests on one page, in a session of the engine. Before main's #669,
 // its second PR/MR block showed the first one's log, error, status and
 // request, and registered its outputs: the blocks shared one IPC channel.
-// The rebuild has no such channel, so it carries none of #669's fix: these
-// tests show each block keeps its own.
+// The rebuild's page talks to the engine over one channel too, but each
+// event names its block, and a log line its run, so the rebuild carries
+// none of #669's fix: these tests show each block keeps its own.
 // ---------------------------------------------------------------------------
 
 describe("Two GitPullRequest blocks on one page", () => {

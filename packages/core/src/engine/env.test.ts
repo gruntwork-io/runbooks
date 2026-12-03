@@ -1018,7 +1018,8 @@ describe("a credential source", () => {
     expect(Result.isSuccess(result) && result.success.env).toEqual({ GITHUB_TOKEN: "t" })
   })
 
-  // So the person knows what happened, and where to sign in again.
+  // An expired sign-in gets its own words, so the person knows what
+  // happened and which block to sign in again at.
   it("fails the run for an expired sign-in in plain words, naming the block and the kind", async () => {
     const expired = new CredentialError({ kind: "expired", message: "The token has expired." })
     const result = await build({

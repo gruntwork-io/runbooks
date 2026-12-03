@@ -137,8 +137,9 @@ type Command<R extends Rpc.Any, Requires = never> = (
 
 export interface EngineShape {
   /**
-   * Resumes the runbook's most recently used saved session, unless it is
-   * open already, as a session has one window; otherwise starts one.
+   * Resumes the runbook's most recently used saved session, unless that
+   * one is open or being resumed (a session is open at most once) or is
+   * being deleted; otherwise starts one.
    */
   readonly openSession: Command<typeof OpenSession, Caller>
   /** Interrupts the session's runs and ends its event streams. An agent closes only a session an agent opened. */
