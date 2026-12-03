@@ -58,6 +58,20 @@ const LOCK_FILE = ".terraform.lock.hcl"
 /** Folders in a unit that Terragrunt and OpenTofu write, which aren't the unit's code. */
 const WORK_FOLDERS = new Set([".terragrunt-cache", ".terraform"])
 
+/** The folder `terragrunt stack generate` writes a stack's units to, beside its terragrunt.stack.hcl. */
+const STACK_FOLDER = ".terragrunt-stack"
+
+/**
+ * The stack a path is a unit of, when it's in a generated stack, such as
+ * `accounts/dev` for `accounts/dev/.terragrunt-stack/account/.terragrunt-stack/group`:
+ * the folders before its first `.terragrunt-stack`.
+ */
+export function stackOf(relative: string): string | undefined {
+  const parts = relative.split("/")
+  const at = parts.indexOf(STACK_FOLDER)
+  return at === -1 ? undefined : parts.slice(0, at).join("/")
+}
+
 /**
  * Each block's plan or apply while it runs, by block id. A block runs one at
  * a time, so a plan never starts in a unit that's being applied, and an
@@ -142,8 +156,12 @@ const forgetPlan = (blockId: string) =>
     if (saved) await fs.rm(saved.planFile, { force: true })
   })
 
-/** The clone's checkout and the unit's folder in it, which must hold a terragrunt.hcl. */
-const unitOf = (request: TerragruntApplyRequest) =>
+/**
+ * The clone's checkout and the unit's folder in it, and the stack's folder
+ * when the unit is in a generated stack. The stack's folder must hold a
+ * terragrunt.stack.hcl.
+ */
+const locate = (request: TerragruntApplyRequest) =>
   Effect.gen(function* () {
     const worktree = yield* validateSessionPath(request.worktreePath)
     const relative = request.path.replace(/^\/+|\/+$/g, "")
@@ -153,18 +171,50 @@ const unitOf = (request: TerragruntApplyRequest) =>
       )
     }
     const unit = yield* validateSessionPath(path.join(worktree, relative))
-    const hasConfig = yield* Effect.promise(() =>
-      fs.stat(path.join(unit, "terragrunt.hcl")).then(
-        (stat) => stat.isFile(),
-        () => false,
-      ),
-    )
-    if (!hasConfig) {
+    const stackRelative = stackOf(relative)
+    if (stackRelative === undefined) return { worktree, unit, relative }
+    const stack = yield* validateSessionPath(path.join(worktree, stackRelative))
+    if (!(yield* isFile(path.join(stack, "terragrunt.stack.hcl")))) {
       return yield* fail(
-        `There's no terragrunt.hcl in ${relative}. The block applies the Terragrunt unit in that folder of the clone.`,
+        `There's no terragrunt.stack.hcl in ${stackRelative || "the clone's root"}. A path in ${STACK_FOLDER} is a unit of the stack in the folder above it.`,
       )
     }
-    return { worktree, unit, relative }
+    return { worktree, unit, relative, stack }
+  })
+
+const isFile = (file: string) =>
+  Effect.promise(() =>
+    fs.stat(file).then(
+      (stat) => stat.isFile(),
+      () => false,
+    ),
+  )
+
+/** Fails unless the unit's folder holds a terragrunt.hcl. */
+const requireConfig = (unit: string, relative: string, stack: string | undefined) =>
+  Effect.gen(function* () {
+    if (yield* isFile(path.join(unit, "terragrunt.hcl"))) return
+    return yield* fail(
+      stack === undefined
+        ? `There's no terragrunt.hcl in ${relative}. The block applies the Terragrunt unit in that folder of the clone.`
+        : `The stack has no unit at ${relative}. Check the path against the units its terragrunt.stack.hcl generates.`,
+    )
+  })
+
+/**
+ * The clone's checkout and the unit's folder in it, which must hold a
+ * terragrunt.hcl. A unit of a stack is generated first, from the stack's
+ * code as it is now, when `generate` says to.
+ */
+const unitOf = (request: TerragruntApplyRequest, generate?: { env: Record<string, string> }) =>
+  Effect.gen(function* () {
+    const located = yield* locate(request)
+    const { unit, relative, stack } = located
+    if (stack !== undefined && generate) {
+      yield* terragrunt(["stack", "generate"], { cwd: stack, env: generate.env })
+    }
+    yield* requireConfig(unit, relative, stack)
+    return located
   })
 
 /** The session's env with the bound auth blocks' credentials on top, refusing any other name. */
@@ -254,7 +304,9 @@ async function unitFiles(root: string, dir: string): Promise<string[]> {
   for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name)
     if (entry.isDirectory()) {
-      if (!WORK_FOLDERS.has(entry.name)) files.push(...(await unitFiles(root, full)))
+      if (!WORK_FOLDERS.has(entry.name) && entry.name !== STACK_FOLDER) {
+        files.push(...(await unitFiles(root, full)))
+      }
     } else if (entry.isFile()) {
       files.push(path.relative(root, full))
     }
@@ -264,7 +316,8 @@ async function unitFiles(root: string, dir: string): Promise<string[]> {
 
 /**
  * What the unit's code is: a hash of its files, and the .hcl files in each
- * folder above it up to the clone's root, which it may include.
+ * folder above it up to the clone's root, which it may include. For a unit of
+ * a stack, pass the stack's folder: its units are generated from it.
  */
 export const fingerprintOf = (worktree: string, unit: string) =>
   Effect.promise(async () => {
@@ -359,10 +412,11 @@ const preflight = (request: TerragruntApplyRequest) =>
     if (tools.some((tool) => !tool.found)) {
       return { kind: "missing-tools", tools } satisfies TerragruntPreflight
     }
-    const { worktree, unit } = yield* unitOf(request)
+    const { worktree } = yield* locate(request)
     const unpushed = yield* unpushedChanges(worktree)
     if (unpushed)
       return { kind: "unpushed", tools, message: unpushed } satisfies TerragruntPreflight
+    const { unit } = yield* unitOf(request, { env })
     const downloadDir = path.join(yield* workFolder(request.blockId), "download")
     // Rendering evaluates the unit as a plan does, run_cmd and dependencies included.
     const rendered = renderedUnit(
@@ -403,9 +457,10 @@ export function registerTerragruntApplyHandlers(): void {
         yield* forgetPlan(params.blockId)
         if (yield* simulatedUnit(params.blockId)) return yield* simulatePlan(params, { send })
         const env = yield* runEnv(params)
-        const { worktree, unit } = yield* unitOf(params)
+        const { worktree } = yield* locate(params)
         const unpushed = yield* unpushedChanges(worktree)
         if (unpushed) return yield* fail(unpushed)
+        const { unit, stack } = yield* unitOf(params, { env })
         const folder = yield* workFolder(params.blockId)
         const planFile = path.join(folder, `plan-${params.runId}.tfplan`)
         const where = { cwd: unit, downloadDir: path.join(folder, "download"), env }
@@ -426,7 +481,7 @@ export function registerTerragruntApplyHandlers(): void {
           })
           const shown = yield* terragrunt(["show", "-json", planFile], where)
           // After the plan, so the lock file it writes is part of the unit it's for.
-          const fingerprint = yield* fingerprintOf(worktree, unit)
+          const fingerprint = yield* fingerprintOf(worktree, stack ?? unit)
           savedPlans.set(params.blockId, {
             unit,
             planFile,
@@ -454,12 +509,12 @@ export function registerTerragruntApplyHandlers(): void {
       Effect.gen(function* () {
         if (yield* simulatedUnit(params.blockId)) return yield* simulateApply(params, { send })
         const env = yield* runEnv(params)
-        const { worktree, unit } = yield* unitOf(params)
+        const { worktree, unit, stack } = yield* unitOf(params)
         const saved = savedPlans.get(params.blockId)
         if (!saved || saved.unit !== unit) {
           return yield* fail("Plan first, so there's a plan to apply.")
         }
-        if ((yield* fingerprintOf(worktree, unit)) !== saved.fingerprint) {
+        if ((yield* fingerprintOf(worktree, stack ?? unit)) !== saved.fingerprint) {
           yield* forgetPlan(params.blockId)
           return yield* fail("The unit's files changed since the plan. Plan again to apply them.")
         }
