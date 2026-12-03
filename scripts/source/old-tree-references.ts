@@ -8,9 +8,12 @@
  * and JSON, a string, template or regex literal, or the literals a `join(`
  * or `resolve(` call takes in a row; in markdown, a code span or block, a
  * link's target, or a tag with its attributes; in a config, script,
- * workflow or other text file, anything but a comment. Comments and
- * markdown's prose don't count: they cite the old code a port came from,
- * which stays true once it is gone.
+ * workflow or other text file, anything but a comment. A folder named
+ * alone counts where a path must be: after `cd`, `working-directory:` and
+ * the like, after a substitution naming the working directory
+ * (`$GITHUB_WORKSPACE/web`), in `join(ROOT, "web")`, or after `../`.
+ * Comments and markdown's prose don't count: they cite the old code a port
+ * came from, which stays true once it is gone.
  *
  * The guard lives until 6.5 PR3, which deletes the old tree and this guard
  * with it, and adds old-tree-gone.test.ts in their place. It guards the
@@ -112,27 +115,111 @@ export function unpinned(
 /** Each place in `text`, the tracked file `file` (its path from the repo root), that names a path in the old tree. */
 export function referencesIn(file: string, text: string): Reference[] {
   const dir = path.posix.dirname(file)
-  const fromOwnFolder = OWN_FOLDER.test(path.posix.basename(file)) || TEST_DATA.test(file)
+  const start = startOf(file)
   return piecesOf(file, text).flatMap((piece) =>
     Array.from(piece.text.matchAll(CANDIDATE)).flatMap((match): Reference[] => {
-      const [named = "", dots = ""] = match
-      const fromRoot = path.posix.normalize(
-        dots !== "" || fromOwnFolder ? path.posix.join(dir, named) : named,
-      )
+      const { subst, dots = "", folder = "", rest } = match.groups ?? {}
+      const before = piece.text.slice(0, match.index)
+      const fromWorkingDir = subst !== undefined && ROOT_EXPRESSIONS.has(expressionName(subst))
+      // A folder named alone is a path only where a path must be.
+      const isPath =
+        rest !== undefined ||
+        dots !== "" ||
+        fromWorkingDir ||
+        piece.bare === true ||
+        IN_FOLDER.test(before)
+      if (!isPath) return []
+      const named = dots + folder + (rest ?? "")
+      const from = subst !== undefined ? "root" : (piece.base ?? fromOf(start, dots))
+      const fromRoot = path.posix.normalize(from === "file" ? path.posix.join(dir, named) : named)
       if (!isInOldTree(fromRoot)) return []
-      const line = piece.line + linesIn(piece.text.slice(0, match.index))
+      const line = piece.line + linesIn(before)
       return [{ line, path: fromRoot.replace(/[.,]+$/, "") }]
     }),
   )
 }
 
 /**
- * Text that may be a path into the old tree: one of its folders and a `/`,
- * after `./` and `../` parts or none. It starts a word, or follows a
- * substitution and a `/`, as `${{ github.workspace }}/web/` does.
+ * Text that may be a path into the old tree: one of its folders, after
+ * `./` and `../` parts or none, alone or with a `/` and more. It starts a
+ * word, or follows a substitution and a `/`, as
+ * `${{ github.workspace }}/web` and `$PWD/web` do.
  */
-const CANDIDATE =
-  /(?:(?<=\$\{\{?[^{}]*\}\}?\/)|(?<![\w.@~/\\$-]))((?:\.{1,2}\/)*)(?:cli|electron|src|test|web)\/[^\s"'`<>()[\]{},;|&:]*/g
+const CANDIDATE = new RegExp(
+  [
+    String.raw`(?:(?<subst>\$\{\{[^{}]*\}\}|\$\{[^{}]*\}|\$\([^()]*\)|\$[A-Za-z_]\w*)\/|(?<![\w.@~/\\$-]))`,
+    String.raw`(?<dots>(?:\.{1,2}\/)*)`,
+    String.raw`(?<folder>cli|electron|src|test|web)`,
+    String.raw`(?:(?<rest>\/[^\s"'\x60<>()[\]{},;|&:]*)|(?![\w@-]|\.\w))`,
+  ].join(""),
+  "g",
+)
+
+/** The text before a folder named alone that makes it a path: `cd` or `pushd`, a workflow's `working-directory:`, or a `--cwd` or `-C` option. */
+const IN_FOLDER =
+  /(?:(?:^|[\s;&|(])(?:cd|pushd)\s+|working-directory:\s*|--cwd(?:=|\s+)|(?:^|\s)-C\s+)["']?$/
+
+/** A substitution's or an expression's name, without `$`, braces, parentheses or spaces: `${{ github.workspace }}` is `github.workspace`. */
+const expressionName = (expression: string): string => expression.replace(/[\s${}()]/g, "")
+
+/** The names of the working directory, which the repo's tools and tests run in: the repo root. */
+const ROOT_EXPRESSIONS: ReadonlySet<string> = new Set([
+  "GITHUB_WORKSPACE",
+  "github.workspace",
+  "PWD",
+  "pwd",
+  "process.cwd",
+  "cwd",
+  "ROOT",
+  "REPO",
+  "REPO_ROOT",
+  "repoRoot",
+  "root",
+])
+
+/** The names of a script's own folder. */
+const FILE_FOLDER_EXPRESSIONS: ReadonlySet<string> = new Set([
+  "import.meta.dirname",
+  "import.meta.dir",
+  "__dirname",
+])
+
+/** Where a path after `expression` starts, if the name says. */
+function baseAfter(expression: string): Piece["base"] {
+  const name = expressionName(expression)
+  if (FILE_FOLDER_EXPRESSIONS.has(name)) return "file"
+  if (ROOT_EXPRESSIONS.has(name)) return "root"
+  return undefined
+}
+
+/**
+ * Where a file's relative paths start: all from its own folder (`own`),
+ * all from the working directory it runs in, the repo root (`workdir`),
+ * or a plain one from the root and a `./` or `../` one from its folder, as
+ * an import's (`import`).
+ */
+function startOf(file: string): "own" | "workdir" | "import" {
+  const base = path.posix.basename(file)
+  if (OWN_FOLDER.test(base) || TEST_DATA.test(file)) return "own"
+  if (RUN_IN_WORKING_DIR.has(path.posix.extname(base).slice(1)) || RUN_IN_WORKING_DIR.has(base)) {
+    return "workdir"
+  }
+  return "import"
+}
+
+const fromOf = (start: ReturnType<typeof startOf>, dots: string): "file" | "root" =>
+  start === "own" || (start === "import" && dots !== "") ? "file" : "root"
+
+/** Workflows, shell and Python scripts, the justfile and a Dockerfile: they run in the working directory, the repo root, wherever they are. */
+const RUN_IN_WORKING_DIR: ReadonlySet<string> = new Set([
+  "yml",
+  "yaml",
+  "sh",
+  "bash",
+  "py",
+  "justfile",
+  "Dockerfile",
+])
 
 /**
  * Files whose plain relative paths are from their own folder, not from the
@@ -166,6 +253,10 @@ const linesIn = (text: string): number => text.split("\n").length - 1
 interface Piece {
   readonly line: number
   readonly text: string
+  /** Where its paths start, when its place says: after `${ROOT}/` or in `join(import.meta.dirname, ...)`. */
+  readonly base?: "file" | "root" | undefined
+  /** Whether a folder named alone is a path here, as `join(ROOT, "web")`'s is. */
+  readonly bare?: boolean
 }
 
 /** `file`'s code, by its kind. */
@@ -290,11 +381,9 @@ const REGEX_AFTER = new Set([
   "yield",
 ])
 
-/** A token of script code, as far as the scan needs one. */
-interface Token {
+/** A token of script code, as far as the scan needs one. A literal is a piece too. */
+interface Token extends Piece {
   readonly kind: "literal" | "word" | "punct"
-  readonly text: string
-  readonly line: number
 }
 
 /**
@@ -305,33 +394,41 @@ interface Token {
  */
 function scriptPieces(text: string): Piece[] {
   const tokens: Token[] = []
-  /** For each `{` open, whether it opened a template's substitution. */
-  const braces: boolean[] = []
+  /** For each `{` open, where its tokens start if it opened a template's substitution. */
+  const braces: Array<number | undefined> = []
   let line = 1
   let i = 0
 
-  const take = (kind: Token["kind"], tokenText: string, at = line) => {
-    tokens.push({ kind, text: tokenText, line: at })
+  const take = (kind: Token["kind"], tokenText: string, at = line, place: Partial<Piece> = {}) => {
+    tokens.push({ ...place, kind, text: tokenText, line: at })
   }
   const moveTo = (end: number) => {
     line += linesIn(text.slice(i, end))
     i = end
   }
-  /** Read a template's text from `i` to its closing backtick or next `${`. */
-  const templatePart = (afterSubstitution: boolean) => {
+  /**
+   * Read a template's text from `i` to its closing backtick or next `${`.
+   * After a substitution, `substitution`'s code, a leading `/` joins a path
+   * to it: from the repo root, or the script's folder if the code names it.
+   */
+  const templatePart = (substitution?: string) => {
     let end = i
     while (end < text.length && text[end] !== "`" && !text.startsWith("${", end)) {
       end += text[end] === "\\" ? 2 : 1
     }
     const at = line
-    // After `${ROOT}`, a part's leading `/` joins a path to it.
     const part = text.slice(i, end)
-    take("literal", afterSubstitution ? part.replace(/^\//, "") : part, at)
+    if (substitution === undefined) take("literal", part, at)
+    else {
+      const base = baseAfter(substitution)
+      const place = { base: base ?? "root", bare: base !== undefined }
+      take("literal", part.replace(/^\//, ""), at, place)
+    }
     moveTo(end)
     if (text[i] === "`") i++
     else if (i < text.length) {
       i += 2
-      braces.push(true)
+      braces.push(tokens.length)
     }
   }
   const regexMayStart = () => {
@@ -364,7 +461,7 @@ function scriptPieces(text: string): Piece[] {
       moveTo(text[end] === c ? end + 1 : end)
     } else if (c === "`") {
       i++
-      templatePart(false)
+      templatePart()
     } else if (c === "/" && regexMayStart() && regexEnd(text, i) !== undefined) {
       const end = regexEnd(text, i) ?? i
       take("literal", text.slice(i + 1, end).replace(/\\(.)/g, "$1"))
@@ -375,19 +472,26 @@ function scriptPieces(text: string): Piece[] {
       const found = word.exec(text)?.[0] ?? c
       take("word", found)
       i += found.length
-    } else if (c === "}" && braces.at(-1) === true) {
-      braces.pop()
+    } else if (c === "}" && braces.at(-1) !== undefined) {
+      const from = braces.pop()
       i++
-      templatePart(true)
+      templatePart(
+        tokens
+          .slice(from)
+          .map((token) => token.text)
+          .join(""),
+      )
     } else {
-      if (c === "{") braces.push(false)
+      if (c === "{") braces.push(undefined)
       if (c === "}") braces.pop()
       take("punct", c)
       i++
     }
   }
-  const literals = tokens.filter((token) => token.kind === "literal")
-  return [...literals, ...joinedRuns(tokens)]
+  const runs = joinedRuns(tokens)
+  const inRuns = new Set(runs.flatMap((run) => run.literals))
+  const literals = tokens.filter((token) => token.kind === "literal" && !inRuns.has(token))
+  return [...literals, ...runs.map((run) => run.piece)]
 }
 
 /** Where the regex literal that starts at `start` ends (its closing `/`), if it closes on its line. */
@@ -404,8 +508,16 @@ function regexEnd(text: string, start: number): number | undefined {
   return undefined
 }
 
-/** The literals a `join(` or `resolve(` call takes in a row, two or more, joined by `/`. */
-function joinedRuns(tokens: ReadonlyArray<Token>): Piece[] {
+/**
+ * The literals a `join(` or `resolve(` call takes in a row, joined by `/`
+ * into one piece that stands for them. After an argument that names the
+ * repo root or the script's folder, a run of one counts, and is from
+ * there: `join(ROOT, "web")`. After another argument, a run of two or more
+ * counts, as the file's other paths do.
+ */
+function joinedRuns(
+  tokens: ReadonlyArray<Token>,
+): Array<{ readonly piece: Piece; readonly literals: ReadonlyArray<Token> }> {
   return tokens.flatMap((token, k) => {
     if (token.kind !== "word" || (token.text !== "join" && token.text !== "resolve")) return []
     if (tokens[k + 1]?.text !== "(") return []
@@ -417,14 +529,19 @@ function joinedRuns(tokens: ReadonlyArray<Token>): Piece[] {
       if (t.kind === "punct" && t.text === "," && depth === 0) args.push([])
       else args.at(-1)?.push(t)
     }
-    const runs: Token[][] = [[]]
+    const runs: Array<{ literals: Token[]; after?: string }> = [{ literals: [] }]
     for (const arg of args) {
       const [only] = arg
-      if (arg.length === 1 && only?.kind === "literal") runs.at(-1)?.push(only)
-      else runs.push([])
+      if (arg.length === 1 && only?.kind === "literal") runs.at(-1)?.literals.push(only)
+      else runs.push({ literals: [], after: arg.map((t) => t.text).join("") })
     }
-    return runs
-      .filter((run) => run.length > 1)
-      .map((run) => ({ line: run[0]?.line ?? 1, text: run.map((t) => t.text).join("/") }))
+    return runs.flatMap(({ literals, after }) => {
+      const base = after === undefined ? undefined : baseAfter(after)
+      if (literals.length < (base === undefined ? 2 : 1)) return []
+      const text = literals.map((t) => t.text).join("/")
+      const line = literals[0]?.line ?? 1
+      const piece = base === undefined ? { line, text } : { line, text, base, bare: true }
+      return [{ piece, literals }]
+    })
   })
 }

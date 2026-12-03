@@ -77,6 +77,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "electron/main/index.ts": 1,
       "electron/preload/embed.ts": 1,
       "electron/preload/index.ts": 1,
+      web: 1,
       "web/index.html": 1,
       "web/src": 1,
     },
@@ -88,6 +89,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "cli/index.ts": 1,
       "electron/e2e/playwright.config.ts": 2,
       "test/**": 1,
+      web: 1,
       "web/**": 1,
       "web/playwright.config.ts": 2,
     },
@@ -100,6 +102,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "electron/e2e/playwright.config.ts": 1,
       "src/": 2,
       "test/**": 2,
+      web: 2,
       "web/**": 2,
       "web/playwright.config.ts": 1,
     },
@@ -567,6 +570,78 @@ describe("referencesIn", () => {
       "2: web/public/a.svg",
       "3: web/public/b.svg",
     ])
+  })
+
+  it("counts a folder named alone after cd, pushd, working-directory:, --cwd or -C, and not elsewhere", () => {
+    const text = [
+      "cd web && vitest run",
+      "pushd electron",
+      "    working-directory: web",
+      "bun --cwd web test; bun --cwd=cli x",
+      "git -C test status",
+      "name: Run web unit tests in src",
+      "cd webpack; cd web-app; cd web.d",
+    ].join("\n")
+    expect(named("justfile", text)).toEqual([
+      "1: web",
+      "2: electron",
+      "3: web",
+      "4: web",
+      "4: cli",
+      "5: test",
+    ])
+    const scripts = '{ "test": "bun test", "test:web": "cd web && vitest run" }'
+    expect(named("package.json", scripts)).toEqual(["1: web"])
+  })
+
+  it("counts a folder named alone after a substitution naming the working directory, and a deeper path after any", () => {
+    const text = [
+      "cp a $GITHUB_WORKSPACE/web",
+      "cp a ${GITHUB_WORKSPACE}/cli; ls $PWD/src $(pwd)/test",
+      "path: ${{ github.workspace }}/electron",
+      "ls $HOME/web ${{ runner.temp }}/web/src/x",
+    ].join("\n")
+    expect(named(".github/workflows/test.yml", text)).toEqual([
+      "1: web",
+      "2: cli",
+      "2: src",
+      "2: test",
+      "3: electron",
+      "4: web/src/x",
+    ])
+  })
+
+  it("counts a folder named alone where code joins it to the repo root or the script's folder", () => {
+    const text = [
+      'const a = path.join(cwd, "web")',
+      'const b = path.join(tmp, "src")',
+      'const c = path.join(import.meta.dirname, "..", "src")',
+      "const d = `${ROOT}/cli`",
+      "const e = `${import.meta.dirname}/../test`",
+      "const f = `${tmp}/web`",
+      'const g = path.join(process.cwd(), "electron", "main")',
+      'const h = path.resolve(ROOT, "web/src")',
+    ].join("\n")
+    expect(named("scripts/a.ts", text).sort()).toEqual([
+      "1: web",
+      "3: src",
+      "4: cli",
+      "5: test",
+      "7: electron/main",
+      "8: web/src",
+    ])
+    expect(named("vite.config.ts", 'root: path.resolve(__dirname, "web")')).toEqual(["1: web"])
+    const references = '{ "references": [{ "path": "../../web" }, { "path": "../platform-node" }] }'
+    expect(named("packages/core/tsconfig.json", references)).toEqual(["1: web"])
+  })
+
+  it("reads a workflow's, a shell script's and the justfile's `./` and `../` from the repo root, where they run", () => {
+    expect(named(".github/workflows/ci.yml", "run: cat ./web/src/x ../web/src/y")).toEqual([
+      "1: web/src/x",
+    ])
+    expect(named("scripts/a.sh", "cat ./web/src/x")).toEqual(["1: web/src/x"])
+    expect(named("justfile", "look:\n    cat ./web/src/x")).toEqual(["2: web/src/x"])
+    expect(named("e2e/look/run.sh", "cat ../../web/src/x")).toEqual([])
   })
 
   it("reads a `#`-commented file up to its comments", () => {
