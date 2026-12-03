@@ -5,11 +5,15 @@
  *
  * - `GetSession` gives the start: the blocks to read, and the event its
  *   view reflects last (`sequence`). `Events` starts after it, so the
- *   window misses no change the session keeps and reads none twice.
+ *   window misses no change the session keeps, and takes no event the
+ *   view reflects.
  * - A jump in `sequence` shows events the session dropped before the
  *   window took them, as it does when the window falls further behind than
  *   the session keeps (`Events`). What they said is lost, so the window
- *   reads the session again whole, as after a reload.
+ *   reads the session again whole, as after a reload. Each time it reads
+ *   the session again, on a jump or a reload, it skips the events still to
+ *   come that the view it read reflects, as at the start: one taken again
+ *   would show what it carries, older than the view's.
  * - Each batch of events says which blocks changed, and the window reads
  *   each of them again with `GetBlock` before it shows the batch: their
  *   status, actions, log and instruction come from that read, never from
@@ -365,7 +369,11 @@ export const follow = (
     yield* offerInstructionModes(settings, instructionMode, modes)
     show()
     let closed = false
-    /** The sequence the next event has, unless events before it were dropped. */
+    /**
+     * The sequence of the next event to take: one past the last taken, or
+     * past the view the window last read again. A later one shows events
+     * dropped before it.
+     */
     let next = view.sequence === undefined ? 0 : view.sequence + 1
     const changes: Stream.Stream<Change, Stream.Error<Events>> = Stream.merge(
       Stream.fromQueue(events),
@@ -389,7 +397,8 @@ export const follow = (
         }
         for (const change of batch)
           if (typeof change === "boolean") stale.instructionMode = change
-          else {
+          // One before `next` is in a view the window read again after an earlier event.
+          else if (change.sequence >= next) {
             if (change.sequence !== next) stale.session = true
             next = change.sequence + 1
             mark(change.event, stale, approvalFor)
@@ -397,6 +406,11 @@ export const follow = (
         const mode = stale.instructionMode ?? instructionMode
         if (stale.session) {
           const now = yield* engine.GetSession({ session })
+          // The stream goes on, rather than starting again after `now`: the
+          // events it brings that `now` reflects are skipped, which comes to
+          // the same, without stopping it or asking main again for what it
+          // sent.
+          if (now.sequence !== undefined) next = now.sequence + 1
           document = yield* engine.GetDocument({ session })
           blocks.clear()
           take(now)
