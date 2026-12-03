@@ -67,7 +67,7 @@ just app-build
 just app-package
 ```
 
-The release workflow (`.github/workflows/release.yml`) builds the signed installers.
+The release workflow (`.github/workflows/release.yml`) builds the installers: macOS's, signed and notarized when its `MACOS_CERTIFICATE` secret is set, and Linux's and Windows', which aren't signed.
 
 ## Development
 
