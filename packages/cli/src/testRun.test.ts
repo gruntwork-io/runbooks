@@ -783,7 +783,7 @@ describe("--verbose's log, when a block's lines miss its events", () => {
       ),
     )
 
-  it("reads no block's log while no event is dropped", async () => {
+  it("reads no lines from a block's log while no event is dropped", async () => {
     const { printed, reads } = await printedOf(
       [
         [0, logged("deploy", "r1", 0, ["one"])],
@@ -853,7 +853,7 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     ])
   })
 
-  it("says how many lines the block's log dropped before an event held them, with no event dropped, and reads none", async () => {
+  it("says how many lines the block's log dropped before an event held them, with no event dropped, and reads none of them", async () => {
     // A script that writes more than the block's log keeps between two of the engine's sends of
     // its lines: the next event starts past them, though its sequence follows the last. The
     // engine sends a run's lines from the oldest the block holds, so the block holds none of them.
@@ -874,7 +874,7 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     })
   })
 
-  it("prints a burst's lines the block kept in order after one line counting the rest, and reads none, with no event dropped", async () => {
+  it("prints a burst's lines the block kept in order after one line counting the rest, and reads no lines, with no event dropped", async () => {
     // 30,000 lines between two of the engine's sends: the block keeps the newest 10,000, and
     // its first event starts there.
     const { printed, reads } = await printedOf(
