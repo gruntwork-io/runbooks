@@ -132,7 +132,7 @@ export const Workspace = ({
   )
 
   // A block that shows its files brings up their clone's changed files.
-  const { reveal } = useWorkspaceReveal()
+  const { reveal, shown: revealShown, markShown } = useWorkspaceReveal()
   const revealed = reveal && workTrees.find((wt) => wt.localPath === reveal.worktreePath)
   const [prevRevealId, setPrevRevealId] = useState(reveal?.id)
   if (reveal?.id !== prevRevealId) {
@@ -341,7 +341,10 @@ export const Workspace = ({
           <div data-testid="filetree-changed" className="h-full">
             <ChangedFilesView
               changes={shownChanges}
-              reveal={reveal?.worktreePath === activeWorkTree?.localPath ? reveal : null}
+              reveal={
+                !revealShown && reveal?.worktreePath === activeWorkTree?.localPath ? reveal : null
+              }
+              onRevealShown={markShown}
               tooManyChanges={tooManyChanges}
               totalChanges={totalChanges}
               isLoading={changesLoading}

@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { useEffect } from "react"
-import { act, render, screen } from "@testing-library/react"
+import { act, fireEvent, render, screen } from "@testing-library/react"
 import { Workspace } from "../Workspace"
 import { WorkspaceRevealProvider, useWorkspaceReveal } from "@/contexts/WorkspaceRevealContext"
 import type { GitWorkTree } from "@/contexts/gitWorkTreeTypes"
+import type { WorkspaceFileChange } from "@/hooks/useGitFileChanges"
 
 const tree = (id: string, localPath: string): GitWorkTree => ({
   id,
@@ -35,10 +36,11 @@ vi.mock("@/hooks/useGitFileTree", () => ({
     fetchSubtree: vi.fn(),
   }),
 }))
+let changes: WorkspaceFileChange[] = []
 vi.mock("@/hooks/useGitFileChanges", () => ({
   useGitFileChanges: () => ({
-    changes: [],
-    totalChanges: 0,
+    changes,
+    totalChanges: changes.length,
     tooManyChanges: false,
     isLoading: false,
     fetchFileDiff: vi.fn(),
@@ -66,6 +68,7 @@ function renderWorkspace() {
 describe("Workspace reveal", () => {
   beforeEach(() => {
     active = LIVE
+    changes = []
     setActiveWorkTree.mockClear()
   })
 
@@ -86,5 +89,34 @@ describe("Workspace reveal", () => {
 
     expect(screen.getByTestId("filetree-all")).toBeInTheDocument()
     expect(setActiveWorkTree).not.toHaveBeenCalled()
+  })
+
+  it("shows a request once, not again when the user comes back to Changed files", async () => {
+    const unit = "buckets/logs/terragrunt.hcl"
+    changes = [
+      {
+        path: unit,
+        changeType: "added",
+        additions: 1,
+        deletions: 0,
+        language: "hcl",
+        originalContent: "",
+        newContent: "x\n",
+      },
+    ]
+    renderWorkspace()
+    act(() => revealFiles(LIVE.localPath, [unit]))
+    const glows = () => screen.getByTestId(`diff-file-${unit}`).classList.contains("ring-2")
+    await vi.waitFor(() => expect(glows()).toBe(true))
+
+    fireEvent.click(screen.getByRole("button", { name: /All files/ }))
+    fireEvent.click(screen.getByRole("button", { name: /Changed files/ }))
+    await act(
+      () =>
+        new Promise<void>((resolve) => {
+          requestAnimationFrame(() => resolve())
+        }),
+    )
+    expect(glows()).toBe(false)
   })
 })
