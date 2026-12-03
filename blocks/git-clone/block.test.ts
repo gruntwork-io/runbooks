@@ -121,6 +121,8 @@ interface Checkout {
    * `git config --list --show-scope` gives them, or a config git can't read.
    */
   readonly config?: ReadonlyArray<readonly [string, string, string]> | "unreadable"
+  /** An index git can't list (`git ls-files`): its files are listed when not given. */
+  readonly index?: "unreadable"
 }
 
 /** What the fake git is: the version it says, the remotes it reaches, the checkouts already there. */
@@ -230,6 +232,8 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         const text = config.map(([scope, key, value]) => `${scope}\0${key}\n${value}\0`).join("")
         return answer(text === "" ? [] : text.split("\n"))
       }
+      if (args[0] === "ls-files" && world.checkouts?.[fromWorking(cwd ?? "")]?.index !== undefined)
+        return answer([], 128, ["fatal: index file corrupt"])
       if (args[0] !== "-C") return answer([], 0)
       const folder = args[1] ?? ""
       const rest = args.slice(2).join(" ")
@@ -2133,7 +2137,12 @@ describe("a local checkout", () => {
       [
         "folder",
         { config: "unreadable" },
-        "git could not read the config in infra-live, so Runbooks can't run git there.",
+        "Runbooks can't run git in infra-live: git config --list failed there (exit 128): fatal: bad config line 1 in file .git/config.",
+      ],
+      [
+        "folder",
+        { index: "unreadable" },
+        "Runbooks can't run git in infra-live: git ls-files failed there (exit 128): fatal: index file corrupt.",
       ],
     ] as const) {
       const ended = await withSession(

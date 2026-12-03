@@ -1,13 +1,7 @@
 import { describe, it, expect } from "bun:test"
 import { Effect, Layer, Result } from "effect"
 import path from "node:path"
-import {
-  GITLINK_CONCURRENCY,
-  gitSpawnEnvIn,
-  INDEX_LIST_BOUNDS,
-  MAX_GITLINK_DEPTH,
-  MAX_GITLINKS,
-} from "./env.ts"
+import { GITLINK_CONCURRENCY, gitSpawnEnvIn, MAX_GITLINK_DEPTH, MAX_GITLINKS } from "./env.ts"
 import { GitError } from "../../errors/index.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import {
@@ -537,24 +531,62 @@ describe("gitSpawnEnvIn", () => {
       )
     })
 
-    it(`reads an index past ${COLLECTED_OUTPUT_BOUNDS.chars} characters to its last gitlink, and stops one of more than ${INDEX_LIST_BOUNDS.chars}`, async () => {
-      // An entry that is no gitlink, then a gitlink: 5 MiB on one line, as `-z` lists them.
-      const gitlink = `\x00160000 ${"a".repeat(40)} 0\tsub\x00`
-      const past = await readWith([], oneLine(5 * 1024 ** 2 - 1, gitlink))
-      expect(past.result._tag).toBe("Success")
-      // It asked whether git enters sub: it read the gitlink at the end.
-      expect(past.ran).toEqual(["config", "ls-files", "rev-parse"])
-      // Its pieces are all one string: 64 MiB costs the test no memory.
-      const { result } = await readWith([], oneLine(INDEX_LIST_BOUNDS.chars))
-      expect(result).toEqual(
-        Result.fail(
-          new GitError({
-            command: "git ls-files",
-            stderr: "Runbooks stopped git ls-files: it printed more than 67,108,864 characters",
-            exitCode: 1,
-          }),
+    /** An index entry that is a gitlink at `at`, as `-z` ends it. */
+    const gitlinkAt = (at: string) => `160000 ${"a".repeat(40)} 0\t${at}\x00`
+    /**
+     * gitSpawnEnvIn in /repo, a work tree, git listing each folder's index
+     * as `indexes` gives it: its failure, a GitError's stderr or another's
+     * tag, and the folders git was asked whether it enters. git enters each
+     * folder `indexes` lists.
+     */
+    const readIndexes = async (indexes: Readonly<Record<string, OutputLine[]>>) => {
+      const asked: string[] = []
+      const spawner = makeRecordingSpawner((_command, args, cwd = "") => {
+        if (args[0] === "config") return { lines: [], exitCode: 0 }
+        if (args[0] === "ls-files") return { lines: indexes[cwd] ?? [], exitCode: 0 }
+        if (args[1] === "--is-inside-work-tree")
+          return { lines: [{ line: "true", source: "stdout" }], exitCode: 0 }
+        const at = path.join(cwd, path.dirname(args[2]!))
+        asked.push(at)
+        return { lines: [], exitCode: at in indexes ? 0 : 128 }
+      })
+      const files = Layer.succeed(FileSystem, {
+        ...testFileSystem(),
+        exists: () => Effect.succeed(true),
+      })
+      const result = await Effect.runPromise(
+        gitSpawnEnvIn("/repo", {}).pipe(
+          Effect.provide(Layer.merge(spawner.layer, files)),
+          Effect.result,
         ),
       )
+      const failure = result._tag === "Failure" ? result.failure : undefined
+      return { failure: failure?._tag === "GitError" ? failure.stderr : failure?._tag, asked }
+    }
+
+    it("reads an index of any size to its last gitlink, in the work tree and in a gitlink", async () => {
+      // 100 MiB on one line, as `-z` lists them, an entry that is no gitlink, then a gitlink.
+      // Its pieces are all one string: it costs the test no memory.
+      const listing = (gitlink: string) => oneLine(100 * 1024 ** 2, `\x00${gitlinkAt(gitlink)}`)
+      expect(await readIndexes({ "/repo": listing("sub"), "/repo/sub": listing("deep") })).toEqual({
+        failure: undefined,
+        asked: ["/repo/sub", "/repo/sub/deep"],
+      })
+    })
+
+    it(`reads an index of more than ${COLLECTED_OUTPUT_BOUNDS.lines} lines to its last gitlink`, async () => {
+      // A path may hold line breaks, so `-z`'s listing comes in lines too.
+      const lines: OutputLine[] = [
+        ...Array.from({ length: COLLECTED_OUTPUT_BOUNDS.lines }, () => ({
+          line: "f",
+          source: "stdout" as const,
+        })),
+        { line: `f\x00${gitlinkAt("sub")}`, source: "stdout" },
+      ]
+      expect(await readIndexes({ "/repo": lines })).toEqual({
+        failure: undefined,
+        asked: ["/repo/sub"],
+      })
     })
 
     describe("from a git whose failure floods its standard error", () => {
