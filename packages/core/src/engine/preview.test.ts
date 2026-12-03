@@ -640,6 +640,28 @@ describe("a block's preview", () => {
     )
   })
 
+  it("lets the render running of a block a reload leaves at its place end, and shows it", async () => {
+    const gate = Latch.makeUnsafe(false)
+    const a = snippet('id="a" file="a.txt"', "AAA")
+    await withPreviews(
+      a,
+      (calls) =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* eventually(
+            Effect.sync(() => calls.length),
+            (asked) => asked === 1,
+          )
+          expect(yield* rb.reload(`${a}\n\nSome text after.`)).toEqual({ _tag: "Reloaded" })
+          yield* gate.open
+          expect(yield* rb.previewOnce(0, isRendered("AAA"))).toEqual(rendered("a.txt", "AAA"))
+          expect(calls.map(({ interrupted }) => interrupted)).toEqual([false])
+        }),
+      heldBy(gate),
+    )
+  })
+
   it("renders nothing again for a block a reload keeps in place or moves, when it asks for what it asked", async () => {
     const a = snippet('id="a" file="a.txt"', "AAA")
     const b = snippet('id="b" file="b.txt"', "BBB")
