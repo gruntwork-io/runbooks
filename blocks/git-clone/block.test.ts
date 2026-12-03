@@ -1887,6 +1887,36 @@ describe("a clone", () => {
     expect(left).toBe(false)
   })
 
+  it("says that a clone past a bound it can't remove is still there, and where", async () => {
+    const many = Array.from({ length: CLONE_MAX_FILES }, (_, i) => `files/${i}`)
+    const [ended, left, working] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledRepoPath="modules" />`,
+      (s) =>
+        Effect.gen(function* () {
+          const end = yield* s.run("c")
+          return [end, yield* s.fs.exists(`${s.working}/infra/files/0`), s.working] as const
+        }),
+      { remotes: { [REPO_URL]: { files: many } } },
+      {
+        served: (fs) => ({
+          rm: (at, options) =>
+            at.endsWith("/infra")
+              ? Effect.fail(
+                  new FileWriteError({
+                    path: at,
+                    cause: new Error(`EACCES: permission denied, unlink '${at}/files/0'`),
+                  }),
+                )
+              : fs.rm(at, options),
+        }),
+      },
+    )
+    expect(messageOf(ended)).toBe(
+      `The clone passed 100,000 files and folders, the most Runbooks takes for one clone. Clone the repository into ${working}/infra yourself, then run the block again and choose Use existing, which uses the folder as it is. Runbooks could not remove ${working}/infra, so it is still there, in whole or in part: EACCES: permission denied, unlink '${working}/infra/files/0'. Delete it yourself.`,
+    )
+    expect(left).toBe(true)
+  })
+
   it(`with Use existing takes a checkout of more than ${CLONE_MAX_FILES.toLocaleString("en-US")} files and folders: it measures only what it clones`, async () => {
     const [ended, spawns] = await withSession(
       `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
