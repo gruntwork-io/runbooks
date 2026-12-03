@@ -29,6 +29,7 @@ const INTERACTIVE_BLOCKS = [
   "GitLabAuth",
   "Template",
   "TemplateInline",
+  "TfModule",
   "GitClone",
   "GitPullRequest",
   "GitHubPullRequest",

@@ -33,6 +33,8 @@ import { registerWorkspaceHandlers } from "./workspace.ts"
 import { registerFileHandlers } from "./files.ts"
 import { registerWatchHandlers } from "./watch.ts"
 import { registerThemeHandlers } from "./theme.ts"
+import { registerTfModuleHandlers } from "./tf-module.ts"
+import { registerTfModuleCodeHandlers } from "./tf-module-code.ts"
 import { registerCustomCaHandlers } from "./custom-ca.ts"
 import { registerAgentHandlers } from "./agent.ts"
 import { withVcs } from "./vcs-tristate.ts"
@@ -91,6 +93,8 @@ export function registerAllIpcHandlers(): void {
   registerFileHandlers()
   registerWatchHandlers()
   registerThemeHandlers()
+  registerTfModuleHandlers()
+  registerTfModuleCodeHandlers()
   registerCustomCaHandlers()
   registerAgentHandlers()
   registerVcsStatusHandler()

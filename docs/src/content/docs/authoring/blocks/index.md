@@ -13,6 +13,7 @@ These are all the blocks a runbook can use. A component that isn't listed here, 
 ### Collect input and generate files
 
 - [`<Inputs>`](/authoring/blocks/inputs) renders a form whose values other blocks use in their scripts, templates and props.
+- [`<TfModule>`](/authoring/blocks/tfmodule) renders a form for an OpenTofu module's inputs, built from the module's own `variables.tf`, and generates the code that uses the module. Experimental.
 - [`<Template>`](/authoring/blocks/template) generates files from a Boilerplate template directory, with a form for the template's variables.
 - [`<TemplateInline>`](/authoring/blocks/templateinline) renders a Boilerplate template written in the runbook itself and shows the result inline.
 - [`<DirPicker>`](/authoring/blocks/dirpicker) selects a directory path with a cascading set of dropdowns.
@@ -51,7 +52,7 @@ These are all the blocks a runbook can use. A component that isn't listed here, 
 
 Interactive blocks take an `id` prop, a unique identifier for the block. When one block references another, it does so by the other block's ID:
 
-- `inputsId` uses the values collected by an `<Inputs>` or `<Template>` block. See [Wiring blocks with `inputsId`](/authoring/inputs-and-outputs/#wiring-blocks-with-inputsid).
+- `inputsId` uses the values collected by an `<Inputs>`, `<Template>` or `<TfModule>` block. See [Wiring blocks with `inputsId`](/authoring/inputs-and-outputs/#wiring-blocks-with-inputsid).
 - `awsAuthId`, `azureAuthId`, `googleAuthId`, `gitAuthId` and `githubAuthId` choose which auth block's credentials a block uses.
 - `dependsOn` names the `<Command>` or `<Check>` blocks that must succeed before a `<Command>`, `<Check>` or `<Finish>` can run. A `<Check>` that ends with a warning counts too. See [Run order](/authoring/blocks/command/#run-order).
 - `showWhenBlock` shows a `<Command>`, `<Check>` or `<Finish>` only while another block's latest run ended a certain way. See [Showing a block after another one fails](/authoring/blocks/command/#showing-a-block-after-another-one-fails).
@@ -79,6 +80,7 @@ Each block the user acts on is a step. It is done once the block shows it's done
 | `<Finish>` | The runbook is finished. A final check that ends with a warning leaves it unfinished. |
 | `<Inputs>` | Its form was submitted, and is green. |
 | `<Template>` | Its files were generated, and its form is green. |
+| `<TfModule>` | Its code was generated for its inputs as they are now. |
 | `<AwsAuth>`, `<GoogleAuth>`, `<GitAuth>`, `<GitHubAuth>` and `<GitLabAuth>` | It is signed in, and green: credentials that expire within five minutes turn it red. |
 | `<AzureAuth>` | It is signed in. |
 | `<GitClone>` | It cloned or found its repository, which is still on the session's branch. |

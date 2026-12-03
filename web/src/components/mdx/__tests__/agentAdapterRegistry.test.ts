@@ -37,6 +37,7 @@ const AGENT_BLOCKS = [
   "Admonition",
   "Chapter",
   "ShowWhen",
+  "TfModule",
 ] as const
 
 // Blocks whose adapter lives in a file other than `<Block>/<Block>.tsx`.
