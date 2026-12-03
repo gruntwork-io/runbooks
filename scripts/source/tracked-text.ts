@@ -32,7 +32,9 @@ export function trackedText(root: string, env?: Record<string, string>): Array<[
  * tells text from binary here itself (`git ls-files --eol`), not by
  * `trackedText`'s rule, and lists the whole repository from wherever
  * `root` is in it, so a check that skips a folder, a subfolder, a kind of
- * file or a single file, or reads from a folder down, shows here.
+ * file or a single file, or reads from a folder down, shows here. A
+ * submodule or a symbolic link has no text of its own for git (`i/` is
+ * blank), so it is left out; a name may hold a tab.
  */
 export function unreadText(
   root: string,
@@ -43,8 +45,11 @@ export function unreadText(
   return git(root, ["ls-files", "--eol", "--full-name", "-z", "--", ":/"], env)
     .split("\0")
     .flatMap((entry) => {
-      const [info = "", file = ""] = entry.split("\t")
-      return file !== "" && !info.startsWith("i/-text") && !read.has(file) ? [file] : []
+      const tab = entry.indexOf("\t")
+      const info = entry.slice(0, tab)
+      const file = entry.slice(tab + 1)
+      const text = !/^i\/(-text)?\s/.test(info)
+      return tab !== -1 && text && !read.has(file) ? [file] : []
     })
     .sort()
 }

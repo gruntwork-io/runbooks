@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { trackedText, unreadText } from "./tracked-text.ts"
@@ -76,10 +76,36 @@ describe("unreadText", () => {
         "b/z.md",
         "empty.txt",
       ])
-      // Read from a folder down, the paths are the folder's, not the repository's.
-      expect(
-        unreadText(path.join(root, "a"), trackedText(path.join(root, "a"), env), env),
-      ).toContain("a/x.ts")
+      // Read from a folder down, the paths are the folder's, not the repository's, and git lists the whole repository.
+      expect(unreadText(path.join(root, "a"), trackedText(path.join(root, "a"), env), env)).toEqual(
+        ["README.md", "a/deep/page.mdx", "a/deep/y.ts", "a/x.ts", "b/z.md", "empty.txt"],
+      )
+    })
+  })
+
+  it("leaves out a submodule and a link to a folder, which hold no text, and names a file with a tab in its name whole", () => {
+    inScratch((root, env) => {
+      mkdirSync(path.join(root, "dir"))
+      writeFileSync(path.join(root, "dir", "f.txt"), "f\n")
+      writeFileSync(path.join(root, "tab\tname.md"), "# t\n")
+      symlinkSync("dir", path.join(root, "link"))
+      mkdirSync(path.join(root, "sub"))
+      const identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+      for (const [cwd, args] of [
+        ["sub", ["init", "-q"]],
+        ["sub", [...identity, "commit", "-q", "--allow-empty", "-m", "s"]],
+        [".", ["init", "-q"]],
+        [".", ["add", "--", "dir", "link", "sub", "tab\tname.md"]],
+      ] as const)
+        expect(
+          Bun.spawnSync(["git", ...args], { cwd: path.join(root, cwd), env, stderr: "ignore" })
+            .exitCode,
+        ).toBe(0)
+
+      const read = trackedText(root, env)
+      expect(read.map(([file]) => file)).toEqual(["dir/f.txt", "tab\tname.md"])
+      expect(unreadText(root, read, env)).toEqual([])
+      expect(unreadText(root, [], env)).toEqual(["dir/f.txt", "tab\tname.md"])
     })
   })
 })
