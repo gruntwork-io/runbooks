@@ -1,5 +1,14 @@
 import { describe, it, expect } from "bun:test"
-import { appliedResources, commandLine, moduleOutputs, plannedResources, uiEvents } from "./run.ts"
+import {
+  appliedResources,
+  commandLine,
+  moduleOutputs,
+  planChangeList,
+  planChanges,
+  plannedOutputChanges,
+  plannedResources,
+  uiEvents,
+} from "./run.ts"
 
 describe("plannedResources", () => {
   it("keeps managed changes and what an existing resource was, hiding what's unknown or sensitive", () => {
@@ -193,5 +202,28 @@ describe("commandLine", () => {
     ).toBe(
       "$ cd '/Users/sam/My Repos/live' && terragrunt plan -out=/tmp/plan.tfplan --non-interactive 'it'\\''s'",
     )
+  })
+})
+
+describe("plannedOutputChanges", () => {
+  it("names the outputs a plan adds, changes or removes, and not the ones it leaves", () => {
+    const plan = {
+      resource_changes: [],
+      output_changes: {
+        url: { actions: ["update"] },
+        added: { actions: ["create"] },
+        removed: { actions: ["delete"] },
+        same: { actions: ["no-op"] },
+      },
+    }
+    expect(plannedOutputChanges(plan)).toEqual(["url", "added", "removed"])
+    expect(plannedOutputChanges({})).toEqual([])
+  })
+
+  it("counts a plan that changes only outputs as a change to apply", () => {
+    const plan = { resources: [], outputChanges: ["url"] }
+    expect(planChanges(plan)).toBe(true)
+    expect(planChangeList(plan)).toEqual([{ address: "output.url", action: "update" }])
+    expect(planChanges({ resources: [] })).toBe(false)
   })
 })

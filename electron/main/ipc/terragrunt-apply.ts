@@ -8,7 +8,7 @@
  * clone, and the plan is deleted once it's applied. A plan is applied only
  * while the unit's files, and the .hcl files above it, are as they were.
  */
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { execFile } from "node:child_process"
 import * as fs from "node:fs/promises"
 import * as os from "node:os"
@@ -34,6 +34,7 @@ import {
 import {
   appliedResources,
   moduleOutputs,
+  plannedOutputChanges,
   plannedResources,
   type ApplyResult,
   type PlanResult,
@@ -49,6 +50,18 @@ import type {
 } from "../../shared/channels.ts"
 
 const fail = (message: string) => new TfModuleError({ message })
+
+/** A command's JSON output, or an error that names the command and what it printed first. */
+const parseJson = (command: string, out: string) =>
+  Effect.try({
+    try: (): unknown => JSON.parse(out),
+    catch: () => {
+      const first = out.trim().split("\n")[0]?.slice(0, 200) ?? ""
+      return fail(
+        `\`${command}\` didn't print JSON${first ? `; it printed: ${first}` : ", it printed nothing"}.`,
+      )
+    },
+  })
 
 const TOFU_INSTALL = "https://opentofu.org/docs/intro/install/"
 
@@ -270,12 +283,12 @@ export const generate = (target: Extract<Target, { kind: "stack" }>, env: Record
 
 /** The units generated in a stack's folder, in the order they apply. */
 const findUnits = (stack: string, env: Record<string, string>) =>
-  Effect.map(
-    terragrunt(["find", "--json", "--dag", "--dependencies"], {
-      cwd: stack,
-      env,
-    }),
-    (out) => stackUnits(JSON.parse(out)),
+  terragrunt(["find", "--json", "--dag", "--dependencies"], {
+    cwd: stack,
+    env,
+  }).pipe(
+    Effect.flatMap((out) => parseJson("terragrunt find", out)),
+    Effect.map(stackUnits),
   )
 
 /** A unit's folder, and the stack it's in, when it's in one. */
@@ -716,21 +729,18 @@ const preflight = (request: TerragruntApplyRequest) =>
         const { unit } = yield* resolveTarget(target, env, false)
         const downloadDir = yield* downloadDirOf(request.blockId, unit)
         // Rendering evaluates the unit as a plan does, run_cmd and dependencies included.
-        const rendered = renderedUnit(
-          JSON.parse(
-            yield* terragrunt(["render", "--format=json"], {
-              cwd: unit,
-              downloadDir,
-              env,
-            }).pipe(
-              Effect.timeoutOrElse({
-                duration: "5 minutes",
-                orElse: () =>
-                  Effect.fail(fail("Terragrunt took more than 5 minutes to render the unit.")),
-              }),
-            ),
-          ),
+        const renderedJson = yield* terragrunt(["render", "--format=json"], {
+          cwd: unit,
+          downloadDir,
+          env,
+        }).pipe(
+          Effect.timeoutOrElse({
+            duration: "5 minutes",
+            orElse: () =>
+              Effect.fail(fail("Terragrunt took more than 5 minutes to render the unit.")),
+          }),
         )
+        const rendered = renderedUnit(yield* parseJson("terragrunt render", renderedJson))
         const found = rendered.source ? yield* unitModule(rendered.source, unit) : {}
         return {
           kind: "ready",
@@ -783,7 +793,7 @@ export function registerTerragruntApplyHandlers(): void {
           Effect.gen(function* () {
             const { worktree, unit, stack } = yield* resolveTarget(target, env, false)
             const folder = yield* workFolder(params.blockId)
-            const planFile = path.join(folder, `plan-${params.runId}.tfplan`)
+            const planFile = path.join(folder, `plan-${randomUUID()}.tfplan`)
             const where = {
               cwd: unit,
               downloadDir: yield* downloadDirOf(params.blockId, unit),
@@ -809,11 +819,17 @@ export function registerTerragruntApplyHandlers(): void {
               // fail for one whose dependencies aren't applied yet.
               const workingDir = yield* Effect.promise(() => workingDirOf(where.downloadDir, unit))
               const binary = yield* Effect.promise(() => tofuBinary(env))
+              // Through Terragrunt, its errors in the run's log, since they're why the plan can't be read
+              const readThroughTerragrunt = (subcommand: readonly string[]) =>
+                terragrunt(subcommand, { ...where, onLog: send })
+              // OpenTofu directly is faster. The binary is a guess, though: when the unit's
+              // terraform_binary names another one, that read fails, and Terragrunt reads it.
               const read = (subcommand: readonly string[]) =>
                 workingDir
-                  ? runOpenTofu(binary, subcommand, { cwd: workingDir, env })
-                  : // Its errors in the run's log, since they're why the plan can't be read
-                    terragrunt(subcommand, { ...where, onLog: send })
+                  ? runOpenTofu(binary, subcommand, { cwd: workingDir, env }).pipe(
+                      Effect.catch(() => readThroughTerragrunt(subcommand)),
+                    )
+                  : readThroughTerragrunt(subcommand)
               const shown = yield* read(["show", "-json", planFile])
               // After the plan, so the lock file it writes is part of the unit it's for.
               const fingerprint = yield* fingerprintOf(worktree, stack ?? unit)
@@ -823,12 +839,16 @@ export function registerTerragruntApplyHandlers(): void {
                 fingerprint,
                 identity: identityOf(params.env),
               })
-              const resources = plannedResources(JSON.parse(shown))
-              if (resources.length > 0) return { resources } satisfies PlanResult
+              const parsed = yield* parseJson("show -json", shown)
+              const resources = plannedResources(parsed)
+              const outputChanges = plannedOutputChanges(parsed)
+              // The state's outputs are stale when the plan changes any, so only an apply has them.
+              if (resources.length > 0 || outputChanges.length > 0)
+                return { resources, outputChanges } satisfies PlanResult
               const outputs = yield* read(["output", "-json"])
               return {
                 resources,
-                outputs: moduleOutputs(JSON.parse(outputs), []),
+                outputs: moduleOutputs(yield* parseJson("output -json", outputs), []),
               } satisfies PlanResult
             }).pipe(
               // A plan that isn't saved for an apply mustn't stay on disk, since it can hold secrets.
@@ -886,12 +906,24 @@ export function registerTerragruntApplyHandlers(): void {
               onLog: send,
             }).pipe(Effect.ensuring(forgetPlan(key)))
             send({ kind: "step", step: "read" })
-            const state = yield* terragrunt(["show", "-json"], quiet)
-            const outputs = yield* terragrunt(["output", "-json"], quiet)
-            return {
-              resources: appliedResources(JSON.parse(state)),
-              outputs: moduleOutputs(JSON.parse(outputs), []),
-            } satisfies ApplyResult
+            // The apply is done, so a failure here is only the read's: say so, with its log.
+            return yield* Effect.gen(function* () {
+              const read = { ...quiet, onLog: send }
+              const state = yield* terragrunt(["show", "-json"], read)
+              const outputs = yield* terragrunt(["output", "-json"], read)
+              return {
+                resources: appliedResources(yield* parseJson("show -json", state)),
+                outputs: moduleOutputs(yield* parseJson("output -json", outputs), []),
+              } satisfies ApplyResult
+            }).pipe(
+              Effect.catch((err) =>
+                Effect.fail(
+                  fail(
+                    `OpenTofu applied the plan, but reading the unit's state afterward failed, so its outputs aren't published. Plan again to read them. ${err instanceof Error ? err.message : String(err)}`,
+                  ),
+                ),
+              ),
+            )
           }),
           "run",
         )

@@ -51,3 +51,9 @@ export const AUTH_BLOCK_TYPES = [
  * runs them, so they can only be tested with `expect: skip`.
  */
 export const PR_BLOCK_TYPES = ["GitPullRequest", "GitHubPullRequest", "GitLabMergeRequest"] as const
+
+/**
+ * Blocks test mode never runs, since they'd change real infrastructure or
+ * open a real pull request, so they can only be tested with `expect: skip`.
+ */
+export const SKIP_ONLY_BLOCK_TYPES = [...PR_BLOCK_TYPES, "TerragruntApply"] as const

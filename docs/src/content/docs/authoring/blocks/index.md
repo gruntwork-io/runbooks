@@ -54,14 +54,14 @@ These are all the blocks a runbook can use. A component that isn't listed here, 
 
 Interactive blocks take an `id` prop, a unique identifier for the block. When one block references another, it does so by the other block's ID:
 
-- `inputsId` uses the values collected by an `<Inputs>` or `<Template>` block. See [Wiring blocks with `inputsId`](/authoring/inputs-and-outputs/#wiring-blocks-with-inputsid).
+- `inputsId` uses the values collected by an `<Inputs>`, `<Template>` or `<TfModule>` block. See [Wiring blocks with `inputsId`](/authoring/inputs-and-outputs/#wiring-blocks-with-inputsid).
 - `awsAuthId`, `azureAuthId`, `googleAuthId`, `gitAuthId` and `githubAuthId` choose which auth block's credentials a block uses.
 - `dependsOn` names the `<Command>` or `<Check>` blocks that must succeed before a `<Command>`, `<Check>` or `<Finish>` can run. A `<Check>` that ends with a warning counts too. See [Run order](/authoring/blocks/command/#run-order).
 - `showWhenBlock` shows a `<Command>`, `<Check>` or `<Finish>` only while another block's latest run ended a certain way. See [Showing a block after another one fails](/authoring/blocks/command/#showing-a-block-after-another-one-fails).
 - `<ShowWhen output="<block_id>.<OUTPUT_NAME>">` shows its content only while another block's output has a given value. See [`<ShowWhen>`](/authoring/blocks/showwhen/).
 - `gitCloneId` roots a `<DirPicker>` in the repository a `<GitClone>` block cloned, and names the clone a `<TerragruntApply>` or pull request block works in when it isn't the nearest one above it.
 - `pullRequestId` names the pull request block whose pull request a `<GitCommitPush>` block commits to.
-- `auth` lists the auth blocks a `<TerragruntApply>` block runs Terragrunt with.
+- `auth` lists the auth blocks a `<TerragruntApply>` block runs Terragrunt with, and, as a map, binds each lookup group of a `<TfModule>` block to an auth block.
 - `{{ .outputs.<block_id>.<output_name> }}` reads the outputs of a block that has already run. In template syntax, write any hyphens in the ID as underscores. See [Block outputs](/authoring/inputs-and-outputs/#block-outputs).
 
 Each ID must be unique within a runbook. IDs that differ only in hyphens versus underscores (such as `create-account` and `create_account`) count as the same ID.
@@ -90,7 +90,7 @@ Each block the user acts on is a step. It is done once the block shows it's done
 | `<GitClone>` | It cloned or found its repository, which is still on the session's branch. |
 | `<GitPullRequest>`, `<GitHubPullRequest>` and `<GitLabMergeRequest>` | It opened its pull or merge request. |
 | `<GitCommitPush>` | It committed and pushed, or pushed, at least once. |
-| `<TerragruntApply>` | The unit is applied, or planned with nothing to change. |
+| `<TerragruntApply>` | Its unit, or every unit of its stack, is applied or planned with nothing to change, for the code as it is now. |
 | `<DirPicker>` | It has a path. |
 
 `<TemplateInline>`, `<Admonition>`, `<Chapter>`, `<ShowWhen>` and `<Iframe>` aren't steps, as there is nothing in them for the user to do. The blocks inside a `<Chapter>` are steps as they would be anywhere else, and its table of contents counts them per chapter. The blocks inside a `<ShowWhen>` are steps only while its content shows. Neither is an `<Inputs>` nested in a `<Command>` or `<Check>`, which is part of that block, nor a block that shows a configuration error, such as a duplicate ID, in its place.

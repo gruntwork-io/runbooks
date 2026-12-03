@@ -2396,6 +2396,27 @@ describe("TestExecutor — PR blocks", () => {
       ["gitHubPullRequest:gh-pr", "skipped"],
     ])
   })
+
+  it("skips a TerragruntApply block, and refuses a step that expects it to run", async () => {
+    const rb = path.join(tmp, "runbook.mdx")
+    fs.writeFileSync(
+      rb,
+      `# Apply\n\n<Command id="hello" command="echo hello" />\n\n<TerragruntApply id="apply" path="units/hello" />\n`,
+    )
+    const executor = new TestExecutor(rb, tmp, "generated", { timeout: 30_000, verbose: false })
+    await executor.init()
+
+    const all = executor.runTest({ name: "all-blocks" })
+    expect(all.error).toBeUndefined()
+    expect(all.stepResults.map((s) => [s.block, s.actualStatus])).toEqual([
+      ["command:hello", "success"],
+      ["terragruntApply:apply", "skipped"],
+    ])
+
+    const run = executor.runTest({ name: "apply", steps: [{ block: "apply", expect: "success" }] })
+    expect(run.status).toBe("failed")
+    expect(run.stepResults[0]?.error).toContain("expect: skip")
+  })
 })
 
 // ---------------------------------------------------------------------------
