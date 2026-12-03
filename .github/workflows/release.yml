@@ -163,6 +163,11 @@ jobs:
           just fetch-plugins darwin-amd64
           just check-plugins darwin-amd64
           # Bun downloads its x64 runtime to compile for it on this runner.
+          # The cross-compiled CLI keeps a signature codesign calls invalid
+          # ("code or signature have been modified"), where the arm64 one is
+          # ad-hoc linker-signed: electron-builder's signing replaces it, so
+          # only a signed release's Intel CLI has a valid one. It needs a CPU
+          # with AVX2, as Bun's x64 runtime does on Linux and Windows too.
           just cli-build darwin amd64
           package --mac --x64 --publish never
           just check-plugins darwin-amd64 out/mac/Runbooks.app/Contents/Resources/bin
