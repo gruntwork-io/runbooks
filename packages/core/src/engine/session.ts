@@ -293,6 +293,18 @@ const cutNote = (cut: number): string =>
 /** The characters of its own a cut line keeps, with room for the longest note. */
 const CUT_LINE_KEEPS = LIMITS.maxLogLineLength - cutNote(Number.MAX_SAFE_INTEGER).length
 
+/** The most of a filled prop's text a PropError quotes. */
+const SHOWN_TEXT_CHARS = 40
+
+/**
+ * A filled prop's text as a PropError quotes it: in double quotes, cut at
+ * `SHOWN_TEXT_CHARS` on a character's boundary (`cutText`), so a long
+ * answer can't swamp the message. A sensitive value fills as
+ * `<redacted>`, so none is quoted.
+ */
+const shownText = (text: string): string =>
+  JSON.stringify(text.length > SHOWN_TEXT_CHARS ? `${cutText(text, SHOWN_TEXT_CHARS)}…` : text)
+
 /**
  * The renders of values' templates a session keeps (`valueRenders`) at
  * least: more if its forms may hold more parts (`LIMITS.maxValues` for
@@ -3220,8 +3232,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /**
    * A credential block's props filled, or the PropError that fails the
    * block (the block contract's CredentialBlock): a reference with no
-   * value, or props its schema refuses filled. Its message follows the
-   * prop's name, as the window says it: "`region` reads ...".
+   * value, props its schema refuses filled, or a prop that still holds
+   * `{{ }}` filled, which the block would read as a value still to come.
+   * Its message follows the prop's name, as the window says it: "`region`
+   * reads ...".
    */
   const credentialPropsOf = (
     slot: Slot,
@@ -3237,15 +3251,22 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       return Result.fail(new PropError({ prop, message: `is refused once filled: ${message}` }))
     }
     // Nothing waits for what a prop it only shows reads, its own title among them (`onlyShows`).
-    const [missing] = filled.success.missing.filter(
-      ({ prop }) => !onlyShows(credential.block, prop),
-    )
-    return missing === undefined
+    const read = ({ prop }: { readonly prop: string }) => !onlyShows(credential.block, prop)
+    const [missing] = filled.success.missing.filter(read)
+    if (missing !== undefined)
+      return Result.fail(
+        new PropError({
+          prop: missing.prop,
+          message: `reads ${missing.written}, which has no value.`,
+        }),
+      )
+    const [templated] = filled.success.templated.filter(read)
+    return templated === undefined
       ? Result.succeed(filled.success.value)
       : Result.fail(
           new PropError({
-            prop: missing.prop,
-            message: `reads ${missing.written}, which has no value.`,
+            prop: templated.prop,
+            message: `is refused once filled: it still holds {{ }}, which nothing fills in: ${shownText(templated.text)}`,
           }),
         )
   }

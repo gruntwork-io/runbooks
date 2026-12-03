@@ -808,6 +808,54 @@ describe("detecting a credential", () => {
     expect(callsOf("other")).toEqual([])
   })
 
+  // Review of #1768, finding 2: GitAuth read a provider filled with
+  // `{{ .inputs.Nope }}` as one still to come, and pinned none.
+  it("fails with PropError on a prop that still holds {{ }} once filled: an action left as written, a value that holds one", async () => {
+    const config =
+      '<Form id="config">\n```yaml\n- name: acct\n  type: string\n  default: "111"\n- name: key\n  type: string\n  sensitive: true\n  default: "k"\n```\n</Form>'
+    await withCloud(
+      runbookOf(
+        config,
+        // A sensitive value fills as <redacted>, so it is never quoted.
+        '<CloudLogin id="secret" account="111" role="{{ .inputs.key }}" inputsId="config" />',
+        // A prop it only shows may hold one: it fails nothing.
+        '<CloudLogin id="cloud" account="{{ .inputs.acct }}" note="{{ upper .inputs.acct }}" inputsId="config" />',
+        '<CloudLogin id="upper" account="111" role="{{ upper .inputs.acct }}" inputsId="config" />',
+      ),
+      { cloud: ready, upper: ready, secret: ready },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.status("upper")).toMatchObject({
+            _tag: "Failed",
+            error: { _tag: "PropError", prop: "role" },
+          })
+          yield* rb.until("cloud", "Ready")
+          yield* rb.set("config", { acct: "{{x}}", key: "{{ tok-FAKESECRET }}" })
+          expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+          expect(yield* rb.status("cloud")).toMatchObject({
+            _tag: "Failed",
+            error: { _tag: "PropError", prop: "account" },
+          })
+          const messages = [yield* rb.status("upper"), yield* rb.status("cloud")].map((status) =>
+            status?._tag === "Failed" && status.error._tag === "PropError"
+              ? status.error.message
+              : undefined,
+          )
+          expect(messages[0]).toContain(
+            'still holds {{ }}, which nothing fills in: "{{ upper .inputs.acct }}"',
+          )
+          expect(messages[1]).toContain('still holds {{ }}, which nothing fills in: "{{x}}"')
+          expect((yield* rb.status("secret"))?._tag).not.toBe("Failed")
+        }),
+    )
+    expect(JSON.stringify(log)).not.toContain("FAKESECRET")
+    // Neither asked the provider anything with what it still held.
+    expect(argsOf("cloud", "detect").map(([, request]) => request)).toEqual([
+      expect.objectContaining({ pins: expect.objectContaining({ account: "111" }) }),
+    ])
+    expect(callsOf("upper")).toEqual([])
+  })
+
   it("starts over when a block whose output its props read runs again, waiting for it, and starts once it is done", async () => {
     await withCloud(
       runbookOf(KEYS, '<CloudLogin id="cloud" account="{{ .outputs.keys.accessKey }}" />'),

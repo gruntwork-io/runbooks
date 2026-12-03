@@ -25,6 +25,7 @@
 import { Redacted, Result, Schema, SchemaIssue } from "effect"
 import type { BlockId } from "@runbooks/blocks-core/contract"
 import { type FieldValue, isTemplateTrue, templateText } from "@runbooks/blocks-core/form"
+import { isTemplateString } from "../domain/boilerplate/templateString.ts"
 import { maskOutput, type OutputValue } from "../domain/exec/outputValues.ts"
 import type { TreeNode } from "./tree.ts"
 import { markdownTree } from "./markdown.ts"
@@ -253,10 +254,23 @@ export interface MissingIn {
   readonly written: string
 }
 
+/** A prop whose text still holds `{{ }}` once filled, and the first such text, filled. */
+export interface TemplatedIn {
+  readonly prop: string
+  readonly text: string
+}
+
 export interface FilledProps<P> {
   readonly value: P
   /** Each reference left as written for want of a value, in the order met. */
   readonly missing: ReadonlyArray<MissingIn>
+  /**
+   * Each prop whose references all have values, and whose text still holds
+   * `{{ }}` once filled (`isTemplateString`): an action the fill leaves as
+   * written, a constant's `{{`, or a value that holds one, which the fill
+   * puts in as text and never fills.
+   */
+  readonly templated: ReadonlyArray<TemplatedIn>
 }
 
 /** The prop a block's schema refused once filled, and why, as the schema says of that prop. */
@@ -284,10 +298,13 @@ export function fillProps<P>(
   // The props decoded with this schema, so they encode with it.
   if (Result.isFailure(encoded)) return Result.fail({ prop: "", message: encoded.failure.message })
   const missing: MissingIn[] = []
+  const templated: TemplatedIn[] = []
   const filled = (at: Schema.Json, prop: string) => {
     if (asWritten.includes(prop)) return at
     const done = fillJson(at, sources)
     missing.push(...done.missing.map((written) => ({ prop, written })))
+    const text = done.missing.length === 0 ? templateIn(done.value) : undefined
+    if (text !== undefined) templated.push({ prop, text })
     return done.value
   }
   const written = encoded.success
@@ -296,7 +313,7 @@ export function fillProps<P>(
       ? Object.fromEntries(Object.entries(written).map(([prop, at]) => [prop, filled(at, prop)]))
       : filled(written, "")
   return Result.match(Schema.decodeUnknownResult(props)(entries), {
-    onSuccess: (decoded) => Result.succeed({ value: decoded, missing }),
+    onSuccess: (decoded) => Result.succeed({ value: decoded, missing, templated }),
     onFailure: (error) => {
       const [first] = formatIssue(error.issue).issues
       const [head] = first?.path ?? []
@@ -307,6 +324,17 @@ export function fillProps<P>(
       })
     },
   })
+}
+
+/** The first string in `value`, a JSON value, that holds `{{ }}`. */
+function templateIn(value: Schema.Json): string | undefined {
+  if (typeof value === "string") return isTemplateString(value) ? value : undefined
+  if (value === null || typeof value !== "object") return undefined
+  for (const entry of Object.values(value)) {
+    const text = templateIn(entry)
+    if (text !== undefined) return text
+  }
+  return undefined
 }
 
 /** Whether `text` reads a value: a reference in an action, or in a condition the fill evaluates. */

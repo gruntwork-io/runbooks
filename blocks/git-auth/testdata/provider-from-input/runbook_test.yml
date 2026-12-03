@@ -57,3 +57,16 @@ tests:
         expect: fail
       - block: deploy
         expect: blocked
+  # So is an answer that is itself a value to read, which nothing fills in.
+  - name: an answer that reads a value
+    inputs:
+      where.GitProvider: "{{ .inputs.Nope }}"
+    env:
+      GITHUB_TOKEN: fake-github-token-0001
+    steps:
+      - block: where
+        expect: success
+      - block: git
+        expect: fail
+      - block: deploy
+        expect: blocked

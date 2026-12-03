@@ -105,7 +105,13 @@ describe("parseRunbook", () => {
           { url: "{{ .inputs.url }}", loose: true },
           { input: () => "https://a.example", output: () => undefined },
         ),
-      ).toEqual(Result.succeed({ value: { url: "https://a.example", loose: true }, missing: [] }))
+      ).toEqual(
+        Result.succeed({
+          value: { url: "https://a.example", loose: true },
+          missing: [],
+          templated: [],
+        }),
+      )
     })
   })
 
