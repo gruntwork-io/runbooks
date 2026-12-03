@@ -479,20 +479,12 @@ describe("a sign-in step, as the engine answers", () => {
     const client = startingOverClient(
       Effect.sync(() => (moved ? ready : startingOver)),
       atMostTen(asked, ({ after }) => {
-        switch (after) {
-          case 5:
-            return Effect.succeed(pageOf(6, deploy(6)))
-          case 6:
-            moved = true
-            return Effect.succeed(
-              pageOf(8, deploy(7), [
-                8,
-                { _tag: "CredentialChanged", block: "cloud", state: signedIn },
-              ]),
-            )
-          default:
-            return Effect.never
-        }
+        if (after === 5) return Effect.succeed(pageOf(6, deploy(6)))
+        if (after !== 6) return Effect.never
+        moved = true
+        return Effect.succeed(
+          pageOf(8, deploy(7), [8, { _tag: "CredentialChanged", block: "cloud", state: signedIn }]),
+        )
       }),
     )
     const report = await caseReport(CLOUD, "cloud", client, still)
