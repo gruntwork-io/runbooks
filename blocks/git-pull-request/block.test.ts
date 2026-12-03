@@ -393,6 +393,8 @@ interface World {
     { readonly login: string; readonly name?: string },
     GitLabApiError
   >
+  /** What git answers to the push, after it is recorded: by default, that it pushed. */
+  readonly push?: () => Effect.Effect<void, GitError>
 }
 
 const REPO = "/work/s/infra"
@@ -483,7 +485,12 @@ const run = async (
             authors.push(commit?.author?.name)
           }),
     push: (_path, _remote, branch, push) =>
-      Effect.sync(() => void pushes.push({ branch, token: push?.token, username: push?.username })),
+      Effect.andThen(
+        Effect.sync(
+          () => void pushes.push({ branch, token: push?.token, username: push?.username }),
+        ),
+        world.push?.() ?? Effect.void,
+      ),
     deleteBranch: (_path, branch) =>
       Effect.sync(() => {
         steps.push(`delete ${branch}`)
@@ -1297,6 +1304,132 @@ describe("GitPullRequest's run", () => {
       "A pull request for add-vpc already exists, and the commits were pushed to add-vpc. Runbooks could not look it up, so this block has no outputs: Bad Gateway. Run this block again with Branch Name add-vpc to look again. (GitHub said: Validation Failed: A pull request already exists for acme:add-vpc.)",
     ])
     expect(result.outputs).toEqual({})
+  })
+
+  // Review of #1767, finding 3: a host's answer can echo the token it was
+  // sent, and the run showed the lookup's, the refusal's and any other
+  // failure's words as they came.
+  describe("when the provider's words echo the token", () => {
+    const SECRET = "FAKESECRET1234"
+    const echo = `Bad credentials for ${SECRET} (Authorization: Bearer ${SECRET})`
+    const options = {
+      credential: { provider: "github", host: "github.com", token: SECRET },
+      values: { branchName: "add-vpc", labels: ["infra"] },
+    }
+    const onBranch = (): Repo => ({
+      ...github(),
+      current: "add-vpc",
+      branches: new Set(["main", "add-vpc"]),
+    })
+    /** GitHub's refusal of a second pull request from the branch, echoing the token. */
+    const refusedAsOpen = () =>
+      Effect.fail(
+        new GitHubApiError({
+          status: 422,
+          message: `Validation Failed: A pull request already exists for acme:add-vpc. ${echo}`,
+        }),
+      )
+    /** A run whose create GitHub refuses as already open, and whose lookup fails with `error`. */
+    const lookupFailing = (error: GitHubApiError) =>
+      run({}, { repo: onBranch(), github: refusedAsOpen, open: () => Effect.fail(error) }, options)
+    /** Everything a run showed: its log lines, its warnings, its failure and its outputs. */
+    const shown = (result: Awaited<ReturnType<typeof run>>) =>
+      JSON.stringify([result.logs, result.warnings, result.failure ?? "", result.outputs])
+
+    it("shows it in no log line, warning, error or output: a failed lookup, create, labels or push, or the found request's URL", async () => {
+      const lookups = await Promise.all([
+        ...[401, 403, 500].map((status) =>
+          lookupFailing(new GitHubApiError({ status, message: echo })),
+        ),
+        lookupFailing(
+          new GitHubApiError({
+            status: 429,
+            message: echo,
+            rateLimited: true,
+            retryAfterMillis: 90_000,
+          }),
+        ),
+      ])
+      // No open one found: the refusal's words are the only ones shown.
+      const notFound = await run({}, { repo: onBranch(), github: refusedAsOpen }, options)
+      // One found: its URL is the provider's too.
+      const adopted = await run(
+        {},
+        {
+          repo: onBranch(),
+          github: refusedAsOpen,
+          open: () =>
+            Effect.succeedSome({
+              url: `https://github.com/acme/infra/pull/20?from=${SECRET}`,
+              number: 20,
+              branch: "add-vpc",
+            }),
+        },
+        options,
+      )
+      const creates = await Promise.all(
+        [401, 500].map((status) =>
+          run(
+            {},
+            {
+              repo: github(),
+              github: () => Effect.fail(new GitHubApiError({ status, message: echo })),
+            },
+            options,
+          ),
+        ),
+      )
+      const labels = await run(
+        {},
+        {
+          repo: github(),
+          github: (p) =>
+            Effect.succeed({
+              url: "https://github.com/acme/infra/pull/7",
+              number: 7,
+              branch: p.headBranch,
+              labelsRefused: echo,
+            }),
+        },
+        options,
+      )
+      const push = await run(
+        {},
+        {
+          repo: github(),
+          push: () =>
+            Effect.fail(
+              new GitError({
+                command: "git push -u origin add-vpc",
+                stderr: `remote: ${echo}\nfatal: unable to access 'https://github.com/acme/infra.git/'`,
+                exitCode: 128,
+              }),
+            ),
+        },
+        options,
+      )
+      // The words echo the token the run sent.
+      expect(push.pushes.map((p) => p.token)).toEqual([SECRET])
+      expect(lookups.map((r) => r.lookups.map((l) => l.token))).toEqual([
+        [SECRET],
+        [SECRET],
+        [SECRET],
+        [SECRET],
+      ])
+      for (const result of [...lookups, notFound, adopted, ...creates, labels, push])
+        expect(shown(result)).not.toContain(SECRET)
+      expect(adopted.outputs.PR_ID).toBe("20")
+      // Each still says what went wrong.
+      for (const result of [...lookups, notFound, ...creates, push])
+        expect(result.failure ?? result.warnings[0]).toBeString()
+      expect(notFound.warnings).toEqual([
+        expect.stringContaining("Runbooks found no pull request open from add-vpc in acme/infra"),
+      ])
+      expect(labels.logs).toContainEqual(
+        expect.stringContaining("Warning: PR #7 was created but labels could not be applied:"),
+      )
+      expect(push.failure).toContain("fatal: unable to access 'https://github.com/acme/infra.git/'")
+    })
   })
 
   it("opens the pull request and says so when GitHub refuses its labels", async () => {
