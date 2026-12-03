@@ -24,6 +24,7 @@ import {
   Layer,
   Option,
   Random,
+  Redacted,
   Result,
   Schema,
   Scope,
@@ -57,7 +58,7 @@ import {
 import type { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
 import type { GitClient } from "@runbooks/core/services/GitClient"
 import { errorMessage } from "@runbooks/core/errors/message"
-import { redactSecrets, secretValues } from "@runbooks/core/domain/vcs/redact"
+import { secretValues } from "@runbooks/core/domain/vcs/redact"
 import { markedInvisible } from "@runbooks/core/document/invisible"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { NoSavedSessions } from "@runbooks/core/sessionStore"
@@ -132,8 +133,6 @@ export interface CaseSession {
   readonly session: SessionId
   /** The session's `generated/` folder, where a file assertion's relative path resolves. */
   readonly generated: string
-  /** The environment the session's blocks read: the one its engine started with, the test case's `env` on top. */
-  readonly environment: Readonly<Record<string, string>>
 }
 
 /**
@@ -278,13 +277,9 @@ function waitingFor(blocker: Blocker): string {
 
 /**
  * What a block's status says it did, as a step's `actual`. `errors` are its
- * configuration's (`Session.configErrors`); `secrets` are the session's.
+ * configuration's (`Session.configErrors`).
  */
-function endedAs(
-  view: BlockView,
-  errors: ReadonlyArray<string>,
-  secrets: Session["secrets"],
-): Ended {
+function endedAs(view: BlockView, errors: ReadonlyArray<string>): Ended {
   const { status } = view
   if (status === undefined)
     return errors.length > 0
@@ -322,7 +317,7 @@ function endedAs(
             view,
           }
         case "CredentialError":
-          return { actual: "fail", message: credentialFailure(error, secrets), view }
+          return { actual: "fail", message: credentialFailure(error), view }
         case "TaskBlocked":
           return { actual: "blocked", message: `Waiting for ${error.by.join(", ")}`, view }
         // Its message follows the prop's name, as the window says it.
@@ -343,12 +338,8 @@ function endedAs(
  * outputs it reads), each value it reads is filled, its own form is, and
  * it shows. Otherwise what its status says keeps it from starting.
  */
-function readiness(
-  view: BlockView,
-  errors: ReadonlyArray<string>,
-  secrets: Session["secrets"],
-): Ended {
-  return view.actions.includes("run") ? { actual: "ready", view } : endedAs(view, errors, secrets)
+function readiness(view: BlockView, errors: ReadonlyArray<string>): Ended {
+  return view.actions.includes("run") ? { actual: "ready", view } : endedAs(view, errors)
 }
 
 /**
@@ -394,8 +385,6 @@ interface Session {
   readonly invalidInputs: InvalidInputs
   /** Each block the test case's `inputs` name, given a value or left empty. */
   readonly named: ReadonlySet<BlockId>
-  /** The values of CaseSession's environment that no credential error a step quotes shows (`secretValues`). */
-  readonly secrets: ReadonlyArray<string>
 }
 
 /**
@@ -483,11 +472,7 @@ const settleCredential = (s: Session, block: BlockId, millis: number) =>
  * bound, a block still looking for a login or checking one it found says
  * which, and the bound.
  */
-function credentialEnded(
-  { view, why }: Settled,
-  errors: ReadonlyArray<string>,
-  secrets: Session["secrets"],
-): Ended {
+function credentialEnded({ view, why }: Settled, errors: ReadonlyArray<string>): Ended {
   const state = view.credential?._tag
   const doing =
     why !== "timedOut"
@@ -497,7 +482,7 @@ function credentialEnded(
         : state === "Confirming"
           ? "confirming the login it found"
           : undefined
-  if (doing === undefined) return endedAs(view, errors, secrets)
+  if (doing === undefined) return endedAs(view, errors)
   return {
     actual: "running",
     message: `The block was still ${doing} at the end of the step's ${CREDENTIAL_WAIT_MILLIS / 1000}-second wait.`,
@@ -527,17 +512,15 @@ type CredentialFailure = Extract<
 >
 
 /**
- * A credential block's error, as a step's message. The engine redacts the
- * secrets of the environment the block's provider runs with
- * (credentials.ts, `shownWords`); a step's message redacts every secret of
- * the case's environment too, as other sign-in blocks' variables, since a
- * run's CI log is often public. A report is read in a
- * terminal, so each invisible character is marked (`markedInvisible`): a
+ * A credential block's error, as a step's message: the engine has
+ * redacted every secret of the case's environment from it before it cut
+ * it (`EngineOptions.secrets`, `engineFor`). A report is read in a terminal,
+ * so each invisible character is marked (`markedInvisible`): a
  * signed-out block's last error comes from its state, which the engine
  * does not mark.
  */
-function credentialFailure(error: CredentialFailure, secrets: Session["secrets"]): string {
-  return markedInvisible(redactSecrets(`${error.kind}: ${error.message}`, secrets))
+function credentialFailure(error: CredentialFailure): string {
+  return markedInvisible(`${error.kind}: ${error.message}`)
 }
 
 /**
@@ -562,11 +545,11 @@ function signedIn(ended: Ended, expect: ExpectedStatus): Ended {
  * `skip`. A login it found and passed over, as one its provider refused,
  * counts as none; the step's message says why it was passed over.
  */
-function noLogin(view: BlockView, secrets: Session["secrets"]): Ended {
+function noLogin(view: BlockView): Ended {
   const state = view.credential
   const why =
     state?._tag === "SignedOut" && state.lastError !== undefined
-      ? ` ${credentialFailure(state.lastError, secrets)}`
+      ? ` ${credentialFailure(state.lastError)}`
       : ""
   return { actual: "skip", message: `No login was found to sign in with.${why}`, view }
 }
@@ -599,25 +582,22 @@ const runBlock = (
         if (after?._tag === "SignedOut" && after.lastError !== undefined)
           return {
             actual: "fail",
-            message: credentialFailure(after.lastError, s.secrets),
+            message: credentialFailure(after.lastError),
             view: checked.view,
           } satisfies Ended
-        return signedIn(credentialEnded(checked, errors, s.secrets), expect)
+        return signedIn(credentialEnded(checked, errors), expect)
       }
       // As today's runner: with no login to find, the step is skipped.
-      if (state === "SignedOut") return noLogin(looked.view, s.secrets)
-      return signedIn(credentialEnded(looked, errors, s.secrets), expect)
+      if (state === "SignedOut") return noLogin(looked.view)
+      return signedIn(credentialEnded(looked, errors), expect)
     }
     if (expect === "skip") return { actual: "skip" } satisfies Ended
     if (target?.kind === "display" || node?.class === "display")
-      return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors, s.secrets)
+      return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors)
     // An external block never runs: its step, which expects blocked or ready, reads it.
     if (target?.kind === "external") {
       const shows = node?.class === "task" ? yield* showing(s, node, block, expect) : undefined
-      return (
-        shows ??
-        readiness(yield* s.client.GetBlock({ session: s.session, block }), errors, s.secrets)
-      )
+      return shows ?? readiness(yield* s.client.GetBlock({ session: s.session, block }), errors)
     }
     if (step.set_outputs !== undefined) {
       const fieldOf = fieldOfOutput(s.registry, node)
@@ -665,7 +645,7 @@ const runBlock = (
               : `The ${result.origin} may not run it: ${result.reason}.`,
         }
       case "Submitted":
-        return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors, s.secrets)
+        return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors)
       case "AwaitingApproval":
         return { actual: "fail", message: "The run waits for an approval no one can give." }
       // The block asks what to do with its folder, and the step says nothing: nothing is deleted unasked.
@@ -682,11 +662,7 @@ const runBlock = (
           case "Misconfigured":
             return { actual: "config_error", message: errors[0], view }
           case "Blocked":
-            return endedAs(
-              { ...view, status: { _tag: "Blocked", by: reason.by } },
-              errors,
-              s.secrets,
-            )
+            return endedAs({ ...view, status: { _tag: "Blocked", by: reason.by } }, errors)
           case "NeedsInput":
             return { actual: "fail", message: `Needs input: ${reason.fields.join(", ")}`, view }
           case "NeedsReview":
@@ -699,7 +675,7 @@ const runBlock = (
             return { actual: "fail", message: "The block is already running.", view }
           // It passed, as a Finish with no final check does, and has nothing more to run.
           case "AlreadyDone":
-            return endedAs(view, errors, s.secrets)
+            return endedAs(view, errors)
           // It hid after `showing` looked: as the app's, its button went before a click reached it.
           case "Hidden":
             return { actual: "hidden", message: "The block is hidden.", view }
@@ -720,7 +696,7 @@ const runBlock = (
       }
       case "Started": {
         const { view, why } = yield* settle(s, block, s.timeout)
-        const ended = endedAs(view, errors, s.secrets)
+        const ended = endedAs(view, errors)
         if (why === "timedOut")
           return {
             ...ended,
@@ -1153,6 +1129,9 @@ const engineFor = <R extends Registry>(
     workingFolders: path.join(folder, "working"),
     stateFolders: path.join(folder, "state"),
     processEnvironment: environment,
+    // A run's CI log is often public: the engine takes every secret of the case's environment out
+    // of a provider's words, before it cuts them, other sign-in blocks' variables among them.
+    secrets: secretValues(environment).map((value) => Redacted.make(value)),
     // As today's runner: the test file's `timeout` setting, which `settle` keeps, limits every step.
     blockTimeLimits: "ignore",
     // As today's runner: a test's inputs reach each block that reads them, with no Submit.
@@ -1262,7 +1241,6 @@ const openInProcess =
         client: caseClientOf(client),
         session,
         generated: path.join(folder, "working", session, "generated"),
-        environment,
       })
     })
 
@@ -1290,7 +1268,7 @@ export const runCase = <R extends Registry, E, Q>(
     if (Result.isFailure(env)) return yield* failedCase(test.name, started, env.failure)
     const opened = yield* open(env.success, envPrefixesOf(test))
     if (Result.isFailure(opened)) return yield* failedCase(test.name, started, opened.failure)
-    const { client, session, generated, environment } = opened.success
+    const { client, session, generated } = opened.success
     const configErrors = new Map(
       (yield* client.GetDocument({ session })).blocks.flatMap((block) =>
         block._tag === "Misconfigured"
@@ -1331,7 +1309,6 @@ export const runCase = <R extends Registry, E, Q>(
       named: new Set(
         Object.keys(test.inputs ?? {}).map((key) => toBlockId(key.slice(0, key.indexOf(".")))),
       ),
-      secrets: secretValues(environment),
     }
 
     const implicit = test.steps === undefined || test.steps === null || test.steps.length === 0

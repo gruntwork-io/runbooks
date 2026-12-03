@@ -13,6 +13,7 @@ import {
   Layer,
   Option,
   Random,
+  Redacted,
   Ref,
   Schema,
   Scope,
@@ -296,6 +297,14 @@ export interface EngineOptions<R extends Registry> {
    * the registry declares and the reserved ones.
    */
   readonly processEnvironment: Readonly<Record<string, string>>
+  /**
+   * Values taken out of every credential provider's words, as
+   * `[REDACTED]`, before they are cut, beside the secrets of the
+   * environment the provider runs with. `runbooks test` gives the secrets
+   * of a test case's whole environment, other credential blocks' variables
+   * among them, since a run's CI log is often public. Absent: none.
+   */
+  readonly secrets?: ReadonlyArray<Redacted.Redacted<string>>
   /**
    * What the entry point sets, or unsets, over `processEnvironment` after
    * the engine starts, and its reads of PATH for the runs that ask for one
@@ -736,6 +745,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             stateFolder: path.join(stateFolders, id),
             providerEnvironment: (envNames) =>
               providerEnvironment(base, options.processEnvironment, envNames),
+            secrets: options.secrets ?? [],
             network,
             rereadTrust,
             agents,

@@ -19,7 +19,7 @@ import {
 import os from "node:os"
 import path from "node:path"
 import { Clock, Deferred, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
-import { endWithExitCode, TaskFailed } from "@runbooks/blocks-core/contract"
+import { CredentialError, endWithExitCode, TaskFailed } from "@runbooks/blocks-core/contract"
 import { defineTask, type TaskEvent } from "@runbooks/blocks-core/contract"
 import { blocksOf, isAlias, type Registry } from "@runbooks/blocks-core/registry"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
@@ -1836,7 +1836,7 @@ tests:
             "Expected success, got skip: No login was found to sign in with. accessDenied: The key [REDACTED] is not one the cloud knows.",
         },
         {
-          // The engine redacts only what the cloud's provider runs with; a CI log takes out every secret of the case.
+          // The cloud's provider doesn't run with it: runbooks test gives the engine every secret of the case.
           ends: "signed out, quoting a value another sign-in block's variable holds",
           name: "GITHUB_TOKEN, which GitLogin reads and the cloud's provider doesn't get",
           refuse: {
@@ -1906,6 +1906,131 @@ tests:
         expect(run.message).toBe(
           "Expected success, got skip: No login was found to sign in with. accessDenied: The cloud refused [REDACTED] (session sess-07) for account acct-123456789012 in us-east-1, with /opt/cloud/bin/cloud and /home/runner/.cloud.",
         )
+      })
+    })
+
+    // Review of #1773, round 3: the engine cut a megabyte to a page before
+    // the test CLI took out GITHUB_TOKEN's value, which the cloud's provider
+    // doesn't run with, so a value the cut fell inside kept its head; and a
+    // run's failure quoted that value whole.
+    describe("whose provider's words quote a secret of the test's environment that its provider doesn't run with", () => {
+      // No other text the run prints starts as it does: the fake login is fake-key@example.com.
+      const OTHER = "zqxw-fake-other-secret-0042"
+      /** Each start of OTHER 4 characters or longer: one in a message is a part of the value left. */
+      const heads = Array.from({ length: OTHER.length - 3 }, (_, at) => OTHER.slice(0, at + 4))
+      const leaksIn = (text: string) => heads.some((head) => text.includes(head))
+      const pad = "b".repeat(1_000_000)
+      /** The cloud's provider, with `change` made to each provider it opens. */
+      const changed = (
+        change: (
+          provider: Effect.Success<ReturnType<CredentialProviders["Service"]["open"]>>,
+          config: Parameters<CredentialProviders["Service"]["open"]>[1],
+        ) => Effect.Success<ReturnType<CredentialProviders["Service"]["open"]>>,
+      ) =>
+        Layer.effect(
+          CredentialProviders,
+          Effect.gen(function* () {
+            const providers = yield* CredentialProviders
+            return CredentialProviders.of({
+              open: (name, config) =>
+                Effect.map(providers.open(name, config), (provider) => change(provider, config)),
+            })
+          }),
+        ).pipe(Layer.provide(fakeCredentialProviders({ cloud })))
+
+      it("prints no part of it in a step's message wherever the page's cut falls in it", async () => {
+        // The cut falls near 1,938: the value starts at each place from 1,900 to 1,960.
+        const places = Array.from({ length: 61 }, (_, at) => 1_900 + at)
+        runbook(
+          CLOUD,
+          [
+            "version: 1",
+            "tests:",
+            ...places.flatMap((at) => [
+              `  - name: at ${at}`,
+              "    env:",
+              `      GITHUB_TOKEN: ${OTHER}`,
+              `      REFUSED_AT: "${at}"`,
+              "    steps:",
+              "      - block: cloud",
+              "        expect: skip",
+            ]),
+          ].join("\n"),
+        )
+        // Each case's provider refuses with the value at the place its REFUSED_AT names.
+        const refusing = changed((provider, config) => {
+          const at = config.environment.get("REFUSED_AT")
+          const words = `${"a".repeat(Number(at === undefined ? 0 : Redacted.value(at)))}${OTHER}${pad}`
+          return {
+            ...provider,
+            detect: () =>
+              Effect.fail(new CredentialError({ kind: "accessDenied", message: words })),
+          }
+        })
+        const { stdout } = await runCliForTest(["test", "rb", "--output", "json"], {
+          registry: REGISTRY,
+          cwd: folder.path,
+          credentialProviders: refusing,
+        })
+        const tests = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests
+        expect(tests.map((test) => test.name)).toEqual(places.map((at) => `at ${at}`))
+        expect(
+          tests.flatMap((test) => (leaksIn(test.steps[0]?.message ?? "") ? [test.name] : [])),
+        ).toEqual([])
+        // Taken out, not only cut off: placed first, it is redacted whole inside the page.
+        expect(tests[0]!.steps[0]!.message).toContain(`${"a".repeat(1_900)}[REDACTED]b`)
+        expect(leaksIn(stdout)).toBe(false)
+      })
+
+      it("prints no part of it in the message of a run its sign-in block could not give its credentials", async () => {
+        runbook(
+          CLOUD,
+          [
+            "version: 1",
+            "tests:",
+            "  - name: deploys",
+            "    env:",
+            "      CLOUD_TOKEN: fake-key-0001",
+            `      GITHUB_TOKEN: ${OTHER}`,
+            "    steps:",
+            "      - block: cloud",
+            "      - block: deploy",
+          ].join("\n"),
+        )
+        const words = `The cloud refused ${OTHER} ${pad}`
+        // The env the block signs in with, then the run's, which fails.
+        let envCalls = 0
+        const failing = changed((provider) => ({
+          ...provider,
+          env: Effect.suspend(() =>
+            (envCalls += 1) === 1
+              ? provider.env
+              : Effect.fail(new CredentialError({ kind: "network", message: words })),
+          ),
+        }))
+        const run = (args: ReadonlyArray<string>) =>
+          runCliForTest(["test", "rb", ...args], {
+            registry: REGISTRY,
+            cwd: folder.path,
+            credentialProviders: failing,
+          })
+        const json = await run(["--output", "json"])
+        envCalls = 0
+        const text = await run(["--verbose"])
+        const [test] = decodeReport(JSON.parse(json.stdout)).runbooks[0]!.tests
+        expect(test!.steps.map((step) => [step.block, step.actual])).toEqual([
+          ["cloud", "success"],
+          ["deploy", "fail"],
+        ])
+        expect(test!.steps[1]!.message).toStartWith(
+          "Expected success, got fail: cloud could not give the run its credentials: The cloud refused [REDACTED] b",
+        )
+        expect([json.stdout, json.stderr, text.stdout, text.stderr].map(leaksIn)).toEqual([
+          false,
+          false,
+          false,
+          false,
+        ])
       })
     })
 

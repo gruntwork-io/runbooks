@@ -30,9 +30,10 @@
  * - Every move goes through `move`, which refuses one `TRANSITIONS` does
  *   not list and keeps the credential store to its rule: it holds a
  *   block's values exactly while the block is Ready. It redacts the
- *   secrets of the provider's environment from the provider's words in
- *   the state, then cuts them (`providerWordsIn`), so every client gets
- *   the same bounded text with no secret in it.
+ *   secrets of the provider's environment, and those the entry point
+ *   gives (`CredentialHost.secrets`), from the provider's words in the
+ *   state, then cuts them (`providerWordsIn`), so every client gets the
+ *   same bounded text with no secret in it.
  * - A person or agent moves the block with an action (`act`). `TAKEN_IN`
  *   says which states take which action; anything else is NotAllowed, and
  *   a method, level or target the state does not offer is NotOffered.
@@ -212,6 +213,8 @@ export interface CredentialHost {
   readonly stateFolder: string
   /** What a provider runs with, for a block that declares `envNames` (`providerEnvironment`). */
   readonly environment: (envNames: ReadonlyArray<string>) => ProviderConfig["environment"]
+  /** Values taken out of every provider's words, beside the secrets of the environment it runs with (`EngineOptions.secrets`). */
+  readonly secrets: ReadonlyArray<Redacted.Redacted<string>>
   readonly store: CredentialStore
   /** The CA bundle and proxy a provider opens with now: main's file of what it trusts, and the settings' proxy. */
   readonly network: Effect.Effect<ProviderNetwork>
@@ -826,16 +829,22 @@ export function makeCredentials(
     return credential.request
   }
 
-  /** The values of secrets' names (`secretValues`) in the environment the block's provider runs with. */
-  const secretsOf = (credential: Credential): ReadonlyArray<string> =>
-    secretValues(
+  /**
+   * The values taken out of the block's provider's words: those of secrets'
+   * names (`secretValues`) in the environment the provider runs with, and
+   * the entry point's (`CredentialHost.secrets`).
+   */
+  const secretsOf = (credential: Credential): ReadonlyArray<string> => [
+    ...secretValues(
       Object.fromEntries(
         Array.from(host.environment(credential.slot.block.envNames), ([name, value]) => [
           name,
           Redacted.value(value),
         ]),
       ),
-    )
+    ),
+    ...host.secrets.map((secret) => Redacted.value(secret)),
+  ]
 
   /** The one place a block's state changes, and where the provider's words in it are made fit to show. */
   const move = (credential: Credential, moved: Move, emit: (event: EngineEvent) => void) => {
