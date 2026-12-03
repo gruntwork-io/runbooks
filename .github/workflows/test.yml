@@ -198,8 +198,8 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Build Electron app
-        run: just build
+      - name: Build the rebuilt app
+        run: just app-build
 
   test-plugins:
     name: Plugin Binaries
