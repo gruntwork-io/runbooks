@@ -649,6 +649,8 @@ With `-v`, the runner prints each block's log to stderr as the block writes it, 
 rb/runbook.mdx deploy | deploying
 ```
 
+Each line is the script's output as the script printed it: Runbooks hides secrets in its own messages, not in a script's output, so a script that echoes a sensitive input or a credential's token shows it here, as it does in the window and to an agent. See [Sensitive outputs](/authoring/inputs-and-outputs/#sensitive-outputs).
+
 A block's log keeps its latest run's newest lines: at most 10,000 lines, and at most 2,097,152 characters (2 MiB of ASCII text), whichever it reaches first. So it keeps about 2,100 lines of 1,000 characters. If a script writes more than that in a quarter of a second, or faster than the runner prints, the runner can miss lines, and reads them from the block. Where the block no longer has them, it prints one line in their place that says how many:
 
 ```text
