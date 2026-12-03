@@ -688,6 +688,26 @@ describe("a block's preview", () => {
     )
   })
 
+  it("renders from nothing a block with no id that asks for another render than the block with no id at its place before", async () => {
+    const gate = Latch.makeUnsafe(true)
+    await withPreviews(
+      snippet('file="x.txt"', "XXX"),
+      () =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* rb.previewOnce(0, isRendered("XXX"))
+          yield* gate.close
+          // It may be another block: what it shows is never the one before's.
+          expect(yield* rb.reload(snippet('file="x.txt"', "ZZZ"))).toEqual({ _tag: "Reloaded" })
+          expect(yield* rb.preview(0)).toEqual({ _tag: "Rendering", file: "x.txt" })
+          yield* gate.open
+          expect(yield* rb.previewOnce(0, isRendered("ZZZ"))).toEqual(rendered("x.txt", "ZZZ"))
+        }),
+      heldBy(gate),
+    )
+  })
+
   it("renders nothing again for a block a reload keeps in place or moves, when it asks for what it asked", async () => {
     const a = snippet('id="a" file="a.txt"', "AAA")
     const b = snippet('id="b" file="b.txt"', "BBB")

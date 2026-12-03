@@ -3714,6 +3714,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     }
   }
 
+  /** What `previewAsked` keys a preview's request by. */
+  const previewKeyOf = (request: PreviewRequest): string => JSON.stringify(request)
+
   /**
    * The previews whose render starts over, in the caller's step: each whose
    * request (`previewOf`) changed since it last asked, and each with a
@@ -3735,7 +3738,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         else previews.set(node.index, now)
         return []
       }
-      const key = JSON.stringify(now.request)
+      const key = previewKeyOf(now.request)
       if (key === previewAsked.get(node.index)?.key) return []
       previewAsked.set(node.index, { key, request: now.request, ended: false })
       const before = previews.get(node.index)
@@ -5083,7 +5086,18 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           // Each block's preview, the render it asked for and when its last render
           // started go with it to its new place. A render that has not ended, or
           // not started, was asked for a place: a block that leaves it asks again.
-          // A block with no id is not followed, and renders from nothing.
+          // A block with no id is not followed: it keeps what its place had only
+          // when the block there before had no id either, and it asks for the
+          // same render, which only the new document says (below).
+          const unnamed = new Map(
+            document.blocks.flatMap((node) => {
+              const asked = previewAsked.get(node.index)
+              const shown = previews.get(node.index)
+              return node.id === undefined && asked !== undefined && shown !== undefined
+                ? [[node.index, { asked, shown, started: previewStarts.get(node.index) }] as const]
+                : []
+            }),
+          )
           const stay = new Set(
             nextSlots.flatMap((slot) =>
               before.get(slot.id)?.index === slot.index ? [slot.index] : [],
@@ -5134,6 +5148,20 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               logFields(slot, fieldViews(form, formSourcesOf(slot.index)), emit)
           }
           refreshOnDisk(emit)
+          // Each block with no id that asks for the render its place's had (`unnamed`).
+          for (const node of document.blocks) {
+            const was = node.id === undefined ? unnamed.get(node.index) : undefined
+            const now = was === undefined ? undefined : previewOf(node)
+            if (
+              was === undefined ||
+              now?._tag !== "Render" ||
+              previewKeyOf(now.request) !== was.asked.key
+            )
+              continue
+            previews.set(node.index, was.shown)
+            previewAsked.set(node.index, was.asked)
+            if (was.started !== undefined) previewStarts.set(node.index, was.started)
+          }
           return stopped
         })
         yield* stopping
