@@ -1333,6 +1333,7 @@ describe("the divider's saves", () => {
   }
   const reset = ({ divider }: Laid) => fireEvent.doubleClick(divider)
   const arrowRight = ({ divider }: Laid) => fireEvent.keyDown(divider, { key: "ArrowRight" })
+  const arrowLeft = ({ divider }: Laid) => fireEvent.keyDown(divider, { key: "ArrowLeft" })
 
   // The engine answers the saves in flight newest first, as it did in CI
   // run 47044400205: it applied a width saved before a reset after the reset.
@@ -1377,6 +1378,31 @@ describe("the divider's saves", () => {
     await engine.settle(laid.main, "oldest", "refused")
     expect(engine.holds()).toBe(450)
     expect(laid.shownWidth()).toBe("450px")
+  })
+
+  it("shows the width asked for last while it is out, though an answer before it was for the same width", async () => {
+    const engine = settingsEngine(600)
+    const laid = await laidOut(engine.given, 600)
+    arrowRight(laid)
+    arrowRight(laid)
+    arrowLeft(laid)
+    expect(laid.shownWidth()).toBe("616px")
+    await engine.settle(laid.main, "oldest")
+    expect(laid.shownWidth()).toBe("616px")
+    // The first answer was for 616 too, and left the third ask's 616 held,
+    // so the engine's 632 doesn't show while that ask is out.
+    await engine.settle(laid.main, "oldest")
+    expect(engine.holds()).toBe(632)
+    expect(engine.asked()).toEqual([616])
+    expect(laid.shownWidth()).toBe("616px")
+    await engine.settle(laid.main, "oldest")
+    expect(laid.changes()).toEqual([
+      { runbookWidth: 616 },
+      { runbookWidth: 632 },
+      { runbookWidth: 616 },
+    ])
+    expect(engine.holds()).toBe(616)
+    expect(laid.shownWidth()).toBe("616px")
   })
 
   it("shows what the engine holds once it answered, though that is the width the window showed before it asked", async () => {
