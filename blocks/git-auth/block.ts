@@ -51,7 +51,9 @@ import {
   type OutputDecls,
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
+import { cutText } from "@runbooks/core/cut-text"
 import { methodTab } from "@runbooks/core/credential/methodTab"
+import { INVISIBLE_CHARACTER } from "@runbooks/core/document/invisible"
 import { parseValueTemplate } from "@runbooks/core/document/valueTemplate"
 import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
 import { ENV_PREFIX_PATTERN } from "@runbooks/core/domain/env-prefix"
@@ -275,6 +277,27 @@ const httpsPinIssues = (
 const SHOWN_VALUE_CHARS = 40
 
 /**
+ * A value `provider` refuses, as its error quotes it: in double quotes,
+ * cut at SHOWN_VALUE_CHARS on a character's boundary (`cutText`), and
+ * each invisible character written as its escape, `\u202e`, so none can
+ * hide in the message or reorder it. `provider` names a provider: it
+ * holds no secret.
+ */
+const shownValue = (value: string): string =>
+  Array.from(
+    JSON.stringify(
+      value.length > SHOWN_VALUE_CHARS ? `${cutText(value, SHOWN_VALUE_CHARS)}…` : value,
+    ),
+    (character) =>
+      INVISIBLE_CHARACTER.test(character)
+        ? character
+            .split("")
+            .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`)
+            .join("")
+        : character,
+  ).join("")
+
+/**
  * Whether `text` is one value and nothing else, `{{ .inputs.GitProvider }}`
  * or `{{ .outputs.<block>.<key> }}`, as the value grammar reads it
  * (`parseValueTemplate`). The fill leaves any other action as written, a
@@ -301,9 +324,7 @@ const isOneValue = (text: string): boolean => {
 const Provider = Schema.String.check(
   Schema.makeFilter((provider: string) => {
     if (isGitProvider(provider) || isOneValue(provider)) return undefined
-    const shown =
-      provider.length > SHOWN_VALUE_CHARS ? `${provider.slice(0, SHOWN_VALUE_CHARS)}…` : provider
-    const named = `it names ${JSON.stringify(shown)}, which is no provider: "github" or "gitlab"`
+    const named = `it names ${shownValue(provider)}, which is no provider: "github" or "gitlab"`
     return provider.includes("{{")
       ? `${named}, nor one value alone, such as {{ .inputs.GitProvider }}`
       : named

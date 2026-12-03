@@ -891,6 +891,45 @@ describe("GitAuth's provider from a value", () => {
     })
   })
 
+  // Review of #1768, round 2, findings 2 and 3.
+  it("cuts the value it names on a character's boundary, and writes each invisible character as its escape", () => {
+    const messageOf = (answer: string) => {
+      const result = filledWith(answer)
+      return result._tag === "Failure" ? result.failure.message : ""
+    }
+    // U+1F600 takes characters 40 and 41: the cut keeps neither half.
+    expect(messageOf(`${"x".repeat(39)}\u{1F600}`)).toBe(
+      `it names "${"x".repeat(39)}…", which is no provider: "github" or "gitlab"`,
+    )
+    expect(messageOf("\u202egithub\u200b\u0085")).toBe(
+      'it names "\\u202egithub\\u200b\\u0085", which is no provider: "github" or "gitlab"',
+    )
+    expect(messageOf("\u{E0067}ithub")).toBe(
+      'it names "\\udb40\\udc67ithub", which is no provider: "github" or "gitlab"',
+    )
+  })
+
+  // Review of #1768, round 2, finding 4: an output reference, as an input one.
+  it("reads an output as it reads an input: `{{ .outputs.<block>.<key> }}`, filled, pins the provider it names", () => {
+    const fromOutput = (value: string | undefined) =>
+      fillProps(gitAuth.props, props({ ...READS, provider: "{{ .outputs.mint.provider }}" }), {
+        input: () => undefined,
+        output: (block, key) =>
+          block === BlockId.make("mint") && key === "provider" ? value : undefined,
+      })
+    const gitlab = fromOutput("gitlab")
+    if (gitlab._tag !== "Success") throw new Error(gitlab.failure.message)
+    expect(request(gitlab.success.value)).toMatchObject({ pins: { provider: "gitlab" } })
+    expect(fromOutput(undefined)).toMatchObject({
+      _tag: "Success",
+      success: { missing: [{ prop: "provider", written: "{{ .outputs.mint.provider }}" }] },
+    })
+    expect(fromOutput("bitbucket")).toMatchObject({
+      _tag: "Failure",
+      failure: { prop: "provider", message: expect.stringContaining('it names "bitbucket"') },
+    })
+  })
+
   // Review of #1768, finding 2: `{{x}}` filled in passed as a provider
   // still to come, and the block pinned none.
   it("resolving to a value that itself holds {{ }}, refuses it at provider, naming it", () => {
