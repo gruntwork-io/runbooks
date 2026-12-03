@@ -890,7 +890,7 @@ class Parse {
       )
     } else {
       const noun = block.runbookFileNoun === undefined ? {} : { noun: block.runbookFileNoun }
-      for (const file of block.runbookFiles(props.success)) {
+      for (const file of blockFiles(block, props.success)) {
         const prop = [...written].find(([, value]) => value.value === file)?.[0]
         const at = prop === undefined ? undefined : written.get(prop)
         this.named.push({
@@ -1523,6 +1523,19 @@ const isBlockElement = (node: MdxNode): boolean =>
  * inside a block written in it, as today's TemplateInline takes its
  * template: its text as written, and where it is.
  */
+/**
+ * The files `block` names with these props: those `runbookFiles` names,
+ * then each of its scripts' files (`TaskBlock.scripts`) not among them, so
+ * a script file is read, hashed and watched as one of its files whether or
+ * not `runbookFiles` names it.
+ */
+function blockFiles(block: AnyBlock, props: unknown): ReadonlyArray<RunbookPath> {
+  const named = block.runbookFiles(props)
+  const scripts = block.class === "task" ? (block.scripts?.(props) ?? []) : []
+  const files = scripts.flatMap((source) => (source._tag === "File" ? [source.path] : []))
+  return [...new Set([...named, ...files])]
+}
+
 function lastFence(node: MdxNode): { readonly value: string; readonly span: Span } | undefined {
   let last: { readonly value: string; readonly span: Span } | undefined
   for (const child of node.children ?? []) {

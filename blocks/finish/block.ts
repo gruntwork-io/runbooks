@@ -17,7 +17,6 @@ import {
   declaredOutputs,
   runScript,
   SCRIPT_FILE_NOUN,
-  scriptFiles,
   scriptInstruction,
   scriptLanguage,
   scriptProps,
@@ -78,7 +77,8 @@ export const finish = defineTask({
   props: FinishProps,
   children: { kind: "markdown", ownForm: false },
   references: { repository: "repository" },
-  runbookFiles: scriptFiles,
+  // Nothing besides its script file, which the engine reads through `scripts`.
+  runbookFiles: () => [],
   runbookFileNoun: SCRIPT_FILE_NOUN,
   scripts: (p: FinishProps): ReadonlyArray<ScriptSource<FinishProps>> => scriptSources(p),
   scriptLanguage: (_p, script) => scriptLanguage(script),
