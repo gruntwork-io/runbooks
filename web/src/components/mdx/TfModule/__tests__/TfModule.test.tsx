@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { useEffect } from "react"
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { sensitiveOutput } from "@/lib/outputValues"
 import { TestWrapper } from "@/test/test-utils"
+import { SessionHistoryContext } from "@/contexts/SessionHistoryContext.types"
 import { useRunbookContext, flattenInputs } from "@/contexts/useRunbook"
 import type { RunbookContextType } from "@/contexts/RunbookContext"
 import YAML from "yaml"
@@ -159,6 +161,13 @@ function Capture() {
 function FakeGoogleAuth({ id, scopes }: { id: string; scopes: readonly string[] }) {
   useComponentIdRegistry(id, "GoogleAuth", undefined, scopes)
   return null
+}
+
+/** A session whose history holds the value a prefilled template filled. */
+const RESUMED_HISTORY = {
+  saved: () => ({ values: { display_name: "aws-dev@example.com" }, submitted: false }),
+  record: () => {},
+  finish: () => {},
 }
 
 function renderBlock(
@@ -462,6 +471,48 @@ describe("TfModule", () => {
       ),
     ).toBeInTheDocument()
     expect(input("allow_external")).toBeChecked()
+  })
+
+  it("keeps following its output when the form resumes with the value it filled", async () => {
+    render(
+      <TestWrapper>
+        <SessionHistoryContext.Provider value={RESUMED_HISTORY}>
+          <Capture />
+          <FakeGoogleAuth id="workspace" scopes={[SCOPE]} />
+          <TfModule
+            id="group"
+            source="google-group"
+            template="templates/google-group-unit"
+            auth={{ google: "workspace" }}
+            prefilledVariables={{ display_name: "{{ .outputs.apply_group.email }}" }}
+          />
+        </SessionHistoryContext.Provider>
+      </TestWrapper>,
+    )
+    await waitFor(() => expect(input("display_name").value).toBe("aws-dev@example.com"))
+    act(() => ctx!.registerOutputs("apply-group", { email: "aws-dev@example.com" }))
+    act(() => ctx!.registerOutputs("apply-group", { email: "aws-prod@example.com" }))
+    await waitFor(() => expect(input("display_name").value).toBe("aws-prod@example.com"))
+  })
+
+  it("refuses to prefill from a sensitive output", async () => {
+    renderBlock(undefined, { display_name: "{{ .outputs.apply_group.token }}" })
+    await waitFor(() => expect(ctx).toBeDefined())
+    act(() => ctx!.registerOutputs("apply-group", { token: sensitiveOutput("s3cr3t") }))
+    expect(
+      await screen.findByText(
+        "prefilledVariables.display_name reads a sensitive output, which can't be prefilled.",
+      ),
+    ).toBeInTheDocument()
+    expect(input("display_name").value).toBe("")
+  })
+
+  it("drops the suffix from a full prefilled value once the suffix's inputs have values", async () => {
+    renderBlock(undefined, { group_name: "aws-dev@example.com" })
+    await waitFor(() => expect(input("group_name").value).toBe("aws-dev@example.com"))
+    fireEvent.change(input("domain"), { target: { value: "example.com" } })
+    fireEvent.blur(input("domain"))
+    await waitFor(() => expect(input("group_name").value).toBe("aws-dev"))
   })
 
   it("refuses prefilled values for inputs the module doesn't have", () => {

@@ -501,14 +501,10 @@ function TfModuleForm({
               value={prefilledVariables[variable.name]}
               current={values[variable.name]}
               fillable={holdsStartingValue(variable, values[variable.name])}
-              onFill={(value) => {
-                const held = withoutSuffix(
-                  formValue(variable, value),
-                  suffixFor(spec, variable, latest.current),
-                )
-                update({ [variable.name]: held })
-                return held
-              }}
+              held={(value) =>
+                withoutSuffix(formValue(variable, value), suffixFor(spec, variable, values))
+              }
+              onFill={(held) => update({ [variable.name]: held })}
             />
           ) : (
             variable.prefill && (
