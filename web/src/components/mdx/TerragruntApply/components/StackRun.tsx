@@ -3,6 +3,7 @@ import {
   Box,
   Check,
   ChevronRight,
+  CornerDownRight,
   CircleHelp,
   Layers,
   Loader2,
@@ -524,33 +525,44 @@ export function StackRun({ id, header, worktreePath, stack, auth }: StackRunProp
                   )}
                 </div>
               </div>
-              <div>
-                <ol className="m-0 flex list-none flex-col gap-2 p-0">
-                  {units.map((unit) => (
-                    <StackUnitRun
-                      key={unit.name}
-                      blockId={id}
-                      worktreePath={worktreePath}
-                      stack={stack}
-                      unit={unit}
-                      auth={auth}
-                      othersBusy={
-                        sequencing === "applying" || (busy && !summaries[unit.name]?.busy)
-                      }
-                      waitsOn={waitsOn(unit)}
-                      note={notes[unit.name]}
-                      register={register}
-                      onSummary={(summary) =>
-                        setSummaries((prev) => ({ ...prev, [unit.name]: summary }))
-                      }
-                      onPlanned={(o) => publish(unit.name, o)}
-                      onApplied={(o) => void onApplied(unit, o)}
-                    />
-                  ))}
-                </ol>
+              {/* Units in waves: each wave applies after the units named above it. */}
+              <div className="flex flex-col gap-2">
+                {waves(units).map(({ after, members }) => (
+                  <div key={members[0]!.name} className="flex flex-col gap-1.5">
+                    {after.length > 0 && (
+                      <p className="m-0 flex items-center gap-1 pl-1 text-xs text-muted-foreground">
+                        <CornerDownRight className="size-3.5" aria-hidden />
+                        after {after.join(", ")}
+                      </p>
+                    )}
+                    <ol className="m-0 flex list-none flex-col gap-2 p-0">
+                      {members.map((unit) => (
+                        <StackUnitRun
+                          key={unit.name}
+                          blockId={id}
+                          worktreePath={worktreePath}
+                          stack={stack}
+                          unit={unit}
+                          auth={auth}
+                          othersBusy={
+                            sequencing === "applying" || (busy && !summaries[unit.name]?.busy)
+                          }
+                          waitsOn={waitsOn(unit)}
+                          note={notes[unit.name]}
+                          register={register}
+                          onSummary={(summary) =>
+                            setSummaries((prev) => ({ ...prev, [unit.name]: summary }))
+                          }
+                          onPlanned={(o) => publish(unit.name, o)}
+                          onApplied={(o) => void onApplied(unit, o)}
+                        />
+                      ))}
+                    </ol>
+                  </div>
+                ))}
               </div>
               {withOutputs.length > 0 && (
-                <section className="space-y-2" aria-label="Outputs by unit">
+                <section className="flex flex-col gap-2" aria-label="Outputs by unit">
                   <h4 className="m-0 text-sm font-semibold text-foreground">Outputs</h4>
                   <div className="divide-y divide-border overflow-hidden rounded-md border border-border bg-card">
                     {withOutputs.map((u) => (
@@ -570,6 +582,32 @@ export function StackRun({ id, header, worktreePath, stack, auth }: StackRunProp
       )}
     </div>
   )
+}
+
+/**
+ * The units in waves, in the order they apply: a unit's wave is one after
+ * the latest wave of the units it depends on. Each wave names those units.
+ */
+export function waves(units: readonly StackUnit[]): { after: string[]; members: StackUnit[] }[] {
+  const level = new Map<string, number>()
+  const levelOf = (unit: StackUnit, seen: ReadonlySet<string> = new Set()): number => {
+    const known = level.get(unit.name)
+    if (known !== undefined) return known
+    const deps = units.filter((u) => unit.dependencies.includes(u.name) && !seen.has(u.name))
+    const found = Math.max(-1, ...deps.map((d) => levelOf(d, new Set([...seen, unit.name])))) + 1
+    level.set(unit.name, found)
+    return found
+  }
+  const result: { after: string[]; members: StackUnit[] }[] = []
+  for (const unit of units) {
+    const n = levelOf(unit)
+    const wave = (result[n] ??= { after: [], members: [] })
+    wave.members.push(unit)
+    for (const dep of unit.dependencies) {
+      if (units.some((u) => u.name === dep) && !wave.after.includes(dep)) wave.after.push(dep)
+    }
+  }
+  return result.filter((w) => w !== undefined && w.members.length > 0)
 }
 
 /** One ? that explains, on hover or focus, what the stack's buttons do. */
@@ -832,11 +870,6 @@ function StackUnitRun({
           </span>
           <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
             <span className="font-mono text-sm font-semibold text-foreground">{unit.name}</span>
-            {unit.dependencies.length > 0 && (
-              <span className="text-xs text-muted-foreground">
-                after {unit.dependencies.join(", ")}
-              </span>
-            )}
           </span>
         </button>
         <span className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
