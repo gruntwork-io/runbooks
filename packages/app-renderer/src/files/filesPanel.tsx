@@ -10,11 +10,12 @@
  *   files does whichever the layout calls for (`GeneratedFilesShown`), and
  *   its moves to a place in the runbook show the runbook first
  *   (`revealRunbook`).
- * - The divider drags the runbook's width, an arrow key moves it 16px, a
- *   click leaves it, and a double-click gives the layout's width back. The
- *   width is the engine's `Settings.runbookWidth`, asked for in turn
- *   (`Following.keepWidth`): the window shows the width it asked for until
- *   the engine answers, and keeps none.
+ * - The divider drags the runbook's width once a press moves past
+ *   `DRAG_THRESHOLD`, an arrow key moves it 16px, a click leaves it, and a
+ *   double-click gives the layout's width back. The width is the engine's
+ *   `Settings.runbookWidth`, asked for in turn (`Following.keepWidth`): the
+ *   window shows the width it asked for until the engine answers, and
+ *   keeps none.
  * - The panel shows the session's generated folder as the engine reads it
  *   (`GetGeneratedFiles`): its path, which a button copies, a tree of its
  *   files, folders collapsed at first, and each file's text.
@@ -69,7 +70,7 @@ import { FileCard, lineId } from "./fileCard.tsx"
 import { useUserScrolls } from "./userScrolls.ts"
 import { FileTree } from "./fileTree.tsx"
 import { filesInTreeOrder, type TreeNode, treeOf } from "./tree.ts"
-import { clampWidth, type Held, keyedWidth, shownWidth } from "./width.ts"
+import { clampWidth, DRAG_THRESHOLD, type Held, keyedWidth, shownWidth } from "./width.ts"
 
 /** Where the panel stands beside the runbook, as app.css's breakpoint has it. */
 const WIDE = "(width >= 1250px)"
@@ -226,7 +227,7 @@ function Divider({
         readonly x: number
         readonly pane: number
         readonly split: number
-        /** The width dragged to: absent until the pointer moves. */
+        /** The width dragged to: absent while the press is a click. */
         readonly width?: number
       }
     | undefined
@@ -238,8 +239,10 @@ function Divider({
   }
   const move = (event: PointerEvent<HTMLDivElement>) => {
     if (drag === undefined) return
-    if (event.clientX === drag.x && drag.width === undefined) return
-    const dragged = clampWidth(drag.pane + event.clientX - drag.x, drag.split)
+    const dx = event.clientX - drag.x
+    // A click until it moves past the threshold, then a drag, back within it too.
+    if (drag.width === undefined && Math.abs(dx) <= DRAG_THRESHOLD) return
+    const dragged = clampWidth(drag.pane + dx, drag.split)
     setDrag({ ...drag, width: dragged })
     onLive(dragged)
   }
@@ -248,7 +251,7 @@ function Divider({
     setDrag(undefined)
     if (event.currentTarget.hasPointerCapture(event.pointerId))
       event.currentTarget.releasePointerCapture(event.pointerId)
-    // A click without a move leaves the width as it was.
+    // A click leaves the width as it was.
     if (drag.width !== undefined) onSave(clampWidth(drag.pane + event.clientX - drag.x, drag.split))
   }
   // The browser took the pointer back: the width last dragged to is kept,

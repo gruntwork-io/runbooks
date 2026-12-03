@@ -1199,6 +1199,55 @@ describe("the divider beside the Files panel", () => {
   })
 })
 
+describe("the divider's presses", () => {
+  it("takes a press that moves 4px or less as a click: the divider stays, and nothing is saved", async () => {
+    const { down, move, up, cancel, changes, shownWidth } = await laidOut()
+    for (const jitter of [1, 2, -2, 4]) {
+      down(637)
+      move(637 + jitter)
+      expect(shownWidth()).toBeNull()
+      up(637 + jitter)
+    }
+    down(637)
+    move(639)
+    cancel()
+    await landed()
+    expect(shownWidth()).toBeNull()
+    expect(changes()).toEqual([])
+  })
+
+  it("saves only the reset of a double-click whose presses jitter", async () => {
+    const { down, move, up, divider, changes, shownWidth } = await laidOut()
+    down(637)
+    move(638)
+    up(638)
+    down(637)
+    move(635)
+    up(635)
+    fireEvent.doubleClick(divider)
+    expect(shownWidth()).toBeNull()
+    await landed()
+    expect(changes()).toEqual([{ runbookWidth: null }])
+  })
+
+  it("drags once a press moves past 4px, and keeps dragging back within it, saving once, on release", async () => {
+    const { down, move, up, changes, shownWidth } = await laidOut()
+    down(637)
+    move(641)
+    expect(shownWidth()).toBeNull()
+    move(642)
+    expect(shownWidth()).toBe("642px")
+    move(638)
+    expect(shownWidth()).toBe("638px")
+    await landed()
+    expect(changes()).toEqual([])
+    up(638)
+    expect(shownWidth()).toBe("638px")
+    await landed()
+    expect(changes()).toEqual([{ runbookWidth: 638 }])
+  })
+})
+
 /** The settings the engine holds with the runbook `width`, as main sends them. */
 const settingsWith = (width: number | null) => ({
   settings: { ...SETTINGS, runbookWidth: width },
