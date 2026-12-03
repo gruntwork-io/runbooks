@@ -17,7 +17,7 @@ import { configErrors, type RunbookDocument } from "./document.ts"
 import { fillProps } from "./fill.ts"
 import { ContentHash } from "./contentHash.ts"
 import type { FileFact } from "./files.ts"
-import { MAX_NESTING, parseMdx, splitFrontMatter } from "./mdx.ts"
+import { MAX_NESTING } from "./mdx.ts"
 import { parseRunbook, writtenProps } from "./parse.ts"
 
 const id = Schema.decodeSync(BlockId)
@@ -999,13 +999,12 @@ describe("parseRunbook", () => {
       expect(errors(listed(MAX_NESTING / 2)).map((error) => error.code)).toEqual(["tooDeep"])
     })
 
-    it("refuses a runbook nested deeper than the parser's own walks could go, without running out of stack", () => {
-      // Electron main ran out of stack on 500
-      // nested blockquotes. Under Bun the MDX parser reads 10000 nested
-      // elements, and the walks after it ran out of stack on them.
-      const source = inElements(10_000)
-      expect("tree" in parseMdx(splitFrontMatter(source).body)).toBe(true)
-      expect(brief(errors(source))).toEqual([["tooDeep", 3, TOO_DEEP]])
+    it("refuses a runbook nested deeper than any walk of its tree could go, without running out of stack", () => {
+      // A walk that takes a stack frame a level runs out of stack about
+      // 5,600 levels down under Node and Electron, and 11,000 to 22,000
+      // under Bun, by how far its JIT has compiled the walk. This is past
+      // all of them.
+      expect(brief(errors(inElements(30_000)))).toEqual([["tooDeep", 3, TOO_DEEP]])
     })
   })
 
