@@ -10,6 +10,7 @@ import { z } from "zod"
 import type { File } from "@/components/artifacts/code/FileTree"
 import type { ExecState, LogEntry } from "@/hooks/useApiExec"
 import { reviewAll, type FileChange, type ReviewedFiles } from "@/lib/fileReview"
+import { gitRemoteOwnerRepo, gitRemoteWebHost } from "@/lib/gitRemoteUrl"
 import { decodeOutputs, encodeOutputs } from "@/lib/outputValues"
 import type { TemplateOutputs } from "@/lib/templateUtils"
 import { createAppError } from "@/types/error"
@@ -115,8 +116,15 @@ export function parseSavedClone(payload: unknown): SavedClone | undefined {
 // ---------------------------------------------------------------------------
 
 const SavedPullRequestSchema = z.discriminatedUnion("status", [
-  /** The user set the request aside to open another */
-  z.object({ status: z.literal("none") }),
+  /**
+   * The user set the request aside to open another. The repository stays on
+   * the set-aside request's branch, so its URL and branch are kept.
+   */
+  z.object({
+    status: z.literal("none"),
+    prUrl: z.string().optional(),
+    branchName: z.string().optional(),
+  }),
   z.object({
     status: z.literal("created"),
     result: z.object({
@@ -135,6 +143,38 @@ export type SavedPullRequest = z.infer<typeof SavedPullRequestSchema>
 export function parseSavedPullRequest(payload: unknown): SavedPullRequest | undefined {
   const parsed = SavedPullRequestSchema.safeParse(payload)
   return parsed.success ? parsed.data : undefined
+}
+
+/**
+ * The branches pull request blocks in the session opened in the repository
+ * at `remoteUrl`, from their `pull-request` events: the runbook moved the
+ * repository to them, so a clone found on one hasn't been moved by hand.
+ */
+export function pullRequestBranches(payloads: unknown[], remoteUrl: string): string[] {
+  const repo = repositoryOf(remoteUrl)
+  if (!repo) return []
+  return payloads.flatMap((payload) => {
+    const request = parseSavedPullRequest(payload)
+    const opened =
+      request?.status === "created"
+        ? { url: request.result.prUrl, branch: request.result.branchName }
+        : request?.prUrl && request.branchName
+          ? { url: request.prUrl, branch: request.branchName }
+          : undefined
+    return opened && repositoryOf(opened.url) === repo ? [opened.branch] : []
+  })
+}
+
+/**
+ * A repository's web host and path, lowercased, from its clone URL (HTTPS or
+ * SSH, an SSH port dropped) or the URL of one of its pull or merge requests.
+ * Built from the shared remote parser, so it reads remotes as git does.
+ */
+export function repositoryOf(url: string): string | undefined {
+  const remote = url.trim().replace(/\/(?:-\/)?(?:pull|merge_requests)\/\d+.*$/, "")
+  const host = gitRemoteWebHost(remote)
+  const repo = gitRemoteOwnerRepo(remote)
+  return host && repo ? `${host}/${repo.owner}/${repo.repo}`.toLowerCase() : undefined
 }
 
 // ---------------------------------------------------------------------------

@@ -40,6 +40,8 @@ export function IpcSessionHistoryProvider({
   const history = useMemo<SessionHistory>(
     () => ({
       saved: (blockId, kind) => states.get(stateKey(blockId, kind)),
+      savedOfKind: (kind) =>
+        [...states].flatMap(([key, payload]) => (key.startsWith(`${kind}\n`) ? [payload] : [])),
       record: (blockId, kind, payload) => {
         states.set(stateKey(blockId, kind), payload)
         if (sessionId === undefined) return
