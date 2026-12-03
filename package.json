@@ -10,23 +10,13 @@
   "type": "module",
   "main": "dist/main/index.js",
   "scripts": {
-    "dev": "install-electron && electron-vite dev",
-    "build": "electron-vite build",
-    "preview": "install-electron && electron-vite preview",
     "package": "electron-builder",
     "typecheck": "bun scripts/no-nested-node-modules.ts && bun check",
     "lint": "oxlint .",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
     "knip": "knip",
-    "test": "bun scripts/no-nested-node-modules.ts && bun test --path-ignore-patterns='web/**' --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts' --path-ignore-patterns='test/**' && cd web && vitest run",
-    "test:backend": "bun scripts/no-nested-node-modules.ts && bun test --path-ignore-patterns='web/**' --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts' --path-ignore-patterns='test/**'",
-    "test:web": "cd web && vitest run",
-    "test:integration": "bun scripts/no-nested-node-modules.ts && vitest run --config vitest.integration.config.ts",
-    "test:watch": "bun scripts/no-nested-node-modules.ts && bun test --watch src/ electron/",
-    "test:coverage": "bun scripts/no-nested-node-modules.ts && bun test --coverage src/ electron/",
-    "test:e2e": "bunx playwright test --config web/playwright.config.ts",
-    "test:electron-e2e": "bun scripts/no-nested-node-modules.ts && bunx playwright test --config electron/e2e/playwright.config.ts"
+    "test": "bun scripts/no-nested-node-modules.ts && bun test --path-ignore-patterns='electron/**' --path-ignore-patterns='src/**' --path-ignore-patterns='cli/**' --path-ignore-patterns='web/**' --path-ignore-patterns='test/**' --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts'"
   },
   "dependencies": {
     "@aws-sdk/client-account": "^3.1163.0",

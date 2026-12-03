@@ -28,7 +28,6 @@ const SELF = path.relative(REPO, import.meta.path)
  * ends with it.
  */
 type RemovedBy =
-  | "6.5 PR2, build and CI"
   | "6.5 PR3, the deletion"
   | "6.5 PR4, docs"
   | "the baseline's retirement"
@@ -48,153 +47,6 @@ interface Allowed {
 
 /** The files that may name the old tree, the paths each may name, and why. */
 const ALLOWED: Readonly<Record<string, Allowed>> = {
-  ".github/workflows/test.yml": {
-    why: "The old app's e2e job uploads its results from web/test-results/ and electron/e2e/test-results/.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "electron/e2e/test-results/": 1,
-      "web/test-results/": 1,
-    },
-  },
-  "components.json": {
-    why: "shadcn's config, which writes UI components into web/.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "web/src/css/App.css": 1,
-    },
-  },
-  "e2e/look/look.ts": {
-    why: "The look harness compares today's app with the rebuild through web/e2e/fixtures.ts.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "web/e2e/fixtures.ts": 1,
-    },
-  },
-  "electron.vite.config.ts": {
-    why: "Builds the old app from electron/ and web/.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "electron/main/index.ts": 1,
-      "electron/preload/embed.ts": 1,
-      "electron/preload/index.ts": 1,
-      web: 1,
-      "web/index.html": 1,
-      "web/src": 1,
-    },
-  },
-  justfile: {
-    why: "The old app's recipes: build, test-web, test-e2e-run and the like.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "cli/index.ts": 1,
-      "electron/e2e/playwright.config.ts": 2,
-      "test/**": 1,
-      web: 1,
-      "web/**": 1,
-      "web/playwright.config.ts": 2,
-    },
-  },
-  "package.json": {
-    why: "The old app's scripts, and bun test's ignores for web/ and test/.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "electron/": 2,
-      "electron/e2e/playwright.config.ts": 1,
-      "src/": 2,
-      "test/**": 2,
-      web: 2,
-      "web/**": 2,
-      "web/playwright.config.ts": 1,
-    },
-  },
-  "playwright.config.ts": {
-    why: "The old app's Playwright config, over electron/e2e.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "electron/e2e": 1,
-    },
-  },
-  "scripts/no-nested-node-modules.ts": {
-    why: "Refuses a web/node_modules or cli/node_modules, which only the old tree's folders hold; package.json's scripts, the justfile and the old configs call it.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "cli/node_modules": 1,
-      "web/node_modules": 1,
-    },
-  },
-  "scripts/no-nested-node-modules.test.ts": {
-    why: "Tests scripts/no-nested-node-modules.ts.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "cli/": 1,
-      "cli/node_modules": 3,
-      "cli/node_modules/.cache": 1,
-      "cli/node_modules/@effect/platform": 1,
-      "cli/node_modules/effect": 1,
-      "web/": 1,
-      "web/node_modules": 7,
-      "web/node_modules/.tmp": 1,
-      "web/node_modules/.vite-temp": 1,
-      "web/node_modules/.vite/deps": 1,
-      "web/node_modules/react": 3,
-      "web/src": 2,
-    },
-  },
-  "tsconfig.e2e.json": {
-    why: "Includes electron/e2e/** and test/**, the old e2e specs and integration suites.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "electron/e2e/**/*": 1,
-      "test/**/*": 1,
-    },
-  },
-  "tsconfig.json": {
-    why: "References the old tree's projects, and maps shadcn's @/ to web/src.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "web/src/*": 1,
-      "web/tsconfig.json": 1,
-    },
-  },
-  "tsconfig.main.json": {
-    why: "The old app's main process project.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "electron/main/**/*": 1,
-      "electron/shared/**/*": 1,
-      "src/ini.d.ts": 1,
-      "src/node-crypto.d.ts": 1,
-    },
-  },
-  "tsconfig.preload.json": {
-    why: "The old app's preload project.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "electron/preload/**/*": 1,
-    },
-  },
-  "tsconfig.src.json": {
-    why: "The project of the old tree's src/ and cli/.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "cli/**/*": 1,
-      "src/**/*": 1,
-    },
-  },
-  "vitest.config.ts": {
-    why: "Runs the old renderer's unit tests (web/vitest.config.ts).",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "web/vitest.config.ts": 1,
-    },
-  },
-  "vitest.integration.config.ts": {
-    why: "Runs the old tree's integration suites in test/integration/.",
-    until: "6.5 PR2, build and CI",
-    names: {
-      "test/integration/**/*.test.ts": 1,
-    },
-  },
   ".gitattributes": {
     why: "Keeps electron/main/cli-launcher/* LF in every checkout while the files are there.",
     until: "6.5 PR3, the deletion",
@@ -211,33 +63,40 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     },
   },
   ".oxlintrc.json": {
-    why: "The old tree's lint overrides. PR2 swaps them for an ignore of the old tree, which the deletion drops.",
+    why: "Ignores the old tree, which lint stopped reading in PR2 (its own overrides went then). The deletion drops the ignore.",
     until: "6.5 PR3, the deletion",
     names: {
-      "cli/**/*.test.ts": 1,
-      "electron/": 3,
-      "electron/**/*.test.ts": 1,
-      "src/": 3,
+      "cli/**": 1,
+      "electron/**": 1,
       "src/**": 1,
-      "src/**/*.test.ts": 1,
-      "src/domain/**": 1,
-      "src/domain/**/*.test.ts": 1,
-      "src/domain/exec/outputValues.test.ts": 1,
-      "src/domain/exec/script.test.ts": 1,
-      "src/mdx.ts": 1,
-      "src/remarkLiteralOnly.ts": 1,
-      "test/**": 2,
-      "web/src/**": 1,
-      "web/src/**/*.test.ts": 1,
-      "web/src/**/*.test.tsx": 1,
-      "web/src/**/__tests__/**": 1,
-      "web/src/contexts/ApiContext.tsx": 1,
-      "web/src/main.tsx": 1,
-      "web/src/test/**": 1,
+      "test/**": 1,
+      "web/**": 1,
+    },
+  },
+  justfile: {
+    why: "`just test-unit` runs every bun test file but the old tree's, docs/'s and Playwright's specs, so a new folder's tests run with no change. The deletion drops the old tree's ignores.",
+    until: "6.5 PR3, the deletion",
+    names: {
+      "cli/**": 1,
+      "electron/**": 1,
+      "src/**": 1,
+      "test/**": 1,
+      "web/**": 1,
+    },
+  },
+  "package.json": {
+    why: "Its `test` script runs what `just test-unit` runs, with the same ignores, which the deletion drops.",
+    until: "6.5 PR3, the deletion",
+    names: {
+      "cli/**": 1,
+      "electron/**": 1,
+      "src/**": 1,
+      "test/**": 1,
+      "web/**": 1,
     },
   },
   "knip.json": {
-    why: "The old tree's entries, project globs and test configs. PR2 swaps them for an ignore of the old tree, which the deletion drops.",
+    why: "The old tree's entries, project globs and test configs. knip reads the old tree until the deletion, so the dependencies only it imports count as used until PR3 removes them.",
     until: "6.5 PR3, the deletion",
     names: {
       "cli/index.ts": 1,
@@ -254,15 +113,14 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     },
   },
   "AGENTS.md": {
-    why: "Names the old tree's folders, which 6.5 deletes, the old specs baseline/ maps, and the three files that read the old tree until PR2. agents-md.test.ts fails on these once the folders are gone, so the deletion rewrites them.",
+    why: "Names the old tree's folders, which 6.5 deletes, and the old specs baseline/ maps. agents-md.test.ts fails on these once the folders are gone, so the deletion rewrites them.",
     until: "6.5 PR3, the deletion",
     names: {
-      "cli/": 3,
+      "cli/": 2,
       "electron/": 2,
       "src/": 2,
       "test/": 2,
-      "web/": 4,
-      "web/e2e/fixtures.ts": 1,
+      "web/": 2,
     },
   },
   "docs/src/content/docs/development/workflow.md": {

@@ -1,9 +1,6 @@
 {
   "files": [],
   "references": [
-    { "path": "./tsconfig.main.json" },
-    { "path": "./tsconfig.preload.json" },
-    { "path": "./tsconfig.src.json" },
     { "path": "./scripts" },
     { "path": "./baseline" },
     { "path": "./scripts/plugins" },
@@ -23,14 +20,6 @@
     { "path": "./packages/app-renderer" },
     { "path": "./packages/app-renderer/tsconfig.test.json" },
     { "path": "./tsconfig.e2e.json" },
-    { "path": "./e2e/tsconfig.test.json" },
-    { "path": "./web/tsconfig.json" }
-  ],
-  /* The shadcn/ui CLI runs from the repo root (components.json lives here, next
-     to the one package.json) and resolves the "@/" aliases through this file. */
-  "compilerOptions": {
-    "paths": {
-      "@/*": ["./web/src/*"]
-    }
-  }
+    { "path": "./e2e/tsconfig.test.json" }
+  ]
 }

@@ -60,12 +60,11 @@ mise install
 # Install dependencies
 bun install
 
-# Build the Electron app
-just build
-
-# Package for distribution (current platform)
-just package
+# Build the app into app-out/
+just app-build
 ```
+
+Packaging the app for distribution returns with the packaging work, row 6.6 of `.more9s/rebuild.md`.
 
 ## Development
 
@@ -93,21 +92,21 @@ just package
 
    ```bash
    # Single command — HMR for React, watch-rebuild for main process
-   just dev
+   just app-dev
 
-   # Or point at a specific runbook
-   just dev-runbook testdata/my-first-runbook
+   # Or open a specific runbook
+   just app-dev testdata/sample-runbooks/my-first-runbook
    ```
 
 ### Key commands
 
 ```bash
 just                 # List all available recipes
-just dev             # Dev mode with HMR
-just build           # Build the app
+just app-dev         # Dev mode with HMR
+just app-build       # Build the app
 just test            # Run all tests
-just test-unit       # Vitest unit tests
-just test-e2e        # Playwright E2E tests
+just test-unit       # bun unit tests
+just app-test-e2e    # Playwright E2E tests
 just lint            # oxlint
 just typecheck       # bun check
 just check           # lint + typecheck
