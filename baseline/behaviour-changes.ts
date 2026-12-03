@@ -211,8 +211,8 @@ export const CHANGES: Record<BehaviourChange, Change> = {
    * instance…, so no list of past hosts is kept. It refuses only what is
    * no host to send a token to (`typedHostOf`,
    * packages/core/src/domain/gitAuth/provider.ts): text that looks like a
-   * token, a name with no dot other than localhost or an IPv6 literal, and
-   * an http:// host. The host picked last, which today's app reselected,
+   * token, text that is no host at all, a name with no dot other than
+   * localhost or an IPv6 literal, and an http:// host. The host picked last, which today's app reselected,
    * is dropped with the lists.
    */
   recentHosts: {
@@ -222,9 +222,10 @@ export const CHANGES: Record<BehaviourChange, Change> = {
   },
   /**
    * A form's Submit is its run, and a submitted form is Done, so it offers
-   * what every Done block does (`runActionsOf`,
-   * packages/core/src/engine/session.ts): its run, as Submit, and its
-   * reset, as Undo Submit, rather than a form-only rule that hides one.
+   * what a Done block offers unless it stays done, as Finish does
+   * (`runActionsOf`, packages/core/src/engine/session.ts): its run, as
+   * Submit, and its reset, as Undo Submit, rather than a form-only rule
+   * that hides one.
    */
   submitStays: {
     before: "A submitted form hides Submit",

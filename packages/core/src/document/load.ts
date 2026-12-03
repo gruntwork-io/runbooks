@@ -15,12 +15,14 @@ import { type FileFact, readRunbookFile } from "./files.ts"
 import { startParse } from "./parse.ts"
 
 /**
- * The most a runbook file may hold, in bytes: 256 KiB. On an expression
- * attribute that holds many braces, the MDX parser's time grows with the
- * square of its size: one `env` of about 150 KB took 9 to 12 s across
- * runs, and one just under 256 KiB 34 s. The cap keeps that worst case
- * near half a minute, and holds the largest runbook here,
- * testdata/feature-demos/google-auth (21,872 bytes), twelve times over.
+ * The most a runbook file may hold, in bytes: 256 KiB, which holds the
+ * largest runbook here, testdata/feature-demos/google-auth (21,872 bytes),
+ * twelve times over. It bounds the file, not the parse: the MDX parser's
+ * time on an expression attribute grows with the square of its size, at a
+ * rate its shape sets. An `env` of entries like `K1: "{{ .outputs.b.v1 }}"`
+ * took 9 to 12 s at about 150 KB and 34 s just under 256 KiB, and a chain
+ * of template literals 40 s at 80 KB. Bounding the parse's time is a
+ * follow-up.
  */
 export const MAX_RUNBOOK_BYTES = 256 * 1024
 
