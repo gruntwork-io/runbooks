@@ -8,7 +8,7 @@
  * a resumed block plans again instead.
  */
 import { z } from "zod"
-import type { ModuleOutputValue } from "../../../../../src/domain/terragrunt/run"
+import { planChanges, type ModuleOutputValue } from "../../../../../src/domain/terragrunt/run"
 import type { LogLine, RunPhase, RunState } from "./runMachine"
 
 /** The most log lines kept with a run, the newest. */
@@ -54,7 +54,7 @@ export function savedUnitRun(state: RunState): SavedUnitRun {
   const { phase } = state
   const log = state.log.slice(-MAX_SAVED_LOG_LINES)
   if (phase.kind === "applied") return { ...phase, log }
-  if (phase.kind === "planned" && phase.plan.resources.length === 0 && phase.plan.outputs) {
+  if (phase.kind === "planned" && !planChanges(phase.plan) && phase.plan.outputs) {
     return { ...phase, log }
   }
   return { kind: "none" }

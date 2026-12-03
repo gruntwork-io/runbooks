@@ -22,9 +22,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { BlockLink } from "../../_shared/components/BlockLink"
 import { ProgressStep } from "../../_shared/components/ProgressStep"
 import type { BoundBlock } from "../../../../../../src/domain/lookups/validate"
-import type {
-  ModuleOutputValue,
-  PlannedResource,
+import {
+  planChangeList,
+  type ModuleOutputValue,
+  type PlannedResource,
 } from "../../../../../../src/domain/terragrunt/run"
 import type { StackUnit } from "../../../../../../electron/shared/channels"
 import { useAuthEnv, useUnitRun, type UnitPlan } from "../hooks/useUnitRun"
@@ -33,7 +34,7 @@ import { restoreStack, restoreUnitRun, restoredOutputs, stackUnitHistoryId } fro
 import type { PreflightState } from "../preflight"
 import { preflightStep, verdictOf } from "../preflight"
 import { Finding, Preflight, RemovedUnits, Waiting } from "./Findings"
-import { OutputList, PlanAndApply, StepBar } from "./PlanAndApply"
+import { changeSummary, OutputList, PlanAndApply, StepBar } from "./PlanAndApply"
 import { RunsAs, WhatItRuns } from "./WhatItRuns"
 
 const BLOCK_CLASS =
@@ -388,7 +389,7 @@ export function StackRun({ id, header, worktreePath, stack, auth }: StackRunProp
         name: "plan",
         description:
           "Plan every unit of the stack in the order they apply, as the block's Plan stack button does.",
-        changes: false,
+        changes: true,
         ...(signedOut.length > 0
           ? { unavailable: "Sign in with the block's auth blocks first." }
           : busy
@@ -396,7 +397,7 @@ export function StackRun({ id, header, worktreePath, stack, auth }: StackRunProp
             : {}),
       },
       {
-        name: "apply-stack",
+        name: "apply_stack",
         description:
           "Apply every unit's reviewed plan in dependency order, as the Apply stack button does. It changes real infrastructure.",
         changes: true,
@@ -421,7 +422,7 @@ export function StackRun({ id, header, worktreePath, stack, auth }: StackRunProp
           if (signedOut.length > 0 || busy) return { ok: false, reason: "The block can't plan now" }
           void planStack()
           return { ok: true, note: "Planning; get_block shows each unit's changes." }
-        case "apply-stack":
+        case "apply_stack":
           if (!canApplyStack) return { ok: false, reason: "Plan every unit first" }
           void applyWholeStack()
           return { ok: true, note: "Applying the stack; get_block shows each unit's progress." }
@@ -756,15 +757,8 @@ function unitStatusLine(
   if (phase.kind === "applied" && status === "current") return { text: "Applied", tone: "success" }
   if (status === "current") return { text: "Up to date", tone: "success" }
   if (phase.kind === "planned" && status === "ready") {
-    const counts = phase.plan.resources.reduce<Record<string, number>>(
-      (acc, r) => ({ ...acc, [r.action]: (acc[r.action] ?? 0) + 1 }),
-      {},
-    )
-    const changes = Object.entries(counts)
-      .map(([action, n]) => `${n} to ${action}`)
-      .join(", ")
     return {
-      text: changes,
+      text: changeSummary(phase.plan.resources, phase.plan.outputChanges?.length),
       tone: "muted",
     }
   }
@@ -836,8 +830,8 @@ function StackUnitRun({
   }
   if (!needsYou && opened) setOpened(false)
 
-  const plan = async () => {
-    const result = await unitRun.plan()
+  const plan = async (anyway = false) => {
+    const result = await (anyway ? unitRun.planAnyway() : unitRun.plan())
     if (result?.outputs) onPlanned(result.outputs)
     return result
   }
@@ -861,7 +855,7 @@ function StackUnitRun({
       phase: phase.kind,
       status: run.status,
       busy: isBusy,
-      changes: planned?.resources.map((r) => ({ address: r.address, action: r.action })),
+      changes: planned && planChangeList(planned),
       error: phase.kind === "failed" ? phase.error : undefined,
     })
   })
@@ -928,7 +922,7 @@ function StackUnitRun({
             preflight={
               <Preflight
                 state={preflight.state}
-                {...(running(phase) || othersBusy ? {} : { onPlanAnyway: () => void run.plan() })}
+                {...(running(phase) || othersBusy ? {} : { onPlanAnyway: () => void plan(true) })}
               />
             }
             preflightStep={step}

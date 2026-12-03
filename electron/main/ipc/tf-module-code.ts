@@ -208,7 +208,10 @@ export const writeUnit = (
 ) =>
   Effect.gen(function* () {
     const code = yield* renderInRepo(ref, values, { ...repo, worktreePath: worktree })
-    const written = yield* replaceFiles(worktree, code.folder, unitFilesOf(code), replaces)
+    // A replaced file the base branch has was only overwritten, so it gets its
+    // base content back rather than being deleted.
+    const atBase = yield* filesAtBase(worktree, repo.baseBranch, [], replaces)
+    const written = yield* replaceFiles(worktree, code.folder, unitFilesOf(code), replaces, atBase)
     return { code, written }
   })
 
@@ -217,22 +220,24 @@ export const writeUnit = (
  * `replaces`, the ones the last generate wrote, so the checkout holds only
  * the new code: an edit to a generated file is replaced too, and a rename
  * that changes only letter case takes effect on a case-insensitive disk,
- * where the old and new paths name the same file. Returns the paths written,
- * relative to the checkout.
+ * where the old and new paths name the same file. A replaced file in
+ * `atBase`, one the base branch has, gets that content back instead of being
+ * removed. Returns the paths written, relative to the checkout.
  */
 export const replaceFiles = (
   worktree: string,
   folder: string,
   files: readonly UnitFile[],
   replaces: readonly string[],
+  atBase: ReadonlyMap<string, string> = new Map(),
 ) =>
   Effect.gen(function* () {
     const written = files.map((file) => `${folder}/${file.path}`)
     yield* Effect.tryPromise({
-      try: () => removeWrittenFiles(worktree, replaces, foldersOf(written)),
+      try: () => removeWrittenFiles(worktree, replaces, foldersOf(written), atBase),
       catch: (cause) => fail(`Couldn't remove the old code: ${describeFailure(cause)}`),
     })
-    yield* writeFiles(path.join(worktree, folder), files)
+    yield* writeFiles(path.join(worktree, folder), files, worktree)
     return written
   })
 
@@ -245,23 +250,51 @@ const foldersOf = (files: readonly string[]) =>
     }),
   )
 
+/**
+ * Fails when any folder or file from `base` down to `target` is a symbolic
+ * link: a clone can carry one, and writing or removing through it would
+ * reach a file outside the unit's folder, or outside the clone.
+ */
+async function refuseSymlinks(base: string, target: string): Promise<void> {
+  const parts = path.relative(base, target).split(path.sep)
+  let at = base
+  for (const part of parts) {
+    at = path.join(at, part)
+    const stat = await fs.lstat(at).catch(() => undefined)
+    if (stat === undefined) return
+    if (stat.isSymbolicLink()) {
+      throw new Error(
+        `${path.relative(base, at)} is a symbolic link, so Runbooks won't write through it.`,
+      )
+    }
+  }
+}
+
 /** What a plan leaves in a unit's folder, removed with the unit when it moves. */
 const PLAN_LEFTOVERS = new Set([".terraform.lock.hcl", ".terraform", ".terragrunt-cache"])
 
 /**
  * Removes files under `root`, by their paths relative to it, then each folder
  * they leave holding nothing but what a plan leaves there. A folder in
- * `keep`, one the new code goes to, stays with what's in it.
+ * `keep`, one the new code goes to, stays with what's in it. A file in
+ * `restore` is written back with that content instead.
  */
 export async function removeWrittenFiles(
   root: string,
   files: readonly string[],
   keep: ReadonlySet<string> = new Set(),
+  restore: ReadonlyMap<string, string> = new Map(),
 ): Promise<void> {
   const base = path.resolve(root)
   for (const file of files) {
     const target = path.resolve(base, file)
     if (!target.startsWith(base + path.sep)) continue
+    await refuseSymlinks(base, target)
+    const original = restore.get(file)
+    if (original !== undefined) {
+      await fs.writeFile(target, original)
+      continue
+    }
     await fs.rm(target, { force: true })
     let dir = path.dirname(target)
     while (dir !== base && !keep.has(path.relative(base, dir).split(path.sep).join("/"))) {
@@ -314,11 +347,12 @@ async function readTree(dir: string, prefix = ""): Promise<UnitFile[]> {
 }
 
 /** Writes files under `dir`, by their paths relative to it. */
-export const writeFiles = (dir: string, files: readonly UnitFile[]) =>
+export const writeFiles = (dir: string, files: readonly UnitFile[], root: string = dir) =>
   Effect.tryPromise({
     try: async () => {
       for (const file of files) {
         const target = path.join(dir, file.path)
+        await refuseSymlinks(path.resolve(root), path.resolve(target))
         await fs.mkdir(path.dirname(target), { recursive: true })
         await fs.writeFile(target, file.content)
       }
