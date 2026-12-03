@@ -55,16 +55,42 @@ describe("the source code in a repository points at", () => {
     })
   })
 
-  it("is refused, naming the ref, when the checkout isn't at a tag", async () => {
-    const { error } = await local(moduleDir())
-    expect(error).toContain("open at the branch main, which isn't a tag")
+  it("is the module's last release when the checkout is on a branch past it that leaves the module alone", async () => {
+    git("tag", "v1.1.0")
+    fs.writeFileSync(path.join(moduleDir(), "main.tf"), "# new\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "change the module")
+    git("tag", "v1.2.0")
+    fs.writeFileSync(path.join(repo, "README.md"), "# catalog\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "docs")
+    expect(await local(moduleDir())).toEqual({
+      value: "git::https://github.com/acme/catalog.git//modules/group?ref=v1.2.0",
+    })
   })
 
-  it("is refused when the module has changes the tag doesn't", async () => {
+  it("is refused, naming the latest release, when the module changed since it", async () => {
     git("tag", "v1.2.0")
     fs.writeFileSync(path.join(moduleDir(), "main.tf"), "# new\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "change the module")
     const { error } = await local(moduleDir())
-    expect(error).toContain("changes that aren't in v1.2.0")
+    expect(error).toContain("changed since its latest release, v1.2.0")
+    expect(error).toContain("at the branch main")
+  })
+
+  it("is refused when the module has uncommitted changes, or files git doesn't track", async () => {
+    git("tag", "v1.2.0")
+    fs.writeFileSync(path.join(moduleDir(), "variables.tf"), 'variable "other" {}\n')
+    expect((await local(moduleDir())).error).toContain("changed since its latest release, v1.2.0")
+    git("checkout", "--", ".")
+    fs.writeFileSync(path.join(moduleDir(), "main.tf"), "# new\n")
+    expect((await local(moduleDir())).error).toContain("changed since its latest release, v1.2.0")
+  })
+
+  it("is refused when no tag holds the module", async () => {
+    const { error } = await local(moduleDir())
+    expect(error).toContain("has no release of the module")
   })
 
   it("keeps a remote source whose ref is a tag, and refuses one whose ref isn't", async () => {
