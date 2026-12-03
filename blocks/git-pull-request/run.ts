@@ -23,7 +23,8 @@
  * changes to a request the block opened: run it again with the same
  * branch. When that request can't be found, from the same branch of the
  * same repository into the base, the run ends as a warning that says why,
- * with no outputs.
+ * with no outputs. A lookup the provider refuses the token for, or
+ * rate-limits, fails the run as the create's would (`apiFailure`).
  */
 import { Clock, Effect, Option, Queue, Redacted, Stream } from "effect"
 import {
@@ -62,7 +63,8 @@ import {
   SpawnError,
 } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
-import { SystemTrust } from "@runbooks/core/services/SystemTrust"
+import type { ForgeApiError } from "@runbooks/core/services/ForgeClient"
+import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/SystemTrust"
 import { GitClient, type StatusEntry } from "@runbooks/core/services/GitClient"
 import type { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import type { GitLabClient } from "@runbooks/core/services/GitLabClient"
@@ -329,12 +331,86 @@ const reasonOf = (error: OpenError, secret: string): string => {
   }
 }
 
+/** A call to the provider's API after the push, for the words of its failure. */
+interface ApiCall {
+  readonly provider: Provider
+  /** The token sent, the host it went to, and the block that gave it (`Credential.source`). */
+  readonly credential: {
+    readonly token: string
+    readonly host: string
+    readonly source: BlockId | undefined
+  }
+  /** The branch pushed, which running the block again names. */
+  readonly branch: string
+  readonly trust: Option.Option<SystemTrustShape>
+  /** What didn't happen, as "the pull request was not opened". */
+  readonly outcome: string
+  /** What a 403 says the token may not do, as "open one in acme/infra". */
+  readonly forbidden: string
+}
+
+/**
+ * The failure of a call to the provider's API after the push that has
+ * words and a fix of its own, the create's and the lookup's alike: a
+ * certificate failure; a rate limit, which names no block; the token
+ * refused (401) or not allowed (403), which names the block that gave it.
+ * Each says to run the block again with the branch pushed. Undefined for
+ * any other failure, which the caller words.
+ */
+const apiFailure = (error: ForgeApiError, call: ApiCall): TaskFailed | undefined => {
+  const { credential, branch } = call
+  const { name, token } = TOKEN_VARIABLES[call.provider]
+  const at = `${name} at ${credential.host}`
+  const again = `run this block again with Branch Name ${branch}`
+  // The branch is pushed by then: git trusts by its own rules.
+  const certificate = certificateFailureText(error, at, again, call.trust, credential.token)
+  if (certificate !== undefined) return failed(certificate)
+  // A rate limit is no fault of the token's: no block is named.
+  const limited = rateLimitText(error, at, again, {
+    outcome: call.outcome,
+    secret: credential.token,
+  })
+  if (limited !== undefined) return failed(limited)
+  if (error.status !== 401 && error.status !== 403) return undefined
+  // The host refused the token: a 401, one it doesn't take (expired,
+  // revoked); a 403, one that may not do this. Either names the block that
+  // gave it, where it can get another; a token no block gave is the
+  // block's own (its `env`), which only the author changes. A 401 to the
+  // check of who the token signs in as stops the run before anything is
+  // committed; a refusal of the request or the lookup comes after the
+  // push, so the run again is with the same branch.
+  const reason = reasonOf(error, credential.token)
+  const said = `${reason}${/[.!?]$/.test(reason) ? "" : "."}`
+  const fix =
+    credential.source === undefined
+      ? {
+          refused: `Give this block a new ${token}, then run it again with Branch Name ${branch}.`,
+          forbidden: `Give this block a ${token} that may, then run it again with Branch Name ${branch}.`,
+        }
+      : {
+          refused: `Sign in again, then ${again}.`,
+          forbidden: `Sign in with a token that may, then ${again}.`,
+        }
+  return error.status === 401
+    ? credentialFailed(
+        `${at} refused the token, so ${call.outcome}: ${said} ${fix.refused}`,
+        credential.source,
+        "accessDenied",
+      )
+    : credentialFailed(
+        `${at} refused the request, so ${call.outcome}: the token may not ${call.forbidden}, or lacks a permission or scope it needs. ${name} said: ${said} ${fix.forbidden}`,
+        credential.source,
+        "accessDenied",
+      )
+}
+
 /**
  * The warning a run ends with when the provider refused a second request
- * from `branch` and the open one could not be taken in its place: the
- * push put the commits on `branch`, and the block has no outputs. Why it
- * wasn't taken, then the provider's own words, which on GitLab name the
- * open request, without `secret` (`reasonOf`).
+ * from `branch` and the open one could not be taken in its place: none
+ * was found, or the lookup failed for a reason `apiFailure` doesn't word,
+ * such as no answer. The push put the commits on `branch`, and the block
+ * has no outputs. Why it wasn't taken, then the provider's own words,
+ * which on GitLab name the open request, without `secret` (`reasonOf`).
  */
 const notAdopted = (
   error: PullRequestAlreadyOpen,
@@ -478,77 +554,37 @@ const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: strin
         ]
       }),
       Effect.catch((error) => {
-        if (error._tag === "PullRequestAlreadyOpen")
+        const call = { provider, credential, branch, trust }
+        const fullName = `${ownerRepo.owner}/${ownerRepo.repo}`
+        if (error._tag === "PullRequestAlreadyOpen") {
+          // The lookup's refusal is worded as the create's (review of #1767,
+          // finding 3): the link to the sign-in, or the wait.
+          const { lookup } = error
+          const refused =
+            lookup._tag === "Failed"
+              ? apiFailure(lookup.error, {
+                  ...call,
+                  outcome: `the ${noun.lower} already open from ${branch} was not looked up`,
+                  forbidden: `list the ${noun.lower}s in ${fullName}`,
+                })
+              : undefined
+          if (refused !== undefined) return Effect.fail(refused)
           return Effect.succeed<ReadonlyArray<Event>>([
             {
               _tag: "Warning",
-              message: notAdopted(
-                error,
-                provider,
-                branch,
-                base,
-                `${ownerRepo.owner}/${ownerRepo.repo}`,
-                credential.token,
-              ),
+              message: notAdopted(error, provider, branch, base, fullName, credential.token),
             },
           ])
-        // The branch is pushed by then: git trusts by its own rules.
-        const certificate =
-          error._tag === "GitHubApiError" || error._tag === "GitLabApiError"
-            ? certificateFailureText(
-                error,
-                `${TOKEN_VARIABLES[provider].name} at ${credential.host}`,
-                `run this block again with Branch Name ${branch}`,
-                trust,
-                credential.token,
-              )
-            : undefined
-        if (certificate !== undefined) return Effect.fail(failed(certificate))
-        const reason = reasonOf(error, credential.token)
-        if (error._tag === "GitHubApiError" || error._tag === "GitLabApiError") {
-          const { name, token } = TOKEN_VARIABLES[provider]
-          const said = `${reason}${/[.!?]$/.test(reason) ? "" : "."}`
-          const again = `run this block again with Branch Name ${branch}`
-          // A rate limit is no fault of the token's: no block is named.
-          const limited = rateLimitText(error, `${name} at ${credential.host}`, again, {
-            outcome: `the ${noun.lower} was not opened`,
-            secret: credential.token,
-          })
-          if (limited !== undefined) return Effect.fail(failed(limited))
-          // The host refused the token: a 401, one it doesn't take (expired,
-          // revoked); a 403, one that may not do this. Either names the block
-          // that gave it, where it can get another; a token no block gave is
-          // the block's own (its `env`), which only the author changes. A 401
-          // to the check of who the token signs in as stops the run before
-          // anything is committed; a refusal of the request comes after the
-          // push, so the run again is with the same branch.
-          const fix =
-            credential.source === undefined
-              ? {
-                  refused: `Give this block a new ${token}, then run it again with Branch Name ${branch}.`,
-                  forbidden: `Give this block a ${token} that may, then run it again with Branch Name ${branch}.`,
-                }
-              : {
-                  refused: `Sign in again, then ${again}.`,
-                  forbidden: `Sign in with a token that may, then ${again}.`,
-                }
-          if (error.status === 401)
-            return Effect.fail(
-              credentialFailed(
-                `${name} at ${credential.host} refused the token, so the ${noun.lower} was not opened: ${said} ${fix.refused}`,
-                credential.source,
-                "accessDenied",
-              ),
-            )
-          if (error.status === 403)
-            return Effect.fail(
-              credentialFailed(
-                `${name} at ${credential.host} refused the request, so the ${noun.lower} was not opened: the token may not open one in ${ownerRepo.owner}/${ownerRepo.repo}, or lacks a permission or scope it needs. ${name} said: ${said} ${fix.forbidden}`,
-                credential.source,
-                "accessDenied",
-              ),
-            )
         }
+        if (error._tag === "GitHubApiError" || error._tag === "GitLabApiError") {
+          const refused = apiFailure(error, {
+            ...call,
+            outcome: `the ${noun.lower} was not opened`,
+            forbidden: `open one in ${fullName}`,
+          })
+          if (refused !== undefined) return Effect.fail(refused)
+        }
+        const reason = reasonOf(error, credential.token)
         return Effect.fail(
           failed(
             BRANCH_EXISTS.test(reason)

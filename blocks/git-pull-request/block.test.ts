@@ -1430,6 +1430,56 @@ describe("GitPullRequest's run", () => {
       )
       expect(push.failure).toContain("fatal: unable to access 'https://github.com/acme/infra.git/'")
     })
+
+    // The lookup's 401, 403 and 429 read as the create's do ("when the host
+    // refuses the token"): the link to the sign-in, or the wait. Any other
+    // lookup failure is still a warning.
+    it("fails a lookup the provider refuses for the token, naming the sign-in, and one it rate-limits, saying how long to wait", async () => {
+      const [unauthorized, forbidden, limited, unavailable] = await Promise.all([
+        lookupFailing(new GitHubApiError({ status: 401, message: echo })),
+        lookupFailing(new GitHubApiError({ status: 403, message: echo })),
+        lookupFailing(
+          new GitHubApiError({
+            status: 429,
+            message: echo,
+            rateLimited: true,
+            retryAfterMillis: 90_000,
+          }),
+        ),
+        lookupFailing(new GitHubApiError({ status: 500, message: echo })),
+      ])
+      expect([unauthorized, forbidden, limited].map((r) => r.failedFor)).toEqual([
+        { block: "signin", kind: "accessDenied" },
+        { block: "signin", kind: "accessDenied" },
+        undefined,
+      ])
+      expect(unauthorized.failure).toStartWith(
+        "GitHub at github.com refused the token, so the pull request already open from add-vpc was not looked up: ",
+      )
+      expect(unauthorized.failure).toEndWith(
+        " Sign in again, then run this block again with Branch Name add-vpc.",
+      )
+      expect(forbidden.failure).toStartWith(
+        "GitHub at github.com refused the request, so the pull request already open from add-vpc was not looked up: the token may not list the pull requests in acme/infra, or lacks a permission or scope it needs.",
+      )
+      expect(forbidden.failure).toEndWith(
+        " Sign in with a token that may, then run this block again with Branch Name add-vpc.",
+      )
+      expect(limited.failure).toStartWith(
+        "GitHub at github.com takes no more requests for now, so the pull request already open from add-vpc was not looked up: ",
+      )
+      expect(limited.failure).toEndWith(
+        " Wait about 2 minutes, then run this block again with Branch Name add-vpc.",
+      )
+      for (const refused of [unauthorized, forbidden, limited]) {
+        expect(refused.warnings).toEqual([])
+        expect(refused.outputs).toEqual({})
+      }
+      expect(unavailable.failure).toBeUndefined()
+      expect(unavailable.warnings).toEqual([
+        expect.stringContaining("Runbooks could not look it up, so this block has no outputs: "),
+      ])
+    })
   })
 
   it("opens the pull request and says so when GitHub refuses its labels", async () => {
