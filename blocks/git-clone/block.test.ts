@@ -2114,7 +2114,7 @@ describe("adopting a checkout", () => {
         lastValue(g.env, "filter.planted.required") ?? "",
       ]),
     ).toEqual([
-      ["clone --progress --no-local --origin", "true"],
+      ["clone --progress --no-local --origin", ""],
       [`-C ${folder} sparse-checkout init`, ""],
       [`-C ${folder} sparse-checkout set`, ""],
       [`-C ${folder} rev-parse --verify`, ""],
@@ -2217,7 +2217,7 @@ describe("adopting a checkout", () => {
     expect(spawns).toBe(0)
   })
 
-  it("runs the clone, the one git that reads the checkout, with no hook, filter or credential helper the checkout's config names, and the rest in the clone without them", async () => {
+  it("runs each git in the checkout with no hook, filter or credential helper its config names, and the clone, and each git in it, as a clone from Git URL's", async () => {
     const [[end], spawns, working] = await withSession(
       ADOPT,
       (s) => Effect.all([adopt(s), Effect.succeed(s.spawns), Effect.succeed(s.working)]),
@@ -2234,7 +2234,7 @@ describe("adopting a checkout", () => {
     const read = spawns.findIndex((g) => g.args[0] === "config")
     expect(spawns[read]?.cwd).toBe(MINE)
     expect(read).toBeLessThan(spawns.findIndex((g) => g.args[1] === MINE))
-    const reading = spawns.filter((g) => g.args[1] === MINE || g.args[0] === "clone")
+    const reading = spawns.filter((g) => g.args[1] === MINE)
     expect(reading.length).toBeGreaterThanOrEqual(6)
     for (const { args, env } of reading) {
       expect(lastValue(env, "core.fsmonitor"), args.join(" ")).toBe("false")
@@ -2243,12 +2243,16 @@ describe("adopting a checkout", () => {
       expect(lastValue(env, "filter.planted.required"), args.join(" ")).toBe("true")
       expect(lastValue(env, "credential.helper"), args.join(" ")).toBe("")
     }
-    // In the clone, a file the planted filter names checks out as a clone from Git URL's would.
-    const inClone = spawns.filter((g) => g.args[1] === `${working}/infra`)
-    expect(inClone.length).toBeGreaterThanOrEqual(3)
-    for (const { args, env } of inClone) {
+    // The clone gets none of it: its upload-pack in the checkout would not see it (cli.test runs
+    // it on a checkout whose config names a command for each). In the clone, a file the planted
+    // filter names checks out as a clone from Git URL's would.
+    const asClone = spawns.filter((g) => g.args[0] === "clone" || g.args[1] === `${working}/infra`)
+    expect(asClone.length).toBeGreaterThanOrEqual(4)
+    for (const { args, env } of asClone) {
       expect(lastValue(env, "core.fsmonitor"), args.join(" ")).toBe("false")
+      expect(lastValue(env, "core.hooksPath"), args.join(" ")).toBeUndefined()
       expect(lastValue(env, "filter.planted.required"), args.join(" ")).toBeUndefined()
+      expect(lastValue(env, "credential.helper"), args.join(" ")).toBeUndefined()
     }
   })
 

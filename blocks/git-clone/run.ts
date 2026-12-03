@@ -523,12 +523,12 @@ const clone = (
               auth?.username,
             )
           : gitSpawnEnv(inherited)
-      // An adopted checkout's clone is the one git that reads the checkout (its upload-pack
-      // runs there), so it runs with the checkout's config read. The rest run in the clone, as
-      // a clone from Git URL's do, not with the filters that config names turned off, which
-      // would fail a file one of them filters.
-      const envOf = (args: ReadonlyArray<string>) =>
-        adopted !== undefined && args[0] === "clone" ? adopted.env : env
+      // An adopted checkout's clone runs as a clone from Git URL does. The one git that reads the
+      // checkout is the upload-pack it starts there, which gets no command-scope config (git
+      // drops it for a local repository's upload-pack), and runs no command the checkout's own
+      // config names (cli.test plants one of each), but `remote.<name>.uploadpack` to fetch what
+      // a partial clone lacks on a git without CVE-2024-32004's fix: isPartialClone refuses a
+      // partial clone, and checkedOut a checkout another user owns.
       const kept = yield* Ref.make(false)
       yield* madeAnew(folder, input.roots.working)
       yield* removeUnlessKept(folder, input.roots.working, kept)
@@ -564,7 +564,7 @@ const clone = (
                 )
               : gitStep(
                   step.args,
-                  envOf(step.args),
+                  env,
                   adopted === undefined ? `clone ${shown}` : `clone ${adopting}`,
                   unsecret,
                   adopted === undefined ? hostKeyHint(url) : lackingHint,
@@ -630,8 +630,7 @@ const clone = (
  * - a remote, as its own config stores it, that names Git URL's
  *   repository (`sameRepository`), as Use existing asks.
  *
- * It gives the git environment for the checkout, the remote the clone's
- * origin takes: the checkout's remote that names Git URL's repository, its
+ * It gives the remote the clone's origin takes: the checkout's remote that names Git URL's repository, its
  * origin when that one does, with its URL's credentials left out, never
  * another remote of the checkout's, which may be a path on disk or another
  * host; and how many files `git status` lists there, which the clone
@@ -685,7 +684,6 @@ const adoptable = (input: TaskInput<"clone">, source: string, folder: string, ur
       )
     }
     return {
-      env,
       origin: { name: named.name, url: stripUrlCredentials(named.url) },
       changes: yield* changedFiles(source, env),
     }
