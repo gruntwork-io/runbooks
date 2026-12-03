@@ -271,6 +271,7 @@ import {
   savedFilesOf,
   savedLogOf,
   type SavedFiles,
+  type SavedKind,
   type SavedOutputs,
   type SavedReview,
   type SavedRun,
@@ -1309,6 +1310,9 @@ interface SavedBlock {
   readonly env: CredentialEnv | undefined
 }
 
+/** The kinds of state a block saves: what goes with a block a reload removed. */
+const SAVED_BLOCK_KINDS: ReadonlyArray<SavedKind> = ["values", "run", "credential"]
+
 const NOTHING_SAVED: SavedBlock = {
   form: undefined,
   submitted: undefined,
@@ -2279,6 +2283,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * one it did not, so a refusal that lasts is warned of once.
    */
   let refusalsWarned: ReadonlySet<string> = new Set()
+  /**
+   * Each block a reload removed whose saved states the database may still
+   * hold: each save deletes them, until the database has.
+   */
+  const removedSaved = new Set<BlockId>()
   let fileHashes = fileHashesOf(document, registry)
 
   /**
@@ -2368,6 +2377,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             savedReview = reviewed
           })
         }
+        // Before the blocks' own writes, so a block a later reload brought back keeps only its own.
+        for (const block of removedSaved)
+          write(
+            Effect.forEach(SAVED_BLOCK_KINDS, (kind) => saver.drop(block, kind), {
+              discard: true,
+            }),
+            () => {
+              removedSaved.delete(block)
+              // What a block brought back saved before this drop went, it saves again.
+              const back = slots.find((slot) => slot.id === block)
+              if (back !== undefined) record.blocks.delete(back.index)
+            },
+          )
         for (const slot of slots) {
           const last = record.blocks.get(slot.index) ?? NOTHING_SAVED
           const mark = (part: Partial<SavedBlock>) => () => {
@@ -5176,6 +5198,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           // trusted or chose: after the watcher reloads, the hash saved stays
           // the one the person trusted, until they trust the session again.
           saved = { trust: false, blocks: new Map() }
+          for (const block of removed) removedSaved.add(block)
           if (trust._tag === "Trusted")
             trust = { ...trust, chosen: trust.chosen && by === "person" }
           const stopped = credentials.reload(nextCredentialSlots, kept)
@@ -5230,16 +5253,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         reloading = false
         // Starts each credential block that starts over and nothing blocks.
         yield* update(() => undefined)
-        yield* saving.withPermit(
-          Effect.forEach(
-            removed,
-            (block) =>
-              Effect.forEach(["values", "run", "credential"] as const, (kind) =>
-                saver.drop(block, kind).pipe(Effect.catch(logStoreError)),
-              ),
-            { discard: true },
-          ),
-        )
         return { _tag: "Reloaded" } as const
       }),
     )

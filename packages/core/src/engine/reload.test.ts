@@ -1345,6 +1345,30 @@ describe("reloading a session's runbook", () => {
     expect(left).toEqual([])
   })
 
+  it("saves a block a reload brought back again once the drop of what it saved before goes in", async () => {
+    const database = memorySessionDatabase()
+    const other = formOf("other", ["note"])
+    const both = runbookOf(formOf("back", ["region"]), other)
+    const saved = await withEngine(
+      both,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("back", { region: "eu-west-1" })
+        database.failing.add("deleteEvent")
+        yield* rb.save(other)
+        // Back while the drop of what it saved before still waits.
+        yield* rb.save(both)
+        database.failing.delete("deleteEvent")
+        // The first update drops what `back` saved, and the second saves what it holds now.
+        yield* rb.set("other", { note: "a" })
+        yield* rb.set("other", { note: "b" })
+        return database.events().some(({ block, kind }) => block === "back" && kind === "values")
+      }),
+      { database },
+    )
+    expect(saved).toBe(true)
+  })
+
   it("saves a block it keeps against the new runbook when a save against the old one ends after the reload", async () => {
     const gate = makeGate()
     const database = memorySessionDatabase()
