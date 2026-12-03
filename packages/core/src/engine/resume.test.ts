@@ -2120,35 +2120,44 @@ describe("the saved sessions", () => {
       on,
       Effect.gen(function* () {
         const old = (yield* open).view.session
-        // The first reset waits in its new session's first save.
-        const held = makeHold()
-        on.database.holding.set("putSession", held)
-        const resetting = yield* Effect.forkChild(
-          engineDo((engine) => engine.resetSession({ session: old })),
-        )
-        yield* Deferred.await(held.reached)
-        on.database.holding.delete("putSession")
-        // Meanwhile the old one closes, the window opens it again, and resets that.
-        yield* engineDo((engine) => engine.closeSession({ session: old }))
-        yield* engineDo((engine) => engine.resumeSession({ session: old }))
-        const second = yield* engineDo((engine) => engine.resetSession({ session: old })).pipe(
+        const reset = Effect.flatMap(Engine, (engine) =>
+          engine.resetSession({ session: old }),
+        ).pipe(
           Effect.match({
             onFailure: ({ _tag }): string => _tag,
             onSuccess: (result): string =>
               result._tag === "Opened" ? result.session.session : result._tag,
           }),
         )
-        yield* Deferred.succeed(held.release, undefined)
-        const first = yield* Fiber.join(resetting)
+        /** Starts a reset of `old` that waits in its new session's first save. */
+        const held = Effect.gen(function* () {
+          const hold = makeHold()
+          on.database.holding.set("putSession", hold)
+          const resetting = yield* Effect.forkChild(reset)
+          yield* Deferred.await(hold.reached)
+          on.database.holding.delete("putSession")
+          return {
+            ends: Effect.andThen(Deferred.succeed(hold.release, undefined), Fiber.join(resetting)),
+          }
+        })
+        const first = yield* held
+        // Meanwhile the old one closes, the window opens it again, and resets that.
+        yield* engineDo((engine) => engine.closeSession({ session: old }))
+        yield* engineDo((engine) => engine.resumeSession({ session: old }))
+        const second = yield* held
+        // The first reset ends while the second replaces the session: the second still has it.
+        const firstOpened = yield* first.ends
+        const third = yield* reset
+        const secondOpened = yield* second.ends
         return {
-          old,
-          second,
-          first: first._tag === "Opened" ? first.session.session : first._tag,
+          first: firstOpened,
+          second: secondOpened,
+          third,
           open: (yield* opens).map(({ session }): string => session),
         }
       }),
     )
-    expect(found.second).not.toBe("UnknownSession")
+    expect(found.third).toBe("SessionBusy")
     expect([...found.open].sort()).toEqual([found.first, found.second].sort())
   })
 
