@@ -1338,10 +1338,10 @@ export function registerGoogleHandlers(): void {
   ipcMain.handle(
     "google:send",
     async (_event, params: { blockId: string; request: HttpRequest }) => {
-      const credential = activeCredentialFor(params.blockId)
-      if (!params.blockId || !credential) {
+      const credential = params?.blockId ? activeCredentialFor(params.blockId) : undefined
+      if (!credential) {
         throw new Error(
-          `The GoogleAuth block "${params.blockId}" isn't signed in. Sign in with it first.`,
+          `The GoogleAuth block "${params?.blockId ?? ""}" isn't signed in. Sign in with it first.`,
         )
       }
       return runtime.runPromise(sendAsGoogle(credential.ref, params.request, credential.projectId))
