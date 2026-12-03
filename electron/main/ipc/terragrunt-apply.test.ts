@@ -1,6 +1,7 @@
 /** What a <TerragruntApply> block counts as pushed, and as a change to a planned unit. */
 import { describe, it, expect, beforeEach, afterEach } from "bun:test"
 import { execFileSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -16,6 +17,7 @@ const {
   resolveUnit,
   withStackLock,
   generate,
+  workingDirOf,
 } = await import("./terragrunt-apply.ts")
 const { Effect } = await import("effect")
 const { runtime } = await import("./runtime.ts")
@@ -79,7 +81,10 @@ describe("unpushedChanges", () => {
 
 describe("identityOf", () => {
   it("changes with the auth blocks' env vars, not their order", () => {
-    const signedIn = { AWS_ACCESS_KEY_ID: "AKIA1", AWS_SECRET_ACCESS_KEY: "s1" }
+    const signedIn = {
+      AWS_ACCESS_KEY_ID: "AKIA1",
+      AWS_SECRET_ACCESS_KEY: "s1",
+    }
     expect(identityOf(signedIn)).toBe(
       identityOf({ AWS_SECRET_ACCESS_KEY: "s1", AWS_ACCESS_KEY_ID: "AKIA1" }),
     )
@@ -259,4 +264,80 @@ describe.skipIf(!hasTerragrunt)("generate (runs terragrunt)", () => {
     expect(second.removed).toEqual(["account"])
     expect(fs.existsSync(path.join(clone, "live/dev/.terragrunt-stack/account"))).toBe(false)
   }, 60_000)
+})
+
+describe("workingDirOf", () => {
+  const hash = (dir: string) => createHash("sha1").update(dir).digest("base64url")
+
+  it("finds the folder Terragrunt ran OpenTofu in for the unit, not its dependency's", async () => {
+    const download = path.join(root, "download")
+    const unitDir = path.join(clone, "live/dev/.terragrunt-stack/account")
+    const dependency = path.join(clone, "live/dev/.terragrunt-stack/group")
+    fs.mkdirSync(unitDir, { recursive: true })
+    fs.mkdirSync(path.join(download, hash(dependency), "src", ".terraform"), {
+      recursive: true,
+    })
+    expect(await workingDirOf(download, unitDir)).toBeUndefined()
+    fs.mkdirSync(path.join(download, hash(unitDir), "src", ".terraform"), {
+      recursive: true,
+    })
+    expect(await workingDirOf(download, unitDir)).toBe(path.join(download, hash(unitDir), "src"))
+  })
+})
+
+const hasTofu = (() => {
+  try {
+    execFileSync("tofu", ["version"], { stdio: "pipe" })
+    return true
+  } catch {
+    return false
+  }
+})()
+
+describe.skipIf(!hasTerragrunt || !hasTofu)("reading a plan (runs terragrunt and tofu)", () => {
+  it("reads the plan of a unit whose dependency has no outputs yet", async () => {
+    write("units/group/main.tf", 'output "id" { value = "g" }\n')
+    write("units/group/terragrunt.hcl", 'terraform { source = "." }\n')
+    write(
+      "units/account/main.tf",
+      'variable "group" {}\nresource "terraform_data" "a" { input = var.group }\n',
+    )
+    write(
+      "units/account/terragrunt.hcl",
+      [
+        'terraform { source = "." }',
+        'dependency "group" {',
+        '  config_path = "../group"',
+        '  mock_outputs = { id = "mock" }',
+        '  mock_outputs_allowed_terraform_commands = ["init", "plan"]',
+        "}",
+        "inputs = { group = dependency.group.outputs.id }",
+        "",
+      ].join("\n"),
+    )
+    const unitDir = path.join(clone, "units/account")
+    const download = path.join(root, "download")
+    const planFile = path.join(root, "plan.tfplan")
+    const env = { ...process.env, TG_LOG_LEVEL: "error" }
+    const tg = (...args: string[]) =>
+      execFileSync("terragrunt", [...args, "--non-interactive", "--download-dir", download], {
+        cwd: unitDir,
+        env,
+        stdio: "pipe",
+      }).toString()
+    tg("plan", `-out=${planFile}`)
+    // What the block used to do: Terragrunt resolves the dependency again, and fails.
+    expect(() => tg("show", "-json", planFile)).toThrow()
+    const workingDir = await workingDirOf(download, unitDir)
+    expect(workingDir).toBeDefined()
+    const shown = JSON.parse(
+      execFileSync("tofu", ["show", "-json", planFile], {
+        cwd: workingDir,
+        env,
+      }).toString(),
+    )
+    expect(shown.resource_changes.map((r: { address: string }) => r.address)).toEqual([
+      "terraform_data.a",
+    ])
+  }, 120_000)
 })
