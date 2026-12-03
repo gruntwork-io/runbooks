@@ -81,7 +81,7 @@ const withRenderer = <A, E>(
   program: (tools: {
     readonly calls: ReadonlyArray<Call>
     readonly open: Effect.Effect<void>
-  }) => Effect.Effect<A, E, Engine | Caller | SettingsStore>,
+  }) => Effect.Effect<A, E, Engine | Caller | SettingsStore | FileSystem>,
   {
     answer = UPPER_NAME,
     runbook = FORM,
@@ -882,6 +882,55 @@ describe("a field's renders", () => {
       { name: "Slow", error, resolvedValue: undefined },
       { name: "Typed", error, resolvedValue: undefined },
     ])
+  })
+
+  it("of a form a reload puts at another's place have their own time, not what that one's field of the same name spent", async () => {
+    const formOf = (id: string, template: string) =>
+      [
+        `<Form id="${id}">`,
+        "```yaml",
+        "- name: Slow",
+        "  type: string",
+        `  default: "${template}"`,
+        "```",
+        "</Form>",
+      ].join("\n")
+    const seen = await withRenderer(
+      ({ open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          yield* let_
+          /** Slow's error and value once its default's render ended. */
+          const slow = (block: string) =>
+            Effect.gen(function* () {
+              for (let tries = 0; tries < 1_000; tries++) {
+                const { fields } = yield* engine.getBlock({
+                  session,
+                  block: Schema.decodeSync(BlockId)(block),
+                })
+                const field = fields?.find(({ name }) => name === "Slow")
+                if (field?.error !== undefined || field?.resolvedValue !== undefined)
+                  return { error: field.error, resolvedValue: field.resolvedValue }
+                yield* Effect.sleep("2 millis")
+              }
+              return yield* Effect.die(new Error(`${block}'s Slow never rendered`))
+            })
+          const spent = yield* slow("config")
+          yield* (yield* FileSystem).writeFile(RUNBOOK, formOf("other", "{{ took 5 1 }}"))
+          const reloaded = yield* engine.reloadRunbook(session, "read")
+          return { spent, reloaded, other: yield* slow("other") }
+        }),
+      { answer: slowUntil(Latch.makeUnsafe(true)), runbook: formOf("config", "{{ took 2500 0 }}") },
+    )
+    expect(seen.spent.error).toBe(
+      `A template in this field took over ${LIMITS.previewTimeLimitMillis} ms to render.`,
+    )
+    expect(seen.reloaded).toEqual({ _tag: "Reloaded" })
+    expect(seen.other).toEqual({
+      error: undefined,
+      resolvedValue: { _tag: "Shown", value: "R(took 5 1)" },
+    })
   })
 })
 
