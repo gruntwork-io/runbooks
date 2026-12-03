@@ -18,7 +18,15 @@ import { refuse, shapeRequest, isRefused, type Refused } from "./shape.ts"
 const REGIONAL_HOST = /^(api\.)?([a-z0-9-]+)\.([a-z]{2}(?:-gov)?-[a-z]+-\d+)\.amazonaws\.com$/
 
 /** Services whose regional API endpoint is `api.<service>.<region>.amazonaws.com`. */
-const API_PREFIXED = new Set(["ecr", "sagemaker", "pricing"])
+const API_PREFIXED = new Set([
+  "ecr",
+  "ecr-public",
+  "sagemaker",
+  "pricing",
+  "detective",
+  "mediatailor",
+  "iotwireless",
+])
 
 /**
  * Endpoints whose SigV4 signing name isn't the host's service label, by that
@@ -28,13 +36,20 @@ const API_PREFIXED = new Set(["ecr", "sagemaker", "pricing"])
 const SIGNING_NAMES: Readonly<Record<string, string>> = {
   email: "ses",
   "bedrock-runtime": "bedrock",
+  "bedrock-agent": "bedrock",
   "bedrock-agent-runtime": "bedrock",
+  appstream2: "appstream",
+  cloudhsmv2: "cloudhsm",
   "aps-workspaces": "aps",
 }
 
 /** A global endpoint, `<service>.amazonaws.com`, which SigV4 signs for us-east-1. */
 const GLOBAL_HOST = /^([a-z0-9-]+)\.amazonaws\.com$/
 const GLOBAL_REGION = "us-east-1"
+
+/** A GovCloud global endpoint, such as `iam.us-gov.amazonaws.com`, which SigV4 signs for us-gov-west-1. */
+const GOV_GLOBAL_HOST = /^([a-z0-9-]+)\.us-gov\.amazonaws\.com$/
+const GOV_GLOBAL_REGION = "us-gov-west-1"
 
 /** Operations whose names start with these only read. */
 const READ_PREFIXES = ["List", "Describe", "Get"]
@@ -103,6 +118,8 @@ function signingFor(host: string): AwsSigning | undefined {
   }
   const global = GLOBAL_HOST.exec(host)
   if (global?.[1]) return { service: signingName(global[1]), region: GLOBAL_REGION }
+  const govGlobal = GOV_GLOBAL_HOST.exec(host)
+  if (govGlobal?.[1]) return { service: signingName(govGlobal[1]), region: GOV_GLOBAL_REGION }
   return undefined
 }
 

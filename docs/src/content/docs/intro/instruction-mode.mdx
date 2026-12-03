@@ -50,6 +50,7 @@ banner at the top of every runbook says that nothing runs automatically.
 | GitAuth, GitHubAuth, GitLabAuth | OAuth or token entry. Holds a token. | "Log into GitHub" or "Log into GitLab", noting the scopes the block needs. For GitLab it also names `glab auth login`. No capture. |
 | Inputs | Form you fill | Still a form. Its values are substituted into the displayed commands. |
 | Template | Generate button. Renders boilerplate to disk. | The variable form plus a copyable `boilerplate` invocation. No files written. |
+| TfModule | Form for a module's inputs. Generate writes the code into the clone. | Still a form. Generate shows the code to copy. No files written. |
 | TemplateInline | Inline rendered preview | The rendered text as a copy block. No files written. |
 | GitClone | Clone button | A copyable `git clone` command, with a sparse-checkout note for sub-paths. A block that uses a local checkout shows a `cd` to its `prefilledRepoDir` instead. |
 | GitPullRequest, GitHubPullRequest, GitLabMergeRequest | Create PR or MR button | A copyable `gh pr create` or `glab mr create` command, plus a reminder to commit and push your branch first. |

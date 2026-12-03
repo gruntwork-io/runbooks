@@ -87,4 +87,19 @@ describe("failedCheck", () => {
     expect(failedCheck("ab1", checks)).toBe("Letters.")
     expect(failedCheck("abc", checks)).toBeUndefined()
   })
+
+  it("shows a condition on a JSON value as a rule, since the form doesn't check one", () => {
+    const result = interpretValidations(
+      "owners",
+      [
+        {
+          condition: "length(var.owners) >= 1 && length(var.owners) <= 2",
+          errorMessage: "One or two.",
+        },
+      ],
+      "json",
+    )
+    expect(result.checks).toEqual([])
+    expect(result.constraints).toEqual(["One or two."])
+  })
 })

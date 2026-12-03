@@ -30,6 +30,20 @@ export function shapeRequest(
   request: HttpRequest,
   allowedHeaders: readonly string[],
 ): ShapedRequest | Refused {
+  // The request comes from the renderer: refuse a malformed one rather than crash on it.
+  if (typeof request !== "object" || request === null || typeof request.url !== "string") {
+    return refuse("The request has no URL.")
+  }
+  if (
+    typeof request.headers !== "object" ||
+    request.headers === null ||
+    Object.values(request.headers).some((value) => typeof value !== "string")
+  ) {
+    return refuse("The request's headers must be names with text values.")
+  }
+  if (request.body !== undefined && typeof request.body !== "string") {
+    return refuse("The request's body must be text.")
+  }
   if (request.method !== "GET" && request.method !== "POST") {
     return refuse(`Only GET and POST requests can be sent, not ${String(request.method)}.`)
   }
