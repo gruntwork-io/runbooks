@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest"
 import { render, screen } from "@testing-library/react"
-import { PlanAndApply } from "../components/PlanAndApply"
+import { PlanAndApply, splitAddress } from "../components/PlanAndApply"
 import type { RunPhase } from "../runMachine"
 
 const RESOURCE = {
@@ -54,7 +54,8 @@ describe("PlanAndApply", () => {
       plan: PLAN,
       result: { resources: [RESOURCE], outputs: [] },
     })
-    expect(screen.getByText(/Applied\. 1 resource in the state\./)).toBeInTheDocument()
+    expect(screen.getByText("Applied")).toBeInTheDocument()
+    expect(screen.getByText("1 resource in the state")).toBeInTheDocument()
     expect(screen.queryByRole("list", { name: "Steps" })).toBeNull()
     expect(screen.queryByText("Preflight passed: 2 checks.")).toBeNull()
     expect(screen.queryByLabelText("Done")).toBeNull()
@@ -76,5 +77,50 @@ describe("PlanAndApply", () => {
       true,
     )
     expect(screen.getByText("Preflight passed: 2 checks.")).toBeInTheDocument()
+  })
+
+  it("shows the outputs before the resources, with each output's name a hover away", () => {
+    render(
+      <PlanAndApply
+        blockId="apply-group"
+        state={{
+          phase: {
+            kind: "applied",
+            inputs: "{}",
+            plan: PLAN,
+            result: {
+              resources: [RESOURCE],
+              outputs: [{ name: "email", value: "a@example.com", sensitive: false }],
+            },
+          },
+          log: [],
+        }}
+        status="current"
+        outputs={[{ name: "email", label: "Group email", description: "", sensitive: false }]}
+        preflight={null}
+        holding={false}
+        onPlan={() => {}}
+        onApply={() => {}}
+        onCancel={() => {}}
+      />,
+    )
+    const label = screen.getByText("Group email")
+    expect(label).toHaveAttribute("title", "email")
+    const headings = screen.getAllByRole("heading").map((h) => h.textContent)
+    expect(headings.indexOf("Outputs")).toBeLessThan(headings.indexOf("Resources1"))
+  })
+})
+
+describe("splitAddress", () => {
+  it("sets a resource's name apart from its module path and type", () => {
+    expect(splitAddress("google_cloud_identity_group.group")).toEqual({
+      prefix: "google_cloud_identity_group.",
+      name: "group",
+    })
+    expect(splitAddress('module.a["x.y"].aws_s3_bucket.b["k.v"]')).toEqual({
+      prefix: 'module.a["x.y"].aws_s3_bucket.',
+      name: 'b["k.v"]',
+    })
+    expect(splitAddress("data.aws_caller_identity.current").name).toBe("current")
   })
 })

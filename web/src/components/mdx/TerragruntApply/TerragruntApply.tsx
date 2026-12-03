@@ -1,4 +1,4 @@
-import { useMemo, useRef, type ReactNode } from "react"
+import { useMemo, useRef, useState, type ReactNode } from "react"
 import { AlertTriangle, Check, CircleHelp, ExternalLink, Loader2, Play, X } from "lucide-react"
 import { useAllOutputs, useRunbookContext } from "@/contexts/useRunbook"
 import { useAgentBlock } from "@/contexts/useAgentBridge"
@@ -312,8 +312,10 @@ function Runner({ id, header, worktreePath, path, auth, simulating }: RunnerProp
   const scenario = simulation.enabled ? (simulation.active ?? "") : ""
   const run = useTerragruntRun(request, `${worktreePath}\0${path}\0${scenario}`)
   const preflight = usePreflight(request, auth, simulating)
-  const moduleOutputs =
-    preflight.state.kind === "ready" ? preflight.state.module?.outputs : undefined
+  const readOutputs = preflight.state.kind === "ready" ? preflight.state.module?.outputs : undefined
+  // The last preflight's, so the outputs keep their labels while a new one runs.
+  const [moduleOutputs, setModuleOutputs] = useState(readOutputs)
+  if (readOutputs && readOutputs !== moduleOutputs) setModuleOutputs(readOutputs)
 
   const publish = (outputs: readonly ModuleOutputValue[]) =>
     registerOutputs(
@@ -417,22 +419,21 @@ function Runner({ id, header, worktreePath, path, auth, simulating }: RunnerProp
     <div className={BLOCK_CLASS}>
       <ProgressStep done={run.status === "current"} />
       {header}
+      {/* What it runs, as a quiet line under the title: about the block, not its result. */}
       <dl
-        className="mb-4 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1.5 rounded-md border border-border bg-card px-3 py-2 text-sm"
+        className="-mt-3 mb-5 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs leading-5 sm:pl-[52px]"
         aria-label="What it runs"
       >
-        <dt className="text-xs font-medium uppercase leading-5 tracking-wide text-muted-foreground">
-          Unit
-        </dt>
-        <dd className="m-0 truncate font-mono text-[13px] leading-5">{path}</dd>
-        <dt className="text-xs font-medium uppercase leading-5 tracking-wide text-muted-foreground">
-          Runs as
-        </dt>
-        <dd className="m-0 text-[13px] leading-5">
+        <dt className="text-muted-foreground">Unit</dt>
+        <dd className="m-0 truncate font-mono text-foreground" title={path}>
+          {path}
+        </dd>
+        <dt className="text-muted-foreground">Runs as</dt>
+        <dd className="m-0 flex flex-wrap gap-x-1.5 text-foreground">
           {auth.length === 0
             ? "the session's own credentials"
-            : auth.map((block) => (
-                <div key={block.id}>
+            : auth.map((block, i) => (
+                <span key={block.id}>
                   {envs.find((entry) => entry.block === block)?.env ? (
                     callerOf(block, allOutputs)
                   ) : simulating ? (
@@ -444,15 +445,14 @@ function Runner({ id, header, worktreePath, path, auth, simulating }: RunnerProp
                       not signed in to <BlockLink blockId={block.id} />
                     </span>
                   )}
-                </div>
+                  {i < auth.length - 1 && <span className="ml-1.5 text-muted-foreground">·</span>}
+                </span>
               ))}
         </dd>
         {simulation.enabled && !simulating && (
           <>
-            <dt className="text-xs font-medium uppercase leading-5 tracking-wide text-muted-foreground">
-              Simulation
-            </dt>
-            <dd className="m-0 text-[13px] font-medium leading-5 text-destructive">
+            <dt className="text-muted-foreground">Simulation</dt>
+            <dd className="m-0 font-medium text-destructive">
               Runs for real: the scenario doesn&apos;t answer this block.
             </dd>
           </>
