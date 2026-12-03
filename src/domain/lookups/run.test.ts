@@ -304,4 +304,27 @@ checks:
       detail: "The response has no state.",
     })
   })
+
+  it("counts a missing list as no rows, and can't tell when the path isn't a list", async () => {
+    const MIN = CHECK.replace("{ path: state, equals: ENABLED }", "{ path: members, minRows: 1 }")
+    expect((await runCheck(contextFor(MIN, () => ({})).context, use)).outcome).toBe("failed")
+    expect((await runCheck(contextFor(MIN, () => ({ members: [1] })).context, use)).outcome).toBe(
+      "passed",
+    )
+    expect(await runCheck(contextFor(MIN, () => ({ members: "x" })).context, use)).toEqual({
+      outcome: "unknown",
+      detail: "The response's members isn't a list.",
+    })
+  })
+
+  it("reads a missing field as absent for exists", async () => {
+    const EXISTS = CHECK.replace(
+      "{ path: state, equals: ENABLED }",
+      "{ path: state, exists: true }",
+    )
+    expect((await runCheck(contextFor(EXISTS, () => ({})).context, use)).outcome).toBe("failed")
+    expect((await runCheck(contextFor(EXISTS, () => ({ state: "ON" })).context, use)).outcome).toBe(
+      "passed",
+    )
+  })
 })
