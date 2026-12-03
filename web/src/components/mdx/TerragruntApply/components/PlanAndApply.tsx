@@ -140,6 +140,15 @@ interface Resource {
   before?: Readonly<Record<string, PropertyValue>> | undefined
 }
 
+/**
+ * A resource's address split in two: the module path and type, which repeat
+ * from row to row, and the name, which tells the rows apart.
+ */
+export function splitAddress(address: string): { prefix: string; name: string } {
+  const match = /^((?:module\.[^.[]+(?:\[[^\]]*\])?\.)*(?:data\.)?[\w-]+\.)(.+)$/.exec(address)
+  return match ? { prefix: match[1]!, name: match[2]! } : { prefix: "", name: address }
+}
+
 interface ResourceRowProps extends Resource {
   progress?: { progress: ResourceProgress; elapsed?: number } | undefined
   /** The rows the filter keeps. */
@@ -163,13 +172,14 @@ function ResourceRow({
   const [toggled, setToggled] = useState<boolean | undefined>(undefined)
   const open = toggled ?? found
   const setOpen = (f: (o: boolean) => boolean) => setToggled(f(open))
+  const { prefix, name } = splitAddress(address)
   return (
-    <li className="rounded-md border border-border bg-card">
+    <li>
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left"
+        className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted/50"
       >
         {open ? (
           <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
@@ -177,7 +187,10 @@ function ResourceRow({
           <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
         )}
         <ProgressIcon progress={progress?.progress} />
-        <span className="min-w-0 flex-1 truncate font-mono text-sm">{address}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-[13px]" title={address}>
+          <span className="text-muted-foreground">{prefix}</span>
+          <span className="text-foreground">{name}</span>
+        </span>
         {progress?.elapsed !== undefined && progress.progress !== "waiting" && (
           <span className="text-xs text-muted-foreground">{Math.round(progress.elapsed)}s</span>
         )}
@@ -190,7 +203,7 @@ function ResourceRow({
         )}
       </button>
       {open && (
-        <div className="border-t border-border px-4 py-3">
+        <div className="border-t border-border bg-card px-4 py-3">
           <PropertyView
             layout={layout}
             rows={rows}
@@ -236,7 +249,7 @@ function PropertyToolbar({
           value={filter.query}
           onChange={(e) => onFilter({ ...filter, query: e.target.value })}
           placeholder="Filter properties"
-          className="h-7 w-52 rounded-md border border-border bg-background pl-7 pr-2 text-xs outline-none focus:border-primary"
+          className="h-7 w-44 rounded-md border border-border bg-background pl-7 pr-2 text-xs outline-none focus:border-primary"
         />
       </label>
       {canHideUnknown && (
@@ -262,7 +275,7 @@ function PropertyToolbar({
       <div
         role="radiogroup"
         aria-label="Layout"
-        className="ml-auto inline-flex rounded-md border border-border p-0.5 text-xs"
+        className="inline-flex rounded-md border border-border p-0.5 text-xs"
       >
         {LAYOUTS.map((option) => (
           <button
@@ -308,7 +321,7 @@ function ResourceList({
     return <p className="text-sm text-muted-foreground">No resources match.</p>
   }
   return (
-    <ul className="space-y-1.5">
+    <ul className="m-0 list-none divide-y divide-border overflow-hidden rounded-md border border-border p-0">
       {shown.map(({ r, rows }) => (
         <ResourceRow
           key={r.address}
@@ -320,6 +333,34 @@ function ResourceList({
         />
       ))}
     </ul>
+  )
+}
+
+/** A part of the result: a heading, with its count and controls beside it, over its content. */
+function Section({
+  title,
+  count,
+  aside,
+  children,
+}: {
+  title: string
+  count?: number | undefined
+  aside?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <section className="space-y-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <h4 className="m-0 text-sm font-semibold text-foreground">
+          {title}
+          {count !== undefined && (
+            <span className="ml-1.5 font-normal text-muted-foreground">{count}</span>
+          )}
+        </h4>
+        {aside && <div className="ml-auto">{aside}</div>}
+      </div>
+      {children}
+    </section>
   )
 }
 
@@ -402,16 +443,17 @@ function OutputList({
   const all = [...given].sort((a, b) => rank(a.name) - rank(b.name))
   const outputs = all.filter((o) => !isRunbookOutput(o.name))
   return (
-    <div className="space-y-2">
-      <h4 className="text-sm font-semibold text-foreground">Outputs</h4>
+    <Section title="Outputs">
       <RunbookOutputs outputs={all.filter((o) => isRunbookOutput(o.name))} meta={meta} />
       {outputs.length > 0 && (
-        <dl className="divide-y divide-border rounded-md border border-border bg-card">
+        <dl className="m-0 divide-y divide-border rounded-md border border-border bg-card">
           {outputs.map((output) => {
             const info = meta.find((m) => m.name === output.name)
             const hidden = output.sensitive && !revealed.has(output.name)
             let value: ReactNode = (
-              <span className="break-all font-mono text-sm">{output.value}</span>
+              <span className="break-all font-mono text-[13px] font-medium text-foreground">
+                {output.value}
+              </span>
             )
             if (hidden)
               value = <span className="font-mono text-sm text-muted-foreground">••••••••</span>
@@ -431,11 +473,14 @@ function OutputList({
             return (
               <div
                 key={output.name}
-                className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2"
+                className="flex flex-wrap items-center gap-x-4 gap-y-0.5 px-3 py-2.5"
               >
-                <dt className="w-40 shrink-0">
-                  <div className="text-sm text-foreground">{info?.label ?? output.name}</div>
-                  <div className="font-mono text-xs text-muted-foreground">{output.name}</div>
+                {/* The output's name, which later blocks use, is a hover away. */}
+                <dt
+                  className="w-36 shrink-0 text-sm text-muted-foreground"
+                  title={info?.label ? output.name : undefined}
+                >
+                  {info?.label ?? <span className="font-mono text-[13px]">{output.name}</span>}
                 </dt>
                 <dd className="flex min-w-0 flex-1 items-center gap-2">
                   {value}
@@ -462,7 +507,7 @@ function OutputList({
           })}
         </dl>
       )}
-    </div>
+    </Section>
   )
 }
 
@@ -539,9 +584,13 @@ export function PlanAndApply({
       .map(([action, n]) => `${n} to ${action}`)
       .join(", ") || "No changes"
 
-  const planButton = (label: string, variant: "default" | "outline") =>
+  const planButton = (
+    label: string,
+    variant: "default" | "outline",
+    size: "default" | "sm" = "default",
+  ) =>
     !holding && (
-      <Button type="button" variant={variant} onClick={onPlan}>
+      <Button type="button" variant={variant} size={size} onClick={onPlan}>
         {variant === "default" ? <Play className="size-4" /> : <RotateCcw className="size-4" />}{" "}
         {label}
       </Button>
@@ -562,23 +611,26 @@ export function PlanAndApply({
     </Button>
   )
   const resourceList = (heading: string) => (
-    <div className="space-y-2">
-      <h4 className="text-sm font-semibold text-foreground">{heading}</h4>
-      <PropertyToolbar
-        filter={filter}
-        onFilter={setFilter}
-        layout={layout}
-        onLayout={setLayout}
-        canHideUnknown={hasUnknown}
-        canShowChanged={planned.some((r) => r.before !== undefined)}
-      />
+    <Section
+      title={heading}
+      aside={
+        <PropertyToolbar
+          filter={filter}
+          onFilter={setFilter}
+          layout={layout}
+          onLayout={setLayout}
+          canHideUnknown={hasUnknown}
+          canShowChanged={planned.some((r) => r.before !== undefined)}
+        />
+      }
+    >
       <ResourceList
         resources={planned}
         filter={filter}
         layout={layout}
         progress={(address) => progress?.[address]}
       />
-    </div>
+    </Section>
   )
 
   return (
@@ -590,7 +642,7 @@ export function PlanAndApply({
         </div>
       )}
 
-      {(phase.kind !== "applied" || preflightStopped) && preflight}
+      {phase.kind !== "applied" && preflight}
 
       {phase.kind === "idle" && (
         <div className="space-y-3">
@@ -644,48 +696,60 @@ export function PlanAndApply({
       )}
 
       {phase.kind === "applied" && (
-        <div className="space-y-4">
-          {status === "stale" ? (
-            <div className="space-y-2">
-              <Notice tone="warning">
-                The unit changed since this apply, so what's below is for the old one. Plan again to
-                apply the new one.
-              </Notice>
-              {planButton("Plan", "default")}
-            </div>
-          ) : (
-            <Notice tone="success">
-              <span className="flex items-center gap-2">
-                <Check className="size-4" />
-                Applied.{" "}
-                {phase.result.resources.length === 1
-                  ? "1 resource"
-                  : `${phase.result.resources.length} resources`}{" "}
-                in the state.
-              </span>
-            </Notice>
-          )}
-          <div className="space-y-2">
-            <h4 className="text-sm font-semibold text-foreground">Resources</h4>
-            <PropertyToolbar
-              filter={filter}
-              onFilter={setFilter}
-              layout={layout}
-              onLayout={setLayout}
-              canHideUnknown={false}
-              canShowChanged={false}
-            />
+        <div className="space-y-6">
+          <div className="space-y-3">
+            {status === "stale" ? (
+              <div className="space-y-2">
+                <Notice tone="warning">
+                  The unit changed since this apply, so what's below is for the old one. Plan again
+                  to apply the new one.
+                </Notice>
+                {planButton("Plan", "default")}
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-3">
+                <p className="m-0 flex items-center gap-2 text-sm">
+                  <span className="flex size-6 items-center justify-center rounded-full bg-success/15 text-success">
+                    <Check className="size-3.5" />
+                  </span>
+                  <span className="font-semibold text-foreground">Applied</span>
+                  <span className="text-muted-foreground">
+                    {phase.result.resources.length === 1
+                      ? "1 resource"
+                      : `${phase.result.resources.length} resources`}{" "}
+                    in the state
+                  </span>
+                </p>
+                {/* The block can't see every change to the unit's files, such as a
+                    form's edit after the apply, so a new plan is always a click away. */}
+                <div className="ml-auto">{planButton("Plan again", "outline", "sm")}</div>
+              </div>
+            )}
+            {/* A new plan's preflight, under the button that started it. */}
+            {preflightStopped && preflight}
+          </div>
+          <OutputList outputs={phase.result.outputs} meta={outputs} />
+          <Section
+            title="Resources"
+            count={phase.result.resources.length}
+            aside={
+              <PropertyToolbar
+                filter={filter}
+                onFilter={setFilter}
+                layout={layout}
+                onLayout={setLayout}
+                canHideUnknown={false}
+                canShowChanged={false}
+              />
+            }
+          >
             <ResourceList
               resources={phase.result.resources}
               filter={{ ...filter, hideUnknown: false, onlyChanged: false }}
               layout={layout}
               progress={() => undefined}
             />
-          </div>
-          <OutputList outputs={phase.result.outputs} meta={outputs} />
-          {/* The block can't see every change to the unit's files, such as a
-              form's edit after the apply, so a new plan is always a click away. */}
-          {status !== "stale" && planButton("Plan again", "outline")}
+          </Section>
         </div>
       )}
 
