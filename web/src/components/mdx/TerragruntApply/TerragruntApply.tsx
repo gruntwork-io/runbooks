@@ -1,6 +1,5 @@
-import { useMemo, useRef, useState, type ReactNode } from "react"
-import { AlertTriangle, Check, CircleHelp, ExternalLink, Loader2, Play, X } from "lucide-react"
-import { useAllOutputs, useRunbookContext } from "@/contexts/useRunbook"
+import { useMemo, useRef, type ReactNode } from "react"
+import { useRunbookContext } from "@/contexts/useRunbook"
 import { useAgentBlock } from "@/contexts/useAgentBridge"
 import {
   useComponentIdRegistry,
@@ -8,14 +7,12 @@ import {
   type BlockComponentType,
 } from "@/contexts/ComponentIdRegistry"
 import { useTheme } from "@/contexts/useTheme"
-import { normalizeBlockId } from "@/lib/utils"
 import { sensitiveOutput } from "@/lib/outputValues"
 import { resolveTemplateReferences } from "@/lib/templateUtils"
 import {
   extractTemplateDependenciesFromString,
   requireAllOutputs,
 } from "@/lib/extractTemplateDependencies"
-import { Button } from "@/components/ui/button"
 import type { AppError } from "@/types/error"
 import terragruntLogo from "@/assets/terragrunt-logo.svg"
 import terragruntLogoLight from "@/assets/terragrunt-logo-light.svg"
@@ -28,23 +25,22 @@ import { ProgressStep } from "../_shared/components/ProgressStep"
 import { UnmetDependenciesWarning } from "../_shared/components/UnmetDependenciesWarning"
 import { useTemplateDependencies } from "../_shared/hooks/useTemplateDependencies"
 import { useClone } from "../_shared/hooks/useClone"
-import { buildAuthEnvVars, buildGoogleAuthEnvVars } from "../_shared/hooks/useScriptExecution"
 import type { ModuleOutputValue } from "../../../../../src/domain/terragrunt/run"
-import { authFacts, signedIn } from "../_shared/lib/authFacts"
-import { GITHUB_AUTH_ENV_VARS, GIT_AUTH_ENV_VARS } from "../../../../../src/domain/exec/authEnv"
-import { revealOutputs } from "../../../../../src/domain/exec/outputValues"
 import type { BoundBlock } from "../../../../../src/domain/lookups/validate"
-import type { TerragruntApplyRequest } from "../../../../../electron/shared/channels"
 import { PlanAndApply } from "./components/PlanAndApply"
-import { usePreflight } from "./hooks/usePreflight"
-import { useTerragruntRun } from "./hooks/useTerragruntRun"
+import { Preflight, RemovedUnits, Waiting } from "./components/Findings"
+import { RunsAs, WhatItRuns } from "./components/WhatItRuns"
+import { StackRun } from "./components/StackRun"
+import { useUnitRun, type UnitTarget } from "./hooks/useUnitRun"
 import { running } from "./runMachine"
-import { verdictOf, type PreflightState } from "./preflight"
+import { verdictOf } from "./preflight"
 
 /**
  * TerragruntApply block: plans and applies one Terragrunt unit in the
  * repository a <GitClone> block cloned, whoever wrote it: a <TfModule> block,
- * a <Template> block, or a person.
+ * a <Template> block, or a person. The unit is a folder (`path`), or a unit of
+ * a stack (`stack` and `unit`). With `stack` alone, it runs every unit of the
+ * stack, in the order they apply.
  *
  * Plan first runs a preflight: the tools on the PATH, that the clone's
  * changes are pushed, and the checks the unit's module lists under
@@ -53,7 +49,9 @@ import { verdictOf, type PreflightState } from "./preflight"
  * block's outputs.
  *
  * @param props.id - Unique identifier for this block (required)
- * @param props.path - The unit's folder, relative to the clone's root; a template, such as `{{ .outputs.group.CODE_PATH }}` (required)
+ * @param props.path - The unit's folder, relative to the clone's root; a template, such as `{{ .outputs.group.CODE_PATH }}`. Set this or `stack`
+ * @param props.stack - The folder that holds a terragrunt.stack.hcl, relative to the clone's root; a template
+ * @param props.unit - The unit of `stack` to run, by its path in the stack, such as `account/budget`; without it the block runs every unit
  * @param props.gitCloneId - The <GitClone> block whose clone holds the unit, needed only when the runbook has more than one
  * @param props.auth - The auth blocks Terragrunt runs with, at most one of each kind, such as `["prod", "workspace"]`
  * @param props.title - The block's title; "Apply with Terragrunt" by default
@@ -61,7 +59,9 @@ import { verdictOf, type PreflightState } from "./preflight"
  */
 interface TerragruntApplyProps {
   id: string
-  path: string
+  path?: string
+  stack?: string
+  unit?: string
   gitCloneId?: string
   auth?: string[]
   title?: string
@@ -85,17 +85,33 @@ const BLOCK_CLASS =
 const configError = (message: string, details: string): AppError => ({ message, details })
 
 /** What's wrong with the block's own props, before looking at the page. */
-function propsError(id: string, path: string, auth: unknown): AppError | null {
+function propsError(
+  id: string,
+  { path, stack, unit }: Pick<TerragruntApplyProps, "path" | "stack" | "unit">,
+  auth: unknown,
+): AppError | null {
   if (!id) {
     return configError(
       "The <TerragruntApply> block requires a non-empty 'id' prop.",
       "Please provide a unique 'id' for this block.",
     )
   }
-  if (!path) {
+  if (path && stack) {
     return configError(
-      "The <TerragruntApply> block requires a 'path' prop.",
-      "Set 'path' to the unit's folder, relative to the clone's root, such as path=\"{{ .outputs.group.CODE_PATH }}\".",
+      "The <TerragruntApply> block takes 'path' or 'stack', not both.",
+      "Set 'path' to a unit's folder, or 'stack' to the folder with a terragrunt.stack.hcl, and 'unit' to one of its units.",
+    )
+  }
+  if (!path && !stack) {
+    return configError(
+      "The <TerragruntApply> block requires a 'path' or a 'stack' prop.",
+      "Set 'path' to the unit's folder, relative to the clone's root, such as path=\"{{ .outputs.group.CODE_PATH }}\". For a unit of a stack, set 'stack' to the stack's folder and 'unit' to the unit's path in it.",
+    )
+  }
+  if (unit && !stack) {
+    return configError(
+      "The <TerragruntApply> block's 'unit' prop needs a 'stack' prop.",
+      "Set 'stack' to the folder with the terragrunt.stack.hcl that generates the unit.",
     )
   }
   if (!Array.isArray(auth) || auth.some((entry) => typeof entry !== "string")) {
@@ -140,13 +156,15 @@ function useAuthBlocks(auth: readonly string[]): { blocks: BoundBlock[]; error: 
 
 function TerragruntApply({
   id,
-  path,
+  path = "",
+  stack = "",
+  unit = "",
   gitCloneId,
   auth = NO_AUTH,
   title = "Apply with Terragrunt",
   description,
 }: TerragruntApplyProps) {
-  const validationError = propsError(id, path, auth)
+  const validationError = propsError(id, { path, stack, unit }, auth)
   const blockRef = useRef<HTMLDivElement>(null)
   const { isDuplicate, isNormalizedCollision, collidingId } = useComponentIdRegistry(
     id,
@@ -158,14 +176,17 @@ function TerragruntApply({
   const clone = useClone(gitCloneId, { id, block: "<TerragruntApply>", holds: "the unit" })
   const { workTree } = clone
 
-  // The path waits on every output it reads, such as the <TfModule> block's CODE_PATH.
-  const deps = useMemo(() => requireAllOutputs(extractTemplateDependenciesFromString(path)), [path])
+  // The props wait on every output they read, such as the <TfModule> block's CODE_PATH.
+  const deps = useMemo(
+    () => requireAllOutputs(extractTemplateDependenciesFromString(`${path}\n${stack}\n${unit}`)),
+    [path, stack, unit],
+  )
   const { unmetInputDeps, unmetOutputDeps, hasAllDependencies, inputs, outputs } =
     useTemplateDependencies(deps)
-  const resolvedPath = useMemo(
-    () => resolveTemplateReferences(path, { inputs, outputs }),
-    [path, inputs, outputs],
-  )
+  const resolved = useMemo(() => {
+    const fill = (text: string) => resolveTemplateReferences(text, { inputs, outputs })
+    return { path: fill(path), stack: fill(stack), unit: fill(unit) }
+  }, [path, stack, unit, inputs, outputs])
 
   if (isDuplicate) {
     return (
@@ -208,97 +229,44 @@ function TerragruntApply({
 
   return (
     <div ref={blockRef} data-testid={id}>
-      <Runner
-        id={id}
-        header={header}
-        worktreePath={workTree.localPath}
-        path={resolvedPath}
-        auth={authBlocks.blocks}
-      />
+      {resolved.stack && !resolved.unit ? (
+        <StackRun
+          id={id}
+          header={header}
+          worktreePath={workTree.localPath}
+          stack={resolved.stack}
+          auth={authBlocks.blocks}
+        />
+      ) : (
+        <Runner
+          id={id}
+          header={header}
+          worktreePath={workTree.localPath}
+          target={
+            resolved.stack
+              ? { stack: resolved.stack, unit: resolved.unit }
+              : { path: resolved.path }
+          }
+          auth={authBlocks.blocks}
+        />
+      )}
     </div>
   )
-}
-
-/** Something the block waits on, with what to do. */
-function Waiting({ children }: { children: ReactNode }) {
-  return (
-    <div className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning-muted p-3 text-sm text-warning-foreground">
-      <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" />
-      <p className="m-0">{children}</p>
-    </div>
-  )
-}
-
-/** The env vars an auth block gives Terragrunt, or nothing until it's signed in. */
-function envOf(
-  block: BoundBlock,
-  allOutputs: ReturnType<typeof useAllOutputs>,
-): Record<string, string> | undefined {
-  const stored = allOutputs[normalizeBlockId(block.id)]?.values
-  if (!stored) return undefined
-  const values = revealOutputs(stored)
-  switch (block.kind) {
-    case "AwsAuth":
-      if (!signedIn("AwsAuth", values)) return undefined
-      // The session token is passed even empty, so one from another block in the session env never mixes in.
-      return {
-        AWS_ACCESS_KEY_ID: values.AWS_ACCESS_KEY_ID ?? "",
-        AWS_SECRET_ACCESS_KEY: values.AWS_SECRET_ACCESS_KEY ?? "",
-        AWS_REGION: values.AWS_REGION ?? "",
-        AWS_SESSION_TOKEN: values.AWS_SESSION_TOKEN ?? "",
-      }
-    case "GoogleAuth":
-      return signedIn("GoogleAuth", values)
-        ? buildGoogleAuthEnvVars(block.id, allOutputs)
-        : undefined
-    case "GitHubAuth":
-      return buildAuthEnvVars(block.id, allOutputs, GITHUB_AUTH_ENV_VARS)
-    default:
-      return buildAuthEnvVars(block.id, allOutputs, GIT_AUTH_ENV_VARS)
-  }
-}
-
-/** Who an auth block is signed in as, in words. */
-function callerOf(block: BoundBlock, allOutputs: ReturnType<typeof useAllOutputs>): string {
-  const values = revealOutputs(allOutputs[normalizeBlockId(block.id)]?.values ?? {})
-  if (block.kind === "AwsAuth") {
-    const facts = authFacts("AwsAuth", values)
-    return `AWS account ${facts.accountId || "unknown"}${facts.region ? ` in ${facts.region}` : ""}`
-  }
-  if (block.kind === "GoogleAuth") {
-    const facts = authFacts("GoogleAuth", values)
-    return `Google as ${facts.email || "an unknown account"}${facts.project ? `, project ${facts.project}` : ""}`
-  }
-  const user = values.GITHUB_USER || values.GITLAB_USER
-  return user ? `${block.kind.replace("Auth", "")} as ${user}` : block.kind.replace("Auth", "")
 }
 
 interface RunnerProps {
   id: string
   header: ReactNode
   worktreePath: string
-  path: string
+  target: UnitTarget
   auth: readonly BoundBlock[]
 }
 
 /** The preflight, the plan and the apply, once the block knows its unit and clone. */
-function Runner({ id, header, worktreePath, path, auth }: RunnerProps) {
+function Runner({ id, header, worktreePath, target, auth }: RunnerProps) {
   const { registerOutputs } = useRunbookContext()
-  const allOutputs = useAllOutputs()
-  const envs = auth.map((block) => ({ block, env: envOf(block, allOutputs) }))
-  const signedOut = envs.filter((entry) => !entry.env).map((entry) => entry.block)
-  const request: TerragruntApplyRequest = {
-    blockId: id,
-    worktreePath,
-    path,
-    env: Object.assign({}, ...envs.map((entry) => entry.env ?? {})) as Record<string, string>,
-  }
-  const run = useTerragruntRun(request, `${worktreePath}\0${path}`)
-  const preflight = usePreflight(request, auth)
-  const readOutputs = preflight.state.kind === "ready" ? preflight.state.module?.outputs : undefined
-  // The last preflight's, so the outputs keep their labels while a new one runs.
-  const [moduleOutputs, setModuleOutputs] = useState(readOutputs)
-  if (readOutputs && readOutputs !== moduleOutputs) setModuleOutputs(readOutputs)
+  const unitRun = useUnitRun(id, worktreePath, target, auth)
+  const { envs, signedOut, run, preflight, moduleOutputs, allOutputs } = unitRun
 
   const publish = (outputs: readonly ModuleOutputValue[]) =>
     registerOutputs(
@@ -309,15 +277,14 @@ function Runner({ id, header, worktreePath, path, auth }: RunnerProps) {
     )
 
   const plan = async () => {
-    if ((await preflight.run()) !== "go") return
     // A plan that changes nothing leaves the block done, so its outputs are the state's.
-    const result = await run.plan()
+    const result = await unitRun.plan()
     if (result?.outputs) publish(result.outputs)
   }
 
   const apply = async () => {
-    const result = await run.apply()
-    if (result) publish(result.outputs)
+    const outputs = await unitRun.apply()
+    if (outputs) publish(outputs)
   }
 
   // What an AI agent sees of the block and does to it, through the app's MCP
@@ -343,7 +310,7 @@ function Runner({ id, header, worktreePath, path, auth }: RunnerProps) {
         : [],
     detail: () => ({
       state: {
-        unit: path,
+        unit: "path" in target ? target.path : `${target.stack}: ${target.unit}`,
         phase: phase.kind,
         stale: run.status === "stale" || undefined,
         changes: planned?.resources.map((resource) => ({
@@ -402,33 +369,23 @@ function Runner({ id, header, worktreePath, path, auth }: RunnerProps) {
     <div className={BLOCK_CLASS}>
       <ProgressStep done={run.status === "current"} />
       {header}
-      {/* What it runs, as a quiet line under the title: about the block, not its result. */}
-      <dl
-        className="-mt-3 mb-5 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs leading-5 sm:pl-[52px]"
-        aria-label="What it runs"
+      <WhatItRuns
+        rows={
+          "path" in target
+            ? [{ label: "Unit", value: target.path }]
+            : [
+                { label: "Stack", value: target.stack },
+                { label: "Unit", value: target.unit },
+              ]
+        }
       >
-        <dt className="text-muted-foreground">Unit</dt>
-        <dd className="m-0 truncate font-mono text-foreground" title={path}>
-          {path}
-        </dd>
-        <dt className="text-muted-foreground">Runs as</dt>
-        <dd className="m-0 flex flex-wrap gap-x-1.5 text-foreground">
-          {auth.length === 0
-            ? "the session's own credentials"
-            : auth.map((block, i) => (
-                <span key={block.id}>
-                  {envs.find((entry) => entry.block === block)?.env ? (
-                    callerOf(block, allOutputs)
-                  ) : (
-                    <span className="text-warning-foreground">
-                      not signed in to <BlockLink blockId={block.id} />
-                    </span>
-                  )}
-                  {i < auth.length - 1 && <span className="ml-1.5 text-muted-foreground">·</span>}
-                </span>
-              ))}
-        </dd>
-      </dl>
+        <RunsAs envs={envs} allOutputs={allOutputs} />
+      </WhatItRuns>
+      {preflight.state.kind === "ready" && preflight.state.removed && (
+        <div className="mb-4">
+          <RemovedUnits removed={preflight.state.removed} />
+        </div>
+      )}
       {signedOut.length > 0 ? (
         <Waiting>
           Sign in with the{" "}
@@ -460,157 +417,6 @@ function Runner({ id, header, worktreePath, path, auth }: RunnerProps) {
           onCancel={run.cancel}
         />
       )}
-    </div>
-  )
-}
-
-/** What the preflight found, with each problem's fix. */
-function Preflight({ state, onPlanAnyway }: { state: PreflightState; onPlanAnyway?: () => void }) {
-  switch (state.kind) {
-    case "idle":
-      return null
-    case "running":
-      return (
-        <p className="m-0 flex items-center gap-2 text-sm text-foreground">
-          <Loader2 className="size-4 animate-spin" /> Running the preflight checks…
-        </p>
-      )
-    case "error":
-      return (
-        <Finding tone="error" title="The preflight failed">
-          {state.error}
-        </Finding>
-      )
-    case "missing-tools":
-      return (
-        <Finding tone="error" title="Install what the unit runs with">
-          <ul className="m-0 list-none space-y-1 p-0">
-            {state.tools
-              .filter((tool) => !tool.found)
-              .map((tool) => (
-                <li key={tool.command}>
-                  <code>{tool.command}</code> isn't on your PATH.{" "}
-                  <a href={tool.install} target="_blank" rel="noreferrer" className="underline">
-                    Install it
-                  </a>
-                  .
-                </li>
-              ))}
-          </ul>
-        </Finding>
-      )
-    case "unpushed":
-      return (
-        <Finding tone="error" title="Push the changes first">
-          {state.message}
-        </Finding>
-      )
-    case "ready": {
-      const failed = state.results.filter((r) => r.outcome.outcome === "failed")
-      const unknown = state.results.filter((r) => r.outcome.outcome === "unknown")
-      const tools = state.tools.map((tool) => `${tool.command} ${tool.version ?? ""}`.trim())
-      if (state.problems.length > 0) {
-        return (
-          <Finding tone="error" title="The auth prop doesn't fit the module's checks">
-            <ul className="m-0 list-disc space-y-1 pl-5">
-              {state.problems.map((problem) => (
-                <li key={problem}>{problem}</li>
-              ))}
-            </ul>
-          </Finding>
-        )
-      }
-      if (failed.length > 0) {
-        return (
-          <Finding tone="error" title="A preflight check failed">
-            <ul className="m-0 list-none space-y-1 p-0">
-              {failed.map(({ use, outcome }) =>
-                outcome.outcome === "failed" ? (
-                  <li key={JSON.stringify(use)} className="flex items-start gap-2">
-                    <X className="mt-0.5 size-4 shrink-0" />
-                    <span>
-                      {outcome.message}
-                      {outcome.fix && (
-                        <>
-                          {" "}
-                          <a
-                            href={outcome.fix}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 underline"
-                          >
-                            Fix it <ExternalLink className="size-3" />
-                          </a>
-                        </>
-                      )}
-                    </span>
-                  </li>
-                ) : null,
-              )}
-            </ul>
-          </Finding>
-        )
-      }
-      if (unknown.length > 0 || state.moduleNote) {
-        return (
-          <Finding tone="warning" title="Some checks couldn't run">
-            <ul className="m-0 list-none space-y-1 p-0">
-              {state.moduleNote && (
-                <li className="flex items-start gap-2">
-                  <CircleHelp className="mt-0.5 size-4 shrink-0" />
-                  {state.moduleNote}
-                </li>
-              )}
-              {unknown.map(({ use, outcome }) => (
-                <li key={JSON.stringify(use)} className="flex items-start gap-2">
-                  <CircleHelp className="mt-0.5 size-4 shrink-0" />
-                  <span>
-                    <code>{use.from}</code>: {outcome.outcome === "unknown" ? outcome.detail : ""}
-                  </span>
-                </li>
-              ))}
-            </ul>
-            {onPlanAnyway && (
-              <Button type="button" size="sm" className="mt-2" onClick={onPlanAnyway}>
-                <Play className="size-3.5" /> Plan anyway
-              </Button>
-            )}
-          </Finding>
-        )
-      }
-      const passed = state.results.length
-      return (
-        <p className="m-0 flex items-center gap-2 text-sm text-success" title={tools.join(" · ")}>
-          <Check className="size-4" />
-          Preflight passed
-          {passed > 0 ? `: ${passed === 1 ? "1 check" : `${passed} checks`}` : ""}, with{" "}
-          {tools.join(" and ")}.
-        </p>
-      )
-    }
-  }
-}
-
-function Finding({
-  tone,
-  title,
-  children,
-}: {
-  tone: "error" | "warning"
-  title: string
-  children: ReactNode
-}) {
-  return (
-    <div
-      role={tone === "error" ? "alert" : "status"}
-      className={`rounded-md border px-3 py-2 text-sm ${
-        tone === "error"
-          ? "border-destructive/30 bg-destructive/5 text-destructive"
-          : "border-warning/30 bg-warning-muted text-warning-foreground"
-      }`}
-    >
-      <p className="m-0 font-medium">{title}</p>
-      <div className="mt-1 text-foreground">{children}</div>
     </div>
   )
 }
