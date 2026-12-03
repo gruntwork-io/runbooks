@@ -2039,6 +2039,36 @@ describe("engine protocol", () => {
     expect(Schema.decodeUnknownSync(view)(viewWire)).toEqual(unwatched)
   })
 
+  it("says the session is not saved, and why, and that it is again, through JSON", () => {
+    const message =
+      "This session is not being saved. The session store could not save a session event: database is locked."
+    const json = Schema.toCodecJson(EventEnvelope)
+    for (const event of [
+      { _tag: "NotSavedChanged", notSaved: { message } },
+      { _tag: "NotSavedChanged" },
+    ] as const) {
+      const envelope: EventEnvelope = { session, sequence: 0, at, event }
+      const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(envelope)))
+      expect(wire.event).toEqual(event)
+      expect(Schema.decodeUnknownSync(json)(wire)).toEqual(envelope)
+    }
+
+    const view = Schema.toCodecJson(SessionView)
+    const notSaved: SessionView = {
+      session,
+      name: "rb",
+      path: "/rb/runbook.mdx",
+      blocks: [],
+      shown: [],
+      trust: { trusted: true, hash },
+      warnings: [],
+      notSaved: { message },
+    }
+    const viewWire = JSON.parse(JSON.stringify(Schema.encodeSync(view)(notSaved)))
+    expect(viewWire.notSaved).toEqual({ message })
+    expect(Schema.decodeUnknownSync(view)(viewWire)).toEqual(notSaved)
+  })
+
   it("says which run finished the session, and when, through JSON", () => {
     const block = Schema.decodeSync(BlockId)("done")
     const json = Schema.toCodecJson(EventEnvelope)

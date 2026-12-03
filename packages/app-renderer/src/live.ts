@@ -205,6 +205,9 @@ function mark(
     // The session's warnings are not drawn yet.
     case "Warning":
       return
+    // Whether the session is saved is not drawn yet.
+    case "NotSavedChanged":
+      return
     // Nothing draws that the session finished yet. The run that finished it
     // has its own `BlockStatusChanged`, in the same step, which reads its block.
     case "SessionFinished":

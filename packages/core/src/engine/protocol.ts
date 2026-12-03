@@ -1537,6 +1537,16 @@ export type ReloadHeld = typeof ReloadHeld.Type
 export const Unwatched = Schema.Struct({ message: Schema.String })
 export type Unwatched = typeof Unwatched.Type
 
+/**
+ * Why the session is not saved now: the sessions database refused a save.
+ * The session saves what was refused again at its next change. Until a
+ * save succeeds, opening the runbook again brings the session back as it
+ * was last saved, and closing the app loses what changed since. `message`
+ * says why. It clears once a save succeeds.
+ */
+export const NotSaved = Schema.Struct({ message: Schema.String })
+export type NotSaved = typeof NotSaved.Type
+
 export const SessionView = Schema.Struct({
   // Who opened it is the list's to say, not the view's.
   ...Struct.omit(SessionSummary.fields, ["openedBy"]),
@@ -1563,6 +1573,8 @@ export const SessionView = Schema.Struct({
   reloadHeld: Schema.optionalKey(ReloadHeld),
   /** Present once the session watches nothing its watch mode watches: why. */
   unwatched: Schema.optionalKey(Unwatched),
+  /** Present while the sessions database refuses what the session saves: why. */
+  notSaved: Schema.optionalKey(NotSaved),
   /** Present once a run finished the session (`SessionFinished`): which, and when. */
   finished: Schema.optionalKey(Finished),
 })
@@ -2367,6 +2379,13 @@ export const EngineEvent = Schema.Union([
    * comes once, and nothing clears it while the session is open.
    */
   Schema.TaggedStruct("Unwatched", { message: Schema.String }),
+  /**
+   * `SessionView.notSaved` changed: `notSaved` is what it is now, absent
+   * once a save succeeds again. It comes when the session's first save
+   * after a successful one fails, when why changes, and when a save
+   * succeeds after one failed; none comes once the session closes.
+   */
+  Schema.TaggedStruct("NotSavedChanged", { notSaved: Schema.optionalKey(NotSaved) }),
   Schema.TaggedStruct("BlockStatusChanged", { block: BlockId, status: BlockStatus }),
   /**
    * The block's actions changed while its status stayed as it was: what a
