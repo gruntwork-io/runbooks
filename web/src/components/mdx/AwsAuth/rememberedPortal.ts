@@ -16,7 +16,9 @@ export function readRememberedPortal(): SsoPortal | undefined {
       typeof stored === "object" &&
       typeof (stored as SsoPortal).startUrl === "string" &&
       typeof (stored as SsoPortal).region === "string" &&
-      (stored as SsoPortal).startUrl !== ""
+      (stored as SsoPortal).startUrl !== "" &&
+      // A portal without a region can't sign in: start over instead.
+      (stored as SsoPortal).region !== ""
     ) {
       return { startUrl: (stored as SsoPortal).startUrl, region: (stored as SsoPortal).region }
     }

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import type { ReactNode } from "react"
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react"
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react"
 import { RunbookProgressProbe, TestWrapper } from "@/test/test-utils"
 import { ApiProvider } from "@/contexts/ApiContext"
 import { makeTestApi, type Handlers, type TestApi } from "@/test/test-api"
@@ -20,6 +20,7 @@ vi.mock("@/contexts/useSession", () => ({
 }))
 
 import AwsAuth from "../AwsAuth"
+import type { ProfileInfo } from "../types"
 
 let testApi: TestApi
 
@@ -152,6 +153,37 @@ describe("AwsAuth — rendering", () => {
         region: "eu-west-1",
       }),
     )
+  })
+
+  it("leaves a portal the user has edited alone when the AWS config arrives", async () => {
+    let answer: (value: { profiles: ProfileInfo[] }) => void = () => {}
+    installApi({
+      "aws:profiles": () =>
+        new Promise((resolve) => {
+          answer = resolve
+        }),
+    })
+    renderBlock(<AwsAuth id="test-aws" detectCredentials={false} ssoRegion="us-west-2" />)
+
+    fireEvent.click(screen.getByRole("button", { name: "AWS SSO" }))
+    const startUrl = screen.getByLabelText(/SSO start URL/)
+    fireEvent.change(startUrl, { target: { value: "https://mine" } })
+    fireEvent.change(startUrl, { target: { value: "" } })
+    await act(async () => {
+      answer({
+        profiles: [
+          {
+            name: "prod",
+            authType: "sso",
+            ssoStartUrl: "https://acme.awsapps.com/start",
+            ssoRegion: "us-east-2",
+          },
+        ],
+      })
+    })
+
+    expect(startUrl).toHaveValue("")
+    expect(screen.queryByText("us-east-2")).toBeNull()
   })
 
   it("signs in to a typed portal only once its start URL is a URL", async () => {

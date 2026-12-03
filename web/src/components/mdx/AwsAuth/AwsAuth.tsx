@@ -142,6 +142,10 @@ function AwsAuthInteractive({
   const signedIn = auth.authStatus === "authenticated"
   const signingIn = auth.authStatus === "authenticating"
   const detectedPending = auth.detectionStatus === "detected" && auth.detectedCredentials !== null
+  // A runbook's ssoStartUrl, or a typed or remembered https start URL with its region.
+  const portalReady = ssoStartUrl
+    ? true
+    : /^https:\/\/\S+$/.test(auth.ssoStartUrl) && auth.portal.region !== ""
   useAgentBlock(id, {
     type: "AwsAuth",
     title: resolvedTitle,
@@ -185,6 +189,8 @@ function AwsAuthInteractive({
             : auth.authStatus === "select_role"
               ? "role"
               : undefined,
+        // Without ssoStartUrl, the portal the SSO tab will sign in to.
+        ssoPortal: ssoStartUrl ? undefined : auth.portal,
         error: auth.errorMessage ?? undefined,
         warning: auth.warningMessage ?? undefined,
       },
@@ -232,10 +238,36 @@ function AwsAuthInteractive({
         changes: true,
         ...(signedIn || signingIn
           ? { unavailable: "Already signed in or signing in." }
-          : !ssoStartUrl
-            ? { unavailable: "This block has no ssoStartUrl, so it offers no SSO sign-in." }
+          : !portalReady
+            ? {
+                unavailable: "There's no access portal to sign in to: set one with set_sso_portal.",
+              }
             : {}),
       },
+      ...(ssoStartUrl
+        ? []
+        : [
+            {
+              name: "set_sso_portal",
+              description:
+                "Set the AWS access portal the SSO sign-in uses (state.ssoPortal), as typing it on the SSO tab does.",
+              params: {
+                start_url: {
+                  type: "string" as const,
+                  description:
+                    "The portal's start URL, such as https://my-company.awsapps.com/start",
+                  required: true,
+                },
+                region: {
+                  type: "string" as const,
+                  description: "The region its IAM Identity Center is in, such as us-east-1",
+                  required: true,
+                },
+              },
+              changes: false,
+              ...(signedIn || signingIn ? { unavailable: "Already signed in or signing in." } : {}),
+            },
+          ]),
       {
         name: "select_sso_account",
         description: "Pick the AWS account to use, from state.ssoAccounts.",
@@ -297,7 +329,18 @@ function AwsAuthInteractive({
             note: "Signing in; get_block shows the result, or state.error if there is no such profile.",
           }
         }
+        case "set_sso_portal": {
+          const startUrl = stringParam(params, "start_url")?.trim() ?? ""
+          const region = stringParam(params, "region")?.trim() ?? ""
+          if (!/^https:\/\/\S+$/.test(startUrl)) {
+            return { ok: false, reason: "start_url must be an https URL" }
+          }
+          if (!region) return { ok: false, reason: "region is required" }
+          auth.setPortal({ startUrl, region })
+          return { ok: true }
+        }
         case "start_sso_sign_in":
+          if (!portalReady) return { ok: false, reason: "There's no access portal to sign in to" }
           auth.setAuthMethod("sso")
           void auth.handleSsoAuth()
           return { ok: true, note: "Waiting for the person at the window; see needsHuman." }

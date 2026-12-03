@@ -120,20 +120,26 @@ export function useAwsAuth({
   // A runbook that sets no ssoStartUrl leaves the portal to the user: its start
   // URL, and the region its IAM Identity Center lives in.
   // It starts as the portal last signed in to on this computer.
-  const [portal, setPortal] = useState<SsoPortal>(
+  const [portal, setPortalState] = useState<SsoPortal>(
     () => (!ssoStartUrl && readRememberedPortal()) || { startUrl: "", region: ssoRegion },
   )
+  // Once the user edits the portal, start URL or region, nothing fills it for them.
+  const portalEdited = useRef(false)
+  const setPortal = useCallback((next: SsoPortal) => {
+    portalEdited.current = true
+    setPortalState(next)
+  }, [])
+  /** Fills the portal from elsewhere, unless the user has edited it or typed a start URL. */
+  const fillPortal = useCallback((found: SsoPortal) => {
+    if (portalEdited.current) return
+    setPortalState((prev) => (prev.startUrl.trim() ? prev : found))
+  }, [])
   const startUrl = ssoStartUrl || portal.startUrl.trim()
   const identityCenterRegion = ssoStartUrl ? ssoRegion : portal.region
   // A portal another block on the page signs in to fills an empty field.
   useEffect(
-    () =>
-      ssoStartUrl
-        ? undefined
-        : onPortalRemembered((signedIn) =>
-            setPortal((prev) => (prev.startUrl.trim() ? prev : signedIn)),
-          ),
-    [ssoStartUrl],
+    () => (ssoStartUrl ? undefined : onPortalRemembered(fillPortal)),
+    [ssoStartUrl, fillPortal],
   )
   // Remembers a typed portal once it signs in; the runbook's own needs no remembering.
   const portalSignedIn = useCallback(() => {
@@ -767,7 +773,7 @@ export function useAwsAuth({
       // A start URL from the AWS config fills an empty portal field, so a
       // machine set up with `aws configure sso` needs nothing typed.
       const [configured] = ssoPortals(profileList)
-      if (configured && !ssoStartUrl) setPortal((prev) => (prev.startUrl ? prev : configured))
+      if (configured && !ssoStartUrl) fillPortal(configured)
       // Keep the user's pick across a refresh while it is still listed and
       // usable (taking the fresh entry, whose type may have changed); otherwise
       // the first usable profile, or nothing, so a stale pick can't be used.
@@ -785,7 +791,7 @@ export function useAwsAuth({
     } finally {
       setLoadingProfiles(false)
     }
-  }, [api, ssoStartUrl])
+  }, [api, ssoStartUrl, fillPortal])
 
   // Validate credentials by calling STS GetCallerIdentity
   const validateCredentials = useCallback(
