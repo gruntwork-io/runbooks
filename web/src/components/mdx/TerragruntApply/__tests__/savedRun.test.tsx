@@ -2,7 +2,11 @@
 import { act, renderHook } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { describe, expect, it, vi } from "vitest"
-import { SessionHistoryContext, type SessionHistory } from "@/contexts/SessionHistoryContext.types"
+import {
+  noSessionHistory,
+  SessionHistoryContext,
+  type SessionHistory,
+} from "@/contexts/SessionHistoryContext.types"
 import { INITIAL_RUN, type RunState } from "../runMachine"
 import { restoreStack, restoreUnitRun, restoredOutputs, savedUnitRun } from "../savedRun"
 
@@ -39,12 +43,12 @@ const applied: RunState = {
 function memoryHistory(saved: Record<string, unknown> = {}) {
   const events: { blockId: string; payload: unknown }[] = []
   const history: SessionHistory = {
+    ...noSessionHistory,
     saved: (blockId) => saved[blockId],
     record: (blockId, _kind, payload) => {
       events.push({ blockId, payload: JSON.parse(JSON.stringify(payload)) })
       saved[blockId] = JSON.parse(JSON.stringify(payload))
     },
-    finish: () => {},
   }
   const Provider = SessionHistoryContext.Provider
   const wrapper = ({ children }: { children: ReactNode }) => (
