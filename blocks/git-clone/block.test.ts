@@ -97,9 +97,9 @@ interface Checkout {
    * The partial clone's keys and values the config git reads there holds,
    * as `git config --get-regexp` lists them, each `remote.<name>.promisor`
    * read as a boolean (`--type=bool`): `true` or `false`. "unreadable" for a
-   * promisor value git reads as neither.
+   * promisor value git reads as neither, `maybe`, or `{ unreadable }` naming it.
    */
-  readonly promisor?: ReadonlyArray<string> | "unreadable"
+  readonly promisor?: ReadonlyArray<string> | "unreadable" | { readonly unreadable: string }
   /** Its remotes, by name. */
   readonly remotes?: Readonly<Record<string, string>>
   /**
@@ -133,7 +133,8 @@ interface World {
   /** A clone that never ends on its own: it waits to be stopped. */
   readonly hangs?: boolean
   /** What a clone prints on standard error when it fails, for a URL no remote has. */
-  readonly cloneError?: string
+  /** git's lines on standard error as the clone fails, after "Cloning into …". */
+  readonly cloneError?: string | ReadonlyArray<string>
 }
 
 interface GitSpawn {
@@ -192,7 +193,9 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         if (remote === undefined)
           return answer([], 128, [
             `Cloning into '${dest}'...`,
-            world.cloneError ?? `fatal: repository '${url}' not found`,
+            ...(typeof world.cloneError === "string"
+              ? [world.cloneError]
+              : (world.cloneError ?? [`fatal: repository '${url}' not found`])),
           ])
         for (const file of remote.files ?? [])
           yield* fs.writeFile(`${dest}/${file}`, file).pipe(Effect.orDie)
@@ -269,7 +272,12 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         rest ===
         "config --get-regexp ^(extensions\\.partialclone|remote\\..*\\.partialclonefilter)$"
       ) {
-        const named = repo.promisor === "unreadable" ? [] : (repo.promisor ?? [])
+        const named =
+          repo.promisor === undefined ||
+          typeof repo.promisor === "string" ||
+          "unreadable" in repo.promisor
+            ? []
+            : repo.promisor
         const found = named.filter(
           (line) =>
             line.startsWith("extensions.partialclone ") ||
@@ -278,10 +286,15 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         return answer(found, found.length === 0 ? 1 : 0)
       }
       if (rest === "config --type=bool --get-regexp ^remote\\..*\\.promisor$") {
-        if (repo.promisor === "unreadable")
+        if (
+          repo.promisor === "unreadable" ||
+          (typeof repo.promisor === "object" && "unreadable" in repo.promisor)
+        ) {
+          const value = repo.promisor === "unreadable" ? "maybe" : repo.promisor.unreadable
           return answer([], 128, [
-            "fatal: bad boolean config value 'maybe' for 'remote.lazy.promisor'",
+            `fatal: bad boolean config value '${value}' for 'remote.lazy.promisor'`,
           ])
+        }
         const found = (repo.promisor ?? []).filter((line) => /^remote\..*\.promisor /.test(line))
         return answer(found, found.length === 0 ? 1 : 0)
       }
@@ -1619,11 +1632,40 @@ describe("a clone", () => {
     expect(left).toBe(false)
   })
 
+  // What git 2.54 prints on standard error when ssh doesn't know the host's key: ssh's line,
+  // then git's own, so ssh's is not the last.
+  const HOST_KEY_FAILURE = [
+    "Host key verification failed.",
+    "fatal: Could not read from remote repository.",
+    "",
+    "Please make sure you have the correct access rights",
+    "and the repository exists.",
+  ]
+
+  it("quotes git's last line with no control or bidi character, cut, and reads the lines before it for a hint", async () => {
+    const ended = await withSession(
+      '<GitClone id="c" title="Clone" prefilledUrl="git@git.example.com:acme/infra.git" />',
+      (s) => s.run("c"),
+      {
+        cloneError: [
+          ...HOST_KEY_FAILURE,
+          `remote: \u001b[31mdone\u0007 \u202eevil\u200b ${"y".repeat(400)}`,
+        ],
+      },
+    )
+    expect(ended).toMatchObject({ _tag: "Failed" })
+    const message = ended?._tag === "Failed" ? messageOf(ended) : ""
+    expect(message).toContain("(exit 128): remote: [31mdone evil ")
+    expect(message).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+    expect(message).not.toContain("y".repeat(250))
+    expect(message).toContain("Add it to known_hosts")
+  })
+
   it("says how to trust an SSH host whose key isn't known", async () => {
     const ended = await withSession(
       '<GitClone id="c" title="Clone" prefilledUrl="git@git.example.com:acme/infra.git" />',
       (s) => s.run("c"),
-      { cloneError: "Host key verification failed." },
+      { cloneError: HOST_KEY_FAILURE },
     )
     expect(ended).toMatchObject({
       error: {
@@ -1638,7 +1680,7 @@ describe("a clone", () => {
     const ended = await withSession(
       '<GitClone id="c" title="Clone" prefilledUrl="git@$(id):acme/infra.git" />',
       (s) => s.run("c"),
-      { cloneError: "Host key verification failed." },
+      { cloneError: HOST_KEY_FAILURE },
     )
     expect(ended).toMatchObject({
       error: { message: expect.stringContaining("ssh-keyscan '$(id)' >> ~/.ssh/known_hosts") },
@@ -2379,6 +2421,20 @@ describe("adopting a checkout", () => {
     expect(ends[5]).toBe(
       "git could not read the config of <mine> (exit 128): fatal: bad boolean config value 'maybe' for 'remote.lazy.promisor'.",
     )
+  })
+
+  it("quotes git's words about a config value it can't read with no control or bidi character, and cut", async () => {
+    const value = `maybe\u001b[2J\u0007\u202e${"x".repeat(400)}`
+    const [[end]] = await withSession(
+      ADOPT,
+      (s) => Effect.all([adopt(s)]),
+      adoptable({ promisor: { unreadable: value } }),
+    )
+    expect(end?._tag).toBe("Failed")
+    const message = end?._tag === "Failed" ? messageOf(end) : ""
+    expect(message).toContain("(exit 128): fatal: bad boolean config value 'maybe[2J")
+    expect(message).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+    expect(message).not.toContain("x".repeat(250))
   })
 
   it("deletes nothing, and clones nothing, when its folder appears while it reads the checkout: the reviewer's probe, another block's work stays", async () => {

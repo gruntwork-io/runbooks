@@ -54,6 +54,7 @@ import {
   stripUrlCredentials,
   withGitHttpAuth,
 } from "@runbooks/core/domain/git/url"
+import { quoted } from "@runbooks/core/domain/vcs/forge-failure"
 import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
 import {
   compareVersions,
@@ -138,12 +139,17 @@ const gitVariables = (env: RunEnv): Record<string, string> =>
 
 const log = (line: string): Event => ({ _tag: "Log", stream: "stdout", line })
 
+/** How many of git's last lines on standard error a step's `hint` reads. */
+const HINT_LINES = 20
+
 /**
  * A git command that streams what it prints to the log, and fails the run
- * if git exits other than 0, with git's last line on standard error and
- * what `hint` makes of it. Each line is `unsecret`ed first: a host's
- * `remote:` lines can echo the token the clone sent. Git is stopped, with
- * what it started, when the run is.
+ * if git exits other than 0, with git's last line on standard error,
+ * `quoted` (no control or format character, cut), and what `hint` makes of
+ * its last HINT_LINES lines: ssh's "Host key verification failed." comes
+ * before git's own lines about access rights. Each line is `unsecret`ed
+ * first: a host's `remote:` lines can echo the token the clone sent. Git is
+ * stopped, with what it started, when the run is.
  */
 const gitStep = (
   args: ReadonlyArray<string>,
@@ -155,7 +161,7 @@ const gitStep = (
   Stream.unwrap(
     Effect.gen(function* () {
       const spawner = yield* ProcessSpawner
-      const lastError = yield* Ref.make("")
+      const recent = yield* Ref.make<ReadonlyArray<string>>([])
       // The stream's scope closing stops git, unless it has ended.
       const running = yield* spawner
         .spawn("git", [...args], { env })
@@ -168,7 +174,7 @@ const gitStep = (
         const line = unsecret(cut.line)
         return Effect.as(
           cut.source === "stderr" && line.trim() !== ""
-            ? Ref.set(lastError, line.trim())
+            ? Ref.update(recent, (seen) => [...seen.slice(1 - HINT_LINES), line.trim()])
             : Effect.void,
           {
             _tag: "Log",
@@ -182,12 +188,13 @@ const gitStep = (
         Effect.gen(function* () {
           const code = yield* running.exitCode
           if (code === 0) return Stream.empty
-          const stderr = yield* Ref.get(lastError)
+          const seen = yield* Ref.get(recent)
+          const last = quoted(seen.at(-1) ?? "", undefined)
           // git's line, ended as a sentence, so a hint after it reads as the next one.
-          const said = stderr === "" ? "." : `: ${stderr}${/[.!?]$/.test(stderr) ? "" : "."}`
+          const said = last === "" ? "." : `: ${last}${/[.!?…]$/.test(last) ? "" : "."}`
           return Stream.fail(
             new TaskFailed({
-              message: `git could not ${what} (exit ${code})${said}${hint(stderr)}`,
+              message: `git could not ${what} (exit ${code})${said}${hint(seen.join("\n"))}`,
               exitCode: code,
             }),
           )
@@ -753,7 +760,8 @@ const promisorConfig = (folder: string, env: GitEnv) =>
           // git config exits 1 when no key matches.
           if (exitCode === 1) return Effect.succeed([])
           if (exitCode !== 0) {
-            const said = stderr.filter((line) => line !== "").at(-1)
+            // The checkout's config value, in git's words, is the checkout's text.
+            const said = quoted(stderr.filter((line) => line !== "").at(-1) ?? "", undefined)
             return Effect.fail(
               failed(
                 `git could not read the config of ${folder} (exit ${exitCode})${said ? `: ${said}` : ""}.`,
