@@ -17,7 +17,14 @@ let runSeq = 0
  */
 export function useTerragruntRun(request: TerragruntApplyRequest, unitKey: string) {
   const api = useApi()
-  const [state, dispatch] = useReducer(runReducer, INITIAL_RUN)
+  const [state, dispatchToState] = useReducer(runReducer, INITIAL_RUN)
+  // The state as of the last action, for a plan or apply called from an
+  // earlier render's closure, such as a whole stack's apply right after a plan.
+  const latest = useRef(INITIAL_RUN)
+  const dispatch = (action: Parameters<typeof runReducer>[1]) => {
+    latest.current = runReducer(latest.current, action)
+    dispatchToState(action)
+  }
   const current = useRef<{ id: string; stopping: boolean } | null>(null)
   const unsubscribe = useRef<(() => void) | null>(null)
 
@@ -52,7 +59,7 @@ export function useTerragruntRun(request: TerragruntApplyRequest, unitKey: strin
 
   const plan = async (): Promise<PlanResult | undefined> => {
     // One run at a time: the main process refuses a second, and so does the block.
-    if (running(state.phase)) return undefined
+    if (running(latest.current.phase)) return undefined
     dispatch({ type: "plan-started", inputs: unitKey })
     const result = await start((runId) =>
       api.invoke("terragrunt-apply:plan", { ...request, runId }),
@@ -62,7 +69,7 @@ export function useTerragruntRun(request: TerragruntApplyRequest, unitKey: strin
   }
 
   const apply = async (): Promise<ApplyResult | undefined> => {
-    if (state.phase.kind !== "planned") return undefined
+    if (latest.current.phase.kind !== "planned") return undefined
     dispatch({ type: "apply-started" })
     const result = await start((runId) =>
       api.invoke("terragrunt-apply:apply", { ...request, runId }),
