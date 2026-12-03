@@ -189,4 +189,48 @@ describe("useScriptExecution render ordering", () => {
     expect(result.current.exec.sourceCode).toBe("echo hello")
     expect(result.current.exec.isRendering).toBe(false)
   })
+
+  it("counts as rendering again when the same outputs come back after going missing", async () => {
+    const { result } = renderCommand("echo {{ .outputs.build.version }}")
+
+    await act(async () => {
+      result.current.runbook.registerOutputs("build", { version: "1.2.3" })
+    })
+    await act(async () => {
+      vi.advanceTimersByTime(300)
+    })
+    await act(async () => {
+      renders[0]!.resolve(rendered("echo 1.2.3"))
+    })
+    expect(result.current.exec.isRendering).toBe(false)
+
+    // A re-run of the build block fails without outputs, then succeeds with the same ones
+    await act(async () => {
+      result.current.runbook.registerOutputs("build", {})
+    })
+    await act(async () => {
+      result.current.runbook.registerOutputs("build", { version: "1.2.3" })
+    })
+    expect(result.current.exec.isRendering).toBe(true)
+
+    await act(async () => {
+      vi.advanceTimersByTime(300)
+    })
+    expect(renders).toHaveLength(2)
+    await act(async () => {
+      renders[1]!.resolve(rendered("echo 1.2.3"))
+    })
+    expect(result.current.exec.isRendering).toBe(false)
+  })
+
+  it("stops rendering when a render's reply has no script", async () => {
+    const { result } = renderCommand()
+
+    await typeName(result, "first")
+    await act(async () => {
+      renders[0]!.resolve(renderedInline({ "other.txt": "not the script" }))
+    })
+    expect(result.current.exec.renderError).not.toBeNull()
+    expect(result.current.exec.isRendering).toBe(false)
+  })
 })

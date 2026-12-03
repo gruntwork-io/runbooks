@@ -261,6 +261,11 @@ interface UseScriptExecutionReturn {
   hasAzureAuthDependency: boolean
 
   // Rendering
+  /**
+   * From the moment the script's values change until its render ends: the
+   * debounce before the render starts as well as the render itself. (The
+   * hook's own `isRendering` state covers only a render in flight.)
+   */
   isRendering: boolean
   renderError: AppError | null
 
