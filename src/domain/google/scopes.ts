@@ -93,7 +93,7 @@ export function evaluateRequiredGoogleScopes(params: {
  */
 export function formatGcloudAdcLoginCommand(
   scopes: readonly string[],
-  clientFile?: string | undefined,
+  clientFile?: string,
 ): string {
   const login = "gcloud auth application-default login"
   const withScopes = scopes.length === 0 ? login : `${login} --scopes=${scopes.join(",")}`
