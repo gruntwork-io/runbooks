@@ -9,6 +9,7 @@ import {
   Deferred,
   Duration,
   Effect,
+  Exit,
   Fiber,
   Layer,
   Logger,
@@ -2227,6 +2228,55 @@ describe("the saved sessions", () => {
       expect(found.open).toEqual([found.reset])
     })
 
+  for (const kind of ["reset", "switch"] as const)
+    it(`lets a session be replaced once a ${kind} of it died reading the runbook`, async () => {
+      const on = machine(FORM)
+      // The runbook's read throws while `broken`, as a file system with a bug would.
+      let broken = false
+      const breaking: Machine = {
+        ...on,
+        fileSystem: Layer.effect(
+          FileSystem,
+          Effect.gen(function* () {
+            const files = yield* FileSystem
+            return {
+              ...files,
+              readFileUpTo: (file: string, maxBytes: number) =>
+                broken && file === RUNBOOK
+                  ? Effect.sync(() => {
+                      throw new Error("the read threw")
+                    })
+                  : files.readFileUpTo(file, maxBytes),
+            }
+          }),
+        ).pipe(Layer.provide(on.fileSystem)),
+      }
+      const found = await start(
+        breaking,
+        Effect.gen(function* () {
+          const saved = (yield* open).view.session
+          const shown = (yield* open).view.session
+          yield* engineDo((engine) => engine.closeSession({ session: saved }))
+          broken = true
+          const died = yield* Effect.exit(replacements[kind](shown, saved))
+          broken = false
+          const again = yield* replacements[kind](shown, saved)
+          return {
+            died: Exit.hasDies(died),
+            again: again._tag === "Opened" ? again.session.session : again._tag,
+            open: (yield* opens).map(({ session }): string => session),
+          }
+        }),
+      )
+      expect(found.died).toBe(true)
+      expect(found.open).toEqual([found.again])
+    })
+
+  // This passes without `beingReplaced` too. It pins that `withReplaced`
+  // takes the session in the step that checks it: with a yield between,
+  // both resets get through. The held-save tests above ("refuses a reset of
+  // a session a reset is replacing", and the rest of that loop) reproduce
+  // the race the hold closes.
   it("opens one session for two resets of a session sent at once, before either has yielded", async () => {
     const on = machine(FORM)
     const found = await start(
