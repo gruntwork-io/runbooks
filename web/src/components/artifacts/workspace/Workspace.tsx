@@ -126,6 +126,16 @@ export const Workspace = ({
   }, [writes, changes, activeWorkTree?.localPath])
   const [writtenBy, setWrittenBy] = useState<string | null>(null)
   const writer = writers.find((w) => w.blockId === writtenBy)
+  // When the chosen block's files stop differing, the tab goes back to every
+  // file for good. A block that just moved its folder has a new record and
+  // drops out only until the changes refresh, so it keeps the choice.
+  const record = writes.find((w) => w.blockId === writtenBy)
+  const [shownRecord, setShownRecord] = useState<BlockWrite | undefined>(undefined)
+  if (writer && shownRecord !== record) setShownRecord(record)
+  if (writtenBy !== null && !writer && record !== undefined && record === shownRecord) {
+    setWrittenBy(null)
+    setShownRecord(undefined)
+  }
   const shownChanges = useMemo(
     () => (writer ? changes.filter((c) => writer.paths.includes(c.path)) : changes),
     [changes, writer],

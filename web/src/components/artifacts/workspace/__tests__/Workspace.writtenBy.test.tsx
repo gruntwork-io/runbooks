@@ -147,6 +147,52 @@ describe("Workspace Written by", () => {
       "Data bucket",
     ])
     expect(shownFiles()).toEqual([DATA.path, README.path].sort())
+
+    // When the unit differs again, the tab still shows every file.
+    changes = [README, LOGS, DATA]
+    rerender(
+      <WorkspaceRevealProvider>
+        <BlockWritesProvider>
+          <Capture />
+          <Workspace generatedFiles={[]} />
+        </BlockWritesProvider>
+      </WorkspaceRevealProvider>,
+    )
+    expect(writtenBy()).toHaveValue("")
+    expect(shownFiles()).toHaveLength(3)
+  })
+
+  it("keeps showing a block's files that a later write removed", () => {
+    const { rerender } = renderWorkspace()
+    recordUnits()
+    // The logs block moved its unit: the old file is now a deletion.
+    const moved = change("buckets/logs-archive/terragrunt.hcl")
+    act(() =>
+      api.recordWrite({
+        blockId: "logs",
+        label: "Logs bucket",
+        worktreePath: LIVE.localPath,
+        paths: [moved.path],
+      }),
+    )
+    changes = [README, { ...LOGS, changeType: "deleted" }, DATA, moved]
+    rerender(
+      <WorkspaceRevealProvider>
+        <BlockWritesProvider>
+          <Capture />
+          <Workspace generatedFiles={[]} />
+        </BlockWritesProvider>
+      </WorkspaceRevealProvider>,
+    )
+    fireEvent.change(writtenBy()!, { target: { value: "logs" } })
+    expect(shownFiles()).toEqual([LOGS.path, moved.path].sort())
+  })
+
+  it("forgets every write on reset", () => {
+    renderWorkspace()
+    recordUnits()
+    act(() => api.resetWrites())
+    expect(writtenBy()).toBeNull()
   })
 
   it("tells blocks with the same label apart by their ids", () => {
