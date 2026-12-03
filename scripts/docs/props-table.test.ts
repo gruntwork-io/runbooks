@@ -568,10 +568,10 @@ describe("the registry's tables", () => {
     )
   })
 
-  it("lists GitAuth's methods before defaultTab, naming each, and says a block that may sign in to GitLab lists pat", () => {
+  it("lists GitAuth's methods after defaultTab, as the other sign-in blocks do, naming each, and says a block that may sign in to GitLab lists pat", () => {
     const rows = rowsOf(registry, "GitAuth")
     const names = rows.map((r) => r.name)
-    expect(names.indexOf("methods")).toBe(names.indexOf("defaultTab") - 1)
+    expect(names.indexOf("methods")).toBe(names.indexOf("defaultTab") + 1)
     expect(row(rows, "methods")).toMatchObject({
       type: "string[]",
       default: undefined,

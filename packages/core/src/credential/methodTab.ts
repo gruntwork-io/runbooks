@@ -1,8 +1,7 @@
 /**
  * A credential block's props that name its sign-in methods, by the id of
  * each: `defaultTab`, the one it opens on, and `methods`, the ones it
- * offers. Every auth block takes `defaultTab`, and is to take `methods`
- * too. Each refuses the same way: an id it has no method for is a
+ * offers. Every auth block takes both. Each refuses the same way: an id it has no method for is a
  * configuration error at the prop, naming the ids it has. A `defaultTab` that reads a value, `{{ .inputs.Tab }}`, is
  * checked once filled, so a filled value that names no method fails the
  * block. `methods` is checked as written: its ids read no value.

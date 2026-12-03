@@ -189,6 +189,11 @@ describe("GitAuth's request", () => {
     ).toEqual(Option.some("oauth"))
     expect(request(props({ defaultTab: "pat" })).defaultMethod).toEqual(Option.some("pat"))
     expect(request(props({ defaultTab: "oauth" })).defaultMethod).toEqual(Option.some("oauth"))
+    // A defaultTab that cannot start is passed over, as the docs say: GitLab has no Sign in with GitHub.
+    expect(
+      request(props({ provider: "gitlab", hideProviderSelect: true, defaultTab: "oauth" }))
+        .defaultMethod,
+    ).toEqual(Option.some("pat"))
   })
 
   it("declares both providers' names, publishes identity by the provider it pins, never a token", () => {

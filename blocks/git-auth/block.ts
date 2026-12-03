@@ -423,16 +423,16 @@ const GitAuthProps = Schema.Struct({
       default: DEFAULT_SOURCES,
     }),
   ),
+  defaultTab: Schema.optionalKey(
+    methodTab(LABELS).annotate({
+      description:
+        'The tab the block opens on: "oauth" (Sign in with GitHub) or "pat" (Personal Access Token). With `methods`, one it lists. Without this prop, the first method the block offers that can start: Sign in with GitHub when the block starts on GitHub and has an app for its host (`github.com`, or an enterprise `host` with an `oauthClientId`), and Personal Access Token otherwise, as for GitLab or an `instanceUrl`.',
+    }),
+  ),
   methods: Schema.optionalKey(
     methodList(LABELS).annotate({
       description:
         'The sign-in methods the block offers, in the order its tabs show them: "oauth" (Sign in with GitHub) or "pat" (Personal Access Token). Without it, every one its provider has. A block that may sign in to GitLab lists "pat": GitLab has no other.',
-    }),
-  ),
-  defaultTab: Schema.optionalKey(
-    methodTab(LABELS).annotate({
-      description:
-        'The tab the block opens on: "oauth" (Sign in with GitHub) or "pat" (Personal Access Token). With `methods`, one it lists. Without it, the first method the block offers that can start: Sign in with GitHub when the block starts on GitHub and has an app for its host (`github.com`, or an enterprise `host` with an `oauthClientId`), and Personal Access Token otherwise, as for GitLab or an `instanceUrl`.',
     }),
   ),
 }).check(
