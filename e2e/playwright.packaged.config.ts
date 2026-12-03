@@ -13,8 +13,10 @@ import base from "./playwright.config.ts"
  */
 export default defineConfig<{ readonly packagedApp: string | undefined }>({
   ...base,
-  // @packaged-only too, which the base config leaves out.
-  grep: /@packaged\b/,
+  // @packaged-only too, which the base config leaves out. Playwright matches
+  // grep against the title path and the tags, and reads an @ word in a title
+  // as a tag too, so each tag is matched as a whole word.
+  grep: /(?:^|\s)@packaged(?:-only)?(?=\s|$)/u,
   grepInvert: [],
   use: { ...base.use, packagedApp: packagedExecutable() },
 })

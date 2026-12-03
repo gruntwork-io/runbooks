@@ -9,7 +9,7 @@ export default defineConfig({
   testDir: ".",
   testMatch: "**/*.spec.ts",
   // What only a packaged app does: e2e/playwright.packaged.config.ts runs it.
-  grepInvert: /@packaged-only\b/,
+  grepInvert: /(?:^|\s)@packaged-only(?=\s|$)/u,
   // Under X, the run stops before any launch unless the X server keeps a
   // connection it is setting up when its last client leaves.
   globalSetup: "./x-server.ts",
