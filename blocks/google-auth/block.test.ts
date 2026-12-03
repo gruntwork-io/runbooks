@@ -392,51 +392,53 @@ describe("GoogleAuth's instruction", () => {
     ])
   })
 
-  // Each shell installed starts once: up to five processes, slower on a loaded machine.
-  it("passes gcloud each prop's value exactly, in every shell installed, running nothing it holds", () => {
-    const home = nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), "gcloud-words-"))
-    try {
-      const bin = nodePath.join(home, ".bin")
-      nodeFs.mkdirSync(bin)
-      // A stub gcloud that prints each argument it gets, NUL-ended.
-      nodeFs.writeFileSync(nodePath.join(bin, "gcloud"), `#!/bin/sh\nprintf '%s\\0' "$@"\n`, {
-        mode: 0o755,
-      })
-      const p = {
-        scopes: ["https://x.example/a", "it's; touch scope", "$(touch dollar)"],
-        oauthClientFile: "~/Downloads/client_secret (1).json;touch file",
-      }
-      const shells = ["sh", "bash", "zsh", "dash", "ksh"].filter(
-        (shell) => spawnSync("sh", ["-c", `command -v ${shell}`]).status === 0,
-      )
-      for (const shell of shells) {
-        const proc = spawnSync(shell, ["-c", command(p) ?? ""], {
-          cwd: home,
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "pipe"],
-          env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home },
-        })
-        expect({
-          shell,
-          args: proc.stdout.split("\0").slice(0, -1),
-          left: nodeFs.readdirSync(home),
-        }).toEqual({
-          shell,
-          args: [
-            "auth",
-            "application-default",
-            "login",
-            "--scopes=https://x.example/a,it's; touch scope,$(touch dollar)",
-            "--client-id-file",
-            `${home}/Downloads/client_secret (1).json;touch file`,
-          ],
-          left: [".bin"],
-        })
-      }
-    } finally {
-      nodeFs.rmSync(home, { recursive: true, force: true })
-    }
-  }, 30_000)
+  /** The shells a person may paste into: one not installed here is a named skip, not a silent drop. */
+  const SHELLS = ["sh", "bash", "zsh", "dash", "ksh"].map((shell) => ({
+    shell,
+    installed: spawnSync("sh", ["-c", `command -v ${shell}`]).status === 0,
+  }))
+
+  for (const { shell, installed } of SHELLS)
+    it.skipIf(!installed)(
+      `passes gcloud each prop's value exactly, running nothing it holds, in ${shell}${installed ? "" : " (not installed here)"}`,
+      () => {
+        const home = nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), "gcloud-words-"))
+        try {
+          const bin = nodePath.join(home, ".bin")
+          nodeFs.mkdirSync(bin)
+          // A stub gcloud that prints each argument it gets, NUL-ended.
+          nodeFs.writeFileSync(nodePath.join(bin, "gcloud"), `#!/bin/sh\nprintf '%s\\0' "$@"\n`, {
+            mode: 0o755,
+          })
+          const p = {
+            scopes: ["https://x.example/a", "it's; touch scope", "$(touch dollar)"],
+            oauthClientFile: "~/Downloads/client_secret (1).json;touch file",
+          }
+          const proc = spawnSync(shell, ["-c", command(p) ?? ""], {
+            cwd: home,
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "pipe"],
+            env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home },
+          })
+          expect({
+            args: proc.stdout.split("\0").slice(0, -1),
+            left: nodeFs.readdirSync(home),
+          }).toEqual({
+            args: [
+              "auth",
+              "application-default",
+              "login",
+              "--scopes=https://x.example/a,it's; touch scope,$(touch dollar)",
+              "--client-id-file",
+              `${home}/Downloads/client_secret (1).json;touch file`,
+            ],
+            left: [".bin"],
+          })
+        } finally {
+          nodeFs.rmSync(home, { recursive: true, force: true })
+        }
+      },
+    )
 
   it("leaves out of its hints a value that can't be pasted, as the command does, and says why: a line break, a control or invisible character, or too long", () => {
     const why =
