@@ -13,7 +13,7 @@ import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
 import { blocksOf, isAlias, isChooser } from "@runbooks/blocks-core/registry"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import type { ConfigError, ConfigWarning } from "./configError.ts"
-import { configErrors, type RunbookDocument } from "./document.ts"
+import { type BlockNode, configErrors, type RunbookDocument } from "./document.ts"
 import { fillProps } from "./fill.ts"
 import { ContentHash } from "./contentHash.ts"
 import type { FileFact } from "./files.ts"
@@ -283,6 +283,76 @@ describe("parseRunbook", () => {
     expect(doc.blocks[1]?.shared).toEqual({ inputsId: [id("config")] })
     expect(doc.tree.children?.map((node) => node.type)).toEqual(["heading", "block", "block"])
     expect(doc.tree.children?.[2]).toEqual({ type: "block", index: 1, children: [] })
+  })
+
+  describe("each block's node", () => {
+    const propsOf = (node: BlockNode | undefined) =>
+      node?._tag === "Configured" ? node.props : undefined
+
+    it("is configured, with its registry block and its decoded props, for a block of each class", () => {
+      const doc = parsed(
+        [
+          '<Note type="info">Read this.</Note>',
+          "",
+          '<Form id="config">',
+          "```yaml",
+          "- name: region",
+          "  type: string",
+          "```",
+          "</Form>",
+          "",
+          '<Run id="deploy" command="make" />',
+          "",
+          '<CloudLogin id="aws" region="us-east-1" />',
+          "",
+          '<GitHubLogin id="git" />',
+        ].join("\n"),
+      )
+      expect(doc.blocks.map((node) => [node._tag, node.class, node.tag])).toEqual([
+        ["Configured", "display", "Note"],
+        ["Configured", "form", "Form"],
+        ["Configured", "task", "Run"],
+        ["Configured", "credential", "CloudLogin"],
+        ["Configured", "credential", "GitHubLogin"],
+      ])
+      const [note, form, run, login, alias] = doc.blocks
+      expect(note?.block).toBe(SCOPED.Note)
+      expect(form?.block).toBe(SCOPED.Form)
+      expect(run?.block).toBe(SCOPED.Run)
+      expect(login?.block).toBe(SCOPED.CloudLogin)
+      // An alias's node holds the block it names, and its props hold what it locks.
+      expect(alias?.block).toBe(SCOPED.GitLogin)
+      expect(doc.blocks.map(propsOf)).toEqual([
+        { type: "info" },
+        { variables: [{ name: "region", type: "string" }] },
+        { command: "make" },
+        { region: "us-east-1" },
+        { provider: "github" },
+      ])
+    })
+
+    it("is misconfigured, with its errors and no props, when its props don't decode or another check fails", () => {
+      const doc = parsed(
+        [
+          '<Run id="bad" command={42} />',
+          "",
+          '<Run id="lost" command="make" dependsOn="nowhere" />',
+        ].join("\n"),
+      )
+      const [bad, lost] = doc.blocks
+      expect(doc.blocks.map((node) => [node._tag, node.block])).toEqual([
+        ["Misconfigured", SCOPED.Run],
+        ["Misconfigured", SCOPED.Run],
+      ])
+      expect(bad?._tag === "Misconfigured" ? bad.errors.map((e) => e.code) : []).toEqual([
+        "badProp",
+      ])
+      // Its props decoded, but a block with any error has none to read.
+      expect(lost?._tag === "Misconfigured" ? lost.errors.map((e) => e.code) : []).toEqual([
+        "missingReference",
+      ])
+      expect(doc.blocks.map((node) => "props" in node)).toEqual([false, false])
+    })
   })
 
   it("gives nested blocks indices in document order, inside their parent's children", () => {
