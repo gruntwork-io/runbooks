@@ -7,8 +7,11 @@ import {
   DocumentHash,
   Edge,
   type ParseResult,
+  withError,
 } from "./document.ts"
 import { ContentHash } from "./contentHash.ts"
+import { parseRunbook } from "./parse.ts"
+import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 
 const hash = (c: string) => `sha256:${c.repeat(64)}`
 const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 40 } }
@@ -128,6 +131,28 @@ describe("ConfiguredNode", () => {
     expectTypeOf<ConfiguredNode>().not.toExtend<{ readonly errors: unknown }>()
     expectTypeOf<MisconfiguredNode>().not.toHaveProperty("props")
     expectTypeOf<readonly []>().not.toExtend<MisconfiguredNode["errors"]>()
+  })
+})
+
+describe("withError", () => {
+  it("makes a configured node misconfigured, with no props key, and adds to a misconfigured one's errors", () => {
+    const parsed = parseRunbook('<Run id="build" command="make" />', TOY_REGISTRY, {
+      file: "runbook.mdx",
+      appVersion: "0.31.0",
+    })
+    const node = parsed._tag === "Parsed" ? parsed.document.blocks[0] : undefined
+    expect(node?._tag).toBe("Configured")
+    if (node === undefined) return
+    const error = (message: string) =>
+      new ConfigError({
+        code: "missingReference",
+        message,
+        location: { file: "runbook.mdx", span },
+      })
+    const [first, second] = [error("first"), error("second")]
+    const once = withError(node, first)
+    expect([once._tag, "props" in once, once.errors]).toEqual(["Misconfigured", false, [first]])
+    expect(withError(once, second).errors).toEqual([first, second])
   })
 })
 
