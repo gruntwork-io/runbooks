@@ -156,8 +156,50 @@ describe("Validate Release in release.yml: the released app's data folder", () =
     const none = guard(contract.replace(/^export const APP_USER_DATA = .*$/mu, ""))
     expect({ code: none.code, out: none.out }).toEqual({
       code: 1,
-      out: expect.stringContaining("has no `export const APP_USER_DATA = ` line"),
+      out: expect.stringContaining(
+        `::error file=${CONTRACT}::No release: at ${SHA}, ${CONTRACT} has no line that starts \`export const APP_USER_DATA\``,
+      ),
     })
+  })
+
+  it("refuses a contract.ts whose one line that starts `export const APP_USER_DATA` isn't the released line exactly", () => {
+    const released = withFolder("runbooks")
+    const line = lineOf(released)
+    const refused = {
+      // A copy of the released line in a comment, the definition another folder.
+      "two lines, one in a comment": `/*\nexport const APP_USER_DATA = "runbooks"\n*/\n${withFolder("runbooks-rebuild")}`,
+      "trailing text": withFolder('runbooks" + "-rebuild'),
+      "a trailing comment": released.replace(
+        'export const APP_USER_DATA = "runbooks"',
+        'export const APP_USER_DATA = "runbooks" // the released folder',
+      ),
+      CRLF: released.replaceAll("\n", "\r\n"),
+      indentation: released.replace(
+        'export const APP_USER_DATA = "runbooks"',
+        '  export const APP_USER_DATA = "runbooks"',
+      ),
+    }
+    const results = Object.entries(refused).map(([name, text]) => {
+      const { code, out } = guard(text)
+      return { name, code, out }
+    })
+    expect(
+      results.map(({ name, code, out }) => ({ name, code, error: out.split("::")[1] })),
+    ).toEqual([
+      { name: "two lines, one in a comment", code: 1, error: `error file=${CONTRACT},line=2` },
+      { name: "trailing text", code: 1, error: `error file=${CONTRACT},line=${line}` },
+      { name: "a trailing comment", code: 1, error: `error file=${CONTRACT},line=${line}` },
+      { name: "CRLF", code: 1, error: `error file=${CONTRACT},line=${line}` },
+      { name: "indentation", code: 1, error: `error file=${CONTRACT}` },
+    ])
+    const said = Object.fromEntries(results.map(({ name, out }) => [name, out]))
+    expect(said["two lines, one in a comment"]).toContain(
+      `has 2 lines that start \`export const APP_USER_DATA\` (lines 2, ${line + 3})`,
+    )
+    expect(said.CRLF).toContain(
+      `${CONTRACT}:${line} has \`export const APP_USER_DATA = "runbooks"\\r\``,
+    )
+    expect(said.indentation).toContain("has no line that starts `export const APP_USER_DATA`")
   })
 })
 
