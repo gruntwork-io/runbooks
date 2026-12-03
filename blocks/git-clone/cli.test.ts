@@ -5,6 +5,7 @@ import * as https from "node:https"
 import type { AddressInfo } from "node:net"
 import * as os from "node:os"
 import * as nodePath from "node:path"
+import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
 import { CLONE_MAX_BYTES } from "@runbooks/core/services/GitClient"
 
 // GitClone with a real git, the real file system and the real engine,
@@ -165,15 +166,19 @@ describe("runbooks test, on a clone past the most Runbooks takes", () => {
     // A git that runs the real one, then, for GitClone's clone (`clone --progress`), writes a
     // sparse file of CLONE_MAX_BYTES + 1 bytes into its folder, which takes no space. Into
     // infra it then ends; into infra-vpc, the sparse clone, it waits until it is stopped.
+    // It runs the real git by its path, found before the run's PATH puts this one first: by
+    // name, it could find itself, and run itself without end.
+    const found = Bun.which("git")
+    if (found === null) throw new Error("no git on PATH")
+    const git = shellQuote(found)
     const bin = nodePath.join(folder, "past-bin")
     nodeFs.mkdirSync(bin)
     nodeFs.writeFileSync(
       nodePath.join(bin, "git"),
       [
         "#!/bin/bash",
-        `PATH="\${PATH#${bin}:}"`,
-        '[ "$1" = clone ] && [ "$2" = --progress ] || exec git "$@"',
-        'git "$@" || exit',
+        `[ "$1" = clone ] && [ "$2" = --progress ] || exec ${git} "$@"`,
+        `${git} "$@" || exit`,
         'dest="${!#}"',
         `dd if=/dev/zero of="$dest/past" bs=1 count=0 seek=${CLONE_MAX_BYTES + 1} 2>/dev/null`,
         'case "$dest" in */infra-vpc) exec sleep 300 ;; esac',
