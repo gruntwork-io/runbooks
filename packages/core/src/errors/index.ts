@@ -154,22 +154,18 @@ export class OutputFolderNotEmptyError extends Data.TaggedError("OutputFolderNot
 }> {}
 
 /**
- * Failure from the in-process WASM runtime. Distinct from RenderError so the
- * dispatcher can route on it: a WasmError generally means "the warm path is
- * unusable for this call" (loader failed, structural error, JSON unmarshal),
- * while RenderError still implies a template-level problem.
+ * Failure from the in-process WASM runtime: it could not load, or a render
+ * failed or was stopped, where RenderError is a template's own problem.
  */
 export class WasmError extends Data.TaggedError("WasmError")<{
   readonly message: string
   /**
-   * "structural" when the boilerplate WASM bridge returned an Error with
-   * kind="structural" (bad bundle JSON, empty paths, etc.). "load" when
-   * loading or instantiating the WASM module itself failed. "internal" for
-   * unexpected JS-side problems. "tookTooLong" when a render ran past the
-   * time limit its caller gave (`WasmRuntime.renderPreview`), and was
-   * stopped.
+   * "load" when loading or instantiating the WASM module itself failed.
+   * "internal" for unexpected JS-side problems. "tookTooLong" when a render
+   * ran past the time limit its caller gave (`WasmRuntime.renderPreview`),
+   * and was stopped.
    */
-  readonly kind: "structural" | "load" | "internal" | "tookTooLong"
+  readonly kind: "load" | "internal" | "tookTooLong"
   readonly cause?: unknown
   /** How long a bounded render (`WasmRuntime.renderPreview`) had the runtime to itself before it failed, in milliseconds. */
   readonly millis?: number
@@ -210,22 +206,3 @@ export class RemoteSourceError extends Schema.TaggedError<RemoteSourceError>()(
 export class CliInstallError extends Schema.TaggedError<CliInstallError>()("CliInstallError", {
   message: Schema.String,
 }) {}
-
-// ---------------------------------------------------------------------------
-// Render vocabulary — shared between WasmRuntime, WarmRenderDispatcher, and
-// the IPC handlers that orchestrate them.
-// ---------------------------------------------------------------------------
-
-/**
- * Per-file outcome when the WASM bridge processes one output path.
- * - `output_not_produced`, `dependency_not_in_bundle`, `dynamic_filename`
- *   route to the cold-render fallback (see ROUTE_TO_COLD_KINDS).
- * - `skip_files_excluded` means the file is deliberately omitted.
- * - `render` is a template bug worth surfacing to the user.
- */
-export type WasmPerFileErrorKind =
-  | "output_not_produced"
-  | "dependency_not_in_bundle"
-  | "dynamic_filename"
-  | "skip_files_excluded"
-  | "render"
