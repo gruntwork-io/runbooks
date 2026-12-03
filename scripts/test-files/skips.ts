@@ -1,7 +1,7 @@
 /**
  * The repository's own runbook tests skip a block only where the skip is
- * the test (the human, 2026-11-30): on a sign-in block, whose `expect:
- * skip` looks for a login and passes only when it finds none. Any other
+ * the test: on a sign-in block, whose `expect: skip` looks for a login and
+ * passes only when it finds none. Any other
  * block's `expect: skip` doesn't run it, and checks nothing.
  *
  * - `writtenSkips` reads a test file and its runbook: each step that

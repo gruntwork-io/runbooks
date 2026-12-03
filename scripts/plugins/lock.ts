@@ -58,7 +58,7 @@ import { Platform, type PluginEntry, PluginKind } from "@runbooks/core/plugin/tr
 import { binaryName } from "@runbooks/platform-node/layers/NodePluginProcess"
 import { PluginsLock, readPluginsLock } from "@runbooks/platform-node/layers/PluginsLock"
 
-/** Every plugin is released from this one repo, all at one version (open decision 16). */
+/** Every plugin is released from this one repo, all at one version. */
 const REPO = "gruntwork-io/runbooks-plugins"
 const LOCK_FILE = "resources/plugins.lock"
 const BIN_DIR = "resources/bin"
