@@ -166,11 +166,11 @@ describe("runbooks test, on a clone past the most Runbooks takes", () => {
     // A git that runs the real one, then, for GitClone's clone (`clone --progress`), writes a
     // sparse file of CLONE_MAX_BYTES + 1 bytes into its folder, which takes no space. Into
     // infra it then ends; into infra-vpc, the sparse clone, it waits until it is stopped.
-    // It runs the real git by its path, found before the run's PATH puts this one first: by
-    // name, it could find itself, and run itself without end.
-    const found = Bun.which("git")
-    if (found === null) throw new Error("no git on PATH")
-    const git = shellQuote(found)
+    // It runs the real git by its path, found on this process's PATH before the run's puts
+    // this one first: by name, it could find itself, and run itself without end.
+    const git = shellQuote(
+      execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim(),
+    )
     const bin = nodePath.join(folder, "past-bin")
     nodeFs.mkdirSync(bin)
     nodeFs.writeFileSync(
