@@ -600,7 +600,7 @@ In [instruction mode](/intro/instruction-mode/), GoogleAuth captures nothing. It
 gcloud auth application-default login --scopes=https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email,openid
 ```
 
-The command signs in with gcloud's own OAuth client, unless the author set `oauthClientFile`: the command then ends with `--client-id-file` and that path. For scopes Google refuses to gcloud's own client, add `--client-id-file` and the path of a Desktop-app client JSON yourself. See [Using your own OAuth client](#using-your-own-oauth-client).
+The command signs in with gcloud's own OAuth client, unless the block knows a Desktop-app client JSON, from `oauthClientFile` or from the one chosen in the **Google Sign-In** tab: the command then ends with `--client-id-file` and that path. The same goes for the commands the block shows to add missing scopes. Google refuses some scopes to gcloud's own client, such as the Workspace groups and directory scopes, so when the block knows no client file, a note under the command says to add `--client-id-file` and the path of a Desktop-app client JSON. See [Using your own OAuth client](#using-your-own-oauth-client).
 
 No detection runs, no browser opens, and no credentials are read or written.
 

@@ -87,10 +87,33 @@ export function evaluateRequiredGoogleScopes(params: {
   }
 }
 
-/** Hand-run equivalent of Google Sign-In with the author's scopes. */
-export function formatGcloudAdcLoginCommand(scopes: readonly string[]): string {
+/**
+ * Hand-run equivalent of Google Sign-In with the author's scopes. With a
+ * Desktop OAuth client's JSON, gcloud signs in with that client, not its own.
+ */
+export function formatGcloudAdcLoginCommand(
+  scopes: readonly string[],
+  clientFile?: string | undefined,
+): string {
   const login = "gcloud auth application-default login"
-  return scopes.length === 0 ? login : `${login} --scopes=${scopes.join(",")}`
+  const withScopes = scopes.length === 0 ? login : `${login} --scopes=${scopes.join(",")}`
+  return clientFile ? `${withScopes} --client-id-file ${quoteForShell(clientFile)}` : withScopes
+}
+
+const NEEDS_NO_QUOTING = /^[\w@%+=:,./~][\w@%+=:,./~-]*$/
+
+function quoteForShell(value: string): string {
+  return NEEDS_NO_QUOTING.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`
+}
+
+/**
+ * Whether Google refuses some of the scopes to gcloud's own OAuth client, so
+ * its login says "This app is blocked": the Workspace admin and groups scopes.
+ */
+export function gcloudClientRefuses(scopes: readonly string[]): boolean {
+  return scopes.some((scope) =>
+    /\/auth\/(cloud-identity|apps\.groups|admin\.directory)\b/.test(scope),
+  )
 }
 
 /** User-facing copy when an ambient / gcloud credential fails the check. */

@@ -68,10 +68,13 @@ export function GoogleAuthInstruction({
   hints.push({ label: "Scopes", value: effectiveScopes.join(", ") })
   // Only append --scopes when the author set them; defaults are Sign-In request
   // scopes, not a hard ADC requirement in the by-hand recovery path.
-  const login = formatGcloudAdcLoginCommand(scopes && scopes.length > 0 ? scopes : [])
+  const login = formatGcloudAdcLoginCommand(
+    scopes && scopes.length > 0 ? scopes : [],
+    resolvedOauthClientFile,
+  )
   const signsInThroughGcloudCommand = offered.includes("gcloud") || offered.includes("oauth")
   if (signsInThroughGcloudCommand) {
-    hints.push({ label: "Command", value: withClientFile(login, resolvedOauthClientFile) })
+    hints.push({ label: "Command", value: login })
   }
 
   return (
@@ -96,12 +99,3 @@ export function GoogleAuthInstruction({
 
 // A separate word, not `--client-id-file=`: a shell expands a leading `~` only
 // at the start of a word, and gcloud does not expand it.
-function withClientFile(login: string, clientFile: string | undefined): string {
-  return clientFile ? `${login} --client-id-file ${quoteForShell(clientFile)}` : login
-}
-
-const NEEDS_NO_QUOTING = /^[\w@%+=:,./~][\w@%+=:,./~-]*$/
-
-function quoteForShell(value: string): string {
-  return NEEDS_NO_QUOTING.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`
-}
