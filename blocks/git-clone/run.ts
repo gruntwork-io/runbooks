@@ -54,6 +54,7 @@ import {
   stripUrlCredentials,
   withGitHttpAuth,
 } from "@runbooks/core/domain/git/url"
+import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
 import {
   compareVersions,
   extractVersion,
@@ -140,13 +141,15 @@ const log = (line: string): Event => ({ _tag: "Log", stream: "stdout", line })
 
 /**
  * A git command that streams what it prints to the log, and fails the run
- * if git exits other than 0, with git's last line on standard error. Git
- * is stopped, with what it started, when the run is.
+ * if git exits other than 0, with git's last line on standard error. Each
+ * line is `unsecret`ed first: a host's `remote:` lines can echo the token
+ * the clone sent. Git is stopped, with what it started, when the run is.
  */
 const gitStep = (
   args: ReadonlyArray<string>,
   env: GitEnv,
   what: string,
+  unsecret: (text: string) => string,
   hint: (stderr: string) => string = () => "",
 ): Stream.Stream<Event, TaskFailed, ProcessSpawner> =>
   Stream.unwrap(
@@ -161,19 +164,20 @@ const gitStep = (
             failed(`Runbooks could not start git to ${what}. Install Git and try again.`),
           ),
         )
-      const lines = Stream.mapEffect(linesCut(running.output, LIMITS.maxLogLineLength), (cut) =>
-        Effect.as(
-          cut.source === "stderr" && cut.line.trim() !== ""
-            ? Ref.set(lastError, cut.line.trim())
+      const lines = Stream.mapEffect(linesCut(running.output, LIMITS.maxLogLineLength), (cut) => {
+        const line = unsecret(cut.line)
+        return Effect.as(
+          cut.source === "stderr" && line.trim() !== ""
+            ? Ref.set(lastError, line.trim())
             : Effect.void,
           {
             _tag: "Log",
             stream: cut.source === "stdout" ? "stdout" : "stderr",
-            line: cut.line,
+            line,
             cut: cut.cut,
           } satisfies Event,
-        ),
-      )
+        )
+      })
       const end = Stream.unwrap(
         Effect.gen(function* () {
           const code = yield* running.exitCode
@@ -497,6 +501,9 @@ const clone = (
       // A clone from Git URL sends the user's ssh command, and the token for its host only. An
       // adopted checkout's clone reaches no host: it needs neither.
       const auth = tokenFor(url, input)
+      // git's words without the token sent, which a host can echo, as GitPullRequest's are:
+      // with no token, still without a registered one, a known token shape or a header's.
+      const unsecret = (text: string) => redactSecrets(text, auth === undefined ? [] : [auth.token])
       const env =
         adopted === undefined
           ? withGitHttpAuth(
@@ -540,13 +547,16 @@ const clone = (
             step.skipIfNoCommits
               ? Stream.unwrap(
                   Effect.map(hasCommits(folder, env), (has) =>
-                    has ? gitStep(step.args, env, "check out the repository") : Stream.empty,
+                    has
+                      ? gitStep(step.args, env, "check out the repository", unsecret)
+                      : Stream.empty,
                   ),
                 )
               : gitStep(
                   step.args,
                   envOf(step.args),
                   adopted === undefined ? `clone ${shown}` : `clone ${adopting}`,
+                  unsecret,
                   hostKeyHint(url),
                 ),
           { concurrency: 1 },
@@ -564,6 +574,7 @@ const clone = (
                 ["-C", folder, "remote", "set-url", "--", "origin", adopted.origin],
                 env,
                 "point the clone's origin",
+                unsecret,
               ),
             )
       const done = Stream.unwrap(

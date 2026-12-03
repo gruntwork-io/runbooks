@@ -17,9 +17,14 @@
  *   folder.
  *
  * A request already open from the branch is not a failure: the run pushed
- * the new commits to its branch, so the request has them, and the run ends
- * as a warning that says so. That is how a person adds changes to a request
- * the block opened: run it again with the same branch.
+ * the new commits to its branch, so the request has them, and the run
+ * ends with that request's number and URL as its outputs, as when it
+ * opens one (the domain's adoptOpenRequest). That is how a person adds
+ * changes to a request the block opened: run it again with the same
+ * branch. When that request can't be found, from the same branch of the
+ * same repository into the base, the run ends as a warning that says why,
+ * with no outputs. A lookup the provider refuses the token for, or
+ * rate-limits, fails the run as the create's would (`apiFailure`).
  */
 import { Clock, Effect, Option, Queue, Redacted, Stream } from "effect"
 import {
@@ -40,15 +45,27 @@ import {
   createPullRequest,
   deleteBranch,
   type CreatePullRequestParams,
+  type OpenedPullRequest,
 } from "@runbooks/core/domain/git/operations"
 import { gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
 import { isPlainHttpRemoteUrl } from "@runbooks/core/domain/git/url"
-import { certificateFailureText, rateLimitText } from "@runbooks/core/domain/vcs/forge-failure"
-import { GitError, GitHubApiError, GitLabApiError, SpawnError } from "@runbooks/core/errors"
+import {
+  certificateFailureText,
+  quoted,
+  rateLimitText,
+} from "@runbooks/core/domain/vcs/forge-failure"
+import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
+import {
+  GitError,
+  GitHubApiError,
+  GitLabApiError,
+  PullRequestAlreadyOpen,
+  SpawnError,
+} from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
-import { SystemTrust } from "@runbooks/core/services/SystemTrust"
+import type { ForgeApiError } from "@runbooks/core/services/ForgeClient"
+import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/SystemTrust"
 import { GitClient, type StatusEntry } from "@runbooks/core/services/GitClient"
-import type { PullRequestResult } from "@runbooks/core/services/ForgeClient"
 import type { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import type { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import type { GitPullRequestProps } from "./block.ts"
@@ -285,31 +302,133 @@ const refuseLinksIntoGit = (repo: string, changes: ReadonlyArray<StatusEntry>) =
   })
 
 /** What opening a request can fail with, in the domain. */
-type OpenError = GitError | GitHubApiError | GitLabApiError | SpawnError
+type OpenError = GitError | GitHubApiError | GitLabApiError | SpawnError | PullRequestAlreadyOpen
 
-/** A domain failure as the run reports it: a git or provider error's own text. */
-const reasonOf = (error: OpenError): string => {
+/**
+ * A domain failure as the run reports it: a git or provider error's own
+ * text, without `secret`, the token the run sent, which a host can echo.
+ * Every provider's or git's words the run shows as a warning or an error
+ * come through here. A provider's are `quoted`, as its rate limit's and
+ * certificate failure's are: left out when they hold the token, with
+ * other tokens and an Authorization header's credentials redacted. git's,
+ * a host's `remote:` lines among them, keep their lines, such as a refused
+ * push's hints, with the token and the rest redacted (`redactSecrets`).
+ */
+const reasonOf = (error: OpenError, secret: string): string => {
   switch (error._tag) {
     case "GitError":
-      return error.stderr.trim() || `${error.command} failed (exit ${error.exitCode}).`
+      return (
+        redactSecrets(error.stderr.trim(), [secret]) ||
+        `${error.command} failed (exit ${error.exitCode}).`
+      )
     case "GitHubApiError":
     case "GitLabApiError":
-      return error.message.trim() || `The API answered with status ${error.status}.`
+      return quoted(error.message, secret) || `The API answered with status ${error.status}.`
     case "SpawnError":
       return `Runbooks could not start ${error.command}. Install Git and try again.`
+    case "PullRequestAlreadyOpen":
+      return quoted(error.refusal, secret)
   }
 }
 
+/** A call to the provider's API after the push, for the words of its failure. */
+interface ApiCall {
+  readonly provider: Provider
+  /** The token sent, the host it went to, and the block that gave it (`Credential.source`). */
+  readonly credential: {
+    readonly token: string
+    readonly host: string
+    readonly source: BlockId | undefined
+  }
+  /** The branch pushed, which running the block again names. */
+  readonly branch: string
+  readonly trust: Option.Option<SystemTrustShape>
+  /** What didn't happen, as "the pull request was not opened". */
+  readonly outcome: string
+  /** What a 403 says the token may not do, as "open one in acme/infra". */
+  readonly forbidden: string
+}
+
 /**
- * Whether the provider refused a second request from the same branch: the
- * domain's alreadyOpenMessage, after GitHub's 422 or GitLab's 409. The
- * domain pushed the branch first, so the open request has the commits.
+ * The failure of a call to the provider's API after the push that has
+ * words and a fix of its own, the create's and the lookup's alike: a
+ * certificate failure; a rate limit, which names no block; the token
+ * refused (401) or not allowed (403), which names the block that gave it.
+ * Each says to run the block again with the branch pushed. Undefined for
+ * any other failure, which the caller words.
  */
-const isAlreadyOpen = (error: OpenError, provider: Provider): boolean =>
-  (error._tag === "GitHubApiError" || error._tag === "GitLabApiError") &&
-  (error.status === 422 || error.status === 409) &&
-  error.message.startsWith(`A ${NOUN[provider].lower} for `) &&
-  error.message.includes(" already exists.")
+const apiFailure = (error: ForgeApiError, call: ApiCall): TaskFailed | undefined => {
+  const { credential, branch } = call
+  const { name, token } = TOKEN_VARIABLES[call.provider]
+  const at = `${name} at ${credential.host}`
+  const again = `run this block again with Branch Name ${branch}`
+  // The branch is pushed by then: git trusts by its own rules.
+  const certificate = certificateFailureText(error, at, again, call.trust, credential.token)
+  if (certificate !== undefined) return failed(certificate)
+  // A rate limit is no fault of the token's: no block is named.
+  const limited = rateLimitText(error, at, again, {
+    outcome: call.outcome,
+    secret: credential.token,
+  })
+  if (limited !== undefined) return failed(limited)
+  if (error.status !== 401 && error.status !== 403) return undefined
+  // The host refused the token: a 401, one it doesn't take (expired,
+  // revoked); a 403, one that may not do this. Either names the block that
+  // gave it, where it can get another; a token no block gave is the
+  // block's own (its `env`), which only the author changes. A 401 to the
+  // check of who the token signs in as stops the run before anything is
+  // committed; a refusal of the request or the lookup comes after the
+  // push, so the run again is with the same branch.
+  const reason = reasonOf(error, credential.token)
+  const said = `${reason}${/[.!?]$/.test(reason) ? "" : "."}`
+  const fix =
+    credential.source === undefined
+      ? {
+          refused: `Give this block a new ${token}, then run it again with Branch Name ${branch}.`,
+          forbidden: `Give this block a ${token} that may, then run it again with Branch Name ${branch}.`,
+        }
+      : {
+          refused: `Sign in again, then ${again}.`,
+          forbidden: `Sign in with a token that may, then ${again}.`,
+        }
+  return error.status === 401
+    ? credentialFailed(
+        `${at} refused the token, so ${call.outcome}: ${said} ${fix.refused}`,
+        credential.source,
+        "accessDenied",
+      )
+    : credentialFailed(
+        `${at} refused the request, so ${call.outcome}: the token may not ${call.forbidden}, or lacks a permission or scope it needs. ${name} said: ${said} ${fix.forbidden}`,
+        credential.source,
+        "accessDenied",
+      )
+}
+
+/**
+ * The warning a run ends with when the provider refused a second request
+ * from `branch` and the open one could not be taken in its place: none
+ * was found, or the lookup failed for a reason `apiFailure` doesn't word,
+ * such as no answer. The push put the commits on `branch`, and the block
+ * has no outputs. Why it wasn't taken, then the provider's own words,
+ * which on GitLab name the open request, without `secret` (`reasonOf`).
+ */
+const notAdopted = (
+  error: PullRequestAlreadyOpen,
+  provider: Provider,
+  branch: string,
+  base: string,
+  repository: string,
+  secret: string,
+): string => {
+  const { lower } = NOUN[provider]
+  const { lookup } = error
+  const failure = lookup._tag === "Failed" ? reasonOf(lookup.error, secret) : ""
+  const why =
+    lookup._tag === "NotFound"
+      ? `Runbooks found no ${lower} open from ${branch} in ${repository} into ${base}, so this block has no outputs: the open one may be from a fork's branch of the same name, or into another base branch. To open a request of its own, run this block again with another Branch Name.`
+      : `Runbooks could not look it up, so this block has no outputs: ${failure}${/[.!?]$/.test(failure) ? "" : "."} Run this block again with Branch Name ${branch} to look again.`
+  return `A ${lower} for ${branch} already exists, and the commits were pushed to ${branch}. ${why} (${TOKEN_VARIABLES[provider].name} said: ${reasonOf(error, secret)})`
+}
 
 /** git's refusal to make a branch that is there. */
 const BRANCH_EXISTS = /a branch named .* already exists/i
@@ -373,7 +492,7 @@ const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: strin
 
     const changes = yield* gitClient
       .status(repo)
-      .pipe(Effect.mapError((error) => failed(reasonOf(error))))
+      .pipe(Effect.mapError((error) => failed(reasonOf(error, credential.token))))
     yield* refuseLinksIntoGit(repo, changes)
 
     if (
@@ -385,7 +504,9 @@ const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: strin
         say(`Deleting the local branch ${branch}…`)
         yield* deleteBranch(repo, branch).pipe(
           Effect.mapError((error) =>
-            failed(`Runbooks could not delete the local branch ${branch}: ${reasonOf(error)}`),
+            failed(
+              `Runbooks could not delete the local branch ${branch}: ${reasonOf(error, credential.token)}`,
+            ),
           ),
         )
       }
@@ -408,84 +529,62 @@ const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: strin
     )
     // Where the words are read: the app's, or `runbooks test`'s and `runbooks mcp`'s.
     const trust = yield* Effect.serviceOption(SystemTrust)
+    // The provider's words that are no failure, without the token: a
+    // progress line quotes GitHub's refusal of the labels, and the URL is
+    // the provider's.
+    const unsecret = (text: string) => redactSecrets(text, [credential.token])
+    const progress = (line: string) => say(unsecret(line))
     const opened: Effect.Effect<
-      PullRequestResult,
+      OpenedPullRequest,
       OpenError,
       GitClient | GitHubClient | GitLabClient | FileSystem
     > =
       provider === "github"
-        ? createPullRequest(credential.token, params, say)
-        : createMergeRequest(credential.token, params, say)
+        ? createPullRequest(credential.token, params, progress)
+        : createMergeRequest(credential.token, params, progress)
     return yield* opened.pipe(
-      Effect.map((request): ReadonlyArray<Event> => [
-        log(
-          `Opened ${noun.lower} ${provider === "gitlab" ? "!" : "#"}${request.number}: ${request.url}`,
-        ),
-        { _tag: "Output", key: "PR_ID", value: String(request.number) },
-        { _tag: "Output", key: "PR_URL", value: request.url },
-      ]),
+      Effect.map((request): ReadonlyArray<Event> => {
+        const url = unsecret(request.url)
+        return [
+          log(
+            `${request.alreadyOpen ? "Updated" : "Opened"} ${noun.lower} ${provider === "gitlab" ? "!" : "#"}${request.number}: ${url}`,
+          ),
+          { _tag: "Output", key: "PR_ID", value: String(request.number) },
+          { _tag: "Output", key: "PR_URL", value: url },
+        ]
+      }),
       Effect.catch((error) => {
-        if (isAlreadyOpen(error, provider))
+        const call = { provider, credential, branch, trust }
+        const fullName = `${ownerRepo.owner}/${ownerRepo.repo}`
+        if (error._tag === "PullRequestAlreadyOpen") {
+          // The lookup's refusal is worded as the create's (review of #1767,
+          // finding 3): the link to the sign-in, or the wait.
+          const { lookup } = error
+          const refused =
+            lookup._tag === "Failed"
+              ? apiFailure(lookup.error, {
+                  ...call,
+                  outcome: `the ${noun.lower} already open from ${branch} was not looked up`,
+                  forbidden: `list the ${noun.lower}s in ${fullName}`,
+                })
+              : undefined
+          if (refused !== undefined) return Effect.fail(refused)
           return Effect.succeed<ReadonlyArray<Event>>([
-            { _tag: "Warning", message: reasonOf(error) },
+            {
+              _tag: "Warning",
+              message: notAdopted(error, provider, branch, base, fullName, credential.token),
+            },
           ])
-        // The branch is pushed by then: git trusts by its own rules.
-        const certificate =
-          error._tag === "GitHubApiError" || error._tag === "GitLabApiError"
-            ? certificateFailureText(
-                error,
-                `${TOKEN_VARIABLES[provider].name} at ${credential.host}`,
-                `run this block again with Branch Name ${branch}`,
-                trust,
-                credential.token,
-              )
-            : undefined
-        if (certificate !== undefined) return Effect.fail(failed(certificate))
-        const reason = reasonOf(error)
-        if (error._tag === "GitHubApiError" || error._tag === "GitLabApiError") {
-          const { name, token } = TOKEN_VARIABLES[provider]
-          const said = `${reason}${/[.!?]$/.test(reason) ? "" : "."}`
-          const again = `run this block again with Branch Name ${branch}`
-          // A rate limit is no fault of the token's: no block is named.
-          const limited = rateLimitText(error, `${name} at ${credential.host}`, again, {
-            outcome: `the ${noun.lower} was not opened`,
-            secret: credential.token,
-          })
-          if (limited !== undefined) return Effect.fail(failed(limited))
-          // The host refused the token: a 401, one it doesn't take (expired,
-          // revoked); a 403, one that may not do this. Either names the block
-          // that gave it, where it can get another; a token no block gave is
-          // the block's own (its `env`), which only the author changes. A 401
-          // to the check of who the token signs in as stops the run before
-          // anything is committed; a refusal of the request comes after the
-          // push, so the run again is with the same branch.
-          const fix =
-            credential.source === undefined
-              ? {
-                  refused: `Give this block a new ${token}, then run it again with Branch Name ${branch}.`,
-                  forbidden: `Give this block a ${token} that may, then run it again with Branch Name ${branch}.`,
-                }
-              : {
-                  refused: `Sign in again, then ${again}.`,
-                  forbidden: `Sign in with a token that may, then ${again}.`,
-                }
-          if (error.status === 401)
-            return Effect.fail(
-              credentialFailed(
-                `${name} at ${credential.host} refused the token, so the ${noun.lower} was not opened: ${said} ${fix.refused}`,
-                credential.source,
-                "accessDenied",
-              ),
-            )
-          if (error.status === 403)
-            return Effect.fail(
-              credentialFailed(
-                `${name} at ${credential.host} refused the request, so the ${noun.lower} was not opened: the token may not open one in ${ownerRepo.owner}/${ownerRepo.repo}, or lacks a permission or scope it needs. ${name} said: ${said} ${fix.forbidden}`,
-                credential.source,
-                "accessDenied",
-              ),
-            )
         }
+        if (error._tag === "GitHubApiError" || error._tag === "GitLabApiError") {
+          const refused = apiFailure(error, {
+            ...call,
+            outcome: `the ${noun.lower} was not opened`,
+            forbidden: `open one in ${fullName}`,
+          })
+          if (refused !== undefined) return Effect.fail(refused)
+        }
+        const reason = reasonOf(error, credential.token)
         return Effect.fail(
           failed(
             BRANCH_EXISTS.test(reason)

@@ -3,7 +3,7 @@
  * request through `forgeHttp` (cancelled with its call, bounded in time and
  * size, its answer decoded by a schema).
  */
-import { Effect, Layer, Redacted, Result, Schema, SchemaIssue } from "effect"
+import { Effect, Layer, Option, Redacted, Result, Schema, SchemaIssue } from "effect"
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import type { GitHubClientShape, GitHubRepo } from "@runbooks/core/services/GitHubClient"
 import type { ForgeRef, TokenValidation } from "@runbooks/core/services/ForgeClient"
@@ -216,6 +216,16 @@ const PullRequest = Schema.Struct({
   html_url: Schema.String,
   number: Schema.Number,
   head: Schema.Struct({ ref: Schema.String }),
+})
+
+/** A pull request as GitHub lists one: its state, and its head and base, each with its repository. */
+const ListedPullRequest = Schema.Struct({
+  html_url: Schema.String,
+  number: Schema.Number,
+  state: Schema.String,
+  // Null once the fork it came from is deleted.
+  head: Schema.Struct({ ref: Schema.String, repo: Nullable(Schema.Struct({ id: Schema.Number })) }),
+  base: Schema.Struct({ ref: Schema.String, repo: Schema.Struct({ id: Schema.Number }) }),
 })
 
 const toRepo = (r: typeof RepoOfOwner.Type): GitHubRepo => ({
@@ -495,6 +505,36 @@ export const makeGitHubHttpClient = (
             }),
           ),
         )
+      }),
+    findOpenPullRequest: (token, query, host) =>
+      Effect.gen(function* () {
+        const API_BASE = yield* apiBaseFor(host)
+        const path = yield* repoPath(query.owner, query.repo)
+        const search = new URLSearchParams({
+          head: `${query.owner}:${query.headBranch}`,
+          base: query.baseBranch,
+          state: "open",
+        })
+        const pulls = yield* paginateAll(
+          `${API_BASE}/${path}/pulls?${search.toString()}`,
+          token,
+          ListedPullRequest,
+          "pull requests",
+        )
+        // The head's repository by id, as the base's: a fork in the same
+        // owner has the owner's name and the branch's, and another id.
+        const open = pulls.find(
+          (pull) =>
+            pull.state === "open" &&
+            pull.head.ref === query.headBranch &&
+            pull.base.ref === query.baseBranch &&
+            pull.head.repo?.id === pull.base.repo.id,
+        )
+        return Option.map(Option.fromUndefinedOr(open), (pull) => ({
+          url: pull.html_url,
+          number: pull.number,
+          branch: pull.head.ref,
+        }))
       }),
   }
 }

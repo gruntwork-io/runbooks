@@ -12,7 +12,12 @@ import { makeTestEnvironment } from "../../test-utils/TestEnvironment.ts"
 import { makeTestFileSystem } from "../../test-utils/TestFileSystem.ts"
 import { makeTestLayer } from "../../test-utils/TestLayer.ts"
 import { makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
-import { GitError, GitHubApiError, GitLabApiError } from "../../errors/index.ts"
+import {
+  GitError,
+  GitHubApiError,
+  GitLabApiError,
+  PullRequestAlreadyOpen,
+} from "../../errors/index.ts"
 
 // ---------------------------------------------------------------------------
 // parseOwnerRepoFromURL
@@ -442,7 +447,8 @@ describe("createMergeRequest", () => {
     expect(used).toEqual([])
   })
 
-  it("propagates a non-empty message when GitLab rejects with a 409", async () => {
+  it("keeps GitLab's words of a 409 when the open merge request can't be looked up", async () => {
+    const refused = new GitLabApiError({ status: 403, message: "403 Forbidden" })
     const layer = makeTestLayer({
       git: {
         getRemoteUrl: () => Effect.succeed("git@gitlab.com:group/subgroup/project.git"),
@@ -460,19 +466,20 @@ describe("createMergeRequest", () => {
               message: "Cannot Create: This merge request already exists",
             }),
           ),
+        findOpenPullRequest: () => Effect.fail(refused),
       },
     })
 
-    const result = await Effect.runPromise(
-      createMergeRequest("tok", params).pipe(Effect.result, Effect.provide(layer)),
+    const failure = await Effect.runPromise(
+      createMergeRequest("tok", params).pipe(Effect.flip, Effect.provide(layer)),
     )
 
-    expect(result._tag).toBe("Failure")
-    if (result._tag === "Failure") {
-      expect(result.failure).toBeInstanceOf(GitLabApiError)
-      expect((result.failure as GitLabApiError).status).toBe(409)
-      expect(result.failure.message).toContain("already exists")
-    }
+    expect(failure).toEqual(
+      new PullRequestAlreadyOpen({
+        refusal: "Cannot Create: This merge request already exists",
+        lookup: { _tag: "Failed", error: refused },
+      }),
+    )
   })
 
   it("excludes embedded git repos from staging and reports them", async () => {

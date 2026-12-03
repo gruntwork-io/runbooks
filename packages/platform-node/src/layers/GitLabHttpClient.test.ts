@@ -672,6 +672,95 @@ describe("GitLabHttpClient.createPullRequest", () => {
   })
 })
 
+// The human's ruling 4 (2026-12-02): "Adopt a pull request or merge
+// request that's already open? A. Port it".
+describe("GitLabHttpClient.findOpenPullRequest", () => {
+  /** A merge request as GitLab lists one: open, from the project's runbook/123 into its main. */
+  const mr = (over: Record<string, unknown> = {}) => ({
+    id: 9999,
+    iid: 7,
+    web_url: "https://gitlab.example.com/group/sub/proj/-/merge_requests/7",
+    state: "opened",
+    source_branch: "runbook/123",
+    target_branch: "main",
+    source_project_id: 5,
+    target_project_id: 5,
+    ...over,
+  })
+  const lookup = Effect.flatMap(GitLabClient, (c) =>
+    c.findOpenPullRequest(
+      "glpat-abc",
+      { owner: "group/sub", repo: "proj", baseBranch: "main", headBranch: "runbook/123" },
+      "https://gitlab.example.com",
+    ),
+  ).pipe(Effect.provide(GitLabHttpClientLive))
+  const find = () => Effect.runPromise(lookup)
+
+  it("asks the instance for the open merge requests from the branch into the base, every page, and gives the one from the same project by its iid", async () => {
+    const urls: string[] = []
+    mockFetch((url) => {
+      urls.push(url)
+      return json([mr()])
+    })
+    expect(await find()).toEqual(
+      Option.some({
+        url: "https://gitlab.example.com/group/sub/proj/-/merge_requests/7",
+        number: 7,
+        branch: "runbook/123",
+      }),
+    )
+    expect(urls).toEqual([
+      "https://gitlab.example.com/api/v4/projects/group%2Fsub%2Fproj/merge_requests?state=opened&source_branch=runbook%2F123&target_branch=main&per_page=100&page=1",
+    ])
+  })
+
+  it("finds none from a fork's branch of the same name, closed, merged, locked, into another base, or from another branch", async () => {
+    mockFetch(() =>
+      json([
+        mr({ source_project_id: 6 }),
+        mr({ state: "closed" }),
+        mr({ state: "merged" }),
+        mr({ state: "locked" }),
+        mr({ target_branch: "dev" }),
+        mr({ source_branch: "runbook/1234" }),
+      ]),
+    )
+    expect(await find()).toEqual(Option.none())
+  })
+
+  it("gives the one from the same project among a fork's", async () => {
+    mockFetch(() => json([mr({ iid: 8, source_project_id: 6 }), mr()]))
+    expect(Option.map(await find(), (found) => found.number)).toEqual(Option.some(7))
+  })
+
+  // Review of #1767: a first page full of forks' requests from a branch of
+  // the same name hides the one on the second.
+  it("follows x-next-page after a full page, and finds the merge request there", async () => {
+    const pages: Array<string | null> = []
+    mockFetch((url) => {
+      const page = new URL(url).searchParams.get("page")
+      pages.push(page)
+      if (page !== "1") return json([mr()])
+      const forks = Array.from({ length: 100 }, (_, i) =>
+        mr({ iid: 100 + i, source_project_id: 1000 + i }),
+      )
+      return new Response(JSON.stringify(forks), {
+        headers: { "Content-Type": "application/json", "x-next-page": "2" },
+      })
+    })
+    expect(Option.map(await find(), (found) => found.number)).toEqual(Option.some(7))
+    expect(pages).toEqual(["1", "2"])
+  })
+
+  it("fails with GitLab's status when it refuses the list", async () => {
+    mockFetch(() => json({ message: "403 Forbidden" }, 403))
+    const result = await Effect.runPromise(Effect.result(lookup))
+    if (result._tag !== "Failure") throw new Error("a refused list was taken")
+    expect(result.failure).toBeInstanceOf(GitLabApiError)
+    expect(result.failure.status).toBe(403)
+  })
+})
+
 describe("GitLabHttpClient.listLabels", () => {
   const listLabels = (token: string, owner: string, repo: string) =>
     Effect.gen(function* () {
@@ -799,6 +888,13 @@ describe("GitLabHttpClient — self-hosted base URL", () => {
             client.createPullRequest(
               "glpat-abc",
               { owner: "g", repo: "p", title: "t", baseBranch: "main", headBranch: "b" },
+              baseUrl,
+            ),
+          ),
+          yield* Effect.result(
+            client.findOpenPullRequest(
+              "glpat-abc",
+              { owner: "g", repo: "p", baseBranch: "main", headBranch: "b" },
               baseUrl,
             ),
           ),

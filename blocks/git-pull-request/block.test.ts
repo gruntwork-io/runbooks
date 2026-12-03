@@ -17,7 +17,11 @@ import { parseRunbook } from "@runbooks/core/document/parse"
 import { GitError, GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { StatusEntry } from "@runbooks/core/services/GitClient"
-import type { PullRequestParams, PullRequestResult } from "@runbooks/core/services/ForgeClient"
+import type {
+  OpenPullRequestQuery,
+  PullRequestParams,
+  PullRequestResult,
+} from "@runbooks/core/services/ForgeClient"
 import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/SystemTrust"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
@@ -375,6 +379,10 @@ interface World {
     p: PullRequestParams,
   ) => Effect.Effect<PullRequestResult, GitHubApiError> | undefined
   readonly gitlab?: (p: PullRequestParams) => Effect.Effect<never, GitLabApiError> | undefined
+  /** What either provider answers to a lookup of the request open from a branch: by default, none. */
+  readonly open?: (
+    query: OpenPullRequestQuery,
+  ) => Effect.Effect<Option.Option<PullRequestResult>, GitHubApiError | GitLabApiError>
   /** What GitHub answers to the token's check, which names the commit's author: by default the test client's failure. */
   readonly user?: () => Effect.Effect<
     { readonly login: string; readonly name?: string },
@@ -385,6 +393,8 @@ interface World {
     { readonly login: string; readonly name?: string },
     GitLabApiError
   >
+  /** What git answers to the push, after it is recorded: by default, that it pushed. */
+  readonly push?: () => Effect.Effect<void, GitError>
 }
 
 const REPO = "/work/s/infra"
@@ -420,6 +430,8 @@ const run = async (
   const pushes: Array<{ branch: string; token: string | undefined; username: string | undefined }> =
     []
   const opened: Array<{ token: string; params: PullRequestParams; host?: string }> = []
+  /** Each lookup of the request open from a branch, with its token and host. */
+  const lookups: Array<{ token: string; query: OpenPullRequestQuery; host?: string }> = []
   /** The author each commit named, if it named one. */
   const authors: Array<string | undefined> = []
   const git = makeTestGitClient({
@@ -473,7 +485,12 @@ const run = async (
             authors.push(commit?.author?.name)
           }),
     push: (_path, _remote, branch, push) =>
-      Effect.sync(() => void pushes.push({ branch, token: push?.token, username: push?.username })),
+      Effect.andThen(
+        Effect.sync(
+          () => void pushes.push({ branch, token: push?.token, username: push?.username }),
+        ),
+        world.push?.() ?? Effect.void,
+      ),
     deleteBranch: (_path, branch) =>
       Effect.sync(() => {
         steps.push(`delete ${branch}`)
@@ -499,6 +516,13 @@ const run = async (
           })
         )
       }),
+    findOpenPullRequest: (token, query, host) =>
+      Effect.suspend(() => {
+        lookups.push({ token, query, ...(host === undefined ? {} : { host }) })
+        return Effect.mapError(world.open?.(query) ?? Effect.succeedNone, (error) =>
+          error instanceof GitHubApiError ? error : new GitHubApiError(error),
+        )
+      }),
   })
   const gitlabUser = world.gitlabUser
   const gitlab = makeTestGitLabClient({
@@ -517,6 +541,13 @@ const run = async (
             number: 3,
             branch: params.headBranch,
           })
+        )
+      }),
+    findOpenPullRequest: (token, query, host) =>
+      Effect.suspend(() => {
+        lookups.push({ token, query, ...(host === undefined ? {} : { host }) })
+        return Effect.mapError(world.open?.(query) ?? Effect.succeedNone, (error) =>
+          error instanceof GitLabApiError ? error : new GitLabApiError(error),
         )
       }),
   })
@@ -588,6 +619,7 @@ const run = async (
     steps,
     pushes,
     opened,
+    lookups,
     authors,
     outputs: Object.fromEntries(
       events.flatMap((e) => (e._tag === "Output" ? [[e.key, e.value]] : [])),
@@ -1150,30 +1182,328 @@ describe("GitPullRequest's run", () => {
     expect(later.opened).toHaveLength(1)
   })
 
-  it("ends as a warning when a request is already open from the branch: the push gave it the new commits", async () => {
+  // The human's ruling 4 (2026-12-02): "Adopt a pull request or merge
+  // request that's already open? A. Port it".
+  const alreadyThere = () =>
+    Effect.fail(
+      new GitHubApiError({
+        status: 422,
+        message: "Validation Failed: A pull request already exists for acme:add-vpc.",
+      }),
+    )
+
+  it("gives the pull request already open from the branch as its outputs, which the push gave the new commits, and says it updated it", async () => {
     const repo: Repo = { ...github(), current: "add-vpc", branches: new Set(["main", "add-vpc"]) }
     const result = await run(
       {},
       {
         repo,
-        github: () =>
+        github: alreadyThere,
+        open: () =>
+          Effect.succeedSome({
+            url: "https://github.com/acme/infra/pull/20",
+            number: 20,
+            branch: "add-vpc",
+          }),
+      },
+      { values: { branchName: "add-vpc", labels: ["infra"] } },
+    )
+    expect(result.failure).toBeUndefined()
+    expect(result.warnings).toEqual([])
+    expect(result.pushes.map((p) => p.branch)).toEqual(["add-vpc"])
+    expect(result.lookups).toEqual([
+      {
+        token: GITHUB,
+        host: "github.com",
+        query: { owner: "acme", repo: "infra", baseBranch: "main", headBranch: "add-vpc" },
+      },
+    ])
+    expect(result.outputs).toEqual({ PR_ID: "20", PR_URL: "https://github.com/acme/infra/pull/20" })
+    expect(result.logs.slice(-2)).toEqual([
+      "A pull request from add-vpc is already open (#20), so the pushed commits updated it instead of opening a new one. Its title, description and labels were left as they are.",
+      "Updated pull request #20: https://github.com/acme/infra/pull/20",
+    ])
+  })
+
+  it("gives the merge request already open from the branch, looked up on the repository's instance", async () => {
+    const result = await run(
+      {},
+      {
+        repo: {
+          ...github(),
+          remote: "https://gitlab.example.com/acme/infra.git",
+          current: "add-vpc",
+          branches: new Set(["main", "add-vpc"]),
+        },
+        gitlab: () =>
           Effect.fail(
-            new GitHubApiError({
-              status: 422,
-              message: "Validation Failed: A pull request already exists for acme:add-vpc.",
+            new GitLabApiError({
+              status: 409,
+              message:
+                '{"message":["Another open merge request already exists for this source branch: !7"]}',
             }),
           ),
+        open: () =>
+          Effect.succeedSome({
+            url: "https://gitlab.example.com/acme/infra/-/merge_requests/7",
+            number: 7,
+            branch: "add-vpc",
+          }),
+      },
+      {
+        env: { GITHUB_TOKEN: "", GITLAB_TOKEN: GITLAB, GITLAB_HOST: "gitlab.example.com" },
+        values: { branchName: "add-vpc" },
+      },
+    )
+    expect(result.failure).toBeUndefined()
+    expect(result.lookups.map(({ host, query }) => ({ host, query }))).toEqual([
+      {
+        host: "https://gitlab.example.com",
+        query: { owner: "acme", repo: "infra", baseBranch: "main", headBranch: "add-vpc" },
+      },
+    ])
+    expect(result.outputs).toEqual({
+      PR_ID: "7",
+      PR_URL: "https://gitlab.example.com/acme/infra/-/merge_requests/7",
+    })
+    expect(result.logs.at(-1)).toBe(
+      "Updated merge request !7: https://gitlab.example.com/acme/infra/-/merge_requests/7",
+    )
+  })
+
+  // Review of #1767: every other test's base is main.
+  it("looks for the request open into the Base Branch typed", async () => {
+    const result = await run(
+      {},
+      {
+        repo: { ...github(), current: "add-vpc", branches: new Set(["main", "add-vpc"]) },
+        github: alreadyThere,
+        open: (query) =>
+          query.baseBranch === "develop"
+            ? Effect.succeedSome({
+                url: "https://github.com/acme/infra/pull/21",
+                number: 21,
+                branch: "add-vpc",
+              })
+            : Effect.succeedNone,
+      },
+      { values: { branchName: "add-vpc", baseBranch: "develop" } },
+    )
+    expect(result.lookups.map((l) => l.query)).toEqual([
+      { owner: "acme", repo: "infra", baseBranch: "develop", headBranch: "add-vpc" },
+    ])
+    expect(result.outputs).toEqual({ PR_ID: "21", PR_URL: "https://github.com/acme/infra/pull/21" })
+  })
+
+  it("ends as a warning with no outputs when no request open from the branch of the repository into the base is found, saying so and what the provider said", async () => {
+    const result = await run(
+      {},
+      {
+        repo: { ...github(), current: "add-vpc", branches: new Set(["main", "add-vpc"]) },
+        github: alreadyThere,
       },
       { values: { branchName: "add-vpc" } },
     )
     expect(result.failure).toBeUndefined()
     expect(result.pushes.map((p) => p.branch)).toEqual(["add-vpc"])
+    expect(result.lookups).toHaveLength(1)
     expect(result.warnings).toEqual([
-      expect.stringContaining(
-        "A pull request for add-vpc already exists. The commits were pushed to its branch, so they are part of it now.",
-      ),
+      "A pull request for add-vpc already exists, and the commits were pushed to add-vpc. Runbooks found no pull request open from add-vpc in acme/infra into main, so this block has no outputs: the open one may be from a fork's branch of the same name, or into another base branch. To open a request of its own, run this block again with another Branch Name. (GitHub said: Validation Failed: A pull request already exists for acme:add-vpc.)",
     ])
     expect(result.outputs).toEqual({})
+  })
+
+  it("ends as a warning with no outputs when the lookup fails, saying why and to run it again with the branch", async () => {
+    const result = await run(
+      {},
+      {
+        repo: { ...github(), current: "add-vpc", branches: new Set(["main", "add-vpc"]) },
+        github: alreadyThere,
+        open: () => Effect.fail(new GitHubApiError({ status: 502, message: "Bad Gateway" })),
+      },
+      { values: { branchName: "add-vpc" } },
+    )
+    expect(result.failure).toBeUndefined()
+    expect(result.warnings).toEqual([
+      "A pull request for add-vpc already exists, and the commits were pushed to add-vpc. Runbooks could not look it up, so this block has no outputs: Bad Gateway. Run this block again with Branch Name add-vpc to look again. (GitHub said: Validation Failed: A pull request already exists for acme:add-vpc.)",
+    ])
+    expect(result.outputs).toEqual({})
+  })
+
+  // Review of #1767, finding 3: a host's answer can echo the token it was
+  // sent, and the run showed the lookup's, the refusal's and any other
+  // failure's words as they came.
+  describe("when the provider's words echo the token", () => {
+    const SECRET = "FAKESECRET1234"
+    const echo = `Bad credentials for ${SECRET} (Authorization: Bearer ${SECRET})`
+    const options = {
+      credential: { provider: "github", host: "github.com", token: SECRET },
+      values: { branchName: "add-vpc", labels: ["infra"] },
+    }
+    const onBranch = (): Repo => ({
+      ...github(),
+      current: "add-vpc",
+      branches: new Set(["main", "add-vpc"]),
+    })
+    /** GitHub's refusal of a second pull request from the branch, echoing the token. */
+    const refusedAsOpen = () =>
+      Effect.fail(
+        new GitHubApiError({
+          status: 422,
+          message: `Validation Failed: A pull request already exists for acme:add-vpc. ${echo}`,
+        }),
+      )
+    /** A run whose create GitHub refuses as already open, and whose lookup fails with `error`. */
+    const lookupFailing = (error: GitHubApiError) =>
+      run({}, { repo: onBranch(), github: refusedAsOpen, open: () => Effect.fail(error) }, options)
+    /** Everything a run showed: its log lines, its warnings, its failure and its outputs. */
+    const shown = (result: Awaited<ReturnType<typeof run>>) =>
+      JSON.stringify([result.logs, result.warnings, result.failure ?? "", result.outputs])
+
+    it("shows it in no log line, warning, error or output: a failed lookup, create, labels or push, or the found request's URL", async () => {
+      const lookups = await Promise.all([
+        ...[401, 403, 500].map((status) =>
+          lookupFailing(new GitHubApiError({ status, message: echo })),
+        ),
+        lookupFailing(
+          new GitHubApiError({
+            status: 429,
+            message: echo,
+            rateLimited: true,
+            retryAfterMillis: 90_000,
+          }),
+        ),
+      ])
+      // No open one found: the refusal's words are the only ones shown.
+      const notFound = await run({}, { repo: onBranch(), github: refusedAsOpen }, options)
+      // One found: its URL is the provider's too.
+      const adopted = await run(
+        {},
+        {
+          repo: onBranch(),
+          github: refusedAsOpen,
+          open: () =>
+            Effect.succeedSome({
+              url: `https://github.com/acme/infra/pull/20?from=${SECRET}`,
+              number: 20,
+              branch: "add-vpc",
+            }),
+        },
+        options,
+      )
+      const creates = await Promise.all(
+        [401, 500].map((status) =>
+          run(
+            {},
+            {
+              repo: github(),
+              github: () => Effect.fail(new GitHubApiError({ status, message: echo })),
+            },
+            options,
+          ),
+        ),
+      )
+      const labels = await run(
+        {},
+        {
+          repo: github(),
+          github: (p) =>
+            Effect.succeed({
+              url: "https://github.com/acme/infra/pull/7",
+              number: 7,
+              branch: p.headBranch,
+              labelsRefused: echo,
+            }),
+        },
+        options,
+      )
+      const push = await run(
+        {},
+        {
+          repo: github(),
+          push: () =>
+            Effect.fail(
+              new GitError({
+                command: "git push -u origin add-vpc",
+                stderr: `remote: ${echo}\nfatal: unable to access 'https://github.com/acme/infra.git/'`,
+                exitCode: 128,
+              }),
+            ),
+        },
+        options,
+      )
+      // The words echo the token the run sent.
+      expect(push.pushes.map((p) => p.token)).toEqual([SECRET])
+      expect(lookups.map((r) => r.lookups.map((l) => l.token))).toEqual([
+        [SECRET],
+        [SECRET],
+        [SECRET],
+        [SECRET],
+      ])
+      for (const result of [...lookups, notFound, adopted, ...creates, labels, push])
+        expect(shown(result)).not.toContain(SECRET)
+      expect(adopted.outputs.PR_ID).toBe("20")
+      // Each still says what went wrong.
+      for (const result of [...lookups, notFound, ...creates, push])
+        expect(result.failure ?? result.warnings[0]).toBeString()
+      expect(notFound.warnings).toEqual([
+        expect.stringContaining("Runbooks found no pull request open from add-vpc in acme/infra"),
+      ])
+      expect(labels.logs).toContainEqual(
+        expect.stringContaining("Warning: PR #7 was created but labels could not be applied:"),
+      )
+      expect(push.failure).toContain("fatal: unable to access 'https://github.com/acme/infra.git/'")
+    })
+
+    // The lookup's 401, 403 and 429 read as the create's do ("when the host
+    // refuses the token"): the link to the sign-in, or the wait. Any other
+    // lookup failure is still a warning.
+    it("fails a lookup the provider refuses for the token, naming the sign-in, and one it rate-limits, saying how long to wait", async () => {
+      const [unauthorized, forbidden, limited, unavailable] = await Promise.all([
+        lookupFailing(new GitHubApiError({ status: 401, message: echo })),
+        lookupFailing(new GitHubApiError({ status: 403, message: echo })),
+        lookupFailing(
+          new GitHubApiError({
+            status: 429,
+            message: echo,
+            rateLimited: true,
+            retryAfterMillis: 90_000,
+          }),
+        ),
+        lookupFailing(new GitHubApiError({ status: 500, message: echo })),
+      ])
+      expect([unauthorized, forbidden, limited].map((r) => r.failedFor)).toEqual([
+        { block: "signin", kind: "accessDenied" },
+        { block: "signin", kind: "accessDenied" },
+        undefined,
+      ])
+      expect(unauthorized.failure).toStartWith(
+        "GitHub at github.com refused the token, so the pull request already open from add-vpc was not looked up: ",
+      )
+      expect(unauthorized.failure).toEndWith(
+        " Sign in again, then run this block again with Branch Name add-vpc.",
+      )
+      expect(forbidden.failure).toStartWith(
+        "GitHub at github.com refused the request, so the pull request already open from add-vpc was not looked up: the token may not list the pull requests in acme/infra, or lacks a permission or scope it needs.",
+      )
+      expect(forbidden.failure).toEndWith(
+        " Sign in with a token that may, then run this block again with Branch Name add-vpc.",
+      )
+      expect(limited.failure).toStartWith(
+        "GitHub at github.com takes no more requests for now, so the pull request already open from add-vpc was not looked up: ",
+      )
+      expect(limited.failure).toEndWith(
+        " Wait about 2 minutes, then run this block again with Branch Name add-vpc.",
+      )
+      for (const refused of [unauthorized, forbidden, limited]) {
+        expect(refused.warnings).toEqual([])
+        expect(refused.outputs).toEqual({})
+      }
+      expect(unavailable.failure).toBeUndefined()
+      expect(unavailable.warnings).toEqual([
+        expect.stringContaining("Runbooks could not look it up, so this block has no outputs: "),
+      ])
+    })
   })
 
   it("opens the pull request and says so when GitHub refuses its labels", async () => {

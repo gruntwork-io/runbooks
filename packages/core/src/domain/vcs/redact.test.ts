@@ -47,6 +47,32 @@ describe("redactSecrets — shape regexes", () => {
   })
 })
 
+// Review of #1767, finding 3: a host may echo the request's headers, and a
+// Basic header holds the token base64-encoded, where no value matches it.
+describe("redactSecrets: an Authorization header's credentials", () => {
+  it.each([
+    ["Authorization: Bearer fakeopaque0042", "Authorization: Bearer [REDACTED]"],
+    ["> authorization: basic eC1hY2Nlc3MtdG9rZW46ZmFrZQ==", "> authorization: basic [REDACTED]"],
+    ["Proxy-Authorization: Basic dXNlcjpmYWtl", "Proxy-Authorization: Basic [REDACTED]"],
+    ['{"Authorization":"token fakeopaque0042"}', '{"Authorization":"token [REDACTED]"}'],
+    ["{'authorization': 'fakeopaque0042', 'x': 1}", "{'authorization': '[REDACTED]', 'x': 1}"],
+    ["authorization=fakeopaque0042; path=/", "authorization=[REDACTED]; path=/"],
+    [
+      '{"Authorization": ["Basic eC1hY2Nlc3MtdG9rZW46ZmFrZQ=="]}',
+      '{"Authorization": ["Basic [REDACTED]"]}',
+    ],
+    ['"authorization": [ "fakeopaque0042" ]', '"authorization": [ "[REDACTED]" ]'],
+    ["authorization: [fakeopaque0042]", "authorization: [[REDACTED]]"],
+  ])("redacts %s", (text, redacted) => {
+    expect(redactSecrets(text)).toBe(redacted)
+  })
+
+  it("leaves the word alone where no header's value follows it", () => {
+    const text = "the authorization failed: 401 Unauthorized"
+    expect(redactSecrets(text)).toBe(text)
+  })
+})
+
 describe("redactSecrets — exact-match registry", () => {
   it("redacts GitLab's unprefixed 64-hex OAuth tokens once registered — the only safe way", () => {
     const oauthToken = "9".repeat(32) + "a".repeat(32) // 64 hex chars, no prefix

@@ -686,6 +686,122 @@ describe("GitHubHttpClient pull requests", () => {
   })
 })
 
+// The human's ruling 4 (2026-12-02): "Adopt a pull request or merge
+// request that's already open? A. Port it".
+describe("GitHubHttpClient.findOpenPullRequest", () => {
+  const query = { owner: "acme", repo: "infra", baseBranch: "main", headBranch: "add-vpc" }
+  /** A pull request as GitHub lists one: open, from acme/infra's add-vpc into its main. */
+  const pull = (over: Record<string, unknown> = {}) => ({
+    html_url: "https://github.com/acme/infra/pull/20",
+    number: 20,
+    state: "open",
+    head: { ref: "add-vpc", repo: { id: 1 } },
+    base: { ref: "main", repo: { id: 1 } },
+    ...over,
+  })
+  const find = (host?: string) =>
+    Effect.runPromise(
+      withClient(Effect.flatMap(GitHubClient, (c) => c.findOpenPullRequest("ghp_t", query, host))),
+    )
+
+  it("asks for the open pull requests from owner:branch into the base, every page, with the token, and gives the one from the same repository", async () => {
+    const asked: Array<{ url: string; authorization: string | null }> = []
+    mockFetch((url, init) => {
+      asked.push({ url, authorization: new Headers(init?.headers).get("authorization") })
+      return json([pull()])
+    })
+    expect(await find()).toEqual(
+      Option.some({ url: "https://github.com/acme/infra/pull/20", number: 20, branch: "add-vpc" }),
+    )
+    expect(asked).toEqual([
+      {
+        url: "https://api.github.com/repos/acme/infra/pulls?head=acme%3Aadd-vpc&base=main&state=open&per_page=100&page=1",
+        authorization: "Bearer ghp_t",
+      },
+    ])
+  })
+
+  // Review of #1767: a first page full of other repositories' requests
+  // from a branch of the same name hides the one on the second.
+  it("reads the next page after a full one, and finds the pull request there", async () => {
+    const pages: Array<string | null> = []
+    mockFetch((url) => {
+      const page = new URL(url).searchParams.get("page")
+      pages.push(page)
+      return json(
+        page === "1"
+          ? Array.from({ length: 100 }, (_, i) =>
+              pull({ number: 100 + i, head: { ref: "add-vpc", repo: { id: 1000 + i } } }),
+            )
+          : [pull()],
+      )
+    })
+    expect(await find()).toEqual(
+      Option.some({ url: "https://github.com/acme/infra/pull/20", number: 20, branch: "add-vpc" }),
+    )
+    expect(pages).toEqual(["1", "2"])
+  })
+
+  it("asks the enterprise host it names", async () => {
+    const urls: string[] = []
+    mockFetch((url) => {
+      urls.push(url)
+      return json([])
+    })
+    expect(await find("ghes.example.com")).toEqual(Option.none())
+    expect(urls).toEqual([
+      "https://ghes.example.com/api/v3/repos/acme/infra/pulls?head=acme%3Aadd-vpc&base=main&state=open&per_page=100&page=1",
+    ])
+  })
+
+  it("finds none from a fork's branch of the same name, or a deleted fork's, whatever the owner's name says", async () => {
+    mockFetch(() =>
+      json([
+        pull({ head: { ref: "add-vpc", repo: { id: 2 } } }),
+        pull({ head: { ref: "add-vpc", repo: null } }),
+        pull({ head: { ref: "add-vpc" } }),
+      ]),
+    )
+    expect(await find()).toEqual(Option.none())
+  })
+
+  it("finds none closed or merged, into another base, or from another branch", async () => {
+    mockFetch(() =>
+      json([
+        pull({ state: "closed" }),
+        pull({ state: "closed", merged_at: "2026-12-01T10:00:00Z" }),
+        pull({ base: { ref: "develop", repo: { id: 1 } } }),
+        pull({ head: { ref: "add-vpc-2", repo: { id: 1 } } }),
+      ]),
+    )
+    expect(await find()).toEqual(Option.none())
+  })
+
+  it("gives the one from the same repository among a fork's", async () => {
+    mockFetch(() =>
+      json([
+        pull({ number: 21, head: { ref: "add-vpc", repo: { id: 2 } } }),
+        pull({ number: 22, html_url: "https://github.com/acme/infra/pull/22" }),
+      ]),
+    )
+    expect(await find()).toEqual(
+      Option.some({ url: "https://github.com/acme/infra/pull/22", number: 22, branch: "add-vpc" }),
+    )
+  })
+
+  it("fails with GitHub's status when it refuses the list", async () => {
+    mockFetch(() => json({ message: "Resource not accessible by integration" }, 403))
+    const result = await Effect.runPromise(
+      Effect.result(
+        withClient(Effect.flatMap(GitHubClient, (c) => c.findOpenPullRequest("ghp_t", query))),
+      ),
+    )
+    if (result._tag !== "Failure") throw new Error("a refused list was taken")
+    expect(result.failure).toBeInstanceOf(GitHubApiError)
+    expect(result.failure.status).toBe(403)
+  })
+})
+
 describe("GitHubHttpClient OAuth device flow", () => {
   const startFlow = () =>
     Effect.runPromise(
@@ -1019,6 +1135,13 @@ describe("GitHubHttpClient host routing", () => {
         runResult((c) => c.listRefs("t", "o", "r", undefined, bad)),
         runResult((c) => c.listLabels("t", "o", "r", bad)),
         runResult((c) =>
+          c.findOpenPullRequest(
+            "t",
+            { owner: "o", repo: "r", baseBranch: "main", headBranch: "f" },
+            bad,
+          ),
+        ),
+        runResult((c) =>
           c.createPullRequest(
             "t",
             {
@@ -1300,6 +1423,15 @@ describe("GitHubHttpClient host routing", () => {
         urls: (path) => [
           `https://api.github.com/${path}/pulls`,
           `https://api.github.com/${path}/issues/7/labels`,
+        ],
+      },
+      {
+        name: "findOpenPullRequest",
+        call: (c, owner, repo) =>
+          c.findOpenPullRequest("ghp_t", { owner, repo, baseBranch: "main", headBranch: "feat" }),
+        answer: () => json([]),
+        urls: (path) => [
+          `https://api.github.com/${path}/pulls?head=${encodeURIComponent(path.split("/")[1] ?? "")}%3Afeat&base=main&state=open&per_page=100&page=1`,
         ],
       },
     ]
