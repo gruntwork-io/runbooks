@@ -103,6 +103,23 @@ function AwsAuthInteractive({
           value?.includes("{{") && resolveTemplateValue(value, templateCtx) === undefined,
       )?.[0]
     : undefined
+  // Why the block can't sign in yet, for an agent; the window shows the same.
+  const signInBlocked = !signInReady
+    ? [
+        ...(unmetInputDeps.length > 0
+          ? [`Inputs without a value: ${unmetInputDeps.join(", ")}`]
+          : []),
+        ...unmetOutputDeps.map(
+          (dep) => `Waiting for outputs of "${dep.blockId}": ${dep.outputNames.join(", ")}`,
+        ),
+      ]
+    : unresolvableProp
+      ? [unresolvablePropMessage(unresolvableProp)]
+      : []
+  const propsUnavailable =
+    signInBlocked.length > 0
+      ? { unavailable: `The block's sign-in props aren't ready: ${signInBlocked.join("; ")}` }
+      : undefined
   const resolvedStartUrl = resolve(ssoStartUrl)
   const resolvedSsoRegion = resolve(ssoRegion) ?? "us-east-1"
   const resolvedAccountId = resolve(ssoAccountId)
@@ -148,7 +165,7 @@ function AwsAuthInteractive({
     defaultRegion: resolvedDefaultRegion,
     detectCredentials,
     defaultTab,
-    ready: signInReady,
+    ready: signInReady && !unresolvableProp,
   })
 
   // A templated default region resolves after the region picker has started,
@@ -225,6 +242,7 @@ function AwsAuthInteractive({
       ...(auth.waitingForBlockId
         ? [`Waiting for block "${auth.waitingForBlockId}", whose credentials it uses`]
         : []),
+      ...(auth.authStatus === "authenticated" ? [] : signInBlocked),
     ],
     needsHuman: () =>
       signingIn && auth.authMethod === "sso"
@@ -260,9 +278,10 @@ function AwsAuthInteractive({
         description:
           "Use the AWS credentials the block detected (state.detected), as the block's Use these credentials does.",
         changes: true,
-        ...(detectedPending
-          ? {}
-          : { unavailable: "No detected credential is waiting to be confirmed." }),
+        ...(propsUnavailable ??
+          (detectedPending
+            ? {}
+            : { unavailable: "No detected credential is waiting to be confirmed." })),
       },
       {
         name: "reject_detected",
@@ -274,7 +293,7 @@ function AwsAuthInteractive({
         name: "retry_detection",
         description: "Look again for AWS credentials in the environment.",
         changes: false,
-        ...(signedIn ? { unavailable: "Already signed in." } : {}),
+        ...(signedIn ? { unavailable: "Already signed in." } : (propsUnavailable ?? {})),
       },
       {
         name: "sign_in_with_profile",
@@ -288,7 +307,9 @@ function AwsAuthInteractive({
           },
         },
         changes: true,
-        ...(signedIn || signingIn ? { unavailable: "Already signed in or signing in." } : {}),
+        ...(signedIn || signingIn
+          ? { unavailable: "Already signed in or signing in." }
+          : (propsUnavailable ?? {})),
       },
       {
         name: "start_sso_sign_in",
@@ -297,13 +318,11 @@ function AwsAuthInteractive({
         changes: true,
         ...(signedIn || signingIn
           ? { unavailable: "Already signed in or signing in." }
-          : !resolvedStartUrl
-            ? {
-                unavailable: signInReady
-                  ? "This block has no ssoStartUrl, so it offers no SSO sign-in."
-                  : "The block's ssoStartUrl is waiting for the inputs or outputs it reads.",
-              }
-            : {}),
+          : propsUnavailable
+            ? propsUnavailable
+            : !resolvedStartUrl
+              ? { unavailable: "This block has no ssoStartUrl, so it offers no SSO sign-in." }
+              : {}),
       },
       {
         name: "select_sso_account",
@@ -573,7 +592,7 @@ function AwsAuthInteractive({
             {/* Waiting for the values the sign-in props read */}
             {auth.authStatus !== "authenticated" && !signInReady && (
               <UnmetDependenciesWarning
-                blockType="aws-auth"
+                blockType="sign-in block"
                 unmetInputDeps={unmetInputDeps}
                 unmetOutputDeps={unmetOutputDeps}
               />
