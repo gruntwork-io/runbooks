@@ -1306,6 +1306,52 @@ describe("reloading a session's runbook", () => {
     )
   })
 
+  it("saves a block it keeps against the new runbook when a save against the old one ends after the reload", async () => {
+    const gate = makeGate()
+    const database = memorySessionDatabase()
+    const saving = makeHold()
+    const kept = '<Run id="kept" command="kept" outputs={["out"]} />'
+    const saved = runbookOf(kept, "Saved.")
+    await withEngine(
+      kept,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.start("kept")
+        yield* Deferred.await(gate.taken)
+        // The run ends, and its save against the old runbook waits.
+        database.holding.set("putEvent", saving)
+        yield* Deferred.succeed(gate.open, undefined)
+        yield* Deferred.await(saving.reached)
+        const reloading = yield* Effect.forkChild(rb.save(saved))
+        for (let tries = 0; (yield* rb.session).trust.hash === rb.view.trust.hash; tries++) {
+          if (tries === 2_000) return yield* Effect.die(new Error("The reload never came."))
+          yield* Effect.sleep("1 millis")
+        }
+        database.holding.delete("putEvent")
+        yield* Deferred.succeed(saving.release, undefined)
+        expect(yield* Fiber.join(reloading)).toEqual({ _tag: "Reloaded" })
+        yield* rb.close
+      }),
+      {
+        scripts: {
+          ...SCRIPTS,
+          kept: (input) => Stream.concat(gated(gate)(input), says("ran", "k")(input)),
+        },
+        database,
+      },
+    )
+    // A run saved against another runbook text is not resumed.
+    await withEngine(
+      saved,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        expect((yield* rb.block("kept")).status).toEqual(DONE)
+      }),
+      { scripts: SCRIPTS, database },
+    )
+  })
+
   it("saves the reloaded runbook's hash as trusted once a person trusts it", async () => {
     const database = memorySessionDatabase()
     const saved = `${BEFORE}\n\nSaved.`

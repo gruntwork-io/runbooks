@@ -308,24 +308,41 @@ describe("saving a session", () => {
     expect(warnings).toHaveLength(1)
   })
 
-  it("logs a database that refuses, and goes on as if nothing were saved", async () => {
+  it("fails each save a database refuses, for its caller to make again, and logs a read it refuses", async () => {
     const database = memorySessionDatabase()
     for (const call of ["putSession", "putEvent", "deleteEvent", "latest"] as const)
       database.failing.add(call)
     const { result, warnings } = await withStore(
       Effect.gen(function* () {
+        // The session opens all the same, its row not saved.
         const saver = yield* keep()
-        yield* saver.put(blockId("form"), values({ a: "1" }), {})
-        yield* saver.drop(blockId("form"), "values")
-        yield* saver.trust(hashOf("d"))
-        yield* saver.finish(1)
-        yield* saver.close(1)
-        return yield* (yield* SessionStore).latest(RUNBOOK)
+        const failed = yield* Effect.all([
+          Effect.flip(saver.put(blockId("form"), values({ a: "1" }), {})),
+          Effect.flip(saver.drop(blockId("form"), "values")),
+          Effect.flip(saver.review({ files: [] })),
+          Effect.flip(saver.trust(hashOf("d"))),
+          Effect.flip(saver.finish(1)),
+          Effect.flip(saver.rename("prod-deploy")),
+          Effect.flip(saver.close(1)),
+        ])
+        return { failed, latest: yield* (yield* SessionStore).latest(RUNBOOK) }
       }),
       { database },
     )
-    expect(result).toEqual({ _tag: "None" })
-    expect(warnings).toHaveLength(7)
+    expect(result.failed.map(({ _tag, action }) => `${_tag} ${action}`)).toEqual([
+      "SessionDatabaseError putSession",
+      "SessionDatabaseError deleteEvent",
+      "SessionDatabaseError putSession",
+      "SessionDatabaseError putSession",
+      "SessionDatabaseError putSession",
+      "SessionDatabaseError putSession",
+      "SessionDatabaseError putSession",
+    ])
+    expect(result.latest).toEqual({ _tag: "None" })
+    expect(warnings).toEqual([
+      "The session store could not putSession: disk error",
+      "The session store could not latest: disk error",
+    ])
   })
 
   it("saves the session's row before a block's state when the database refused the row at first", async () => {
@@ -377,7 +394,7 @@ describe("a session's name", () => {
     expect(Option.map(result, ({ name }) => name)).toEqual(Option.some("prod-deploy"))
   })
 
-  it("keeps the saved name when the database refuses a new one, so its later saves still go in", async () => {
+  it("fails a new name the database refuses, keeping the saved one, so its later saves still go in", async () => {
     const database = memorySessionDatabase()
     const { result, warnings } = await withStore(
       Effect.gen(function* () {
@@ -392,14 +409,15 @@ describe("a session's name", () => {
           firstSequence: 0,
         })
         const saver = yield* keep()
-        yield* saver.rename("prod-deploy")
+        const refused = yield* Effect.flip(saver.rename("prod-deploy"))
         yield* saver.trust(hashOf("d"))
-        return resumable(yield* store.latest(RUNBOOK))
+        return { refused, latest: resumable(yield* store.latest(RUNBOOK)) }
       }),
       { database },
     )
-    expect(warnings).toHaveLength(1)
-    expect(Option.map(result, ({ name, trusted }) => ({ name, trusted }))).toEqual(
+    expect(result.refused).toBeInstanceOf(SessionDatabaseError)
+    expect(warnings).toEqual([])
+    expect(Option.map(result.latest, ({ name, trusted }) => ({ name, trusted }))).toEqual(
       Option.some({ name: "brave-badger", trusted: Option.some(hashOf("d")) }),
     )
   })

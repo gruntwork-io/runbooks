@@ -119,6 +119,7 @@ import {
   type Session,
 } from "./session.ts"
 import {
+  logStoreError,
   resumeOf,
   reviewedOf,
   savedReviewIn,
@@ -822,7 +823,8 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                 onSome: (review) => ({ reviewed: reviewedOf(review) }),
               }),
             }),
-            save: ({ reviewed }) => saver.review(savedReviewOf(reviewed)),
+            save: ({ reviewed }) =>
+              saver.review(savedReviewOf(reviewed)).pipe(Effect.catch(logStoreError)),
             one: Semaphore.makeUnsafe(1),
           })
           watches.set(session.id, watch)

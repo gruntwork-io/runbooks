@@ -106,6 +106,7 @@ import { CredentialAction, statusOf as credentialStatus } from "../credential/li
 import type { CredentialState } from "../credential/lifecycle.ts"
 import type { CredentialEnv } from "../credential/provider.ts"
 import { ConfigError, ConfigWarning } from "../document/configError.ts"
+import type { SessionDatabaseError } from "../errors/index.ts"
 import type { BlockNode, ParseResult, RunbookDocument } from "../document/document.ts"
 import type { ContentHash } from "../document/contentHash.ts"
 import type { TreeNode } from "../document/tree.ts"
@@ -262,6 +263,7 @@ import type { Copied, CopyFailed, RunFiles, RunWrote } from "./runFiles.ts"
 import type { RunRoots } from "./roots.ts"
 import {
   fileHashesOf,
+  logStoreError,
   type Resume,
   sameRecord,
   type Saved,
@@ -1296,6 +1298,23 @@ const RESET_AFTER_SUBMIT: Saved = { kind: "run", payload: { _tag: "ResetAfterSub
 /** Where a form block is, as the session saves it. */
 type SubmitState = "never" | "submitted" | "reset"
 
+/** What the session last saved of a block. Undefined is nothing saved yet; a null run, none. */
+interface SavedBlock {
+  readonly form: Form | undefined
+  readonly submitted: SubmitState | undefined
+  readonly run: RunState | null | undefined
+  readonly credential: CredentialState | undefined
+  readonly env: CredentialEnv | undefined
+}
+
+const NOTHING_SAVED: SavedBlock = {
+  form: undefined,
+  submitted: undefined,
+  run: undefined,
+  credential: undefined,
+  env: undefined,
+}
+
 /**
  * When the blocks that read a form get what is entered in it: from its first
  * Submit on, or at once.
@@ -2223,24 +2242,18 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   }
 
   /**
-   * What the session last saved of each block, by block index: it saves
-   * only what changed since. Undefined is nothing saved yet; a null run, none.
+   * What the session last saved of the document it holds: whether its trust
+   * is saved, and each block's state, by block index. It saves only what
+   * changed since. A reload starts a new record, so a write of the old
+   * document that ends after it marks nothing of the new.
    */
-  const saved = new Map<
-    number,
-    {
-      readonly form: Form | undefined
-      readonly submitted: SubmitState | undefined
-      readonly run: RunState | null | undefined
-      readonly credential: CredentialState | undefined
-      readonly env: CredentialEnv | undefined
-    }
-  >()
+  let saved: {
+    trust: boolean
+    readonly blocks: Map<number, SavedBlock>
+  } = { trust: false, blocks: new Map() }
   /** Where a form block is: never submitted, submitted, or reset after a Submit. */
   const submitStateOf = (index: number): SubmitState => submits.get(index) ?? "never"
 
-  /** Whether trust is saved for the document the session holds. */
-  let savedTrust = false
   /** Whether that the session finished is saved. */
   let savedFinish = false
   /** The runbook hash the saver records: the one the session opened with, until it reloads. */
@@ -2262,7 +2275,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     state: CredentialState | undefined,
     env: CredentialEnv | undefined,
     files: Readonly<Record<string, string>>,
-  ): Effect.Effect<void> | undefined => {
+  ): Effect.Effect<void, SessionDatabaseError> | undefined => {
     switch (state?._tag) {
       case "Ready":
         return env === undefined
@@ -2289,79 +2302,79 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * Saves the trust, and each block's form, submit, run and credential,
-   * that changed since the last save. It runs to its end, so what it marks
-   * saved is.
+   * that changed since the last save. Each write marks what it saved once
+   * the database has it, so one the database refused is made again on the
+   * next update. It runs to its end, so each write it starts ends.
    */
   const persist: Effect.Effect<void> = Effect.uninterruptible(
     saving.withPermit(
       Effect.suspend(() => {
         const writes: Array<Effect.Effect<void>> = []
+        const write = (save: Effect.Effect<void, SessionDatabaseError>, done: () => void) =>
+          writes.push(save.pipe(Effect.andThen(Effect.sync(done)), Effect.catch(logStoreError)))
+        const record = saved
         // First, so each state saved after a reload records the runbook it was saved against.
         if (savedRunbook !== document.hash.runbook) {
           savedRunbook = document.hash.runbook
           writes.push(saver.runbookChanged(savedRunbook))
         }
-        if (trust._tag === "Trusted" && trust.chosen && !savedTrust) {
-          savedTrust = true
-          writes.push(saver.trust(document.hash.combined))
-        }
-        if (finished !== undefined && !savedFinish) {
-          savedFinish = true
-          writes.push(saver.finish(DateTime.toEpochMillis(finished.at)))
-        }
+        if (trust._tag === "Trusted" && trust.chosen && !record.trust)
+          write(saver.trust(document.hash.combined), () => {
+            record.trust = true
+          })
+        if (finished !== undefined && !savedFinish)
+          write(saver.finish(DateTime.toEpochMillis(finished.at)), () => {
+            savedFinish = true
+          })
         if (sessionName !== savedName) {
-          savedName = sessionName
-          writes.push(saver.rename(sessionName))
+          const name = sessionName
+          write(saver.rename(name), () => {
+            savedName = name
+          })
         }
         for (const slot of slots) {
-          const last = saved.get(slot.index) ?? {
-            form: undefined,
-            submitted: undefined,
-            run: undefined,
-            credential: undefined,
-            env: undefined,
+          const last = record.blocks.get(slot.index) ?? NOTHING_SAVED
+          const mark = (part: Partial<SavedBlock>) => () => {
+            record.blocks.set(slot.index, {
+              ...(record.blocks.get(slot.index) ?? NOTHING_SAVED),
+              ...part,
+            })
           }
           const files = fileHashes.get(slot.id) ?? {}
           const form = forms.get(slot.index)
-          const formChanged = form !== undefined && form !== last.form
-          if (formChanged)
-            writes.push(saver.put(slot.id, { kind: "values", payload: savedValuesOf(form) }, files))
+          if (form !== undefined && form !== last.form)
+            write(
+              saver.put(slot.id, { kind: "values", payload: savedValuesOf(form) }, files),
+              mark({ form }),
+            )
           const submitState = submitStateOf(slot.index)
-          const submitChanged = slot.node.class === "form" && submitState !== last.submitted
-          if (submitChanged)
-            writes.push(
+          if (slot.node.class === "form" && submitState !== last.submitted)
+            write(
               submitState === "submitted"
                 ? saver.put(slot.id, SUBMITTED, files)
                 : submitState === "reset"
                   ? saver.put(slot.id, RESET_AFTER_SUBMIT, files)
                   : saver.drop(slot.id, "run"),
+              mark({ submitted: submitState }),
             )
           const run = runs.get(slot.index)
           const state = run?.state ?? null
-          const runChanged = slot.node.class === "task" && state !== last.run
-          if (runChanged)
-            writes.push(
+          if (slot.node.class === "task" && state !== last.run)
+            write(
               run === undefined
                 ? saver.drop(slot.id, "run")
                 : saver.put(slot.id, { kind: "run", payload: savedRunOf(run) }, files),
+              mark({ run: state }),
             )
           const credential = credentialSlotAt.get(slot.index)
           const login = credential === undefined ? undefined : credentials.stateOf(slot.index)
           const env = store.get(slot.id)
-          const loginChanged = login !== last.credential || env !== last.env
-          const loginWrite =
-            credential !== undefined && loginChanged
-              ? credentialWrite(credential, login, env, files)
-              : undefined
-          if (loginWrite !== undefined) writes.push(loginWrite)
-          if (formChanged || submitChanged || runChanged || loginChanged)
-            saved.set(slot.index, {
-              form,
-              submitted: submitState,
-              run: state,
-              credential: login,
-              env,
-            })
+          if (credential !== undefined && (login !== last.credential || env !== last.env)) {
+            const loginWrite = credentialWrite(credential, login, env, files)
+            const marked = mark({ credential: login, env })
+            if (loginWrite === undefined) marked()
+            else write(loginWrite, marked)
+          }
         }
         return Effect.all(writes, { discard: true })
       }),
@@ -5114,8 +5127,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           // files. Trust is only when a person chose this hash over one they
           // trusted or chose: after the watcher reloads, the hash saved stays
           // the one the person trusted, until they trust the session again.
-          saved.clear()
-          savedTrust = false
+          saved = { trust: false, blocks: new Map() }
           if (trust._tag === "Trusted")
             trust = { ...trust, chosen: trust.chosen && by === "person" }
           const stopped = credentials.reload(nextCredentialSlots, kept)
@@ -5175,7 +5187,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             removed,
             (block) =>
               Effect.forEach(["values", "run", "credential"] as const, (kind) =>
-                saver.drop(block, kind),
+                saver.drop(block, kind).pipe(Effect.catch(logStoreError)),
               ),
             { discard: true },
           ),
@@ -5721,7 +5733,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           yield* Scope.close(scope, Exit.void)
           yield* update((emit) => emit({ _tag: "SessionClosed" }))
           closeState = "closed"
-          yield* saver.close(log.end())
+          yield* saver.close(log.end()).pipe(Effect.catch(logStoreError))
         }),
       ),
     ),
