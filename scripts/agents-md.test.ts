@@ -5,8 +5,8 @@
  * - each repository path is a file or folder from the repository's root,
  *   unless git ignores it: what a fetch or a build makes (`node_modules/`,
  *   `resources/bin/`) one checkout has and another lacks;
- * - each `just <recipe>` is a recipe the justfile has, as just itself lists
- *   them (`just --summary`);
+ * - each `just <recipe>` is a recipe the justfile has, private ones too
+ *   (`_electron-binary`), as just itself dumps them;
  * - each code span that is one word in kebab case is a lint rule or plugin
  *   .oxlintrc.json turns on (a rule of scripts/oxlint-plugin.ts is on there
  *   as `runbooks/<rule>`), or a package package.json names. A rule defined
@@ -22,6 +22,12 @@
  * specifier (`./`, `../`), which names a file from the file that imports
  * it; a package specifier (`@`); and a word holding `:`, `=`, `$`, `{` or
  * `}`, such as a URL, `node:path`, an assignment or a template.
+ *
+ * README.md and the docs pages (the site's and each block's `docs.mdx`)
+ * name only recipes the justfile has, by the same rule. Their paths and
+ * file names are often a runbook's or a reader's, so they are not checked.
+ * The rule reads all code, so English in code that reads as `just <word>`
+ * (`just in time`, `echo just kidding`) fails it: rephrase it.
  */
 import { describe, expect, it } from "bun:test"
 import { existsSync, readFileSync, statSync } from "node:fs"
@@ -69,6 +75,15 @@ function existsIn(root: string, pattern: string): boolean {
 const ignoredIn = (root: string, file: string) =>
   Bun.spawnSync(["git", "check-ignore", "-q", file], { cwd: root }).exitCode === 0
 
+/** Each `just <recipe>` in `code`, one piece of code, whose recipe is not in `recipes`. */
+const recipeProblemsOf = (code: string, recipes: ReadonlySet<string>): ReadonlyArray<string> =>
+  Array.from(code.matchAll(/(?:^|[\s;&|(])just\s+([A-Za-z_][\w-]*)/gu), ([, recipe = ""]) => recipe)
+    .filter((recipe) => !recipes.has(recipe))
+    .map(
+      (recipe) =>
+        `\`just ${recipe}\`: the justfile has no recipe ${recipe} (\`just --list\`); English in code that reads as \`just <word>\` fails too: rephrase it`,
+    )
+
 /**
  * Each problem with `markdown`: a path that is not under `root` and git does
  * not ignore, a recipe not in `recipes`, or a kebab-case word not in `names`.
@@ -85,9 +100,7 @@ function problemsOf(
       problems.add(
         `\`${code}\`: no lint rule or plugin .oxlintrc.json turns on, and no package package.json names`,
       )
-    for (const [, recipe = ""] of code.matchAll(/(?:^|[\s;&|(])just\s+([A-Za-z_][\w-]*)/gu))
-      if (!recipes.has(recipe))
-        problems.add(`\`just ${recipe}\`: the justfile has no recipe ${recipe} (\`just --list\`)`)
+    for (const problem of recipeProblemsOf(code, recipes)) problems.add(problem)
     for (const word of code.split(/\s+/u)) {
       const named = pathOf(word)
       if (named !== undefined && !existsIn(root, named) && !ignoredIn(root, named))
@@ -99,13 +112,27 @@ function problemsOf(
   return [...problems]
 }
 
-/** The justfile's recipes, as just lists them. */
+/** The justfile's recipes, private ones too, as just dumps them. `just --summary` leaves out the private. */
 function recipesOf(root: string): ReadonlySet<string> {
-  const listed = Bun.spawnSync(["just", "--justfile", path.join(root, "justfile"), "--summary"], {
-    cwd: root,
-  })
-  if (listed.exitCode !== 0) throw new Error(`just --summary failed: ${listed.stderr.toString()}`)
-  return new Set(listed.stdout.toString().trim().split(/\s+/u))
+  const dumped = Bun.spawnSync(
+    ["just", "--justfile", path.join(root, "justfile"), "--dump", "--dump-format", "json"],
+    { cwd: root },
+  )
+  if (dumped.exitCode !== 0) throw new Error(`just --dump failed: ${dumped.stderr.toString()}`)
+  const { recipes } = JSON.parse(dumped.stdout.toString()) as {
+    readonly recipes: Readonly<Record<string, unknown>>
+  }
+  return new Set(Object.keys(recipes))
+}
+
+/** README.md and every docs page: the site's, and each block's `docs.mdx`. */
+function docsOf(root: string): ReadonlyArray<string> {
+  const pages = (pattern: string) => [...new Bun.Glob(pattern).scanSync({ cwd: root })]
+  return [
+    "README.md",
+    ...pages("docs/src/content/docs/**/*.{md,mdx}"),
+    ...pages("blocks/*/docs.mdx"),
+  ].sort()
 }
 
 interface Oxlintrc {
@@ -139,6 +166,31 @@ describe("AGENTS.md", () => {
   it("names only paths that exist, recipes the justfile has, and lint rules there are", () => {
     const agents = readFileSync(path.join(ROOT, "AGENTS.md"), "utf8")
     expect(problemsOf(agents, ROOT, recipesOf(ROOT), namesOf(ROOT))).toEqual([])
+  })
+})
+
+describe("README.md and the docs pages", () => {
+  it("name only recipes the justfile has", () => {
+    const recipes = recipesOf(ROOT)
+    const pages = docsOf(ROOT)
+    expect(pages).toContain("README.md")
+    expect(pages).toContain("docs/src/content/docs/development/workflow.md")
+    expect(pages).toContain("blocks/command/docs.mdx")
+    const problems = pages.flatMap((page) =>
+      codeOf(readFileSync(path.join(ROOT, page), "utf8")).flatMap((code) =>
+        recipeProblemsOf(code, recipes).map((problem) => `${page}: ${problem}`),
+      ),
+    )
+    expect(problems).toEqual([])
+  })
+})
+
+describe("recipesOf", () => {
+  it("has the private recipes, which run though `just --list` leaves them out", () => {
+    const recipes = recipesOf(ROOT)
+    expect(recipes.has("_electron-binary")).toBe(true)
+    expect(recipes.has("test-unit")).toBe(true)
+    expect(recipes.has("compile-test-cli")).toBe(false)
   })
 })
 

@@ -141,9 +141,11 @@ test: test-unit app-test-e2e gate-fixtures test-docs
 # Run the unit tests: every bun test file in the repository but docs/'s
 # (`just test-docs` runs those) and an e2e folder's *.spec.ts, which are
 # Playwright's (its *.test.ts are unit tests). A new folder's tests run
-# with no change here.
+# with no change here. It fetches the vendored boilerplate first: the
+# cold-render and template tests run it, and fail without it. A fetch that
+# finds every file at its pinned hash downloads nothing.
 [doc("Run the unit tests: every bun test file but docs/'s and Playwright's specs")]
-test-unit: _no-nested-node-modules
+test-unit: _no-nested-node-modules fetch-boilerplate
     mise x bun -- bun test --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts'
 
 # Map each of the old app's e2e specs the baseline names to the specs in
@@ -236,12 +238,16 @@ app-build:
 
 # Start the rebuilt app in dev mode, its page from Vite's dev server (HMR), under the window's CSP.
 # It fetches the vendored boilerplate first, which Template and TemplateInline render with.
+# Its arguments are the app's command line, each passed as one argument ("$@"):
 # `just app-dev testdata/sample-runbooks/my-first-runbook` opens that runbook, a path from the
-# repo's root or a URL, as the app opens the one it is launched with (launchArgument). A path
-# that starts with `-` reads as a switch: write it as ./-x.
-[doc("Start the rebuilt app in dev mode, optionally opening a runbook")]
-app-dev runbook="": _electron-binary fetch-boilerplate
-    mise x node -- npx electron-vite dev -c electron.vite.app.config.ts --entry app-out/main/index.js {{ if runbook == "" { "" } else { "-- " + quote(runbook) } }}
+# repo's root or a URL, as the app opens the one it is launched with (launchArgument), and
+# `just app-dev --watch <path>` opens it in watch mode, which reloads it on each save
+# (watchModeOf). A path that starts with `-` reads as a switch: write it as ./-x. An empty
+# argument is dropped, so `just app-dev ""` opens no runbook, as `just app-dev` does.
+[positional-arguments]
+[doc("Start the rebuilt app in dev mode; arguments go to the app: a runbook, --watch")]
+app-dev *args: _electron-binary fetch-boilerplate
+    for arg; do shift; if [ -n "$arg" ]; then set -- "$@" "$arg"; fi; done; mise x node -- npx electron-vite dev -c electron.vite.app.config.ts --entry app-out/main/index.js -- "$@"
 
 # Build the rebuilt app and run its Playwright specs (e2e/). It fetches the
 # vendored boilerplate first, which Template and TemplateInline render with.
