@@ -152,7 +152,13 @@ export function StepRail({
     <ol className="m-0 flex flex-wrap items-center gap-1 p-0 text-xs" aria-label="Steps">
       {states.map((state, i) => (
         <li key={STEP_LABELS[i]} className="flex items-center gap-1">
-          {i > 0 && <span className="h-px w-2 bg-border" />}
+          {/* The line from the step before: green once that step is done */}
+          {i > 0 && (
+            <span
+              aria-hidden="true"
+              className={`h-0.5 w-4 rounded-full ${states[i - 1] === "done" ? "bg-success" : "bg-muted-foreground/50"}`}
+            />
+          )}
           <span
             className={`inline-flex items-center gap-1 rounded-full border bg-card px-2 py-0.5 ${PILL_CLASS[state]}`}
             title={
@@ -791,7 +797,7 @@ export function PlanAndApply({
       {phase.kind !== "applied" && preflight}
 
       {phase.kind === "idle" && (
-        <div className="space-y-3">
+        <div className="flex flex-col items-start gap-4">
           <p className="m-0 text-sm text-muted-foreground">
             Plan runs the preflight checks, then plans the unit, so you can see every resource it
             would change before anything does.
