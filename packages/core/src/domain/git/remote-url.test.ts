@@ -233,13 +233,16 @@ describe("gitRemoteOwnerRepo", () => {
   it.each([
     ["https://github.com/gruntwork-io/runbooks", "gruntwork-io", "runbooks"],
     ["https://github.com/gruntwork-io/runbooks.git", "gruntwork-io", "runbooks"],
+    ["https://github.com/owner/repo/", "owner", "repo"],
     ["https://github.com/owner/repo.git/", "owner", "repo"],
     ["https://gitlab.com/group/subgroup/project.git", "group/subgroup", "project"],
+    ["https://gitlab.com/group/subgroup/deeper/project", "group/subgroup/deeper", "project"],
     ["https://gitlab.example.com:8443/g/sub/p.git", "g/sub", "p"],
     ["ssh://git@host.example.com:2222/o/r.git", "o", "r"],
     ["git@github.com:owner/repo.git", "owner", "repo"],
     ["git@gitlab.com:group/sub/project", "group/sub", "project"],
     ["deploy@gitlab.example.com:group/project.git", "group", "project"],
+    ["gitlab@gitlab.corp.net:group/proj.git", "group", "proj"],
     ["git@[::1]:o/r.git", "o", "r"],
     ["ssh://git@[::1]:2222/o/r.git", "o", "r"],
     ["git@[gitlab.corp:2222]:grp/sub/proj.git", "grp/sub", "proj"],
@@ -255,6 +258,7 @@ describe("gitRemoteOwnerRepo", () => {
     "git@github.com:repo.git",
     "not-a-url",
     "-u@host:o/r",
+    "--upload-pack=x@h:a/b",
     "a@b@host:o/r",
   ])("is undefined for %s", (raw) => {
     expect(gitRemoteOwnerRepo(raw)).toBeUndefined()

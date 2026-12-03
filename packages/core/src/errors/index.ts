@@ -40,11 +40,6 @@ export class PathTraversalError extends Data.TaggedError("PathTraversalError")<{
   readonly message: string
 }> {}
 
-export class PathValidationError extends Data.TaggedError("PathValidationError")<{
-  readonly path: string
-  readonly message: string
-}> {}
-
 /**
  * Transport-failure classification for VCS API errors, set by
  * classifyTlsError (src/domain/tls/system-ca.ts). Present only
