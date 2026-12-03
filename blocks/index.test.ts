@@ -404,9 +404,8 @@ const PINNED: ReadonlyArray<string> = Schema.decodeUnknownSync(
   readFileSync(path.join(import.meta.dir, "..", "resources", "plugins.lock"), "utf8"),
 ).plugins.flatMap((plugin) => (plugin.kind === "credential" ? [plugin.name] : []))
 
-// A provider no entry point serves fails each sign-in with providerFailed,
-// and nothing else notices: the block loads, and its docs and fixtures pass
-// wherever it is served.
+// A provider no entry point serves fails each of its block's sign-ins with
+// providerFailed, and nothing else notices: the block still loads.
 describe("every credential block's provider", () => {
   it("is served in process (blocks/inProcess.ts), or by its plugin, pinned in the lock, and its fake (blocks/fakes.ts)", () => {
     expect(
@@ -423,7 +422,7 @@ describe("every credential block's provider", () => {
     ).toEqual([])
   })
 
-  it("is each provider blocks/inProcess.ts and blocks/fakes.ts serve", () => {
+  it("covers each name blocks/inProcess.ts and blocks/fakes.ts serve, so neither holds a stale line", () => {
     const providers = new Set(CREDENTIAL_BLOCKS.map(({ provider }) => provider))
     expect(
       [...Object.keys(inProcessProviders), ...Object.keys(fakeScripts)].filter(

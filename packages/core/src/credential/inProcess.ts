@@ -20,7 +20,7 @@ export type InProcessProvider = (
 
 /** An in-process provider's two forms, each built from the services it needs. */
 export interface InProcessForms<R> {
-  /** What the app and `runbooks mcp` sign in with: it checks what it finds with the service it is for. */
+  /** What the app and `runbooks mcp` sign in with: it checks what it finds with the host it signs in to. */
   readonly live: Effect.Effect<InProcessProvider, never, R>
   /**
    * What `runbooks test`, and a run from source with the fakes on
