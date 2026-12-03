@@ -70,7 +70,7 @@ Once the user picks a method, the block asks which provider, unless it is locked
 
 More on [sign-in methods](#sign-in-methods) (`defaultTab`), [hosts](#hosts) (`host`, `instanceUrl`, `allowPlainHttp`), [your own OAuth app](#your-own-oauth-app) (`oauthClientId`), [credential detection](#credential-detection) (`detectCredentials`) and [values in the props](#values-in-the-props) (`inputsId`).
 
-A blank text prop sets nothing, as if it weren't there.
+A blank text prop sets nothing, as if it weren't there, except `provider`: a blank one names no provider, and is a configuration error.
 
 Each of these is a configuration error, shown at the prop:
 
