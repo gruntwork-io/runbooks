@@ -11,7 +11,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { invisibleCharactersIn } from "@runbooks/core/document/invisible"
-import { trackedText, unreadTopLevel } from "./tracked-text.ts"
+import { trackedText, unreadText } from "./tracked-text.ts"
 
 const REPO = path.resolve(import.meta.dirname, "../..")
 
@@ -102,8 +102,8 @@ describe("invisible format characters in source", () => {
 
   it("are in no tracked text file: write each as an escape, such as \\u200b", () => {
     const files = trackedText(REPO)
-    // The whole repo: each top folder holding a text file, and each text file at the root.
-    expect(unreadTopLevel(REPO, files)).toEqual([])
+    // The whole repo: every tracked file git calls text.
+    expect(unreadText(REPO, files)).toEqual([])
     expect(invisibleInFiles(files)).toEqual([])
   })
 })

@@ -27,26 +27,24 @@ export function trackedText(root: string, env?: Record<string, string>): Array<[
 }
 
 /**
- * Each folder at the top of the repository `root` is in, and each file at
- * its root, that holds a tracked file git calls text but no file in
- * `files`: what a check that read `files` left out, by its path from the
- * repository's top. Git tells text from binary here itself
- * (`git ls-files --eol`), not by `trackedText`'s rule, and lists the whole
- * repository from wherever `root` is in it, so a check that skips a
- * folder or the root's files, or reads from a folder down, shows here.
+ * Each tracked file git calls text that isn't in `files`: what a check
+ * that read `files` left out, by its path from the repository's top. Git
+ * tells text from binary here itself (`git ls-files --eol`), not by
+ * `trackedText`'s rule, and lists the whole repository from wherever
+ * `root` is in it, so a check that skips a folder, a subfolder, a kind of
+ * file or a single file, or reads from a folder down, shows here.
  */
-export function unreadTopLevel(
+export function unreadText(
   root: string,
   files: ReadonlyArray<readonly [string, string]>,
   env?: Record<string, string>,
 ): string[] {
-  const topOf = (file: string) => file.split("/")[0] ?? file
-  const read = new Set(files.map(([file]) => topOf(file)))
-  const text = git(root, ["ls-files", "--eol", "--full-name", "-z", "--", ":/"], env)
+  const read = new Set(files.map(([file]) => file))
+  return git(root, ["ls-files", "--eol", "--full-name", "-z", "--", ":/"], env)
     .split("\0")
     .flatMap((entry) => {
       const [info = "", file = ""] = entry.split("\t")
-      return file !== "" && !info.startsWith("i/-text") ? [topOf(file)] : []
+      return file !== "" && !info.startsWith("i/-text") && !read.has(file) ? [file] : []
     })
-  return [...new Set(text)].filter((top) => !read.has(top)).sort()
+    .sort()
 }

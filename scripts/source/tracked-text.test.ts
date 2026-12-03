@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { trackedText, unreadTopLevel } from "./tracked-text.ts"
+import { trackedText, unreadText } from "./tracked-text.ts"
 
 /** A scratch folder, with git's config emptied for the commands run in it, removed after `check`. */
 function inScratch(check: (root: string, env: Record<string, string>) => void): void {
@@ -29,12 +29,13 @@ describe("trackedText", () => {
   })
 })
 
-describe("unreadTopLevel", () => {
-  it("names each top folder and root file holding a tracked text file that a read left out", () => {
+describe("unreadText", () => {
+  it("names each tracked text file a read left out: a folder's, a subfolder's, a kind's or one file", () => {
     inScratch((root, env) => {
       const files: Record<string, string | Buffer> = {
         "a/x.ts": "export {}\n",
         "a/deep/y.ts": "export {}\n",
+        "a/deep/page.mdx": "# p\n",
         "b/z.md": "# z\n",
         "c/image.png": Buffer.from([0x89, 0x50, 0x00, 0x01]),
         "README.md": "# r\n",
@@ -51,12 +52,34 @@ describe("unreadTopLevel", () => {
       ])
         expect(Bun.spawnSync(["git", ...args], { cwd: root, env }).exitCode).toBe(0)
 
-      expect(unreadTopLevel(root, trackedText(root, env), env)).toEqual([])
-      expect(unreadTopLevel(root, [["a/deep/y.ts", ""]], env)).toEqual([
+      const read = trackedText(root, env)
+      expect(unreadText(root, read, env)).toEqual([])
+      // A subfolder skipped, and a kind of file: each file is named, not its top folder.
+      expect(
+        unreadText(
+          root,
+          read.filter(([file]) => !file.startsWith("a/deep/")),
+          env,
+        ),
+      ).toEqual(["a/deep/page.mdx", "a/deep/y.ts"])
+      expect(
+        unreadText(
+          root,
+          read.filter(([file]) => !file.endsWith(".mdx")),
+          env,
+        ),
+      ).toEqual(["a/deep/page.mdx"])
+      expect(unreadText(root, [["a/deep/y.ts", ""]], env)).toEqual([
         "README.md",
-        "b",
+        "a/deep/page.mdx",
+        "a/x.ts",
+        "b/z.md",
         "empty.txt",
       ])
+      // Read from a folder down, the paths are the folder's, not the repository's.
+      expect(
+        unreadText(path.join(root, "a"), trackedText(path.join(root, "a"), env), env),
+      ).toContain("a/x.ts")
     })
   })
 })
