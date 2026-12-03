@@ -64,7 +64,6 @@ export const command = defineTask({
   // The old app's wording: "Run this command:" for an inline one, "Run this script:" for a file.
   instruction: (p, reads) =>
     scriptInstruction(p, reads, { inline: "Run this command:", file: "Run this script:" }),
-  plugins: [],
   shown: {
     props: ["successMessage", "failMessage", "runningMessage"],
     markdown: ["successMessage", "failMessage", "runningMessage"],

@@ -61,7 +61,6 @@ const reads = defineTask({
       Effect.sync(() => branchesRead.push(Option.flatMap(input.repository, (ref) => ref.branch))),
     ),
   instruction: () => [],
-  plugins: [],
 })
 
 const REGISTRY = { ...TOY_REGISTRY, GitClone: gitClone, Reads: reads }

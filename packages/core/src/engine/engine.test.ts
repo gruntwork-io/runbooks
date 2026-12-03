@@ -123,7 +123,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
       run: (p, input) => scripts[p.command]?.(input) ?? Stream.empty,
       instruction: () => [],
-      plugins: [],
     }),
     /**
      * A task that shows a list of steps, the markdown note of each by its
@@ -152,7 +151,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       outputs: (): OutputDecls<string> => ({}),
       run: () => Stream.empty,
       instruction: () => [],
-      plugins: [],
       shown: {
         props: ["steps"],
         nestedMarkdown: {
@@ -203,7 +201,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
             at: { file: "vpc/boilerplate.yml", line: 4, column: 5 },
           }),
         ]),
-      plugins: [],
     }),
   }
 }

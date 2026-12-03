@@ -912,9 +912,9 @@ function isStep(node: BlockNode, block: AnyBlock): boolean {
     case "credential":
       return true
     case "form":
-      return node.nestedIn === undefined && (block.step?.(node.props) ?? true)
+      return node.nestedIn === undefined
     case "task":
-      return block.step?.(node.props) ?? true
+      return true
   }
 }
 
@@ -1041,7 +1041,8 @@ function nestedMarkdownOf(
   decoded: unknown,
   tree: (text: string) => TreeNode | undefined,
 ): ReadonlyArray<readonly [string, TreeNode]> {
-  const nested = block.class === "display" ? undefined : block.shown?.nestedMarkdown
+  const nested =
+    block.class === "form" || block.class === "task" ? block.shown?.nestedMarkdown : undefined
   if (nested === undefined || decoded === null || typeof decoded !== "object") return []
   const values = new Map(Object.entries(decoded))
   return Object.entries(nested).flatMap(([prop, textsOf]) => {

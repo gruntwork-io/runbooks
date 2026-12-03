@@ -58,7 +58,6 @@ const reader = () => {
         ).join(" "),
       },
     ],
-    plugins: [],
   })
   return { echo, runs }
 }
@@ -85,7 +84,6 @@ const listRegions = defineTask({
       { _tag: "Output", key: "account", value: "1234" },
     ),
   instruction: () => [],
-  plugins: [],
 })
 
 interface Session {

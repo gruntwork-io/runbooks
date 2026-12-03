@@ -243,7 +243,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
     outputs: (): OutputDecls<string> => ({}),
     run: () => Stream.empty,
     instruction: () => [],
-    plugins: [],
     labels: (p) =>
       p.provider === "gitlab"
         ? { run: "Create Merge Request", running: "Creating Merge Request..." }
@@ -286,7 +285,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
         ).join(" "),
       },
     ],
-    plugins: [],
   }),
   /** A task whose instruction is its `markdown` prop, as written. */
   Writes: defineTask({
@@ -302,24 +300,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
     outputs: (): OutputDecls<string> => ({}),
     run: () => Stream.empty,
     instruction: (p) => [{ kind: "text", markdown: p.markdown }],
-    plugins: [],
-  }),
-  /** A task that is a progress step only when its props say it makes something, as TemplateInline is. */
-  Preview: defineTask({
-    name: "Preview",
-    since: "0.1.0",
-    class: "task",
-    props: Schema.Struct({ generates: Schema.optionalKey(Schema.Boolean) }),
-    children: { kind: "none" },
-    references: {},
-    runbookFiles: () => [],
-    provides: ["run"],
-    effects: [],
-    outputs: (): OutputDecls<string> => ({}),
-    run: () => Stream.empty,
-    instruction: () => [],
-    plugins: [],
-    step: (p) => p.generates === true,
   }),
   /** A display block whose prop is a number written as text, as a client is sent it. */
   Gauge: defineDisplay({
@@ -354,7 +334,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
     outputs: (): OutputDecls<string> => ({}),
     run: () => Stream.empty,
     instruction: () => [],
-    plugins: [],
   }),
   /** A display block whose schema encodes its prop as a `Date`, which JSON cannot carry: a bug in a block. */
   Dated: defineDisplay({
@@ -391,7 +370,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
       Effect.fail([
         new PropError({ prop: "path", message: "There is no boilerplate.yml at ./gone." }),
       ]),
-    plugins: [],
   }),
 })
 
@@ -1650,13 +1628,11 @@ describe("the session's document", () => {
     )
   })
 
-  it("says which blocks are progress steps: no display block, and a task or form unless its props say not", async () => {
+  it("says which blocks are progress steps: no display block or misconfigured one, and every other", async () => {
     const runbook = [
       '<Note title="Heads up">\n\nRead this.\n\n</Note>',
       FORM,
       '<Bash id="greet" command="echo hi" />',
-      '<Preview id="peek" />',
-      '<Preview id="made" generates={true} />',
       '<CloudLogin id="cloud" detect={false} />',
       '<Run id="broken" args="not-a-list" />',
     ].join("\n\n")
@@ -1669,8 +1645,6 @@ describe("the session's document", () => {
           ["Note", false],
           ["Form", true],
           ["Bash", true],
-          ["Preview", false],
-          ["Preview", true],
           ["CloudLogin", true],
           ["Run", "Misconfigured"],
         ])
@@ -2008,7 +1982,7 @@ describe("the session's document", () => {
     )
   })
 
-  it("sends a form's and a credential block's view only the props they show, beside no secret", async () => {
+  it("sends a form's view only the props it shows, and a credential block's none, beside no secret", async () => {
     const runbook = [
       '<Publisher id="pick" outputs={{ PATH: "path" }} label="Pick **one**">',
       "```yaml",
@@ -2044,7 +2018,7 @@ describe("the session's document", () => {
           },
         })
         expect(pick?._tag === "Configured" && pick.props).toEqual({ label: "Pick **one**" })
-        expect(login?._tag === "Configured" && login.props).toEqual({ note: "Signs in" })
+        expect(login?._tag === "Configured" && login.props).toBeUndefined()
         expect(login).not.toHaveProperty("markdown")
         for (const text of printed(document))
           for (const secret of [SECRET_DEFAULT, SECRET_SIGN_IN_DEFAULT])

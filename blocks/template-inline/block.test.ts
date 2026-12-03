@@ -57,7 +57,6 @@ const publisher = defineTask({
       { _tag: "Output", key: "token", value: p.secret ?? "t0ken" },
     ),
   instruction: () => [],
-  plugins: [],
 })
 
 /** One render the renderer was asked for. */

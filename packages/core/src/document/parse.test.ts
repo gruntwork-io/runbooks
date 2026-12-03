@@ -1244,7 +1244,7 @@ describe("parseRunbook", () => {
       expect(doc.blocks[0]?.inputs).toEqual(["account"])
     })
 
-    it("gives a form, task or credential block no inputs from the props it only shows, only from those it is given", () => {
+    it("gives a form or task block no inputs from the props it only shows, only from those it is given, and a credential block, which shows none, from each", () => {
       const doc = parsed(
         [
           '<Run id="ship" command="echo {{ .inputs.region }}" doneMessage="Shipped to {{ .inputs.zone }}" />',
@@ -1253,7 +1253,7 @@ describe("parseRunbook", () => {
         ].join("\n\n"),
       )
       expect(doc.warnings).toEqual([])
-      expect(doc.blocks.map((block) => block.inputs)).toEqual([["region"], [], ["account"]])
+      expect(doc.blocks.map((block) => block.inputs)).toEqual([["region"], [], ["account", "who"]])
       // They are still the block's props.
       expect(doc.blocks[0]?.props).toMatchObject({ doneMessage: "Shipped to {{ .inputs.zone }}" })
     })

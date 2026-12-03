@@ -488,7 +488,6 @@ const createSp = defineTask({
       ? Stream.make({ _tag: "Output", key: "ARM_CLIENT_SECRET", value: SECRET } as const)
       : endWithExitCode(p.exitCode),
   instruction: () => [],
-  plugins: [],
 })
 
 /** The Azure names a run of it gets, the tenant and subscription it gets, and whether its secret is the fake's. */
@@ -529,7 +528,6 @@ const probe = defineTask({
     ] as const)
   },
   instruction: () => [],
-  plugins: [],
 })
 
 /** Outputs as a view shows them: none here is sensitive. */
