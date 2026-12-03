@@ -96,19 +96,23 @@ describe("a credential block's methods", () => {
       ])
     })
 
-    it("refuses at detectCredentials each source that finds a login of a method it leaves out", () => {
-      expect(
-        methodsIssues(
-          { methods: ["service_account"], detectCredentials: ["adc", "env", "gcloud"] },
-          METHODS,
-          TIES,
-        ),
-      ).toEqual(
-        ["adc", "gcloud"].map((source) => ({
+    it("refuses at detectCredentials the sources that find a login of a method it leaves out, in one issue per method", () => {
+      const issues = (detectCredentials: ReadonlyArray<string>) =>
+        methodsIssues({ methods: ["service_account"], detectCredentials }, METHODS, TIES)
+      expect(issues(["adc", "env", "gcloud", "adc"])).toEqual([
+        {
           path: ["detectCredentials"],
-          issue: `"${source}" finds a gcloud Config login, which methods leaves out: take "${source}" out, or add "gcloud" to methods`,
-        })),
-      )
+          issue:
+            '"adc" and "gcloud" find a login for gcloud Config, which methods leaves out: take them out, or add "gcloud" to methods',
+        },
+      ])
+      expect(issues(["env", "gcloud"])).toEqual([
+        {
+          path: ["detectCredentials"],
+          issue:
+            '"gcloud" finds a login for gcloud Config, which methods leaves out: take it out, or add "gcloud" to methods',
+        },
+      ])
     })
 
     it("leaves out of the default sources each that finds a login of a method it leaves out", () => {

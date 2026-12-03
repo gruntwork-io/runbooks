@@ -109,6 +109,22 @@ describe("GoogleAuth's request", () => {
     })
   })
 
+  it("offers the methods it lists, in its order, opening on its defaultTab or else the first, and looks for gcloud's own login only while it offers gcloud Config", () => {
+    expect(request(props({ methods: ["gcloud", "oauth"] }))).toMatchObject({
+      methods: Option.some(["gcloud", "oauth"]),
+      defaultMethod: Option.some("gcloud"),
+      detect: [
+        { kind: "env", prefix: Option.none() },
+        { kind: "named", name: "adc" },
+      ],
+    })
+    const noGcloud = request(
+      props({ methods: ["oauth", "service_account"], defaultTab: "service_account" }),
+    )
+    expect(noGcloud.defaultMethod).toEqual(Option.some("service_account"))
+    expect(noGcloud.detect).toEqual([{ kind: "env", prefix: Option.none() }])
+  })
+
   it("refuses a defaultTab that names no method, naming each it can, and takes one that reads a value", () => {
     expect(() => props({ defaultTab: "keys" })).toThrow(
       'it is "service_account" (Service Account Key), "oauth" (Google Sign-In) or "gcloud" (gcloud Config): the method the block opens on',
@@ -271,6 +287,32 @@ describe("GoogleAuth's props, as the parser reports them", () => {
       ],
     ])
   })
+
+  it("refuses methods that list none or name no method, a defaultTab they leave out, and a source that finds a login for gcloud Config they leave out, each at its prop", () => {
+    const ALL =
+      '"service_account" (Service Account Key), "oauth" (Google Sign-In) or "gcloud" (gcloud Config)'
+    expect(
+      errorsIn(
+        '<GoogleAuth id="none" title="t" methods={[]} />',
+        '<GoogleAuth id="unknown" title="t" methods={["oauth", "adc"]} />',
+        '<GoogleAuth id="tab" title="t" methods={["oauth"]} defaultTab="gcloud" detectCredentials={["env", "adc", "gcloud"]} />',
+        '<GoogleAuth id="fine" title="t" methods={["gcloud"]} detectCredentials={["adc", "gcloud"]} />',
+      ).map(({ line, prop, message }) => [line, prop, message.replace(/^.*?: /, "")]),
+    ).toEqual([
+      [1, "methods", `it lists no method: list one or more of ${ALL}`],
+      [3, "methods", `it names "adc", which the block has no method for: its methods are ${ALL}`],
+      [
+        5,
+        "defaultTab",
+        'it is "gcloud", which methods leaves out: it is "oauth" (Google Sign-In), or methods names "gcloud" too',
+      ],
+      [
+        5,
+        "detectCredentials",
+        '"adc" and "gcloud" find a login for gcloud Config, which methods leaves out: take them out, or add "gcloud" to methods',
+      ],
+    ])
+  })
 })
 
 describe("GoogleAuth's instruction", () => {
@@ -325,6 +367,22 @@ describe("GoogleAuth's instruction", () => {
         code: "gcloud auth application-default login --scopes=https://www.googleapis.com/auth/cloud-platform,openid",
       },
     ])
+  })
+
+  it("leaves out the gcloud configuration without gcloud Config, and the command without it and Google Sign-In, as main's does", () => {
+    const p = { gcloudConfiguration: "production", scopes: ["openid"] }
+    const texts = (methods: ReadonlyArray<string>) =>
+      steps({ ...p, methods }).map((step) =>
+        step.kind === "text" ? step.markdown : step.kind === "code" ? step.code : step.url,
+      )
+    expect(texts(["oauth"])).toEqual([
+      "Log into Google Cloud.",
+      "- Scopes: `openid`",
+      expect.stringMatching(/^This command asks Google/),
+      "gcloud auth application-default login --scopes=openid",
+    ])
+    expect(texts(["service_account"])).toEqual(["Log into Google Cloud.", "- Scopes: `openid`"])
+    expect(texts(["gcloud"])[1]).toBe("- gcloud configuration: `production`\n- Scopes: `openid`")
   })
 
   it("signs in through the OAuth client oauthClientFile names, its path a word of its own so bash expands its `~`", () => {
@@ -1088,6 +1146,25 @@ describe("GoogleAuth against the fake", () => {
       fields: { clientFile: "/home/someone/fake-client.json" },
       requirements: [{ kind: "scopes", scopes: [ADMIN_SCOPE] }],
     })
+  })
+
+  it("shows only the tabs it offers, in its order, and without gcloud Config doesn't look for gcloud's own login", async () => {
+    const states = await trusted(
+      [
+        '<GoogleAuth id="all" title="Every method" />',
+        '<GoogleAuth id="two" title="Two methods" methods={["oauth", "service_account"]} />',
+      ].join("\n\n"),
+      (s) =>
+        Effect.gen(function* () {
+          return { all: yield* once(s, "all", "Found"), two: yield* once(s, "two", "SignedOut") }
+        }),
+    )
+    expect(states.all.credential).toMatchObject({ _tag: "Found", source: "adc" })
+    expect(offeredMethods(states.two).map((method) => method.name)).toEqual([
+      "oauth",
+      "service_account",
+    ])
+    expect(states.two.credential).toMatchObject({ defaultMethod: "oauth" })
   })
 
   it("signs in with gcloud Config with no configuration named, giving the provider none, so the plugin chooses: gcloud's active one, or the ADC alone", async () => {

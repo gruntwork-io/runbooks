@@ -1,0 +1,36 @@
+# AzureAuth, offering some sign-in methods
+
+With RUNBOOKS_FAKE_CREDENTIALS=1, `runbooks test` run from source signs these blocks in against the fake Azure provider (`blocks/azure-auth/fake.ts`), whose `az login` always holds a login.
+
+`methods` lists the sign-in methods the block offers, in the order its tabs show them, and the block opens on the first. `remote` offers Device Code and Service Principal, for a machine with no browser.
+
+<AzureAuth
+  id="remote"
+  title="Device Code and Service Principal"
+  methods={["device_code", "service_principal"]}
+  detectCredentials={false}
+/>
+
+`principal_tab` offers the same two, and opens on Service Principal.
+
+<AzureAuth
+  id="principal_tab"
+  title="Opens on Service Principal"
+  methods={["device_code", "service_principal"]}
+  defaultTab="service_principal"
+  detectCredentials={false}
+/>
+
+A block that leaves out Azure CLI looks in the environment only by default: your `az login` is an Azure CLI sign-in. With nothing in the environment, `no_cli` waits for a sign-in, though the `az login` holds one. `env_principal` finds the environment's service principal, though it offers Device Code only. It pins the principal's tenant and subscription, so it needs no confirmation.
+
+<AzureAuth id="no_cli" title="No Azure CLI" methods={["service_principal"]} />
+
+<AzureAuth
+  id="env_principal"
+  title="Device Code only"
+  methods={["device_code"]}
+  tenantId="00000000-0000-0000-0000-0000000c0501"
+  subscriptionId="00000000-0000-0000-0000-00000000a001"
+/>
+
+<Command id="deploy" title="Deploy" command="echo deployed" envFrom={["env_principal"]} />

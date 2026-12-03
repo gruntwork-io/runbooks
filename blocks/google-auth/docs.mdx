@@ -39,6 +39,28 @@ The block opens on **Service Account Key**. `defaultTab` picks another.
 A service account key is long-lived. Prefer **Google Sign-In** or **gcloud Config** when a person signs in, and keep keys for automation that has nothing else.
 </Aside>
 
+### Choosing which methods to offer
+
+`methods` lists the tabs the block shows, in the order it shows them: `"service_account"` (Service Account Key), `"oauth"` (Google Sign-In) and `"gcloud"` (gcloud Config). Without it, the block shows all three. Use it when you know a method won't work for your runbook.
+
+```mdx
+<GoogleAuth
+  id="google"
+  title="Sign in to Google Cloud"
+  methods={["gcloud", "oauth"]}
+/>
+```
+
+The block opens on `defaultTab`, which `methods` must list, or else on the first method it lists. An empty list, a name the block has no method for, and a `defaultTab` that `methods` leaves out are configuration errors. A repeated name shows its tab once.
+
+The Application Default Credentials and the active gcloud configuration hold gcloud's own login, a **gcloud Config** login. So when `methods` leaves out `"gcloud"`:
+
+- `detectCredentials` can't list `'adc'` or `'gcloud'`: that's a configuration error.
+- Without `detectCredentials`, the block looks in the environment only, not in the Application Default Credentials.
+- Instruction mode leaves out the gcloud configuration, and leaves out the `gcloud` command when `methods` leaves out `"oauth"` too.
+
+Credentials in the environment or a block's outputs aren't tied to a tab, so the block still takes them, whatever `methods` lists. To ask only for a sign-in, set `detectCredentials={false}` too. After a reload or a change to the props, the block takes back a login it signed in with only while it still offers that method.
+
 ### Setting up each method
 
 Each method needs something set up first. The block's tabs don't show these steps, so link the reader here.
@@ -79,11 +101,12 @@ To sign in as another account, run `gcloud auth application-default login` again
 | `defaultRegion` | `string` | No |  | No | The region a run gets, such as `us-central1`, over the one the credentials name, as `GOOGLE_CLOUD_REGION`, `CLOUDSDK_COMPUTE_REGION` and `GOOGLE_REGION`. |
 | `defaultZone` | `string` | No |  | No | The zone a run gets, such as `us-central1-a`, over the one the credentials name, as `CLOUDSDK_COMPUTE_ZONE` and `GOOGLE_ZONE`. |
 | `gcloudConfiguration` | `string` | No |  | No | Fills in the gcloud Config tab's configuration. The `"gcloud"` detection source reads the active configuration, not this one. |
-| `defaultTab` | `string` | No | `"service_account"` | No | The tab the block opens on: "service_account" (Service Account Key), "oauth" (Google Sign-In) or "gcloud" (gcloud Config). |
+| `defaultTab` | `string` | No | `"service_account"` | No | The tab the block opens on: "service_account" (Service Account Key), "oauth" (Google Sign-In) or "gcloud" (gcloud Config). With `methods`, one it lists; without this prop, the first it lists. |
+| `methods` | `string[]` | No |  | No | The sign-in methods the block offers, in the order its tabs show them: "service_account" (Service Account Key), "oauth" (Google Sign-In) or "gcloud" (gcloud Config). Without it, every one. |
 | `oauthClientId` | `string` | No |  | No | The ID of the Desktop app OAuth client Google Sign-In uses. It needs `oauthClientSecret`. |
 | `oauthClientSecret` | `string` | No |  | No | The secret of the OAuth client `oauthClientId` names. It needs `oauthClientId`. |
 | `oauthClientFile` | `string` | No |  | No | The path to the Desktop app OAuth client's JSON file Google Sign-In uses, as Google Cloud Console downloads it, in place of `oauthClientId` and `oauthClientSecret`. |
-| `detectCredentials` | `false \| ("env" \| "adc" \| "gcloud" \| { env: { prefix?: string } } \| { block: string })[]` | No | `["env","adc"]` | No | Where the block looks for credentials before the user signs in, in order: `"env"`, the Google environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"adc"`, the Application Default Credentials; `"gcloud"`, the active gcloud configuration's; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. |
+| `detectCredentials` | `false \| ("env" \| "adc" \| "gcloud" \| { env: { prefix?: string } } \| { block: string })[]` | No | `["env","adc"]` | No | Where the block looks for credentials before the user signs in, in order: `"env"`, the Google environment variables; `{ env: { prefix: "PROD_" } }`, the same under a prefix; `"adc"`, the Application Default Credentials; `"gcloud"`, the active gcloud configuration's; `{ block: "id" }`, the outputs of a block that runs, one at most. `false` looks nowhere. `"adc"` and `"gcloud"` need `methods` to offer gcloud Config, and a block whose `methods` leaves it out looks in `["env"]` by default. |
 | `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
 | `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
 | `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
@@ -92,7 +115,7 @@ To sign in as another account, run `gcloud auth application-default login` again
 
 {/* End of the props table. */}
 
-More on [pinning the project](#pinning-the-project) (`project`), [scopes](#scopes) (`scopes`), [your own OAuth client](#your-own-oauth-client) (`oauthClientId`, `oauthClientSecret`, `oauthClientFile`), [credential detection](#credential-detection) (`detectCredentials`) and [values in the props](#values-in-the-props) (`inputsId`).
+More on [choosing which methods to offer](#choosing-which-methods-to-offer) (`methods`), [pinning the project](#pinning-the-project) (`project`), [scopes](#scopes) (`scopes`), [your own OAuth client](#your-own-oauth-client) (`oauthClientId`, `oauthClientSecret`, `oauthClientFile`), [credential detection](#credential-detection) (`detectCredentials`) and [values in the props](#values-in-the-props) (`inputsId`).
 
 A blank text prop sets nothing, as if it weren't there. A `defaultRegion` or `defaultZone` that isn't a Compute Engine name (lower-case letters, digits and hyphens) is an error the block shows when it starts.
 
@@ -278,6 +301,7 @@ Each of these is a configuration error, which shows in the block's place:
 - a `{ block }` source whose id no block has, such as a misspelled one. The error names the nearest id.
 - a `{ block }` source that names a block that doesn't run, such as an Inputs form or a sign-in block. See [A source must run](#a-source-must-run).
 - two `{ block }` sources.
+- `'adc'` or `'gcloud'` when `methods` leaves out `"gcloud"`. See [Choosing which methods to offer](#choosing-which-methods-to-offer).
 
 ### A source must run
 
@@ -320,6 +344,8 @@ In instruction mode, the block shows "Log into Google Cloud", with the project `
 gcloud auth application-default login
 ```
 
+Without **gcloud Config** among `methods`, it leaves out the gcloud configuration, and without **Google Sign-In** as well, the command.
+
 The command runs as copied. With `oauthClientFile`, it adds `--client-id-file` and the file's path, so it signs in through that OAuth client. A path that starts with `~/` keeps `~/` as it is, so the shell expands it to your home folder. Without `oauthClientFile`, the command uses gcloud's own OAuth client.
 
 With `scopes`, it adds `--scopes=...`, and the block says the command asks Google for those scopes. Google refuses some scopes to gcloud's own OAuth client, such as Admin SDK scopes, and shows *"This app is blocked"*. So when the block has scopes and no `oauthClientFile`, it also says to add `--client-id-file` with the path of your Desktop client's JSON file (see [Your own OAuth client](#your-own-oauth-client)).
@@ -359,6 +385,7 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 - The region and zone come from `defaultRegion` and `defaultZone`, or the login. The tabs have no region picker.
 - **Service Account Key** takes a key file's path as text, with no file picker. **gcloud Config** takes a configuration's name, with no list of the machine's configurations.
 - **gcloud Config** doesn't show the account it will sign in as before you sign in. The block's card shows who signed in once it has.
+- With one method in `methods`, the block shows its one tab. It showed the method with no tabs.
 - The tabs don't show setup steps. They are in [Setting up each method](#setting-up-each-method) and [Creating an OAuth client](#creating-an-oauth-client).
 - A prefix that isn't upper-case letters, digits and `_`, ending with `_`, and `oauthClientId` without `oauthClientSecret`, are configuration errors when the runbook opens, not errors the block shows when it starts.
 - An `external_account` file is taken only from the machine's environment, never from a tab. An `impersonated_service_account` file isn't taken.

@@ -1,13 +1,12 @@
 /**
  * A credential block's props that name its sign-in methods, by the id of
  * each: `defaultTab`, the one it opens on, and `methods`, the ones it
- * offers. Every auth block takes `defaultTab`, and is to take `methods`
- * too. Each refuses the same way: an id it has no method for is a
+ * offers. Every auth block takes both. Each refuses the same way: an id it has no method for is a
  * configuration error at the prop, naming the ids it has. A `defaultTab` that reads a value, `{{ .inputs.Tab }}`, is
  * checked once filled, so a filled value that names no method fails the
  * block. `methods` is checked as written: its ids read no value.
  */
-import { Schema } from "effect"
+import { Array as Arr, Option, Schema } from "effect"
 import { isTemplateString } from "../domain/boilerplate/templateString.ts"
 
 /** Each method's id with the name its tab shows: `"a" (A), "b" (B) or "c" (C)`. */
@@ -25,7 +24,9 @@ export const methodTab = (methods: Readonly<Record<string, string>>) => {
         ? undefined
         : `it is ${choices}: the method the block opens on`,
     ),
-  ).annotate({ description: `The tab the block opens on: ${choices}.` })
+  ).annotate({
+    description: `The tab the block opens on: ${choices}. With \`methods\`, one it lists; without this prop, the first it lists.`,
+  })
 }
 
 /**
@@ -91,12 +92,38 @@ export const methodsIssues = (
             issue: `it is "${tab}", which methods leaves out: it is ${listed}, or methods names "${tab}" too`,
           },
         ]),
-    ...tied.map(({ source, method }) => ({
-      path: ["detectCredentials"],
-      issue: `"${source}" finds a ${methods[method] ?? method} login, which methods leaves out: take "${source}" out, or add "${method}" to methods`,
-    })),
+    ...[...new Set(tied.map(({ method }) => method))].map((method) => {
+      const sources = [
+        ...new Set(tied.flatMap((tie) => (tie.method === method ? [tie.source] : []))),
+      ]
+      const named = sources.map((source) => `"${source}"`)
+      const one = named.length === 1
+      return {
+        path: ["detectCredentials"],
+        issue: `${one ? named[0] : `${named.slice(0, -1).join(", ")} and ${named.at(-1)}`} ${one ? "finds" : "find"} a login for ${methods[method] ?? method}, which methods leaves out: take ${one ? "it" : "them"} out, or add "${method}" to methods`,
+      }
+    }),
   ]
 }
+
+/** The methods a block's `methods` lists, as its request names them: none without the prop. */
+export const requestMethods = (
+  methods: ReadonlyArray<string> | undefined,
+): Option.Option<Arr.NonEmptyReadonlyArray<string>> =>
+  methods !== undefined && Arr.isReadonlyArrayNonEmpty(methods)
+    ? Option.some(methods)
+    : Option.none()
+
+/**
+ * The method a block opens on: `defaultTab`, else the first `methods`
+ * lists, else `fallback`. Each is taken only if it is one of `ids`, the
+ * block's methods: a value a prop read may name none.
+ */
+export const openingMethod = <M extends string>(
+  ids: ReadonlyArray<M>,
+  fallback: M,
+  p: { readonly defaultTab?: string; readonly methods?: ReadonlyArray<string> },
+): M => ids.find((id) => id === p.defaultTab) ?? ids.find((id) => id === p.methods?.[0]) ?? fallback
 
 /**
  * A block's default detection sources for the methods it offers: each

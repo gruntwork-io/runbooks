@@ -1,0 +1,13 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: offered methods
+    steps:
+      - block: google-auth-two-methods
+        expect: skip
+      - block: google-auth-sign-in-only
+        expect: skip
+      - block: no_gcloud
+        expect: skip

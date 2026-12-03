@@ -511,23 +511,72 @@ describe("the registry's tables", () => {
       "ssoRoleName",
       "defaultRegion",
       "defaultTab",
+      "methods",
       "detectCredentials",
       "description",
       "autoCollapse",
       "inputsId",
     ])
     expect(row(rows, "title")).toMatchObject({ required: true, shown: true })
+    expect(row(rows, "methods")).toMatchObject({
+      type: "string[]",
+      default: undefined,
+      description:
+        'The sign-in methods the block offers, in the order its tabs show them: "credentials" (Static Credentials), "sso" (AWS SSO) or "profile" (Local Profile). Without it, every one.',
+    })
     expect(row(rows, "ssoRegion")).toMatchObject({ default: '"us-east-1"' })
     expect(row(rows, "defaultRegion")).toMatchObject({ default: '"us-east-1"' })
     expect(row(rows, "defaultTab")).toMatchObject({
       type: "string",
       default: '"credentials"',
       description:
-        'The tab the block opens on: "credentials" (Static Credentials), "sso" (AWS SSO) or "profile" (Local Profile).',
+        'The tab the block opens on: "credentials" (Static Credentials), "sso" (AWS SSO) or "profile" (Local Profile). With `methods`, one it lists; without this prop, the first it lists.',
     })
     expect(row(rows, "detectCredentials")).toMatchObject({
       type: 'false | ("env" | { env: { prefix?: string } } | { block: string })[]',
       default: '["env"]',
+    })
+  })
+
+  it("lists GoogleAuth's methods after defaultTab, naming each, and says the adc and gcloud sources need gcloud Config", () => {
+    const rows = rowsOf(registry, "GoogleAuth")
+    const names = rows.map((r) => r.name)
+    expect(names.indexOf("methods")).toBe(names.indexOf("defaultTab") + 1)
+    expect(row(rows, "methods")).toMatchObject({
+      type: "string[]",
+      default: undefined,
+      description:
+        'The sign-in methods the block offers, in the order its tabs show them: "service_account" (Service Account Key), "oauth" (Google Sign-In) or "gcloud" (gcloud Config). Without it, every one.',
+    })
+    expect(row(rows, "detectCredentials")?.description).toContain(
+      '`"adc"` and `"gcloud"` need `methods` to offer gcloud Config, and a block whose `methods` leaves it out looks in `["env"]` by default.',
+    )
+  })
+
+  it("lists AzureAuth's methods after defaultTab, naming each, and says the cli source needs Azure CLI", () => {
+    const rows = rowsOf(registry, "AzureAuth")
+    const names = rows.map((r) => r.name)
+    expect(names.indexOf("methods")).toBe(names.indexOf("defaultTab") + 1)
+    expect(row(rows, "methods")).toMatchObject({
+      type: "string[]",
+      default: undefined,
+      description:
+        'The sign-in methods the block offers, in the order its tabs show them: "cli" (Azure CLI), "device_code" (Device Code) or "service_principal" (Service Principal). Without it, every one.',
+    })
+    expect(row(rows, "detectCredentials")?.description).toContain(
+      '`"cli"` needs `methods` to offer Azure CLI, and a block whose `methods` leaves it out looks in `["env"]` by default.',
+    )
+  })
+
+  it("lists GitAuth's methods after defaultTab, as the other sign-in blocks do, naming each, and says a block that may sign in to GitLab lists pat", () => {
+    const rows = rowsOf(registry, "GitAuth")
+    const names = rows.map((r) => r.name)
+    expect(names.indexOf("methods")).toBe(names.indexOf("defaultTab") + 1)
+    expect(row(rows, "methods")).toMatchObject({
+      type: "string[]",
+      default: undefined,
+      description:
+        'The sign-in methods the block offers, in the order its tabs show them: "oauth" (Sign in with GitHub) or "pat" (Personal Access Token). Without it, every one its provider has. A block that may sign in to GitLab lists "pat": GitLab has no other.',
     })
   })
 
