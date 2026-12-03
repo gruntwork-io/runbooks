@@ -160,3 +160,152 @@ describe("Validate Release in release.yml: the released app's data folder", () =
     })
   })
 })
+
+describe("Build macOS in release.yml: the signing and notarizing secrets", () => {
+  const PACKAGE = "Package for macOS"
+  const step = stepsOf("build-macos").find((each) => at(each, "name") === PACKAGE)
+  const runOf = at(step, "run")
+  const script = typeof runOf === "string" ? runOf : ""
+  const envOf = at(step, "env")
+  /** The step's env names whose value is a secret. */
+  const SECRETS = Object.entries(isRecord(envOf) ? envOf : {})
+    .filter(([, value]) => typeof value === "string" && value.includes("secrets."))
+    .map(([name]) => name)
+  const fake = (name: string) => `fake-${name}-5f3a`
+
+  /** What electron-builder reads: each signing variable it was given. */
+  const SIGNING = [
+    "CSC_LINK",
+    "CSC_KEY_PASSWORD",
+    "CSC_IDENTITY_AUTO_DISCOVERY",
+    "APPLE_ID",
+    "APPLE_APP_SPECIFIC_PASSWORD",
+    "APPLE_TEAM_ID",
+  ]
+
+  /**
+   * The step's script, run with bash in a scratch folder, its secrets set to
+   * fakes (MACOS_CERTIFICATE to `certificate`), and `just` and `mise`
+   * standing in to record each call: its arguments and its environment.
+   */
+  const packageFor = (certificate: string) => {
+    const calls = path.join(scratch, "calls")
+    const bin = path.join(scratch, "bin")
+    mkdirSync(calls)
+    mkdirSync(path.join(scratch, "out"))
+    writeFileSync(path.join(scratch, "out", "latest-mac.yml"), "version: 0.0.0\n")
+    const record = [
+      'n=$(( $(cat "$CALLS/n" 2>/dev/null || echo 0) + 1 ))',
+      'echo "$n" > "$CALLS/n"',
+      'printf \'%s\\0\' "$(basename "$0")" "$@" > "$CALLS/$n.argv"',
+      'env > "$CALLS/$n.env"',
+    ].join("\n")
+    writeTool(bin, "just", record)
+    writeTool(bin, "mise", record)
+    const result = Bun.spawnSync(["bash", "-e", "-c", script], {
+      cwd: scratch,
+      env: {
+        PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+        CALLS: calls,
+        ...Object.fromEntries(SECRETS.map((name) => [name, fake(name)])),
+        MACOS_CERTIFICATE: certificate,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    expect({ code: result.exitCode, err: result.stderr.toString() }).toEqual({ code: 0, err: "" })
+    const count = Number(readFileSync(path.join(calls, "n"), "utf8"))
+    return Array.from({ length: count }, (_, index) => {
+      const argv = readFileSync(path.join(calls, `${index + 1}.argv`), "utf8").split("\0")
+      const env = new Map(
+        readFileSync(path.join(calls, `${index + 1}.env`), "utf8")
+          .split("\n")
+          .flatMap((line) => {
+            const equals = line.indexOf("=")
+            return equals > 0 ? [[line.slice(0, equals), line.slice(equals + 1)] as const] : []
+          }),
+      )
+      return { call: argv.filter((arg) => arg !== "").join(" "), env }
+    })
+  }
+
+  /** The step's secrets whose fake value a call's environment holds. */
+  const heldBy = (env: ReadonlyMap<string, string>) =>
+    SECRETS.filter((name) => [...env.values()].some((value) => value.includes(fake(name))))
+  const signingIn = (env: ReadonlyMap<string, string>) =>
+    Object.fromEntries(SIGNING.flatMap((name) => (env.has(name) ? [[name, env.get(name)]] : [])))
+  const isBuilder = (call: string) => call.includes("npx electron-builder")
+
+  it("holds the signing and notarizing secrets, and no other build step holds one", () => {
+    expect([...SECRETS].sort()).toEqual([
+      "APPLE_APP_SPECIFIC_PASSWORD",
+      "APPLE_ID",
+      "APPLE_TEAM_ID",
+      "MACOS_CERTIFICATE",
+      "MACOS_CERTIFICATE_PASSWORD",
+    ])
+    const holding = ["build-macos", "build-linux", "build-windows"].flatMap((job) =>
+      stepsOf(job)
+        .filter((each) => JSON.stringify(at(each, "env") ?? {}).includes("secrets."))
+        .map((each) => `${job}: ${String(at(each, "name"))}`),
+    )
+    expect(holding).toEqual([`build-macos: ${PACKAGE}`])
+  })
+
+  it("gives them to electron-builder alone, so cli-build and every other command runs without them", () => {
+    const calls = packageFor(fake("MACOS_CERTIFICATE"))
+    expect(calls.filter(({ call }) => call.startsWith("just cli-build")).length).toBe(2)
+    expect(
+      calls
+        .filter(({ call }) => !isBuilder(call))
+        .map(({ call, env }) => ({ call, held: heldBy(env) }))
+        .filter(({ held }) => held.length > 0),
+    ).toEqual([])
+    const builder = calls.filter(({ call }) => isBuilder(call))
+    expect(builder.length).toBe(2)
+    for (const { env } of builder)
+      expect(signingIn(env)).toEqual({
+        CSC_LINK: fake("MACOS_CERTIFICATE"),
+        CSC_KEY_PASSWORD: fake("MACOS_CERTIFICATE_PASSWORD"),
+        APPLE_ID: fake("APPLE_ID"),
+        APPLE_APP_SPECIFIC_PASSWORD: fake("APPLE_APP_SPECIFIC_PASSWORD"),
+        APPLE_TEAM_ID: fake("APPLE_TEAM_ID"),
+      })
+  })
+
+  it("with no certificate, has electron-builder sign nothing and still hands no other command a secret", () => {
+    const calls = packageFor("")
+    expect(
+      calls
+        .filter(({ call }) => !isBuilder(call))
+        .map(({ call, env }) => ({ call, held: heldBy(env) }))
+        .filter(({ held }) => held.length > 0),
+    ).toEqual([])
+    for (const { env } of calls.filter(({ call }) => isBuilder(call)))
+      expect(signingIn(env)).toEqual({
+        CSC_IDENTITY_AUTO_DISCOVERY: "false",
+        APPLE_ID: fake("APPLE_ID"),
+        APPLE_APP_SPECIFIC_PASSWORD: fake("APPLE_APP_SPECIFIC_PASSWORD"),
+        APPLE_TEAM_ID: fake("APPLE_TEAM_ID"),
+      })
+  })
+
+  it("runs each package's runbooks-test in a step with no secret, the macOS one on the arm64 package the runner can run", () => {
+    const checks = Object.keys(isRecord(jobs) ? jobs : {}).flatMap((job) =>
+      stepsOf(job).flatMap((each) => {
+        const run = at(each, "run")
+        if (typeof run !== "string" || !/\bjust check-packaged-cli\b/u.test(run)) return []
+        return [{ job, env: at(each, "env"), run }]
+      }),
+    )
+    expect(checks.map(({ job }) => job).sort()).toEqual([
+      "build-linux",
+      "build-macos",
+      "build-windows",
+    ])
+    for (const { job, env } of checks) expect({ job, env }).toEqual({ job, env: undefined })
+    expect(checks.find(({ job }) => job === "build-macos")?.run).toContain(
+      "just check-packaged-cli out/mac-arm64/",
+    )
+  })
+})
