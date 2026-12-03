@@ -2251,6 +2251,56 @@ describe("the saved sessions", () => {
     expect(found.open).toEqual([found.reset])
   })
 
+  it("refuses a resume of, or a switch to, a session another command is closing, and a launch resumes none", async () => {
+    const on = machine(FORM)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const launched = yield* engineDo((engine) =>
+          engine.launchRunbook({ path: RUNBOOK, launchedFrom: "/work/infra" }),
+        )
+        if (launched._tag !== "Opened") throw new Error("not opened")
+        const closed = launched.session.session
+        const shown = (yield* open).view.session
+        // The close waits in its last save.
+        const held = makeHold()
+        on.database.holding.set("putSession", held)
+        const closing = yield* Effect.forkChild(
+          engineDo((engine) => engine.closeSession({ session: closed })),
+        )
+        yield* Deferred.await(held.reached)
+        on.database.holding.delete("putSession")
+        const answer = Effect.match({
+          onFailure: (error: { readonly _tag: string }): unknown => error,
+          onSuccess: ({ _tag }: { readonly _tag: string }): unknown => _tag,
+        })
+        const resumed = yield* engineDo((engine) => engine.resumeSession({ session: closed })).pipe(
+          answer,
+        )
+        const switched = yield* engineDo((engine) =>
+          engine.resumeSession({ session: closed, replacing: shown }),
+        ).pipe(answer)
+        const launch = yield* engineDo((engine) =>
+          engine.launchRunbook({ launchedFrom: "/work/infra" }),
+        )
+        yield* Deferred.succeed(held.release, undefined)
+        yield* Fiber.join(closing)
+        return {
+          closed,
+          shown,
+          resumed,
+          switched,
+          launch: launch._tag,
+          open: (yield* opens).map(({ session }): string => session),
+        }
+      }),
+    )
+    expect(found.resumed).toEqual(new SessionBusy({ session: found.closed }))
+    expect(found.switched).toEqual(new SessionBusy({ session: found.closed }))
+    expect(found.launch).toBe("NothingToResume")
+    expect(found.open).toEqual([found.shown])
+  })
+
   for (const kind of ["reset", "switch"] as const)
     it(`lets a session be replaced once a ${kind} of it was interrupted`, async () => {
       const on = machine(FORM)
