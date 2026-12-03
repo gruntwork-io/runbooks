@@ -17,6 +17,7 @@ import { AgentAccessDialog } from "./components/layout/AgentAccessDialog"
 import { AgentBridgeProvider } from "./contexts/AgentBridgeContext"
 import MDXContainer from "./components/MDXContainer"
 import { ArtifactsContainer } from "./components/layout/ArtifactsContainer"
+import { useWorkspaceReveal } from "./contexts/WorkspaceRevealContext"
 import { GeneratedFilesHistory } from "./components/layout/GeneratedFilesHistory"
 import { ViewContainerToggle } from "./components/layout/ViewContainerToggle"
 import { ResizeHandle } from "./components/ui/ResizeHandle"
@@ -237,6 +238,15 @@ function App() {
     }
   }
 
+  // A block that shows its files opens the panel beside the runbook. When the
+  // layout is narrow, the panel would take the runbook's place, so it stays put.
+  const { reveal, clearReveal } = useWorkspaceReveal()
+  const [prevRevealId, setPrevRevealId] = useState(reveal?.id)
+  if (reveal?.id !== prevRevealId) {
+    setPrevRevealId(reveal?.id)
+    if (reveal && isDesktopLayout) revealArtifacts()
+  }
+
   // Delay showing the "show code" button to avoid awkward appearance during closing animation
   useEffect(() => {
     if (showArtifacts) return
@@ -299,7 +309,8 @@ function App() {
   useEffect(() => {
     resetWorkTrees()
     updateGeneratedFileTree(null)
-  }, [loadedSessionKey, resetWorkTrees, updateGeneratedFileTree])
+    clearReveal()
+  }, [loadedSessionKey, resetWorkTrees, updateGeneratedFileTree, clearReveal])
 
   // The files a resumed session's blocks wrote, once the check for this
   // session has read them. GeneratedFilesHistory shows them.
