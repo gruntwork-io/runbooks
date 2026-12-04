@@ -35,8 +35,6 @@
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
-  --color-help-foreground: var(--help-foreground);
-  --color-tab-foreground: var(--tab-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
@@ -85,13 +83,9 @@
   --secondary: oklch(90.365% 0.0001 271.152);
   --secondary-foreground: oklch(0.145 0 0);
   --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --help-foreground: oklch(
+  --muted-foreground: oklch(
     0.5 0 0
-  ); /* A help answer's text on muted: muted-foreground reads at 4.34:1 there */
-  --tab-foreground: oklch(
-    0.5 0 0
-  ); /* An unselected sign-in tab's words: muted-foreground reads at 4.22:1 on warning-muted */
+  ); /* 4.5:1 or more on each tinted surface (theme.test.ts): today's 0.556 reads at 4.22:1 on warning-muted */
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
@@ -142,10 +136,6 @@
   --secondary-foreground: oklch(0.985 0 0);
   --muted: oklch(0.269 0 0);
   --muted-foreground: oklch(0.708 0 0);
-  --help-foreground: oklch(0.708 0 0); /* As muted-foreground, which reads at 5.83:1 on muted */
-  --tab-foreground: oklch(
-    0.708 0 0
-  ); /* As muted-foreground, which reads at 5.32:1 on warning-muted */
   --accent: oklch(0.269 0 0);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
