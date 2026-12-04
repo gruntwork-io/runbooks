@@ -184,8 +184,8 @@ describe("a test case's step, as the engine answers", () => {
     ])
   })
 
-  it("fails, saying why, when an agent driving it is refused the run: in words of its own for an agent's delete", async () => {
-    const forbidden = (reason: "deletesFolder" | "agentAccessOff") =>
+  it("fails, saying why, when an agent driving it is refused the run: in words of its own for an answer only a person gives", async () => {
+    const forbidden = (reason: "personOnlyChoice" | "agentAccessOff") =>
       caseReport('<Run id="fix" command="fix" />', "fix", {
         GetBlock: () =>
           Effect.succeed(
@@ -209,20 +209,20 @@ describe("a test case's step, as the engine answers", () => {
         GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
       })
     const messages = []
-    for (const reason of ["deletesFolder", "agentAccessOff"] as const)
+    for (const reason of ["personOnlyChoice", "agentAccessOff"] as const)
       messages.push((await forbidden(reason)).steps.map((step) => [step.actual, step.message]))
     expect(messages).toEqual([
       [
         [
           "fail",
-          "Expected success, got fail: Only a person deletes a folder: an agent's existing_folder: delete is refused.",
+          "Expected success, got fail: Only a person gives that answer: an agent's is refused.",
         ],
       ],
       [["fail", "Expected success, got fail: The agent may not run it: agentAccessOff."]],
     ])
   })
 
-  it("fails, saying so, if the engine refuses its answer about a folder as gone, which a test, naming no folder, never meets", async () => {
+  it("fails, saying so, if the engine refuses its answer to a question as gone, which a test, naming no subject, never meets", async () => {
     const report = await reportOf(
       "clone",
       {
@@ -233,10 +233,10 @@ describe("a test case's step, as the engine answers", () => {
         actions: ["run"],
         outputs: {},
       },
-      { _tag: "ExistingFolderGone" },
+      { _tag: "QuestionGone" },
     )
     expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
-      ["clone", "fail", "Expected success, got fail: The folder the run asked about is gone."],
+      ["clone", "fail", "Expected success, got fail: The question the run asked is gone."],
     ])
   })
 })

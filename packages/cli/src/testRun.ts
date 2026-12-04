@@ -697,10 +697,8 @@ const runBlock = (
         .RunBlock({
           session: s.session,
           block,
-          // Sent ahead, with no folder's path: the test file's own answer for whatever folder the run meets.
-          ...(step.existing_folder === undefined
-            ? {}
-            : { existingFolder: { choice: step.existing_folder, ahead: true } }),
+          // Sent ahead, naming no subject: the test file's own answer for whatever the run meets.
+          ...(step.answer === undefined ? {} : { answer: { choice: step.answer, ahead: true } }),
         })
         // An agent driving the test case over MCP may be refused a run a person may make.
         .pipe(Effect.catchIf(isForbidden, (forbidden) => Effect.succeed(forbidden)))
@@ -710,21 +708,27 @@ const runBlock = (
         return {
           actual: "fail",
           message:
-            result.reason === "deletesFolder"
-              ? "Only a person deletes a folder: an agent's existing_folder: delete is refused."
+            result.reason === "personOnlyChoice"
+              ? `Only a person gives ${step.answer === undefined ? "that answer" : `answer: ${step.answer}`}: an agent's is refused.`
               : `The ${result.origin} may not run it: ${result.reason}.`,
         }
       case "Submitted":
         return endedAs(yield* s.client.GetBlock({ session: s.session, block }), errors)
       case "AwaitingApproval":
         return { actual: "fail", message: "The run waits for an approval no one can give." }
-      // The block asks what to do with its folder, and the step says nothing: nothing is deleted unasked.
-      case "ExistingFolder":
+      // The block asks its question, and the step doesn't answer it: nothing is done unasked.
+      case "Asked": {
+        const view = yield* s.client.GetBlock({ session: s.session, block })
+        const question = view.question
         return {
           actual: "fail",
-          message: `${result.path} is already there, and the step doesn't say what to do with it: give it existing_folder: delete, to delete the folder and run, or existing_folder: use, to use it as it is.`,
-          view: yield* s.client.GetBlock({ session: s.session, block }),
+          message:
+            question === undefined
+              ? `The block asked about ${result.subject}, and the step doesn't answer it: give it answer.`
+              : `${question.heading}: ${result.subject}. The step doesn't answer it: give it answer: ${question.choices.map(({ key }) => key).join(" or ")}.`,
+          view,
         }
+      }
       case "Refused": {
         const view = yield* s.client.GetBlock({ session: s.session, block })
         const { reason } = result
@@ -752,14 +756,25 @@ const runBlock = (
           // A test sends no next run's version, so the engine never refuses its run as changed.
           case "NextRunChanged":
             return { actual: "fail", message: "The block's next run changed.", view }
-          // A test's answer names no folder, so the engine never refuses it as gone.
-          case "ExistingFolderGone":
-            return { actual: "fail", message: "The folder the run asked about is gone.", view }
-          // Nor checks it, as only a reply's folder is checked.
-          case "ExistingFolderUnchecked":
+          // A test's answer names no subject, so the engine never refuses it as gone.
+          case "QuestionGone":
+            return { actual: "fail", message: "The question the run asked is gone.", view }
+          // Nor checks it, as only a reply is checked.
+          case "QuestionUnchecked":
             return {
               actual: "fail",
-              message: "The file system didn't say in time whether the folder is there.",
+              message: "Runbooks couldn't tell in time whether the block's question still holds.",
+              view,
+            }
+          // Its test file is checked against the block's choices as it loads, so only a block
+          // that changed since gets here.
+          case "NotOffered":
+            return {
+              actual: "fail",
+              message:
+                reason.offered.length === 0
+                  ? `The block asks no question, so it takes no answer: ${step.answer}.`
+                  : `The block doesn't offer answer: ${step.answer}. It offers ${reason.offered.join(" or ")}.`,
               view,
             }
         }

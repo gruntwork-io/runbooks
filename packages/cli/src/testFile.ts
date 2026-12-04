@@ -18,7 +18,7 @@
 import { Effect, Result, Schema, SchemaGetter, SchemaIssue } from "effect"
 import { nodeAt, parseYaml, yamlData } from "@runbooks/core/document/yamlData"
 import { isMap, isScalar, isSeq, type LineCounter, type Node } from "yaml"
-import { ExistingFolderChoice, isIdWord, type MachineEffect } from "@runbooks/blocks-core/contract"
+import { isIdWord, type MachineEffect } from "@runbooks/blocks-core/contract"
 import { FieldValue } from "@runbooks/blocks-core/form"
 import type { AnyBlock } from "@runbooks/blocks-core/registry"
 import type { RunbookDocument } from "@runbooks/core/document/document"
@@ -55,7 +55,7 @@ type StepKey =
   | "error_contains"
   | "assertions"
   | "set_outputs"
-  | "existing_folder"
+  | "answer"
 
 interface KindRules {
   /** The first is what a step that says no `expect` expects, when it is allowed. */
@@ -75,8 +75,8 @@ interface KindRules {
  *
  * `error_contains` goes with `config_error`, `missing_outputs` with
  * `blocked`, `set_outputs` with a form that declares outputs, and
- * `existing_folder` with a task that makes its repository's folder anew
- * (`TaskBlock.makesRepository`).
+ * `answer` with a task that asks a question (`TaskBlock.question`), one
+ * of the choices it offers.
  */
 export const KIND_RULES: { readonly [K in StepKind]: KindRules } = {
   display: { expects: ["success", "skip", "config_error"], keys: ["error_contains"] },
@@ -86,7 +86,7 @@ export const KIND_RULES: { readonly [K in StepKind]: KindRules } = {
   },
   task: {
     expects: ["success", "fail", "warn", "blocked", "skip", "hidden", "config_error"],
-    keys: ["error_contains", "missing_outputs", "assertions", "existing_folder"],
+    keys: ["error_contains", "missing_outputs", "assertions", "answer"],
   },
   credential: {
     expects: ["success", "fail", "blocked", "skip", "config_error"],
@@ -293,8 +293,11 @@ const STEP_FIELDS = {
   error_contains: Text,
   assertions: Schema.Array(Assertion),
   set_outputs: Schema.Record(Text, Schema.String),
-  /** What the run does with its folder if it is already there: RunBlock's `existingFolder`. */
-  existing_folder: ExistingFolderChoice,
+  /**
+   * The step's answer to the question its block may ask, one of the
+   * choices it offers, sent ahead (RunBlock's `answer`).
+   */
+  answer: Schema.String,
 } satisfies { readonly [K in StepKey]: Schema.Top }
 
 /** Every key some kind of block allows, from `KIND_RULES`. */
@@ -443,8 +446,8 @@ export interface Target {
   readonly outputs: ReadonlyArray<string> | undefined
   /** Whether `inputs` may answer its fields: a form, or a task with a form of its own. */
   readonly takesInputs: boolean
-  /** Whether a run may make its repository's folder anew, and so ask about one already there. */
-  readonly makesRepository: boolean
+  /** The keys of the choices its question offers (`TaskBlock.question`): none for a block that asks none. */
+  readonly choices: ReadonlyArray<string>
 }
 
 /** Each block of `document` with an id, by the id as written and as templates write it. */
@@ -476,21 +479,20 @@ export function targetsOf(document: RunbookDocument): Map<string, Target> {
 
 /**
  * What a test step may ask of a block by its class: `inputs` for its
- * fields, a form's or a task's own, and `existing_folder` for a folder a
- * task's run may make anew.
+ * fields, a form's or a task's own, and `answer` for a task's question.
  */
-function asksOf(block: AnyBlock): Pick<Target, "takesInputs" | "makesRepository"> {
+function asksOf(block: AnyBlock): Pick<Target, "takesInputs" | "choices"> {
   switch (block.class) {
     case "form":
-      return { takesInputs: true, makesRepository: false }
+      return { takesInputs: true, choices: [] }
     case "task":
       return {
         takesInputs: block.fields !== undefined,
-        makesRepository: block.makesRepository !== undefined,
+        choices: block.question?.choices.map(({ key }) => key) ?? [],
       }
     case "display":
     case "credential":
-      return { takesInputs: false, makesRepository: false }
+      return { takesInputs: false, choices: [] }
   }
 }
 
@@ -526,15 +528,18 @@ function stepIssues(step: Step, at: ReadonlyArray<PropertyKey>, target: Target):
       path: [...at, "missing_outputs"],
       issue: "missing_outputs goes with expect: blocked",
     })
-  if (
-    step.existing_folder !== undefined &&
-    rules.keys.includes("existing_folder") &&
-    !target.makesRepository
-  )
-    issues.push({
-      path: [...at, "existing_folder"],
-      issue: `${what} never makes a folder anew, so it never asks what to do with one already there`,
-    })
+  if (step.answer !== undefined && rules.keys.includes("answer"))
+    if (target.choices.length === 0)
+      issues.push({
+        path: [...at, "answer"],
+        issue: `${what} asks no question, so it takes no answer`,
+      })
+    // Worded as a choice the schema refuses, so the value written follows it.
+    else if (!target.choices.includes(step.answer))
+      issues.push({
+        path: [...at, "answer"],
+        issue: `Expected ${target.choices.map((key) => `"${key}"`).join(" | ")}`,
+      })
   if (step.set_outputs !== undefined && rules.keys.includes("set_outputs")) {
     const declared = target.outputs
     if (declared !== undefined)
@@ -665,7 +670,7 @@ function located(
       const { line, col } = lines.linePos(offset)
       const where = keys.length === 0 ? "" : `${pathText(keys)}: `
       const key = keys.at(-1)
-      // A value that is none of a choice's words is named, as `existing_folder: keep` is.
+      // A value that is none of a choice's words is named, as `answer: keep` is.
       const written = writtenAt(root, keys)
       if (message.startsWith('Expected "') && typeof written === "string")
         return `${file}:${line}:${col}: ${where}${message}, not ${JSON.stringify(written)}`

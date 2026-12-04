@@ -30,11 +30,21 @@ if (clone === undefined || !("class" in clone) || clone.class !== "task")
 
 /**
  * The toy registry, with an external task, which declares `push`. `Fresh`
- * is a Clone that makes its folder anew.
+ * is a Clone that asks, as GitClone does, what to do with its folder.
  */
 const REGISTRY: Registry = {
   ...TOY_REGISTRY,
-  Fresh: { ...clone, name: "Fresh", makesRepository: () => true },
+  Fresh: {
+    ...clone,
+    name: "Fresh",
+    question: {
+      choices: [
+        { key: "delete", label: "Delete & Clone", personOnly: true, destructive: true },
+        { key: "use", label: "Use existing", does: "It uses the folder already there, as it is." },
+      ],
+      ask: () => Effect.succeedNone,
+    },
+  },
   Publish: { ...run, name: "Publish", effects: ["process", "push"] },
 }
 
@@ -118,7 +128,7 @@ tests:
       - block: publish
         expect: skip
       - block: fresh
-        existing_folder: use
+        answer: use
     assertions:
       - { type: file_exists, path: out.txt }
       - { type: file_not_exists, path: gone.txt }
@@ -182,7 +192,7 @@ describe("runbook_test.yml", () => {
     const { file, message } = decode(FULL)
     expect(message).toBeUndefined()
     expect(file?.tests[0]?.steps).toHaveLength(8)
-    expect(file?.tests[0]?.steps?.[7]).toEqual({ block: "fresh", existing_folder: "use" })
+    expect(file?.tests[0]?.steps?.[7]).toEqual({ block: "fresh", answer: "use" })
     expect(file?.tests[0]?.inputs?.["config.name"]).toEqual({
       fuzz: { type: "string", minLength: 3, maxLength: 9 },
     })
@@ -280,29 +290,23 @@ describe("runbook_test.yml", () => {
     ).toContain('A step for <Ask> "shown" cannot have set_outputs')
   })
 
-  it("takes existing_folder, delete or use, only for a task that makes its folder anew", () => {
+  it("takes answer, one of the choices its block's question offers, only for a task that asks one", () => {
     for (const choice of ["delete", "use"])
-      expect(
-        decode(withSteps(`- block: fresh\n  existing_folder: ${choice}`)).message,
-      ).toBeUndefined()
-    expect(decode(withSteps("- block: fresh\n  existing_folder: keep")).message).toBe(
-      'runbook_test.yml:6:9: tests[0].steps[0].existing_folder: Expected "delete" | "use", not "keep"',
+      expect(decode(withSteps(`- block: fresh\n  answer: ${choice}`)).message).toBeUndefined()
+    expect(decode(withSteps("- block: fresh\n  answer: keep")).message).toBe(
+      'runbook_test.yml:6:9: tests[0].steps[0].answer: Expected "delete" | "use", not "keep"',
     )
     // The value of the step it is written in, not the first step's.
     expect(
-      decode(
-        withSteps(
-          "- block: fresh\n  existing_folder: use\n- block: fresh\n  existing_folder: remove",
-        ),
-      ).message,
+      decode(withSteps("- block: fresh\n  answer: use\n- block: fresh\n  answer: remove")).message,
     ).toBe(
-      'runbook_test.yml:8:9: tests[0].steps[1].existing_folder: Expected "delete" | "use", not "remove"',
+      'runbook_test.yml:8:9: tests[0].steps[1].answer: Expected "delete" | "use", not "remove"',
     )
-    expect(decode(withSteps("- block: build-it\n  existing_folder: use")).message).toBe(
-      'runbook_test.yml:6:9: tests[0].steps[0].existing_folder: <Run> "build-it" never makes a folder anew, so it never asks what to do with one already there',
+    expect(decode(withSteps("- block: build-it\n  answer: use")).message).toBe(
+      'runbook_test.yml:6:9: tests[0].steps[0].answer: <Run> "build-it" asks no question, so it takes no answer',
     )
-    expect(decode(withSteps("- block: config\n  existing_folder: use")).message).toContain(
-      'A step for <Form> "config" cannot have existing_folder',
+    expect(decode(withSteps("- block: config\n  answer: use")).message).toContain(
+      'A step for <Form> "config" cannot have answer',
     )
   })
 
