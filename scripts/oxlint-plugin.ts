@@ -44,6 +44,15 @@
  * `` `runbooks-${kind}-` `` do. Command's and git's spawns name no plugin,
  * and comments are not checked.
  *
+ * git-outside-owner: no file in the packages but GitClient's implementation
+ * (gitCliClient.ts) starts git, so every git Runbooks starts gets the
+ * environment GitClient builds, its bounds, and its stops. A call starts git
+ * when its first argument is `git`, or a path ending in it, as a string or
+ * the first of an array of them: `spawn("git", args)`,
+ * `execFileSync("/usr/bin/git")`, `Bun.spawn(["git", ...args])`. Tests may
+ * run git, to set up what they check. A name built at run time is not
+ * caught.
+ *
  * no-computed-import: an `import()` in the packages names its module with a
  * plain string, which every import rule reads, and not a template literal,
  * which none does. The core and the blocks do no I/O, so their `import()`
@@ -156,6 +165,10 @@ interface Node {
   readonly init?: Node | null
   readonly left?: Node
   readonly right?: Node
+  readonly arguments?: ReadonlyArray<Node>
+  readonly elements?: ReadonlyArray<Node | null>
+  readonly expressions?: ReadonlyArray<Node>
+  readonly quasis?: ReadonlyArray<Node>
 }
 
 interface Context {
@@ -490,6 +503,53 @@ const pluginBinaryOutsideOwner = {
   },
 }
 
+/** The one file that may start git: GitClient's implementation. */
+const GIT_OWNER = "packages/core/src/domain/git/gitCliClient.ts"
+/** git as a command: its name, or a path ending in it, `.exe` or not. */
+const GIT_COMMAND = /(?:^|[\\/])git(?:\.exe)?$/i
+
+/** The string `node` is, a plain string or a template with nothing in it, or undefined. */
+function plainText(node: Node | undefined): string | undefined {
+  if (node === undefined) return undefined
+  if (node.type === "Literal") return typeof node.value === "string" ? node.value : undefined
+  if (node.type === "TemplateLiteral" && node.expressions?.length === 0) {
+    const [quasi] = node.quasis ?? []
+    const value = quasi?.value as
+      | { readonly cooked?: string | null; readonly raw: string }
+      | undefined
+    return value === undefined ? undefined : (value.cooked ?? value.raw)
+  }
+  return undefined
+}
+
+const gitOutsideOwner = {
+  meta: {
+    type: "problem",
+    docs: { description: "Only GitClient's implementation may start git" },
+    messages: {
+      started:
+        "This call starts git, `{{command}}`. Only {{owner}} starts git: ask GitClient, by one of its methods, or by `start` with an environment it built.",
+    },
+    schema: ROOT_OPTION,
+  },
+  create(context: Context) {
+    const { file } = fileOf(context)
+    if (packageOf(file) === undefined || isTest(file) || file === GIT_OWNER) return {}
+    return {
+      CallExpression: (node: Node) => {
+        const [first] = node.arguments ?? []
+        const command =
+          first?.type === "ArrayExpression"
+            ? plainText(first.elements?.[0] ?? undefined)
+            : plainText(first)
+        if (command !== undefined && GIT_COMMAND.test(command)) {
+          context.report({ node, messageId: "started", data: { command, owner: GIT_OWNER } })
+        }
+      },
+    }
+  },
+}
+
 /**
  * The packages that do no I/O of their own (the I/O rules in .oxlintrc.json),
  * so load no module chosen at run time.
@@ -719,6 +779,7 @@ export default {
     "no-node-in-block-ts": noNodeInBlockTs,
     "block-name-outside-its-folder": blockNameOutsideItsFolder,
     "plugin-binary-outside-owner": pluginBinaryOutsideOwner,
+    "git-outside-owner": gitOutsideOwner,
     "no-computed-import": noComputedImport,
     "blocks-core-imports-only-effect": blocksCoreImportsOnlyEffect,
     "no-throw-in-blocks": noThrowInBlocks,

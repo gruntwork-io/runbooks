@@ -28,6 +28,7 @@ const RULES = [
   "no-node-in-block-ts",
   "block-name-outside-its-folder",
   "plugin-binary-outside-owner",
+  "git-outside-owner",
   "no-computed-import",
   "blocks-core-imports-only-effect",
   "no-throw-in-blocks",
@@ -465,12 +466,14 @@ describe("plugin-binary-outside-owner", () => {
       "packages/platform-node/src/layers/NodeSpawner.ts": [
         'import { spawn } from "node:child_process"',
         "// runbooks-credential-aws is started by the owner, not here",
-        'export const git = (url: string) => spawn("git", ["clone", "--", url])',
         'export const command = (script: string) => spawn("bash", ["-c", script])',
         'export const workDir = "runbooks-run-"',
         'export const author = "runbooks-noreply@gruntwork.io"',
         'export const adc = "/tmp/runbooks-gcp-A7oaHl/adc.json"',
       ].join("\n"),
+      // git's owner, where git starts.
+      "packages/core/src/domain/git/gitCliClient.ts":
+        'export const git = (spawner: any, url: string) => spawner.spawn("git", ["clone", "--", url])\n',
       "src/legacy.ts": 'export const old = "runbooks-credential-aws"\n',
       "scripts/x.ts": 'export const x = "runbooks-driver-tofu"\n',
     })
@@ -489,6 +492,47 @@ describe("plugin-binary-outside-owner", () => {
     expect(output).toContain(
       "packages/core/src/plugin/transport.ts declares no `export const PluginKind = Schema.Literals([...])`",
     )
+  })
+})
+
+describe("git-outside-owner", () => {
+  const OWNER = "packages/core/src/domain/git/gitCliClient.ts"
+
+  it("reports each call that starts git, by name, path or array, anywhere in the packages but the owner", () => {
+    const found = lint({
+      "packages/app-main/src/start.ts": [
+        'import { execFileSync } from "node:child_process"',
+        'export const a = (spawner: any) => spawner.spawn("git", ["status"])',
+        'export const b = () => execFileSync("/usr/bin/git", ["--version"])',
+        "export const c = (args: string[]) => Bun.spawn([`git`, ...args])",
+        'export const d = (run: any) => run("C:\\\\Program Files\\\\Git\\\\cmd\\\\git.exe", [])',
+      ].join("\n"),
+      "blocks/git-clone/run.ts": 'export const e = (spawner: any) => spawner.spawn("git", [])\n',
+    })
+    expect(brief(found)).toEqual([
+      "git-outside-owner blocks/git-clone/run.ts:1",
+      ...[2, 3, 4, 5].map((line) => `git-outside-owner packages/app-main/src/start.ts:${line}`),
+    ])
+    expect(found[1]?.message).toBe(
+      "This call starts git, `git`. Only packages/core/src/domain/git/gitCliClient.ts starts git: ask GitClient, by one of its methods, or by `start` with an environment it built.",
+    )
+  })
+
+  it("leaves the owner, tests, other commands, git named as data, and files outside the packages alone", () => {
+    const found = lint({
+      [OWNER]: 'export const a = (spawner: any) => spawner.spawn("git", ["status"])\n',
+      "packages/platform-node/src/layers/GitCliClient.test.ts":
+        'import { execFileSync } from "node:child_process"\nexecFileSync("git", ["init"])\n',
+      "packages/core/src/domain/vcs/cli-status.ts": [
+        'export const a = (spawner: any) => spawner.spawn("gh", ["version"])',
+        'export const b = (spawner: any) => spawner.spawn("git-lfs", ["version"])',
+        'export const c = { command: "git", scope: "git" }',
+        'export const d = (say: any) => say("run git status")',
+        "export const e = (spawner: any, name: string) => spawner.spawn(`${name}`, [])",
+      ].join("\n"),
+      "scripts/x.ts": 'export const x = () => Bun.spawnSync(["git", "ls-files"])\n',
+    })
+    expect(brief(found)).toEqual([])
   })
 })
 
