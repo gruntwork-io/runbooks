@@ -381,6 +381,7 @@ Most block pages end with the block's full list of changes from earlier versions
 - A `{ block }` source in `detectCredentials` names a block that runs a script, such as a Command. One that names a sign-in block or an Inputs block is a configuration error.
 - A `defaultTab` that names no tab is a configuration error. Earlier versions opened the block's default tab.
 - In `<GoogleAuth>` and `<AzureAuth>`, a `prefix` that isn't upper-case letters, digits and `_`, ending in `_`, is a configuration error when the runbook opens. So is `<GoogleAuth>`'s `oauthClientId` without `oauthClientSecret`, and an empty `prefix` in `<AzureAuth>`.
+- Credentials that are about to expire reach no run. Five minutes before they expire, the block renews them where it can. Where it can't, it says "The login has expired or is about to", and the blocks that name it wait for it again. A run that starts before the block has moved, such as one started as the computer wakes from sleep, fails, saying so, with a link to the block. Earlier versions of `<AwsAuth>` and `<GoogleAuth>` turned the block red, but gave runs the credentials until the user signed in again, even once they had expired. See [Expiring credentials](/authoring/blocks/awsauth/#expiring-credentials).
 
 See [AwsAuth](/authoring/blocks/awsauth/), [GoogleAuth](/authoring/blocks/googleauth/) and [AzureAuth](/authoring/blocks/azureauth/).
 
