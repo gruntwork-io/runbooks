@@ -4281,7 +4281,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * Checks each done run the session took back whose block checks one, once
    * the session is trusted (`Run.awaitsCheck`): each in a fiber of its own in the
    * session's scope, apart from the step that trusted it, so a slow check
-   * holds up no other command, and closing the session stops it.
+   * holds up no other command, and closing the session stops it. Only a
+   * run a block's record still holds is checked: one its block no longer
+   * has (it ran or was reset, or a reload started it over or dropped it)
+   * would have its answer thrown away.
    */
   const checkResumed = (runner: Runner): Effect.Effect<void> =>
     Effect.suspend(() => {
@@ -5298,6 +5301,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** How many entries each store of per-block state holds (`SessionWork.reloaded`). */
   const storeSizes = (): Readonly<Record<string, number>> => ({
     records: records.size,
+    ...credentials.storeSizes(),
     savedBlocks: saved.blocks.size,
     startingOver: startingOver.size,
   })
