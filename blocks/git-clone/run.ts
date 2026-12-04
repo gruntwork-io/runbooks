@@ -36,7 +36,8 @@
  *   the run made is removed unless the run ends well: a failed, cancelled
  *   or timed-out clone, or one past a bound, leaves nothing to replace. A
  *   failed clone's folder is removed before the run fails, so a folder
- *   that can't be removed is named in the failure (`removedAfter`).
+ *   that can't be removed is named in the failure (`removedAfter`), and a
+ *   stop during that removal waits for it.
  * - A resumed session checks that the repository a done run made or took
  *   is still a checkout there (`checkResumed`), with the git a local
  *   checkout's run starts.
@@ -705,9 +706,16 @@ const clone = (
         }),
       )
       // A clone that fails is removed before the run says why, so the message can say so if not.
+      // A stop waits for the removal: once settled, the finalizer removes nothing, so a removal
+      // stopped part of the way would leave the folder, and no message would say so.
       return Stream.catch(Stream.concat(watched, done), (error) =>
         Stream.fromEffect(
-          Effect.andThen(Ref.set(settled, true), removedAfter(error, folder, input.roots.working)),
+          Effect.uninterruptible(
+            Effect.andThen(
+              Ref.set(settled, true),
+              removedAfter(error, folder, input.roots.working),
+            ),
+          ),
         ),
       )
     }),
