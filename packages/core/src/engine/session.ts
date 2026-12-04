@@ -2142,10 +2142,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /**
    * The run that finished the session, once one did
    * (`TaskBlock.finishesSession`), with whether `SessionFinished` is logged
-   * (it comes once, in the step the run finished in) and whether that the
-   * session finished is saved.
+   * (it comes once, in the step the run finished in). Each save saves that
+   * it finished, which changes nothing once the database has it
+   * (`SessionSaver.finish`).
    */
-  let finishedBy: { readonly finished: Finished; logged: boolean; saved: boolean } | undefined
+  let finishedBy: { readonly finished: Finished; logged: boolean } | undefined
   let documentView = documentViewOf(document, opening.props, texts)
   let slots = slotsOf(document)
   /** The place of the block each id names, as `slots` has them. */
@@ -2551,11 +2552,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           write(saver.trust(document.hash.combined), () => {
             record.trust = true
           })
-        const finishing = finishedBy
-        if (finishing !== undefined && !finishing.saved)
-          write(saver.finish(DateTime.toEpochMillis(finishing.finished.at)), () => {
-            finishing.saved = true
-          })
+        if (finishedBy !== undefined)
+          write(saver.finish(DateTime.toEpochMillis(finishedBy.finished.at)), () => {})
         // A name the database refuses, as one another Runbooks took, is tried
         // again each save, and leaves the session saved: it keeps the name it
         // saved, and every other part still goes in.
@@ -4749,7 +4747,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           !state.warned &&
           Option.exists(run.slot.runnable, ({ node }) => node.block.finishesSession === true)
         )
-          finishedBy = { finished: { at, block: run.slot.id }, logged: false, saved: false }
+          finishedBy = { finished: { at, block: run.slot.id }, logged: false }
         run.state = {
           _tag: "Done",
           outcome: state.warned ? "warning" : "success",
