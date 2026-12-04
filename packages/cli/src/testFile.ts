@@ -466,13 +466,32 @@ export function targetsOf(document: RunbookDocument): Map<string, Target> {
       kind: kindOf(block),
       ...(external === undefined ? {} : { external }),
       outputs,
-      takesInputs: block.class === "form" || (block.class === "task" && block.fields !== undefined),
-      makesRepository: block.class === "task" && block.makesRepository !== undefined,
+      ...asksOf(block),
     }
     targets.set(node.id, target)
     if (node.idAsWritten !== undefined) targets.set(node.idAsWritten, target)
   }
   return targets
+}
+
+/**
+ * What a test step may ask of a block by its class: `inputs` for its
+ * fields, a form's or a task's own, and `existing_folder` for a folder a
+ * task's run may make anew.
+ */
+function asksOf(block: AnyBlock): Pick<Target, "takesInputs" | "makesRepository"> {
+  switch (block.class) {
+    case "form":
+      return { takesInputs: true, makesRepository: false }
+    case "task":
+      return {
+        takesInputs: block.fields !== undefined,
+        makesRepository: block.makesRepository !== undefined,
+      }
+    case "display":
+    case "credential":
+      return { takesInputs: false, makesRepository: false }
+  }
 }
 
 const quoted = (values: ReadonlyArray<string>) => values.map((v) => `"${v}"`).join(", ")
