@@ -1,0 +1,253 @@
+diff --git a/blocks/inProcess.ts b/blocks/inProcess.ts
+index 09a3fe1586350795970bcbf59442a429f7ab3ede..457ee1d1b63630923e2fcf7f55d36714e8cc0fed 100644
+--- a/blocks/inProcess.ts
++++ b/blocks/inProcess.ts
+@@ -10,3 +10,4 @@
+  * provider-to-forms map.
+  */
+ export { GIT_IN_PROCESS as git } from "./git-auth/inProcess.ts"
++export { TOY_IN_PROCESS as toy } from "./toy-auth/inProcess.ts"
+diff --git a/blocks/index.ts b/blocks/index.ts
+index 23ef028354c977acf63f02c689895bfd5fac81ba..83d37c6f3207036c862af98be15391085d6254bc 100644
+--- a/blocks/index.ts
++++ b/blocks/index.ts
+@@ -28,3 +28,4 @@ export { prerequisites as Prerequisites } from "./prerequisites/block.ts"
+ export { showWhen as ShowWhen } from "./show-when/block.ts"
+ export { template as Template } from "./template/block.ts"
+ export { templateInline as TemplateInline } from "./template-inline/block.ts"
++export { toyAuth as ToyAuth } from "./toy-auth/block.ts"
+diff --git a/blocks/toy-auth/block.ts b/blocks/toy-auth/block.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..c9cb8f8d186e016f75672097b1a42fde50fb3ccb
+--- /dev/null
++++ b/blocks/toy-auth/block.ts
+@@ -0,0 +1,41 @@
++/**
++ * ToyAuth: the baseline gate's credential block (baseline/gate/toyBlock.ts),
++ * added in this folder, its registry line and its provider's line in
++ * blocks/inProcess.ts, then taken out again, to show that a credential
++ * block needs nothing else to run in the app, `runbooks test` and
++ * `runbooks mcp`. It names the in-process provider `toy` (./inProcess.ts),
++ * which reaches no network and holds no real credential: it takes a token
++ * from TOY_TOKEN, or one typed into its Token tab, at face value, and gives
++ * it to a block that names this one in `envFrom` as TOY_TOKEN. It has no
++ * view of its own: the credential class's view draws it.
++ */
++import { Option, Schema } from "effect"
++import { defineCredential } from "@runbooks/blocks-core/contract"
++
++export const toyAuth = defineCredential({
++  name: "ToyAuth",
++  since: "0.1.0",
++  class: "credential",
++  props: Schema.Struct({}),
++  children: { kind: "none" },
++  references: {},
++  runbookFiles: () => [],
++  provides: ["env"],
++  effects: [],
++  scope: "toy",
++  provider: "toy",
++  envNames: ["TOY_TOKEN"],
++  outputs: () => ({}),
++  request: () => ({
++    detect: [{ kind: "env", prefix: Option.none() }],
++    pins: {},
++    requirements: [],
++    settings: {},
++    methods: Option.none(),
++    defaultMethod: Option.none(),
++    methodDefaults: {},
++  }),
++  instruction: () => [
++    { kind: "text", markdown: "Set `TOY_TOKEN`, or type a token into the **Token** tab." },
++  ],
++})
+diff --git a/blocks/toy-auth/docs.mdx b/blocks/toy-auth/docs.mdx
+new file mode 100644
+index 0000000000000000000000000000000000000000..31278b275d994dc4e67451ffccb5d860d567a162
+--- /dev/null
++++ b/blocks/toy-auth/docs.mdx
+@@ -0,0 +1,29 @@
++---
++title: <ToyAuth>
++---
++
++The `<ToyAuth>` block is the baseline gate's own credential block. It is never shipped: the gate adds it, checks that the app, `runbooks test` and `runbooks mcp` run it, and takes it out again.
++
++```mdx
++<ToyAuth id="toy" title="Sign in to the toy" />
++
++<Command id="use" envFrom={["toy"]} command={`test -n "$TOY_TOKEN"`} />
++```
++
++Its provider, `toy`, runs in the app and reaches no network. It finds a token in `TOY_TOKEN`, or takes one typed into its **Token** tab, as it is. A block that names it in `envFrom` gets the token as `TOY_TOKEN`.
++
++## Props
++
++{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
++
++| Prop | Type | Required | Default | Shown | Description |
++| --- | --- | --- | --- | --- | --- |
++| `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
++| `title` | `string` | No |  | Yes | The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`. |
++| `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
++| `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
++| `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
++
++**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
++
++{/* End of the props table. */}
+diff --git a/blocks/toy-auth/inProcess.ts b/blocks/toy-auth/inProcess.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..279db94b76c1c330d8165a29dfe521f625a15874
+--- /dev/null
++++ b/blocks/toy-auth/inProcess.ts
+@@ -0,0 +1,103 @@
++/**
++ * ToyAuth's `toy` provider, served in process (`blocks/inProcess.ts`). It
++ * reaches no network and holds no real credential, so its live form and
++ * its face-value form are one: it finds a token in TOY_TOKEN, or in a
++ * block's values under that name, or takes one typed into its Token
++ * method, at face value, and gives it to a run as TOY_TOKEN.
++ */
++import { Effect, Option, type Redacted, Ref, Stream } from "effect"
++import { CredentialError } from "@runbooks/blocks-core/contract"
++import type { InProcessForms, InProcessProvider } from "@runbooks/core/credential/inProcess"
++import type { CredentialProvider, Identity } from "@runbooks/core/credential/provider"
++
++/** The variable it reads and the run gets. */
++const NAME = "TOY_TOKEN"
++
++/** Who a toy token signs in as, by the method or source that found it. */
++const identityBy = (method: string): Identity => ({
++  principal: "toy",
++  kind: "user",
++  method,
++  targets: {},
++})
++
++const notSignedIn = new CredentialError({ kind: "notSignedIn", message: "Not signed in." })
++
++const toyProvider: InProcessProvider = (config) =>
++  Effect.gen(function* () {
++    const token = yield* Ref.make(Option.none<Redacted.Redacted<string>>())
++    const found = (value: Redacted.Redacted<string>, method: string, source: string) =>
++      Ref.set(token, Option.some(value)).pipe(
++        Effect.as(Option.some({ identity: identityBy(method), source })),
++      )
++    const provider: CredentialProvider = {
++      describe: Effect.succeed({
++        methods: [
++          {
++            name: "token",
++            label: "Token",
++            fields: [{ name: "token", label: "Token", required: true, secret: true }],
++          },
++        ],
++        levels: [],
++        sources: [],
++        requirements: [],
++        names: [NAME],
++      }),
++      detect: (sources) =>
++        Effect.gen(function* () {
++          for (const source of sources) {
++            const value =
++              source.kind === "env"
++                ? config.environment.get(`${Option.getOrElse(source.prefix, () => "")}${NAME}`)
++                : source.kind === "values"
++                  ? source.values[NAME]?.value
++                  : undefined
++            if (value !== undefined)
++              return yield* found(value, "token", source.kind === "values" ? source.from : "env")
++          }
++          return Option.none()
++        }),
++      signIn: (method, fields) => {
++        const typed = fields["token"]
++        return method !== "token" || typed === undefined
++          ? Stream.fail(
++              new CredentialError({
++                kind: "invalidParams",
++                message: "Sign in with the Token method, and type a token.",
++              }),
++            )
++          : Stream.fromEffect(
++              Ref.set(token, Option.some(typed)).pipe(
++                Effect.as({ _tag: "SignedIn", identity: identityBy("token") } as const),
++              ),
++            )
++      },
++      targets: () => Effect.succeed([]),
++      select: () =>
++        Ref.get(token).pipe(
++          Effect.flatMap((held) =>
++            Option.isSome(held) ? Effect.succeed(identityBy("token")) : Effect.fail(notSignedIn),
++          ),
++        ),
++      env: Ref.get(token).pipe(
++        Effect.flatMap((held) =>
++          Option.isSome(held)
++            ? Effect.succeed({
++                values: [
++                  { name: NAME, value: held.value, sensitive: true, to: ["env"], file: false },
++                ],
++                expiresAt: Option.none(),
++              })
++            : Effect.fail(notSignedIn),
++        ),
++      ),
++      signOut: Ref.set(token, Option.none()),
++    }
++    return provider
++  })
++
++export const TOY_IN_PROCESS = {
++  live: Effect.succeed(toyProvider),
++  faceValue: Effect.succeed(toyProvider),
++} satisfies InProcessForms<never>
+diff --git a/blocks/toy-auth/testdata/signs-in/runbook.mdx b/blocks/toy-auth/testdata/signs-in/runbook.mdx
+new file mode 100644
+index 0000000000000000000000000000000000000000..2f3b1f62159a667cb0fb04cf99b276c69e1da6ea
+--- /dev/null
++++ b/blocks/toy-auth/testdata/signs-in/runbook.mdx
+@@ -0,0 +1,11 @@
++# ToyAuth
++
++The baseline gate's credential block. `use` waits for `toy` to sign in, and gets its token through `envFrom`. Its script spells the token in two pieces, so the token itself is nowhere in this runbook.
++
++<ToyAuth id="toy" title="Sign in to the toy" />
++
++<Command
++  id="use"
++  envFrom={["toy"]}
++  command={`test "$TOY_TOKEN" = "toy-""token-0001" || exit 7`}
++/>
+diff --git a/blocks/toy-auth/testdata/signs-in/runbook_test.yml b/blocks/toy-auth/testdata/signs-in/runbook_test.yml
+new file mode 100644
+index 0000000000000000000000000000000000000000..8720a0e58b42b7f0e7fd9f55a7603e7570e8a04e
+--- /dev/null
++++ b/blocks/toy-auth/testdata/signs-in/runbook_test.yml
+@@ -0,0 +1,21 @@
++version: 1
++
++settings:
++  timeout: 1m
++  use_temp_working_dir: true
++
++tests:
++  - name: signs in
++    env:
++      TOY_TOKEN: toy-token-0001
++    steps:
++      - block: toy
++        expect: success
++      - block: use
++        expect: success
++  - name: nothing to find
++    steps:
++      - block: toy
++        expect: skip
++      - block: use
++        expect: blocked
