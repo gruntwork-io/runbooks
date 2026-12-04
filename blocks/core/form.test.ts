@@ -144,9 +144,15 @@ describe("Field", () => {
     expect(strict(Field, { ...COMMON, type: "list", items: choices })).toBe("decoded")
     expect(strict(Field, { ...COMMON, type: "list", items: tuple })).toBe("decoded")
     expect(strict(Field, { ...COMMON, type: "list" })).toBe("decoded")
-    expect(strict(Field, { ...COMMON, type: "list", items: { ...choices, ...tuple } })).not.toBe(
-      "decoded",
-    )
+    // Each tag refuses the other's key: options with a schema, and a tuple with options.
+    const both = [
+      { ...choices, schema: tuple.schema },
+      { ...tuple, options: choices.options },
+    ]
+    expect(both.map((items) => strict(Field, { ...COMMON, type: "list", items }))).toEqual([
+      expect.stringContaining("schema"),
+      expect.stringContaining("options"),
+    ])
   })
 })
 
