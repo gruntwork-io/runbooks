@@ -98,13 +98,13 @@ const RUNS_FOR_REAL =
  * each.
  */
 const TAGGED_RESULT = "The result's `_tag` says what happened; the output schema lists each."
-/** What a run that meets the folder it makes already there answers, wherever the tools are served. */
-const EXISTING_FOLDER =
-  "ExistingFolder means the folder the run makes is already there, and nothing ran: the block asks (get_block's `existingFolder`, its `path`) to delete it and run, use it, or cancel."
+/** What a run that meets its block's question answers, wherever the tools are served, for any block. */
+const QUESTION =
+  "Asked means the block asks a question before its run, and nothing ran: get_block's `question` says what it is about (`subject`), its heading and message, and its `choices`, each a `key` and `label` with what it `does`, or `personOnly`."
 
 /** How an answer to that question is taken, wherever the tools are served. */
-const EXISTING_FOLDER_ANSWER =
-  "An answer whose `path` is not the folder the block asks about now is not taken: the block asks again, or the run is Refused ExistingFolderGone. `ahead: true` in place of `path` answers ahead, for whatever folder the run meets, with no question: it skips the question and its checks, so send it only as your own explicit answer for any folder there. Only the person deletes a folder: an agent's `delete` is Forbidden."
+const QUESTION_ANSWER =
+  "An answer whose `subject` is not what the block asks about now is not taken: the block asks again, or the run is Refused QuestionGone. `ahead: true` in place of `subject` answers ahead, for whatever the run meets, with no question: it skips the question and its checks, so send it only as your own explicit answer to any question the block may ask. Only the person gives a `personOnly` choice: yours is Forbidden. A choice the block doesn't offer is Refused NotOffered."
 
 /** What the tools say of who answers what a call asks, where they are served. */
 const WORDS: {
@@ -115,8 +115,8 @@ const WORDS: {
     readonly credentialWaits: string
     /** What AwaitingApproval means, or that none is asked. */
     readonly awaitingApproval: string
-    /** Who answers a question about a folder already there, and how. */
-    readonly existingFolder: string
+    /** Who answers a block's question, and how. */
+    readonly question: string
     /** What wait_for_block waits for of that question, after its own words: nothing more, or that no one answers. */
     readonly heldQuestion: string
   }
@@ -127,8 +127,8 @@ const WORDS: {
     credentialWaits: ", so an agent's may await the person's approval.",
     awaitingApproval:
       "AwaitingApproval means the person approves or denies it in the window: follow with wait_for_block, or read_events for its ApprovalResolved.",
-    existingFolder:
-      'The person may answer in the window: follow with wait_for_block. Or answer it yourself: run it again with `existingFolder: { choice: "use", path }`, to use the folder as it is, or withdraw the question with cancel_block.',
+    question:
+      "The person may answer in the window: follow with wait_for_block. Or answer it yourself: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or withdraw the question with cancel_block.",
     heldQuestion: "",
   },
   headless: {
@@ -137,10 +137,10 @@ const WORDS: {
     credentialWaits: ".",
     awaitingApproval:
       "No window is open, so nothing awaits the person's approval: `confirmAgentRuns` is off, and what you ask starts at once.",
-    existingFolder:
-      'No window is open to answer, so you do: run it again with `existingFolder: { choice: "use", path }`, the folder the block asks about, to use it as it is, or choose another local path, or withdraw the question with cancel_block.',
+    question:
+      "No window is open to answer, so you do: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or change the values that led to it, or withdraw the question with cancel_block.",
     heldQuestion:
-      " No window is open to answer a block's question about a folder already there, so don't wait for an answer: give one with run_block, or withdraw the question with cancel_block.",
+      " No window is open to answer a block's question, so don't wait for an answer: give one with run_block, or withdraw the question with cancel_block.",
   },
 }
 
@@ -218,28 +218,28 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
     RunBlock: {
       name: "run_block",
       title: "Run a block",
-      description: `Runs a task, or submits a form: the block's main button. ${TAGGED_RESULT} A Refused result's \`reason\` says why, and what to do first. ${words.awaitingApproval} ${EXISTING_FOLDER} ${words.existingFolder} ${EXISTING_FOLDER_ANSWER} ${RUNS_FOR_REAL}`,
+      description: `Runs a task, or submits a form: the block's main button. ${TAGGED_RESULT} A Refused result's \`reason\` says why, and what to do first. ${words.awaitingApproval} ${QUESTION} ${words.question} ${QUESTION_ANSWER} ${RUNS_FOR_REAL}`,
       hints: RUNS,
     },
     CancelBlock: {
       name: "cancel_block",
       title: "Stop a block",
       description:
-        "Stops a task's run, and answers once it has ended, or withdraws a run that awaits approval, or the block's question about an existing folder (`existingFolder`), leaving the block as it was. With `existingFolder`, the folder that question names, it withdraws that question only, and nothing else: `notAsked` when the block no longer asks it, as once the person answered it.",
+        "Stops a task's run, and answers once it has ended, or withdraws a run that awaits approval, or the question the block asks before its run (`question`), leaving the block as it was. With `subject`, what that question is about, it withdraws that question only, and nothing else: `notAsked` when the block no longer asks it, as once the person answered it.",
       hints: ENTER,
     },
     ResetBlock: {
       name: "reset_block",
       title: "Reset a block",
       description:
-        "Puts a block back to idle: withdraws its outputs, a run that awaits approval, and its question about an existing folder.",
+        "Puts a block back to idle: withdraws its outputs, a run that awaits approval, and the question it asks before its run.",
       hints: ENTER,
     },
     WaitForBlock: {
       name: "wait_for_block",
       title: "Wait for a block",
       description:
-        "Waits until a block is neither running, awaiting approval, nor waiting for the person to say what to do with an existing folder, or `timeoutMillis` pass (at most 120000, 30000 if not given), then returns it as get_block does, with `timedOut`. Call it again while `timedOut` is true, with `logOffset` past the lines you have." +
+        "Waits until a block is neither running, awaiting approval, nor waiting for an answer to its question, or `timeoutMillis` pass (at most 120000, 30000 if not given), then returns it as get_block does, with `timedOut`. Call it again while `timedOut` is true, with `logOffset` past the lines you have." +
         words.heldQuestion,
       hints: READ,
     },
