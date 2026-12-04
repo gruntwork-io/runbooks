@@ -1761,7 +1761,9 @@ export type ShownView = typeof ShownView.Type
 /**
  * A file of a runbook the person chose to trust until it changed, which
  * changed since: by its path relative to the runbook's folder, the
- * runbook itself by its file name.
+ * runbook itself by its file name. A non-empty list names its element
+ * twice, so it carries an identifier: a JSON Schema of a session's trust
+ * holds it once, in its `$defs`.
  */
 export const TrustChange = Schema.Struct({
   /**
@@ -1773,7 +1775,7 @@ export const TrustChange = Schema.Struct({
   path: Schema.NonEmptyString.check(Schema.isMaxLength(LIMITS.maxTrustChangePathChars)),
   /** Named by a block now and not then, changed, or named then and not now. */
   change: Schema.Literals(["added", "changed", "removed"]),
-})
+}).annotate({ identifier: "TrustChange" })
 export type TrustChange = typeof TrustChange.Type
 
 /** What changed in a runbook since the person chose to trust it until it changed. */
