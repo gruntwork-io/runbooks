@@ -666,6 +666,10 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     expect(refused).not.toContain("is the gate's own")
     expect(bytesOf(root)).toEqual(before)
     expect(existsSync(path.join(root, FOLDER))).toBe(false)
+    // With a file of the toy's folder in the tree too, the patch is still the cause.
+    mkdirSync(path.join(root, FOLDER))
+    writeFileSync(path.join(root, FOLDER, "block.ts"), "export const mine = 1\n")
+    expect(putToyIn(root, { ...TASK_TOY, patch: corrupt })).toStartWith("toy.patch does not apply")
   })
 
   it("refuses the toy's folder with a file its patch does not add beside the toy's own, and keeps it", () => {

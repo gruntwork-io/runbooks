@@ -667,14 +667,21 @@ export function toyIn(root: string, toy: Placed): boolean {
 /**
  * Adds `toy` to the tree under `root`: its folder from its patch, and each
  * registry line at the end of its file. Says why not, or undefined once it
- * is in.
+ * is in: the tree holds files in its folder, or its patch is not one git
+ * can read, quoting git.
  */
 export function addToy(root: string, toy: Placed): string | undefined {
   const applied = gitIn(root, "apply", includeOf(toy), toy.patch)
-  // The toy's folder is the gate's: a block of the tree's own there fails
-  // here, so no line of the registry's can be the toy's but one the gate wrote.
-  if (applied.exitCode !== 0)
-    return `${toy.folder} is the gate's own, and the tree holds files there that ${path.basename(toy.patch)} does not add as they are. If a run left them, \`rm -rf ${toy.folder}\` removes them.\n${applied.stderr.toString()}`
+  if (applied.exitCode !== 0) {
+    const patch = path.relative(root, toy.patch)
+    const said = applied.stderr.toString().trim()
+    const readable = gitIn(root, "apply", "--numstat", toy.patch).exitCode === 0
+    // The toy's folder is the gate's: a block of the tree's own there fails
+    // here, so no line of the registry's can be the toy's but one the gate wrote.
+    return readable
+      ? `${toy.folder} is the gate's own, and the tree holds files there that ${patch} does not add as they are. If a run left them, \`rm -rf ${toy.folder}\` removes them.\n${said}`
+      : `${patch} does not apply: ${said}`
+  }
   for (const { file, line } of toy.lines)
     rewrite(path.join(root, file), (text) => withLine(text, line))
   return undefined
