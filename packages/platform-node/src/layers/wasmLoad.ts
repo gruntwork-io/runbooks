@@ -1,8 +1,6 @@
 /**
- * Loading the vendored boilerplate WASM, in the thread that calls it: the
- * main thread for the bundle renders (`nodeWasmRuntime`), and a worker of
- * its own for a single template's render (wasmWorker.ts). The folder must
- * contain:
+ * Loading the vendored boilerplate WASM in the worker that renders a
+ * template (wasmWorker.ts). The folder must contain:
  *   - wasm_exec.js                (Go's WASM runtime glue, sets globalThis.Go)
  *   - boilerplate-full.wasm.br    (brotli-compressed full build)
  */
@@ -39,14 +37,6 @@ export interface BoilerplateWasm {
  * remain valid for the lifetime of the runtime.
  */
 export interface BoilerplateExports {
-  boilerplateRenderFiles(bundleJSON: string, pathsJSON: string, varsJSON: string): string | Error
-  boilerplatePrepareBundle(bundleJSON: string): string | Error
-  boilerplateRenderFilesWithHandle(
-    handle: string,
-    pathsJSON: string,
-    varsJSON: string,
-  ): string | Error
-  boilerplateReleaseBundle(handle: string): void
   /** Undefined once Go's program has stopped during a call, as it does when it runs out of memory. */
   boilerplateRenderTemplate(templateStr: string, varsJSON: string): string | Error | undefined
   /** The bytes of the module's linear memory now: what Go's heap holds, which never shrinks. */
@@ -250,26 +240,15 @@ export async function loadWasm(
   await Promise.resolve()
 
   const g = globalThis as Partial<BoilerplateExports>
-  if (
-    typeof g.boilerplateRenderFiles !== "function" ||
-    typeof g.boilerplatePrepareBundle !== "function" ||
-    typeof g.boilerplateRenderFilesWithHandle !== "function" ||
-    typeof g.boilerplateReleaseBundle !== "function" ||
-    typeof g.boilerplateRenderTemplate !== "function"
-  ) {
+  if (typeof g.boilerplateRenderTemplate !== "function") {
     throw new Error(
-      "boilerplate WASM loaded but expected exports are not on globalThis. " +
-        "This usually means a lite WASM build was loaded instead of the full build, " +
-        "or the build is older than the prepared-bundle handler family.",
+      "boilerplate WASM loaded but boilerplateRenderTemplate is not on globalThis. " +
+        "This usually means a lite WASM build was loaded instead of the full build.",
     )
   }
 
   const memory = instance.exports["mem"]
   return {
-    boilerplateRenderFiles: g.boilerplateRenderFiles.bind(globalThis),
-    boilerplatePrepareBundle: g.boilerplatePrepareBundle.bind(globalThis),
-    boilerplateRenderFilesWithHandle: g.boilerplateRenderFilesWithHandle.bind(globalThis),
-    boilerplateReleaseBundle: g.boilerplateReleaseBundle.bind(globalThis),
     boilerplateRenderTemplate: g.boilerplateRenderTemplate.bind(globalThis),
     memoryBytes: () => (memory instanceof WebAssembly.Memory ? memory.buffer.byteLength : 0),
   }

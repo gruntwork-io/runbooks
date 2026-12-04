@@ -26,9 +26,8 @@ import { withGitConfig } from "./url.ts"
  *    git refuses it by default, and a repository's config can allow it.
  *
  * An older git ignores some or all of this without a word, so code that points
- * git at a directory the user has not chosen yet checks the version first
- * (inspectLocalRepo), and does the bare-repository check itself on a git that
- * ignores `safe.bareRepository`.
+ * git at a directory the user has not chosen yet checks the version first,
+ * and refuses a git older than SAFE_BARE_REPOSITORY_GIT_VERSION.
  */
 const UNTRUSTED_REPO_CONFIG = [
   ["core.fsmonitor", "false"],
@@ -37,16 +36,10 @@ const UNTRUSTED_REPO_CONFIG = [
 ] as const
 
 /**
- * The oldest git that takes command-scope config from the environment
- * (GIT_CONFIG_COUNT), so it honours `core.fsmonitor=false`. A git older than
- * this can't be pointed at an untrusted directory at all.
- */
-export const MIN_UNTRUSTED_REPO_GIT_VERSION = "2.31"
-
-/**
- * The oldest git that honours `safe.bareRepository`. For a git between
- * MIN_UNTRUSTED_REPO_GIT_VERSION and this one, inspectLocalRepo does git's
- * bare-repository discovery check itself before running git in the directory.
+ * The oldest git that honours `safe.bareRepository`, and so the oldest that
+ * may look at a directory the user has not chosen yet. It also takes
+ * command-scope config from the environment (GIT_CONFIG_COUNT, since 2.31),
+ * so it honours `core.fsmonitor=false`.
  */
 export const SAFE_BARE_REPOSITORY_GIT_VERSION = "2.38"
 

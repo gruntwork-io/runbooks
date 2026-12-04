@@ -53,14 +53,6 @@ const isSetEnvVar = (value: string | undefined): value is string =>
   value !== undefined && value.trim().length > 0
 
 /**
- * OFFLINE check: whether any of glab's token env vars is set (blank counts as
- * unset). Truthiness, not ??: an empty GITLAB_TOKEN must not hide a real
- * GITLAB_ACCESS_TOKEN.
- */
-export const hasEnvToken = (env: Record<string, string | undefined>): boolean =>
-  GITLAB_TOKEN_ENV_VARS.some((envVar) => isSetEnvVar(env[envVar]))
-
-/**
  * Child-env hygiene for every glab spawn: strip the ambient token vars
  * (they override per-host reads INSIDE glab, so leaving them would echo the
  * env source — and could leak an env token to the wrong host); kill update
@@ -147,7 +139,7 @@ export const detectEnvCredentials = (prefix?: string) =>
 
     for (const envVar of envVars) {
       const token = yield* env.get(envVar)
-      // Blank counts as unset (as in glab and hasEnvToken): an empty
+      // Blank counts as unset (as in glab): an empty
       // GITLAB_TOKEN must not hide a real GITLAB_ACCESS_TOKEN.
       if (isSetEnvVar(token)) {
         return { token, envVar } satisfies GitLabEnvCredential
