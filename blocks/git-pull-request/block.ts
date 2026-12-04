@@ -23,6 +23,7 @@ import {
   defineTask,
   inlineCode,
   type Instruction,
+  type ReferencedBy,
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
 import type { FormSpec } from "@runbooks/blocks-core/form"
@@ -117,6 +118,15 @@ export const GitPullRequestProps = Schema.Struct({
   ),
 )
 export type GitPullRequestProps = typeof GitPullRequestProps.Type
+
+/**
+ * The props that name another block: `repository`, the repository the
+ * request is opened from, and `gitAuthId`, the git credential it sends.
+ */
+const references = { repository: "repository", gitAuthId: "git-credential" } as const
+
+/** What GitPullRequest's run gets of the blocks its props name, as `defineTask` gives it. */
+export type GitPullRequestReferenced = ReferencedBy<GitPullRequestProps, typeof references>
 
 /** What each field has unless it says otherwise. */
 const field = (name: string, description: string) => ({
@@ -254,7 +264,7 @@ export const gitPullRequest = defineTask({
   class: "task",
   props: GitPullRequestProps,
   children: { kind: "none" },
-  references: { repository: "repository", gitAuthId: "git-credential" },
+  references,
   runbookFiles: () => [],
   provides: ["run"],
   effects: ["process", "network", "repository", "push"],

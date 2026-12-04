@@ -5,7 +5,7 @@ import * as nodeOs from "node:os"
 import * as nodePath from "node:path"
 import { Deferred, Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { BlockId, defineTask, type TaskInput, TaskFailed } from "@runbooks/blocks-core/contract"
+import { BlockId, defineTask, TaskFailed } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { registryProblems } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
@@ -65,9 +65,7 @@ const reads = defineTask({
   outputs: () => ({}),
   paths: () => ({}),
   run: (_p, input) =>
-    Stream.fromEffectDrain(
-      Effect.sync(() => branchesRead.push(Option.flatMap(input.repository, (ref) => ref.branch))),
-    ),
+    Stream.fromEffectDrain(Effect.sync(() => branchesRead.push(input.repository.branch))),
   instruction: () => [],
 })
 
@@ -1733,13 +1731,11 @@ describe("a clone", () => {
   it("never deletes a folder already there without the person's choice: a run told nothing fails, saying how to choose", async () => {
     const fs = testFileSystem({ "/work/s/infra/old.txt": "old" }, ["/work/s", "/work/s/infra"])
     const git = fakeGit(fs, REMOTE)
-    const input: TaskInput<"clone", "delete" | "use"> = {
+    const input: Parameters<typeof runGitClone>[0] = {
       env: {},
       cwd: "/work/s",
       roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
       paths: { clone: "/work/s/infra" },
-      repository: Option.none(),
-      gitCredential: Option.none(),
       values: new Map([["gitUrl", Redacted.make<FieldValue>(REPO_URL)]]),
       outputs: new Map(),
       files: new Map(),
@@ -3334,16 +3330,14 @@ describe("the token a clone sends", () => {
   ) => {
     const fs = testFileSystem({}, ["/work/s"])
     const git = fakeGit(fs, { remotes: { [url]: {} } })
-    const input: TaskInput<"clone", "delete" | "use"> = {
+    const input: Parameters<typeof runGitClone>[0] = {
       env: Object.fromEntries(Object.entries(env).map(([k, v]) => [k, Redacted.make(v)])),
       cwd: "/work/s",
       roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
       paths: { clone: "/work/s/infra" },
-      repository: Option.none(),
-      gitCredential:
-        credential === undefined
-          ? Option.none()
-          : Option.some({ block: blockId("git"), ...credential, token: Redacted.make(TOKEN) }),
+      ...(credential === undefined
+        ? {}
+        : { gitCredential: { block: blockId("git"), ...credential, token: Redacted.make(TOKEN) } }),
       values: new Map([["gitUrl", Redacted.make<FieldValue>(url)]]),
       outputs: new Map(),
       files: new Map(),

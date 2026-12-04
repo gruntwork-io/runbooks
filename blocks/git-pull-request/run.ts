@@ -69,7 +69,7 @@ import { SystemTrust, type SystemTrustShape } from "@runbooks/core/services/Syst
 import { GitClient, type StatusEntry } from "@runbooks/core/services/GitClient"
 import type { GitHubClient } from "@runbooks/core/services/GitHubClient"
 import type { GitLabClient } from "@runbooks/core/services/GitLabClient"
-import type { GitPullRequestProps } from "./block.ts"
+import type { GitPullRequestProps, GitPullRequestReferenced } from "./block.ts"
 import { branchProblem } from "./branch.ts"
 import {
   bodyOf,
@@ -115,6 +115,8 @@ type Event = TaskEvent<OutputKey>
  * none gets the run's variables, a provider's token among them.
  */
 type RunServices = GitClient | GitHubClient | GitLabClient | FileSystem
+/** What a run gets: the repository `repository` names, and the git credential `gitAuthId` names. */
+type PullRequestInput = TaskInput<never, string, GitPullRequestReferenced>
 
 /** The commit message a run uses when the form leaves it empty. */
 export const DEFAULT_COMMIT_MESSAGE = "Changes from runbook"
@@ -176,9 +178,9 @@ interface Credential {
  * else the provider of the git credential it names; else the one provider
  * whose token the run's variables hold.
  */
-const providerOf = (p: GitPullRequestProps, input: TaskInput) => {
+const providerOf = (p: GitPullRequestProps, input: PullRequestInput) => {
   if (p.provider !== undefined) return Effect.succeed<Provider>(p.provider)
-  const named = Option.getOrUndefined(input.gitCredential)?.provider
+  const named = input.gitCredential?.provider
   if (named === "github" || named === "gitlab") return Effect.succeed<Provider>(named)
   const github = variable(input.env, TOKEN_VARIABLES.github.token) !== ""
   const gitlab = variable(input.env, TOKEN_VARIABLES.gitlab.token) !== ""
@@ -203,9 +205,9 @@ const providerName = (provider: string): string =>
  * passed over for the variable: the author named that login for this
  * block, and a token of another provider's would go unremarked.
  */
-const credentialOf = (provider: Provider, input: TaskInput) =>
+const credentialOf = (provider: Provider, input: PullRequestInput) =>
   Effect.gen(function* () {
-    const named = Option.getOrUndefined(input.gitCredential)
+    const named = input.gitCredential
     if (named !== undefined) {
       const { name } = TOKEN_VARIABLES[provider]
       if (named.provider !== provider)
@@ -247,7 +249,7 @@ const credentialOf = (provider: Provider, input: TaskInput) =>
  * origin is plain http, names no host, or is on another host than the one
  * the token is for. The provider decides which token, never origin's name.
  */
-const boundCredential = (provider: Provider, input: TaskInput, remoteUrl: string) =>
+const boundCredential = (provider: Provider, input: PullRequestInput, remoteUrl: string) =>
   Effect.gen(function* () {
     const { name, token, host } = TOKEN_VARIABLES[provider]
     const noun = NOUN[provider].lower
@@ -451,9 +453,13 @@ const notAdopted = (
 }
 
 /** The run, given a sink for its progress lines: the events it ends with. */
-const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: string) => void) =>
+const pullRequest = (
+  p: GitPullRequestProps,
+  input: PullRequestInput,
+  say: (line: string) => void,
+) =>
   Effect.gen(function* () {
-    const repository = Option.getOrUndefined(input.repository)
+    const { repository } = input
     if (repository === undefined)
       return yield* failed(
         "This block names no repository: name the block that clones it in `repository`.",
@@ -615,7 +621,7 @@ const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: strin
 /** The run: its progress lines as they come, then its outputs or its warning. */
 export const runPullRequest = (
   p: GitPullRequestProps,
-  input: TaskInput,
+  input: PullRequestInput,
 ): Stream.Stream<Event, TaskError, RunServices> =>
   Stream.callback<Event, TaskError, RunServices>((queue) =>
     pullRequest(p, input, (line) => {

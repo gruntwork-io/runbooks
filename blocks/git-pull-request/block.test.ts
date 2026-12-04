@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Deferred, Effect, Exit, Layer, Option, Redacted, Schema, Stream } from "effect"
-import { BlockId, labelsOf, type TaskInput } from "@runbooks/blocks-core/contract"
+import { BlockId, labelsOf } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import { registryProblems } from "@runbooks/blocks-core/registry"
 import { configErrors } from "@runbooks/core/document/document"
@@ -636,26 +636,27 @@ const run = async (
   const spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
   const fs = testFileSystem(world.files ?? {}, [REPO, `${REPO}/.git`], world.links ?? {})
   const env = { GITHUB_TOKEN: GITHUB, ...options.env }
-  const input: TaskInput = {
+  const input: Parameters<typeof runPullRequest>[1] = {
     env: Object.fromEntries(Object.entries(env).map(([k, v]) => [k, Redacted.make(v)])),
     cwd: REPO,
     roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
     paths: {},
-    repository: Option.some({
+    repository: {
       block: blockId("infra"),
       path: REPO,
       remoteUrl: Option.none(),
       branch: Option.fromUndefinedOr(repo.checkedOut),
-    }),
-    gitCredential:
-      options.credential === undefined
-        ? Option.none()
-        : Option.some({
+    },
+    ...(options.credential === undefined
+      ? {}
+      : {
+          gitCredential: {
             block: blockId("signin"),
             provider: options.credential.provider,
             host: options.credential.host,
             token: Redacted.make(options.credential.token),
-          }),
+          },
+        }),
     values: new Map(
       Object.entries({ PRTitle: "Add the VPC", ...options.values }).map(([k, v]) => [
         k,
