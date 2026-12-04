@@ -122,6 +122,47 @@ test.describe("the trust prompt", () => {
     ).not.toBeChecked()
   })
 
+  test("forgets a runbook trusted until it changes from the command palette: the open session stays trusted, and the next launch asks", async ({
+    launch,
+  }, testInfo) => {
+    const folder = testInfo.outputPath("runbook")
+    fs.mkdirSync(folder, { recursive: true })
+    fs.writeFileSync(
+      path.join(folder, "runbook.mdx"),
+      '# Deploy\n\n<Command id="deploy" title="Deploy" path="deploy.sh" />\n',
+    )
+    fs.writeFileSync(path.join(folder, "deploy.sh"), "echo deploy\n")
+
+    const first = await launch({ args: [folder] })
+    await expectCleanRunbook(first.page)
+    const prompt = first.page.getByRole("region", { name: "Trust this runbook" })
+    await prompt.getByRole("checkbox", { name: "Trust this runbook until it changes" }).check()
+    await prompt.getByRole("button", { name: "I trust this runbook" }).click()
+    await expect(prompt).toHaveCount(0)
+
+    const palette = first.page.getByRole("dialog", { name: "Command Palette" })
+    const forget = palette.getByRole("option", {
+      name: /Forget trust in this runbook and its saved sessions/,
+    })
+    await first.page.keyboard.press("ControlOrMeta+k")
+    await expect(palette.getByRole("combobox")).toBeFocused()
+    await forget.click()
+    await expect(palette).toHaveCount(0)
+    // The open session stays trusted, its trust no longer remembered: the palette no longer offers to forget it.
+    const block = first.page.getByRole("region", { name: "<Command> block" })
+    await expect(block.getByRole("button", { name: "Run" })).toBeVisible()
+    await first.page.keyboard.press("ControlOrMeta+k")
+    await expect(palette.getByRole("combobox")).toBeFocused()
+    await first.page.keyboard.type("Forget trust")
+    await expect(forget).toHaveCount(0)
+    await first.app.close()
+
+    const { page } = await launch({ args: [folder] })
+    const asked = page.getByRole("region", { name: "Trust this runbook" })
+    await expect(asked.getByRole("button", { name: "I trust this runbook" })).toBeVisible()
+    await expect(asked).not.toContainText("You chose to trust this runbook")
+  })
+
   test("is not shown in instruction mode, where nothing runs", async ({ launch }) => {
     const { page } = await launch({ args: [runbook("walk")], settings: { instructionMode: true } })
     // The instruction comes with the block's first read, and the session's trust with it.
