@@ -63,6 +63,20 @@ describe("TemplateInline's view", () => {
     ])
   })
 
+  it("in instruction mode, marks each invisible character in the template it draws as written, as the engine marks a rendered file's", () => {
+    const html = renderToStaticMarkup(
+      <TemplateInlineView
+        props={{ template: "user: admin\u202e # nimda\nport: 8\u200b0\ttag: a\u{E0041}" }}
+        instructionMode
+      />,
+    )
+    expect(linesOf(html)).toEqual([
+      [1, "user: admin[U+202E] # nimda"],
+      [2, "port: 8[U+200B]0\ttag: a[U+E0041]"],
+    ])
+    expect(html).not.toMatch(/[\u202e\u200b]|\u{E0041}/u)
+  })
+
   it("in instruction mode, draws the file the engine rendered for a session trusted before", () => {
     const html = renderToStaticMarkup(
       <TemplateInlineView

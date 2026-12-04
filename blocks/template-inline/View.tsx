@@ -7,7 +7,8 @@
  *
  * - before trust, nothing is rendered: the box says so. Instruction mode
  *   asks for no trust, so there it says the file renders only in a
- *   session trusted before, and draws the template as written;
+ *   session trusted before, and draws the template as written, each
+ *   invisible character marked as the engine marks a rendered file's;
  * - waiting, it says what for, each block a link to it (`blockers`);
  * - rendering, and failed, with the template's error, the boxes today's
  *   app shows;
@@ -21,6 +22,7 @@
  * template, to draw as written in instruction mode.
  */
 import type { ReactNode } from "react"
+import { markedInvisible } from "@runbooks/core/document/invisible"
 import { LIMITS, type ViewDataDecoded } from "@runbooks/core/protocol"
 import { type DisplayProps, MAX_PREVIEW_CHARS, type RenderedFile } from "./block.ts"
 
@@ -197,7 +199,12 @@ function Rendered({ preview }: { readonly preview: RenderedFile }) {
   }
 }
 
-/** Before trust: what to do to see the file, or in instruction mode, which asks for no trust, its template. */
+/**
+ * Before trust: what to do to see the file, or in instruction mode, which
+ * asks for no trust, its template, each invisible character marked
+ * (`markedInvisible`), as `shownPreview` marks a rendered file's: the
+ * runbook is not trusted, and U+202E would reorder what a line reads.
+ */
 function Untrusted({
   template,
   instructionMode,
@@ -212,7 +219,7 @@ function Untrusted({
         Instruction mode renders this file only in a session you trusted before. Its template, as
         written:
       </Note>
-      {template === undefined ? null : <FileText text={template} />}
+      {template === undefined ? null : <FileText text={markedInvisible(template)} />}
     </>
   )
 }

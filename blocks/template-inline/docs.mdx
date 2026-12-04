@@ -136,7 +136,7 @@ The file stays inside its folder:
 The block shows its file as it does outside instruction mode. With `generateFile`, it also says where to save the file, and writes nothing. Instruction mode doesn't ask you to trust the runbook, so the file shows rendered only in a session you trusted before, outside instruction mode. In any other session:
 
 - A block with `generateFile` gives its template as written, and the path as written, for you to fill in and save.
-- A block without it says the file renders only in a session you trusted before, and shows its template as written.
+- A block without it says the file renders only in a session you trusted before, and shows its template as written, each character a reader doesn't see marked by its code point, as `[U+202E]`, as in a rendered file.
 
 ## Testing
 
