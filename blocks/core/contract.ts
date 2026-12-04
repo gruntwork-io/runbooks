@@ -640,16 +640,96 @@ export interface InstructionView {
 }
 
 /**
- * What the person chose to do with the folder a run makes when it is
- * already there (`TaskBlock.makesRepository`): `delete` it, then run as if
- * it never was; or `use` it as it is, as the run's result. Cancel starts no
- * run, so no run is told it.
+ * One answer a task's question offers (`TaskQuestion.choices`): a button,
+ * in the order given, `destructive` ones drawn red. `key` is what an
+ * answer names (the protocol's `Answer.choice`, a test step's `answer:`)
+ * and what the run is told (`TaskInput.answer`). Each is one of two kinds:
+ *
+ * - `personOnly`: only a person gives it. An agent's answer that names it
+ *   is Forbidden (`personOnlyChoice`), a reply or sent ahead.
+ * - Any other says what it does (`does`), in words that hold before any
+ *   question is asked: the person approves an agent's run that names it,
+ *   sent ahead or in reply, with these words (the protocol's
+ *   `Approval.answer`).
  */
-export const ExistingFolderChoice = Schema.Literals(["delete", "use"])
-export type ExistingFolderChoice = typeof ExistingFolderChoice.Type
+export type Choice<C extends string> =
+  | {
+      readonly key: C
+      readonly label: string
+      readonly personOnly: true
+      readonly does?: never
+      readonly destructive?: true
+    }
+  | {
+      readonly key: C
+      readonly label: string
+      readonly personOnly?: never
+      readonly does: string
+      readonly destructive?: true
+    }
 
-/** What the engine resolves before a task runs. `N` names the task's `paths`. */
-export interface TaskInput<N extends string = never> extends TaskReads {
+/**
+ * What a task asks before its run starts, in its words (`TaskQuestion.ask`):
+ * GitClone's "The folder is already there".
+ */
+export interface Question {
+  /**
+   * What it is about, such as a folder's absolute path. A reply names it
+   * (the protocol's `Answer.subject`), and holds only while the block asks
+   * about it. At most the protocol's `LIMITS.maxQuestionChars`
+   * characters, and never cut: a longer one fails the run that met it,
+   * naming the limit, before anything of the block's runs, and no answer
+   * is taken for it.
+   */
+  readonly subject: string
+  /** The engine cuts one longer than the protocol's `LIMITS.maxQuestionChars`. */
+  readonly heading: string
+  /** Plain text. The window shows `subject` above it. Cut as `heading` is. */
+  readonly message: string
+}
+
+/**
+ * What a question's check reads (`TaskQuestion.ask`): the run's values, its
+ * own form's, and each path the task names, resolved as the run gets them
+ * (`TaskInput.paths`).
+ */
+export interface QuestionInput<N extends string> {
+  readonly values: TaskValues
+  readonly paths: { readonly [Name in N]: string }
+}
+
+/**
+ * A question a task's run may need answered before it starts: GitClone's,
+ * when the folder a clone makes is already there.
+ *
+ * - When a run is asked for, the engine asks `ask` whether a run with
+ *   these values meets the question now. Some: nothing starts, and the
+ *   block asks it (the protocol's `BlockSummary.question`) until it is
+ *   answered with one of `choices`, cancelled, or no longer holds. The
+ *   run an answer starts is told it (`TaskInput.answer`).
+ * - A run may send its answer ahead, for whatever it meets, with no
+ *   question asked: the test CLI's `answer:`. The run is told it, and does
+ *   what it says only if it meets what the question is about.
+ */
+export interface TaskQuestion<P, N extends string, C extends string, R> {
+  /** Its answers, in the order the window draws them, each `key` once (`registryProblems`). */
+  readonly choices: readonly [Choice<C>, ...Array<Choice<C>>]
+  /**
+   * Whether a run with this input meets the question now: Some with the
+   * question, or None when it doesn't or can't tell. The engine calls it
+   * in a trusted session only, with the block's services, inside the
+   * session's lock, and stops it after 2 seconds. A run asked for with no
+   * answer then starts, so the run must look again itself; a reply is
+   * refused (the protocol's `QuestionUnchecked`), and the question stays.
+   */
+  readonly ask: (p: P, input: QuestionInput<N>) => Effect.Effect<Option.Option<Question>, never, R>
+}
+
+/**
+ * What the engine resolves before a task runs. `N` names the task's
+ * `paths`, and `C` its question's choices (`TaskBlock.question`).
+ */
+export interface TaskInput<N extends string = never, C extends string = string> extends TaskReads {
   readonly env: RunEnv
   /** Where the run starts: the repository the task names, or else the working folder. */
   readonly cwd: string
@@ -667,14 +747,15 @@ export interface TaskInput<N extends string = never> extends TaskReads {
    */
   readonly envSources: ReadonlyMap<string, BlockId>
   /**
-   * For a task that makes its repository's folder (`TaskBlock.makesRepository`):
-   * what to do with that folder if it is there as the run starts, as the
-   * person or the run's request chose it. None when nobody chose: the
-   * folder was not there when the run was asked for. The run does it only
-   * if the folder is there; one that is there with None fails the run, as
-   * it came after the engine looked.
+   * For a task that asks a question (`TaskBlock.question`): the choice the
+   * person or the run's request made, a reply or sent ahead. None when
+   * nobody chose: the question did not apply when the run was asked for.
+   * The run does what it says only if the question applies as the run
+   * starts; one that applies with None fails the run, as it came after
+   * the engine looked. Always None for a task that asks none: the engine
+   * refuses an answer to it (`NotOffered`).
    */
-  readonly existingFolder: Option.Option<ExistingFolderChoice>
+  readonly answer: Option.Option<C>
 }
 
 /**
@@ -1084,7 +1165,11 @@ export type TaskCapability = Exclude<Capability, "run" | "git-credential">
 /**
  * Runs on a click and gives outputs, files, and a pass or fail. May carry a
  * form for its own parameters. `F` is what its runs find for its view
- * (`findings`).
+ * (`findings`), and `C` the choices its question offers (`question`): any
+ * string for a task that asks none, whose runs are always told None. Not
+ * never: the registry's `TaskBlock<any, ...>` (`AnyBlock`) takes a run of
+ * an `Option<string>` answer but not one of `Option<never>`, as `any` is
+ * no `never`.
  */
 export interface TaskBlock<
   P,
@@ -1093,6 +1178,7 @@ export interface TaskBlock<
   N extends string = never,
   S extends keyof P & string = never,
   F = never,
+  C extends string = string,
 > extends BlockBase<P> {
   readonly class: "task"
   readonly provides: readonly ["run", ...ReadonlyArray<TaskCapability>]
@@ -1114,17 +1200,12 @@ export interface TaskBlock<
    */
   readonly repository?: N
   /**
-   * For a task that names a `repository` path: whether a run with these
-   * values makes that folder anew, as GitClone's clone does, rather than
-   * take a folder already there, as its local checkout does. When such a
-   * run is asked for and the folder is there, the engine starts nothing and
-   * the block asks the person what to do with it (the protocol's
-   * `BlockSummary.existingFolder`): delete it and run, use it as the run's
-   * result, or cancel. The run is told what they chose
-   * (`TaskInput.existingFolder`), and does it. Pure, as `paths` is, and
-   * called before trust. Absent: a run takes what is there.
+   * What its run may need answered before it starts (`TaskQuestion`), as
+   * GitClone asks what to do with a folder its clone would make that is
+   * already there. Absent: it asks nothing, and the engine refuses an
+   * answer (the protocol's `NotOffered`).
    */
-  readonly makesRepository?: (p: P, values: TaskValues) => boolean
+  readonly question?: TaskQuestion<P, N, C, R>
   /** Its scripts, which run as written (`ScriptSource`). */
   readonly scripts?: (p: P) => ReadonlyArray<ScriptSource<P>>
   /**
@@ -1175,10 +1256,10 @@ export interface TaskBlock<
   readonly freshPath?: true
   /**
    * The run itself, which gets its block's services, as `checkResumed`
-   * does and no other function does. The engine calls each only in a
-   * trusted session.
+   * and its question's `ask` do, and no other function does. The engine
+   * calls each only in a trusted session.
    */
-  readonly run: (p: P, input: TaskInput<N>) => Stream.Stream<TaskEvent<K, F>, TaskError, R>
+  readonly run: (p: P, input: TaskInput<N, C>) => Stream.Stream<TaskEvent<K, F>, TaskError, R>
   /**
    * The schema of what its runs find for its view, such as what a
    * Prerequisites check found of each tool: data its view draws that the
@@ -1441,11 +1522,15 @@ interface AskedServices {
   readonly askedServices: "the services a block asks for"
 }
 
-/** A block of each class, asking for `AskedServices`, and naming paths. */
+/**
+ * A block of each class, asking for `AskedServices`, and naming paths; and
+ * a task's question, whose `ask` is a block's function too.
+ */
 type EachClass =
   | DisplayBlock<unknown>
   | FormBlock<unknown>
   | TaskBlock<unknown, string, AskedServices, string>
+  | TaskQuestion<unknown, string, string, AskedServices>
   | CredentialBlock<unknown>
 
 /** Whether `A` is a function. `never`, which extends every type, is not one. */
@@ -1498,13 +1583,13 @@ export const BEFORE_TRUST = {
   outputs: true,
   fields: true,
   paths: true,
-  makesRepository: true,
   scripts: true,
   scriptLanguage: true,
   timeLimit: true,
   exclusive: true,
   staysDone: true,
   checkResumed: false,
+  ask: false,
   folders: true,
   viewValues: true,
   showWhen: true,
@@ -1543,9 +1628,10 @@ export const defineTask = <
   N extends string = never,
   S extends keyof P & string = never,
   F = never,
+  C extends string = string,
 >(
-  block: TaskBlock<P, K, R, N, S, F>,
-): TaskBlock<P, K, R, N, S, F> => block
+  block: TaskBlock<P, K, R, N, S, F, C>,
+): TaskBlock<P, K, R, N, S, F, C> => block
 export const defineCredential = <P>(block: CredentialBlock<P>): CredentialBlock<P> => block
 
 /**

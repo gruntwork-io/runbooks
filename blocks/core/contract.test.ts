@@ -5,6 +5,7 @@ import {
   BEFORE_TRUST,
   BlockClass,
   BlockId,
+  type Choice,
   type CredentialBlock,
   CredentialError,
   type DisplayBlock,
@@ -25,6 +26,8 @@ import {
   type Preview,
   type PropError,
   type PropErrors,
+  type Question,
+  type QuestionInput,
   type References,
   type RepositoryRef,
   type RunbookPath,
@@ -35,6 +38,7 @@ import {
   TaskFailed,
   type TaskInput,
   type TaskLabels,
+  type TaskQuestion,
   type TaskReads,
   type TaskValues,
   writtenTrue,
@@ -528,6 +532,75 @@ describe("what the compiler rejects", () => {
     expectTypeOf<Notice>().toEqualTypeOf<{ readonly heading: string; readonly message: string }>()
   })
 
+  it("a choice only a person gives that says what it does, another that doesn't, or a question with none", () => {
+    expectTypeOf<{ key: "wipe"; label: "Wipe"; personOnly: true }>().toExtend<Choice<"wipe">>()
+    expectTypeOf<{ key: "keep"; label: "Keep"; does: "It keeps it." }>().toExtend<Choice<"keep">>()
+    // What a person-only choice does is never an agent's approval, so it says nothing.
+    expectTypeOf<{
+      key: "wipe"
+      label: "Wipe"
+      personOnly: true
+      does: "It wipes it."
+    }>().not.toExtend<Choice<"wipe">>()
+    // Any other is approved with what it does, so it says it.
+    expectTypeOf<{ key: "keep"; label: "Keep" }>().not.toExtend<Choice<"keep">>()
+    type Choices = TaskQuestion<object, never, "keep", never>["choices"]
+    expectTypeOf<readonly []>().not.toExtend<Choices>()
+  })
+
+  it("a run told a choice its question doesn't offer, or a question that reads a path its task did not name", () => {
+    const clone = defineTask({
+      name: "Clone",
+      since: "0.31.0",
+      class: "task",
+      props: UrlProps,
+      children: none,
+      references: urlReferences,
+      runbookFiles: () => [],
+      provides: ["run"],
+      effects: ["repository"],
+      outputs: () => ({}),
+      paths: () => ({ target: { root: "working", path: "repo" } }),
+      question: {
+        choices: [
+          { key: "delete", label: "Delete", personOnly: true, destructive: true },
+          { key: "use", label: "Use", does: "It uses the folder there." },
+        ],
+        ask: (_p, input) => {
+          expectTypeOf(input.paths).toEqualTypeOf<{ readonly target: string }>()
+          return Effect.succeed(
+            Option.some({ subject: input.paths.target, heading: "There", message: "It is." }),
+          )
+        },
+      },
+      run: () => Stream.empty,
+      instruction: () => [],
+    })
+    type Input = Parameters<typeof clone.run>[1]
+    expectTypeOf<Input["answer"]>().toEqualTypeOf<Option.Option<"delete" | "use">>()
+    type Ask = NonNullable<typeof clone.question>["ask"]
+    expectTypeOf<Parameters<Ask>[1]>().toEqualTypeOf<QuestionInput<"target">>()
+    expectTypeOf<"elsewhere">().not.toExtend<keyof QuestionInput<"target">["paths"]>()
+    // A task that asks nothing is told no choice of its own: always None, as the engine refuses any answer.
+    expectTypeOf<TaskInput["answer"]>().toEqualTypeOf<Option.Option<string>>()
+    expectTypeOf<"existingFolder">().not.toExtend<keyof TaskInput>()
+    expectTypeOf<"makesRepository">().not.toExtend<keyof TaskBlock<object, never, never>>()
+  })
+
+  it("a question's check that asks for a service its block doesn't, or answers with anything but a question", () => {
+    class Disk extends Context.Service<Disk, { readonly read: Effect.Effect<string> }>()("Disk") {}
+    type Ask = TaskQuestion<object, never, "keep", never>["ask"]
+    expectTypeOf<() => Effect.Effect<Option.Option<Question>, never, Disk>>().not.toExtend<Ask>()
+    expectTypeOf<() => Effect.Effect<Option.Option<Question>, never, Disk>>().toExtend<
+      TaskQuestion<object, never, "keep", Disk>["ask"]
+    >()
+    // It can't fail: one that can't tell says None.
+    expectTypeOf<() => Effect.Effect<Option.Option<Question>, Error, never>>().not.toExtend<Ask>()
+    expectTypeOf<
+      () => Effect.Effect<Option.Option<{ heading: string }>, never, never>
+    >().not.toExtend<Ask>()
+  })
+
   it("a shown prop the block does not have, and a markdown one it does not show or that is not text", () => {
     type Props = typeof UrlProps.Type
     type Shown = NonNullable<FormBlock<Props, "url" | "envFrom">["shown"]>
@@ -659,9 +732,9 @@ describe("writtenTrue", () => {
 })
 
 describe("BEFORE_TRUST", () => {
-  it("lets the engine call every function a block declares before trust, but the two that get services: checkResumed and run", () => {
+  it("lets the engine call every function a block declares before trust, but the three that get services: checkResumed, a question's ask, and run", () => {
     const afterTrust = Object.entries(BEFORE_TRUST).filter(([, allowed]) => !allowed)
-    expect(afterTrust.map(([name]) => name)).toEqual(["checkResumed", "run"])
+    expect(afterTrust.map(([name]) => name)).toEqual(["checkResumed", "ask", "run"])
   })
 })
 

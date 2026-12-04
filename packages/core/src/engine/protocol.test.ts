@@ -42,7 +42,6 @@ import {
   EnvVariable,
   EventPage,
   Events,
-  ExistingFolder,
   FieldView,
   GeneratedFiles,
   GeneratedFolderUnreadable,
@@ -73,6 +72,7 @@ import {
   NoRepository,
   OpenFromUrl,
   OpenSession,
+  QuestionView,
   type Origin,
   PERSON_ONLY,
   ReadEvents,
@@ -861,7 +861,7 @@ describe("engine protocol", () => {
     const { reason: _, ...unexplained } = refused
     expect(() => Schema.decodeUnknownSync(errors)(unexplained)).toThrow(/at \["reason"\]/)
     expectTypeOf<ForbiddenReason>().toEqualTypeOf<
-      "agentAccessOff" | "personOnly" | "watchReloads" | "openedByPerson" | "deletesFolder"
+      "agentAccessOff" | "personOnly" | "watchReloads" | "openedByPerson" | "personOnlyChoice"
     >()
   })
 
@@ -2939,71 +2939,119 @@ describe("a task's next run, which a window draws before Run", () => {
       /a run's approval only/,
     )
   })
+})
 
-  it("asks what to do with a folder already there, and takes the answer on RunBlock, through JSON", () => {
+describe("a task's question, which it asks before its run", () => {
+  it("asks a block's question, with the choices it offers and who asked, through JSON", () => {
+    const json = Schema.toCodecJson(QuestionView)
+    const asked = {
+      subject: "/work/s/infra",
+      heading: "This folder already exists",
+      message: "Delete it and clone, or use it as it is.",
+      choices: [
+        { key: "delete", label: "Delete & Clone", personOnly: true, destructive: true },
+        { key: "use", label: "Use existing", does: "It uses the folder there as it is." },
+      ],
+    }
+    for (const origin of ["person", "agent"] as const) {
+      const question = Schema.decodeUnknownSync(json)({ ...asked, origin })
+      expect(JSON.parse(JSON.stringify(Schema.encodeSync(json)(question)))).toEqual({
+        ...asked,
+        origin,
+      })
+    }
+    const refused = (question: object) =>
+      expect(() => Schema.decodeUnknownSync(json)({ ...asked, origin: "person", ...question }))
+    refused({ origin: undefined }).toThrow(/at \["origin"\]/)
+    refused({ choices: [] }).toThrow(/at \["choices"\]/)
+    // A choice says only the person gives it, or what it does: one that says neither is no choice.
+    for (const choice of [
+      { key: "keep", label: "Keep" },
+      { key: "keep", label: "Keep", personOnly: false },
+    ])
+      refused({ choices: [choice] }).toThrow(/at \["choices"\]\[0\]/)
+    const long = "x".repeat(LIMITS.maxQuestionChars + 1)
+    for (const text of ["subject", "heading", "message"])
+      refused({ [text]: long }).toThrow(new RegExp(`at \\["${text}"\\]`))
+    expect(
+      Schema.decodeUnknownSync(json)({ ...asked, origin: "agent", subject: long.slice(1) }).subject,
+    ).toBe(long.slice(1))
+
+    const event = Schema.toCodecJson(EngineEvent)
+    for (const changed of [
+      { _tag: "QuestionChanged", block: "greet", question: { ...asked, origin: "agent" } },
+      { _tag: "QuestionChanged", block: "greet" },
+    ])
+      expect(
+        JSON.parse(
+          JSON.stringify(Schema.encodeSync(event)(Schema.decodeUnknownSync(event)(changed))),
+        ),
+      ).toEqual(changed)
+  })
+
+  it("takes an answer to the block's question on RunBlock, a reply naming its subject or one sent ahead, through JSON", () => {
     const payload = Schema.decodeUnknownSync(Schema.toCodecJson(RunBlock.payloadSchema))
-    // A reply to the question about a folder names it; one sent ahead says so.
-    for (const choice of ["delete", "use"] as const)
-      for (const existingFolder of [
-        { choice, ahead: true } as const,
-        { choice, path: "/work/s/infra" },
-      ])
-        expect(payload({ session: "s1", block: "greet", existingFolder })).toEqual({
+    // The block's own choices, whatever they are: the engine checks the key against them.
+    for (const choice of ["delete", "use", "skip"])
+      for (const answer of [{ choice, ahead: true } as const, { choice, subject: "/work/s/infra" }])
+        expect(payload({ session: "s1", block: "greet", answer })).toEqual({
           session,
           block: greet,
-          existingFolder,
+          answer,
         })
-    // A forgotten path is not an answer ahead: it fails to decode, as `ahead` other than true does.
-    for (const existingFolder of [
+    // A forgotten subject is not an answer ahead: it fails to decode, as `ahead` other than true does.
+    for (const answer of [
       "use",
       { choice: "use" },
       { choice: "use", ahead: false },
       { choice: "use", ahead: "true" },
-      { choice: "keep", ahead: true },
-      { choice: "use", path: "infra" },
+      { choice: 1, ahead: true },
+      { choice: "use", subject: "x".repeat(LIMITS.maxQuestionChars + 1) },
     ])
-      expect(() => payload({ session: "s1", block: "greet", existingFolder })).toThrow(
-        /at \["existingFolder"\]/,
-      )
+      expect(() => payload({ session: "s1", block: "greet", answer })).toThrow(/at \["answer"\]/)
 
-    // A Cancel on the question names its folder, as a reply does: a full path.
+    // A Cancel on the question names its subject, as a reply does.
     const cancel = Schema.decodeUnknownSync(Schema.toCodecJson(CancelBlock.payloadSchema))
-    expect(cancel({ session: "s1", block: "greet", existingFolder: "/work/s/infra" })).toEqual({
+    expect(cancel({ session: "s1", block: "greet", subject: "/work/s/infra" })).toEqual({
       session,
       block: greet,
-      existingFolder: "/work/s/infra",
+      subject: "/work/s/infra",
     })
-    expect(() => cancel({ session: "s1", block: "greet", existingFolder: "infra" })).toThrow(
-      /at \["existingFolder"\]/,
-    )
-
-    // The question says who asked for the run that met the folder.
-    const question = Schema.toCodecJson(ExistingFolder)
-    for (const origin of ["person", "agent"] as const)
-      expect(Schema.decodeUnknownSync(question)({ path: "/work/s/infra", origin })).toEqual({
-        path: "/work/s/infra",
-        origin,
-      })
-    expect(() => Schema.decodeUnknownSync(question)({ path: "/work/s/infra" })).toThrow(/origin/)
+    expect(() =>
+      cancel({ session: "s1", block: "greet", subject: "x".repeat(LIMITS.maxQuestionChars + 1) }),
+    ).toThrow(/at \["subject"\]/)
 
     const result = Schema.toCodecJson(RunResult)
-    const asked: RunResult = { _tag: "ExistingFolder", path: "/work/s/infra" }
-    const sent = JSON.parse(JSON.stringify(Schema.encodeSync(result)(asked)))
-    expect(sent).toEqual({ _tag: "ExistingFolder", path: "/work/s/infra" })
-    expect(Schema.decodeUnknownSync(result)(sent)).toEqual(asked)
-    expect(() => Schema.decodeUnknownSync(result)({ ...sent, path: "infra" })).toThrow(/path/)
+    for (const sent of [
+      { _tag: "Asked", subject: "/work/s/infra" },
+      { _tag: "Refused", reason: { _tag: "QuestionGone" } },
+      { _tag: "Refused", reason: { _tag: "QuestionUnchecked" } },
+      { _tag: "Refused", reason: { _tag: "NotOffered", offered: ["delete", "use"] } },
+      { _tag: "Refused", reason: { _tag: "NotOffered", offered: [] } },
+    ])
+      expect(
+        JSON.parse(
+          JSON.stringify(Schema.encodeSync(result)(Schema.decodeUnknownSync(result)(sent))),
+        ),
+      ).toEqual(sent)
+    expect(() => Schema.decodeUnknownSync(result)({ _tag: "Asked" })).toThrow(/subject/)
 
+    // An agent's run that names a choice is approved with what the choice does.
     const json = Schema.toCodecJson(Approval)
     const approval = Schema.decodeUnknownSync(ApprovalId)("a1")
-    const use: Approval = { approval, block: greet, action: "run", existingFolder: "use" }
+    const use: Approval = {
+      approval,
+      block: greet,
+      action: "run",
+      answer: { choice: "use", does: "It uses the folder there as it is." },
+    }
     const approved = JSON.parse(JSON.stringify(Schema.encodeSync(json)(use)))
     expect(Schema.decodeUnknownSync(json)(approved)).toEqual(use)
     expect(() => Schema.decodeUnknownSync(json)({ ...approved, action: "SignIn" })).toThrow(
       /a run's approval only/,
     )
-    // An agent's delete is Forbidden, so no approval says it.
-    expect(() => Schema.decodeUnknownSync(json)({ ...approved, existingFolder: "delete" })).toThrow(
-      /existingFolder/,
-    )
+    expect(() =>
+      Schema.decodeUnknownSync(json)({ ...approved, answer: { choice: "use" } }),
+    ).toThrow(/at \["answer"\]\["does"\]/)
   })
 })
