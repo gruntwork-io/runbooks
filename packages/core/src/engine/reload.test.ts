@@ -2026,9 +2026,10 @@ describe("a reload that starts every block over", () => {
    * A runbook whose every block's props hold `version`, so a reload from one
    * version to another starts each block over: a form, a task that gives
    * outputs, a task that reads both and waits for the first, a display
-   * block, and a snippet with no id. `suffix` follows each id.
+   * block, and a snippet with no id. `suffix` follows each id, and `extra`
+   * notes follow the rest.
    */
-  const everyBlockAt = (version: number, suffix = "") =>
+  const everyBlockAt = (version: number, suffix = "", extra = 0) =>
     runbookOf(
       formOf(`form${suffix}`, [`region${version}`]),
       `<Run id="task${suffix}" command="task${version}" outputs={["out"]} />`,
@@ -2042,6 +2043,10 @@ describe("a reload that starts every block over", () => {
         "```",
         "</Snippet>",
       ].join("\n"),
+      ...Array.from(
+        { length: extra },
+        (_, i) => `<Note id="extra${i}${suffix}">Extra, version ${version}.</Note>`,
+      ),
     )
   const IDS = ["form", "task", "reader", "note"]
   const STARTED: Readonly<Record<string, Script>> = {
@@ -2088,7 +2093,7 @@ describe("a reload that starts every block over", () => {
     /** Each store that held more entries than blocks after a reload, with what it held after its last. */
     const over: Record<string, string> = {}
     return withEngine(
-      everyBlockAt(0, "-0"),
+      everyBlockAt(0, "-0", 3),
       Effect.gen(function* () {
         const rb = yield* opened
         yield* rb.trust
@@ -2100,7 +2105,11 @@ describe("a reload that starts every block over", () => {
           yield* rb.run(`reader${suffix}`)
           // Every other reload keeps the ids, so each block starts over; the rest drop every block for new ones.
           if (version % 2 === 1) suffix = `-${version}`
-          expect(yield* rb.save(everyBlockAt(version, suffix))).toEqual({ _tag: "Reloaded" })
+          // Every third drops the places of the blocks at the end too.
+          const extra = version % 3 === 0 ? 0 : 3
+          expect(yield* rb.save(everyBlockAt(version, suffix, extra))).toEqual({
+            _tag: "Reloaded",
+          })
         }
       }).pipe(
         Effect.provideService(SessionWork, {
