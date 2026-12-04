@@ -857,7 +857,11 @@ describe("a block's frame, as the engine has the block", () => {
     const silent = { run: "run-1", offset: 0, total: 0, lines: [] }
     expect(foot(template, done, { log: silent })?.querySelector(".block-logs") ?? null).toBeNull()
     expect(foot(template, { _tag: "Idle" })?.querySelector(".block-logs") ?? null).toBeNull()
-    const skipped = { stream: "stderr", text: "Runbooks did not write a: a symbolic link." }
+    const skipped = {
+      stream: "stderr",
+      text: "Runbooks did not write a: a symbolic link.",
+      at: LOGGED_AT,
+    }
     const warned = { run: "run-1", offset: 0, total: 1, lines: [skipped] }
     expect(foot(template, done, { log: warned })?.querySelector(".block-logs")).not.toBeNull()
   })
@@ -2469,7 +2473,12 @@ describe("a task's default view", () => {
 
   it("titles a maximized log with the block's id as the author wrote it", async () => {
     const live = makeLiveStore()
-    const log = { run: "run-1", offset: 0, total: 1, lines: [{ stream: "stdout", text: "ran" }] }
+    const log = {
+      run: "run-1",
+      offset: 0,
+      total: 1,
+      lines: [{ stream: "stdout", text: "ran", at: LOGGED_AT }],
+    }
     live.set({
       blocks: new Map([["set_up", view("set_up", { _tag: "Done", outcome: "success" }, { log })]]),
     })
@@ -2486,7 +2495,7 @@ describe("a task's default view", () => {
       </FollowingContext>,
     )
     await userEvent.setup().click(screen.getByRole("button", { name: "Maximize logs" }))
-    expect(screen.getByRole("dialog", { name: "Logs: set-up" })).toBeDefined()
+    expect(screen.getByRole("dialog", { name: "Logs \u2013 set-up" })).toBeDefined()
   })
 
   it("shows the outputs its latest run gave, each as text, and a hidden one as hidden", () => {
