@@ -237,7 +237,10 @@ describe("classifyCloneError (golang parity)", () => {
       hadToken: false,
     })
     expect(result.kind).toBe("auth")
-    expect(result.hint).toContain("authentication required for github.com/o/r")
+    // git can't tell a private repository from none: the hint says both.
+    expect(result.hint).toBe(
+      "authentication required for github.com/o/r: set GITHUB_TOKEN, check that the repository exists, or run: gh auth login",
+    )
   })
 
   it("reads a host's plain 404, git's `repository '<url>' not found`, as the same AUTH signal", () => {
@@ -251,9 +254,53 @@ describe("classifyCloneError (golang parity)", () => {
     })
     expect(result.kind).toBe("auth")
     expect(result.hint).toBe(
-      "authentication required for git.example.com/o/r: provide an access token for git.example.com",
+      "authentication required for git.example.com/o/r: provide an access token for git.example.com, or check that the repository exists",
     )
   })
+
+  it.each([
+    {
+      sent: "a token",
+      host: "github.com",
+      stderr:
+        "remote: Repository not found.\nfatal: repository 'https://github.com/o/r.git/' not found",
+      hadToken: true,
+      transport: "https" as const,
+      hint: "authentication failed for github.com/o/r (token may be invalid or expired): verify GITHUB_TOKEN, check that the repository exists, or re-run: gh auth login",
+    },
+    {
+      sent: "a token, to a host with no CLI",
+      host: "git.example.com",
+      stderr: "remote: no\nfatal: repository 'https://git.example.com/o/r.git/' not found",
+      hadToken: true,
+      transport: "https" as const,
+      hint: "authentication failed for git.example.com/o/r (token may be invalid or expired): check that the repository exists",
+    },
+    {
+      sent: "nothing, over http",
+      host: "git.example.com",
+      stderr: "remote: no\nfatal: repository 'http://git.example.com/o/r.git/' not found",
+      hadToken: false,
+      transport: "http" as const,
+      hint: "authentication required for git.example.com/o/r: access tokens are sent only over https, so use an https:// URL, or check that the repository exists",
+    },
+    {
+      sent: "an ssh key",
+      host: "github.com",
+      stderr:
+        "ERROR: Repository not found.\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.",
+      hadToken: false,
+      transport: "ssh" as const,
+      hint: "SSH authentication failed for github.com/o/r: check that your SSH key is loaded (ssh-add) and has access to the repository, use an https:// URL, or check that the repository exists",
+    },
+  ])(
+    "says a repository not found may not exist, having sent $sent",
+    ({ host, stderr, hadToken, transport, hint }) => {
+      expect(
+        classifyCloneError({ host, owner: "o", repo: "r", stderr, hadToken, transport }),
+      ).toEqual({ kind: "auth", hint })
+    },
+  )
 
   it("classifies DNS / network errors", () => {
     const result = classifyCloneError({
