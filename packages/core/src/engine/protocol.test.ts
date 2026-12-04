@@ -120,6 +120,13 @@ const blockId = Schema.decodeUnknownSync(BlockId)
 /** A decode that refuses a key its schema doesn't name, as the MCP server decodes a call's arguments. */
 const STRICT = { onExcessProperty: "error" } as const
 
+/** A configured block of each class but a task, as `DocumentBlock` has it: what makes one of another class. */
+const OTHER_THAN_TASK = [
+  { class: "display", step: false, effects: [] },
+  { class: "form", step: true, effects: [] },
+  { class: "credential", step: true, effects: [] },
+] as const
+
 /** A status of a block with a lifecycle: a form's, task's or credential block's view has one. */
 const idle = { _tag: "Idle" } as const
 
@@ -1471,6 +1478,72 @@ describe("engine protocol", () => {
     }
   })
 
+  it("holds each key of a document's block only on the classes that carry it, configured or not", () => {
+    type Configured<C> = Extract<DocumentBlock, { readonly _tag: "Configured"; readonly class: C }>
+    // The keys of each variant, as a form has two: a step, and a task's own form.
+    type Keys<T> = T extends unknown ? keyof T : never
+    type Head =
+      | "_tag"
+      | "index"
+      | "tag"
+      | "block"
+      | "class"
+      | "id"
+      | "span"
+      | "title"
+      | "description"
+      | "autoCollapse"
+      | "step"
+      | "effects"
+      | "props"
+      | "markdown"
+    // A page is a display block's; a task's own form is a form's; a run's words and scripts a task's.
+    expectTypeOf<Keys<Configured<"display">>>().toEqualTypeOf<
+      Head | "page" | "viewDataDoes" | "showWhen"
+    >()
+    expectTypeOf<Keys<Configured<"form">>>().toEqualTypeOf<Head | "viewDataDoes" | "nestedIn">()
+    expectTypeOf<Keys<Configured<"task">>>().toEqualTypeOf<
+      Head | "finishesSession" | "messages" | "viewDataDoes" | "scriptFiles" | "showWhen"
+    >()
+    expectTypeOf<Keys<Configured<"credential">>>().toEqualTypeOf<Head>()
+    // A display or form block declares no effect, and only a task's own form is no step.
+    expectTypeOf<Configured<"display" | "form">["effects"]>().toEqualTypeOf<readonly []>()
+    expectTypeOf<Configured<"display">["step"]>().toEqualTypeOf<false>()
+    expectTypeOf<Configured<"task" | "credential">["step"]>().toEqualTypeOf<true>()
+    expectTypeOf<
+      Extract<Configured<"form">, { readonly step: false }>["nestedIn"]
+    >().toEqualTypeOf<number>()
+    expectTypeOf<"nestedIn">().not.toExtend<
+      keyof Extract<Configured<"form">, { readonly step: true }>
+    >()
+    type Misconfigured<C> = Extract<
+      DocumentBlock,
+      { readonly _tag: "Misconfigured"; readonly class: C }
+    >
+    expectTypeOf<"page">().toExtend<keyof Misconfigured<"display">>()
+    expectTypeOf<"page">().not.toExtend<keyof Misconfigured<"form" | "task" | "credential">>()
+
+    const json = Schema.toCodecJson(DocumentBlock)
+    const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }
+    const form = { _tag: "Configured", index: 0, tag: "Form", block: "Form", span, class: "form" }
+    expect(() =>
+      Schema.decodeUnknownSync(json, STRICT)({ ...form, step: true, effects: ["process"] }),
+    ).toThrow(/Expected no excess property\n  at \["effects"\]\[0\]/)
+    expect(() => Schema.decodeUnknownSync(json)({ ...form, step: false, effects: [] })).toThrow()
+    expect(() =>
+      Schema.decodeUnknownSync(
+        json,
+        STRICT,
+      )({
+        ...form,
+        class: "credential",
+        step: true,
+        effects: [],
+        scriptFiles: ["deploy.sh"],
+      }),
+    ).toThrow(/Expected no excess property\n  at \["scriptFiles"\]/)
+  })
+
   it("carries a task's own words for its run through its view's JSON, and no other block's", () => {
     const json = Schema.toCodecJson(BlockView)
     const probe = {
@@ -1522,10 +1595,10 @@ describe("engine protocol", () => {
       JSON.stringify(Schema.encodeSync(json)(Schema.decodeUnknownSync(json)(wrap))),
     )
     expect(wire).toEqual(wrap)
-    for (const kind of ["form", "credential", "display"])
-      expect(() =>
-        Schema.decodeUnknownSync(json)({ ...wrap, class: kind, effects: [], step: false }),
-      ).toThrow(/Expected finishesSession on a task only/)
+    for (const other of OTHER_THAN_TASK)
+      expect(() => Schema.decodeUnknownSync(json, STRICT)({ ...wrap, ...other })).toThrow(
+        /Expected no excess property\n  at \["finishesSession"\]/,
+      )
     expect(() => Schema.decodeUnknownSync(json)({ ...wrap, finishesSession: false })).toThrow(
       /at \["finishesSession"\]/,
     )
@@ -1551,10 +1624,10 @@ describe("engine protocol", () => {
       JSON.stringify(Schema.encodeSync(json)(Schema.decodeUnknownSync(json)(deploy))),
     )
     expect(wire).toEqual(deploy)
-    for (const kind of ["form", "credential", "display"])
-      expect(() =>
-        Schema.decodeUnknownSync(json)({ ...deploy, class: kind, effects: [], step: false }),
-      ).toThrow(/Expected messages on a task only/)
+    for (const other of OTHER_THAN_TASK)
+      expect(() => Schema.decodeUnknownSync(json, STRICT)({ ...deploy, ...other })).toThrow(
+        /Expected no excess property\n  at \["messages"\]/,
+      )
     expect(() => Schema.decodeUnknownSync(json)({ ...deploy, messages: { success: 1 } })).toThrow(
       /at \["messages"\]\["success"\]/,
     )
@@ -1586,8 +1659,16 @@ describe("engine protocol", () => {
       expect(wire).toEqual(block)
     }
     expect(() =>
-      Schema.decodeUnknownSync(json)({ ...shows, class: "credential", id: "x", step: true }),
-    ).toThrow(/Expected view data on a display, form or task block only/)
+      Schema.decodeUnknownSync(
+        json,
+        STRICT,
+      )({
+        ...shows,
+        class: "credential",
+        id: "x",
+        step: true,
+      }),
+    ).toThrow(/Expected no excess property\n  at \["viewDataDoes"\]/)
     expect(() => Schema.decodeUnknownSync(json)({ ...shows, viewDataDoes: true })).toThrow(
       /at \["viewDataDoes"\]/,
     )
@@ -1850,10 +1931,14 @@ describe("engine protocol", () => {
     }
     const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(nested)))
     expect(Schema.decodeUnknownSync(json)(wire)).toEqual(nested)
-    for (const refused of [{ step: true }, { class: "task", tag: "Run", block: "Run" }])
-      expect(() => Schema.decodeUnknownSync(json)({ ...wire, ...refused })).toThrow(
-        "Expected a form nested in a task to be a form that is no step",
+    // A form that is a step, or a task, is no task's own form.
+    for (const refused of [{ step: true }, { class: "task", tag: "Run", block: "Run", step: true }])
+      expect(() => Schema.decodeUnknownSync(json, STRICT)({ ...wire, ...refused })).toThrow(
+        /Expected no excess property\n  at \["nestedIn"\]/,
       )
+    // A task's own form is never a step.
+    expect(() => Schema.decodeUnknownSync(json)({ ...wire, step: true, nestedIn: 0 })).not.toThrow()
+    expect(Schema.decodeUnknownSync(json)({ ...wire, step: true })).not.toHaveProperty("nestedIn")
     const { nestedIn: _, ...placed } = wire
     expect(Schema.decodeUnknownSync(json)({ ...placed, step: true })).not.toHaveProperty("nestedIn")
   })
@@ -2159,14 +2244,17 @@ describe("engine protocol", () => {
       const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(block)))
       expect(Schema.decodeUnknownSync(json)(wire)).toEqual(block)
       expect(() =>
-        Schema.decodeUnknownSync(json)({
+        Schema.decodeUnknownSync(
+          json,
+          STRICT,
+        )({
           ...wire,
           class: "task",
           tag: "Run",
           block: "Run",
           ...(block._tag === "Configured" ? { step: true } : {}),
         }),
-      ).toThrow(/Expected a page to be a display block/)
+      ).toThrow(/Expected no excess property\n  at \["page"\]/)
     }
   })
 

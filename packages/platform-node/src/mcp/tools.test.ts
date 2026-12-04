@@ -600,7 +600,7 @@ describe("the MCP tools", () => {
     })
   })
 
-  it("holds in its `$defs`, once, each part a block's summary or view repeats, and refers to it from each class that has it", async () => {
+  it("holds in its `$defs`, once, each part a block's summary, view or place in the document repeats, and refers to it from each class that has it", async () => {
     await withTools(AGENTS, async ({ mcp }) => {
       const { tools } = await mcp.listTools()
       // By how many classes carry it: a status the three with a lifecycle, fields a form and a task, files on disk all four.
@@ -617,6 +617,8 @@ describe("the MCP tools", () => {
         wait_for_block: view,
         get_session: { BlockStatus: 3 },
         open_session: { BlockStatus: 3 },
+        // Every variant of a document's block has a span: five configured, two misconfigured.
+        get_document: { Span: 7, MarkdownTrees: 5, ShowCondition: 2 },
       }
       for (const [name, ids] of Object.entries(held)) {
         const schema = tools.find((tool) => tool.name === name)?.outputSchema

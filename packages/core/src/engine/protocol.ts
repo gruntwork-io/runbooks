@@ -1117,38 +1117,6 @@ export type ViewDataDecoded<V> =
   | Exclude<ViewDataView, { readonly _tag: "Read" }>
   | { readonly _tag: "Read"; readonly data: V }
 
-/**
- * What a document's block of each class may carry beside what every block
- * does (`DocumentBlock`): a page (`page`), a place in a task as its own
- * form (`nestedIn`), view data (`viewDataDoes`), `finishesSession` and
- * `messages`. A block that carries more is refused.
- */
-function carriedBy(blockClass: BlockClass): {
-  readonly page: boolean
-  readonly nested: boolean
-  readonly viewData: boolean
-  readonly finishesSession: boolean
-  readonly messages: boolean
-} {
-  const none = {
-    page: false,
-    nested: false,
-    viewData: false,
-    finishesSession: false,
-    messages: false,
-  }
-  switch (blockClass) {
-    case "display":
-      return { ...none, page: true, viewData: true }
-    case "form":
-      return { ...none, nested: true, viewData: true }
-    case "task":
-      return { ...none, viewData: true, finishesSession: true, messages: true }
-    case "credential":
-      return none
-  }
-}
-
 /** What a block's view holds beside its summary (`BlockView`), each on the classes that have it. */
 const viewKeys = {
   /**
@@ -1835,7 +1803,7 @@ export const Page = Schema.Struct({
 })
 export type Page = typeof Page.Type
 
-/** What a window is shown of every block in the document, whatever its configuration. */
+/** What a window is shown of every block in the document, whatever its class or configuration. */
 const placedBlock = {
   /** Its place in `DocumentView.blocks`. The tree's `block` node for it holds the same index. */
   index: Schema.Int,
@@ -1843,11 +1811,10 @@ const placedBlock = {
   tag: Schema.String,
   /** The registry block the tag resolves to. */
   block: Schema.String,
-  class: BlockClass,
   /** Normalized, as `BlockSummary.block`. Absent only for a display block written without one. */
   id: Schema.optionalKey(BlockId),
   /** Where the block is written in the runbook. */
-  span: Span,
+  span: Span.annotate({ identifier: "Span" }),
   /**
    * Shared props the block's frame shows: its header, and whether it folds
    * once done. The title and description are as written: one that reads
@@ -1856,126 +1823,160 @@ const placedBlock = {
   title: Schema.optionalKey(Schema.String),
   description: Schema.optionalKey(Schema.String),
   autoCollapse: Schema.optionalKey(Schema.Boolean),
-  /**
-   * For a page of the runbook, its block's page (`DisplayBlock.page`): the
-   * block is a page block written at the top of the runbook. A misconfigured
-   * one is a page too, as its block and where it is written make it, not
-   * its props: an untitled one is named by its noun and its number, and
-   * an author who fixes its title renumbers no page. Absent for every
-   * other block, a page block written inside another (`nestedPage`) among
-   * them.
-   */
-  page: Schema.optionalKey(Page),
 }
 
-/** A page is a display block's. */
-const pageOnDisplay = (block: { readonly class: BlockClass; readonly page?: Page }) =>
-  block.page !== undefined && !carriedBy(block.class).page
-    ? "Expected a page to be a display block."
-    : undefined
+/**
+ * For a page of the runbook, its block's page (`DisplayBlock.page`): the
+ * block is a page block written at the top of the runbook. A misconfigured
+ * one is a page too, as its block and where it is written make it, not its
+ * props: an untitled one is named by its noun and its number, and an
+ * author who fixes its title renumbers no page. Absent for every other
+ * display block, a page block written inside another (`nestedPage`) among
+ * them. Only a display block has the key.
+ */
+const pageKey = { page: Schema.optionalKey(Page) }
 
+/**
+ * The keys a configured block carries beside every block's, for the
+ * classes that have each (`DocumentBlock`).
+ */
+const configuredKeys = {
+  /**
+   * For a form that is a task's own, written in the task's markdown
+   * children: the task's index. The window draws it inside the task, with
+   * no header and no Submit, since the task's run is what uses its values.
+   * Such a form is no progress step: its task is.
+   */
+  nestedIn: Schema.Int,
+  /**
+   * For a task whose run finishes the session, for an alias its block's
+   * (`TaskBlock.finishesSession`): only a clean success makes it a done
+   * step, as only one finishes the session.
+   */
+  finishesSession: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * For a task that names its messages, for an alias its block's
+   * (`TaskBlock.messages`): which of its props says how its run stands,
+   * by status. Their text is in `props`, or filled in `ShownView.props`,
+   * and their trees in `markdown`.
+   */
+  messages: Schema.optionalKey(TaskMessages),
+  /**
+   * For a block that declares view data, for an alias its block's: what a
+   * read of it may do, in the trust prompt's words after "may"
+   * (`ViewData.does` in the block contract). The engine reads it only in a
+   * trusted session (`ShownView.viewData`), so the block waits for trust, a
+   * display one too, and the trust prompt lists it.
+   */
+  viewDataDoes: Schema.optionalKey(Schema.String),
+  /**
+   * The block's own props, encoded with its own schema after alias locks:
+   * what the author wrote. Sent whole for a display block, and for a task
+   * with no form of its own. Any other block's props can hold a default
+   * the engine hides (a sensitive field's, a secret sign-in field's), so
+   * its view draws from `BlockView.fields` or `BlockView.credential`
+   * instead, and is sent only the props its block shows (`ShownProps` in
+   * the block contract), picked, when the author wrote one. A block whose
+   * shown props read values draws `ShownView.props`.
+   */
+  props: Schema.optionalKey(Schema.Json),
+  /**
+   * For a block that names markdown props, a display block's or those it
+   * shows, their trees as written (`MarkdownTrees`), which its view
+   * draws, or `ShownView`'s when its props read values. Only with
+   * `props`, which hold their text.
+   */
+  markdown: Schema.optionalKey(MarkdownTrees.annotate({ identifier: "MarkdownTrees" })),
+  /**
+   * The files a task runs as scripts (the `File` sources of its block's
+   * `scripts(props)`), in its block's order: names only, never their text,
+   * which `GetScriptFiles` reads. Absent for a task with none. An inline
+   * script, such as Command's `command`, is in `props`.
+   */
+  scriptFiles: Schema.optionalKey(Schema.Array(RunbookPath)),
+  /**
+   * When it shows (`ShowCondition`): a display block's, from its props, or
+   * a task's `showWhenBlock`. Whether it holds now is `ShownView.hidden`.
+   * In instruction mode nothing runs, so a window shows every block, the
+   * condition said above it (`describeShowCondition`). Absent: always.
+   */
+  showWhen: Schema.optionalKey(ShowCondition.annotate({ identifier: "ShowCondition" })),
+}
+
+/**
+ * What its block declares it may do to the machine, for an alias its
+ * block's: what trusting the session lets it do, which the trust prompt
+ * lists. A display or form block declares nothing (`effects: []` in the
+ * block contract).
+ */
+const effectsKey = { effects: Schema.Array(MachineEffect) }
+const noEffects = { effects: Schema.Tuple([]) }
+
+/**
+ * Whether it is a progress step: a form, task or credential block, but a
+ * task's own form (`nestedIn`). A display block never is, nor is a
+ * misconfigured one.
+ */
+const stepKey = <B extends boolean>(step: B) => ({ step: Schema.Literal(step) })
+
+/** A configured block's `markdown` is of its `props`. */
+const markdownWithProps = Schema.makeFilter(
+  (block: { readonly props?: Schema.Json; readonly markdown?: MarkdownTrees }) =>
+    block.markdown !== undefined && block.props === undefined
+      ? "Expected markdown trees only with the props they are of."
+      : undefined,
+)
+
+/**
+ * A block of the document as a window draws it: configured, by its class,
+ * each class with only the keys it carries; or misconfigured, with its
+ * errors in place of a view.
+ */
 export const DocumentBlock = Schema.Union([
   Schema.TaggedStruct("Configured", {
     ...placedBlock,
-    /**
-     * Whether it is a progress step: a form, task or credential block. A
-     * display block never is, and neither is a misconfigured one, nor a
-     * task's own form (`nestedIn`).
-     */
-    step: Schema.Boolean,
-    /**
-     * For a form that is a task's own, written in the task's markdown
-     * children: the task's index. The window draws it inside the task, with
-     * no header and no Submit, since the task's run is what uses its values.
-     */
-    nestedIn: Schema.optionalKey(Schema.Int),
-    /**
-     * What its block declares it may do to the machine, for an alias its
-     * block's: what trusting the session lets it do, which the trust prompt
-     * lists. Empty for a display or form block. A misconfigured block never
-     * runs, so it has none.
-     */
-    effects: Schema.Array(MachineEffect),
-    /**
-     * For a task whose run finishes the session, for an alias its block's
-     * (`TaskBlock.finishesSession`): only a clean success makes it a done
-     * step, as only one finishes the session. Absent for every other block.
-     */
-    finishesSession: Schema.optionalKey(Schema.Literal(true)),
-    /**
-     * For a task that names its messages, for an alias its block's
-     * (`TaskBlock.messages`): which of its props says how its run stands,
-     * by status. Their text is in `props`, or filled in `ShownView.props`,
-     * and their trees in `markdown`. Absent for every other block.
-     */
-    messages: Schema.optionalKey(TaskMessages),
-    /**
-     * For a display, form or task block that declares view data, for an
-     * alias its block's: what a read of it may do, in the trust prompt's
-     * words after "may" (`ViewData.does` in the block contract). The engine
-     * reads it only in a trusted session (`ShownView.viewData`), so the
-     * block waits for trust, a display one too, and the trust prompt lists
-     * it. Absent for every other block.
-     */
-    viewDataDoes: Schema.optionalKey(Schema.String),
-    /**
-     * The block's own props, encoded with its own schema after alias locks:
-     * what the author wrote. Sent whole for a display block, and for a task
-     * with no form of its own. Any other block's props can hold a default
-     * the engine hides (a sensitive field's, a secret sign-in field's), so
-     * its view draws from `BlockView.fields` or `BlockView.credential`
-     * instead, and is sent only the props its block shows (`ShownProps` in
-     * the block contract), picked, when the author wrote one. A block whose
-     * shown props read values draws `ShownView.props`.
-     */
-    props: Schema.optionalKey(Schema.Json),
-    /**
-     * For a block that names markdown props, a display block's or those it
-     * shows, their trees as written (`MarkdownTrees`), which its view
-     * draws, or `ShownView`'s when its props read values. Only with
-     * `props`, which hold their text.
-     */
-    markdown: Schema.optionalKey(MarkdownTrees),
-    /**
-     * The files a task runs as scripts (the `File` sources of its block's
-     * `scripts(props)`), in its block's order: names only, never their text,
-     * which `GetScriptFiles` reads. Absent for a block with none. An inline
-     * script, such as Command's `command`, is in `props`.
-     */
-    scriptFiles: Schema.optionalKey(Schema.Array(RunbookPath)),
-    /**
-     * When it shows (`ShowCondition`): a display block's, from its props, or
-     * a task's `showWhenBlock`. Whether it holds now is `ShownView.hidden`.
-     * In instruction mode nothing runs, so a window shows every block, the
-     * condition said above it (`describeShowCondition`). Absent: always.
-     */
-    showWhen: Schema.optionalKey(ShowCondition),
-  }).check(
-    Schema.makeFilter(
-      (block: {
-        readonly class: BlockClass
-        readonly step: boolean
-        readonly nestedIn?: number
-        readonly props?: Schema.Json
-        readonly markdown?: MarkdownTrees
-        readonly finishesSession?: true
-        readonly messages?: TaskMessages
-        readonly viewDataDoes?: string
-        readonly page?: Page
-      }) =>
-        block.nestedIn !== undefined && (!carriedBy(block.class).nested || block.step)
-          ? "Expected a form nested in a task to be a form that is no step."
-          : block.markdown !== undefined && block.props === undefined
-            ? "Expected markdown trees only with the props they are of."
-            : block.finishesSession !== undefined && !carriedBy(block.class).finishesSession
-              ? "Expected finishesSession on a task only."
-              : block.messages !== undefined && !carriedBy(block.class).messages
-                ? "Expected messages on a task only."
-                : block.viewDataDoes !== undefined && !carriedBy(block.class).viewData
-                  ? "Expected view data on a display, form or task block only."
-                  : pageOnDisplay(block),
-    ),
-  ),
+    class: Schema.Literal("display"),
+    ...pageKey,
+    ...stepKey(false),
+    ...noEffects,
+    ...Struct.pick(configuredKeys, ["viewDataDoes", "props", "markdown", "showWhen"]),
+  }).check(markdownWithProps),
+  Schema.TaggedStruct("Configured", {
+    ...placedBlock,
+    class: Schema.Literal("form"),
+    ...stepKey(true),
+    ...noEffects,
+    ...Struct.pick(configuredKeys, ["viewDataDoes", "props", "markdown"]),
+  }).check(markdownWithProps),
+  Schema.TaggedStruct("Configured", {
+    ...placedBlock,
+    class: Schema.Literal("form"),
+    ...stepKey(false),
+    ...noEffects,
+    ...Struct.pick(configuredKeys, ["nestedIn", "viewDataDoes", "props", "markdown"]),
+  }).check(markdownWithProps),
+  Schema.TaggedStruct("Configured", {
+    ...placedBlock,
+    class: Schema.Literal("task"),
+    ...stepKey(true),
+    ...effectsKey,
+    ...Struct.pick(configuredKeys, [
+      "finishesSession",
+      "messages",
+      "viewDataDoes",
+      "props",
+      "markdown",
+      "scriptFiles",
+      "showWhen",
+    ]),
+  }).check(markdownWithProps),
+  Schema.TaggedStruct("Configured", {
+    ...placedBlock,
+    class: Schema.Literal("credential"),
+    ...stepKey(true),
+    ...effectsKey,
+    ...Struct.pick(configuredKeys, ["props", "markdown"]),
+  }).check(markdownWithProps),
   /**
    * The block's configuration has errors: the parser's, then those the
    * engine found when the session opened, as a form it could not read. Its
@@ -1983,8 +1984,15 @@ export const DocumentBlock = Schema.Union([
    */
   Schema.TaggedStruct("Misconfigured", {
     ...placedBlock,
+    class: Schema.Literal("display"),
+    ...pageKey,
     errors: Schema.NonEmptyArray(ConfigError),
-  }).check(Schema.makeFilter(pageOnDisplay)),
+  }),
+  Schema.TaggedStruct("Misconfigured", {
+    ...placedBlock,
+    class: Schema.Literals(["form", "task", "credential"]),
+    errors: Schema.NonEmptyArray(ConfigError),
+  }),
 ])
 export type DocumentBlock = typeof DocumentBlock.Type
 
