@@ -3,7 +3,7 @@
  * File > Open Runbook… does, as the welcome screen's Drag & drop card
  * says. The preload takes the drop (`followDrops`), as the page can reach
  * no file's path, and sends main the first file's path and how many were
- * dropped on `DROPPED`; main opens it (`openDropped` in launch.ts).
+ * dropped on `DROPPED`; main opens it (`followDropped` in launch.ts).
  *
  * The preload bundles this file, and a sandboxed preload may require
  * nothing but electron, so it imports nothing.

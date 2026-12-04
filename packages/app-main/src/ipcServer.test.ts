@@ -20,6 +20,7 @@ import { GitCliClientLive } from "@runbooks/platform-node/layers/GitCliClient"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { ProcessEnvironmentLive } from "@runbooks/platform-node/layers/ProcessEnvironment"
 import { FROM_PAGE, MAX_PAGE_MESSAGE, TO_PAGE } from "./bridge.ts"
+import { DROPPED as DROP } from "./dropped.ts"
 import { appEngine } from "./engine.ts"
 import {
   DROPPED,
@@ -29,6 +30,7 @@ import {
   serveEngineToPage,
 } from "./ipcServer.ts"
 import {
+  followDropped,
   type Launch,
   type LaunchNotice,
   type Launches,
@@ -1171,6 +1173,32 @@ describe("a launch that names no runbook", () => {
     expect(sessions).toEqual([app, infra])
     expect(shown).toEqual(["shown"])
     expect(logged).toEqual([])
+  })
+})
+
+describe("followDropped", () => {
+  it("opens only a drop the app's page sends: not one from a frame in it, another page in the window, a page gone, or another sender", () => {
+    const shown = new FakeContents()
+    const dropped = (file: string) => ({ path: path.join(os.tmpdir(), file), files: 1 })
+    const said: Array<string> = []
+    const waiting = Effect.runSync(
+      Effect.gen(function* () {
+        const later = yield* makeLaterLaunches()
+        followDropped(shown, PAGE, later, (line) => said.push(line))
+        const send = (frame: FakeFrame | null, file: string, sender: unknown = shown) =>
+          shown.ipc.emit(DROP, { sender, senderFrame: frame }, dropped(file))
+        send(shown.mainFrame, "page.mdx")
+        send({ ...mainFrame(2), parent: shown.mainFrame }, "iframe.mdx")
+        send({ ...shown.mainFrame, detached: true }, "gone.mdx")
+        send(null, "no-frame.mdx")
+        send(shown.mainFrame, "other-sender.mdx", new FakeContents())
+        shown.mainFrame = mainFrame(1, "https://example.com/")
+        send(shown.mainFrame, "elsewhere.mdx")
+        return yield* Queue.clear(later)
+      }),
+    )
+    expect(waiting.map(({ argument }) => argument)).toEqual([path.join(os.tmpdir(), "page.mdx")])
+    expect(said).toEqual([])
   })
 })
 

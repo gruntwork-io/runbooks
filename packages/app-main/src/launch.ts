@@ -72,8 +72,8 @@ import { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { GitClient } from "@runbooks/core/services/GitClient"
 import type { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import type { VcsCredentials } from "@runbooks/core/services/VcsCredentials"
-import type { Dropped } from "./dropped.ts"
-import { serveEngineToPage } from "./ipcServer.ts"
+import { DROPPED, type Dropped } from "./dropped.ts"
+import { isAppPage, serveEngineToPage, type WindowContents } from "./ipcServer.ts"
 import { resolveRemoteRunbook } from "./remoteRunbook.ts"
 import { type DesktopFolders, launchFolder } from "./sessions/launchFolder.ts"
 
@@ -503,6 +503,23 @@ export function openDropped(
     },
     log,
   )
+}
+
+/**
+ * Opens each drop the app's page sends on `DROPPED` (`openDropped`). One
+ * any other frame, page or sender sends (`isAppPage`) opens nothing: a
+ * page the window navigated to, or an iframe in a runbook, could otherwise
+ * name any path on the disk to open.
+ */
+export function followDropped(
+  contents: WindowContents,
+  page: URL,
+  later: Queue.Enqueue<Launch>,
+  log: (line: string) => void,
+): void {
+  contents.ipc.on(DROPPED, (event, dropped) => {
+    if (isAppPage(event, contents, page)) openDropped(dropped, later, log)
+  })
 }
 
 /** What serves `OpenFromUrl` in main's engine: `openFromUrl`, with the services it clones with. */
