@@ -688,7 +688,7 @@ export function addToy(root: string, toy: Placed): string | undefined {
     // The toy's folder is the gate's: a block of the tree's own there fails
     // here, so no line of the registry's can be the toy's but one the gate wrote.
     return readable
-      ? `${toy.folder} is the gate's own, and the tree holds files there that ${patch} does not add as they are. If a run left them, \`rm -rf ${toy.folder}\` removes them.\n${said}`
+      ? `${toy.folder} is the gate's own, and the tree holds files there that ${patch} does not add as they are. If a run left them, \`${removal(toy)}\` removes them.\n${said}`
       : `${patch} does not apply: ${said}`
   }
   for (const { file, line } of toy.lines)
@@ -707,10 +707,17 @@ function rewrite(at: string, change: (text: string) => string): void {
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
 
+/**
+ * The command that removes `toy`'s folder by hand. It names the folder
+ * with no slash after it: on macOS, `rm -rf` given a symlink to a folder
+ * with a slash after it deletes the folder it points at, outside the tree.
+ */
+const removal = (toy: Placed): string => `rm -rf ${toy.folder.replace(/\/+$/u, "")}`
+
 /** How to take `toy` out of a tree by hand: its folder, and each of its lines still in a registry file. */
 const byHand = (toy: Placed): string =>
   [
-    `To take it out by hand: \`rm -rf ${toy.folder}\`, and delete each of its lines still in the registry's files:`,
+    `To take it out by hand: \`${removal(toy)}\`, and delete each of its lines still in the registry's files:`,
     ...toy.lines.map(({ file, line }) => `  ${file}: ${line}`),
   ].join("\n")
 
@@ -788,6 +795,15 @@ function takeOutAll(root: string, toys: ReadonlyArray<Placed>): ReadonlyArray<Le
   })
 }
 
+/** Whether `toy` is in the tree under `root` (toyIn), or false where its files can't be read. */
+function leftByARun(root: string, toy: Placed): boolean {
+  try {
+    return toyIn(root, toy)
+  } catch {
+    return false
+  }
+}
+
 /** Why toys could not all go in, and those put in that could not be taken out again. */
 export interface Refused {
   readonly why: string
@@ -811,11 +827,20 @@ export function putToysIn(root: string, toys: ReadonlyArray<Placed>): Refused | 
       refused = `Could not put in ${toy.folder}: ${messageOf(error)}`
       partly = true
     }
-    if (refused !== undefined)
+    if (refused !== undefined) {
+      // A later toy an earlier run left in comes out too, or is named, so
+      // a run that stops here leaves no toy in the tree unsaid. One whose
+      // files can't be read is left to the next run, which takes it out
+      // first (putToyIn).
+      const later = takeOutAll(
+        root,
+        toys.slice(at + 1).filter((each) => leftByARun(root, each)),
+      )
       return {
-        why: refused,
+        why: [refused, ...later.map((each) => each.why)].join("\n"),
         left: takeOutAll(root, [...toys.slice(0, at), ...(partly ? [toy] : [])]),
       }
+    }
   }
   return undefined
 }

@@ -625,6 +625,24 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     )
   })
 
+  it("takes out a later toy an earlier run left in, when one before it can't go in", () => {
+    const root = copyWith((_file, text) => text)
+    const [first] = TOYS
+    const last = TOYS.at(-1)
+    if (first === undefined || last === undefined || TOYS.length < 2)
+      throw new Error("The gate has fewer than two toys")
+    mkdirSync(path.join(root, first.folder))
+    writeFileSync(path.join(root, first.folder, "block.ts"), "export const mine = 1\n")
+    const before = bytesOf(root)
+    expect(putToyIn(root, last)).toBeUndefined()
+    expect(putToysIn(root, TOYS)).toEqual({
+      why: expect.stringContaining(`${first.folder} is the gate's own`),
+      left: [],
+    })
+    expect(existsSync(path.join(root, last.folder))).toBe(false)
+    expect(bytesOf(root)).toEqual(before)
+  })
+
   it("refuses a tree with a blocks/toy/ of its own, changes nothing, and names the command that removes it if a run left it", () => {
     const root = copyWith((_file, text) => text)
     mkdirSync(path.join(root, "blocks/toy"))
@@ -632,7 +650,7 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     const before = bytesOf(root)
     const refused = putToyIn(root, TASK_TOY)
     expect(refused).toContain("blocks/toy/ is the gate's own")
-    expect(refused).toContain("`rm -rf blocks/toy/`")
+    expect(refused).toContain("`rm -rf blocks/toy`")
     expect(bytesOf(root)).toEqual(before)
     expect(readFileSync(path.join(root, "blocks/toy/block.ts"), "utf8")).toBe(
       "export const mine = 1\n",
@@ -647,7 +665,7 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     const changed = `${readFileSync(block, "utf8")}// changed\n`
     writeFileSync(block, changed)
     expect(toyIn(root, TASK_TOY)).toBe(false)
-    expect(putToyIn(root, TASK_TOY)).toContain("`rm -rf blocks/toy/`")
+    expect(putToyIn(root, TASK_TOY)).toContain("`rm -rf blocks/toy`")
     expect(readFileSync(block, "utf8")).toBe(changed)
   })
 
@@ -681,7 +699,7 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     const notes = path.join(root, FOLDER, "notes.md")
     writeFileSync(notes, "mine\n")
     expect(toyIn(root, TASK_TOY)).toBe(false)
-    expect(putToyIn(root, TASK_TOY)).toContain("`rm -rf blocks/toy/`")
+    expect(putToyIn(root, TASK_TOY)).toContain("`rm -rf blocks/toy`")
     expect(readFileSync(notes, "utf8")).toBe("mine\n")
     expect(wholeIn(root)).toBe(true)
   })

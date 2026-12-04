@@ -426,7 +426,7 @@ describe("bun baseline/gate/toyBlock.ts run", () => {
       expect({
         exit: gate.exitCode,
         stillIn: said.filter((line) => line.startsWith("Still in the tree")),
-        byHand: stderr.includes("`rm -rf blocks/toy-form/`"),
+        byHand: stderr.includes("`rm -rf blocks/toy-form`"),
         takenOut: stderr.includes("the toys were taken out"),
         left: leftIn(root, before).left,
       }).toEqual({
