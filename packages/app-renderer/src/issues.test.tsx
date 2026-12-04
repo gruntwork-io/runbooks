@@ -33,8 +33,8 @@ const error = (line: number, message: string) => ({
 const misconfigured = (index: number, id: string, errors: ReadonlyArray<unknown>) => ({
   _tag: "Misconfigured",
   index,
-  tag: "Command",
-  block: "Command",
+  tag: "Example",
+  block: "Example",
   class: "task",
   id,
   span: span(index + 3),
@@ -44,7 +44,7 @@ const misconfigured = (index: number, id: string, errors: ReadonlyArray<unknown>
 const warning = {
   _tag: "ConfigWarning",
   code: "unknownProp",
-  message: "<Command> has no `colour` prop, so it is ignored.",
+  message: "<Example> has no `colour` prop, so it is ignored.",
   location: { file: RUNBOOK, span: span(2) },
 }
 
@@ -83,8 +83,8 @@ const bar = (fields: Record<string, unknown>) => {
 }
 
 const TWO_ERRORS = [
-  misconfigured(0, "first", [error(3, "<Command> needs the `command` prop.")]),
-  misconfigured(1, "second", [error(4, "<Command> needs an `id`.")]),
+  misconfigured(0, "first", [error(3, "<Example> needs the `command` prop.")]),
+  misconfigured(1, "second", [error(4, "<Example> needs an `id`.")]),
 ]
 
 describe("the issues bar", () => {
@@ -123,17 +123,19 @@ describe("the issues bar", () => {
   it("copies each issue as the page shows it, an error with its block's tag", async () => {
     const user = userEvent.setup()
     const copied: Array<string> = []
-    Reflect.set(window.navigator, "clipboard", {
-      writeText: async (text: string) => void copied.push(text),
+    // jsdom has no clipboard.
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async (text: string) => void copied.push(text) },
+      configurable: true,
     })
     bar({ blocks: TWO_ERRORS, warnings: [warning] })
     await user.click(screen.getByRole("button", { name: "Copy" }))
     await act(() => Bun.sleep(0))
     expect(copied).toEqual([
       [
-        "[Command] Line 3: <Command> needs the `command` prop.",
-        "[Command] Line 4: <Command> needs an `id`.",
-        "Line 2: <Command> has no `colour` prop, so it is ignored.",
+        "[Example] Line 3: <Example> needs the `command` prop.",
+        "[Example] Line 4: <Example> needs an `id`.",
+        "Line 2: <Example> has no `colour` prop, so it is ignored.",
       ].join("\n"),
     ])
     expect(screen.getByRole("button", { name: "Copied!" })).toBeDefined()

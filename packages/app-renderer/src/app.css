@@ -576,6 +576,48 @@
   .block .block-logs .block-log {
     @apply rounded-none border-0 border-t;
   }
+  /*
+   * The issues bar (issues.tsx), as today's ErrorSummaryBanner.tsx: under
+   * the title bar, centred over the window, red with an error, amber with
+   * warnings only.
+   */
+  .issues {
+    @apply fixed top-15 left-1/2 z-50 flex w-max max-w-[min(42rem,calc(100%-2rem))] -translate-x-1/2 items-center justify-center gap-6 rounded-lg border border-warning/30 bg-warning-muted p-4 text-warning-foreground shadow-md;
+  }
+  .issues[data-errors] {
+    @apply border-destructive/30 bg-destructive-muted text-destructive;
+  }
+  .issues-title {
+    @apply font-medium;
+  }
+  .issues-counts {
+    @apply flex items-center gap-4 text-sm;
+  }
+  .issues-errors,
+  .issues-warnings {
+    @apply flex items-center gap-1 [&>svg]:size-4;
+  }
+  .issues-errors {
+    @apply text-destructive;
+  }
+  .issues-warnings {
+    @apply text-warning-foreground;
+  }
+  .issues-copy {
+    @apply flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-sm transition-colors hover:bg-black/5 [&>svg]:size-3.5;
+  }
+  .issues-copy[data-copied] {
+    @apply bg-success-muted text-success;
+  }
+  .issues-details {
+    @apply flex items-center gap-2 text-sm;
+  }
+  .issues-position {
+    @apply tabular-nums opacity-75;
+  }
+  .issues-details > button {
+    @apply cursor-pointer underline underline-offset-2 hover:opacity-80;
+  }
   /* While the run goes on, under its last line, as today's (logs/logBody.tsx). */
   .log-running {
     @apply block animate-pulse font-mono text-xs text-gray-400;
