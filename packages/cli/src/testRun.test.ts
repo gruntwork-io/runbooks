@@ -1,18 +1,24 @@
 import { describe, expect, it } from "bun:test"
-import { Clock, Deferred, Effect, Result, Schema } from "effect"
+import { Clock, DateTime, Deferred, Effect, Result, Schema, Stream } from "effect"
+import { TestClock } from "effect/testing"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import {
   BlockView,
   DocumentView,
+  EventEnvelope,
   EventPage,
   Forbidden,
+  GetBlock,
+  LIMITS,
   RunResult,
   SessionId,
+  SessionView,
+  UnknownSession,
 } from "@runbooks/core/protocol"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { boundTestFile, parseTestFile, targetsOf } from "./testFile.ts"
-import { type CaseClient, type Loaded, runCase } from "./testRun.ts"
+import { type CaseClient, type Loaded, runCase, streamLogs } from "./testRun.ts"
 
 // One test case through `runCase`, over a client that answers as the
 // engine would at a moment a real session can't be made to hit on cue:
@@ -547,5 +553,639 @@ describe("a sign-in step, as the engine answers", () => {
         "Expected success, got running: The block was still looking for a login at the end of the step's 30-second wait.",
       ],
     ])
+  })
+})
+
+describe("--verbose's log, when a block's lines miss its events", () => {
+  const AT = DateTime.makeUnsafe("2026-12-03T00:00:00Z")
+  const envelopeOf = Schema.decodeUnknownSync(EventEnvelope)
+  const blockViewOf = Schema.decodeUnknownSync(BlockView)
+  const sessionViewOf = Schema.decodeUnknownSync(SessionView)
+
+  /** A block's latest run's log as the session holds it: `lines` from place `start`, older ones dropped. */
+  interface Held {
+    readonly run: string
+    readonly start: number
+    readonly lines: ReadonlyArray<string>
+    /** Whether the run is still going. */
+    readonly running?: boolean
+  }
+
+  /** Every fiber's turn, a few times over. */
+  const settle = Effect.gen(function* () {
+    for (let turn = 0; turn < 50; turn++) yield* Effect.yieldNow
+  })
+
+  /** A `LogLines` event of `block`'s run `run`, its lines from place `offset`. */
+  const logged = (block: string, run: string, offset: number, lines: ReadonlyArray<string>) => ({
+    _tag: "LogLines",
+    block,
+    run,
+    offset,
+    lines: lines.map((text) => ({ stream: "stdout", text })),
+  })
+
+  /** `count` lines of a run's log from place `from`, each naming its place. */
+  const linesFrom = (from: number, count: number) =>
+    Array.from({ length: count }, (_, at) => `line ${from + at}`)
+
+  type Segment =
+    | { readonly lines: readonly [number, number] }
+    | { readonly dropped: number }
+    | { readonly other: string }
+
+  /**
+   * What the log printed of `linesFrom` lines, in order: each run of lines
+   * whose places follow one another, as its first and last place; each note
+   * that the block's log dropped lines, as its count; anything else as is.
+   */
+  const segmentsOf = (printed: ReadonlyArray<string>): ReadonlyArray<Segment> => {
+    const segments: Segment[] = []
+    for (const entry of printed) {
+      const text = entry.slice(entry.indexOf(" | ") + 3)
+      const line = /^line (\d+)$/u.exec(text)?.[1]
+      const dropped =
+        /^\[Runbooks dropped (\d+) lines? here: the block's log kept only its newest\]$/u.exec(
+          text,
+        )?.[1]
+      const last = segments.at(-1)
+      if (line === undefined) {
+        segments.push(dropped === undefined ? { other: text } : { dropped: Number(dropped) })
+      } else if (last !== undefined && "lines" in last && last.lines[1] + 1 === Number(line)) {
+        segments[segments.length - 1] = { lines: [last.lines[0], Number(line)] }
+      } else {
+        segments.push({ lines: [Number(line), Number(line)] })
+      }
+    }
+    return segments
+  }
+
+  /** The lines `segments` printed or counted. */
+  const totalOf = (segments: ReadonlyArray<Segment>) =>
+    segments.reduce(
+      (total, segment) =>
+        total +
+        ("lines" in segment
+          ? segment.lines[1] - segment.lines[0] + 1
+          : "dropped" in segment
+            ? segment.dropped
+            : 0),
+      0,
+    )
+
+  /** What a fake session does besides keeping `events` and holding its blocks' logs. */
+  interface Fake {
+    /** The events it logs once closed, before SessionClosed. */
+    readonly closing?: ReadonlyArray<unknown>
+    /** Whether a block's log can be read while the session is open. */
+    readonly readable?: boolean
+    /** The sequence `GetSession` gives: by default, the last of `events`. */
+    readonly sequence?: number
+    /** Whether its events stop, with an error, after `events`. */
+    readonly fails?: boolean
+    /**
+     * Events it logs once the log starts a read of lines. The read answers
+     * once the log has them in hand.
+     */
+    readonly duringRead?: ReadonlyArray<readonly [number, unknown]>
+  }
+
+  /**
+   * A fake engine's session for the log: it kept `events` (each with its
+   * sequence: one left out was dropped), and logs `closing` and then
+   * SessionClosed once it is closed; its blocks hold `held`, and a closed
+   * session's can't be read. `reads` counts the reads that asked for
+   * lines. A read the engine's schema refuses kills the log, as it does
+   * over the in-process client.
+   */
+  const fakeSession = (
+    events: ReadonlyArray<readonly [number, unknown]>,
+    held: Readonly<Record<string, Held>>,
+    fake: Fake = {},
+  ) =>
+    Effect.gen(function* () {
+      const closed = yield* Deferred.make<void>()
+      const reading = yield* Deferred.make<void>()
+      const inHand = yield* Deferred.make<void>()
+      const envelopesOf = (kept: ReadonlyArray<readonly [number, unknown]>) =>
+        kept.map(([sequence, event]) => envelopeOf({ session: SESSION, sequence, at: AT, event }))
+      const last = [...events, ...(fake.duringRead ?? [])].at(-1)?.[0] ?? 0
+      const late = [...(fake.closing ?? []), { _tag: "SessionClosed" }].map((event, at) =>
+        envelopeOf({ session: SESSION, sequence: last + 1 + at, at: AT, event }),
+      )
+      const summary = (block: string) => ({
+        block,
+        tag: "Run",
+        class: "task",
+        status:
+          held[block]?.running === true
+            ? { _tag: "Running" }
+            : { _tag: "Done", outcome: "success" },
+        actions: [],
+      })
+      let reads = 0
+      const kept = Stream.fromIterable(envelopesOf(events))
+      const whileReading = Stream.unwrap(
+        Effect.as(
+          Deferred.await(reading),
+          Stream.fromIterable(envelopesOf(fake.duringRead ?? [])).pipe(
+            Stream.tap(() => Deferred.succeed(inHand, undefined)),
+          ),
+        ),
+      )
+      // As over a transport, the events after the close come on a later turn than the close's answer.
+      const closing = Stream.unwrap(
+        Deferred.await(closed).pipe(
+          Effect.andThen(Effect.yieldNow),
+          Effect.as(Stream.fromIterable(late)),
+        ),
+      )
+      const client = {
+        Events: () =>
+          fake.fails === true
+            ? Stream.concat(kept, Stream.fail(new UnknownSession({ session: SESSION })))
+            : fake.duringRead === undefined
+              ? Stream.concat(kept, closing)
+              : kept.pipe(Stream.concat(whileReading), Stream.concat(closing)),
+        GetSession: () =>
+          Effect.succeed(
+            sessionViewOf({
+              session: SESSION,
+              name: "rb",
+              path: FILE,
+              sequence: fake.sequence ?? events.at(-1)?.[0] ?? 0,
+              trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
+              blocks: Object.keys(held).map(summary),
+              shown: [],
+              warnings: [],
+            }),
+          ),
+        GetBlock: (payload: unknown) =>
+          Effect.gen(function* () {
+            const {
+              block,
+              logOffset = 0,
+              logLimit = LIMITS.defaultLogLimit,
+            } = Schema.decodeUnknownSync(GetBlock.payloadSchema)(payload)
+            if (logLimit > 0) {
+              reads++
+              if (fake.duringRead !== undefined) {
+                yield* Deferred.succeed(reading, undefined)
+                yield* Deferred.await(inHand)
+              }
+            }
+            if (fake.readable === false || (yield* Deferred.isDone(closed)))
+              return yield* new UnknownSession({ session: SESSION })
+            const log = held[block]!
+            const from = Math.max(logOffset, log.start)
+            return blockViewOf({
+              ...summary(block),
+              outputs: {},
+              log: {
+                run: log.run,
+                offset: from,
+                total: log.start + log.lines.length,
+                lines: log.lines
+                  .slice(from - log.start, from - log.start + logLimit)
+                  .map((text) => ({ stream: "stdout", text })),
+              },
+            })
+          }),
+        CloseSession: () => Deferred.succeed(closed, undefined),
+      }
+      return { client, reads: () => reads, isClosed: Deferred.isDone(closed) }
+    })
+
+  /**
+   * What the log printed, as `block | text`, of a `fakeSession` by the time
+   * its close ended, to a consumer that takes a turn to print each line.
+   */
+  const printedOf = (
+    events: ReadonlyArray<readonly [number, unknown]>,
+    held: Readonly<Record<string, Held>>,
+    fake: Fake = {},
+  ) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { client, reads } = yield* fakeSession(events, held, fake)
+          const printed: string[] = []
+          const log = yield* streamLogs(client, SESSION, (block, text) =>
+            Effect.andThen(
+              Effect.yieldNow,
+              Effect.sync(() => printed.push(`${block} | ${text}`)),
+            ),
+          )
+          yield* log.close
+          // What it printed by the time the close ended: its fiber ends with the scope.
+          return { printed: [...printed], reads: reads() }
+        }),
+      ),
+    )
+
+  it("reads no lines from a block's log while no event is dropped", async () => {
+    const { printed, reads } = await printedOf(
+      [
+        [0, logged("deploy", "r1", 0, ["one"])],
+        [1, logged("deploy", "r1", 1, ["two"])],
+      ],
+      { deploy: { run: "r1", start: 0, lines: ["one", "two"] } },
+    )
+    expect({ printed, reads }).toEqual({ printed: ["deploy | one", "deploy | two"], reads: 0 })
+  })
+
+  it("prints a line whose event was dropped from the block's log, in its place", async () => {
+    const { printed } = await printedOf(
+      [
+        [0, logged("deploy", "r1", 0, ["one"])],
+        [2, logged("deploy", "r1", 2, ["three"])],
+      ],
+      { deploy: { run: "r1", start: 0, lines: ["one", "two", "three"] } },
+    )
+    expect(printed).toEqual(["deploy | one", "deploy | two", "deploy | three"])
+  })
+
+  it("reads the first lines of a run whose first event it took came after a drop", async () => {
+    const { printed } = await printedOf(
+      [
+        [0, logged("setup", "r1", 0, ["a"])],
+        [2, logged("deploy", "r2", 1, ["y"])],
+      ],
+      {
+        setup: { run: "r1", start: 0, lines: ["a"] },
+        deploy: { run: "r2", start: 0, lines: ["x", "y"] },
+      },
+    )
+    expect(printed).toEqual(["setup | a", "deploy | x", "deploy | y"])
+  })
+
+  it("prints every line of the event after those it read", async () => {
+    const { printed } = await printedOf(
+      [
+        [0, logged("deploy", "r1", 0, ["one"])],
+        [2, logged("deploy", "r1", 3, ["four", "five", "six"])],
+      ],
+      { deploy: { run: "r1", start: 0, lines: ["one", "two", "three", "four", "five", "six"] } },
+    )
+    expect(printed).toEqual([
+      "deploy | one",
+      "deploy | two",
+      "deploy | three",
+      "deploy | four",
+      "deploy | five",
+      "deploy | six",
+    ])
+  })
+
+  it("says how many lines are missing where the block's log dropped them too", async () => {
+    const { printed } = await printedOf(
+      [
+        [0, logged("deploy", "r1", 0, ["one"])],
+        [3, logged("deploy", "r1", 3, ["four"])],
+      ],
+      { deploy: { run: "r1", start: 2, lines: ["three", "four"] } },
+    )
+    expect(printed).toEqual([
+      "deploy | one",
+      expect.stringMatching(/^deploy \| \[.*\b1 line\b.*kept only its newest\]$/),
+      "deploy | three",
+      "deploy | four",
+    ])
+  })
+
+  it("says how many lines the block's log dropped before an event held them, with no event dropped, and reads none of them", async () => {
+    // A script that writes more than the block's log keeps between two of the engine's sends of
+    // its lines: the next event starts past them, though its sequence follows the last. The
+    // engine sends a run's lines from the oldest the block holds, so the block holds none of them.
+    const { printed, reads } = await printedOf(
+      [
+        [0, logged("deploy", "r1", 0, ["one"])],
+        [1, logged("deploy", "r1", 3, ["four"])],
+      ],
+      { deploy: { run: "r1", start: 3, lines: ["four"] } },
+    )
+    expect({ printed, reads }).toEqual({
+      printed: [
+        "deploy | one",
+        expect.stringMatching(/^deploy \| \[.*\b2 lines\b.*kept only its newest\]$/),
+        "deploy | four",
+      ],
+      reads: 0,
+    })
+  })
+
+  it("prints a burst's lines the block kept in order after one line counting the rest, and reads no lines, with no event dropped", async () => {
+    // 30,000 lines between two of the engine's sends: the block keeps the newest 10,000, and
+    // its first event starts there.
+    const { printed, reads } = await printedOf(
+      [
+        [0, logged("deploy", "r1", 20_000, linesFrom(20_000, 5000))],
+        [1, logged("deploy", "r1", 25_000, linesFrom(25_000, 5000))],
+      ],
+      { deploy: { run: "r1", start: 20_000, lines: linesFrom(20_000, 10_000) } },
+    )
+    const segments = segmentsOf(printed)
+    expect({ segments, total: totalOf(segments), reads }).toEqual({
+      segments: [{ dropped: 20_000 }, { lines: [20_000, 29_999] }],
+      total: 30_000,
+      reads: 0,
+    })
+  })
+
+  it("says how many lines it could not read when the block's log can't be read", async () => {
+    const { printed } = await printedOf(
+      [
+        [0, logged("deploy", "r1", 0, ["one"])],
+        [3, logged("deploy", "r1", 3, ["four"])],
+      ],
+      { deploy: { run: "r1", start: 0, lines: ["one", "two", "three", "four"] } },
+      { readable: false },
+    )
+    expect(printed).toEqual([
+      "deploy | one",
+      expect.stringMatching(/^deploy \| \[.*could not read 2 lines\b.*\]$/),
+      "deploy | four",
+    ])
+  })
+
+  it("prints, before the session closes, what a block holds that no later event brought", async () => {
+    const { printed } = await printedOf(
+      [
+        [0, logged("setup", "r1", 0, ["a"])],
+        [3, logged("deploy", "r2", 0, ["x"])],
+      ],
+      {
+        setup: { run: "r1", start: 0, lines: ["a", "b"] },
+        check: { run: "r3", start: 0, lines: ["c"] },
+        deploy: { run: "r2", start: 0, lines: ["x"] },
+      },
+    )
+    expect(printed).toEqual(["setup | a", "deploy | x", "setup | b", "check | c"])
+  })
+
+  it("prints no line twice that it read and then took from an event", async () => {
+    const { printed } = await printedOf(
+      [
+        [0, logged("setup", "r1", 0, ["a"])],
+        [2, logged("deploy", "r2", 0, ["x"])],
+      ],
+      {
+        setup: { run: "r1", start: 0, lines: ["a", "b"] },
+        deploy: { run: "r2", start: 0, lines: ["x"] },
+      },
+      { closing: [logged("setup", "r1", 1, ["b"])] },
+    )
+    expect(printed).toEqual(["setup | a", "deploy | x", "setup | b"])
+  })
+
+  it("prints or counts each of a burst's lines in order, reading the block's in pages, when events are dropped", async () => {
+    // 30,000 lines; the block keeps the newest 10,000. The log takes three of the events: the
+    // gap before the second ends before the block's oldest line, and the block holds more of
+    // the gap before the third than one read takes.
+    const { printed } = await printedOf(
+      [
+        [0, logged("deploy", "r1", 0, linesFrom(0, 100))],
+        [2, logged("deploy", "r1", 1000, linesFrom(1000, 100))],
+        [6, logged("deploy", "r1", 29_000, linesFrom(29_000, 1000))],
+      ],
+      { deploy: { run: "r1", start: 20_000, lines: linesFrom(20_000, 10_000) } },
+    )
+    const segments = segmentsOf(printed)
+    expect(29_000 - 20_000).toBeGreaterThan(LIMITS.maxLogLimit)
+    expect({ segments, total: totalOf(segments) }).toEqual({
+      segments: [
+        { lines: [0, 99] },
+        { dropped: 900 },
+        { lines: [1000, 1099] },
+        { dropped: 18_900 },
+        { lines: [20_000, 29_999] },
+      ],
+      total: 30_000,
+    })
+  })
+
+  it("says how many lines are missing where the block ran again since, and prints none of the later run's in their place", async () => {
+    const { printed } = await printedOf(
+      [
+        [0, logged("deploy", "r1", 0, ["one"])],
+        [2, logged("deploy", "r1", 2, ["three"])],
+      ],
+      { deploy: { run: "r2", start: 0, lines: ["again", "and again"] } },
+    )
+    expect(printed).toEqual([
+      "deploy | one",
+      expect.stringMatching(/^deploy \| \[.*\b1 line\b.*kept only its newest\]$/),
+      "deploy | three",
+      "deploy | again",
+      "deploy | and again",
+    ])
+  })
+
+  it("prints no line twice that it reads before the session closes as the line's event comes", async () => {
+    const { printed } = await printedOf(
+      [
+        [0, logged("setup", "r1", 0, ["a"])],
+        [2, logged("deploy", "r2", 0, ["x"])],
+      ],
+      {
+        setup: { run: "r1", start: 0, lines: ["a", "b"] },
+        deploy: { run: "r2", start: 0, lines: ["x"] },
+      },
+      { duringRead: [[3, logged("setup", "r1", 1, ["b"])]] },
+    )
+    expect(printed).toEqual(["setup | a", "deploy | x", "setup | b"])
+  })
+
+  it("prints, before the close ends, the lines of events the session logs as it closes", async () => {
+    const { printed } = await printedOf(
+      [[0, logged("deploy", "r1", 0, ["one"])]],
+      { deploy: { run: "r1", start: 0, lines: ["one", "two"] } },
+      { closing: [logged("deploy", "r1", 1, ["two"])] },
+    )
+    expect(printed).toEqual(["deploy | one", "deploy | two"])
+  })
+
+  it("closes with no time passing when its events stop before the session's last", async () => {
+    const closed = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { client } = yield* fakeSession(
+            [[0, logged("deploy", "r1", 0, ["one"])]],
+            { deploy: { run: "r1", start: 0, lines: ["one"] } },
+            { sequence: 3, fails: true },
+          )
+          const log = yield* streamLogs(client, SESSION, () => Effect.void)
+          const closing = yield* Effect.forkChild(log.close)
+          yield* settle
+          return closing.pollUnsafe() !== undefined
+        }),
+      ).pipe(Effect.provide(TestClock.layer())),
+    )
+    expect(closed).toBe(true)
+  })
+
+  it("says lines of a block's earlier run may be missing when its next run starts after a drop", async () => {
+    const { printed } = await printedOf(
+      [
+        [0, logged("deploy", "r1", 0, ["one"])],
+        [2, logged("deploy", "r2", 0, ["again"])],
+      ],
+      { deploy: { run: "r2", start: 0, lines: ["again"] } },
+    )
+    expect(printed).toEqual([
+      "deploy | one",
+      expect.stringMatching(/^deploy \| \[.*\bmay\b.*\]$/),
+      "deploy | again",
+    ])
+  })
+
+  /** How long the slow consumer of `slowlyPrintedOf` takes to print a line. */
+  const PRINT_MILLIS = 1500
+
+  /**
+   * What a consumer that takes PRINT_MILLIS to print each line printed of a
+   * `fakeSession`, on a test clock from the start of the log's close: each
+   * line it finished, as `[millis it started, "block | text"]`, when the
+   * close ended, and whether the session was closed by then. It looks every
+   * 100 milliseconds, for a minute.
+   */
+  const slowlyPrintedOf = (
+    events: ReadonlyArray<readonly [number, unknown]>,
+    held: Readonly<Record<string, Held>>,
+    fake: Fake = {},
+  ) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { client, isClosed } = yield* fakeSession(events, held, fake)
+          const printed: Array<readonly [number, string]> = []
+          const log = yield* streamLogs(client, SESSION, (block, text) =>
+            Effect.gen(function* () {
+              const started = yield* Clock.currentTimeMillis
+              yield* Effect.sleep(PRINT_MILLIS)
+              printed.push([started, `${block} | ${text}`])
+            }),
+          )
+          const closing = yield* Effect.forkChild(log.close)
+          for (let millis = 0; millis <= 60_000; millis += 100) {
+            yield* settle
+            if (closing.pollUnsafe() !== undefined)
+              return { printed, closedAt: millis, sessionClosed: yield* isClosed }
+            yield* TestClock.adjust(100)
+          }
+          return { printed, closedAt: undefined, sessionClosed: yield* isClosed }
+        }),
+      ).pipe(Effect.provide(TestClock.layer())),
+    )
+
+  /** The note the log prints for a block in place of `count` lines it stopped waiting for, if it knows how many. */
+  const stoppedFor = (block: string, count?: number) =>
+    expect.stringMatching(
+      new RegExp(
+        count === undefined
+          ? `^${block} \\| \\[Runbooks stopped waiting: lines of the log may be missing\\]$`
+          : `^${block} \\| \\[Runbooks stopped waiting: ${count} ${count === 1 ? "line" : "lines"} of the log may be missing\\]$`,
+        "u",
+      ),
+    )
+
+  it("stops waiting 5 seconds into the close, and says for each block how many lines it did not print", async () => {
+    const { printed, closedAt, sessionClosed } = await slowlyPrintedOf(
+      [
+        [0, logged("a", "r1", 0, linesFrom(0, 10))],
+        [1, logged("b", "r2", 0, ["b0", "b1", "b2"])],
+      ],
+      {
+        a: { run: "r1", start: 0, lines: linesFrom(0, 10) },
+        b: { run: "r2", start: 0, lines: ["b0", "b1", "b2"] },
+      },
+    )
+    expect({ printed, closedAt, sessionClosed }).toEqual({
+      printed: [
+        [0, "a | line 0"],
+        [1500, "a | line 1"],
+        [3000, "a | line 2"],
+        [5000, stoppedFor("a", 7)],
+        [6500, stoppedFor("b", 3)],
+      ],
+      closedAt: 8000,
+      sessionClosed: true,
+    })
+  })
+
+  it("says one line, not one lines, for a block it stopped waiting for with one line left", async () => {
+    const { printed } = await slowlyPrintedOf(
+      [
+        [0, logged("a", "r1", 0, linesFrom(0, 10))],
+        [1, logged("b", "r2", 0, ["b0"])],
+      ],
+      {
+        a: { run: "r1", start: 0, lines: linesFrom(0, 10) },
+        b: { run: "r2", start: 0, lines: ["b0"] },
+      },
+    )
+    expect(printed.at(-1)).toEqual([6500, stoppedFor("b", 1)])
+  })
+
+  it("stops waiting 5 seconds into the close for the events the session logs as it closes too", async () => {
+    const { printed, closedAt } = await slowlyPrintedOf(
+      [[0, logged("a", "r1", 0, ["line 0"])]],
+      { a: { run: "r1", start: 0, lines: linesFrom(0, 10) } },
+      { closing: [logged("a", "r1", 1, linesFrom(1, 9))] },
+    )
+    expect({ printed, closedAt }).toEqual({
+      printed: [
+        [0, "a | line 0"],
+        [1500, "a | line 1"],
+        [3000, "a | line 2"],
+        [5000, stoppedFor("a", 7)],
+      ],
+      closedAt: 6500,
+    })
+  })
+
+  it("says lines may be missing, with no count, of a block still running or run again when it stops waiting", async () => {
+    const { printed } = await slowlyPrintedOf(
+      [
+        [0, logged("d", "r1", 0, ["d0"])],
+        [1, logged("a", "r1", 0, linesFrom(0, 10))],
+      ],
+      {
+        a: { run: "r1", start: 0, lines: linesFrom(0, 10) },
+        c: { run: "r3", start: 0, lines: ["c0"], running: true },
+        d: { run: "r2", start: 0, lines: ["e0"] },
+      },
+    )
+    expect(printed).toEqual([
+      [0, "d | d0"],
+      [1500, "a | line 0"],
+      [3000, "a | line 1"],
+      [5000, stoppedFor("a", 8)],
+      [6500, stoppedFor("c")],
+      [8000, stoppedFor("d")],
+    ])
+  })
+
+  it("stops waiting 5 seconds into the close while it reads what dropped events held, and prints no line after its note", async () => {
+    const { printed, closedAt, sessionClosed } = await slowlyPrintedOf(
+      [
+        [0, logged("a", "r1", 0, ["line 0"])],
+        [2, logged("b", "r2", 0, ["b0"])],
+      ],
+      {
+        a: { run: "r1", start: 0, lines: linesFrom(0, 10) },
+        b: { run: "r2", start: 0, lines: ["b0"] },
+      },
+    )
+    expect({ printed, closedAt, sessionClosed }).toEqual({
+      printed: [
+        [0, "a | line 0"],
+        [1500, "b | b0"],
+        [3000, "a | line 1"],
+        [5000, stoppedFor("a", 8)],
+      ],
+      closedAt: 6500,
+      sessionClosed: true,
+    })
   })
 })

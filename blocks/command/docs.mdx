@@ -639,6 +639,8 @@ While a command runs, its output streams into the collapsible **View Logs** pane
 - **Wrap** long lines, **copy** the logs as plain text, or **download** them as raw (`.log`) or structured (`.json`) logs. A download holds every line the panel holds, and the app asks where to save it. In the structured log, each line written as `[TIME] [LEVEL] message` or `[LEVEL] message`, as the [logging functions](#logging) write them, starts an entry, and any other line joins the entry before it.
 - **Maximize** the logs to fill the window, with the same search. **Tab** and **Shift+Tab** stay in the maximized logs, and **Esc** closes the search first, then the logs.
 
+The panel shows the script's output as the script printed it. Runbooks hides secrets in its own messages, not in a script's output, so a script that prints a sensitive input or a credential's token shows it here, in the log `runbooks test -v` prints, and in the log an agent reads over MCP. Don't print a secret. Pass it to the script through its environment, with [`env`](#setting-variables-with-env) or [`envFrom`](#variables-from-other-blocks), and write one the script makes to `$RUNBOOK_OUTPUT` with `sensitive:` before its name, which keeps it hidden. See [Sensitive outputs](/authoring/inputs-and-outputs/#sensitive-outputs).
+
 Once you scroll down a long log, a **Jump to top** button appears in its corner, and a **Jump to bottom** button appears whenever you're above the end. After you click into the logs, **Home** and **End** do the same. While a command runs, the logs follow its output until you scroll up. The bottom button then counts the lines that have arrived since, and clicking it goes back to following.
 
 ## Block outputs

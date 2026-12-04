@@ -189,7 +189,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "get_block",
       title: "Show a block",
       description:
-        "One block: its status, the approval it awaits, a page of its latest run's log (from `logOffset`, at most `logLimit` lines; `total` counts them), its outputs, a form's fields with their values, defaults, validations and whether you reviewed them, a credential block's state, and the files its run touched. Sensitive values are Hidden.",
+        "One block: its status, the approval it awaits, a page of its latest run's log (from `logOffset`, at most `logLimit` lines; `total` counts them), its outputs, a form's fields with their values, defaults, validations and whether you reviewed them, a credential block's state, and the files its run touched. Sensitive values are Hidden, except in the log: it is the script's output as printed, so it holds any secret the script printed.",
       hints: READ,
     },
     GetScriptFiles: {
