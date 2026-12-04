@@ -24,4 +24,11 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 - **`<style>`, `<link>`, `<meta>` and `<base>`.** A runbook with one doesn't open. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#style-link-meta-and-base-are-refused)
 - **Saved sessions and settings.** Updating is one-way. The theme, custom CA certificate and agent access settings carry over, and sessions an earlier version saved aren't resumed: a runbook opens in a new session. Going back to an earlier version, or running it beside this one, isn't supported. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#saved-sessions-and-settings)
 - **Watch mode.** With `--watch --disable-live-file-reload`, a reload runs an edited inline command. Only script files keep their text until reloaded from their block. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#watch-mode)
+- **Clone limits.** A `<GitClone>` run stops, and fails, at 10 minutes, and a clone from a Git URL at 2 GiB, 100,000 files and folders, or a path longer than the system opens. An adopted local checkout's clone has only the time limit. A remote runbook's clone stops at all four. Earlier versions set no limit. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#gitclone)
 - **MCP tools.** The ten tools keep their names, and take the engine's arguments and give its results. An agent written against them needs changing. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#ai-agents)
+
+## ✨ New Features
+
+### Also new
+
+- When Runbooks can't save a session, as when the disk is full or another program holds its database, a note above the runbook says so and why, and goes once a save succeeds. An agent sees it as `notSaved` in `get_session`. [Docs](https://runbooks.gruntwork.io/commands/sessions/) (#1813)

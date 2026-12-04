@@ -818,3 +818,31 @@ describe("its script files, read as the session holds them", () => {
     ).toEqual(["python3", "bash", "bash"])
   })
 })
+
+describe("its script file", () => {
+  // It names its file in `scripts` alone, so only the parser adding script
+  // files to a block's files puts it under the document's hash. Its change
+  // must move the hash: else a session trusted before the change would run
+  // the new text without asking again.
+  const hashOf = async (script: string) => {
+    const loaded = await Effect.runPromise(
+      loadRunbook(RUNBOOK, REGISTRY, { appVersion: "0.31.0" }).pipe(
+        Effect.provide(
+          Layer.succeed(
+            FileSystem,
+            testFileSystem({ [RUNBOOK]: '<Command id="x" path="a.sh" />', "/rb/a.sh": script }, [
+              "/rb",
+            ]),
+          ),
+        ),
+      ),
+    )
+    if (loaded._tag !== "Parsed") throw new Error("the runbook did not parse")
+    return loaded.document.hash.combined
+  }
+
+  it("moves the document's hash when it changes", async () => {
+    expect(await hashOf("echo one\n")).not.toEqual(await hashOf("echo two\n"))
+    expect(await hashOf("echo one\n")).toEqual(await hashOf("echo one\n"))
+  })
+})

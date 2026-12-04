@@ -5,6 +5,8 @@ import * as https from "node:https"
 import type { AddressInfo } from "node:net"
 import * as os from "node:os"
 import * as nodePath from "node:path"
+import { shellQuote } from "@runbooks/core/domain/exec/blockEnv"
+import { CLONE_MAX_BYTES } from "@runbooks/core/services/GitClient"
 
 // GitClone with a real git, the real file system and the real engine,
 // through the `runbooks test` entry point, as an author runs it: no window
@@ -37,6 +39,8 @@ const runbooksTest = (
     flags?: ReadonlyArray<string>
     /** Variables added to its environment, each as NAME=value. */
     env?: ReadonlyArray<string>
+    /** A folder put first on its PATH, so a command there runs in place of one of the same name. */
+    pathFirst?: string
   } = {},
 ) => {
   const home = options.home ?? nodeFs.mkdtempSync(nodePath.join(folder, "home-"))
@@ -45,7 +49,7 @@ const runbooksTest = (
     "/bin/bash",
     [
       "-c",
-      'exec env -i PATH="$PATH" HOME="$1" TMPDIR="$4" FORGE="$5" GIT_CONFIG_NOSYSTEM=1 BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 $6 bun "$2" test "$3" "${@:7}"',
+      'exec env -i PATH="$7$PATH" HOME="$1" TMPDIR="$4" FORGE="$5" GIT_CONFIG_NOSYSTEM=1 BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 $6 bun "$2" test "$3" "${@:8}"',
       "-",
       home,
       MAIN,
@@ -53,6 +57,7 @@ const runbooksTest = (
       tmp,
       options.forge ?? "",
       (options.env ?? []).join(" "),
+      options.pathFirst === undefined ? "" : `${options.pathFirst}:`,
       ...(options.flags ?? []),
     ],
     { timeout: 60_000 },
@@ -153,6 +158,83 @@ describe("runbooks test, on a runbook of clones", () => {
     )
     expect(out).toContain("✓ one")
     expect(code).toBe(0)
+  })
+})
+
+describe("runbooks test, on a clone past the most Runbooks takes", () => {
+  it(`stops a clone whose folder passes ${CLONE_MAX_BYTES / 1024 ** 3} GiB, as git ends or while it runs, and removes the folder`, async () => {
+    // A git that runs the real one, then, for GitClone's clone (`clone --progress`), writes a
+    // sparse file of CLONE_MAX_BYTES + 1 bytes into its folder, which takes no space. Into
+    // infra it then ends; into infra-vpc, the sparse clone, it waits until it is stopped.
+    // It runs the real git by its path, found on this process's PATH before the run's puts
+    // this one first: by name, it could find itself, and run itself without end.
+    const git = shellQuote(
+      execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim(),
+    )
+    const bin = nodePath.join(folder, "past-bin")
+    nodeFs.mkdirSync(bin)
+    nodeFs.writeFileSync(
+      nodePath.join(bin, "git"),
+      [
+        "#!/bin/bash",
+        `[ "$1" = clone ] && [ "$2" = --progress ] || exec ${git} "$@"`,
+        `${git} "$@" || exit`,
+        'dest="${!#}"',
+        `dd if=/dev/zero of="$dest/past" bs=1 count=0 seek=${CLONE_MAX_BYTES + 1} 2>/dev/null`,
+        'case "$dest" in */infra-vpc) exec sleep 300 ;; esac',
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    )
+    const { out } = await runbooksTest(
+      runbookOf("past-bytes", {
+        "runbook.mdx": nodeFs.readFileSync(
+          nodePath.join(testdata("end-to-end"), "runbook.mdx"),
+          "utf8",
+        ),
+        "runbook_test.yml": [
+          "version: 1",
+          "settings:",
+          "  use_temp_working_dir: true",
+          "  timeout: 20s",
+          "tests:",
+          "  - name: past",
+          "    steps:",
+          "      - block: origin",
+          "      - block: clone",
+          "        expect: fail",
+          "        assertions:",
+          "          - type: dir_not_exists",
+          "            path: ../infra",
+          "      - block: vpc",
+          "        expect: fail",
+          "        assertions:",
+          "          - type: dir_not_exists",
+          "            path: ../infra-vpc",
+          "",
+        ].join("\n"),
+      }),
+      { pathFirst: bin, flags: ["--output", "json"] },
+    )
+    const report = JSON.parse(out) as {
+      outcome: string
+      runbooks: Array<{ tests: Array<{ steps: Array<{ message?: string }> }> }>
+    }
+    const steps = report.runbooks[0]?.tests[0]?.steps ?? []
+    // Each says what the person can do instead (vpc sets Repo Path already), and names the
+    // clone's folder, in the run's own working folder: <working> here.
+    const past = "The clone passed 2 GiB, the most Runbooks takes for one clone."
+    const useExisting =
+      "yourself, then run the block again and choose Use existing, which uses the folder as it is."
+    expect(
+      [steps[1]?.message, steps[2]?.message].map((message) =>
+        message?.replace(/ \/\S+\/(infra(?:-vpc)?) yourself/, " <working>/$1 yourself"),
+      ),
+    ).toEqual([
+      `${past} To clone less, set Repo Path to the one folder you need. Or clone the repository into <working>/infra ${useExisting}`,
+      `${past} Clone the repository into <working>/infra-vpc ${useExisting}`,
+    ])
+    expect(report.outcome).toBe("passed")
   })
 })
 

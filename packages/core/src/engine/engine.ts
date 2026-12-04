@@ -887,7 +887,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                     onSome: (review) => ({ reviewed: reviewedOf(review) }),
                   }),
                 }),
-                save: ({ reviewed }) => saver.review(savedReviewOf(reviewed)),
+                save: ({ reviewed }) => session.saveReview(savedReviewOf(reviewed)),
                 one: Semaphore.makeUnsafe(1),
               },
             },

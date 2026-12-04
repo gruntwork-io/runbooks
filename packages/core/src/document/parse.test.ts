@@ -17,7 +17,7 @@ import { configErrors, type RunbookDocument } from "./document.ts"
 import { fillProps } from "./fill.ts"
 import { ContentHash } from "./contentHash.ts"
 import type { FileFact } from "./files.ts"
-import { MAX_NESTING, parseMdx, splitFrontMatter } from "./mdx.ts"
+import { MAX_NESTING } from "./mdx.ts"
 import { parseRunbook, writtenProps } from "./parse.ts"
 
 const id = Schema.decodeSync(BlockId)
@@ -999,13 +999,23 @@ describe("parseRunbook", () => {
       expect(errors(listed(MAX_NESTING / 2)).map((error) => error.code)).toEqual(["tooDeep"])
     })
 
-    it("refuses a runbook nested deeper than the parser's own walks could go, without running out of stack", () => {
-      // Electron main ran out of stack on 500
-      // nested blockquotes. Under Bun the MDX parser reads 10000 nested
-      // elements, and the walks after it ran out of stack on them.
-      const source = inElements(10_000)
-      expect("tree" in parseMdx(splitFrontMatter(source).body)).toBe(true)
-      expect(brief(errors(source))).toEqual([["tooDeep", 3, TOO_DEEP]])
+    it("reads a link GFM makes from a character reference at the limit, one level past it, and refuses it a level deeper where it is", () => {
+      // micromark reads `&#104;ttps://x.y` as text, and GFM's transform
+      // makes it a link after the nesting check, a level below the text.
+      // So a runbook at the limit with one is read, MAX_NESTING + 1 deep.
+      const linked = (quotes: number) => `# Deep\n\n${"> ".repeat(quotes)}&#104;ttps://x.y/z\n`
+      expect(parse(linked(MAX_NESTING - 2))._tag).toBe("Parsed")
+      const found = errors(linked(MAX_NESTING - 1))
+      expect(brief(found)).toEqual([["tooDeep", 3, TOO_DEEP]])
+      expect(found[0]?.location.span.start.column).toBe(2 * (MAX_NESTING - 1) + 1)
+    })
+
+    it("refuses a runbook nested deeper than any walk of its tree could go, without running out of stack", () => {
+      // A walk that takes a stack frame a level runs out of stack about
+      // 5,600 levels down under Node and Electron, and 11,000 to 22,000
+      // under Bun, by how far its JIT has compiled the walk. This is past
+      // all of them.
+      expect(brief(errors(inElements(30_000)))).toEqual([["tooDeep", 3, TOO_DEEP]])
     })
   })
 

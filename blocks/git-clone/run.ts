@@ -23,9 +23,21 @@
  *   registers is the checkout.
  * - Either way, the run says the branch the checkout is on, if any
  *   (`CheckedOut`).
+ * - A clone from Git URL stops at the bounds a remote runbook's clone
+ *   stops at: git is stopped at the first measure of the folder past
+ *   CLONE_MAX_BYTES or CLONE_MAX_FILES, or holding a path too long to
+ *   measure under, every step of a sparse clone included, and the folder
+ *   is measured once more as git ends (`cloneBounds`). An adopted
+ *   checkout's clone isn't measured: the person picked the checkout and
+ *   can see its size, where a remote's is unknown until git has written
+ *   it. The block's `timeLimit` stops every run at CLONE_DEADLINE_MS, an
+ *   adoption's included.
  * - Either way, a repository with no commits fails the run, and a folder
  *   the run made is removed unless the run ends well: a failed, cancelled
- *   or timed-out clone leaves nothing to replace.
+ *   or timed-out clone, or one past a bound, leaves nothing to replace. A
+ *   failed clone's folder is removed before the run fails, so a folder
+ *   that can't be removed is named in the failure (`removedAfter`), and a
+ *   stop during that removal waits for it.
  * - A resumed session checks that the repository a done run made or took
  *   is still a checkout there (`checkResumed`), with the git a local
  *   checkout's run starts.
@@ -39,6 +51,13 @@ import {
   TaskFailed,
   type TaskInput,
 } from "@runbooks/blocks-core/contract"
+import {
+  boundText,
+  type CloneBound,
+  passedBound,
+  tooLongText,
+  watchBounds,
+} from "@runbooks/core/domain/git/cloneBounds"
 import { buildCloneSteps, normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
 import {
   SAFE_BARE_REPOSITORY_GIT_VERSION,
@@ -61,7 +80,12 @@ import {
   extractVersion,
   parseVersion,
 } from "@runbooks/core/domain/prerequisites/version"
-import { shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
+import {
+  MAX_SHELL_WORD,
+  namedWord,
+  shellWord,
+  unsafeShellWord,
+} from "@runbooks/core/domain/exec/blockEnv"
 import { deleteCheckoutInside, parentOf } from "@runbooks/core/domain/files/deleteInside"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { LIMITS } from "@runbooks/core/protocol"
@@ -98,6 +122,39 @@ const DEFAULT_GITLAB_HOST = "gitlab.com"
 const QUERY_TIMEOUT_MS = 30_000
 
 const failed = (message: string) => new TaskFailed({ message })
+
+/**
+ * The failure of a clone from Git URL into `folder` that holds more than
+ * `bound` allows, naming the bound, or the path too long to measure under,
+ * and what the person can do instead: clone less, with Repo Path, when
+ * `repoPath` is none; or put a checkout in `folder` themselves and choose
+ * Use existing, which takes the folder as it is, unmeasured. When the
+ * folder could not be removed (`left` says so, where, and why), deleting it
+ * comes first. The folder is the author's text: each control or invisible
+ * character in it is named by its code point (`namedWord`).
+ */
+const pastBound = (
+  bound: CloneBound,
+  folder: string,
+  repoPath: string | undefined,
+  left: string | undefined,
+) => {
+  const passed =
+    bound.kind === "tooLong"
+      ? `The clone holds ${tooLongText(bound.path, folder)}, a path longer than this system opens, so Runbooks can't measure what is under it.`
+      : `The clone passed ${boundText(bound.kind)}, the most Runbooks takes for one clone.`
+  const useExisting = "run the block again and choose Use existing, which uses the folder as it is."
+  if (left !== undefined) {
+    const yours = `clone the repository into it yourself, ${useExisting}`
+    return failed(
+      `${passed} ${left} Delete it, then ${repoPath === undefined ? `set Repo Path to the one folder you need, to clone less; or ${yours}` : yours}`,
+    )
+  }
+  const yours = `the repository into ${namedWord(folder, MAX_SHELL_WORD)} yourself, then ${useExisting}`
+  return failed(
+    `${passed} ${repoPath === undefined ? `To clone less, set Repo Path to the one folder you need. Or clone ${yours}` : `Clone ${yours}`}`,
+  )
+}
 
 /**
  * The variables gh and glab read a token from, for their own commands and
@@ -453,17 +510,62 @@ const madeAnew = (folder: string, working: string) =>
   })
 
 /**
- * Deletes `folder` when the run's scope closes, unless `kept` says the run
- * ended well, as `deleteCheckout` deletes. The run made it (`madeAnew`)
- * just before, so it deletes only what this run made. It runs after the
- * git the run started has stopped, since the scope releases what it
- * acquired last first.
+ * Deletes `folder` when the run's scope closes, unless `settled` says the
+ * run kept it, having ended well, or removed it as it failed
+ * (`removedAfter`): what a cancelled or timed-out run made, which no
+ * message can tell of. It deletes as `deleteCheckout` does. The run made it
+ * (`madeAnew`) just before, so it deletes only what this run made. It runs
+ * after the git the run started has stopped, since the scope releases what
+ * it acquired last first.
  */
-const removeUnlessKept = (folder: string, working: string, kept: Ref.Ref<boolean>) =>
+const removeUnlessSettled = (folder: string, working: string, settled: Ref.Ref<boolean>) =>
   Effect.addFinalizer(() =>
-    Effect.flatMap(Ref.get(kept), (keep) =>
-      keep ? Effect.void : Effect.ignore(deleteCheckout(folder, working)),
+    Effect.flatMap(Ref.get(settled), (isSettled) =>
+      isSettled ? Effect.void : Effect.ignore(deleteCheckout(folder, working)),
     ),
+  )
+
+/**
+ * Fails with a clone's failure, the bound it passed (`pastBound`) or
+ * another, once `folder`, the folder the run made, is deleted as
+ * `deleteCheckout` deletes it. The stream that failed has released what it
+ * acquired by then, so its git has stopped. A folder that can't be deleted
+ * is still there, in whole or in part, so the message says so, where, and
+ * why, and to delete it, before what the person can do instead of a clone
+ * past a bound. The folder is the author's text, and the system's reason
+ * names paths in it that the repository chose: each control or invisible
+ * character in either is named by its code point (`namedWord`).
+ */
+const removedAfter = (
+  failure: TaskFailed | CloneBound,
+  folder: string,
+  working: string,
+  repoPath: string | undefined,
+) =>
+  Effect.flatMap(
+    Effect.match(deleteCheckoutInside(folder, working), {
+      onSuccess: () => undefined,
+      onFailure: (refused) => {
+        const why =
+          refused._tag === "PathTraversalError"
+            ? `it now leads out of ${working} through a symbolic link, or the links on its way can't be followed`
+            : refused._tag === "GitAsideError"
+              ? `its .git, which goes first, could not be moved aside: ${namedWord(errorMessage(refused.cause), MAX_SHELL_WORD)}`
+              : namedWord(errorMessage(refused.cause), MAX_SHELL_WORD)
+        return `Runbooks could not remove ${namedWord(folder, MAX_SHELL_WORD)}, so it is still there, in whole or in part: ${why}.`
+      },
+    }),
+    (left) => {
+      if (!(failure instanceof TaskFailed))
+        return Effect.fail(pastBound(failure, folder, repoPath, left))
+      if (left === undefined) return Effect.fail(failure)
+      return Effect.fail(
+        new TaskFailed({
+          message: `${failure.message} ${left} Delete it yourself.`,
+          ...(failure.exitCode === undefined ? {} : { exitCode: failure.exitCode }),
+        }),
+      )
+    },
   )
 
 const clone = (
@@ -540,9 +642,9 @@ const clone = (
       // config names (cli.test plants one of each), but `remote.<name>.uploadpack` to fetch what
       // a partial clone lacks on a git without CVE-2024-32004's fix: isPartialClone refuses a
       // partial clone, and checkedOut a checkout another user owns.
-      const kept = yield* Ref.make(false)
+      const settled = yield* Ref.make(false)
       yield* madeAnew(folder, input.roots.working)
-      yield* removeUnlessKept(folder, input.roots.working, kept)
+      yield* removeUnlessSettled(folder, input.roots.working, settled)
 
       const cloned = Stream.concat(
         Stream.make(
@@ -600,8 +702,22 @@ const clone = (
                 unsecret,
               ),
             )
+      // A clone from Git URL: whichever ends first, git, or a measure of the folder past a bound,
+      // which stops git and fails with the bound, for removedAfter to word. An adopted checkout's
+      // clone isn't measured: the person picked the checkout and can see its size, where a
+      // remote's is unknown until git has written it.
+      const watched =
+        adopted === undefined
+          ? Stream.interruptWhen(
+              Stream.concat(cloned, pointed),
+              Effect.flatMap(watchBounds(folder), Effect.fail),
+            )
+          : Stream.concat(cloned, pointed)
       const done = Stream.unwrap(
         Effect.gen(function* () {
+          // A clone from Git URL that ends between two measures is measured once more.
+          const passed = adopted === undefined ? yield* passedBound(folder) : Option.none()
+          if (Option.isSome(passed)) return yield* Effect.fail(passed.value)
           if (!(yield* hasCommits(folder, env))) return yield* yield* noCommits(folder, env)
           if (adopted !== undefined) {
             const lacking = yield* unwritten(folder, env)
@@ -616,7 +732,7 @@ const clone = (
           }
           const files = yield* trackedFiles(folder, env)
           const branch = yield* branchCheckedOut(folder, env)
-          yield* Ref.set(kept, true)
+          yield* Ref.set(settled, true)
           return Stream.fromIterable([
             log(`Clone complete${counted(files)}.`),
             ...outputEvents({ clone_path: folder, ...ownerAndName(url), org_id: "", repo_id: "" }),
@@ -624,7 +740,19 @@ const clone = (
           ])
         }),
       )
-      return Stream.concat(Stream.concat(cloned, pointed), done)
+      // A clone that fails is removed before the run says why, so the message can say so if not.
+      // A stop waits for the removal: once settled, the finalizer removes nothing, so a removal
+      // stopped part of the way would leave the folder, and no message would say so.
+      return Stream.catch(Stream.concat(watched, done), (error) =>
+        Stream.fromEffect(
+          Effect.uninterruptible(
+            Effect.andThen(
+              Ref.set(settled, true),
+              removedAfter(error, folder, input.roots.working, repoPath.success),
+            ),
+          ),
+        ),
+      )
     }),
   )
 
