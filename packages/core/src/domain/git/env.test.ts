@@ -608,6 +608,33 @@ describe("gitSpawnEnvIn", () => {
       })
     })
 
+    // git enters any entry whose mode's type bits (S_IFMT) are a gitlink's,
+    // whatever its other bits, and lists the mode as the index holds it: a
+    // crafted index can hold any. Only the type bits say what an entry is.
+    it.each(["160000", "160001", "160644", "167777", "360000", "1160000"])(
+      "reads an entry of mode %s as a gitlink, as git enters it",
+      async (mode) => {
+        expect(
+          await readIndexes({ "/repo": [stdout(`${mode} ${"a".repeat(40)} 0\tsub`)] }),
+        ).toEqual({
+          failure: undefined,
+          asked: ["/repo/sub"],
+        })
+      },
+    )
+
+    it.each(["100644", "100755", "120000", "040000", "16000", "170000"])(
+      "reads an entry of mode %s as no gitlink",
+      async (mode) => {
+        expect(
+          await readIndexes({ "/repo": [stdout(`${mode} ${"a".repeat(40)} 0\tsub`)] }),
+        ).toEqual({
+          failure: undefined,
+          asked: [],
+        })
+      },
+    )
+
     // With core.quotePath on, git prints a path that is printable ASCII but
     // `"` and `\` as it is, and quotes any other: C's escapes, and three
     // octal digits for each other byte that isn't printable ASCII.
