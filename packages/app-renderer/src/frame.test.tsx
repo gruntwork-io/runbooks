@@ -721,7 +721,7 @@ describe("a block's frame, as the engine has the block", () => {
       const box = globalThis.document.createElement("div")
       box.innerHTML = page(
         followingViews(...(status === undefined ? [] : [view("setup", status, { class: kind })])),
-        placed({ id: "setup", class: kind }),
+        placed({ id: "setup", class: kind, ...(kind === "task" ? { icon: "terminal" } : {}) }),
       )
       const frame = box.querySelector("section")
       const icon = frame?.querySelector(":scope > header > svg")
@@ -756,6 +756,47 @@ describe("a block's frame, as the engine has the block", () => {
       { status: "Idle", outcome: undefined, icon: ["key-round"] },
       { status: "Done", outcome: "warning", icon: ["alert-triangle"] },
     ])
+  })
+
+  it("draws the picture its task's block names while it hasn't run, as today's blocks each draw their own", () => {
+    const pictured = (icon: string) => {
+      const box = globalThis.document.createElement("div")
+      box.innerHTML = page(
+        followingViews(view("setup", { _tag: "Idle" })),
+        placed({ id: "setup", icon }),
+      )
+      return [...(box.querySelector(":scope section > header > svg")?.classList ?? [])].filter(
+        (name) => name !== "lucide" && name !== "block-icon",
+      )[0]
+    }
+    expect(
+      ["terminal", "question", "branch", "pull-request", "flag", "package"].map(pictured),
+    ).toEqual([
+      "lucide-square-terminal",
+      "lucide-circle-question-mark",
+      "lucide-git-branch",
+      "lucide-git-pull-request",
+      "lucide-flag",
+      "lucide-package-check",
+    ])
+  })
+
+  it("draws no picture column for a task whose block names no picture, whatever its status, as today's Template", () => {
+    for (const status of [
+      { _tag: "Idle" },
+      { _tag: "Running" },
+      { _tag: "Done", outcome: "success" },
+      { _tag: "Failed", error: { _tag: "TaskCancelled" } },
+    ]) {
+      const box = globalThis.document.createElement("div")
+      box.innerHTML = page(
+        followingViews(view("render", status)),
+        placed({ id: "render", title: "Render" }),
+      )
+      expect(box.querySelector("section > header")?.innerHTML).toBe(
+        '<span class="block-title">Render</span>',
+      )
+    }
   })
 
   it("says it waits for trust, and links each block it waits for, which scrolls to it", () => {
