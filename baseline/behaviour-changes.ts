@@ -1,5 +1,5 @@
 /**
- * The thirty behaviour changes the rebuild makes on purpose
+ * The thirty-one behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -47,6 +47,7 @@ export type BehaviourChange =
   | "cloneLimits"
   | "producingSteps"
   | "runbookTitle"
+  | "windowTitle"
 
 interface Change {
   readonly before: string
@@ -363,6 +364,12 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "The front matter's title, when it sets one, names it, with the folder's name and the file's path in its tooltip; a runbook with none is named by its folder, as before",
     unpinned:
       "No baseline fixture or old e2e spec reads the runbook's name in the title bar. packages/app-renderer/src/titleBar.test.tsx tests the title and its tooltip, and e2e/runbook.spec.ts and launch.spec.ts read the walk runbook's title there.",
+  },
+  windowTitle: {
+    before:
+      "The window's title is the session's name and the app's: <session> - Gruntwork Runbooks",
+    after:
+      "The runbook's name, as the title bar shows it, goes between them: <session> - <runbook> - Gruntwork Runbooks",
   },
 }
 

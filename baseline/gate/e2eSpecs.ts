@@ -935,6 +935,18 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
         change: "localCheckout",
       },
       {
+        what: "the window's title as the session's name and the app's (:205, :303), now with the runbook's name between them",
+        change: "windowTitle",
+        cites: [
+          {
+            file: "e2e/sessions.spec.ts",
+            test: "renames the session from the title bar, and keeps the name and the directory on the next launch",
+            asserts:
+              'await expect(first.page).toHaveTitle("prod-deploy - runbook - Gruntwork Runbooks")',
+          },
+        ],
+      },
+      {
         what: "after a relaunch, the submitted form offering no Submit (:370-372): the rebuilt form shows Undo Submit, and keeps Submit beside it",
         change: "submitStays",
         cites: [

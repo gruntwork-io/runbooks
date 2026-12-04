@@ -282,17 +282,38 @@ describe("the title bar", () => {
 })
 
 describe("the session's name", () => {
-  it("shows the name the window opened with, then the engine's, and titles the window with it", async () => {
+  it("shows the name the window opened with, then the engine's, and titles the window with it and the runbook's", async () => {
     document.title = "Gruntwork Runbooks"
     const { store, shown } = await barOf(renaming())
     expect(nameButton().textContent).toBe("brave-badger")
     expect(nameButton().getAttribute("aria-label")).toBe("Rename session brave-badger")
-    expect(document.title).toBe("brave-badger - Gruntwork Runbooks")
+    expect(document.title).toBe("brave-badger - deploy - Gruntwork Runbooks")
     act(() => store.set({ blocks: new Map(), name: "prod-deploy" }))
     expect(nameButton().textContent).toBe("prod-deploy")
-    expect(document.title).toBe("prod-deploy - Gruntwork Runbooks")
+    expect(document.title).toBe("prod-deploy - deploy - Gruntwork Runbooks")
+    // The runbook named as the title bar names it: by its title, once it has one.
+    act(() =>
+      store.set({
+        blocks: new Map(),
+        name: "prod-deploy",
+        document: { ...documentOf(), title: "Deploy the VPC" },
+      }),
+    )
+    expect(document.title).toBe("prod-deploy - Deploy the VPC - Gruntwork Runbooks")
     shown.unmount()
     expect(document.title).toBe("Gruntwork Runbooks")
+  })
+
+  it("titles the window with the runbook's name marked as its tooltip is, and with none for a runbook at the root with no title", async () => {
+    await barOf(
+      renaming(),
+      { name: "brave-badger" },
+      { document: { ...documentOf(), title: "Up\u202Edown\nnext" } },
+    )
+    expect(document.title).toBe("brave-badger - Up[U+202E]down[U+000A]next - Gruntwork Runbooks")
+    cleanup()
+    await barOf(renaming(), { name: "brave-badger" }, { path: "/runbook.mdx" })
+    expect(document.title).toBe("brave-badger - Gruntwork Runbooks")
   })
 
   it("says it renames the session, on hover", async () => {

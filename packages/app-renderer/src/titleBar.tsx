@@ -11,8 +11,9 @@
  *   which a click renames (`sessions/sessionName.tsx`), between a button
  *   that copies it and one that copies the session's folder
  *   (`sessions/copyButton.tsx`), then how many of the runbook's steps are
- *   done (`progress.tsx`). The window's title is the session's name and the
- *   app's, so the OS's window list names it;
+ *   done (`progress.tsx`). The window's title is the session's name, the
+ *   runbook's and the app's (`windowTitleOf`), so the OS's window list
+ *   names both;
  * - the Header menu (`palette/headerMenu.tsx`), clear of the window's
  *   controls that Windows and Linux draw at the right.
  *
@@ -46,7 +47,7 @@ import { useSessionName } from "./sessions/following.ts"
 import type { SessionRequests } from "./sessions/requests.ts"
 import { SessionName } from "./sessions/sessionName.tsx"
 
-/** The app's name, after the session's in the window's title. */
+/** The app's name, last in the window's title, and all of it with no runbook open. */
 const APP_TITLE = "Gruntwork Runbooks"
 
 export function TitleBar({
@@ -115,6 +116,16 @@ function runbookNameOf(title: string | undefined, file: string): RunbookName | u
   return folder === undefined ? undefined : { name: folder, tooltip: tooltipOf(folder) }
 }
 
+/**
+ * The window's title, for the session named `session` of the runbook named
+ * `runbook`: "<session> - <runbook> - Gruntwork Runbooks", the runbook
+ * named as the title bar names it, its invisible characters, line breaks
+ * and tabs marked as its tooltip marks them. With no name for the
+ * runbook, as one at the root with no title, the session's and the app's.
+ */
+const windowTitleOf = (session: string, runbook: RunbookName | undefined): string =>
+  [session, ...(runbook === undefined ? [] : [tooltipOf(runbook.name)]), APP_TITLE].join(" - ")
+
 const NOT_COPIED = failureLines(", so the session directory was not copied")
 
 /** The session's folder, asked of the engine at each copy, or why it can't be copied. */
@@ -150,13 +161,14 @@ export function RunbookTitle({
   const name = useSessionName() ?? session.name
   const progress = useProgress(opened)
   const runbook = runbookNameOf((useDocument() ?? opened).title, session.path)
+  const title = windowTitleOf(name, runbook)
   useEffect(() => {
     const before = document.title
-    document.title = `${name} - ${APP_TITLE}`
+    document.title = title
     return () => {
       document.title = before
     }
-  }, [name])
+  }, [title])
   return (
     <>
       <div className="title-bar-center">

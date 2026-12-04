@@ -259,7 +259,8 @@ test.describe("Saved sessions", () => {
     try {
       await expectRunbook(first.page)
       name = await sessionName(first.page)
-      await expect(first.page).toHaveTitle(`${name} - Gruntwork Runbooks`)
+      // The session's name, the runbook's (its folder's: it has no title) and the app's.
+      await expect(first.page).toHaveTitle(`${name} - runbook - Gruntwork Runbooks`)
       await expect(first.page.getByText(/^Resumed session/)).toHaveCount(0)
       sessionDir = await showSession(first.page, "unset")
       expect(path.dirname(sessionDir)).toBe(sessionDirs)
@@ -364,7 +365,7 @@ test.describe("Saved sessions", () => {
       await field.fill("prod-deploy")
       await first.page.keyboard.press("Enter")
       await expect(first.page.getByTestId("session-name")).toHaveText("prod-deploy")
-      await expect(first.page).toHaveTitle("prod-deploy - Gruntwork Runbooks")
+      await expect(first.page).toHaveTitle("prod-deploy - runbook - Gruntwork Runbooks")
 
       // The header menu's item opens the field too, and the field gets the
       // focus the closing menu would otherwise take back.
