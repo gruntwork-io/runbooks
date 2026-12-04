@@ -46,11 +46,10 @@ const stub = (dir: string, name: string, body: string) => {
  * The runner image's apt mirror list: each mirror, a tab, its priority.
  * The script drops its first line before each later try.
  */
-const IMAGE_MIRRORS = [
-  "http://azure.archive.ubuntu.com/ubuntu/\tpriority:1",
-  "https://archive.ubuntu.com/ubuntu/\tpriority:2",
-  "https://security.ubuntu.com/ubuntu/\tpriority:3",
-]
+const AZURE = "http://azure.archive.ubuntu.com/ubuntu/\tpriority:1"
+const ARCHIVE = "https://archive.ubuntu.com/ubuntu/\tpriority:2"
+const SECURITY = "https://security.ubuntu.com/ubuntu/\tpriority:3"
+const IMAGE_MIRRORS = [AZURE, ARCHIVE, SECURITY]
 
 /**
  * Runs the script on `install-packages` with `args`, which exits with
@@ -130,21 +129,19 @@ describe("apt-tries.sh", () => {
   })
 
   it("goes to the next mirror for each later try, keeping each line as it is, and prints the list", () => {
-    const [azure, archive, security] = IMAGE_MIRRORS
     const { code, stdout, tried, after } = runTries([124, 124, 0], [], IMAGE_MIRRORS)
     expect(code).toBe(0)
-    expect(tried).toEqual([IMAGE_MIRRORS, [archive, security], [security]])
-    expect(after).toEqual([security])
-    expect(stdout).toContain(`The next try uses these:\n${archive}\n${security}\n`)
-    expect(stdout).toContain(`apt's mirrors, in order:\n${azure}\n`)
+    expect(tried).toEqual([IMAGE_MIRRORS, [ARCHIVE, SECURITY], [SECURITY]])
+    expect(after).toEqual([SECURITY])
+    expect(stdout).toContain(`The next try uses these:\n${ARCHIVE}\n${SECURITY}\n`)
+    expect(stdout).toContain(`apt's mirrors, in order:\n${AZURE}\n`)
   })
 
   it("keeps the last mirror when only one is left, and says so", () => {
-    const [azure] = IMAGE_MIRRORS
-    const { code, stdout, tried, after } = runTries([124, 124, 124], [], [azure ?? ""])
+    const { code, stdout, tried, after } = runTries([124, 124, 124], [], [AZURE])
     expect(code).toBe(1)
-    expect(tried).toEqual([[azure], [azure], [azure]])
-    expect(after).toEqual([azure])
+    expect(tried).toEqual([[AZURE], [AZURE], [AZURE]])
+    expect(after).toEqual([AZURE])
     expect(stdout).toContain("One mirror is left, so the next try uses it again.")
   })
 
