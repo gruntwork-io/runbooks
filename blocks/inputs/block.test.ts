@@ -465,6 +465,30 @@ describe("Inputs", () => {
     ).toEqual([["config", [["badProp", 1, said]]]])
   })
 
+  // A suggestion compares the two names letter by letter: two this long
+  // would take minutes.
+  it("opens at once with a long `prefilledVariables` name beside a long field's, suggesting none", async () => {
+    const started = performance.now()
+    const errors = await openErrors(
+      `<Inputs id="config" path="vars.yml" prefilledVariables={{ "${"a".repeat(250_000)}": "v" }} />`,
+      { "vars.yml": `variables: [{ name: ${"b".repeat(250_000)} }]` },
+    )
+    const took = performance.now() - started
+    expect(errors).toEqual([
+      [
+        "config",
+        [
+          [
+            "badProp",
+            1,
+            `the \`prefilledVariables\` prop of <Inputs>: "${"a".repeat(60)}…" is no field of the form`,
+          ],
+        ],
+      ],
+    ])
+    expect(took).toBeLessThan(1_000)
+  })
+
   it("refuses each malformed setting, at its own line, naming the field", async () => {
     const yaml = [
       "variables:",
