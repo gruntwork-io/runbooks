@@ -238,7 +238,7 @@ Once any line marks a key `sensitive:`, that output stays sensitive, even if a l
 <Aside type="caution">
 Runbooks can't mask what your scripts and templates produce from the real value:
 
-- A block's log shows everything its script prints, so don't `echo` a sensitive value, in the script that produces it or in one that uses it.
+- A block's log shows everything its script prints, as printed: in the window, in `runbooks test -v`, and to an agent over MCP. Runbooks hides secrets in its own messages, not in a script's output, so don't `echo` a sensitive value, in the script that produces it or in one that uses it.
 - A file that a `<Template>` or a `<TemplateInline>` with `generateFile` writes holds the real value, and so does the generated file wherever it is shown.
 
 To use a credential in later blocks without writing it anywhere, pass it through an auth block such as [`<AwsAuth>`](/authoring/blocks/awsauth/). For a credential no auth block handles, write it to [`$RUNBOOK_ENV`](#environment-variables) in the producing script, and name that block in the `envFrom` of each block whose script needs it.

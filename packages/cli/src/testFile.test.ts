@@ -29,18 +29,13 @@ if (clone === undefined || !("class" in clone) || clone.class !== "task")
   throw new Error("no toy Clone")
 
 /**
- * The toy registry, with two external tasks: one declares `push`, the other
- * uses a plugin to update. `Fresh` is a Clone that makes its folder anew.
+ * The toy registry, with an external task, which declares `push`. `Fresh`
+ * is a Clone that makes its folder anew.
  */
 const REGISTRY: Registry = {
   ...TOY_REGISTRY,
   Fresh: { ...clone, name: "Fresh", makesRepository: () => true },
   Publish: { ...run, name: "Publish", effects: ["process", "push"] },
-  Apply: {
-    ...run,
-    name: "Apply",
-    plugins: [{ plugin: "tofu", levels: ["read", "update"], credentialScope: "cloud" }],
-  },
 }
 
 const RUNBOOK = [
@@ -50,7 +45,6 @@ const RUNBOOK = [
   '<Run id="build-it" command="make" outputs={["artifact"]} />',
   '<GitLogin id="git" />',
   '<Publish id="publish" command="push" />',
-  '<Apply id="apply" command="apply" />',
   '<Ask id="shown" question="Shown?" />',
   '<Ask id="asked" question="Region?" answers={["region"]} />',
   '<Fresh id="fresh" url="https://git.example.com/acme/infra.git" />',
@@ -123,8 +117,6 @@ tests:
         env_prefix: TEST_
       - block: publish
         expect: skip
-      - block: apply
-        expect: skip
       - block: fresh
         existing_folder: use
     assertions:
@@ -148,7 +140,7 @@ tests:
 `
 
 describe("a block's kind", () => {
-  it("is its class, or external when it declares push or uses a plugin beyond read", () => {
+  it("is its class, or external when it declares push", () => {
     const kinds = Object.fromEntries(
       Object.entries(REGISTRY).flatMap(([tag, entry]) =>
         "class" in entry ? [[tag, kindOf(entry)]] : [],
@@ -161,7 +153,6 @@ describe("a block's kind", () => {
       Clone: "task",
       GitLogin: "credential",
       Publish: "external",
-      Apply: "external",
     })
   })
 })
@@ -190,8 +181,8 @@ describe("runbook_test.yml", () => {
   it("decodes a file with every key the format has", () => {
     const { file, message } = decode(FULL)
     expect(message).toBeUndefined()
-    expect(file?.tests[0]?.steps).toHaveLength(9)
-    expect(file?.tests[0]?.steps?.[8]).toEqual({ block: "fresh", existing_folder: "use" })
+    expect(file?.tests[0]?.steps).toHaveLength(8)
+    expect(file?.tests[0]?.steps?.[7]).toEqual({ block: "fresh", existing_folder: "use" })
     expect(file?.tests[0]?.inputs?.["config.name"]).toEqual({
       fuzz: { type: "string", minLength: 3, maxLength: 9 },
     })
@@ -224,9 +215,6 @@ describe("runbook_test.yml", () => {
     expect(decode(withSteps("- block: publish\n  expect: ready")).message).toBeUndefined()
     expect(decode(withSteps("- block: publish\n  expect: success")).message).toBe(
       'runbook_test.yml:6:9: tests[0].steps[0].expect: <Publish> "publish" declares push, so a test never runs it: say expect: ready, expect: blocked, or expect: skip',
-    )
-    expect(decode(withSteps("- block: apply")).message).toBe(
-      'runbook_test.yml:5:9: tests[0].steps[0]: <Apply> "apply" uses the plugin tofu to update, so a test never runs it: say expect: ready, expect: blocked, or expect: skip',
     )
   })
 

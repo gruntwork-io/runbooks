@@ -529,7 +529,7 @@ describe("GoogleAuth's instruction", () => {
     })
   })
 
-  // Review of #1772, round 2, finding 5: the hint joined scopes with ", " and the command with ",",
+  // The hint joined scopes with ", " and the command with ",",
   // so three scopes of 4,094 characters gave the command its flag and the hint "left out".
   it("keeps scopes in, or leaves them out of, the hint and the command alike, at 4096 characters joined", () => {
     const shown = (joined: number) => {
@@ -570,7 +570,6 @@ const mintKey = defineTask({
       ? Stream.make({ _tag: "Output", key: "GOOGLE_CREDENTIALS", value: KEY } as const)
       : endWithExitCode(p.exitCode),
   instruction: () => [],
-  plugins: [],
 })
 
 /** The names a run of it gets that a Google tool reads, the project it gets, and whether its key is the fake's. */
@@ -611,7 +610,6 @@ const probe = defineTask({
       },
     ] as const),
   instruction: () => [],
-  plugins: [],
 })
 
 /** Outputs as a view shows them: none here is sensitive. */

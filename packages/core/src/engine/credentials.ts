@@ -168,7 +168,7 @@ export interface CredentialSlot {
   readonly index: number
   readonly id: BlockId
   /** `any` as in `AnyBlock`: its own props, and the props it shows, which no other type admits. */
-  readonly block: CredentialBlock<any, any>
+  readonly block: CredentialBlock<any>
   /** The outputs the block declares, from its props as written. */
   readonly outputs: OutputDecls<string>
 }

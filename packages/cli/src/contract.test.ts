@@ -117,7 +117,6 @@ describe("runbooks test", () => {
     expect((await run(["test"])).errors).toEqual(["MissingArgument:"])
   })
 
-  // Review of rebuild/main at ea085423, finding 29.
   it("refuses RUNBOOKS_MAX_PARALLEL below 1, as it does --max-parallel", async () => {
     for (const value of ["0", "-1"]) {
       const { errors, calls } = await run(["test", "./x"], { RUNBOOKS_MAX_PARALLEL: value })

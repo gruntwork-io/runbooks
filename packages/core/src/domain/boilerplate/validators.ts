@@ -1,17 +1,74 @@
 /**
  * Boilerplate variable validation.
  *
- * Enforces the `validations:` rules that parseBoilerplateConfig produces. Both
- * the Inputs form (web/) and the `runbooks test` CLI use this module, so a value
+ * Enforces the `validations:` rules readBoilerplateForm reads, as
+ * engine/form.ts passes each. Both the Inputs form (web/) and the `runbooks
+ * test` CLI use this module, so a value
  * the form rejects also fails a runbook test. The renderer bundles it directly,
  * so it must stay free of Node and Electron imports.
  */
 
+import type { ValidationKind } from "@runbooks/blocks-core/form"
 import { optionMembershipError, type OptionFields } from "./options.ts"
 
 /**
- * A validation rule in the shape parseBoilerplateConfig emits. Typed
- * structurally so the renderer's enum-typed ValidationRule fits as well.
+ * Why a form refuses a validation's arguments, by what
+ * `validateVariableValue` would do with them:
+ * - `noBounds`: a length without two finite numbers, its least and
+ *   greatest. Given fewer than two, it skips the rule, so the field takes
+ *   any value. Given a bound that is no number, it refuses every value
+ *   ("Must be between NaN and 5 characters"). An infinite bound it reads,
+ *   but would print ("Must be between 3 and Infinity characters"); a least
+ *   length alone is a regex, such as `^.{3,}$`.
+ * - `minAboveMax`: a length whose least is above its greatest. It refuses
+ *   every value ("Must be between 10 and 5 characters").
+ * - `noPattern`: a regex without a pattern. It skips the rule.
+ * - `badPattern`: a regex whose pattern doesn't compile. It skips the rule.
+ */
+export type UnusableArguments =
+  | { readonly reason: "noBounds" }
+  | { readonly reason: "minAboveMax"; readonly min: number; readonly max: number }
+  | { readonly reason: "noPattern" }
+  | { readonly reason: "badPattern"; readonly pattern: string }
+
+/** Why a form refuses `args` for a `kind` validation (`UnusableArguments`), or undefined when it takes them. */
+export function unusableArguments(
+  kind: ValidationKind,
+  args: ReadonlyArray<unknown>,
+): UnusableArguments | undefined {
+  switch (kind) {
+    case "length": {
+      const [min, max] = args.slice(0, 2).map(Number)
+      if (min === undefined || max === undefined || !Number.isFinite(min) || !Number.isFinite(max))
+        return { reason: "noBounds" }
+      return min > max ? { reason: "minAboveMax", min, max } : undefined
+    }
+    case "regex": {
+      if (args.length === 0) return { reason: "noPattern" }
+      const pattern = String(args[0])
+      try {
+        new RegExp(pattern)
+        return undefined
+      } catch {
+        return { reason: "badPattern", pattern }
+      }
+    }
+    // These take no arguments; a custom one is never checked.
+    case "required":
+    case "email":
+    case "url":
+    case "alpha":
+    case "digit":
+    case "alphanumeric":
+    case "semver":
+    case "countrycode2":
+    case "custom":
+      return undefined
+  }
+}
+
+/**
+ * A validation rule, as engine/form.ts passes one: its kind is `type`.
  */
 export interface ValidationRuleLike {
   type: string

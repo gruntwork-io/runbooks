@@ -375,7 +375,7 @@ describe("a boilerplate config's form", () => {
       ].join("\n"),
     )
     const length =
-      "needs two numbers, its least and greatest length, such as { type: length, min: 1, max: 20 }"
+      "needs two finite numbers, its least and greatest length, such as { type: length, min: 1, max: 20 }"
     expect(problems).toEqual([
       {
         path: ["variables", 0, "validations", 0],
@@ -426,6 +426,31 @@ describe("a boilerplate config's form", () => {
       {
         path: ["variables", 5, "x-hidden"],
         message: '`x-hidden` on the field "hidden" must be true or false',
+      },
+    ])
+  })
+
+  it("finds a length validation whose least is above its greatest, which no value fits, or with an infinite bound", () => {
+    const { problems } = read(
+      [
+        "variables:",
+        "  - name: name",
+        "    validations:",
+        "      - { type: length, min: 10, max: 5 }",
+        "      - { type: length, args: [5, 5] }",
+        "      - { type: length, min: 0, max: .inf }",
+      ].join("\n"),
+    )
+    expect(problems).toEqual([
+      {
+        path: ["variables", 0, "validations", 0],
+        message:
+          'the length validation of the field "name" puts its least length, 10, above its greatest, 5, so no value fits',
+      },
+      {
+        path: ["variables", 0, "validations", 2],
+        message:
+          'the length validation of the field "name" needs two finite numbers, its least and greatest length, such as { type: length, min: 1, max: 20 }',
       },
     ])
   })

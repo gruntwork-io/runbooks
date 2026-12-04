@@ -113,7 +113,7 @@ describe("runbooks mcp, headless", () => {
     expect(ran.stderr).toContain(`Working folders, kept: ${path.join(home, made ?? "", "working")}`)
   })
 
-  // #770's review: it ended with 0 here, as on a closed stdin.
+  // Before the fix, the command ended with 0 here, as on a closed stdin.
   it("closes the connection on a message over 4 MiB, saying so on stderr, and exits with messageTooLarge", () => {
     for (const argv of [["headless"], ["--app"]]) {
       const ran = mcpWith(argv, `${"x".repeat(4 * 1024 * 1024 + 1)}\n`)
@@ -131,7 +131,7 @@ describe("runbooks mcp, headless", () => {
     expect(ran.status).toBe(EXIT.success)
   })
 
-  // #1378's review: every test above that ends with 0 sent nothing first.
+  // Every test above that ends with 0 sent nothing first.
   it("answers initialize, then ends with 0 when the agent closes stdin, headless and with --app", () => {
     const initialize = {
       jsonrpc: "2.0",
@@ -333,15 +333,19 @@ describe("runbooks mcp, headless", () => {
 })
 
 describe("runbooks mcp, GitAuth", () => {
-  it("checks a token with its host, as the app does, where runbooks test takes it at face value", async () => {
-    // Every request goes to a proxy here that notes it and refuses it.
+  /**
+   * The fixture's `github` block once it has detected its token, over
+   * `runbooks mcp` with `env`, and the requests it sent: each goes to a
+   * proxy here that notes it and refuses it.
+   */
+  const detected = async (env: Record<string, string>) => {
     const proxy = await refusingProxy()
     cpSync(GIT_FIXTURE, path.join(folder.path, "git"), { recursive: true })
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [MAIN, "mcp", "git"],
       env: {
-        ...ENV(),
+        ...env,
         APP_GITHUB_TOKEN: "fake-github-token-0001",
         HTTPS_PROXY: proxy.url,
         HTTP_PROXY: proxy.url,
@@ -361,12 +365,28 @@ describe("runbooks mcp, GitAuth", () => {
         credential = (await call("get_block", { session: listed.session, block: "github" }))
           .credential
       } while (credential?._tag === "Detecting")
-      expect(proxy.requests).toEqual(["CONNECT api.github.com:443 HTTP/1.1"])
-      expect(credential).toMatchObject({ _tag: "SignedOut", lastError: { kind: "network" } })
+      return { credential, requests: proxy.requests }
     } finally {
       await mcp.close()
       proxy.close()
     }
+  }
+
+  it("takes a token at face value with the fake providers on, as runbooks test and the app's dev mode do", async () => {
+    const { credential, requests } = await detected(ENV())
+    expect(credential).toMatchObject({
+      _tag: "Ready",
+      source: "env",
+      identity: { principal: "the token in APP_GITHUB_TOKEN" },
+    })
+    expect(requests).toEqual([])
+  }, 60_000)
+
+  it("checks a token with its host otherwise, as the app does", async () => {
+    const { RUNBOOKS_FAKE_CREDENTIALS: _, ...plugins } = ENV()
+    const { credential, requests } = await detected(plugins)
+    expect(requests).toEqual(["CONNECT api.github.com:443 HTTP/1.1"])
+    expect(credential).toMatchObject({ _tag: "SignedOut", lastError: { kind: "network" } })
   }, 60_000)
 })
 

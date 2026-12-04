@@ -52,7 +52,6 @@ const show = defineTask({
       ).join(),
     },
   ],
-  plugins: [],
 })
 
 interface Session {

@@ -58,7 +58,6 @@ const reader = () => {
         ).join(" "),
       },
     ],
-    plugins: [],
   })
   return { echo, runs }
 }
@@ -85,7 +84,6 @@ const listRegions = defineTask({
       { _tag: "Output", key: "account", value: "1234" },
     ),
   instruction: () => [],
-  plugins: [],
 })
 
 interface Session {
@@ -262,7 +260,6 @@ describe("Inputs", () => {
     ])
   })
 
-  // Review of rebuild/main at ea085423, finding 25.
   it("makes each problem in the file its `path` names an error of its own, at its line in that file", async () => {
     const placed = (files: Record<string, string>) =>
       withSession(

@@ -9,7 +9,6 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
-import { countFiles } from "@runbooks/core/domain/git/operations"
 import { GitError } from "@runbooks/core/errors"
 import { REF_LIST_DEADLINE_MS, resolveRef } from "@runbooks/core/remote-source"
 import type { Environment } from "@runbooks/core/services/Environment"
@@ -18,7 +17,6 @@ import type { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import { makeTestEnvironment } from "@runbooks/core/test-utils/TestEnvironment"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
 import { GitCliClientLive } from "../../../layers/GitCliClient.ts"
-import { NodeFileSystemLive } from "../../../layers/NodeFileSystem.ts"
 import {
   STOP_WAIT_MS,
   stopsWithin,
@@ -68,15 +66,9 @@ describe("core's git runs, interrupted (real processes)", () => {
       true,
     )
   }, 30_000)
-
-  it("stops the git of a file count (ls-files)", async () => {
-    expect(
-      await interruptOnceStarted(countFiles(tmp).pipe(Effect.provide(NodeFileSystemLive))),
-    ).toBe(true)
-  }, 30_000)
 })
 
-// Review of #864 (T1-g): a remote that never answers.
+// A remote that never answers.
 describe("a ref lookup against a remote that never answers (real git)", () => {
   let tmp: string
   beforeEach(() => {

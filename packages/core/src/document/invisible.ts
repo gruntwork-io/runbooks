@@ -15,8 +15,8 @@
  *   the Hangul fillers (U+115F, U+1160, U+3164, U+FFA0), and the variation
  *   selectors U+FE00 to U+FE0E and U+E0100 to U+E01EF, which pick a CJK
  *   ideograph's variant.
- * - Each control character (`\p{Cc}`, C0, DEL and C1), added on review of
- *   #1731: Chromium draws NUL, backspace and DEL as nothing, and the rest
+ * - Each control character (`\p{Cc}`, C0, DEL and C1):
+ *   Chromium draws NUL, backspace and DEL as nothing, and the rest
  *   as a blank, which no reader tells from a space.
  * - But U+FE0F, which asks for an emoji's colour form, as after ⚠ in a
  *   warning; the tab and the line feed, which lay a text out; and the

@@ -52,7 +52,6 @@ const form = (name: string) =>
     effects: [],
     outputs: outputsProp,
     fields: () => Effect.succeed(noForm),
-    plugins: [],
   })
 
 const task = (
@@ -69,7 +68,6 @@ const task = (
     ...(options.fields === true ? { fields: () => Effect.succeed(noForm) } : {}),
     run: () => Stream.empty,
     instruction: () => [],
-    plugins: [],
   })
 
 const credential = (name: string, scope: string) =>

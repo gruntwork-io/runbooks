@@ -176,7 +176,6 @@ const script = defineTask({
       }),
     ),
   instruction: () => [],
-  plugins: [],
 })
 
 /**
@@ -211,7 +210,6 @@ const fresh = defineTask({
       }).pipe(Effect.mapError(() => new TaskFailed({ message: "could not make the folder" }))),
     ),
   instruction: () => [],
-  plugins: [],
 })
 
 const REGISTRY: Registry = { ...TOY_REGISTRY, Script: script, Fresh: fresh }
@@ -338,7 +336,7 @@ tests:
 // ---------------------------------------------------------------------------
 
 describe("runbooks test", () => {
-  // API audit B7: a not_exists assertion passed wherever stat failed, so a
+  // A not_exists assertion passed wherever stat failed, so a
   // path it can't read passed as gone. A link to itself can't be followed
   // (ELOOP), for root too.
   it("fails each path assertion on a path it can't read, not_exists too, saying why", async () => {
@@ -486,7 +484,7 @@ tests:
     ])
   })
 
-  // Review of rebuild/main at ea085423, finding 19: `i` and `s` passed
+  // `i` and `s` passed
   // every test. (`g` cannot show: each assertion's pattern is its own, used once.)
   it("matches a pattern with no flags: case counts, and `.` is not a line break", async () => {
     runbook(
@@ -517,7 +515,6 @@ tests:
     ])
   })
 
-  // Review of rebuild/main at ea085423, finding 18.
   it("does not read a sensitive output for output_equals or output_matches, and says why", async () => {
     const step = (assertion: string) => `    steps:
       - block: mint
@@ -979,7 +976,6 @@ tests:
     expect(seen.runs).toBe(0)
   })
 
-  // Review of rebuild/main at ea085423, finding 26.
   it("fails a pattern that is not a regular expression as its runbook's config test, at its line, running nothing", async () => {
     runbook(
       BUILD,
@@ -1058,7 +1054,6 @@ tests:
     expect(seen.runs).toBe(0)
   })
 
-  // Review of rebuild/main at ea085423, finding 24.
   it("gives a block the engine finds misconfigured as the parser does: its error, which error_contains reads", async () => {
     const mdx = [
       "# Broken",
@@ -1476,7 +1471,7 @@ tests:
     ])
   })
 
-  // Review of #1768, round 2, finding 1: the engine quoted 40 characters
+  // The engine quoted 40 characters
   // of a prop that still held {{ }}, a secret prop's too.
   it("prints nothing of a secret prop that still holds {{ }}, as written or from a plain answer, in the four sign-in blocks", async () => {
     const SECRET = "FAKESECRET1234{{x}}tail"
@@ -1950,7 +1945,7 @@ tests:
       })
     })
 
-    // Review of #1773, round 3: the engine cut a megabyte to a page before
+    // The engine cut a megabyte to a page before
     // the test CLI took out GITHUB_TOKEN's value, which the cloud's provider
     // doesn't run with, so a value the cut fell inside kept its head; and a
     // run's failure quoted that value whole.
@@ -2377,7 +2372,7 @@ tests:
     })
   })
 
-  // API audit B7: the test file was looked for with `exists`, false for one
+  // The test file was looked for with `exists`, false for one
   // that can't be read, so under /... its runbook dropped out silently: a
   // false green. A link to itself can't be followed (ELOOP), for root too.
   it.each([["rb/..."], ["rb"]])(

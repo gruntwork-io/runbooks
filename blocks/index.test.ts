@@ -15,8 +15,11 @@ import type { TreeNode } from "@runbooks/core/document/tree"
 import { isSecretName } from "@runbooks/core/domain/vcs/redact"
 import { loadRunbook } from "@runbooks/core/document/load"
 import { markdownTree } from "@runbooks/core/document/markdown"
+import { PluginEntry } from "@runbooks/core/plugin/transport"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import * as fakeScripts from "./fakes.ts"
+import * as inProcessProviders from "./inProcess.ts"
 import * as registry from "./index.ts"
 
 describe("the registry", () => {
@@ -38,7 +41,7 @@ const BLOCK_FOLDERS = readdirSync(import.meta.dir, { withFileTypes: true })
   .map((entry) => entry.name)
   .sort()
 
-// Review of rebuild/main at ea085423, finding 15: a block added to the
+// A block added to the
 // registry gets these checks with no list to edit.
 describe("every block in the registry", () => {
   it("is the block.ts of the folder its name names (AwsAuth: aws-auth), and each such folder's is in it", () => {
@@ -196,7 +199,7 @@ describe("every block's instruction", () => {
   })
 
   // A credential block's instruction is built from its props filled, so a
-  // value a form or an output gave may be anything (finding 2, 2026-11-29).
+  // value a form or an output gave may be anything.
   it("keeps each filled value of a credential block's props out of its markdown: a value that is markdown changes nothing the window draws", async () => {
     const seen = new Set<string>()
     for (const { runbook, node, block } of await testdataBlocks()) {
@@ -267,7 +270,6 @@ function givenFor(block: Holding, p: unknown, files: ReadonlyMap<string, string>
         ...common,
         fields: Effect.runSyncExit(block.fields(p, files)),
         folders: block.folders?.(p),
-        step: block.step?.(p),
         viewValues: block.viewValues?.(p),
       }
     case "task":
@@ -278,7 +280,6 @@ function givenFor(block: Holding, p: unknown, files: ReadonlyMap<string, string>
         scripts: block.scripts?.(p),
         timeLimit: block.timeLimit?.(p),
         exclusive: block.exclusive?.(p),
-        step: block.step?.(p),
         preview: block.preview?.(p),
         labels: labelsOf(block, p, new Map()),
         instruction: block.instruction(p, { values: new Map(), outputs: new Map(), files }),
@@ -404,6 +405,41 @@ describe("every credential block's envNames", () => {
           declaring.some((block) => publishes(block, name))
         )
       }),
+    ).toEqual([])
+  })
+})
+
+/** The credential plugins resources/plugins.lock pins, which the app and a compiled `runbooks` start. */
+const PINNED: ReadonlyArray<string> = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ plugins: Schema.Array(PluginEntry) })),
+)(
+  readFileSync(path.join(import.meta.dir, "..", "resources", "plugins.lock"), "utf8"),
+).plugins.flatMap((plugin) => (plugin.kind === "credential" ? [plugin.name] : []))
+
+// A provider no entry point serves fails each of its block's sign-ins with
+// providerFailed, and nothing else notices: the block still loads.
+describe("every credential block's provider", () => {
+  it("is served in process (blocks/inProcess.ts), or by its plugin, pinned in the lock, and its fake (blocks/fakes.ts)", () => {
+    expect(
+      CREDENTIAL_BLOCKS.flatMap(({ name, provider }) => {
+        if (Object.hasOwn(inProcessProviders, provider)) return []
+        const missing = [
+          ...(PINNED.includes(provider) ? [] : ["no pin in resources/plugins.lock"]),
+          ...(Object.hasOwn(fakeScripts, provider) ? [] : ["no fake in blocks/fakes.ts"]),
+        ]
+        return missing.length === 0
+          ? []
+          : [`${name}'s ${provider}: no line in blocks/inProcess.ts, ${missing.join(", ")}`]
+      }),
+    ).toEqual([])
+  })
+
+  it("covers each name blocks/inProcess.ts and blocks/fakes.ts serve, so neither holds a stale line", () => {
+    const providers = new Set(CREDENTIAL_BLOCKS.map(({ provider }) => provider))
+    expect(
+      [...Object.keys(inProcessProviders), ...Object.keys(fakeScripts)].filter(
+        (name) => !providers.has(name),
+      ),
     ).toEqual([])
   })
 })

@@ -1,22 +1,5 @@
 import { describe, it, expect } from "bun:test"
-import { Effect, Exit } from "effect"
-import {
-  isFilesystemRoot,
-  isContainedIn,
-  validateRelativePath,
-  validateRelativePathIn,
-} from "./path-validation.ts"
-
-describe("isFilesystemRoot", () => {
-  it("returns true for /", () => {
-    expect(isFilesystemRoot("/")).toBe(true)
-  })
-
-  it("returns false for non-root paths", () => {
-    expect(isFilesystemRoot("/home")).toBe(false)
-    expect(isFilesystemRoot("/usr/bin")).toBe(false)
-  })
-})
+import { isContainedIn } from "./path-validation.ts"
 
 describe("isContainedIn", () => {
   it("returns true for child path", () => {
@@ -33,48 +16,5 @@ describe("isContainedIn", () => {
 
   it("returns false when file is above container", () => {
     expect(isContainedIn("/a", "/a/b")).toBe(false)
-  })
-})
-
-// Regression guard for the lexical-vs-realpath symlink-escape class
-// (`sec-path-traversal`): renderer-supplied paths run through symlink-following
-// fs ops, so a symlink planted inside the session root must not be allowed to
-// dereference to a file outside it. These tests exercise real symlinks on a
-// temp dir — the same gate every IPC read/write entry point now routes through.
-describe("validateRelativePath", () => {
-  it("succeeds for valid relative path", async () => {
-    await Effect.runPromise(validateRelativePath("foo/bar"))
-  })
-
-  it("succeeds (no-op) for empty string", async () => {
-    await Effect.runPromise(validateRelativePath(""))
-  })
-
-  it("fails for absolute path", async () => {
-    const exit = await Effect.runPromiseExit(validateRelativePath("/absolute/path"))
-    expect(Exit.isFailure(exit)).toBe(true)
-  })
-
-  it("fails for path with traversal", async () => {
-    const exit = await Effect.runPromiseExit(validateRelativePath("../escape"))
-    expect(Exit.isFailure(exit)).toBe(true)
-  })
-})
-
-describe("validateRelativePathIn", () => {
-  it("succeeds for contained relative path", async () => {
-    await Effect.runPromise(validateRelativePathIn("sub/file.txt", "/workspace"))
-  })
-
-  it("fails for empty path", async () => {
-    const exit = await Effect.runPromiseExit(validateRelativePathIn("", "/workspace"))
-    expect(Exit.isFailure(exit)).toBe(true)
-  })
-
-  it("fails when resolved path escapes directory", async () => {
-    const exit = await Effect.runPromiseExit(
-      validateRelativePathIn("../../etc/passwd", "/workspace"),
-    )
-    expect(Exit.isFailure(exit)).toBe(true)
   })
 })

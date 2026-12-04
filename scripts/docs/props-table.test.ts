@@ -48,11 +48,10 @@ const deploy = defineTask({
   outputs: () => ({}),
   run: () => Stream.empty,
   instruction: () => [],
-  plugins: [],
   shown: { props: ["doneMessage"] },
 })
 
-/** A sign-in block, as AwsAuth is: a title of its own it must have, and a note it shows. */
+/** A sign-in block, as AwsAuth is: a title of its own it must have, and a note. */
 const signIn = defineCredential({
   name: "SignIn",
   since: "0.1.0",
@@ -65,7 +64,7 @@ const signIn = defineCredential({
     tab: Schema.optionalKey(
       Schema.Literals(["keys", "sso"]).annotate({ description: "The tab it opens on." }),
     ),
-    note: Schema.optionalKey(Schema.String.annotate({ description: "A note it shows." })),
+    note: Schema.optionalKey(Schema.String.annotate({ description: "A note." })),
   }),
   children: { kind: "none" },
   references: {},
@@ -86,7 +85,6 @@ const signIn = defineCredential({
     methodDefaults: {},
   }),
   instruction: () => [],
-  shown: { props: ["note"] },
 })
 
 const SRC = "The page it shows."
@@ -128,7 +126,6 @@ const pageAsked = defineForm({
   effects: [],
   outputs: () => ({}),
   fields: () => Effect.succeed(toyFormSpec([])),
-  plugins: [],
 })
 
 /** A chooser, as Iframe is: a page without outputs, a form whose page sets them. */
@@ -227,7 +224,7 @@ describe("propRows", () => {
     })
     expect(row(rows, "region")).toMatchObject({ default: '"us-east-1"', shown: false })
     expect(row(rows, "tab")).toMatchObject({ type: '"keys" | "sso"', required: false })
-    expect(row(rows, "note")).toMatchObject({ shown: true })
+    expect(row(rows, "note")).toMatchObject({ shown: false })
   })
 
   it("merges a chooser's variants: a type from the variant that takes a value, required and shown only where every variant has it so", () => {

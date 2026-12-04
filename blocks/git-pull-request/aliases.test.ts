@@ -46,7 +46,7 @@ describe("GitHubPullRequest and GitLabMergeRequest", () => {
     expect(blockOf("GitLabMergeRequest").props.provider).toBe("gitlab")
   })
 
-  it("say the provider's words for the run, from the props they lock (R2)", () => {
+  it("say the provider's words for the run, from the props they lock", () => {
     const words = (tag: string) => {
       const { block, props } = blockOf(tag)
       return block.class === "task" ? labelsOf(block, props, new Map()) : undefined
