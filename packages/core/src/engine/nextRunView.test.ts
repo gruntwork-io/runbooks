@@ -932,6 +932,35 @@ describe("a task's next run", () => {
       expect(result.fresh._tag).toBe("Started")
     })
 
+    it("refuses NextRunChanged the version shown before a reload, though the reload changes nothing the task's next run shows", async () => {
+      // `other` names a file that is missing, then there and unreadable: it hashes the same, and reads differently.
+      const other = '<Shell id="other" paths={["locked.sh"]} />'
+      const deploy =
+        '<Shell id="deploy" command="echo" inputsId={["cfg"]} env={{ REGION: "{{ .inputs.region }}" }} />'
+      const { result } = await withEngine(
+        [config, deploy, other].join("\n\n"),
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const rb = yield* opened
+          const was = yield* rb.nextRun
+          const hash = (yield* engine.getSession({ session: rb.session })).trust.hash
+          yield* (yield* FileSystem).writeFile("/rb/locked.sh", "echo locked", { mode: 0o200 })
+          const reloaded = yield* engine.reloadRunbook(rb.session, "read")
+          const now = yield* rb.nextRun
+          const rehashed = (yield* engine.getSession({ session: rb.session })).trust.hash
+          const stale = yield* rb.start("deploy", was.version)
+          const fresh = yield* rb.start("deploy", now.version)
+          return { reloaded, sameHash: hash === rehashed, was, now, stale, fresh }
+        }),
+      )
+      expect(result.reloaded).toEqual({ _tag: "Reloaded" })
+      expect(result.sameHash).toBe(true)
+      expect({ ...result.now, version: result.was.version }).toEqual(result.was)
+      expect(result.now.version).not.toBe(result.was.version)
+      expect(result.stale).toEqual({ _tag: "Refused", reason: { _tag: "NextRunChanged" } })
+      expect(result.fresh._tag).toBe("Started")
+    })
+
     it("after every other refusal; and refuses any version for a form or a task that has no next run", async () => {
       const { result } = await withEngine(
         [

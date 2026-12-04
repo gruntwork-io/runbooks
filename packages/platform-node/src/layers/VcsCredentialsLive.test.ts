@@ -12,7 +12,11 @@ import { makeTestEnvironment } from "@runbooks/core/test-utils/TestEnvironment"
 import { makeTestFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { makeRecordingSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import type { SpawnResponse } from "@runbooks/core/test-utils/TestSpawner"
-import { makeTestGitHubClient, makeTestGitLabClient } from "@runbooks/core/test-utils/TestLayer"
+import {
+  gitClientOver,
+  makeTestGitHubClient,
+  makeTestGitLabClient,
+} from "@runbooks/core/test-utils/TestLayer"
 import type { GitHubClientShape } from "@runbooks/core/services/GitHubClient"
 import type { GitLabClientShape } from "@runbooks/core/services/GitLabClient"
 
@@ -40,6 +44,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
     spawner.layer,
     makeTestGitHubClient(options.github),
     makeTestGitLabClient(options.gitlab),
+    gitClientOver(spawner.layer, { environment: makeTestEnvironment(options.env ?? {}) }),
   )
   const layer = Layer.provide(VcsCredentialsLive, deps)
   // A ManagedRuntime memoizes the layer, so the service instance — and its
