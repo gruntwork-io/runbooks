@@ -36,10 +36,11 @@
  *   once for each failure, through a reload, until a read ends well.
  * - A runbook file or folder dropped onto the window opens in place of the
  *   one shown, as the welcome screen's Drag & drop card says: dropped as
- *   the OS drops a file, through Chromium's own drag events. New: a drop
- *   that doesn't open, or isn't a runbook by its name, keeps the runbook
- *   shown and says why in a box on the window, and of several files
- *   dropped the first opens, and a box says so.
+ *   the OS drops a file, through Chromium's own drag events, and waits for
+ *   the person's trust as any runbook opened does. New: a drop that doesn't
+ *   open, or isn't a runbook by its name, keeps the runbook shown and says
+ *   why in a box on the window, and of several files dropped the first
+ *   opens, and a box says so.
  *
  * Runs against the build in app-out/: `just app-build` builds it first.
  */
@@ -275,6 +276,24 @@ test.describe("the application menu", () => {
     await dropFile(page, second)
     await expectRunbook(page, "Second dropped")
     await expect(runbookHeading(page, "First dropped")).toHaveCount(0)
+  })
+
+  test("a dropped runbook waits for the person's trust, with Run off", async ({
+    launch,
+  }, testInfo) => {
+    const dir = writeRunbook(
+      testInfo,
+      "untrusted",
+      '# Dropped command\n\n<Command id="hello" command="echo hello" />\n',
+    )
+    const { page } = await launch()
+    await expect(welcome(page)).toBeVisible({ timeout: 60_000 })
+    await dropFile(page, dir)
+    await expectRunbook(page, "Dropped command")
+    await expect(page.getByRole("region", { name: "Trust this runbook" })).toBeVisible()
+    const hello = page.locator("#runbook-block-hello")
+    await expect(hello.getByText("Waiting for you to trust this runbook.")).toBeVisible()
+    await expect(hello.getByRole("button", { name: "Run" })).toBeDisabled()
   })
 
   test("a drop that isn't a runbook, or doesn't open, keeps the one shown and says why in a box; of several files the first opens, and a box says so", async ({
