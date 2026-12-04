@@ -280,7 +280,9 @@ check-packaged-cli $bin_dir:
     env $(env | sed -n 's/^\(AWS_[A-Za-z0-9_]*\)=.*/-u \1/p') "$bin_dir/{{runbooks_test}}" test --test "nothing to find" blocks/aws-auth/testdata/detect
 
 # Start the rebuilt app in dev mode, its page from Vite's dev server (HMR), under the window's CSP.
-# It fetches the vendored boilerplate first, which Template and TemplateInline render with.
+# It fetches the vendored boilerplate first, which Template and TemplateInline render with, and
+# the credential plugins resources/plugins.lock pins, which AwsAuth, GoogleAuth and AzureAuth sign
+# in through. Each fetch skips a file already there with its pinned hash.
 # Its arguments are the app's command line, each passed as one argument ("$@"):
 # `just app-dev testdata/sample-runbooks/my-first-runbook` opens that runbook, a path from the
 # repo's root or a URL, as the app opens the one it is launched with (launchArgument), and
@@ -292,7 +294,7 @@ check-packaged-cli $bin_dir:
 # runs it would hand it its arguments and quit. `--user-data-dir=<folder>` picks another.
 [positional-arguments]
 [doc("Start the rebuilt app in dev mode, its data in $TMPDIR/runbooks-app-dev; arguments go to the app: a runbook, --watch")]
-app-dev *args: _electron-binary fetch-boilerplate
+app-dev *args: _electron-binary fetch-boilerplate fetch-plugins
     data="${TMPDIR:-/tmp}"; data="${data%/}/runbooks-app-dev"; for arg; do shift; case "$arg" in "") ;; --user-data-dir=*) data=; set -- "$@" "$arg" ;; *) set -- "$@" "$arg" ;; esac; done; mise x node -- npx electron-vite dev -c electron.vite.app.config.ts --entry app-out/main/index.js -- ${data:+"--user-data-dir=$data"} "$@"
 
 # Build the rebuilt app and run its Playwright specs (e2e/). It fetches the
