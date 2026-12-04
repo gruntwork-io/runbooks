@@ -12,7 +12,8 @@
  *   would leave the root is the field's error, and never reaches a reader.
  * - A path that holds a mark, such as `[U+202E]`, is the field's error too:
  *   an agent is given a name with a character no one sees marked, and such
- *   a name can't be typed, so it is picked in the window.
+ *   a name can't be typed, so it is picked in the window. A folder whose
+ *   own name holds such text can't be used: it is renamed.
  * - With `gitCloneId` it waits, as any reference does, for that block to
  *   make its repository.
  * - The root is checked when the runbook opens: `rootDir` stays inside the
@@ -56,7 +57,9 @@ const PATH_FIELD = "path"
  * - and one with no mark (`MARK_PATTERN`): an agent is given each folder
  *   name with a character no one sees marked, such as `prod[U+202E]fdp.txt`,
  *   so the name it sets back names no folder, and the real one can't be
- *   typed. The window sets a picked name as it is, with no mark.
+ *   typed: it is picked in the window, which sets a picked name as it is.
+ *   A folder whose own name holds such text is refused there too, and is
+ *   renamed.
  */
 const PATH_RULES = [
   ...Option.toArray(
@@ -68,7 +71,7 @@ const PATH_RULES = [
   ...Option.toArray(
     regexRule(
       `^(?![\\s\\S]*${MARK_PATTERN})`,
-      "Must not hold a mark such as [U+202E], which stands for a character no one sees in a folder's name: a name with one can't be typed. Pick that folder in the window.",
+      "Must not hold a mark such as [U+202E]. An agent is given one in place of a character no one sees in a folder's name, and can't type that name: pick that folder in the window. A folder whose own name holds such text can't be used: rename it.",
     ),
   ),
 ]
