@@ -16,21 +16,20 @@ import {
   type Field,
   FieldValue,
   type FormSpec,
+  type ListedOptions,
+  optionsOf,
   type Section,
   templateText,
+  type Validation,
 } from "@runbooks/blocks-core/form"
-import { cutText } from "../cut-text.ts"
 import type { TreeNode } from "../document/tree.ts"
 import { markdownTree } from "../document/markdown.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
 import { nearest } from "../document/nearest.ts"
 import { valueAt } from "../document/valueTemplate.ts"
+import type { ShownOptions } from "../domain/boilerplate/options.ts"
 import { showsOf } from "../domain/boilerplate/showWhen.ts"
-import {
-  type UnusableArguments,
-  unusableArguments,
-  validateVariableValue,
-} from "../domain/boilerplate/validators.ts"
+import { validateVariableValue } from "../domain/boilerplate/validators.ts"
 import { type Held, hold, reveal, visible } from "./held.ts"
 import { fieldLabel } from "./label.ts"
 import {
@@ -52,7 +51,7 @@ import {
   unread,
   waitMessages,
 } from "./linked.ts"
-import { type FieldView, LIMITS, type Origin } from "./protocol.ts"
+import { type FieldView, LIMITS, type Origin, type ValidationView } from "./protocol.ts"
 import type { SavedValues } from "./sessionStore.ts"
 
 /** What a form reads beyond its own fields, for its templates and its options from outputs. */
@@ -200,54 +199,24 @@ function sectionsIn(spec: FormSpec): ReadonlyArray<Section> {
 }
 
 /**
- * Why the form cannot hold `field` as written: a message for each reason.
- * None quotes its default, which may be a secret. A field's form is a
- * block's code, so these are the block's bugs, found when its form is made.
+ * Why the form cannot hold `field` as written: its description nested too
+ * deep for the window to draw. It doesn't quote the field's default, which
+ * may be a secret. A field's form is a block's code, so this is the block's
+ * bug, found when its form is made.
  */
 function problemsOf(field: Field, description: TreeNode | undefined): ReadonlyArray<string> {
-  const named = `the field "${field.name}"`
-  return [
-    ...(description === undefined
-      ? [
-          `The description of ${named} is nested more than ${MAX_NESTING} levels deep. A description may nest its quotes and lists, and the parts inside them, at most ${MAX_NESTING} levels deep.`,
-        ]
-      : []),
-    ...(field.multiline === true && field.type !== "string"
-      ? [`The field "${field.name}" is multiline, which only a string field can be.`]
-      : []),
-    ...field.validations.flatMap(({ kind, args = [] }) => {
-      const unusable = unusableArguments(kind, args)
-      return unusable === undefined
-        ? []
-        : [`The ${kind} validation of ${named} ${argumentsFix(unusable)}.`]
-    }),
-  ]
-}
-
-/** How much of a refused pattern a message quotes: the pattern is the author's text, of any length. */
-const QUOTED_PATTERN_CHARS = 60
-
-/** What is wrong with a validation's arguments a form refuses, as a block's code wrote them in its `args`. */
-function argumentsFix(unusable: UnusableArguments): string {
-  switch (unusable.reason) {
-    case "noBounds":
-      return "needs two finite numbers in its args, its least and greatest length"
-    case "minAboveMax":
-      return `puts its least length, ${unusable.min}, above its greatest, ${unusable.max}, so no value fits`
-    case "noPattern":
-      return "needs a pattern in its args"
-    case "badPattern":
-      return `has a pattern, ${JSON.stringify(cutText(unusable.pattern, QUOTED_PATTERN_CHARS))}, that isn't a valid regular expression`
-  }
+  return description === undefined
+    ? [
+        `The description of the field "${field.name}" is nested more than ${MAX_NESTING} levels deep. A description may nest its quotes and lists, and the parts inside them, at most ${MAX_NESTING} levels deep.`,
+      ]
+    : []
 }
 
 /**
  * A form for `spec`, from its defaults, none of them reviewed, its fields
  * in the order the window draws them, or why it cannot be made: for each
  * field in `spec`'s order, a description nested too deep for the window to
- * draw (`markdownTree`), a multiline field that is not a string, or a
- * validation whose arguments the validator would skip or refuse every
- * value with (`unusableArguments`); then each linked default that never renders as
+ * draw (`markdownTree`); then each linked default that never renders as
  * written (a `{{` left open, control actions that don't pair, more parts
  * than a value may hold), or reads itself (`linkProblems`).
  */
@@ -292,11 +261,24 @@ export function sectionsOf(form: Form): ReadonlyArray<Section> {
   return [...found.values()]
 }
 
-/** A field's options: as written, or its output's once read (`Field.optionsFrom`). */
-type Options = Pick<Field, "options" | "optionLabels">
+/** Options a field lists, as its view shows them. */
+const shownOf = (listed: ListedOptions): ShownOptions => ({
+  options: listed.values,
+  ...(listed.labels === undefined ? {} : { optionLabels: listed.labels }),
+})
 
-/** Why a value is not one the field's type holds, with `options` its options. */
-function typeError(field: Field, options: Options, value: FieldValue): string | undefined {
+/** Whether a field's options come from another block's output. */
+const optionsFromOutput = (field: Field): boolean => optionsOf(field)?._tag === "FromOutput"
+
+/**
+ * Why a value is not one the field's type holds, with `options` its
+ * options, undefined while they are still to come.
+ */
+function typeError(
+  field: Field,
+  options: ShownOptions | undefined,
+  value: FieldValue,
+): string | undefined {
   switch (field.type) {
     case "string":
       return typeof value === "string" ? undefined : "Expected text."
@@ -307,7 +289,7 @@ function typeError(field: Field, options: Options, value: FieldValue): string | 
     case "bool":
       return typeof value === "boolean" ? undefined : "Expected true or false."
     case "enum": {
-      const listed = options.options ?? []
+      const listed = options?.options ?? []
       if (typeof value === "string" && listed.length === 0) return undefined
       return typeof value === "string" && listed.includes(value)
         ? undefined
@@ -323,14 +305,17 @@ function typeError(field: Field, options: Options, value: FieldValue): string | 
 }
 
 /**
- * Why a value is not among options from an output (`Field.optionsFrom`): an
- * enum's value, or one of a list's items. Unlike options written in the
- * runbook, they bound a list's items, and an enum's value though there are
- * none.
+ * Why a value is not among options from an output: an enum's value, or
+ * one of a list's items. Unlike options written in the runbook, they bound
+ * a list's items, and an enum's value though there are none.
  */
-function outsideOptions(field: Field, options: Options, value: FieldValue): string | undefined {
+function outsideOptions(
+  field: Field,
+  options: ShownOptions,
+  value: FieldValue,
+): string | undefined {
   if (field.type !== "enum" && field.type !== "list") return undefined
-  const listed = options.options ?? []
+  const listed = options.options
   const items = Array.isArray(value) ? value : [value]
   if (items.every((item) => typeof item === "string" && listed.includes(item))) return undefined
   return listed.length === 0
@@ -346,27 +331,18 @@ function outsideOptions(field: Field, options: Options, value: FieldValue): stri
  */
 const fieldError = (
   field: Field,
-  options: Options | undefined,
+  options: ShownOptions | undefined,
   value: FieldValue | undefined,
 ): string | undefined =>
-  (value === undefined ? undefined : typeError(field, options ?? {}, value)) ??
-  (value === undefined || options === undefined || field.optionsFrom === undefined
+  (value === undefined ? undefined : typeError(field, options, value)) ??
+  (value === undefined || options === undefined || !optionsFromOutput(field)
     ? undefined
     : outsideOptions(field, options, value)) ??
-  validateVariableValue(
-    {
-      name: field.name,
-      type: field.type,
-      required: field.required,
-      validations: field.validations.map(({ kind, message, args }) => ({
-        type: kind,
-        ...(message === undefined ? {} : { message }),
-        ...(args === undefined ? {} : { args }),
-      })),
-    },
-    value,
-    fieldLabel(field.name),
-  )
+  validateVariableValue(field, value, fieldLabel(field.name))
+
+/** A validation rule as a client is shown it: a regex's pattern as its source text. */
+const ruleView = (rule: Validation): ValidationView =>
+  rule.kind === "regex" ? { ...rule, pattern: rule.pattern.source } : rule
 
 interface Checked extends Entry {
   /** Its `showWhen` holds, or it has none. A field it hides is not asked for, nor checked. */
@@ -385,7 +361,8 @@ interface Checked extends Entry {
   readonly template: Holds | undefined
   /** What its template, while it holds one, came to as `readTemplate` read it. */
   readonly read: TemplateRead | undefined
-  readonly options: Options
+  /** Its options, as its view shows them: none while they wait, or when it has none. */
+  readonly options: ShownOptions | undefined
   /** Why it is not read yet: each block its default or options wait for (`FieldView.unresolved`). */
   readonly waits: ReadonlyArray<string>
   /** Each block its options wait for, while it is asked for. */
@@ -575,37 +552,36 @@ function checkOnce(
     const asked = shows(field)
     const given = givenWhen(entry, asked)
     const { gives } = given
-    const options: Linked<Options> =
-      field.optionsFrom === undefined
-        ? { _tag: "Ready", value: field }
-        : linkedOptions(field.optionsFrom, sources.output)
-    const optionsWaitFor = asked && options._tag === "Waiting" ? [...options.outputs.keys()] : []
+    const source = optionsOf(field)
+    const options: Linked<ShownOptions> | undefined =
+      source === undefined
+        ? undefined
+        : source._tag === "Listed"
+          ? { _tag: "Ready", value: shownOf(source) }
+          : linkedOptions(source, sources.output)
+    const optionsWaitFor = asked && options?._tag === "Waiting" ? [...options.outputs.keys()] : []
     const waits = [
       ...(gives._tag === "Waiting"
         ? waitMessages(gives.outputs, given.template === "typed" ? "value" : "default")
         : []),
-      ...(asked && options._tag === "Waiting" ? waitMessages(options.outputs, "options") : []),
+      ...(asked && options?._tag === "Waiting" ? waitMessages(options.outputs, "options") : []),
     ]
-    const shownOptions = options._tag === "Ready" ? options.value : {}
+    // Options still to come check nothing yet.
+    const shown = options?._tag === "Ready" ? options.value : undefined
     const error = !asked
       ? undefined
       : gives._tag === "Failed"
         ? gives.error
-        : options._tag === "Failed"
+        : options?._tag === "Failed"
           ? options.error
           : gives._tag === "Waiting" || gives._tag === "Rendering"
             ? undefined
-            : fieldError(
-                field,
-                // Options still to come check nothing yet.
-                options._tag === "Waiting" ? undefined : shownOptions,
-                gives.value === undefined ? undefined : reveal(gives.value),
-              )
+            : fieldError(field, shown, gives.value === undefined ? undefined : reveal(gives.value))
     const result = {
       ...entry,
       ...given,
       asked,
-      options: shownOptions,
+      options: shown,
       waits,
       optionsWaitFor,
       error,
@@ -946,8 +922,8 @@ export function fieldOutputsOf(form: Form): ReadonlyMap<BlockId, ReadonlySet<str
     if (field.default !== undefined)
       for (const [block, keys] of outputsReadBy(field.default))
         for (const key of keys) add(block, key)
-    if (field.optionsFrom !== undefined)
-      add(toBlockId(field.optionsFrom.block), field.optionsFrom.output)
+    const source = optionsOf(field)
+    if (source?._tag === "FromOutput") add(toBlockId(source.block), source.output)
   }
   return read
 }
@@ -1046,27 +1022,20 @@ export const unreviewedOf = (form: Form, sources: FormSources): ReadonlyArray<st
 export const fieldViews = (form: Form, sources: FormSources): ReadonlyArray<FieldView> =>
   check(form, sources)
     .filter(isShown)
-    .map(
-      ({ field, description, value, reviewed, error, template, read, gives, options, waits }) => ({
+    .map((checked) => {
+      const { field, description, value, reviewed, error, template, read, gives, waits } = checked
+      const common = {
         name: field.name,
-        type: field.type,
         description,
         required: field.required,
         sensitive: field.sensitive,
-        ...(options.options === undefined ? {} : { options: options.options }),
-        ...(options.optionLabels === undefined ? {} : { optionLabels: options.optionLabels }),
         ...(field.section === undefined ? {} : { section: field.section }),
-        ...(field.schema === undefined ? {} : { schema: field.schema }),
-        ...(field.schemaInstanceLabel === undefined
-          ? {}
-          : { schemaInstanceLabel: field.schemaInstanceLabel }),
-        ...(field.multiline === undefined ? {} : { multiline: field.multiline }),
         ...(value === undefined ? {} : { value: visible(value) }),
         ...(field.default === undefined || field.sensitive ? {} : { default: field.default }),
         linkedDefault: !field.sensitive && isLinkedDefault(field),
         ...accessOf(field),
         ...(error === undefined ? {} : { error }),
-        validations: field.validations,
+        validations: field.validations.map(ruleView),
         reviewed: reviewed || needsNoReview(field),
         ...(template !== undefined &&
         read !== undefined &&
@@ -1079,8 +1048,46 @@ export const fieldViews = (form: Form, sources: FormSources): ReadonlyArray<Fiel
         ...(template !== undefined && read !== undefined && read.rendered && !field.sensitive
           ? { parts: linesOf(read) }
           : {}),
-      }),
-    )
+      }
+      return typedView(field, checked.options, common)
+    })
+
+/** What a field's view has of its type: its options as shown (`options`), and what else the type uses. */
+function typedView<Common extends Omit<FieldView, "type">>(
+  field: Field,
+  options: ShownOptions | undefined,
+  common: Common,
+): FieldView {
+  switch (field.type) {
+    case "string":
+      return { ...common, type: field.type, ...(field.multiline && { multiline: field.multiline }) }
+    case "int":
+    case "float":
+    case "bool":
+      return { ...common, type: field.type }
+    case "enum":
+      return { ...common, type: field.type, ...options }
+    case "list":
+      return {
+        ...common,
+        type: field.type,
+        ...(field.items === undefined
+          ? {}
+          : {
+              items: field.items._tag === "Choices" ? { _tag: "Choices", ...options } : field.items,
+            }),
+      }
+    case "map":
+      return {
+        ...common,
+        type: field.type,
+        ...(field.schema === undefined ? {} : { schema: field.schema }),
+        ...(field.schemaInstanceLabel === undefined
+          ? {}
+          : { schemaInstanceLabel: field.schemaInstanceLabel }),
+      }
+  }
+}
 
 /**
  * What a block that reads the form gets of a field: what it holds, or what
@@ -1176,7 +1183,5 @@ export function outputsOf(
 export const readsOthers = (form: Form): boolean =>
   form.some(
     (entry) =>
-      entry.field.optionsFrom !== undefined ||
-      isLinkedDefault(entry.field) ||
-      holdsOf(entry) === "typed",
+      optionsFromOutput(entry.field) || isLinkedDefault(entry.field) || holdsOf(entry) === "typed",
   )

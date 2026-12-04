@@ -256,6 +256,17 @@ export const Field = Schema.Union([
 ])
 export type Field = typeof Field.Type
 
+/** A text field: a `Field` whose type is `string`. */
+export type TextField = Extract<Field, { readonly type: "string" }>
+
+/** A field's options: an enum's, or a list's when its items are chosen from them. */
+export const optionsOf = (field: Field): Options | undefined =>
+  field.type === "enum"
+    ? field.options
+    : field.type === "list" && field.items?._tag === "Choices"
+      ? field.items.options
+      : undefined
+
 /** A section a form's fields name (`Field.section`), which lists none of them itself. */
 export const Section = Schema.Struct({
   name: Schema.String,

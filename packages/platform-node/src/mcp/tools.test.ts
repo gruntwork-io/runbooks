@@ -155,7 +155,7 @@ const LINKED_TEXT = [
     '  default: "admin:{{ .password }}"',
     "- name: region",
     "  type: enum",
-    "  optionsFrom: { block: regions, output: names }",
+    "  options: { _tag: FromOutput, block: regions, output: names }",
     "  default: eu-west-1",
     "```",
     "</Form>",

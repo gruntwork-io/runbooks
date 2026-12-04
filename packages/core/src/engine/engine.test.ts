@@ -1928,8 +1928,10 @@ describe("Engine values", () => {
       withFields('<Form id="config">', [
         "- name: region",
         "  type: enum",
-        "  options: [us-east-1, eu-west-1]",
-        "  optionLabels: { us-east-1: N. Virginia, eu-west-1: Ireland }",
+        "  options:",
+        "    _tag: Listed",
+        "    values: [us-east-1, eu-west-1]",
+        "    labels: { us-east-1: N. Virginia, eu-west-1: Ireland }",
         "  section: Where",
         "- name: count",
         "  type: int",
@@ -1946,12 +1948,16 @@ describe("Engine values", () => {
     )
     const named = (name: string) => fields?.find((field) => field.name === name)
     const [region, count, accounts] = [named("region"), named("count"), named("accounts")]
-    expect(region?.section).toBe("Where")
-    expect(region?.optionLabels).toEqual({ "us-east-1": "N. Virginia", "eu-west-1": "Ireland" })
+    expect(region).toMatchObject({
+      section: "Where",
+      optionLabels: { "us-east-1": "N. Virginia", "eu-west-1": "Ireland" },
+    })
     expect(count).not.toHaveProperty("section")
     expect(count).not.toHaveProperty("optionLabels")
-    expect(accounts?.schema).toEqual({ email: "string", id: "int" })
-    expect(accounts?.schemaInstanceLabel).toBe("Account name")
+    expect(accounts).toMatchObject({
+      schema: { email: "string", id: "int" },
+      schemaInstanceLabel: "Account name",
+    })
     for (const field of [region, count]) {
       expect(field).not.toHaveProperty("schema")
       expect(field).not.toHaveProperty("schemaInstanceLabel")
@@ -2134,7 +2140,7 @@ describe("Engine values", () => {
         '  default: "{{ .outputs.regions.names }}"',
         "- name: region",
         "  type: enum",
-        "  optionsFrom: { block: regions, output: names }",
+        "  options: { _tag: FromOutput, block: regions, output: names }",
       ]),
       form("described", [
         '  default: "{{ .outputs.regions.first }}"',
@@ -2145,7 +2151,7 @@ describe("Engine values", () => {
         "- name: region",
         "  type: enum",
         "  showWhen: { x: [azure] }",
-        "  optionsFrom: { block: regions, output: names }",
+        "  options: { _tag: FromOutput, block: regions, output: names }",
       ]),
       form("named", ["  required: true"]),
       withFields('<Form id="alias" inputsId="named">', [
@@ -2314,7 +2320,7 @@ describe("Engine values", () => {
       withFields('<Form id="config">', [
         "- name: region",
         "  type: enum",
-        "  optionsFrom: { block: regions, output: names }",
+        "  options: { _tag: FromOutput, block: regions, output: names }",
         "  default: eu-west-1",
       ]),
       '<Run id="deploy" command="ok" inputsId="config" />',
@@ -2338,8 +2344,7 @@ describe("Engine values", () => {
         yield* rb.run("regions")
         yield* rb.wait("regions")
         const [listed] = (yield* rb.fields("config")) ?? []
-        expect(listed?.options).toEqual(["us-east-1", "eu-west-1"])
-        expect(listed?.unresolved).toEqual([])
+        expect(listed).toMatchObject({ options: ["us-east-1", "eu-west-1"], unresolved: [] })
         expect(yield* rb.status("deploy")).toEqual({ _tag: "Idle" })
         const set = yield* rb.set("config", { region: "mars" })
         expect(set.errors).toEqual({ region: "Expected one of: us-east-1, eu-west-1." })
@@ -2347,7 +2352,7 @@ describe("Engine values", () => {
         // The output moved the field's options with no change to the form: the log says so.
         expect(
           fieldsChangedOf(yield* Fiber.join(recording), "config").map(([field]) => [
-            field?.options,
+            field?.type === "enum" ? field.options : undefined,
             field?.error,
           ]),
         ).toEqual([
@@ -2449,37 +2454,6 @@ describe("Engine values", () => {
     )
     // Parsing 60,000 quotes takes about 1.5 s here and over 5 s on a busy CI runner.
   }, 30_000)
-
-  // The toy form's fields are its block's own, not a boilerplate parse, as
-  // a block's hand-built form is: once loaded, the validator would skip
-  // the rule, and the field would take any value.
-  it("refuses at load a form whose regex validation's pattern doesn't compile, naming the field and the pattern", async () => {
-    await withEngine(
-      withFields('<Form id="config">', [
-        "- name: zip",
-        "  type: string",
-        "  validations:",
-        "    - kind: regex",
-        '      args: ["[0-9"]',
-      ]),
-      {},
-      Effect.gen(function* () {
-        const view = yield* open
-        const rb = yield* commandsFor(view)
-        const document = yield* (yield* Engine).getDocument({ session: view.session })
-        const config = document.blocks[0]
-        const errors = config?._tag === "Misconfigured" ? config.errors : []
-        expect(errors.map((e) => [e.code, e.location.block?.id, e.message])).toEqual([
-          [
-            "badProp",
-            "config",
-            `The regex validation of the field "zip" has a pattern, "[0-9", that isn't a valid regular expression.`,
-          ],
-        ])
-        expect((yield* rb.block("config")).status).toEqual({ _tag: "Misconfigured" })
-      }),
-    )
-  })
 
   it("marks a value reviewed once an agent sets or confirms it, and logs each change once", async () => {
     await withEngine(
@@ -2902,7 +2876,7 @@ describe("Engine values", () => {
       withFields('<Form id="config">', [
         "- name: mode",
         "  type: enum",
-        "  options: [standard, custom]",
+        "  options: { _tag: Listed, values: [standard, custom] }",
         "  default: standard",
         "- name: endpoint",
         "  type: string",
@@ -3144,7 +3118,7 @@ describe("Engine values", () => {
         "  type: int",
         "- name: zone",
         "  type: enum",
-        "  options: [a, b]",
+        "  options: { _tag: Listed, values: [a, b] }",
         "- name: note",
         "  type: string",
         "- name: suffix",
@@ -3263,7 +3237,7 @@ describe("Engine values", () => {
         "  default: {}",
         "- name: method",
         "  type: enum",
-        "  options: [email, slack]",
+        "  options: { _tag: Listed, values: [email, slack] }",
         "  default: email",
         "- name: channel",
         "  type: string",
