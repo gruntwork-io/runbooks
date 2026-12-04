@@ -2016,19 +2016,31 @@ describe("a task's default view", () => {
       `<div class="block-actions">${button("Submit", { variant: "default", size: "default" })}${button("Undo Submit", OUTLINE)}</div>`,
     )
     expect(shown.indexOf('data-testid="field-region"')).toBeLessThan(shown.indexOf(">Submit<"))
-    const waiting = page(
-      followingViews(
-        view(
-          "config",
-          { _tag: "NeedsInput", fields: ["region"] },
-          { class: "form", actions: ["setValues"], fields: [REGION] },
+    const submitOf = (status: Record<string, unknown>, held: Record<string, unknown>) =>
+      rowOf(
+        page(
+          followingViews(
+            view("config", status, {
+              class: "form",
+              actions: ["setValues"],
+              fields: [REGION],
+              ...held,
+            }),
+          ),
+          placed({ id: "config", class: "form" }),
         ),
+      ).map(({ label, off }) => [label, off])
+    // Submit is on while only its fields hold it, as today's Generate: a press shows their errors.
+    expect(submitOf({ _tag: "NeedsInput", fields: ["region"] }, { runNeedsInput: true })).toEqual([
+      ["Submit", false],
+    ])
+    // Drawn, and off, while a block it waits for holds it too.
+    expect(
+      submitOf(
+        { _tag: "Blocked", by: [{ _tag: "WaitingFor", block: "producer", capability: "run" }] },
+        {},
       ),
-      placed({ id: "config", class: "form" }),
-    )
-    expect(waiting).toContain('data-status="NeedsInput"')
-    // Submit stays, off until every field it needs has a value, as today's.
-    expect(rowOf(waiting).map(({ label, off }) => [label, off])).toEqual([["Submit", true]])
+    ).toEqual([["Submit", true]])
   })
 
   it("links a form's waiting chip to the frame of the block it waits for, which the page draws", () => {
@@ -2579,32 +2591,108 @@ describe("a task's default view", () => {
     expect(shown({})).not.toContain("Outputs")
   })
 
-  it("shows a form's empty required field's error once the person presses its run, as today's Submit does", async () => {
-    const config = view(
-      "config",
-      { _tag: "Idle" },
-      {
-        class: "form",
-        actions: ["run", "setValues"],
-        fields: [{ ...REGION, error: "Region is required" }],
-      },
-    )
+  /**
+   * Draws `block` with `view`, its requests recorded in `asked` and none
+   * answered, and reads the errors its fields show and the count under its
+   * buttons.
+   */
+  const heldBy = (block: DocumentBlock, shown: BlockView) => {
+    const asked: string[] = []
     render(
-      <FollowingContext value={followingViews(config)}>
+      <FollowingContext
+        value={{
+          ...followingViews(shown),
+          act: (_, request) =>
+            Effect.sync(() => {
+              asked.push(request._tag)
+              return undefined
+            }),
+        }}
+      >
         <Markdown
           document={{
             tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
-            blocks: [{ ...placed({ id: "config", class: "form" }), index: 0 }],
+            blocks: [{ ...block, index: 0 }],
           }}
           runbook={RUNBOOK}
           session={SESSION}
         />
       </FollowingContext>,
     )
-    const error = () => screen.getByTestId("field-region").querySelector(".form-error")?.textContent
-    expect(error()).toBeUndefined()
+    return {
+      asked,
+      errors: () =>
+        Array.from(
+          globalThis.document.querySelectorAll(".form-error"),
+          (error) => error.textContent,
+        ),
+      count: () =>
+        screen.queryByText(/above\. Please fix (it|them) before generating\.$/)?.textContent,
+    }
+  }
+  const ZONE = { ...REGION, name: "zone", error: "Zone is required" }
+
+  it("shows a form's field errors on a press of Submit while only they hold it, says how many, and asks the engine nothing, as today's Generate", async () => {
+    const config = view(
+      "config",
+      { _tag: "NeedsInput", fields: ["region", "zone"] },
+      {
+        class: "form",
+        actions: ["setValues", "confirmValues"],
+        runNeedsInput: true,
+        fields: [{ ...REGION, error: "Region is required" }, ZONE],
+      },
+    )
+    const { asked, errors, count } = heldBy(placed({ id: "config", class: "form" }), config)
+    expect([errors(), count()]).toEqual([[], undefined])
     await userEvent.setup().click(screen.getByRole("button", { name: "Submit" }))
-    expect(error()).toBe("Region is required")
+    expect([errors(), count(), asked]).toEqual([
+      ["Region is required", "Zone is required"],
+      "There are 2 validation errors above. Please fix them before generating.",
+      [],
+    ])
+  })
+
+  it("says there is one error when one field holds a press, under a task's run that a field emptied since it was done", async () => {
+    const clone = view(
+      "clone",
+      { _tag: "Done", outcome: "success" },
+      {
+        actions: ["reset", "setValues", "confirmValues"],
+        runNeedsInput: true,
+        fields: [{ ...REGION, error: "Region is required" }],
+      },
+    )
+    const { asked, errors, count } = heldBy(placed({ id: "clone" }), clone)
+    await userEvent.setup().click(screen.getByRole("button", { name: "Run" }))
+    expect([errors(), count(), asked]).toEqual([
+      ["Region is required"],
+      "There is 1 validation error above. Please fix it before generating.",
+      [],
+    ])
+  })
+
+  it("holds every field's error back again once the block resets, a field the person left too", async () => {
+    const user = userEvent.setup()
+    const clone = view(
+      "clone",
+      { _tag: "Done", outcome: "success" },
+      {
+        actions: ["reset", "setValues", "confirmValues"],
+        runNeedsInput: true,
+        fields: [{ ...REGION, error: "Region is required" }, ZONE],
+      },
+    )
+    const { asked, errors, count } = heldBy(placed({ id: "clone" }), clone)
+    await user.click(screen.getByRole("textbox", { name: /^Region/ }))
+    await user.click(globalThis.document.body)
+    expect(errors()).toEqual(["Region is required"])
+    await user.click(screen.getByRole("button", { name: "Reset" }))
+    expect([errors(), asked]).toEqual([[], ["ResetBlock"]])
+    await user.click(screen.getByRole("button", { name: "Run" }))
+    expect(errors()).toEqual(["Region is required", "Zone is required"])
+    await user.click(screen.getByRole("button", { name: "Reset" }))
+    expect([errors(), count(), asked]).toEqual([[], undefined, ["ResetBlock", "ResetBlock"]])
   })
 
   it("draws its outputs as today's View Outputs: a bar with their count that folds them, Copy JSON with a hidden one redacted, and a copy button for each value shown", async () => {

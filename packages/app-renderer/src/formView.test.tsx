@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
-import { useSyncExternalStore } from "react"
+import { useState, useSyncExternalStore } from "react"
 import { type BlockView, FieldView, ValueLine } from "@runbooks/core/protocol"
 import type { FieldValue } from "./formView.tsx"
 import { installDom } from "./testDom.ts"
@@ -97,11 +97,15 @@ function lateEngine(
       else partsSent.push(parts)
       waiting.push(resume)
     })
+  // The fields the person left, as the frame keeps them.
   function Page({ asked }: { readonly asked: boolean }) {
     const now = useSyncExternalStore(subscribe, () => view)
+    const [left, setLeft] = useState<ReadonlySet<string>>(new Set())
     return (
       <FormView
         asked={asked}
+        shownErrors={asked ? { _tag: "All" } : { _tag: "Left", fields: left }}
+        onLeave={(name) => setLeft((before) => new Set(before).add(name))}
         fields={now.fields}
         sections={sections}
         sequence={now.sequence}
@@ -157,7 +161,7 @@ describe("FormView", () => {
         error: "GitHub Org Name is required.",
       }),
       field("ProjectName", "string"),
-    ]).page()
+    ]).page(true)
     expect(box("GitHub Org Name*").value).toBe("")
     expect(box("Project Name").value).toBe("")
     const org = screen.getByTestId("field-GitHubOrgName")
@@ -195,7 +199,7 @@ describe("FormView", () => {
     ])
   })
 
-  it("shows an empty required field's error once the person leaves it or presses the block's run, and any other error at once", async () => {
+  it("shows each field's error, a rule's too, only once the person leaves the field or presses the block's run, as today's", async () => {
     const user = userEvent.setup()
     const fields = [
       field("gitUrl", "string", { required: true, error: "Git URL is required" }),
@@ -206,29 +210,30 @@ describe("FormView", () => {
       screen.getByTestId(`field-${name}`).querySelector(".form-error")?.textContent
     const invalid = (name: string) =>
       screen.getByTestId(`field-${name}`).querySelector("input")?.getAttribute("aria-invalid")
+    const each = () => ["gitUrl", "ref", "port"].map((name) => [shownError(name), invalid(name)])
     lateEngine(fields).page()
-    // A fresh form: no red for a field nobody has left, the asterisk says it's needed.
-    expect([shownError("gitUrl"), invalid("gitUrl"), shownError("ref")]).toEqual([
-      undefined,
-      "false",
-      undefined,
+    // A fresh form: no red for a field nobody has left, a rule's error neither; the asterisk says what's needed.
+    expect(each()).toEqual([
+      [undefined, "false"],
+      [undefined, "false"],
+      [undefined, "false"],
     ])
-    // A value that fails its rule shows at once.
-    expect([shownError("port"), invalid("port")]).toEqual(["Must be between 1 and 10", "true"])
-    // Leaving the field shows it; the next field, only entered, still shows none.
+    // Leaving a field shows its error; one never entered still shows none.
     await user.click(screen.getByRole("textbox", { name: /^Git URL/ }))
-    await user.tab()
-    expect([shownError("gitUrl"), invalid("gitUrl"), shownError("ref")]).toEqual([
-      "Git URL is required",
-      "true",
-      undefined,
+    await user.click(screen.getByRole("spinbutton", { name: "Port" }))
+    await user.click(globalThis.document.body)
+    expect(each()).toEqual([
+      ["Git URL is required", "true"],
+      [undefined, "false"],
+      ["Must be between 1 and 10", "true"],
     ])
     cleanup()
     // Once the person pressed the block's run, every one shows.
     lateEngine(fields).page(true)
-    expect([shownError("gitUrl"), shownError("ref")]).toEqual([
-      "Git URL is required",
-      "Ref is required",
+    expect(each()).toEqual([
+      ["Git URL is required", "true"],
+      ["Ref is required", "true"],
+      ["Must be between 1 and 10", "true"],
     ])
   })
 
@@ -455,7 +460,7 @@ describe("FormView", () => {
       }),
       field("Public", "bool", { readOnly: "locked", required: true, value: shown(true) }),
     ])
-    engine.page()
+    engine.page(true)
     const region = box("Region (inherited)")
     expect(region.value).toBe("eu-west-1")
     expect(region.disabled).toBe(true)
@@ -1008,7 +1013,7 @@ describe("FormView's sections and resets", () => {
         { name: "Network", collapsed: false },
         { name: "Advanced", collapsed: true },
       ],
-    ).page()
+    ).page(true)
     expect(screen.getAllByRole("heading").map((heading) => heading.textContent)).toEqual([
       "Network",
       "Advanced A field in it has an error.",
