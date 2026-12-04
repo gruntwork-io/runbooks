@@ -39,7 +39,7 @@ import {
 import type { FormSpec } from "@runbooks/blocks-core/form"
 import { joinedPath } from "@runbooks/core/domain/boilerplate/formSpec"
 import { RELATIVE_NO_UP_PATTERN, pathParts, staysInside } from "@runbooks/core/relative-path"
-import { markedOneLine } from "@runbooks/core/document/invisible"
+import { markedInvisible, markedOneLine } from "@runbooks/core/document/invisible"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 
 /** The field the person fills, and that `PATH` carries. */
@@ -140,10 +140,20 @@ export const MAX_FOLDERS_PER_LEVEL = 1_000
 
 /**
  * The most characters of folder names one read lists, every level's
- * together: well under the engine's bound on view data, which a listing
- * past it would lose whole.
+ * together, each name counted as `listedChars` counts it: well under the
+ * engine's bound on view data, which a listing past it would lose whole.
  */
 export const MAX_LISTED_CHARS = 262_144
+
+/**
+ * The characters `name` takes in the view data: as JSON writes it, quoted,
+ * with a control character as six (`\u0001`), or as an agent's tools give
+ * it, each invisible character marked (`[U+202E]`), whichever is longer.
+ * The engine's bound is on the JSON, and the tools' on the marked JSON, so
+ * a name that is short on disk may take many times its length.
+ */
+const listedChars = (name: string): number =>
+  Math.max(JSON.stringify(name).length, JSON.stringify(markedInvisible(name)).length)
 
 /**
  * How many levels the view lists: one per label, unless `dirLabelsExtra`
@@ -165,10 +175,11 @@ const FolderLevel = Schema.Union([
      * Each folder's name, sorted by UTF-16 code unit as today's app sorts
      * them, none whose name starts with `.`, and no symbolic link. At most
      * `MAX_FOLDERS_PER_LEVEL`, the first in that order, and fewer when the
-     * names before reach `MAX_LISTED_CHARS`. Each as it is on disk, since
-     * the person's path names the folder by it: a view marks each invisible
-     * character in one it draws (`markedOneLine`), and an agent's tools mark
-     * each in one they give, so an agent can't name such a folder.
+     * names before, counted by `listedChars`, reach `MAX_LISTED_CHARS`.
+     * Each as it is on disk, since the person's path names the folder by
+     * it: a view marks each invisible character in one it draws
+     * (`markedOneLine`), and an agent's tools mark each in one they give,
+     * so an agent can't name such a folder.
      */
     folders: Schema.Array(Schema.String).check(Schema.isMaxLength(MAX_FOLDERS_PER_LEVEL)),
     /** Present when the folder held more than `folders` lists. */
@@ -240,8 +251,9 @@ const levelOf = Effect.fnUntraced(function* (base: string, at: string, left: num
   const sent: string[] = []
   let chars = 0
   for (const name of folders.slice(0, MAX_FOLDERS_PER_LEVEL)) {
-    if (chars + name.length > left) break
-    chars += name.length
+    const taken = listedChars(name)
+    if (chars + taken > left) break
+    chars += taken
     sent.push(name)
   }
   return {
