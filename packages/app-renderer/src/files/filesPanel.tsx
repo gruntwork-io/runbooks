@@ -4,8 +4,8 @@
  *
  * - From 1250px wide the panel stands beside the runbook's pane. It starts
  *   hidden and shows itself once the session has generated files, until
- *   the person hides it ("Hide files workspace"); "Show generated files"
- *   brings it back. Narrower, a toggle shows the runbook ("Markdown") or
+ *   the person hides it ("Hide files workspace"); "Show generated files",
+ *   a "<>" beside the runbook's card, brings it back. Narrower, a toggle shows the runbook ("Markdown") or
  *   the panel ("Code") (app.css). The palette's Show or Hide generated
  *   files does whichever the layout calls for (`GeneratedFilesShown`), and
  *   its moves to a place in the runbook show the runbook first
@@ -29,7 +29,7 @@
  *   files too, "Repository" and "Generated files N" switch between the
  *   two.
  */
-import { CheckIcon, PanelRightClose, PanelRightOpen } from "lucide-react"
+import { CheckIcon, Code, PanelRightClose } from "lucide-react"
 import { Effect } from "effect"
 import { flushSync } from "react-dom"
 import {
@@ -179,7 +179,7 @@ export function FilesSplit({
         aria-label="Show generated files"
         onClick={() => setChosen(true)}
       >
-        <PanelRightOpen aria-hidden />
+        <Code aria-hidden />
       </button>
       {/* App chrome, as the header is: find in page doesn't match its labels. */}
       <div

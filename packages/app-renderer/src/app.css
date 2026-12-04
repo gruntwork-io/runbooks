@@ -1227,12 +1227,17 @@
     @apply m-0 text-base font-semibold text-foreground;
   }
   .files-panel-header > button,
-  .files-show,
   .files-copy {
     @apply inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground [&>svg]:size-4;
   }
+  /*
+   * As today's (App.tsx): a "<>" button beside the runbook's card, at its
+   * top, outside the pane that scrolls. The card is 55rem wide and
+   * centred in the pane (.runbook), which is the split's width while the
+   * panel is hidden.
+   */
   .files-show {
-    @apply absolute top-3 right-5 z-20 hidden border border-border bg-bg-default shadow-sm;
+    @apply absolute top-3 left-[calc(50%+27.5rem+0.75rem)] z-20 hidden cursor-pointer rounded-lg border border-border p-3 text-muted-foreground transition-all duration-200 hover:bg-accent [&>svg]:size-5;
   }
   /*
    * Centred in a row of its own above the pane it shows, as today's
