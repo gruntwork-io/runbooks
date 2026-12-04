@@ -14,6 +14,7 @@ import {
   defineForm,
   defineTask,
   RunbookPath,
+  type ViewInput,
 } from "@runbooks/blocks-core/contract"
 import {
   FieldType,
@@ -23,6 +24,11 @@ import {
   Validation,
 } from "@runbooks/blocks-core/form"
 import type { Registry } from "@runbooks/blocks-core/registry"
+import { viewTemplateVariables } from "@runbooks/blocks-core/template"
+import { fill, viewFillSources } from "../document/fill.ts"
+import { LIMITS } from "../engine/protocol.ts"
+import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
+import { FileSystem } from "../services/FileSystem.ts"
 
 /**
  * Display, markdown children, its own `title` and `description`, which are
@@ -96,9 +102,49 @@ const when = defineDisplay({
 })
 
 /**
- * Display whose `text` is the last code fence in it (`fence` children), as
- * TemplateInline's preview is, under the name `file`, and whose view gets
- * `text` as written (`asWritten`), as TemplateInline's gets its template.
+ * A file rendered for a block's view, as TemplateInline's view data is:
+ * its name, filled, and the renderer's text, or its failure.
+ */
+const RenderedFile = Schema.Union([
+  Schema.TaggedStruct("Rendered", { file: Schema.String, text: Schema.String }),
+  Schema.TaggedStruct("Failed", { file: Schema.String, message: Schema.String }),
+])
+
+/**
+ * Just enough of TemplateInline's read for the engine's tests: `template`
+ * rendered with what the read gets, within the renderer's preview bounds,
+ * under `file` filled.
+ */
+const renderedFile = (file: string, template: string, input: ViewInput) =>
+  Effect.gen(function* () {
+    const renderer = yield* BoilerplateRenderer
+    const name = fill(file, viewFillSources(input)).value
+    return yield* renderer
+      .renderPreview(template, viewTemplateVariables(input), {
+        timeLimitMillis: LIMITS.previewTimeLimitMillis,
+        maxChars: LIMITS.maxViewDataChars,
+      })
+      .pipe(
+        Effect.map(({ text }): typeof RenderedFile.Type => ({
+          _tag: "Rendered",
+          file: name,
+          text,
+        })),
+        Effect.catch((error) =>
+          Effect.succeed<typeof RenderedFile.Type>({
+            _tag: "Failed",
+            file: name,
+            message: error.message,
+          }),
+        ),
+      )
+  })
+
+/**
+ * Display whose `text` is the last code fence in it (`fence` children),
+ * which its view data renders, as TemplateInline's is, under the name
+ * `file`, and whose view gets `text` as written (`asWritten`), as
+ * TemplateInline's gets its template.
  */
 const snippet = defineDisplay({
   name: "Snippet",
@@ -111,13 +157,19 @@ const snippet = defineDisplay({
   runbookFiles: () => [],
   provides: [],
   effects: [],
-  preview: (p) => ({ file: p.file ?? "snippet.txt", template: p.text }),
+  viewData: {
+    schema: RenderedFile,
+    does: "render the file its template shows",
+    templates: (p) => [p.file ?? "snippet.txt", p.text],
+    read: (p, input) => renderedFile(p.file ?? "snippet.txt", p.text, input),
+  },
 })
 
 /**
  * Task whose `template` is the last code fence in it, as TemplateInline's
  * Generate is: what the fence reads, it waits for. Its instruction says
- * whether the file it previews is drawn above it (`InstructionView`).
+ * whether its view, with the file its view data renders, is drawn above
+ * it (`InstructionView`).
  */
 const render = defineTask({
   name: "Render",
@@ -132,10 +184,44 @@ const render = defineTask({
   outputs: () => ({}),
   run: () => Stream.empty,
   instruction: (p, _reads, view) => [
-    { kind: "text", markdown: view?.previewed === true ? "Save the file above." : "Save this:" },
+    { kind: "text", markdown: view?.viewDrawn === true ? "Save the file above." : "Save this:" },
     { kind: "code", language: "text", code: p.template },
   ],
-  preview: (p) => ({ file: p.file, template: p.template }),
+  viewData: {
+    schema: RenderedFile,
+    does: "render the file its template shows",
+    templates: (p) => [p.file, p.template],
+    read: (p, input) => renderedFile(p.file, p.template, input),
+  },
+})
+
+/**
+ * Display whose view data is `value` as a number, a test's handle on what
+ * the engine keeps of a read: `"never"` reads forever, `"die"` dies, and
+ * any other text that is no number gives NaN, which its schema can't
+ * encode as JSON. `size` gives a text of that many characters too.
+ */
+const gauge = defineDisplay({
+  name: "Gauge",
+  since: "0.1.0",
+  class: "display",
+  props: Schema.Struct({ value: Schema.String, size: Schema.optionalKey(Schema.Int) }),
+  children: { kind: "none" },
+  asWritten: [],
+  references: {},
+  runbookFiles: () => [],
+  provides: [],
+  effects: [],
+  viewData: {
+    schema: Schema.Struct({ value: Schema.Number, text: Schema.String }),
+    does: "read its gauge",
+    read: (p) =>
+      p.value === "never"
+        ? Effect.never
+        : p.value === "die"
+          ? Effect.die(new Error("The gauge broke."))
+          : Effect.succeed({ value: Number(p.value), text: "x".repeat(p.size ?? 0) }),
+  },
 })
 
 const RunProps = Schema.Struct({
@@ -272,10 +358,22 @@ const embed = defineForm({
 })
 
 /**
+ * What a Picker's view picks from: the folders in the one its field's path
+ * names, in its root, by name as the file system gives them; or that the
+ * folder could not be read; or that its root is a repository not made yet.
+ * Each says the path it read, as the read got it.
+ */
+const PickerData = Schema.Union([
+  Schema.TaggedStruct("Listed", { path: Schema.String, folders: Schema.Array(Schema.String) }),
+  Schema.TaggedStruct("Unreadable", { path: Schema.String }),
+  Schema.TaggedStruct("NoRepository", {}),
+])
+
+/**
  * Form like DirPicker: one `path` field, published as `PATH`, which its
- * view picks from the folders it lists (`FormBlock.folders`): in `root`, a
- * folder in the runbook's folder, or in the repository `from` names, at
- * most `levels` deep. `secret` makes the field sensitive.
+ * view picks from the folders its view data lists: in the folder the path
+ * names in `root`, a folder in the runbook's folder, or in the repository
+ * `from` names. `secret` makes the field sensitive.
  */
 const picker = defineForm({
   name: "Picker",
@@ -284,7 +382,6 @@ const picker = defineForm({
   props: Schema.Struct({
     root: Schema.optionalKey(Schema.String),
     from: Schema.optionalKey(BlockId),
-    levels: Schema.optionalKey(Schema.Int),
     secret: Schema.optionalKey(Schema.Boolean),
   }),
   children: { kind: "none" },
@@ -295,14 +392,35 @@ const picker = defineForm({
   outputs: () => ({ PATH: { field: "path" } }),
   fields: (p) =>
     Effect.succeed(toyFormSpec([{ name: "path", type: "string", sensitive: p.secret ?? false }])),
-  folders: (p) => ({
-    root:
-      p.from === undefined
-        ? { root: "runbook", path: p.root ?? "." }
-        : { root: "repository", path: "." },
-    field: "path",
-    depth: p.levels,
-  }),
+  viewData: {
+    schema: PickerData,
+    does: "list the folders under its root folder",
+    read: (p, input) =>
+      Effect.gen(function* () {
+        const base =
+          p.from === undefined
+            ? Option.some([input.roots.runbook, ...(p.root ?? ".").split("/")])
+            : Option.map(input.repository, (ref) => [ref.path])
+        if (Option.isNone(base)) return { _tag: "NoRepository" } as const
+        const value = input.values.get("path")
+        const path = typeof value === "string" ? value : ""
+        const at = [...base.value, ...path.split("/")]
+          .filter((name) => name !== "" && name !== ".")
+          .join("/")
+        const fs = yield* FileSystem
+        const listed = yield* Effect.result(fs.readdirWithTypes(at))
+        return listed._tag === "Failure"
+          ? ({ _tag: "Unreadable", path } as const)
+          : ({
+              _tag: "Listed",
+              path,
+              folders: listed.success
+                .filter((entry) => entry.isDirectory)
+                .map((entry) => entry.name)
+                .sort(),
+            } as const)
+      }),
+  },
 })
 
 /** Task that names a credential by a reference prop of its own, and makes a repository. */
@@ -562,4 +680,5 @@ export const TOY_REGISTRY = {
   Ask: ask,
   Snippet: snippet,
   Render: render,
+  Gauge: gauge,
 } satisfies Registry

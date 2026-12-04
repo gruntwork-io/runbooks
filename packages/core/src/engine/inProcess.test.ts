@@ -1739,7 +1739,7 @@ describe("the session's document", () => {
     )
   })
 
-  it("says which block previews a file, a display's or a task's, and no other block", async () => {
+  it("says what a read of a block's view data may do, a display's or a task's, and no other block's", async () => {
     const runbook = [
       FORM,
       '<Snippet file="a.txt">\n```\na\n```\n</Snippet>',
@@ -1754,12 +1754,12 @@ describe("the session's document", () => {
           blocks.map((block) => [
             block.tag,
             block._tag,
-            block._tag === "Configured" ? block.previews : undefined,
+            block._tag === "Configured" ? block.viewDataDoes : undefined,
           ]),
         ).toEqual([
           ["Form", "Configured", undefined],
-          ["Snippet", "Configured", true],
-          ["Render", "Configured", true],
+          ["Snippet", "Configured", "render the file its template shows"],
+          ["Render", "Configured", "render the file its template shows"],
           ["Probe", "Configured", undefined],
           ["Snippet", "Misconfigured", undefined],
         ])
