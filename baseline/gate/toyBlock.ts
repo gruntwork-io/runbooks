@@ -567,57 +567,92 @@ export function addToy(root: string, toy: Placed): string | undefined {
   // here, so no line of the registry's can be the toy's but one the gate wrote.
   if (applied.exitCode !== 0)
     return `The toy's folder does not apply: ${toy.folder} is the gate's own, and the tree may hold nothing there.\n${applied.stderr.toString()}`
-  for (const { file, line } of toy.lines) {
-    const at = path.join(root, file)
-    writeFileSync(at, withLine(readFileSync(at, "utf8"), line))
-  }
+  for (const { file, line } of toy.lines)
+    rewrite(path.join(root, file), (text) => withLine(text, line))
   return undefined
 }
+
+/** Writes the file at `at` as `change` gives its text, only if that changes it. */
+function rewrite(at: string, change: (text: string) => string): void {
+  const text = readFileSync(at, "utf8")
+  const changed = change(text)
+  if (changed !== text) writeFileSync(at, changed)
+}
+
+/** What a thrown value says: an error's message, or the value. */
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
 
 /**
  * Takes `toy` out of the tree under `root`, as much of it as is there: its
  * folder, and each of its registry lines, wherever in its file. The lines
  * are the toy's own: no other block can have one, since the gate owns its
- * folder (`addToy`). Says whether the tree is then without it.
+ * folder (`addToy`). It rewrites only a file it takes a line out of. Says
+ * why the toy is not out, or undefined once it is: its folder is still
+ * there, as a file in it changed or was added since it went in, so its
+ * patch no longer takes it out; a line is still there; or reading or
+ * writing a file failed.
  */
-export function takeOutToy(root: string, toy: Placed): boolean {
-  if (gitIn(root, "apply", "--reverse", "--check", includeOf(toy), toy.patch).exitCode === 0) {
-    const out = gitIn(root, "apply", "--reverse", includeOf(toy), toy.patch)
-    if (out.exitCode !== 0) console.error(out.stderr.toString())
+export function takeOutToy(root: string, toy: Placed): string | undefined {
+  const cannot = (why: string) => `Could not take out ${toy.folder}: ${why}`
+  try {
+    if (gitIn(root, "apply", "--reverse", "--check", includeOf(toy), toy.patch).exitCode === 0) {
+      const out = gitIn(root, "apply", "--reverse", includeOf(toy), toy.patch)
+      if (out.exitCode !== 0) return cannot(out.stderr.toString().trim())
+    }
+    for (const { file, line } of toy.lines)
+      rewrite(path.join(root, file), (text) => withoutLine(text, line))
+    if (existsSync(path.join(root, toy.folder)))
+      return cannot(
+        `${toy.folder} is still in the tree: a file in it changed, or was added, since it went in, so its patch no longer takes it out.`,
+      )
+    const left = toy.lines.filter((each) => hasLine(root, each))
+    return left.length === 0
+      ? undefined
+      : cannot(`its line is still in ${left.map(({ file }) => file).join(", ")}.`)
+  } catch (error) {
+    return cannot(messageOf(error))
   }
-  for (const { file, line } of toy.lines) {
-    const at = path.join(root, file)
-    writeFileSync(at, withoutLine(readFileSync(at, "utf8"), line))
-  }
-  return !toyIn(root, toy)
 }
 
 /**
  * Puts `toy` in the tree under `root`, as `run` does before its steps:
  * first takes out what a run that did not end left of it, then adds it.
- * Says why not, or undefined once it is in.
+ * Says why not, or undefined once it is in. Reading or writing a file can
+ * throw, after part of the toy went in.
  */
 export function putToyIn(root: string, toy: Placed): string | undefined {
   if (toyIn(root, toy)) {
     console.log(
       `The toy block in ${toy.folder} is in the tree, from a run that did not end: taking it out first.`,
     )
-    if (!takeOutToy(root, toy))
-      return `The toy block in ${toy.folder} is in the tree, and can't be taken out.`
+    const left = takeOutToy(root, toy)
+    if (left !== undefined)
+      return `The toy block in ${toy.folder} is in the tree, and can't be taken out. ${left}`
   }
   return addToy(root, toy)
 }
 
 /**
- * Puts each of `toys` in the tree under `root`, in order. If one can't be,
- * takes out those it put in, and says why; undefined once all are in.
+ * Puts each of `toys` in the tree under `root`, in order. If one can't go
+ * in, or putting it in throws, as a registry file it can't write makes it,
+ * takes out those it put in, the last first, with the one that threw, as
+ * part of it may be in. Says why, naming each toy it could not take out
+ * and why (`takeOutToy`), or undefined once all are in. It throws nothing.
  */
 export function putToysIn(root: string, toys: ReadonlyArray<Placed>): string | undefined {
   for (const [at, toy] of toys.entries()) {
-    const refused = putToyIn(root, toy)
+    let refused: string | undefined
+    let partly = false
+    try {
+      refused = putToyIn(root, toy)
+    } catch (error) {
+      refused = `Could not put in ${toy.folder}: ${messageOf(error)}`
+      partly = true
+    }
     if (refused !== undefined) {
-      for (const added of toys.slice(0, at)) takeOutToy(root, added)
-      return refused
+      const added = [...toys.slice(0, at), ...(partly ? [toy] : [])].reverse()
+      return [refused, ...added.flatMap((each) => takeOutToy(root, each) ?? [])].join("\n")
     }
   }
   return undefined
@@ -629,14 +664,20 @@ function run(window: boolean): number {
   const fixtures = toys.flatMap(({ patch, folder }) =>
     fixturesIn(git("apply", "--numstat", patch).stdout.toString(), folder),
   )
-  const refused = putToysIn(ROOT, toys)
-  if (refused !== undefined) {
-    console.error(refused)
-    return 1
-  }
-  const work = mkdtempSync(path.join(tmpdir(), "baseline-toy-"))
   const results: Array<readonly [string, boolean]> = []
+  // The toys in the tree: none until all are, as putToysIn takes out those
+  // it put in when one can't go in.
+  let placed: ReadonlyArray<Toy> = []
+  let work: string | undefined
   try {
+    const refused = putToysIn(ROOT, toys)
+    if (refused !== undefined) {
+      console.error(refused)
+      results.push(["toys put in", false])
+      return 1
+    }
+    placed = toys
+    work = mkdtempSync(path.join(tmpdir(), "baseline-toy-"))
     const bun = process.execPath
     results.push(["typecheck", step("typecheck", [bun, "check"])])
     results.push(["lint", step("lint", [bun, "run", "lint"])])
@@ -651,11 +692,12 @@ function run(window: boolean): number {
       results.push(["window", built && fixtures.length > 0 && inTheWindow(fixtures, folders, work)])
     }
   } finally {
-    rmSync(work, { recursive: true, force: true })
-    const out = toys.map((toy) => takeOutToy(ROOT, toy))
-    results.push(["taken out", out.every(Boolean)])
+    const left = [...placed].reverse().flatMap((toy) => takeOutToy(ROOT, toy) ?? [])
+    for (const why of left) console.error(why)
+    if (placed.length > 0) results.push(["taken out", left.length === 0])
+    if (work !== undefined) rmSync(work, { recursive: true, force: true })
+    for (const [name, ok] of results) console.log(`${ok ? "PASS" : "FAIL"} ${name}`)
   }
-  for (const [name, ok] of results) console.log(`${ok ? "PASS" : "FAIL"} ${name}`)
   return results.every(([, ok]) => ok) ? 0 : 1
 }
 

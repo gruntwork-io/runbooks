@@ -430,7 +430,7 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
           true,
         )
       }
-      expect(takeOutToy(root, TASK_TOY)).toBe(true)
+      expect(takeOutToy(root, TASK_TOY)).toBeUndefined()
       expect(bytesOf(root)).toEqual(before)
       expect(existsSync(path.join(root, "blocks/toy"))).toBe(false)
     },
@@ -461,7 +461,7 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
       })
       expect({ name, out: takeOutToy(root, TASK_TOY), same: bytesOf(root) }).toEqual({
         name,
-        out: true,
+        out: undefined,
         same: before,
       })
     }
@@ -475,7 +475,7 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
       expect(existsSync(path.join(root, toy.folder, "block.ts"))).toBe(true)
       expect(toy.lines.map((line) => countOf(root, line))).toEqual(toy.lines.map(() => 1))
     }
-    expect(TOYS.map((toy) => takeOutToy(root, toy))).toEqual(TOYS.map(() => true))
+    expect(TOYS.flatMap((toy) => takeOutToy(root, toy) ?? [])).toEqual([])
     expect(bytesOf(root)).toEqual(before)
     expect(TOYS.filter((toy) => existsSync(path.join(root, toy.folder)))).toEqual([])
   })
