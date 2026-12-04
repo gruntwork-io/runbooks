@@ -1,13 +1,12 @@
 /**
- * Live implementation of the GitClient service using ProcessSpawner.
- *
- * This layer depends on ProcessSpawner, so it uses Layer.effect to pull
- * the spawner from context.
+ * GitClient over the git CLI: the one module that starts git. It runs git
+ * through ProcessSpawner, reads the files git leaves through FileSystem, and
+ * takes the environment git inherits from Environment, read as each call
+ * runs. platform-node's GitCliClientLive gives it the Node ones.
  */
-import * as fs from "node:fs"
 import * as path from "node:path"
 import { Effect, Layer, Option, Stream } from "effect"
-import { CLONE_DEADLINE_MS, GitClient, PUSH_DEADLINE_MS } from "@runbooks/core/services/GitClient"
+import { CLONE_DEADLINE_MS, GitClient, PUSH_DEADLINE_MS } from "../../services/GitClient.ts"
 import type {
   GitClientShape,
   CloneOptions,
@@ -16,34 +15,38 @@ import type {
   StatusEntry,
   GitInfo,
   CommitOptions,
-} from "@runbooks/core/services/GitClient"
+} from "../../services/GitClient.ts"
 import {
   drainOutput,
   ProcessSpawner,
   type ProcessSpawnerShape,
   quoteLines,
-} from "@runbooks/core/services/ProcessSpawner"
-import { GitError } from "@runbooks/core/errors"
-import { sameHttpOrigin, stripUrlCredentials, withGitHttpAuth } from "@runbooks/core/domain/git/url"
-import { gitSpawnEnvIn } from "@runbooks/core/domain/git/env"
-import { gitFailureOf } from "@runbooks/core/domain/git/failure"
-import {
-  boundText,
-  type CloneBound,
-  passedBound,
-  tooLongText,
-  watchBounds,
-} from "@runbooks/core/domain/git/cloneBounds"
-import { NodeFileSystemLive } from "./NodeFileSystem.ts"
+} from "../../services/ProcessSpawner.ts"
+import { Environment, type EnvironmentShape } from "../../services/Environment.ts"
+import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
+import { GitError } from "../../errors/index.ts"
+import { sameHttpOrigin, stripUrlCredentials, withGitHttpAuth } from "./url.ts"
+import { gitSpawnEnvIn } from "./env.ts"
+import { gitFailureOf } from "./failure.ts"
+import { boundText, type CloneBound, passedBound, tooLongText, watchBounds } from "./cloneBounds.ts"
+
+/** What the owner runs git with: the spawner, the file system, and the environment git inherits. */
+interface Deps {
+  readonly spawner: ProcessSpawnerShape
+  readonly files: FileSystemShape
+  readonly environment: EnvironmentShape
+}
 
 /**
- * The environment for a git run in `cwd`: gitSpawnEnvIn of this process's
- * environment, so it runs no command the repository's own config names.
+ * The environment for a git run in `cwd`: gitSpawnEnvIn of the environment
+ * git inherits, so it runs no command the repository's own config names.
  */
-function repoEnv(spawner: ProcessSpawnerShape, cwd: string) {
-  return gitSpawnEnvIn(cwd, process.env).pipe(
-    Effect.provideService(ProcessSpawner, spawner),
-    Effect.provide(NodeFileSystemLive),
+function repoEnv(deps: Deps, cwd: string) {
+  return Effect.flatMap(deps.environment.getAll(), (inherited) =>
+    gitSpawnEnvIn(cwd, inherited).pipe(
+      Effect.provideService(ProcessSpawner, deps.spawner),
+      Effect.provideService(FileSystem, deps.files),
+    ),
   )
 }
 
@@ -51,23 +54,23 @@ function repoEnv(spawner: ProcessSpawnerShape, cwd: string) {
  * Run a git command, collect all output, and return stdout lines.
  * Fails with GitError if the exit code is non-zero.
  *
- * `env` overrides the spawn environment; defaults to `repoEnv(spawner, cwd)`.
+ * `env` overrides the spawn environment; defaults to `repoEnv(deps, cwd)`.
  * Callers that need extra variables (e.g. a fallback committer identity, a
  * token) build on top of repoEnv, so PATH/HOME/SSH_AUTH_SOCK, the no-prompt
  * guards and the repository-config guards survive.
  */
 function runGit(
-  spawner: ProcessSpawnerShape,
+  deps: Deps,
   args: string[],
   cwd: string,
   stdin?: string,
   env?: Record<string, string | undefined>,
 ) {
   return Effect.gen(function* () {
-    const proc = yield* spawner.spawn("git", args, {
+    const proc = yield* deps.spawner.spawn("git", args, {
       cwd,
       stdin,
-      env: env ?? (yield* repoEnv(spawner, cwd)),
+      env: env ?? (yield* repoEnv(deps, cwd)),
     })
     // stderr as a failure quotes it: a remote's `remote:` lines reach it,
     // as many as the remote sends.
@@ -75,7 +78,7 @@ function runGit(
     const code = yield* proc.exitCode
 
     if (code !== 0) {
-      // Some git failures report only on stdout — notably `git commit` printing
+      // Some git failures report only on stdout, notably `git commit` printing
       // "nothing to commit, working tree clean" and exiting 1. Fall back to
       // stdout so the real reason surfaces instead of a bare "exit 1".
       return yield* new GitError({
@@ -92,13 +95,13 @@ function runGit(
 /**
  * Whether the repo can resolve a committer identity from git config in *any*
  * scope (local, global, or system). `git config <key>` exits non-zero when the
- * key is unset, which `runGit` surfaces as a GitError — caught here as "not
+ * key is unset, which `runGit` surfaces as a GitError, caught here as "not
  * configured". Used to decide whether a fallback author identity is needed.
  */
-function hasConfiguredIdentity(spawner: ProcessSpawnerShape, repoPath: string) {
+function hasConfiguredIdentity(deps: Deps, repoPath: string) {
   return Effect.gen(function* () {
     const isSet = (key: string) =>
-      runGit(spawner, ["config", key], repoPath).pipe(
+      runGit(deps, ["config", key], repoPath).pipe(
         Effect.map((lines) => lines.join("").trim().length > 0),
         Effect.catch(() => Effect.succeed(false)),
       )
@@ -127,8 +130,8 @@ function nulFields(lines: string[]): string[] {
  * nothing; any other failure (not a repo, dubious ownership, spawn error)
  * propagates.
  */
-function resolveHead(spawner: ProcessSpawnerShape, repoPath: string) {
-  return runGit(spawner, ["rev-parse", "--verify", "--quiet", "HEAD"], repoPath).pipe(
+function resolveHead(deps: Deps, repoPath: string) {
+  return runGit(deps, ["rev-parse", "--verify", "--quiet", "HEAD"], repoPath).pipe(
     // Exit 1: HEAD resolves to nothing, so no line names a commit.
     Effect.catchTag("GitError", (e) =>
       e.exitCode === 1 ? Effect.succeed<string[]>([]) : Effect.fail(e),
@@ -178,37 +181,56 @@ const LITERAL_PATHSPECS = {
  * Whether the checkout is a sparse checkout (`git sparse-checkout init` sets
  * core.sparseCheckout). An unset key, or a failure to read it, counts as not.
  */
-function isSparseCheckout(spawner: ProcessSpawnerShape, repoPath: string) {
-  return runGit(spawner, ["config", "--bool", "--get", "core.sparseCheckout"], repoPath).pipe(
+function isSparseCheckout(deps: Deps, repoPath: string) {
+  return runGit(deps, ["config", "--bool", "--get", "core.sparseCheckout"], repoPath).pipe(
     Effect.map((lines) => lines.join("").trim() === "true"),
     Effect.catch(() => Effect.succeed(false)),
   )
 }
 
+/** What is at `at` itself, its last link not followed: a folder, another entry, or nothing that can be read. */
+const entryAt = (files: FileSystemShape, at: string) =>
+  files.isSymbolicLink(at).pipe(
+    Effect.flatMap((link) =>
+      link
+        ? Effect.succeed("other" as const)
+        : Effect.map(files.stat(at), (stat) =>
+            stat.isDirectory ? ("folder" as const) : ("other" as const),
+          ),
+    ),
+    Effect.orElseSucceed(() => "none" as const),
+  )
+
 /**
  * The repo-relative paths, of those given, that are on disk under `repoRoot`.
  * A directory found missing is remembered, so the many entries outside a
- * sparse checkout cost one lstat per missing directory, not one per file. A
- * path through a symlinked directory counts as missing, as it does for git.
+ * sparse checkout cost one look per missing directory, not one per file. A
+ * path through a symlinked directory counts as missing, as it does for git,
+ * and so does one that can't be read.
  */
-function pathsOnDisk(repoRoot: string, paths: readonly string[]): string[] {
-  const dirs = new Map<string, boolean>([[".", true]])
-  const isDir = (dir: string): boolean => {
-    let found = dirs.get(dir)
-    if (found === undefined) {
-      found =
-        isDir(path.posix.dirname(dir)) &&
-        fs.lstatSync(path.join(repoRoot, dir), { throwIfNoEntry: false })?.isDirectory() === true
-      dirs.set(dir, found)
+const pathsOnDisk = (files: FileSystemShape, repoRoot: string, paths: readonly string[]) =>
+  Effect.gen(function* () {
+    const dirs = new Map<string, boolean>([[".", true]])
+    const isDir = (dir: string): Effect.Effect<boolean> =>
+      Effect.gen(function* () {
+        const known = dirs.get(dir)
+        if (known !== undefined) return known
+        const found =
+          (yield* isDir(path.posix.dirname(dir))) &&
+          (yield* entryAt(files, path.join(repoRoot, dir))) === "folder"
+        dirs.set(dir, found)
+        return found
+      })
+    const present: string[] = []
+    for (const p of paths) {
+      if (
+        (yield* isDir(path.posix.dirname(p))) &&
+        (yield* entryAt(files, path.join(repoRoot, p))) !== "none"
+      )
+        present.push(p)
     }
-    return found
-  }
-  return paths.filter(
-    (p) =>
-      isDir(path.posix.dirname(p)) &&
-      fs.lstatSync(path.join(repoRoot, p), { throwIfNoEntry: false }) !== undefined,
-  )
-}
+    return present
+  })
 
 /**
  * In a sparse checkout, clear the skip-worktree bit of every index entry whose
@@ -218,22 +240,22 @@ function pathsOnDisk(repoRoot: string, paths: readonly string[]): string[] {
  * out of the commit without a word. A file that is not on disk keeps its bit,
  * so it is never staged as a deletion.
  */
-function clearSkipWorktreeOfPresentFiles(spawner: ProcessSpawnerShape, repoPath: string) {
+function clearSkipWorktreeOfPresentFiles(deps: Deps, repoPath: string) {
   return Effect.gen(function* () {
     // `-t` tags skip-worktree entries "S "; `-z` ends each entry with NUL and
     // leaves paths unquoted. The spawner splits output at line breaks, so the
     // lines are joined back with "\n". (A path with a carriage return comes
     // back altered, is not found on disk, and keeps its bit.)
-    const listed = (yield* runGit(spawner, ["ls-files", "-t", "-z"], repoPath)).join("\n")
+    const listed = (yield* runGit(deps, ["ls-files", "-t", "-z"], repoPath)).join("\n")
     const skipped = listed
       .split("\0")
       .filter((entry) => entry.startsWith("S "))
       .map((entry) => entry.slice(2))
     if (skipped.length === 0) return
-    const present = yield* Effect.sync(() => pathsOnDisk(repoPath, skipped))
+    const present = yield* pathsOnDisk(deps.files, repoPath, skipped)
     if (present.length === 0) return
     yield* runGit(
-      spawner,
+      deps,
       ["update-index", "--no-skip-worktree", "-z", "--stdin"],
       repoPath,
       present.map((p) => `${p}\0`).join(""),
@@ -269,7 +291,7 @@ const overBound = (bound: CloneBound, dest: string) =>
   )
 
 /** Fails, as overBound, when `dest` holds more than CLONE_MAX_BYTES or CLONE_MAX_FILES. */
-const refuseOverSize = (dest: string): Effect.Effect<void, GitError> =>
+const refuseOverSize = (deps: Deps, dest: string): Effect.Effect<void, GitError> =>
   passedBound(dest).pipe(
     Effect.flatMap(
       Option.match({
@@ -277,20 +299,20 @@ const refuseOverSize = (dest: string): Effect.Effect<void, GitError> =>
         onSome: (bound) => Effect.fail(overBound(bound, dest)),
       }),
     ),
-    Effect.provide(NodeFileSystemLive),
+    Effect.provideService(FileSystem, deps.files),
   )
 
 /** Measures `dest` each CLONE_SIZE_POLL_MS, and fails at the first measure over a bound. */
-const watchSize = (dest: string): Effect.Effect<never, GitError> =>
+const watchSize = (deps: Deps, dest: string): Effect.Effect<never, GitError> =>
   watchBounds(dest).pipe(
     Effect.flatMap((bound) => Effect.fail(overBound(bound, dest))),
-    Effect.provide(NodeFileSystemLive),
+    Effect.provideService(FileSystem, deps.files),
   )
 
 /** A full or abbreviated commit id (SHA-1 or SHA-256). */
 const COMMIT_SHA = /^[0-9a-f]{7,64}$/i
 
-function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
+function makeGitClient(deps: Deps): GitClientShape {
   return {
     cloneSimple: (url: string, dest: string, options?: CloneOptions) =>
       Effect.gen(function* () {
@@ -301,7 +323,7 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
         // the follow-up commands reuse it for the same reason they reuse the
         // auth.
         const sshEnv = yield* repoEnv(
-          spawner,
+          deps,
           path.dirname(path.resolve(options?.repoPath ?? "", dest)),
         )
         const env = withGitHttpAuth(sshEnv, url, options?.token, options?.username)
@@ -315,12 +337,12 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
         if (ref && !commit) cloneArgs.push("--branch", ref)
         // `--` so a URL starting with `-` can never read as an option.
         cloneArgs.push("--", url, dest)
-        yield* runGit(spawner, cloneArgs, options?.repoPath ?? ".", undefined, env)
+        yield* runGit(deps, cloneArgs, options?.repoPath ?? ".", undefined, env)
 
         let rev = "HEAD"
         if (commit) {
           const fetched = yield* runGit(
-            spawner,
+            deps,
             ["rev-parse", "--verify", "--quiet", `${commit}^{commit}`],
             dest,
             undefined,
@@ -334,19 +356,19 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
           } else {
             // Not reachable from anything the clone fetched (e.g. a pull
             // request head): ask for it by id.
-            yield* runGit(spawner, ["fetch", "origin", commit], dest, undefined, env)
+            yield* runGit(deps, ["fetch", "origin", commit], dest, undefined, env)
             rev = "FETCH_HEAD"
           }
         }
 
         if (commit) {
-          yield* runGit(spawner, ["checkout", "--detach", rev], dest, undefined, env)
+          yield* runGit(deps, ["checkout", "--detach", rev], dest, undefined, env)
         }
         // A clone that ends between two measures is measured once more.
-        yield* refuseOverSize(dest)
+        yield* refuseOverSize(deps, dest)
       }).pipe(
         // Whichever ends first: the clone, or a measure over the bound.
-        Effect.raceFirst(watchSize(dest)),
+        Effect.raceFirst(watchSize(deps, dest)),
         Effect.timeoutOrElse({
           duration: CLONE_DEADLINE_MS,
           orElse: () =>
@@ -385,7 +407,7 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
         // `--` keeps a branch that looks like an option (e.g.
         // `--receive-pack=<command>`, which git would run) a refspec.
         args.push("--", remote, branch)
-        const env = yield* repoEnv(spawner, repoPath)
+        const env = yield* repoEnv(deps, repoPath)
 
         // Authenticate this one push through the environment rather than by
         // rewriting the remote URL, so the token never lands in .git/config and
@@ -396,19 +418,19 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
         // that push authenticates the way git would on its own.
         if (options?.token) {
           const [pushUrl = ""] = yield* runGit(
-            spawner,
+            deps,
             ["remote", "get-url", "--push", remote],
             repoPath,
           )
-          const [fetchUrl = ""] = yield* runGit(spawner, ["remote", "get-url", remote], repoPath)
+          const [fetchUrl = ""] = yield* runGit(deps, ["remote", "get-url", remote], repoPath)
           if (sameHttpOrigin(pushUrl, fetchUrl)) {
             const authEnv = withGitHttpAuth(env, pushUrl, options.token, options.username)
-            yield* runGit(spawner, args, repoPath, undefined, authEnv)
+            yield* runGit(deps, args, repoPath, undefined, authEnv)
             return
           }
         }
 
-        yield* runGit(spawner, args, repoPath, undefined, env)
+        yield* runGit(deps, args, repoPath, undefined, env)
       }).pipe(
         // Ending the push stops git and its process group, its ssh with it.
         Effect.timeoutOrElse({
@@ -426,16 +448,16 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
       ),
 
     deleteBranch: (repoPath: string, branch: string) =>
-      Effect.asVoid(runGit(spawner, ["branch", "-d", "--", branch], repoPath)),
+      Effect.asVoid(runGit(deps, ["branch", "-d", "--", branch], repoPath)),
 
     getCurrentBranch: (repoPath: string) =>
       Effect.gen(function* () {
-        const lines = yield* runGit(spawner, ["rev-parse", "--abbrev-ref", "HEAD"], repoPath)
+        const lines = yield* runGit(deps, ["rev-parse", "--abbrev-ref", "HEAD"], repoPath)
         return lines[0] ?? ""
       }),
 
     hasLocalBranch: (repoPath: string, branch: string) =>
-      runGit(spawner, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], repoPath).pipe(
+      runGit(deps, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], repoPath).pipe(
         Effect.as(true),
         // Exit 1: no such branch. Anything else is a repository git couldn't read.
         Effect.catchTag("GitError", (e) =>
@@ -448,19 +470,19 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
         // `--show-toplevel` resolves the repo root from anywhere inside the
         // work tree, so a user who picks a subdirectory of their checkout
         // still ends up registering the repo itself.
-        const lines = yield* runGit(spawner, ["rev-parse", "--show-toplevel"], repoPath)
+        const lines = yield* runGit(deps, ["rev-parse", "--show-toplevel"], repoPath)
         return lines[0]?.trim() ?? ""
       }),
 
     getRemoteUrl: (repoPath: string) =>
       Effect.gen(function* () {
-        const lines = yield* runGit(spawner, ["remote", "get-url", "origin"], repoPath)
+        const lines = yield* runGit(deps, ["remote", "get-url", "origin"], repoPath)
         return stripUrlCredentials(lines[0] ?? "")
       }),
 
     getInfo: (repoPath: string) =>
       Effect.gen(function* () {
-        const branchLines = yield* runGit(spawner, ["rev-parse", "--abbrev-ref", "HEAD"], repoPath)
+        const branchLines = yield* runGit(deps, ["rev-parse", "--abbrev-ref", "HEAD"], repoPath)
         let branch = branchLines[0] ?? ""
 
         // Determine ref type. A named branch is a branch even when its tip is
@@ -470,7 +492,7 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
         let refType: GitInfo["refType"] = "branch"
         if (branch === "HEAD") {
           const tagResult = yield* runGit(
-            spawner,
+            deps,
             ["describe", "--tags", "--exact-match", "HEAD"],
             repoPath,
           ).pipe(Effect.catch(() => Effect.succeed([] as string[])))
@@ -485,13 +507,13 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
 
         // Get remote URL, minus any token a checkout carries in it: this is
         // returned to the renderer (git:local-repo, workspace:tree).
-        const remoteUrl = yield* runGit(spawner, ["remote", "get-url", "origin"], repoPath).pipe(
+        const remoteUrl = yield* runGit(deps, ["remote", "get-url", "origin"], repoPath).pipe(
           Effect.map((lines) => lines[0] && stripUrlCredentials(lines[0])),
           Effect.orElseSucceed(() => undefined),
         )
 
         // Get commit SHA
-        const shaLines = yield* runGit(spawner, ["rev-parse", "HEAD"], repoPath).pipe(
+        const shaLines = yield* runGit(deps, ["rev-parse", "HEAD"], repoPath).pipe(
           Effect.catch(() => Effect.succeed([] as string[])),
         )
         const commitSha = shaLines[0]
@@ -507,7 +529,7 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
         // once so the counts and every `git show` below read the same commit
         // even if a commit lands mid-poll. An unborn branch has no HEAD to
         // compare against, so fall back to worktree vs index.
-        const head = yield* resolveHead(spawner, repoPath)
+        const head = yield* resolveHead(deps, repoPath)
 
         // One diff for every path, or for the paths asked for, a diff for each
         // run of them (`pathRuns`), each path literal. -z keeps paths
@@ -530,10 +552,10 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
         diffArgs.push("--")
         // The repository's environment, read once (`repoEnv` runs git to read
         // its config) for the diff and every `git show` below.
-        const env = yield* repoEnv(spawner, repoPath)
+        const env = yield* repoEnv(deps, repoPath)
         const diffEnv = paths === undefined ? env : { ...env, ...LITERAL_PATHSPECS }
         const outputs = yield* Effect.forEach(paths === undefined ? [[]] : pathRuns(paths), (run) =>
-          runGit(spawner, [...diffArgs, ...run], repoPath, undefined, diffEnv),
+          runGit(deps, [...diffArgs, ...run], repoPath, undefined, diffEnv),
         )
         const fields = outputs.flatMap(nulFields)
         const asked = paths === undefined ? undefined : new Set(paths)
@@ -580,7 +602,7 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
                 isBinary || !head || addedPaths.has(diffPath)
                   ? undefined
                   : yield* runGit(
-                      spawner,
+                      deps,
                       ["show", "--no-textconv", `${head}:${diffPath}`],
                       repoPath,
                       undefined,
@@ -608,7 +630,7 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
         // -z prints paths verbatim; without it git C-quotes any path with a
         // space or non-ASCII character (`"my file.txt"`).
         const lines = yield* runGit(
-          spawner,
+          deps,
           ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
           repoPath,
         )
@@ -631,21 +653,21 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
 
     hasCommits: (repoPath: string) =>
       // Errors propagate (see resolveHead), so callers' best-effort fallbacks apply.
-      resolveHead(spawner, repoPath).pipe(Effect.map((sha) => sha !== undefined)),
+      resolveHead(deps, repoPath).pipe(Effect.map((sha) => sha !== undefined)),
 
     hasCommitsNotIn: (repoPath: string, ref: string) =>
-      runGit(spawner, ["rev-list", "--count", `${ref}..HEAD`, "--"], repoPath).pipe(
+      runGit(deps, ["rev-list", "--count", `${ref}..HEAD`, "--"], repoPath).pipe(
         Effect.map((lines) => Number(lines[0]) > 0),
       ),
 
     countCommitsNotIn: (repoPath: string, ref: string) =>
-      runGit(spawner, ["rev-list", "--count", `${ref}..HEAD`, "--"], repoPath).pipe(
+      runGit(deps, ["rev-list", "--count", `${ref}..HEAD`, "--"], repoPath).pipe(
         Effect.map((lines) => Number(lines[0])),
       ),
 
     hasCommitsNotOnRemote: (repoPath: string, remote: string) =>
       runGit(
-        spawner,
+        deps,
         ["rev-list", "--count", "HEAD", "--not", `--remotes=${remote}`, "--"],
         repoPath,
       ).pipe(Effect.map((lines) => Number(lines[0]) > 0)),
@@ -656,7 +678,7 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
         // -z: NUL-separated paths in and out. Without it git C-quotes
         // non-ASCII paths in its output, so they never match the input.
         const stdin = paths.map((p) => `${p}\0`).join("")
-        const env = yield* repoEnv(spawner, repoPath)
+        const env = yield* repoEnv(deps, repoPath)
         const stopped = (why: string) =>
           new GitError({
             command: "git check-ignore",
@@ -669,7 +691,7 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
         // taken. Each line counts one for its break, the last one too.
         const most = stdin.length + 1
         return yield* Effect.gen(function* () {
-          const proc = yield* spawner.spawn("git", ["check-ignore", "-z", "--stdin"], {
+          const proc = yield* deps.spawner.spawn("git", ["check-ignore", "-z", "--stdin"], {
             cwd: repoPath,
             stdin,
             env,
@@ -698,7 +720,7 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
       }),
 
     createBranch: (repoPath: string, branch: string) =>
-      Effect.asVoid(runGit(spawner, ["checkout", "-b", branch], repoPath)),
+      Effect.asVoid(runGit(deps, ["checkout", "-b", branch], repoPath)),
 
     stageAll: (repoPath: string, excludePaths: string[] = []) =>
       Effect.gen(function* () {
@@ -708,15 +730,15 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
         // files. `--sparse` stages them like any other change, once no file
         // on disk is still flagged skip-worktree (which git 2.34 and 2.35
         // leave to us).
-        const sparse = yield* isSparseCheckout(spawner, repoPath)
-        if (sparse) yield* clearSkipWorktreeOfPresentFiles(spawner, repoPath)
+        const sparse = yield* isSparseCheckout(deps, repoPath)
+        if (sparse) yield* clearSkipWorktreeOfPresentFiles(deps, repoPath)
         const add = sparse ? ["add", "-A", "--sparse"] : ["add", "-A"]
         // The `:(exclude)` magic pathspec needs a positive pathspec ('.')
         // alongside it. Used to keep embedded git repos out of the commit so
         // they aren't staged as broken submodule gitlinks.
         const excludes = excludePaths.map((p) => `:(exclude)${p.replace(/\/+$/, "")}`)
         const args = excludes.length === 0 ? add : [...add, "--", ".", ...excludes]
-        yield* runGit(spawner, args, repoPath).pipe(
+        yield* runGit(deps, args, repoPath).pipe(
           // git before 2.34 has no `--sparse`. How a git that old stages a
           // sparse checkout without it is not tested here, so say what is
           // needed rather than risk committing only part of what the blocks
@@ -745,15 +767,15 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
 
         // Respect the user's own git identity when one is configured. Only when
         // the repo can resolve no identity at all (fresh machine / clean CI) do
-        // we fall back to the authenticated user's identity so the commit — and
-        // therefore MR/PR creation — doesn't die with "author identity unknown".
+        // we fall back to the authenticated user's identity so the commit, and
+        // therefore MR/PR creation, doesn't die with "author identity unknown".
         // Inject it via env (not `-c`) so the GitError command string stays
         // "git commit …" and the values never leak into error output.
         let env: Record<string, string | undefined> | undefined
-        if (options?.author && !(yield* hasConfiguredIdentity(spawner, repoPath))) {
+        if (options?.author && !(yield* hasConfiguredIdentity(deps, repoPath))) {
           const { name, email } = options.author
           env = {
-            ...(yield* repoEnv(spawner, repoPath)),
+            ...(yield* repoEnv(deps, repoPath)),
             GIT_AUTHOR_NAME: name,
             GIT_AUTHOR_EMAIL: email,
             GIT_COMMITTER_NAME: name,
@@ -761,15 +783,26 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
           }
         }
 
-        yield* runGit(spawner, args, repoPath, undefined, env)
+        yield* runGit(deps, args, repoPath, undefined, env)
       }),
   }
 }
 
-export const GitCliClientLive = Layer.effect(
+/**
+ * GitClient over the git CLI, run with the ProcessSpawner, FileSystem and
+ * Environment its context holds.
+ */
+export const gitCliClient: Layer.Layer<
+  GitClient,
+  never,
+  ProcessSpawner | FileSystem | Environment
+> = Layer.effect(
   GitClient,
   Effect.gen(function* () {
-    const spawner = yield* ProcessSpawner
-    return makeGitClient(spawner)
+    return makeGitClient({
+      spawner: yield* ProcessSpawner,
+      files: yield* FileSystem,
+      environment: yield* Environment,
+    })
   }),
 )

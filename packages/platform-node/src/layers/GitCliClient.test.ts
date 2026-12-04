@@ -35,9 +35,9 @@ import { GitError } from "@runbooks/core/errors"
 import {
   CHECK_IGNORE_DEADLINE_MS,
   DIFF_PATHS_CHARS,
-  GitCliClientLive,
   pathRuns,
-} from "./GitCliClient.ts"
+} from "@runbooks/core/domain/git/gitCliClient"
+import { GitCliClientLive } from "./GitCliClient.ts"
 import { ChildProcessSpawnerLive } from "./ChildProcessSpawner.ts"
 import { buildCloneSteps } from "@runbooks/core/domain/git/cloneSteps"
 import { CLONE_SIZE_POLL_MS } from "@runbooks/core/domain/git/cloneBounds"
