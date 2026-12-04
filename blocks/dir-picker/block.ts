@@ -36,7 +36,7 @@ import {
   requiredTitle,
   type ViewInput,
 } from "@runbooks/blocks-core/contract"
-import type { FormSpec } from "@runbooks/blocks-core/form"
+import { type FormSpec, regexRule } from "@runbooks/blocks-core/form"
 import { joinedPath } from "@runbooks/core/domain/boilerplate/formSpec"
 import { RELATIVE_NO_UP_PATTERN, pathParts, staysInside } from "@runbooks/core/relative-path"
 import { markedInvisible, markedOneLine } from "@runbooks/core/document/invisible"
@@ -45,9 +45,13 @@ import { FileSystem } from "@runbooks/core/services/FileSystem"
 /** The field the person fills, and that `PATH` carries. */
 const PATH_FIELD = "path"
 
-/** What the field says of a path that doesn't match `RELATIVE_NO_UP_PATTERN`. */
-const RELATIVE_PATH_MESSAGE =
-  "Must be a path inside the folder: not absolute (no leading / or \\, and no drive letter such as C:), and with no .. part"
+/** The field's rule, a path inside the folder, and what it says of one that isn't. Its pattern compiles. */
+const RELATIVE_PATH = Option.toArray(
+  regexRule(
+    RELATIVE_NO_UP_PATTERN,
+    "Must be a path inside the folder: not absolute (no leading / or \\, and no drive letter such as C:), and with no .. part",
+  ),
+)
 
 /** Whether `written` names the runbook's folder itself, as `.` or `./` do. */
 const isRunbookFolder = (written: string): boolean =>
@@ -366,9 +370,7 @@ const formOf = (p: DirPickerProps): FormSpec => ({
       type: "string",
       description: `The folder, relative to ${rootOf(p)}, such as \`production/us-east-1\`.`,
       required: true,
-      validations: [
-        { kind: "regex", message: RELATIVE_PATH_MESSAGE, args: [RELATIVE_NO_UP_PATTERN] },
-      ],
+      validations: RELATIVE_PATH,
       sensitive: false,
       locked: false,
       hidden: false,

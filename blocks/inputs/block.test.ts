@@ -4,7 +4,11 @@ import { Effect, Layer, Redacted, Schema, Stream } from "effect"
 import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
-import type { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
+import {
+  type ConfigError,
+  type ConfigWarning,
+  MAX_WARNINGS,
+} from "@runbooks/core/document/configError"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { DocumentBlock, EngineClient, SessionId } from "@runbooks/core/protocol"
@@ -324,6 +328,106 @@ describe("Inputs", () => {
     ])
   })
 
+  it("warns of a setting that does nothing, in its YAML or the file its `path` names, at its line, and shows its form without it", async () => {
+    const warned = (runbook: string, files: Record<string, string> = {}) =>
+      withSession(
+        runbook,
+        (s) =>
+          Effect.map(s.fields("config"), (fields) => ({
+            warnings: s.warnings.map(({ code, location: { file, span, prop }, message }) => [
+              code,
+              file,
+              span.start.line,
+              span.start.column,
+              prop,
+              message,
+            ]),
+            blocks: s.blocks.map((block) => block._tag),
+            fields,
+          })),
+        files,
+      )
+    const inline = [
+      '<Inputs id="config">',
+      "",
+      "```yaml",
+      "variables:",
+      "  - name: Name",
+      "    x-schema: { first: string }",
+      "```",
+      "",
+      "</Inputs>",
+    ].join("\n")
+    expect(await warned(inline)).toEqual({
+      warnings: [
+        [
+          "ignoredSetting",
+          RUNBOOK,
+          6,
+          5,
+          "yaml",
+          'The YAML in <Inputs> has a setting that does nothing: `x-schema` is only for a list or map field, and "Name" has the type string: remove it.',
+        ],
+      ],
+      blocks: ["Configured"],
+      fields: [["Name", null]],
+    })
+    expect(
+      await warned('<Inputs id="config" path="vpc" />', {
+        "vpc/boilerplate.yml": "variables:\n  - name: a\n    x-schema-instance-label: Tag\n",
+      }),
+    ).toEqual({
+      warnings: [
+        [
+          "ignoredSetting",
+          "/rb/vpc/boilerplate.yml",
+          3,
+          5,
+          "path",
+          'The YAML in vpc/boilerplate.yml has a setting that does nothing: `x-schema-instance-label` is only for a map field, and "a" has the type string: remove it.',
+        ],
+      ],
+      blocks: ["Configured"],
+      fields: [["a", null]],
+    })
+  })
+
+  it("lists a file's first ignored settings, and then one warning that counts the rest", async () => {
+    const over = 50
+    const yaml = [
+      "variables:",
+      ...Array.from({ length: MAX_WARNINGS + over }, (_, index) => [
+        `  - name: v${index}`,
+        "    x-schema: { a: string }",
+      ]).flat(),
+    ].join("\n")
+    const warnings = await withSession(
+      '<Inputs id="config" path="vpc" />',
+      (s) =>
+        Effect.succeed(
+          s.warnings.map(({ code, location: { file, span }, message }) => [
+            code,
+            file,
+            span.start.line,
+            message,
+          ]),
+        ),
+      { "vpc/boilerplate.yml": yaml },
+    )
+    // Each variable's `x-schema` is on its second line: 3, 5, 7 and on.
+    expect(warnings.slice(0, MAX_WARNINGS).map(([, , line]) => line)).toEqual(
+      Array.from({ length: MAX_WARNINGS }, (_, index) => 3 + 2 * index),
+    )
+    expect(warnings.slice(MAX_WARNINGS)).toEqual([
+      [
+        "ignoredSetting",
+        "/rb/vpc/boilerplate.yml",
+        3 + 2 * MAX_WARNINGS,
+        `And ${over} more ignored settings from here on, not listed one by one.`,
+      ],
+    ])
+  })
+
   it("starts each field `prefilledVariables` names with its value, from the YAML or a file", async () => {
     const prefilled = 'prefilledVariables={{ Region: "eu-west-1", Count: 5 }}'
     expect(
@@ -359,6 +463,30 @@ describe("Inputs", () => {
         "vars.yml": "variables: [{ name: Region }]",
       }),
     ).toEqual([["config", [["badProp", 1, said]]]])
+  })
+
+  // A suggestion compares the two names letter by letter: two this long
+  // would take minutes.
+  it("opens at once with a long `prefilledVariables` name beside a long field's, suggesting none", async () => {
+    const started = performance.now()
+    const errors = await openErrors(
+      `<Inputs id="config" path="vars.yml" prefilledVariables={{ "${"a".repeat(250_000)}": "v" }} />`,
+      { "vars.yml": `variables: [{ name: ${"b".repeat(250_000)} }]` },
+    )
+    const took = performance.now() - started
+    expect(errors).toEqual([
+      [
+        "config",
+        [
+          [
+            "badProp",
+            1,
+            `the \`prefilledVariables\` prop of <Inputs>: "${"a".repeat(60)}…" is no field of the form`,
+          ],
+        ],
+      ],
+    ])
+    expect(took).toBeLessThan(1_000)
   })
 
   it("refuses each malformed setting, at its own line, naming the field", async () => {
@@ -651,8 +779,10 @@ describe("Inputs", () => {
         ])
         yield* s.run("list_regions")
         const listed = yield* region()
-        expect(listed?.options).toEqual(["eastus", "westus2"])
-        expect(listed?.optionLabels).toEqual({ eastus: "East US", westus2: "westus2" })
+        expect(listed).toMatchObject({
+          options: ["eastus", "westus2"],
+          optionLabels: { eastus: "East US", westus2: "westus2" },
+        })
         expect(yield* s.status("config")).toEqual({ _tag: "Idle" })
         yield* s.set("config", { Region: "mars" })
         expect((yield* region())?.error).toBe("Expected one of: eastus, westus2.")

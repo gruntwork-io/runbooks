@@ -17,11 +17,17 @@ import {
   type ViewInput,
 } from "@runbooks/blocks-core/contract"
 import {
-  FieldType,
+  ElementTypes,
+  type Field,
   FieldValue,
   type FormSpec,
-  OptionsSource,
-  Validation,
+  LengthRule,
+  ListItems,
+  Options,
+  PatternText,
+  PlainRule,
+  regexRule,
+  type Validation,
 } from "@runbooks/blocks-core/form"
 import type { Registry } from "@runbooks/blocks-core/registry"
 import { viewTemplateVariables } from "@runbooks/blocks-core/template"
@@ -268,37 +274,80 @@ const run = defineTask({
   cosmetic: ["doneMessage"],
 })
 
-/** A field as a toy form's YAML writes it: a `Field` whose flags default to off. */
-export const ToyField = Schema.Struct({
+/**
+ * A rule as a toy form's YAML writes it: a regex's pattern is its text,
+ * compiled with no flags, and the decode refuses one that doesn't compile.
+ * Each plain kind is a member of its own, so a decode picks the member by
+ * `kind` and reports only that member's problems.
+ */
+const ToyRule = Schema.Union([
+  ...PlainRule.fields.kind.literals.map((kind) =>
+    Schema.Struct({ kind: Schema.Literal(kind), message: PlainRule.fields.message }),
+  ),
+  LengthRule,
+  Schema.Struct({
+    kind: Schema.Literal("regex"),
+    pattern: PatternText,
+    message: Schema.optionalKey(Schema.String),
+  }),
+])
+
+/** What every toy field has, whatever its type: a `Field`'s, its flags defaulting to off. */
+const toyFields = {
   name: Schema.String,
-  type: FieldType,
   description: Schema.optionalKey(Schema.String),
   default: Schema.optionalKey(FieldValue),
   required: Schema.optionalKey(Schema.Boolean),
-  options: Schema.optionalKey(Schema.Array(Schema.String)),
-  optionLabels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-  optionsFrom: Schema.optionalKey(OptionsSource),
-  schema: Schema.optionalKey(Schema.Record(Schema.String, FieldType)),
-  schemaInstanceLabel: Schema.optionalKey(Schema.String),
-  multiline: Schema.optionalKey(Schema.Literal(true)),
-  section: Schema.optionalKey(Schema.String),
-  validations: Schema.optionalKey(Schema.Array(Validation)),
+  validations: Schema.optionalKey(Schema.Array(ToyRule)),
   sensitive: Schema.optionalKey(Schema.Boolean),
+  section: Schema.optionalKey(Schema.String),
   locked: Schema.optionalKey(Schema.Boolean),
   hidden: Schema.optionalKey(Schema.Boolean),
   setBy: Schema.optionalKey(Schema.Literals(["view", "person"])),
   showWhen: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
-})
+}
 
-export const toyFormSpec = (fields: ReadonlyArray<typeof ToyField.Type>): FormSpec => ({
-  fields: fields.map((field) => ({
+/**
+ * A field as a toy form's YAML writes it: a `Field`, by its type, whose
+ * flags default to off. Each type is a member of its own, so a decode
+ * picks the member by `type` and reports only that member's problems.
+ */
+export const ToyField = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("string"),
+    ...toyFields,
+    multiline: Schema.optionalKey(Schema.Literal(true)),
+  }),
+  Schema.Struct({ type: Schema.Literal("int"), ...toyFields }),
+  Schema.Struct({ type: Schema.Literal("float"), ...toyFields }),
+  Schema.Struct({ type: Schema.Literal("bool"), ...toyFields }),
+  Schema.Struct({ type: Schema.Literal("enum"), ...toyFields, options: Options }),
+  Schema.Struct({
+    type: Schema.Literal("list"),
+    ...toyFields,
+    items: Schema.optionalKey(ListItems),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("map"),
+    ...toyFields,
+    schema: Schema.optionalKey(ElementTypes),
+    schemaInstanceLabel: Schema.optionalKey(Schema.String),
+  }),
+])
+export type ToyField = typeof ToyField.Type
+
+const ruleOf = (rule: typeof ToyRule.Type): Validation =>
+  rule.kind === "regex" ? Option.getOrThrow(regexRule(rule.pattern, rule.message)) : rule
+
+export const toyFormSpec = (fields: ReadonlyArray<ToyField>): FormSpec => ({
+  fields: fields.map((field): Field => ({
     description: "",
     required: false,
-    validations: [],
     sensitive: false,
     locked: false,
     hidden: false,
     ...field,
+    validations: (field.validations ?? []).map(ruleOf),
   })),
   sections: [],
 })
