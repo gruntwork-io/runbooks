@@ -1,14 +1,16 @@
 /**
- * The baseline gate's toy blocks: a block added in one folder and the
- * registry's lines runs in the app, in `runbooks test` and in
- * `runbooks mcp`, of each class but those NO_TOY names. Each toy is a
- * patch in toys/, named for its folder, that adds blocks/<name>/ (the
- * block, its docs, a fixture, and a view if it has one) and its lines in
- * blocks/index.ts and, with a view, blocks/views.ts. toyBlock.test.ts
- * checks that they cover each class (`uncovered`).
+ * The baseline gate's toy blocks: a block of each class, added in one
+ * folder and the registry's lines, runs in the app, in `runbooks test` and
+ * in `runbooks mcp`. Each toy is a patch in toys/, named for its folder,
+ * that adds blocks/<name>/ (the block, its docs, a fixture, and a view or
+ * an in-process provider if it has one) and its lines in blocks/index.ts
+ * and, with a view, blocks/views.ts or, with an in-process provider,
+ * blocks/inProcess.ts.
  *
- *   just gate-toy-block-count   (bun baseline/gate/toyBlock.ts count)
- *   just gate-toy-block         (bun baseline/gate/toyBlock.ts run)
+ *   just gate-toy-block-count        (bun baseline/gate/toyBlock.ts count)
+ *   just gate-toy-block              (bun baseline/gate/toyBlock.ts run)
+ *   just gate-toy-block-put <name>   (bun baseline/gate/toyBlock.ts put <name>)
+ *   just gate-toy-block-patch <name> (bun baseline/gate/toyBlock.ts patch <name>)
  *
  * `count` exits 1 if a toy's patch adds more than two lines outside its
  * folder, naming each file each patch adds lines to. It reads each whole
@@ -19,23 +21,35 @@
  * `git apply --include`, and each line the patch adds to a registry file,
  * appended to the end of that file (`registryLinesOf`), so the tree's own
  * registry lines may be in any order and any number. With the toys in, it
- * runs the typecheck, lint, format check, knip and the unit tests a block
- * added must pass (`UNIT_TESTS`); runs the toys' fixtures through
- * `runbooks test`, then through `runbooks mcp` as an agent
+ * checks that they cover every class (`covered`, in a process of its own,
+ * which loads the registry and the toys' fixtures: `uncovered`); runs the
+ * typecheck, lint, format check, knip and the unit tests a block added
+ * must pass (`UNIT_TESTS`); runs the toys' fixtures through `runbooks
+ * test`, then through `runbooks mcp` as an agent
  * (baseline/step3Fixtures.test.ts); builds the app and drives them in the
  * window (e2e/step-3-fixtures.spec.ts). It then takes the folders and
  * those lines out again, so the tree is as it was, byte for byte, and
- * exits 1 if any step failed. A run killed before it took the toys out
+ * exits 1 if any step failed, or if a toy could not be taken out, naming
+ * what is left. A SIGINT stops the step that runs, and the run takes the
+ * toys out and exits 130. A run killed so that it can't take them out
  * leaves them in, or part of them; the next run takes out what is there
  * first. `--no-window` leaves out the build and the window, for a machine
  * where an e2e run would take the screen.
+ *
+ * `put` adds one toy, to change it; `patch` writes its patch from the tree
+ * as it is and takes it out.
  */
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { Option, Schema } from "effect"
+import { Schema } from "effect"
 import { BlockClass } from "@runbooks/blocks-core/contract"
+import { isAlias, isChooser, type Registry } from "@runbooks/blocks-core/registry"
+import { appVersion } from "@runbooks/cli/appVersion"
 import { TestReport } from "@runbooks/cli/contract"
+import { targetsOf, type TestFile } from "@runbooks/cli/testFile"
+import type { RunbookDocument } from "@runbooks/core/document/document"
+import { parseRunbook } from "@runbooks/core/document/parse"
 import { describeVerdict, testFilesOf, type Verdict, verdictOf, verdictPassed } from "./fixtures.ts"
 
 const ROOT = path.resolve(import.meta.dir, "../..")
@@ -68,32 +82,6 @@ export const REGISTRY_LINES = 2
 export const REGISTRY_FILES = ["blocks/index.ts", "blocks/views.ts", "blocks/inProcess.ts"] as const
 
 /**
- * A toy block, as its patch's block.ts declares it: its folder, its tag,
- * its class, whether its `references` lists a prop, so it names another
- * block, and whether its `outputs` gives any.
- */
-export interface ToyBlock {
-  readonly folder: string
-  readonly tag: string
-  readonly class: BlockClass
-  readonly namesABlock: boolean
-  readonly givesOutputs: boolean
-}
-
-/** The lines `patch` adds to `file`, each without its "+", in order. */
-function linesAddedTo(patch: string, file: string): ReadonlyArray<string> {
-  const added: string[] = []
-  let at: string | undefined
-  for (const text of patch.split("\n")) {
-    const header = /^diff --git a\/\S+ b\/(\S+)$/u.exec(text)
-    if (header) at = header[1]
-    else if (at === file && text.startsWith("+") && !text.startsWith("+++"))
-      added.push(text.slice(1))
-  }
-  return added
-}
-
-/**
  * The folder of the one blocks/<name>/block.ts `patch` adds, as
  * "blocks/<name>/". A patch that adds none, or more than one, throws.
  */
@@ -107,64 +95,18 @@ export function folderOf(patch: string): string {
   return folder
 }
 
-/**
- * `patch`'s toy block, read from the block.ts it adds, as oxfmt writes it:
- * each of `name`, `class`, `references` and, but in a display block,
- * `outputs`, a property of the block on a line of its own. A patch that
- * adds no block.ts, or more than one, or whose block.ts doesn't say one of
- * these so, throws, naming what it lacks.
- */
-export function toyOf(patch: string): ToyBlock {
-  const folder = folderOf(patch)
-  const lines = linesAddedTo(patch, `${folder}block.ts`)
-  const property = (name: string): string | undefined => {
-    const found = lines.flatMap((line) => {
-      const value = new RegExp(`^ {2}${name}: (.+?),?$`, "u").exec(line)?.[1]
-      return value === undefined ? [] : [value]
-    })
-    if (found.length > 1) throw new Error(`${folder}block.ts has ${found.length} lines of ${name}`)
-    return found[0]
-  }
-  const needed = (name: string): string => {
-    const value = property(name)
-    if (value === undefined)
-      throw new Error(`${folder}block.ts has no line \`  ${name}: ...,\` of its own`)
-    return value
-  }
-  const tag = /^"(\w+)"$/u.exec(needed("name"))?.[1]
-  if (tag === undefined) throw new Error(`${folder}block.ts's name is not a string literal`)
-  const decoded = Schema.decodeUnknownOption(BlockClass)(/^"(\w+)"$/u.exec(needed("class"))?.[1])
-  if (Option.isNone(decoded)) throw new Error(`${folder}block.ts's class is not a block class`)
-  const outputs = property("outputs")
-  return {
-    folder,
-    tag,
-    class: decoded.value,
-    namesABlock: needed("references") !== "{}",
-    givesOutputs: outputs !== undefined && outputs !== "() => ({})",
-  }
-}
-
-/**
- * The classes the gate has no toy of, each with why: a block of it needs
- * more than its folder and the registry's lines.
- */
-export const NO_TOY: Readonly<Partial<Record<BlockClass, string>>> = {
-  credential:
-    "A credential block names its provider, which is not in its folder: a plugin binary from gruntwork-io/runbooks-plugins, pinned in resources/plugins.lock and fetched by `just fetch-plugins`, or an in-process provider wired by name in packages/app-main/src/engine.ts and packages/cli/src/credentialProviders.ts, as GitAuth's `git` is. Its fake (blocks/<name>/fake.ts, with its line in blocks/fakes.ts) serves only a run from source with RUNBOOKS_FAKE_CREDENTIALS=1: without it, `runbooks test` fails the block with providerFailed, as no plugin of that name is installed.",
-}
-
-/** A toy the gate adds: its block, its patch's path, and the lines it adds outside its folder. */
-export interface Toy extends ToyBlock {
+/** A toy the gate adds: its patch's path, its folder, and the lines it adds outside its folder. */
+export interface Toy {
   readonly patch: string
+  readonly folder: string
   readonly lines: ReadonlyArray<RegistryLine>
 }
 
 /** The toy the patch at `patch` adds. */
 export function toyAt(patch: string): Toy {
   const text = readFileSync(patch, "utf8")
-  const block = toyOf(text)
-  return { ...block, patch, lines: registryLinesOf(text, block.folder) }
+  const folder = folderOf(text)
+  return { patch, folder, lines: registryLinesOf(text, folder) }
 }
 
 /** The path of each patch in `folder`, in name order. */
@@ -178,19 +120,90 @@ export const patchesIn = (folder: string): ReadonlyArray<string> =>
 export const toysIn = (folder: string): ReadonlyArray<Toy> => patchesIn(folder).map(toyAt)
 
 /**
- * What `toys` leave unproven: each class the contract has with no toy, but
- * those `noToy` names, and a task that names another block and gives
- * outputs, if no toy is one.
+ * A toy's block, as the registry has it with the toys in, and what its
+ * fixtures show of it: its folder, its tag, its class, whether it names
+ * another block (its `references` lists a prop), whether a block of it in
+ * its fixtures gives outputs, and whether a step of their test files
+ * expects one of those blocked.
  */
-export function uncovered(
-  toys: ReadonlyArray<ToyBlock>,
-  noToy: Readonly<Partial<Record<BlockClass, string>>> = NO_TOY,
-): ReadonlyArray<string> {
-  const classes = BlockClass.literals.filter(
-    (each) => !Object.hasOwn(noToy, each) && !toys.some((toy) => toy.class === each),
+export interface ToyBlock {
+  readonly folder: string
+  readonly tag: string
+  readonly class: BlockClass
+  readonly namesABlock: boolean
+  readonly givesOutputs: boolean
+  readonly blocked: boolean
+}
+
+/** A runbook of a toy's fixtures, parsed with the toys in, and its test file. */
+export interface ToyFixture {
+  readonly document: RunbookDocument
+  readonly testFile: TestFile
+}
+
+/** A line of blocks/index.ts: a block's definition, exported as its tag from its folder's block.ts. */
+const BLOCK_LINE = /^export \{ \w+ as (\w+) \} from "\.\/([\w-]+)\/block\.ts"$/u
+
+/**
+ * `toy`'s block, as `registry` has it under the tag its line in
+ * blocks/index.ts exports, with what `fixtures` show of it; or why it
+ * can't be read, naming the toy's folder.
+ */
+export function toyBlockIn(
+  registry: Registry,
+  toy: Toy,
+  fixtures: ReadonlyArray<ToyFixture>,
+): ToyBlock | string {
+  const tags = toy.lines.flatMap(({ file, line }) => {
+    const [, tag = "", folder = ""] = (file === "blocks/index.ts" && BLOCK_LINE.exec(line)) || []
+    return tag !== "" && `blocks/${folder}/` === toy.folder ? [tag] : []
+  })
+  const [tag] = tags
+  if (tag === undefined || tags.length > 1)
+    return `${toy.folder}: its patch adds ${tags.length} lines to blocks/index.ts that export its folder's block.ts; a toy adds 1`
+  const entry = Object.hasOwn(registry, tag) ? registry[tag] : undefined
+  if (entry === undefined || isAlias(entry) || isChooser(entry))
+    return `${toy.folder}: the registry has no block ${tag}. Are the toys in the tree? \`bun baseline/gate/toyBlock.ts run\` puts them in first.`
+  const targets = fixtures.map(({ document, testFile }) => {
+    const ofIt = [...targetsOf(document, registry)].filter(([, target]) => target.tag === tag)
+    const ids = new Set(ofIt.map(([id]) => id))
+    return {
+      givesOutputs: ofIt.some(([, target]) => (target.outputs?.length ?? 0) > 0),
+      blocked: testFile.tests.some(({ steps }) =>
+        (steps ?? []).some(({ block, expect }) => ids.has(block) && expect === "blocked"),
+      ),
+    }
+  })
+  return {
+    folder: toy.folder,
+    tag,
+    class: entry.class,
+    namesABlock: Object.keys(entry.references).length > 0,
+    givesOutputs: targets.some(({ givesOutputs }) => givesOutputs),
+    blocked: targets.some(({ blocked }) => blocked),
+  }
+}
+
+/**
+ * What a task needs besides its class for the toys to prove the blocks
+ * that read another: it names one, gives outputs, and a step of its fixture
+ * expects it blocked, so the fixture shows it waits for the block it names
+ * and does not only run once that one is done.
+ */
+const TASK_THAT_WAITS =
+  "a task that names another block and gives outputs, which a step of its fixture expects blocked"
+
+/**
+ * What `toys` leave unproven: each class the contract has with no toy,
+ * and a task that waits (`TASK_THAT_WAITS`), if no toy is one. No class
+ * may go without a toy: a class added to the contract is one this names.
+ */
+export function uncovered(toys: ReadonlyArray<ToyBlock>): ReadonlyArray<string> {
+  const classes = BlockClass.literals.filter((each) => !toys.some((toy) => toy.class === each))
+  const waits = toys.some(
+    (toy) => toy.class === "task" && toy.namesABlock && toy.givesOutputs && toy.blocked,
   )
-  const reads = toys.some((toy) => toy.class === "task" && toy.namesABlock && toy.givesOutputs)
-  return reads ? classes : [...classes, "a task that names another block and gives outputs"]
+  return waits ? classes : [...classes, TASK_THAT_WAITS]
 }
 
 /** Of `git apply --numstat`'s lines, the files outside `folder` the patch adds lines to, and how many. */
@@ -350,6 +363,43 @@ async function step(
   await ran.exited
   console.log(`== ${name}: exit ${ran.exitCode ?? ran.signalCode}`)
   return ran.exitCode === 0
+}
+
+/**
+ * Reads each toy's block from the registry, which it loads, and its
+ * fixtures, and says whether the toys cover every class and a task that
+ * waits (`uncovered`), printing what each toy is and what none is. It
+ * reads the tree as it is, so the toys must be in: `run` runs it in a
+ * process of its own once it has put them in.
+ */
+async function covered(): Promise<number> {
+  const registry: Registry = await import("@runbooks/blocks")
+  const read = toysIn(TOYS_FOLDER).map((toy) => {
+    if (!existsSync(path.join(ROOT, toy.folder)))
+      return `${toy.folder} is not in the tree. \`bun baseline/gate/toyBlock.ts run\` puts the toys in first.`
+    const folders = fixturesIn(git("apply", "--numstat", toy.patch).stdout.toString(), toy.folder)
+    const fixtures: ToyFixture[] = []
+    for (const [runbook, testFile] of testFilesOf(folders.map((each) => path.join(ROOT, each)))) {
+      const parsed = parseRunbook(readFileSync(runbook, "utf8"), registry, {
+        file: runbook,
+        appVersion: appVersion(),
+      })
+      if (parsed._tag === "Invalid")
+        return `${path.relative(ROOT, runbook)} does not parse: ${parsed.errors.map(({ message }) => message).join("; ")}`
+      fixtures.push({ document: parsed.document, testFile })
+    }
+    return toyBlockIn(registry, toy, fixtures)
+  })
+  const unread = read.filter((each) => typeof each === "string")
+  const toys = read.filter((each) => typeof each !== "string")
+  for (const why of unread) console.error(why)
+  for (const toy of toys)
+    console.log(
+      `${toy.folder}: ${toy.tag}, a ${toy.class} block that ${toy.namesABlock ? "names a" : "names no"} block, ${toy.givesOutputs ? "gives" : "gives no"} outputs and ${toy.blocked ? "is" : "is not"} expected blocked`,
+    )
+  const missing = uncovered(toys)
+  for (const what of missing) console.error(`No toy is ${what}.`)
+  return unread.length === 0 && missing.length === 0 ? 0 : 1
 }
 
 /** Counts each toy's lines outside its folder, and says whether every toy's fit. */
@@ -725,6 +775,7 @@ async function run(window: boolean): Promise<number> {
     const folder = mkdtempSync(path.join(tmpdir(), "baseline-toy-"))
     work = folder
     const bun = process.execPath
+    await ran("covered", () => step("covered", [bun, import.meta.path, "covered"], signal))
     await ran("typecheck", () => step("typecheck", [bun, "check"], signal))
     await ran("lint", () => step("lint", [bun, "run", "lint"], signal))
     await ran("format", () => step("format", [bun, "run", "fmt:check"], signal))
@@ -846,13 +897,14 @@ if (import.meta.main) {
   const [name] = flags
   if (command === "count") process.exitCode = count()
   else if (command === "run") process.exitCode = await run(!flags.includes("--no-window"))
+  else if (command === "covered" && flags.length === 0) process.exitCode = await covered()
   else if (command === "put" && name !== undefined && flags.length === 1)
     process.exitCode = putIn(name)
   else if (command === "patch" && name !== undefined && flags.length === 1)
     process.exitCode = writePatch(name)
   else {
     console.error(
-      "Usage: bun baseline/gate/toyBlock.ts count | run [--no-window] | put <name> | patch <name>",
+      "Usage: bun baseline/gate/toyBlock.ts count | run [--no-window] | covered | put <name> | patch <name>",
     )
     process.exitCode = 2
   }

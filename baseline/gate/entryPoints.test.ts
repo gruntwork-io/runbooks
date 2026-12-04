@@ -275,13 +275,21 @@ describe("bun baseline/gate/toyBlock.ts run", () => {
       const ran = await run(root, GATE, "run", "--no-window")
       expect({
         exit: ran.exit,
+        covered: ran.lines.some((line) => line.startsWith("== covered: ")),
         lint: ran.lines.includes("FAIL lint"),
         takenOut: ran.lines.includes("PASS taken out"),
         remake: ran.stderr.includes("`just gate-toy-block-patch <name>` remakes the patch"),
         changed: REGISTRY.filter(
           (file, at) => readFileSync(path.join(root, file), "utf8") !== before[at],
         ),
-      }).toEqual({ exit: 1, lint: true, takenOut: true, remake: true, changed: [] })
+      }).toEqual({
+        exit: 1,
+        covered: true,
+        lint: true,
+        takenOut: true,
+        remake: true,
+        changed: [],
+      })
     },
     TEST_WITHIN,
   )
