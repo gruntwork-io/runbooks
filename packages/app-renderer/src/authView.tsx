@@ -490,6 +490,8 @@ function MethodForm({
   readonly send: (action: Action) => void
 }) {
   const [secrets, setSecrets] = useState<ReadonlySet<string>>(() => new Set())
+  // How many sign-ins the form sent: each draws its secret fields anew, empty and hidden.
+  const [sent, setSent] = useState(0)
   const shown = (field: Method["fields"][number]): string | undefined =>
     field.secret
       ? undefined
@@ -509,10 +511,10 @@ function MethodForm({
       const control = event.currentTarget.elements.namedItem(field.name)
       if (control === null || !("value" in control)) continue
       if (control.value !== "") fields.push([field.name, Redacted.make(control.value)])
-      // The page keeps no secret once it is sent.
-      if (field.secret) control.value = ""
     }
     setSecrets(new Set())
+    // The page keeps no secret once it is sent, and shows none typed after.
+    setSent((before) => before + 1)
     send({ _tag: "SignIn", method: method.name, fields: Object.fromEntries(fields) })
   }
   const holdsSecret = (name: string, holding: boolean) =>
@@ -541,8 +543,8 @@ function MethodForm({
           : undefined
         return (
           <Field
-            // A control takes its value once, so a new default draws a new one.
-            key={JSON.stringify([field.name, fallback ?? null])}
+            // A control takes its value once, so a new default draws a new one, as a send does a secret's.
+            key={JSON.stringify([field.name, fallback ?? null, field.secret ? sent : 0])}
             id={`${id}-${method.name}-${field.name}`}
             field={field}
             optional={
@@ -679,9 +681,10 @@ function Field({
 }
 
 /**
- * A secret field: a password box, and today's eye button beside it, which
- * shows what was typed while the person asks and hides it again. The box
- * keeps what was typed; the page keeps nothing of it (`MethodForm`).
+ * A secret field: a password box, and today's eye button beside it, a
+ * toggle that shows what was typed while the person asks and hides it
+ * again. The box keeps what was typed; the page keeps nothing of it, and
+ * a send draws the field anew, hidden (`MethodForm`).
  */
 function SecretField({
   id,
@@ -718,7 +721,9 @@ function SecretField({
         />
         <button
           type="button"
-          aria-label={`${shown ? "Hide" : "Show"} ${field.label}`}
+          // A toggle keeps its name and says whether it is on (WAI-ARIA's button pattern).
+          aria-label={`Show ${field.label}`}
+          aria-pressed={shown}
           onClick={() => setShown(!shown)}
         >
           <Icon aria-hidden="true" />
