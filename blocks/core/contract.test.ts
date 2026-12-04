@@ -21,6 +21,7 @@ import {
   nestedMarkdownKey,
   requiredTitle,
   type FormBlock,
+  type GitCredentialRef,
   type NestedReference,
   type Notice,
   type PropError,
@@ -603,6 +604,76 @@ describe("what the compiler rejects", () => {
       personOnly: true,
       destructive: true,
     } as const).toExtend<Choice<"drop">>()
+  })
+
+  it("a run that reads a block its task names in no prop, or reads a required prop's as maybe none", () => {
+    const PullProps = Schema.Struct({
+      title: Schema.optionalKey(Schema.String),
+      repository: BlockId,
+      gitAuthId: Schema.optionalKey(BlockId),
+    })
+    const pull = defineTask({
+      name: "Pull",
+      since: "0.31.0",
+      class: "task",
+      props: PullProps,
+      children: none,
+      references: { repository: "repository", gitAuthId: "git-credential" },
+      runbookFiles: () => [],
+      provides: ["run"],
+      effects: ["network"],
+      outputs: () => ({}),
+      run: (_p, input) => {
+        // The parser refuses a block without a required prop, and the task waits for the block it names.
+        expectTypeOf(input.repository).toEqualTypeOf<RepositoryRef>()
+        return Stream.empty
+      },
+      instruction: () => [],
+    })
+    type Input = Parameters<typeof pull.run>[1]
+    expectTypeOf<Input["repository"]>().toEqualTypeOf<RepositoryRef>()
+    expectTypeOf<Option.Option<RepositoryRef>>().not.toExtend<Input["repository"]>()
+    // An optional prop's block, while the prop is written.
+    expectTypeOf<Pick<Input, "gitCredential">>().toEqualTypeOf<{
+      readonly gitCredential?: GitCredentialRef
+    }>()
+    // UrlProps names a repository in an optional prop, and no git credential.
+    const fetch = defineTask({
+      name: "Fetch",
+      since: "0.31.0",
+      class: "task",
+      props: UrlProps,
+      children: none,
+      references: urlReferences,
+      runbookFiles: () => [],
+      provides: ["run"],
+      effects: ["network"],
+      outputs: () => ({}),
+      run: () => Stream.empty,
+      instruction: () => [],
+    })
+    type FetchInput = Parameters<typeof fetch.run>[1]
+    expectTypeOf<Pick<FetchInput, "repository">>().toEqualTypeOf<{
+      readonly repository?: RepositoryRef
+    }>()
+    expectTypeOf<"gitCredential">().not.toExtend<keyof FetchInput>()
+    // A task that names no block gets none.
+    expectTypeOf<"repository" | "gitCredential">().not.toExtend<keyof TaskInput>()
+    expectTypeOf<"repository">().not.toExtend<keyof TaskInput<"target">>()
+  })
+
+  it("a repository or a git credential named by a list of blocks, or inside a prop", () => {
+    // A run gets one block of each, so only a prop that names one block names it.
+    const ListProps = Schema.Struct({ after: Schema.optionalKey(Schema.Array(BlockId)) })
+    type ListRefs = References<typeof ListProps.Type>
+    expectTypeOf<{ after: "run" }>().toExtend<ListRefs>()
+    expectTypeOf<{ after: "repository" }>().not.toExtend<ListRefs>()
+    expectTypeOf<{ after: "git-credential" }>().not.toExtend<ListRefs>()
+    type Nested = NestedReference<{ readonly from: BlockId }>
+    const ids = (value: { readonly from: BlockId }) => [value.from]
+    expectTypeOf({ capability: "run", ids } as const).toExtend<Nested>()
+    expectTypeOf({ capability: "repository", ids } as const).not.toExtend<Nested>()
+    expectTypeOf({ capability: "git-credential", ids } as const).not.toExtend<Nested>()
   })
 
   it("a question's check that asks for a service its block doesn't, or answers with anything but a question", () => {

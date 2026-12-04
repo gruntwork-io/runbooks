@@ -192,8 +192,12 @@ export type ReferenceValue = BlockId | ReadonlyArray<BlockId>
  * such as AwsAuth's `detectCredentials={["env", { block: "assume_role" }]}`.
  */
 export interface NestedReference<V> {
-  /** What each block the prop names must provide. */
-  readonly capability: Capability
+  /**
+   * What each block the prop names must provide. Not a capability a run
+   * gets the block of (`ReferencedBy`): that is one block, which a prop
+   * names alone.
+   */
+  readonly capability: Exclude<Capability, ResolvedCapability>
   /**
    * The blocks `value`, the prop's decoded value, names, in order. The
    * parser calls it while it parses, so it must not throw.
@@ -214,13 +218,22 @@ type ReferenceValueProps<P> = {
 }[keyof P & string]
 
 /**
+ * The capability alone a reference prop whose decoded value is `V` may
+ * give: any for one block, but a capability a run gets the block of
+ * (`ReferencedBy`) only there, as the run gets one.
+ */
+type CapabilityFor<V extends ReferenceValue> = V extends BlockId
+  ? Capability
+  : Exclude<Capability, ResolvedCapability>
+
+/**
  * A block's own reference props, none of them required, as a display block
  * declares them. A prop whose decoded value is a `ReferenceValue` may give
  * the capability alone; any prop may give a `NestedReference`.
  */
 type OptionalReferences<P> = {
   readonly [K in keyof P & string]?:
-    | (NonNullable<P[K]> extends ReferenceValue ? Capability : never)
+    | (NonNullable<P[K]> extends ReferenceValue ? CapabilityFor<NonNullable<P[K]>> : never)
     | NestedReference<NonNullable<P[K]>>
 }
 
@@ -239,7 +252,9 @@ type OptionalReferences<P> = {
  * host's and are not listed here.
  */
 export type References<P> = {
-  readonly [K in ReferenceValueProps<P>]: Capability | NestedReference<NonNullable<P[K]>>
+  readonly [K in ReferenceValueProps<P>]:
+    | CapabilityFor<NonNullable<P[K]> & ReferenceValue>
+    | NestedReference<NonNullable<P[K]>>
 } & OptionalReferences<P>
 
 /**
@@ -738,18 +753,65 @@ export interface TaskQuestion<P, N extends string, C extends string, R> {
 }
 
 /**
- * What the engine resolves before a task runs. `N` names the task's
- * `paths`, and `C` its question's choices (`TaskBlock.question`).
+ * What a run gets of the block a reference prop names, for each capability
+ * the engine resolves for it: the key it is under in `TaskInput`, and what
+ * it holds.
  */
-export interface TaskInput<N extends string = never, C extends string = string> extends TaskReads {
+interface Resolved {
+  readonly repository: { readonly key: "repository"; readonly value: RepositoryRef }
+  readonly "git-credential": { readonly key: "gitCredential"; readonly value: GitCredentialRef }
+}
+
+/** The capabilities the engine resolves for a run (`Resolved`). */
+type ResolvedCapability = keyof Resolved
+
+/** The props `X`, a block's references, names a block of capability `Cap` in. */
+type PropsNaming<X, Cap extends Capability> = {
+  readonly [K in keyof X]-?: X[K] extends Cap ? K : never
+}[keyof X]
+
+/**
+ * What a run gets for capability `Cap`, from the prop of `P` its references
+ * `X` name it in: no key when none does; the value when that prop is
+ * required, as the parser refuses a block without it; and when it is
+ * optional, the value while it is written.
+ */
+type ResolvedBy<P, X, Cap extends ResolvedCapability> = [PropsNaming<X, Cap>] extends [never]
+  ? {}
+  : {} extends Pick<P, PropsNaming<X, Cap> & keyof P>
+    ? { readonly [Key in Resolved[Cap]["key"]]?: Resolved[Cap]["value"] }
+    : { readonly [Key in Resolved[Cap]["key"]]: Resolved[Cap]["value"] }
+
+/**
+ * What a task's run gets of the blocks its reference props `X` name, for
+ * props `P`, each as optional as the prop that names it: the repository a
+ * `repository` prop names, once its block made it (`repository`), and the
+ * git credential a `git-credential` prop names (`gitCredential`). A task
+ * waits for each block it names, so a written prop always gives its
+ * value, or the run fails; a task with no prop of a capability has no key
+ * for it.
+ */
+export type ReferencedBy<P, X> = ResolvedBy<P, X, "repository"> & ResolvedBy<P, X, "git-credential">
+
+/**
+ * What the engine resolves before a task runs. `N` names the task's
+ * `paths`, `C` its question's choices (`TaskBlock.question`), and `G` what
+ * it gets of the blocks its reference props name (`ReferencedBy`).
+ */
+export type TaskInput<N extends string = never, C extends string = string, G = {}> = TaskInputOwn<
+  N,
+  C
+> &
+  G
+
+/** All a task's run gets but what it gets of the blocks it names (`TaskInput`). */
+interface TaskInputOwn<N extends string, C extends string> extends TaskReads {
   readonly env: RunEnv
   /** Where the run starts: the repository the task names, or else the working folder. */
   readonly cwd: string
   readonly roots: Roots
   /** Each path the task names in `paths`, resolved inside its root, as an absolute path. */
   readonly paths: { readonly [Name in N]: string }
-  readonly repository: Option.Option<RepositoryRef>
-  readonly gitCredential: Option.Option<GitCredentialRef>
   /**
    * The block that gave each variable of `env` a block gave, by name: a
    * block `envFrom` names, a run's `$RUNBOOK_ENV` or a sign-in's. A
@@ -1210,12 +1272,16 @@ export type TaskCapability = Exclude<Capability, "run" | "git-credential" | "rep
 /**
  * Runs on a click and gives outputs, files, and a pass or fail. May carry a
  * form for its own parameters. `F` is what its runs find for its view
- * (`findings`), `C` the choices its question offers (`question`), and `V`
- * what it reads for its view (`viewData`). `C` is any string for a task
- * that asks none, whose runs are always told None. Not never: the
- * registry's `TaskBlock<any, ...>` (`AnyBlock`) takes a run of an
- * `Option<string>` answer but not one of `Option<never>`, as `any` is no
- * `never`.
+ * (`findings`), `C` the choices its question offers (`question`), `V`
+ * what it reads for its view (`viewData`), and `G` what its run gets of
+ * the blocks its reference props name (`ReferencedBy`, which `defineTask`
+ * works out from its `references`). `C` is any string for a task that asks
+ * none, whose runs are always told None. Not never: the registry's
+ * `TaskBlock<any, ...>` (`AnyBlock`) takes a run of an `Option<string>`
+ * answer but not one of `Option<never>`, as `any` is no `never`. `G` is a
+ * type of its own, not worked out here from the references: a conditional
+ * type in a member would leave `AnyBlock` no way to take a block but
+ * comparing them member by member, and `any`'s paths are no block's.
  */
 export interface TaskBlock<
   P,
@@ -1226,6 +1292,7 @@ export interface TaskBlock<
   F = never,
   C extends string = string,
   V = never,
+  G = {},
 > extends BlockBase<P> {
   readonly class: "task"
   readonly provides: readonly ["run", ...ReadonlyArray<TaskCapability>]
@@ -1307,7 +1374,7 @@ export interface TaskBlock<
    * and its question's `ask` do, and no other function does. The engine
    * calls each only in a trusted session.
    */
-  readonly run: (p: P, input: TaskInput<N, C>) => Stream.Stream<TaskEvent<K, F>, TaskError, R>
+  readonly run: (p: P, input: TaskInput<N, C, G>) => Stream.Stream<TaskEvent<K, F>, TaskError, R>
   /**
    * The schema of what its runs find for its view, such as what a
    * Prerequisites check found of each tool: data its view draws that the
@@ -1694,9 +1761,10 @@ export const defineTask = <
   F = never,
   C extends string = string,
   V = never,
+  const X extends References<P> = References<P>,
 >(
-  block: TaskBlock<P, K, R, N, S, F, C, V>,
-): NoInfer<TaskBlock<P, K, R, N, S, F, C, V>> => block
+  block: TaskBlock<P, K, R, N, S, F, C, V, ReferencedBy<P, X>> & { readonly references: X },
+): NoInfer<TaskBlock<P, K, R, N, S, F, C, V, ReferencedBy<P, X>>> => block
 export const defineCredential = <P>(block: CredentialBlock<P>): CredentialBlock<P> => block
 
 /**
