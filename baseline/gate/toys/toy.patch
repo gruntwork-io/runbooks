@@ -1,5 +1,5 @@
 diff --git a/blocks/index.ts b/blocks/index.ts
-index 23ef02835..cb0082cbb 100644
+index 23ef028354c977acf63f02c689895bfd5fac81ba..cb0082cbbfb7456952117c7310e992fefd7750c0 100644
 --- a/blocks/index.ts
 +++ b/blocks/index.ts
 @@ -28,3 +28,4 @@ export { prerequisites as Prerequisites } from "./prerequisites/block.ts"
@@ -9,7 +9,7 @@ index 23ef02835..cb0082cbb 100644
 +export { toy as Toy } from "./toy/block.ts"
 diff --git a/blocks/toy/View.tsx b/blocks/toy/View.tsx
 new file mode 100644
-index 000000000..954343ff4
+index 0000000000000000000000000000000000000000..954343ff427d2a540f2ca4984f670838869541ee
 --- /dev/null
 +++ b/blocks/toy/View.tsx
 @@ -0,0 +1,7 @@
@@ -22,7 +22,7 @@ index 000000000..954343ff4
 +}
 diff --git a/blocks/toy/block.ts b/blocks/toy/block.ts
 new file mode 100644
-index 000000000..39f0e8ed2
+index 0000000000000000000000000000000000000000..39f0e8ed239cdc4f0a974d7b20e1b5ccb67656ca
 --- /dev/null
 +++ b/blocks/toy/block.ts
 @@ -0,0 +1,36 @@
@@ -64,7 +64,7 @@ index 000000000..39f0e8ed2
 +})
 diff --git a/blocks/toy/docs.mdx b/blocks/toy/docs.mdx
 new file mode 100644
-index 000000000..8925d4c7f
+index 0000000000000000000000000000000000000000..8925d4c7fc365f93898e396efa477fd3f71e7b1f
 --- /dev/null
 +++ b/blocks/toy/docs.mdx
 @@ -0,0 +1,30 @@
@@ -100,7 +100,7 @@ index 000000000..8925d4c7f
 +{/* End of the props table. */}
 diff --git a/blocks/toy/testdata/says/runbook.mdx b/blocks/toy/testdata/says/runbook.mdx
 new file mode 100644
-index 000000000..93b7d773e
+index 0000000000000000000000000000000000000000..93b7d773eb83cdcfa646de794fdba02daf6bc7e9
 --- /dev/null
 +++ b/blocks/toy/testdata/says/runbook.mdx
 @@ -0,0 +1,5 @@
@@ -111,7 +111,7 @@ index 000000000..93b7d773e
 +<Toy id="hello" greeting="hello from the toy" />
 diff --git a/blocks/toy/testdata/says/runbook_test.yml b/blocks/toy/testdata/says/runbook_test.yml
 new file mode 100644
-index 000000000..603ef0cb1
+index 0000000000000000000000000000000000000000..603ef0cb1092b618124c683666011a18a85aca3e
 --- /dev/null
 +++ b/blocks/toy/testdata/says/runbook_test.yml
 @@ -0,0 +1,16 @@
@@ -132,7 +132,7 @@ index 000000000..603ef0cb1
 +            output: said
 +            value: hello from the toy
 diff --git a/blocks/views.ts b/blocks/views.ts
-index f907e31cf..7be15344e 100644
+index f907e31cfe07de8464c8a7dce6046574cee24db4..7be15344e159cc392263507184d34c5a7b6b6dc3 100644
 --- a/blocks/views.ts
 +++ b/blocks/views.ts
 @@ -17,3 +17,4 @@ export { IframeView as Iframe } from "./iframe/View.tsx"
