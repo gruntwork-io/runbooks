@@ -26,6 +26,7 @@ import { MAX_SESSION_AGE_MILLIS } from "@runbooks/core/sessionStore"
 import { testSessionCipher } from "@runbooks/core/test-utils/TestSessionCipher"
 import { Platform } from "@runbooks/core/plugin/transport"
 import { unchangedSystemTrust } from "@runbooks/core/test-utils/TestSystemTrust"
+import { asCredential, asForm, asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { binaryName } from "@runbooks/platform-node/layers/NodePluginProcess"
 import { appEngine, fakeCredentialsOn } from "./engine.ts"
 import { appTrash } from "./sessions/trash.ts"
@@ -60,7 +61,7 @@ const runStuck = (client: EngineClient, blocks: ReadonlyArray<BlockId>) =>
     for (const block of blocks) {
       yield* client.RunBlock({ session, block })
       const started = Effect.map(client.GetBlock({ session, block }), (view) =>
-        (view.log?.lines ?? []).some((line) => line.text === "started"),
+        (asTask(view).log?.lines ?? []).some((line) => line.text === "started"),
       )
       while (!(yield* started)) yield* Effect.sleep("20 millis")
     }
@@ -238,7 +239,7 @@ const reopen = (client: EngineClient) =>
     const result = yield* client.OpenSession({ path: path.join(INPUTS_FIXTURE, "runbook.mdx") })
     if (result._tag !== "Opened") throw new Error(result.errors.map((e) => e.message).join())
     const { session, trust, resumed } = result.session
-    const { fields } = yield* client.GetBlock({ session, block: CONFIG })
+    const { fields } = asForm(yield* client.GetBlock({ session, block: CONFIG }))
     return {
       session,
       trusted: trust.trusted,
@@ -260,10 +261,12 @@ const echoGreeting = (client: EngineClient, session: SessionId, value: string) =
     yield* client.RunBlock(greet)
     // A run waits for the value's render, which SetValues waited for already.
     yield* client.RunBlock(say)
-    const ended = yield* client.WaitForBlock({ ...say, timeoutMillis: 10_000 })
-    const said = ended.block.outputs["said"]
-    const shouted = ended.block.outputs["shouted"]
-    const { fields } = yield* client.GetBlock(greet)
+    const { outputs } = asTask(
+      (yield* client.WaitForBlock({ ...say, timeoutMillis: 10_000 })).block,
+    )
+    const said = outputs["said"]
+    const shouted = outputs["shouted"]
+    const { fields } = asForm(yield* client.GetBlock(greet))
     const view = fields?.find((field) => field.name === "Greeting")
     const expected = said?._tag === "Shown" ? `Hi ${said.value}` : undefined
     let preview: string | undefined
@@ -365,7 +368,7 @@ describe("the app's engine", () => {
           })
           // Submitted, so a run reads it.
           yield* client.RunBlock(block("derived"))
-          const form = yield* client.GetBlock(block("derived"))
+          const form = asForm(yield* client.GetBlock(block("derived")))
           const { shown } = yield* client.GetSession({ session })
           // The third block.
           const use = shown.find((view) => view.index === 2)
@@ -482,7 +485,8 @@ describe("the app's engine", () => {
             const target = { session, block: Schema.decodeSync(BlockId)("aws") }
             for (;;) {
               const { block } = yield* client.WaitForBlock({ ...target, timeoutMillis: 1_000 })
-              if (block.status?._tag !== "Running") return block.credential
+              const aws = asCredential(block)
+              if (aws.status._tag !== "Running") return aws.credential
             }
           }),
         {
@@ -522,7 +526,8 @@ describe("the app's engine", () => {
             const target = { session, block: Schema.decodeSync(BlockId)("aws") }
             for (;;) {
               const { block } = yield* client.WaitForBlock({ ...target, timeoutMillis: 1_000 })
-              if (block.status?._tag !== "Running") return { session, credential: block.credential }
+              const aws = asCredential(block)
+              if (aws.status._tag !== "Running") return { session, credential: aws.credential }
             }
           }),
         options,
@@ -563,7 +568,8 @@ describe("the app's engine", () => {
             const target = { session, block: Schema.decodeSync(BlockId)("github") }
             for (;;) {
               const { block } = yield* client.WaitForBlock({ ...target, timeoutMillis: 1_000 })
-              if (block.credential?._tag !== "Detecting") return block.credential
+              const { credential } = asCredential(block)
+              if (credential?._tag !== "Detecting") return credential
             }
           }),
         devMode
@@ -609,7 +615,7 @@ describe("the app's engine", () => {
         const session = yield* openTrusted(client, TEMPLATE_FIXTURE)
         const target = { session, block: Schema.decodeSync(BlockId)("vpc") }
         yield* client.RunBlock(target)
-        return (yield* client.WaitForBlock({ ...target, timeoutMillis: 10_000 })).block.status
+        return statusOf((yield* client.WaitForBlock({ ...target, timeoutMillis: 10_000 })).block)
       }),
     )
     expect(status).toMatchObject({
@@ -784,7 +790,7 @@ describe("the app's engine", () => {
         const target = { session: id, block: Schema.decodeSync(BlockId)("setup") }
         yield* client.RunBlock(target)
         const ended = yield* client.WaitForBlock({ ...target, timeoutMillis: 10_000 })
-        return { id, status: ended.block.status }
+        return { id, status: statusOf(ended.block) }
       }),
     )
     expect(opened.status).toEqual({ _tag: "Done", outcome: "success" })
@@ -805,7 +811,7 @@ describe("the app's engine", () => {
           const target = { session, block: Schema.decodeSync(BlockId)("cleanup") }
           yield* client.RunBlock(target)
           const started = Effect.map(client.GetBlock(target), (view) =>
-            (view.log?.lines ?? []).some((line) => line.text === "started"),
+            (asTask(view).log?.lines ?? []).some((line) => line.text === "started"),
           )
           while (!(yield* started)) yield* Effect.sleep("20 millis")
           yield* client.CancelBlock(target)
@@ -813,7 +819,7 @@ describe("the app's engine", () => {
           return {
             trapRan,
             ended: existsSync(trapRan),
-            status: (yield* client.GetBlock(target)).status,
+            status: statusOf(yield* client.GetBlock(target)),
           }
         }),
       { env: { CLEANUP_RUNS_FOR: "300" } },

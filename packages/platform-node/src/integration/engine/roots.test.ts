@@ -6,6 +6,7 @@ import { Effect } from "effect"
 import { PathOutsideRoot } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { type UseRootsSession, withRootsSession } from "@runbooks/core/test-utils/rootSessions"
+import { asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { NodeFileSystemLive } from "../../layers/NodeFileSystem.ts"
 
 // The engine's roots against the real filesystem, for what only a real
@@ -96,9 +97,9 @@ describe("the engine's roots, on the real filesystem", () => {
           nodeFs.symlinkSync(outside, nodePath.join(rb.working, "link"))
           for (const choice of [undefined, "delete"] as const) {
             expect((yield* rb.ask("clone", choice))._tag).toBe("Started")
-            const ended = yield* rb.wait("clone")
-            expect(ended.block.status).toEqual(outsideWorking(rb.working, "link"))
-            expect(ended.block.question).toBeUndefined()
+            const ended = asTask((yield* rb.wait("clone")).block)
+            expect(ended.status).toEqual(outsideWorking(rb.working, "link"))
+            expect(ended.question).toBeUndefined()
           }
           expect(rb.seen.size).toBe(0)
           expect(nodeFs.readFileSync(nodePath.join(outside, "secret.txt"), "utf8")).toBe("secret")
@@ -130,7 +131,7 @@ describe("the engine's roots, on the real filesystem", () => {
           ])
           // One client uses repo-b; another's delete, answering the same question after, asks again.
           expect((yield* rb.ask("clone", "use", repoB))._tag).toBe("Started")
-          expect((yield* rb.wait("clone")).block.status).toEqual({
+          expect(statusOf((yield* rb.wait("clone")).block)).toEqual({
             _tag: "Done",
             outcome: "success",
           })
