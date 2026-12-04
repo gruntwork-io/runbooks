@@ -53,6 +53,7 @@ export const PlanSummarySchema: z.ZodType<Summary> = z.object({
           previousAddress: z.string().exactOptional(),
           importing: z.boolean().exactOptional(),
           actionReason: z.string().exactOptional(),
+          createBeforeDestroy: z.boolean().exactOptional(),
           attributes: z.array(
             z.object({
               path: z.string(),

@@ -662,7 +662,7 @@ terragrunt plan -out=tfplan
 terragrunt show -json tfplan > "$RUNBOOK_PLAN_DIR/vpc.json"
 ```
 
-The panel shows the plans however the script exits, so a run where some units failed still shows what the others will change. A value the plan marks sensitive shows as `(sensitive value)`, as does any value that contains one. The panel keeps each value to 300 characters, and says so where it cut one. A replace shows as `±`, since the panel doesn't keep whether OpenTofu destroys or creates first.
+The panel shows the plans however the script exits, so a run where some units failed still shows what the others will change. A value the plan marks sensitive shows as `(sensitive value)`, as does any value that contains one. The panel keeps each value to 300 characters, and says so where it cut one.
 
 ## Viewing logs
 

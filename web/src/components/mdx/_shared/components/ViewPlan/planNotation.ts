@@ -293,12 +293,20 @@ const SIGN: Partial<Record<PlanAction, Sign>> = {
   create: ADD,
   update: UPDATE,
   delete: DELETE,
-  // The summary folds destroy-then-create (-/+) and create-before-destroy
-  // (+/-) into one replace, so the sign doesn't claim an order.
-  replace: { text: "±", kind: "replace" },
   forget: { text: ".", kind: "delete" },
   read: { text: "<=", kind: "plain" },
 }
+
+/** A replace's sign: destroy then create, or create then destroy for create_before_destroy. */
+const DESTROY_FIRST: Sign = { text: "-/+", kind: "replace" }
+const CREATE_FIRST: Sign = { text: "+/-", kind: "replace" }
+
+const signOf = (resource: PlanResourceChange): Sign =>
+  resource.action === "replace"
+    ? resource.createBeforeDestroy
+      ? CREATE_FIRST
+      : DESTROY_FIRST
+    : (SIGN[resource.action] ?? NONE)
 
 /** What the plan does to a resource, as OpenTofu's heading comment says it. */
 function heading(resource: PlanResourceChange): string {
@@ -373,7 +381,7 @@ export function planLines(resource: PlanResourceChange): PlanLine[] {
   }
   if (resource.importing) out.push(comment(2, "# (imported)"))
 
-  const sign = SIGN[resource.action] ?? NONE
+  const sign = signOf(resource)
   const keyword = parts.prefix.endsWith("data.") ? "data" : "resource"
   out.push(
     line(sign.text ? 3 - sign.text.length : 4, sign, [

@@ -57,6 +57,12 @@ export interface PlanResourceChange {
    * e.g. `delete_because_count_index` or `replace_because_tainted`
    */
   readonly actionReason?: string
+  /**
+   * Whether a replace creates the new object before it destroys the old one,
+   * as `create_before_destroy` does, which the plan writes as `+/-`. Absent,
+   * a replace destroys first: `-/+`.
+   */
+  readonly createBeforeDestroy?: boolean
   /** The attributes that change. A delete lists none. */
   readonly attributes: readonly PlanAttributeChange[]
   /** How many changed attributes were left out past MAX_ATTRIBUTES */
@@ -439,7 +445,8 @@ function resourceChange(
       ? rc["previous_address"]
       : undefined
   const importing = isObject(change["importing"])
-  let action = actionOf(change["actions"])
+  const actions = change["actions"]
+  let action = actionOf(actions)
   // A data source read is how OpenTofu refreshes it, not a change.
   if (action === "read") return null
   if (action === null) {
@@ -471,6 +478,9 @@ function resourceChange(
   attributes.sort((a, b) => Number(!!b.forcesReplacement) - Number(!!a.forcesReplacement))
   const actionReason =
     typeof rc["action_reason"] === "string" && rc["action_reason"] ? rc["action_reason"] : undefined
+  // A replace's actions are in the order OpenTofu takes them.
+  const createBeforeDestroy =
+    action === "replace" && Array.isArray(actions) && actions[0] === "create"
   const unchangedAttributes = countUnchanged(
     change["before"],
     change["after"],
@@ -483,6 +493,7 @@ function resourceChange(
     ...(previousAddress ? { previousAddress } : {}),
     ...(importing && action !== "import" ? { importing: true } : {}),
     ...(actionReason ? { actionReason } : {}),
+    ...(createBeforeDestroy ? { createBeforeDestroy: true } : {}),
     attributes: attributes.slice(0, MAX_ATTRIBUTES),
     ...(attributes.length > MAX_ATTRIBUTES
       ? { omittedAttributes: attributes.length - MAX_ATTRIBUTES }
