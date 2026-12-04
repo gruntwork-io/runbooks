@@ -582,6 +582,12 @@ export const LogLine = Schema.Struct({
   stream: Schema.Literals(["stdout", "stderr"]),
   /** At most `LIMITS.maxLogLineLength` characters: a longer line is cut. */
   text: Schema.String.check(Schema.isMaxLength(LIMITS.maxLogLineLength)),
+  /**
+   * When the engine took the line from the run, or wrote it of the run (an
+   * output it dropped, a warning): a window starts the line with it, as
+   * today's does.
+   */
+  at: Schema.DateTimeUtc,
 })
 export type LogLine = typeof LogLine.Type
 

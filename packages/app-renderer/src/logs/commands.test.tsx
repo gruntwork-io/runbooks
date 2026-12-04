@@ -97,7 +97,8 @@ const runbookMain = (lines: ReadonlyArray<string>) =>
           run: "run-setup",
           offset: 0,
           total: lines.length,
-          lines: lines.map((text) => ({ stream: "stdout", text })),
+          // When each line was taken, as main sends it.
+          lines: lines.map((text) => ({ stream: "stdout", text, at: "2026-12-03T22:00:14.000Z" })),
         },
       }
     return undefined

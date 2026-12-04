@@ -787,6 +787,10 @@ describe("the MCP tools", () => {
       expect(whole.structured?.error.chars).toBeGreaterThan(MCP_LIMITS.maxResultChars)
       const page = await call(mcp, "get_block", { session, block: "loud", logLimit: 10 })
       expect(page.structured?.result.log.lines).toHaveLength(10)
+      // An agent reads when each line was taken, as ISO text.
+      expect(page.structured?.result.log.lines[0]?.at).toMatch(
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+      )
     })
   })
 

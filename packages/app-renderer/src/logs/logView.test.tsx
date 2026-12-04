@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
-import { Effect, Schema } from "effect"
+import { DateTime, Effect, Schema } from "effect"
 import { BlockView, LIMITS, LogPage, SessionId } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { fails, fakeMain } from "../fakeMain.ts"
@@ -78,13 +78,18 @@ interface Run {
   texts: string[]
 }
 
+/** When the lines were taken. */
+const LOGGED_AT = DateTime.makeUnsafe("2026-12-03T22:00:14Z")
+
 /** `run`'s log from `offset`, at most `limit` lines, as the engine pages it. */
 const pageOf = (run: Run, offset: number, limit: number) =>
   Schema.decodeUnknownSync(LogPage)({
     run: run.run,
     offset,
     total: run.texts.length,
-    lines: run.texts.slice(offset, offset + limit).map((text) => ({ stream: "stdout", text })),
+    lines: run.texts
+      .slice(offset, offset + limit)
+      .map((text) => ({ stream: "stdout", text, at: LOGGED_AT })),
   })
 
 /** The page the window follows: the last `LIMITS.defaultLogLimit` lines, as `live.ts` reads it. */

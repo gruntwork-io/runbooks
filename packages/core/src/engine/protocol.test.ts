@@ -504,11 +504,15 @@ describe("engine protocol", () => {
         block: greet,
         run,
         offset: 0,
-        lines: [{ stream: "stdout", text }],
+        lines: [{ stream: "stdout", text, at }],
       },
     })
     const longest = logged("x".repeat(16_384))
     expect(Schema.decodeUnknownSync(json)(Schema.encodeSync(json)(longest))).toEqual(longest)
+    // When the line was taken goes out as ISO text, as the envelope's does.
+    expect(JSON.stringify(Schema.encodeSync(json)(logged("hi")))).toContain(
+      '"lines":[{"stream":"stdout","text":"hi","at":"2026-11-24T12:00:00.000Z"}]',
+    )
     expect(() => Schema.encodeSync(json)(logged("x".repeat(16_385)))).toThrow(
       /at \["event"\]\["lines"\]\[0\]\["text"\]/,
     )
@@ -518,7 +522,7 @@ describe("engine protocol", () => {
       run,
       offset: 0,
       total: 1,
-      lines: [{ stream: "stderr", text }],
+      lines: [{ stream: "stderr", text, at }],
     })
     expect(view({ ...base, log: page("x".repeat(16_384)) }).log?.lines[0]?.text).toHaveLength(
       16_384,

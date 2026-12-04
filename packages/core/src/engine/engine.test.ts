@@ -37,6 +37,7 @@ import {
   type FieldView,
   Forbidden,
   LIMITS,
+  type LogLine,
   type Origin,
   type OutputView,
   type RunResult,
@@ -1381,13 +1382,13 @@ describe("Engine", () => {
         expect(lines.map((l) => l.text).slice(0, 2)).toEqual(["one", "two"])
         expect(lines[2]?.text).toContain('"undeclared"')
         expect(lines[3]?.text).toContain('"toString"')
-        expect(lines[4]).toEqual({ stream: "stderr", text: "careful" })
+        expect(lines[4]).toEqual({ stream: "stderr", text: "careful", at: expect.anything() })
         if (started._tag !== "Started") throw new Error(`not started: ${started._tag}`)
         expect((yield* rb.block("a", { logOffset: 1, logLimit: 1 })).log).toEqual({
           run: started.run,
           offset: 1,
           total: 5,
-          lines: [{ stream: "stderr", text: "two" }],
+          lines: [{ stream: "stderr", text: "two", at: expect.anything() }],
         })
 
         yield* rb.close
@@ -1421,14 +1422,12 @@ describe("Engine", () => {
         yield* rb.wait("a")
         const after = Date.now()
         const lines = (yield* rb.block("a")).log?.lines ?? []
-        /** When a line was taken, in milliseconds, if it says. */
-        const stamped = (line: object) =>
-          "at" in line && DateTime.isDateTime(line.at) ? DateTime.toEpochMillis(line.at) : undefined
+        /** When a line was taken, in milliseconds. */
+        const stamped = (line: LogLine) => DateTime.toEpochMillis(line.at)
         expect(lines).toHaveLength(3)
         for (const line of lines) {
-          const at = stamped(line)
-          expect(at).toBeGreaterThanOrEqual(before)
-          expect(at).toBeLessThanOrEqual(after)
+          expect(stamped(line)).toBeGreaterThanOrEqual(before)
+          expect(stamped(line)).toBeLessThanOrEqual(after)
         }
         yield* rb.close
         const logged = (yield* Fiber.join(recording)).flatMap(({ event }) =>
@@ -5139,7 +5138,7 @@ describe("a run's lines", () => {
           page.events.map(({ event }) =>
             event._tag === "LogLines" ? [event.offset, event.lines] : event._tag,
           ),
-        ).toEqual([[0, [{ stream: "stdout", text: "first" }]]])
+        ).toEqual([[0, [{ stream: "stdout", text: "first", at: expect.anything() }]]])
         yield* rb.wait("slow")
       }),
     )
@@ -5171,8 +5170,8 @@ describe("a run's lines", () => {
           offset: 5,
           total: MAX_RUN_LOG_LINES + 5,
           lines: [
-            { stream: "stdout", text: "5 xxxxxx" },
-            { stream: "stdout", text: "6 xxxxxx" },
+            { stream: "stdout", text: "5 xxxxxx", at: expect.anything() },
+            { stream: "stdout", text: "6 xxxxxx", at: expect.anything() },
           ],
         })
       }),
