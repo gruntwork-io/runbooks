@@ -782,6 +782,36 @@ describe("DirPicker", () => {
     ])
   })
 
+  it("lists below a root near the budget only what the root left, so the names of every level together stay within it", async () => {
+    // 128 names of 2,002 characters as JSON in the root, and 100 in its first folder.
+    const long = (index: number) => `${String(index).padStart(3, "0")}${"x".repeat(1_997)}`
+    const files = Object.fromEntries([
+      ...Array.from({ length: 128 }, (_, index) => [`/rb/envs/${long(index)}/main.tf`, ""]),
+      ...Array.from({ length: 100 }, (_, index) => [
+        `/rb/envs/${long(0)}/${long(index)}/main.tf`,
+        "",
+      ]),
+    ])
+    const levels = await withSession(
+      '<DirPicker title="Pick the environment folder" id="target" rootDir="envs" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.set("target", long(0))
+          return (yield* s.listed("target", long(0))).levels
+        }),
+      files,
+    )
+    // The root takes 256,256, which leaves 5,888: two names of the level below.
+    expect(MAX_LISTED_CHARS - 128 * 2_002).toBe(5_888)
+    expect(levels).toEqual([
+      { _tag: "Listed", folders: Array.from({ length: 128 }, (_, index) => long(index)) },
+      { _tag: "Listed", folders: [long(0), long(1)], truncated: true },
+    ])
+    const listed = levels.flatMap((level) => (level._tag === "Listed" ? level.folders : []))
+    const chars = listed.reduce((sum, name) => sum + JSON.stringify(name).length, 0)
+    expect(chars).toBeLessThanOrEqual(MAX_LISTED_CHARS)
+  })
+
   it("counts a name as JSON writes it, so a level of names full of control characters lists its first, not a listing past the engine's bound", async () => {
     // 1,200 names of 212 characters, 1,254 as JSON: 1,000 of them were 1.25 million characters, which the engine kept none of.
     const name = (index: number) => `${String(index).padStart(4, "0")}${"\u0001".repeat(208)}`
