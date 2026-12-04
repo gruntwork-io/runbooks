@@ -1,5 +1,6 @@
 import { describe, it, expect } from "bun:test"
 import { LengthRule } from "@runbooks/blocks-core/form"
+import { readBoilerplateForm } from "./formSpec.ts"
 import { validateVariableValue } from "./validators.ts"
 
 const length = (min: number, max: number, message?: string): LengthRule =>
@@ -96,6 +97,21 @@ describe("validateVariableValue", () => {
 })
 
 describe("a regex rule", () => {
+  // `RegExp.source` writes a `/` as `\/` and a line break as `\n`.
+  it("says its pattern as boilerplate.yml writes it", () => {
+    const written = ["^[a-z]+/[a-z]+$", String.raw`^v\d+\.\d+$`, "a.b", String.raw`^\/$`, "x\ny"]
+    const { spec, problems } = readBoilerplateForm({
+      variables: written.map((regex, index) => ({
+        name: `v${index}`,
+        validations: [{ type: "regex", regex }],
+      })),
+    })
+    expect(problems).toEqual([])
+    expect(spec.fields.map((field) => validateVariableValue(field, "!!!"))).toEqual(
+      written.map((pattern) => `Must match pattern: ${pattern}`),
+    )
+  })
+
   it("matches its pattern anywhere in the value unless it is anchored", () => {
     const rule = { name: "x", validations: [{ kind: "regex" as const, pattern: /[0-9]/ }] }
     expect(validateVariableValue(rule, "ab1")).toBeUndefined()
