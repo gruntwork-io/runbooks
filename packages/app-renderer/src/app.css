@@ -876,20 +876,20 @@
     @apply border-info/40;
   }
   /* A login's warning, as today's region warning: amber, with its triangle. */
-  /* What a resumed session found gone of a block's run (frame.tsx GoneNotice): a warning, as today's GitClone said its repository was gone. */
-  .block-gone {
+  /* A notice under a block's description (frame.tsx BlockNotice): a warning, as today's GitClone said its repository was gone. */
+  .block-notice {
     @apply mb-4 flex items-start gap-2 rounded-md border border-warning/30 bg-warning-muted p-3;
   }
-  .block-gone > svg {
+  .block-notice > svg {
     @apply mt-0.5 size-4 shrink-0 text-warning;
   }
-  .block-gone > div {
+  .block-notice > div {
     @apply min-w-0;
   }
-  .block .block-gone-heading {
+  .block .block-notice-heading {
     @apply m-0 text-sm font-medium text-warning-foreground;
   }
-  .block .block-gone-message {
+  .block .block-notice-message {
     @apply m-0 mt-0.5 text-xs break-words text-warning-foreground;
   }
 

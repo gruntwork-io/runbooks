@@ -664,6 +664,32 @@ describe("the window following a session", () => {
     )
   })
 
+  it("re-reads a block whose notices changed, and shows them", async () => {
+    const engine: Engine = { checks: task("checks"), other: task("other") }
+    const main = fakeMain(answering(engine))
+    const notices = [
+      { heading: "The run used the PATH from before", message: "zsh exited." },
+    ] as const
+    await following(main, (next) =>
+      Effect.gen(function* () {
+        expect((yield* next).blocks.get("checks")?.notices).toBeUndefined()
+        engine.checks = task("checks", { notices })
+        main.stream("Events", [event({ _tag: "NoticesChanged", block: "checks" })])
+        expect((yield* next).blocks.get("checks")?.notices).toEqual(notices)
+        engine.checks = task("checks")
+        main.stream("Events", [event({ _tag: "NoticesChanged", block: "checks" })])
+        expect((yield* next).blocks.get("checks")?.notices).toBeUndefined()
+        const reads = main.asked.filter(({ tag }) => tag === "GetBlock")
+        expect(reads.map(({ payload }) => (payload as { block: string }).block)).toEqual([
+          "checks",
+          "other",
+          "checks",
+          "checks",
+        ])
+      }),
+    )
+  })
+
   it("re-reads a block whose actions changed while its status stayed, and shows them", async () => {
     const done = { _tag: "Done", outcome: "success" }
     const engine: Engine = {

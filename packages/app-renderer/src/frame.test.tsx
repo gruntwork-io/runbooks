@@ -1155,14 +1155,21 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown()).toEqual(folded)
   })
 
-  it("says what a resumed session found gone of a block's run, its heading over its message, as a warning in the block", () => {
-    const gone = {
-      heading: "This block's repository is gone",
-      message:
-        "The repository at /work/infra is gone: there is no folder there. Clone it again, or select another checkout.",
-    }
+  it("says each notice the engine posted under the block's description, its heading over its message, as a warning, oldest first", () => {
+    const notices = [
+      {
+        heading: "This block's repository is gone",
+        message:
+          "The repository at /work/infra is gone: there is no folder there. Clone it again, or select another checkout.",
+      },
+      {
+        heading: "The run used the PATH from before",
+        message:
+          "Runbooks couldn't read PATH again from your login shell: /bin/zsh didn't finish within 10 seconds.",
+      },
+    ] as const
     render(
-      <FollowingContext value={followingViews(view("repo", { _tag: "Idle" }, { gone }))}>
+      <FollowingContext value={followingViews(view("repo", { _tag: "Idle" }, { notices }))}>
         <Markdown
           document={{
             tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
@@ -1173,23 +1180,26 @@ describe("a block's frame, as the engine has the block", () => {
         />
       </FollowingContext>,
     )
-    const notice = screen.getByRole("region", { name: gone.heading })
-    expect(notice.className).toBe("block-gone")
-    expect(notice.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
-    expect([...notice.querySelectorAll("p")].map((line) => line.textContent)).toEqual([
-      gone.heading,
-      gone.message,
-    ])
-    // Under the block's description, over its status.
+    for (const notice of notices) {
+      const said = screen.getByRole("region", { name: notice.heading })
+      expect(said.className).toBe("block-notice")
+      expect(said.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
+      expect([...said.querySelectorAll("p")].map((line) => line.textContent)).toEqual([
+        notice.heading,
+        notice.message,
+      ])
+    }
+    // Under the block's description, oldest first, over its status.
     const frame = screen.getByRole("region", { name: "<Example> block" })
     const said = frame.textContent ?? ""
-    expect(said.indexOf("Clones it.")).toBeLessThan(said.indexOf(gone.heading))
-    expect(said.indexOf(gone.message)).toBeLessThan(said.indexOf("Ready"))
+    expect(said.indexOf("Clones it.")).toBeLessThan(said.indexOf(notices[0].heading))
+    expect(said.indexOf(notices[0].message)).toBeLessThan(said.indexOf(notices[1].heading))
+    expect(said.indexOf(notices[1].message)).toBeLessThan(said.indexOf("Ready"))
   })
 
-  it("says nothing gone of a block whose view has nothing gone", () => {
+  it("says nothing under a block whose view has no notices", () => {
     const shown = page(followingViews(view("repo", { _tag: "Idle" })), placed({ id: "repo" }))
-    expect(shown).not.toContain("block-gone")
+    expect(shown).not.toContain("block-notice")
   })
 
   it("does not fold a block that is not done, one that doesn't ask to, or a form", () => {
