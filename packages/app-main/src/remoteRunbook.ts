@@ -21,11 +21,10 @@ import { randomUUID } from "node:crypto"
 import path from "node:path"
 import { Effect } from "effect"
 import { shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
-import { gitSpawnEnv, resolveSshCommand } from "@runbooks/core/domain/git/env"
 import { gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { isGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
 import { githubHostKind, isGitHubHost } from "@runbooks/core/domain/git/github-host"
-import { gitCredentialUsername, withGitHttpAuth } from "@runbooks/core/domain/git/url"
+import { gitCredentialUsername } from "@runbooks/core/domain/git/url"
 import { redactSecrets, registerSecret } from "@runbooks/core/domain/vcs/redact"
 import { resolveRunbookPath } from "@runbooks/core/domain/workspace/file"
 import type { FileWriteError, GitError, SpawnError } from "@runbooks/core/errors"
@@ -35,10 +34,8 @@ import {
   redactSourceCredentials,
   resolveRef,
 } from "@runbooks/core/remote-source"
-import { Environment } from "@runbooks/core/services/Environment"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { GitClient } from "@runbooks/core/services/GitClient"
-import type { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import { VcsCredentials } from "@runbooks/core/services/VcsCredentials"
 import { LAYOUT_FOLDER } from "./system/userData.ts"
 
@@ -251,11 +248,7 @@ const CLONE_FOLDER_MODE = 0o700
 export const resolveRemoteRunbook = (
   source: string,
   clones: string,
-): Effect.Effect<
-  string,
-  RemoteSourceError,
-  VcsCredentials | GitClient | ProcessSpawner | Environment | FileSystem
-> =>
+): Effect.Effect<string, RemoteSourceError, VcsCredentials | GitClient | FileSystem> =>
   Effect.gen(function* () {
     // What leaves this function carries the source without its credentials.
     const shown = redactSourceCredentials(source)
@@ -306,13 +299,10 @@ export const resolveRemoteRunbook = (
     // https URL over ssh, so the lookup runs the user's ssh client, as the
     // clone does.
     if (parsed.refAndPath !== undefined) {
-      const environment = yield* (yield* Environment).getAll()
-      const env = gitSpawnEnv(environment, yield* resolveSshCommand(environment))
-      const resolved = yield* resolveRef(
-        cloneURL,
-        parsed.refAndPath,
-        withGitHttpAuth(env, cloneURL, token, username),
-      ).pipe(Effect.catch(failWithHint))
+      const resolved = yield* resolveRef(cloneURL, parsed.refAndPath, {
+        ...(token !== undefined ? { token } : {}),
+        username,
+      }).pipe(Effect.catch(failWithHint))
       const { refAndPath: _split, ...unsplit } = parsed
       parsed = { ...unsplit, ref: resolved.ref, path: resolved.path }
     }

@@ -53,6 +53,29 @@ export const CLONE_MAX_BYTES = 2 * 1024 ** 3
  */
 export const CLONE_MAX_FILES = 100_000
 
+/**
+ * The most of a remote's branch and tag listing listRemoteRefs reads: 10,000,000
+ * characters of `git ls-remote` stdout. A remote chooses what it lists, so
+ * a bound keeps one from filling memory. A listed ref costs about 70
+ * characters (an id, a tab, `refs/heads/` and the name), so this is about
+ * 140,000 branches and tags, far past any repository a runbook lives in.
+ */
+export const REF_LIST_MAX_CHARS = 10_000_000
+
+/**
+ * How long listRemoteRefs waits on `git ls-remote` before giving up: 60
+ * seconds. The stall bound (gitSpawnEnv) ends only an http remote that
+ * stops sending; an ssh remote that connects and sends nothing, or a
+ * remote that sends slowly, would hold the listing for good. A remote lists
+ * its refs in seconds: REF_LIST_MAX_CHARS at the slow link
+ * CLONE_DEADLINE_MS allows (about 3.6 MB/s) takes about 3, and a minute
+ * leaves room for an ssh handshake and a slow host.
+ */
+export const REF_LIST_DEADLINE_MS = 60_000
+
+/** The token a git sends a remote, over https to its host only, and as whom (see gitCredentialUsername). */
+export type RemoteAuth = Pick<CloneOptions, "token" | "username">
+
 export interface PushOptions {
   readonly token?: string
   /** Basic-auth username sent with `token` (see gitCredentialUsername); defaults to `x-access-token`. */
@@ -124,6 +147,18 @@ export interface GitClientShape {
     dest: string,
     options?: CloneOptions,
   ) => Effect.Effect<void, GitError | SpawnError>
+  /**
+   * The names of the branches and tags `url`'s remote lists (`git
+   * ls-remote --refs --heads --tags`), without `refs/heads/` or
+   * `refs/tags/`, with `auth` sent as a clone sends it. Fails with a
+   * GitError, git's stderr redacted, when git fails, and with a GitError
+   * Runbooks stopped (`stoppedByRunbooks`) past REF_LIST_MAX_CHARS or
+   * REF_LIST_DEADLINE_MS.
+   */
+  readonly listRemoteRefs: (
+    url: string,
+    auth?: RemoteAuth,
+  ) => Effect.Effect<ReadonlyArray<string>, GitError | SpawnError>
   readonly push: (
     repoPath: string,
     remote: string,

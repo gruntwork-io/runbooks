@@ -609,6 +609,30 @@ describe("GitCliClientLive.hasLocalBranch (real repo)", () => {
     }
   })
 
+  it("listRemoteRefs names a remote's branches and tags, and nothing else it holds", async () => {
+    const seed = path.join(root, "seed")
+    git(seed, "tag", "v1.0.0")
+    git(seed, "push", "origin", "v1.0.0", "main:release/v1.2", "main:refs/pull/7/head")
+    const listed = await run((g) => g.listRemoteRefs(`file://${path.join(root, "origin.git")}`))
+    expect(listed._tag).toBe("Success")
+    if (listed._tag === "Success")
+      expect([...listed.success].sort()).toEqual(["feature", "main", "release/v1.2", "v1.0.0"])
+    // One git reads the ssh command the user set, then one lists.
+    expect(spawned.map(({ args }) => args[0])).toEqual(["config", "ls-remote"])
+  })
+
+  it("listRemoteRefs fails with git's stderr for a remote that isn't there", async () => {
+    const listed = await run((g) => g.listRemoteRefs(`file://${path.join(root, "missing.git")}`))
+    expect(listed._tag).toBe("Failure")
+    if (listed._tag === "Failure") {
+      expect(listed.failure).toBeInstanceOf(GitError)
+      expect((listed.failure as GitError).stderr).toContain(
+        "does not appear to be a git repository",
+      )
+      expect((listed.failure as GitError).stoppedByRunbooks).toBeUndefined()
+    }
+  })
+
   it("runs git with the app's environment through gitSpawnEnvIn, as every command does", async () => {
     await run((g) => g.hasLocalBranch(work, "main"))
     const queries = spawned.filter(({ args }) => args[0] === "rev-parse")

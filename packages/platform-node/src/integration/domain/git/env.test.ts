@@ -8,7 +8,7 @@ import { TestClock } from "effect/testing"
 import { gitSpawnEnv, resolveSshCommand } from "@runbooks/core/domain/git/env"
 import { resolveRef } from "@runbooks/core/remote-source"
 import { ChildProcessSpawnerLive } from "../../../layers/ChildProcessSpawner.ts"
-import { ProcessEnvironmentLive } from "../../../layers/ProcessEnvironment.ts"
+import { GitCliClientLive } from "../../../layers/GitCliClient.ts"
 import { makeControlledSpawner } from "@runbooks/core/test-utils/TestSpawner"
 
 const SSH_OPTIONS =
@@ -456,7 +456,7 @@ describe("remote-source resolveRef ssh command (real git)", () => {
 
     await Effect.runPromise(
       resolveRef("git@example.invalid:o/r.git", "main/docs").pipe(
-        Effect.provide(Layer.merge(ChildProcessSpawnerLive, ProcessEnvironmentLive)),
+        Effect.provide(GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive))),
         Effect.result,
       ),
     )

@@ -6,7 +6,14 @@
  */
 import * as path from "node:path"
 import { Effect, Layer, Option, Stream } from "effect"
-import { CLONE_DEADLINE_MS, GitClient, PUSH_DEADLINE_MS } from "../../services/GitClient.ts"
+import {
+  CLONE_DEADLINE_MS,
+  GitClient,
+  PUSH_DEADLINE_MS,
+  REF_LIST_DEADLINE_MS,
+  REF_LIST_MAX_CHARS,
+  type RemoteAuth,
+} from "../../services/GitClient.ts"
 import type {
   GitClientShape,
   CloneOptions,
@@ -26,7 +33,8 @@ import { Environment, type EnvironmentShape } from "../../services/Environment.t
 import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
 import { GitError } from "../../errors/index.ts"
 import { sameHttpOrigin, stripUrlCredentials, withGitHttpAuth } from "./url.ts"
-import { gitSpawnEnvIn } from "./env.ts"
+import { gitSpawnEnv, gitSpawnEnvIn, resolveSshCommand } from "./env.ts"
+import { redactSecrets } from "../vcs/redact.ts"
 import { gitFailureOf } from "./failure.ts"
 import { boundText, type CloneBound, passedBound, tooLongText, watchBounds } from "./cloneBounds.ts"
 
@@ -309,6 +317,10 @@ const watchSize = (deps: Deps, dest: string): Effect.Effect<never, GitError> =>
     Effect.provideService(FileSystem, deps.files),
   )
 
+/** The failure of a listRemoteRefs Runbooks stopped, saying why. */
+const stoppedListing = (why: string) =>
+  new GitError({ command: "git ls-remote", stderr: why, exitCode: 1, stoppedByRunbooks: true })
+
 /** A full or abbreviated commit id (SHA-1 or SHA-256). */
 const COMMIT_SHA = /^[0-9a-f]{7,64}$/i
 
@@ -374,6 +386,73 @@ function makeGitClient(deps: Deps): GitClientShape {
           orElse: () =>
             Effect.fail(
               stoppedClone(`it was still running after ${CLONE_DEADLINE_MS / 60_000} minutes`),
+            ),
+        }),
+      ),
+
+    listRemoteRefs: (url: string, auth?: RemoteAuth) =>
+      Effect.gen(function* () {
+        // No repository: the user's core.sshCommand as git reads it where it
+        // runs, and ssh kept non-interactive, so an unknown ssh host fails
+        // fast instead of waiting on its host-key prompt.
+        const inherited = yield* deps.environment.getAll()
+        const sshCommand = yield* resolveSshCommand(inherited).pipe(
+          Effect.provideService(ProcessSpawner, deps.spawner),
+        )
+        const env = withGitHttpAuth(
+          gitSpawnEnv(inherited, sshCommand),
+          url,
+          auth?.token,
+          auth?.username,
+        )
+        const { code, stdout, stderr } = yield* Effect.scoped(
+          Effect.gen(function* () {
+            // Branches and tags only: a URL's ref is one of them, and the
+            // remote leaves out the rest (pull request heads, review refs).
+            // `--` so a URL starting with `-` can never read as an option.
+            const proc = yield* deps.spawner.spawn(
+              "git",
+              ["ls-remote", "--refs", "--heads", "--tags", "--", url],
+              { env },
+            )
+            let listed = 0
+            const bounded = Stream.mapEffect(proc.output, (piece) => {
+              if (piece.source === "stdout") listed += piece.line.length
+              return listed > REF_LIST_MAX_CHARS
+                ? Effect.fail(
+                    stoppedListing(
+                      `the remote lists more than ${REF_LIST_MAX_CHARS} characters of branches and tags, more than Runbooks reads`,
+                    ),
+                  )
+                : Effect.succeed(piece)
+            })
+            const drained = yield* drainOutput(bounded)
+            return { ...drained, code: yield* proc.exitCode }
+          }),
+        )
+        if (code !== 0)
+          return yield* new GitError({
+            command: "git ls-remote",
+            stderr: redactSecrets(stderr.join("\n")),
+            exitCode: code,
+          })
+        // `<id>\t<refname>`, a line each.
+        return stdout.flatMap((line) => {
+          const refField = line.split("\t")[1]?.trim()
+          return refField === undefined || refField === ""
+            ? []
+            : [refField.replace(/^refs\/heads\//, "").replace(/^refs\/tags\//, "")]
+        })
+      }).pipe(
+        // The ssh command's read too, as push's deadline covers its config's. Ending
+        // the run stops git.
+        Effect.timeoutOrElse({
+          duration: REF_LIST_DEADLINE_MS,
+          orElse: () =>
+            Effect.fail(
+              stoppedListing(
+                `the remote did not list its branches and tags within ${REF_LIST_DEADLINE_MS / 1000} seconds`,
+              ),
             ),
         }),
       ),

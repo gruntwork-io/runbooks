@@ -33,15 +33,12 @@
  *
  * Either way the path may name a runbook directory or a runbook file.
  */
-import { Effect, Stream } from "effect"
-import { Environment } from "./services/Environment.ts"
-import { drainOutput, ProcessSpawner } from "./services/ProcessSpawner.ts"
-import type { SpawnError } from "./errors/index.ts"
-import { GitError, RemoteSourceError } from "./errors/index.ts"
-import { gitSpawnEnv, resolveSshCommand } from "./domain/git/env.ts"
+import { Effect } from "effect"
+import { GitClient, type RemoteAuth } from "./services/GitClient.ts"
+import type { GitError, SpawnError } from "./errors/index.ts"
+import { RemoteSourceError } from "./errors/index.ts"
 import { isGitLabHost } from "./domain/git/gitlab-host.ts"
 import { isGitHubHost } from "./domain/git/github-host.ts"
-import { redactSecrets } from "./domain/vcs/redact.ts"
 import type { ParsedRemoteSource } from "./types.ts"
 
 // ---------------------------------------------------------------------------
@@ -459,31 +456,11 @@ function parseUrl(raw: string): URL {
 // ---------------------------------------------------------------------------
 
 /**
- * The most of a remote's branch and tag listing resolveRef reads: 10,000,000
- * characters of `git ls-remote` stdout. A remote chooses what it lists, so
- * a bound keeps one from filling memory. A listed ref costs about 70
- * characters (an id, a tab, `refs/heads/` and the name), so this is about
- * 140,000 branches and tags, far past any repository a runbook lives in.
- */
-export const REF_LIST_MAX_CHARS = 10_000_000
-
-/**
- * How long resolveRef waits on `git ls-remote` before giving up: 60
- * seconds. The stall bound (gitSpawnEnv) ends only an http remote that
- * stops sending; an ssh remote that connects and sends nothing, or a
- * remote that sends slowly, would hold the lookup for good. A remote lists
- * its refs in seconds: REF_LIST_MAX_CHARS at the slow link
- * CLONE_DEADLINE_MS allows (about 3.6 MB/s) takes about 3, and a minute
- * leaves room for an ssh handshake and a slow host.
- */
-export const REF_LIST_DEADLINE_MS = 60_000
-
-/**
- * Uses `git ls-remote` to determine the correct ref from a combined ref/path string.
- * Tries longest match first so that a ref like "feature/foo" beats "feature".
+ * Uses `git ls-remote` (GitClient's `listRemoteRefs`) to determine the
+ * correct ref from a combined ref/path string. Tries longest match first so
+ * that a ref like "feature/foo" beats "feature".
  *
- * `env` overrides the spawn environment (defaults to `gitSpawnEnv()`), e.g. to
- * authenticate a private repo with withGitHttpAuth.
+ * `auth`'s token goes to the remote over https only, as a clone's does.
  *
  * A failed ls-remote (auth, network, missing repo) fails with a GitError
  * carrying git's redacted stderr rather than guessing a ref, so the caller
@@ -493,85 +470,10 @@ export const REF_LIST_DEADLINE_MS = 60_000
 export const resolveRef = (
   cloneURL: string,
   rawRefAndPath: string,
-  env?: Record<string, string | undefined>,
-): Effect.Effect<
-  { ref: string; path: string | undefined },
-  GitError | SpawnError,
-  ProcessSpawner | Environment
-> =>
+  auth?: RemoteAuth,
+): Effect.Effect<{ ref: string; path: string | undefined }, GitError | SpawnError, GitClient> =>
   Effect.gen(function* () {
-    const spawner = yield* ProcessSpawner
-    const app = yield* (yield* Environment).getAll()
-
-    // Fetch all remote refs. gitSpawnEnv keeps ssh non-interactive so an
-    // ls-remote against an unknown SSH host fails fast instead of hanging on
-    // the host-key prompt, while still running the user's core.sshCommand.
-    // A caller-supplied env must be built the same way (see
-    // packages/app-main/src/remoteRunbook.ts).
-    // `--` so a URL starting with `-` can never read as an option.
-    const spawnEnv = env ?? gitSpawnEnv(app, yield* resolveSshCommand(app))
-    const { code, stdout, stderr } = yield* Effect.scoped(
-      Effect.gen(function* () {
-        // Branches and tags only: a URL's ref is one of them, and the
-        // remote leaves out the rest (pull request heads, review refs).
-        const proc = yield* spawner.spawn(
-          "git",
-          ["ls-remote", "--refs", "--heads", "--tags", "--", cloneURL],
-          { env: spawnEnv },
-        )
-        let listed = 0
-        const bounded = Stream.mapEffect(proc.output, (piece) => {
-          if (piece.source === "stdout") listed += piece.line.length
-          return listed > REF_LIST_MAX_CHARS
-            ? Effect.fail(
-                new GitError({
-                  command: "git ls-remote",
-                  stderr: `the remote lists more than ${REF_LIST_MAX_CHARS} characters of branches and tags, more than Runbooks reads`,
-                  exitCode: 1,
-                  stoppedByRunbooks: true,
-                }),
-              )
-            : Effect.succeed(piece)
-        })
-        const drained = yield* drainOutput(bounded)
-        return { ...drained, code: yield* proc.exitCode }
-      }).pipe(
-        // Ending the scope stops git.
-        Effect.timeoutOrElse({
-          duration: REF_LIST_DEADLINE_MS,
-          orElse: () =>
-            Effect.fail(
-              new GitError({
-                command: "git ls-remote",
-                stderr: `the remote did not list its branches and tags within ${REF_LIST_DEADLINE_MS / 1000} seconds`,
-                exitCode: 1,
-                stoppedByRunbooks: true,
-              }),
-            ),
-        }),
-      ),
-    )
-    if (code !== 0) {
-      return yield* new GitError({
-        command: "git ls-remote",
-        stderr: redactSecrets(stderr.join("\n")),
-        exitCode: code,
-      })
-    }
-    const lines = stdout.filter((line) => line.trim())
-
-    // Build set of known ref names (strip refs/heads/ and refs/tags/)
-    const knownRefs = new Set<string>()
-    for (const line of lines) {
-      const [, refField] = line.split("\t")
-      if (refField !== undefined) {
-        const refName = refField
-          .trim()
-          .replace(/^refs\/heads\//, "")
-          .replace(/^refs\/tags\//, "")
-        knownRefs.add(refName)
-      }
-    }
+    const knownRefs = new Set(yield* (yield* GitClient).listRemoteRefs(cloneURL, auth))
 
     // Split rawRefAndPath into segments and try longest ref match first
     const segments = rawRefAndPath.split("/")
