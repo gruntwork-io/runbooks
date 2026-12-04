@@ -213,11 +213,7 @@ describe("the Files panel", () => {
     ])
     const card = screen.getByTestId("code-file-README.md")
     expect(card.querySelector("header")?.textContent).toBe("README.md3 lines")
-    expect(Array.from(card.querySelectorAll(".files-line"), (line) => line.textContent)).toEqual([
-      "# alpha",
-      "",
-      "This line stays the same.",
-    ])
+    expect(card.querySelector("pre")?.textContent).toBe("# alpha\n\nThis line stays the same.\n")
     expect(within(tree()).queryByText("app.yaml")).toBeNull()
     expect(screen.getByTestId("filetree-generated").contains(card)).toBe(true)
   })
@@ -253,15 +249,16 @@ describe("the Files panel", () => {
     Reflect.deleteProperty(navigator, "clipboard")
   })
 
-  it("numbers each line of a file's text, in a gutter as wide as its last number", async () => {
+  it("numbers each line of a file's text for the stylesheet's gutter, the text itself holding no number", async () => {
     const long = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join("\n")
     await shown({ generated: { folder: FOLDER, files: [...TEMPLATE, text("long.txt", long)] } })
-    const card = await screen.findByTestId("code-file-README.md")
-    const lines = Array.from(card.querySelectorAll(".files-line"), (line) => line.textContent)
-    expect(lines).toEqual(["# alpha", "", "This line stays the same."])
+    await screen.findByTestId("code-file-long.txt")
     const code = (path: string) => screen.getByTestId(`code-file-${path}`).querySelector("code")
-    expect(code("README.md")?.style.getPropertyValue("--files-gutter")).toBe("1ch")
-    expect(code("long.txt")?.style.getPropertyValue("--files-gutter")).toBe("2ch")
+    expect(code("README.md")?.dataset.numbers).toBe("1\n2\n3")
+    expect(code("README.md")?.textContent).toBe("# alpha\n\nThis line stays the same.\n")
+    expect(code("long.txt")?.dataset.numbers?.split("\n")).toEqual(
+      Array.from({ length: 12 }, (_, i) => String(i + 1)),
+    )
   })
 
   it("draws a file's text in as many elements whatever its lines, as one text, so a copy gives the file", async () => {
@@ -841,6 +838,18 @@ const reviewing = () => ({
   ],
 })
 
+/** The lines a card marks under its text: each run of changed lines, and each line removed lines stood before. */
+const marks = (card: HTMLElement) => ({
+  changed: Array.from(
+    card.querySelectorAll<HTMLElement>(".files-line-mark[data-changed]"),
+    (mark) => mark.dataset.changed,
+  ),
+  removedBefore: Array.from(
+    card.querySelectorAll<HTMLElement>(".files-line-mark[data-removed-before]"),
+    (mark) => mark.dataset.removedBefore,
+  ),
+})
+
 /** A tree item's description: what it says of the item's marks. */
 const described = (name: string) =>
   screen.getByRole("treeitem", { name }).getAttribute("aria-description")
@@ -953,25 +962,13 @@ describe("the generated files' review marks", () => {
       "Modified +1 -2",
     )
     expect(card("config/static.txt").dataset.change).toBeUndefined()
-    // Each line its own, the changed one marked, and where lines were removed: before line 3, and at the end.
-    const lines = Array.from(card("config/app.yaml").querySelectorAll(".files-line"), (line) => [
-      line.textContent,
-      line.hasAttribute("data-changed"),
-      line.hasAttribute("data-removed-before"),
-    ])
-    expect(lines).toEqual([
-      ["name: beta", false, false],
-      ["port: 9090", true, false],
-      ["log: on", false, true],
-      ["", false, true],
-    ])
+    // Its text whole, the changed line marked, and where lines were removed: before line 3, and at the end.
+    expect(card("config/app.yaml").querySelector("pre")?.textContent).toBe(
+      "name: beta\nport: 9090\nlog: on\n",
+    )
+    expect(marks(card("config/app.yaml"))).toEqual({ changed: ["2-2"], removedBefore: ["3", "4"] })
     // An added file's lines show as an unchanged one's, none of them marked.
-    expect(
-      Array.from(card("README.md").querySelectorAll(".files-line"), (line) => [
-        line.textContent,
-        line.hasAttribute("data-changed"),
-      ]),
-    ).toEqual([["# beta", false]])
+    expect(marks(card("README.md"))).toEqual({ changed: [], removedBefore: [] })
 
     // The engine refused the review: the read after it marks the file again.
     await userEvent.click(
@@ -1006,14 +1003,13 @@ describe("the generated files' review marks", () => {
       },
     })
     await screen.findByText("1 changed")
-    const lines = screen.getByTestId("code-file-runs.txt").querySelectorAll(".files-line")
-    expect(Array.from(lines, (line) => line.hasAttribute("data-changed"))).toEqual([
-      false,
-      true,
-      true,
-      false,
-      true,
-    ])
+    expect(marks(screen.getByTestId("code-file-runs.txt"))).toEqual({
+      changed: ["2-3", "5-5"],
+      removedBefore: [],
+    })
+    // A jump to a change finds the first line of each run, and a scroll past one its last.
+    for (const line of [2, 3, 5])
+      expect(document.getElementById(`generated-file-runs.txt:${line}`)).not.toBeNull()
     // Its Dismiss is named for its file.
     expect(screen.getByRole("button", { name: "Dismiss runs.txt" }).textContent).toBe("Dismiss")
   })

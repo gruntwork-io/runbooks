@@ -131,25 +131,29 @@ function ChangeSummary({ review }: { readonly review: GeneratedReview }) {
   )
 }
 
-/** The id of line `line` of the card `cardId`, which a jump to a change scrolls to. */
+/** The id of the mark at line `line` of the card `cardId`, where a change starts or ends. */
 export const lineId = (cardId: string, line: number) => `${cardId}:${line}`
-
-/** A text's lines, without their newlines, as a card shows them one by one. A last newline ends a line, it starts none. */
-export const linesOf = (text: string): ReadonlyArray<string> => {
-  const lines = text.split("\n")
-  if (lines.at(-1) === "") lines.pop()
-  return lines
-}
 
 /** No line changed, for a text the engine gives no lines of. */
 const UNCHANGED: ReviewLines = { additions: 0, deletions: 0, changed: [], removedBefore: [] }
 
+/** Where a mark under the text is: from the top of line `line`, `lines` lines high. */
+const markAt = (line: number, lines: number) => ({
+  top: `calc(${line - 1} * 1lh)`,
+  height: `calc(${lines} * 1lh)`,
+})
+
 /**
- * The text, each line its own element, numbered by the stylesheet in a
- * gutter as wide as the last number (`--files-gutter`), as today's: the
- * numbers are no text, so find in page and a copy leave them out. When
- * `lines` says which changed, those are marked, as is each line removed
- * lines stood before.
+ * The text, as one text node, its lines numbered by the stylesheet in a
+ * gutter beside it (`data-numbers`), as today's: the numbers are no text,
+ * so find in page and a copy leave them out. A line costs the page no
+ * element of its own. When `lines` says which changed, each run of changed
+ * lines is one mark under the text, and so is each place removed lines
+ * stood: whatever the file's length, there are no more of them than the
+ * edits the engine's line diff finds, at most 1,000 (core's filesOnDisk.ts).
+ * Each mark has the id of the line it starts at (`lineId`), and a run of
+ * more than one line an empty mark of its last too, so a jump to a change,
+ * or past one, finds either.
  */
 function NumberedText({
   text,
@@ -160,39 +164,41 @@ function NumberedText({
   readonly lines: ReviewLines
   readonly cardId: string
 }) {
-  const changed = new Set(
-    lines.changed.flatMap(({ from, to }) =>
-      Array.from({ length: to - from + 1 }, (_, i) => from + i),
-    ),
-  )
-  const removedBefore = new Set(lines.removedBefore)
-  const shown = linesOf(text)
-  const gutter = `${String(shown.length).length}ch`
+  const numbers = Array.from({ length: lineCount(text) }, (_, i) => i + 1).join("\n")
   return (
     <pre>
-      <code ref={(code) => code?.style.setProperty("--files-gutter", gutter)}>
-        {shown.map((line, i) => (
+      <code data-numbers={numbers}>
+        {lines.changed.map(({ from, to }) => (
           <span
-            // A line's text may repeat: its number is what it is.
-            key={i + 1}
-            id={lineId(cardId, i + 1)}
-            className="files-line"
-            data-changed={changed.has(i + 1) ? "" : undefined}
-            data-removed-before={removedBefore.has(i + 1) ? "" : undefined}
-          >
-            {line}
-          </span>
-        ))}
-        {/* Removed lines that ended the file. */}
-        {removedBefore.has(shown.length + 1) ? (
-          <span
-            className="files-line"
-            data-removed-before=""
-            // No line of the text: it has no number.
-            data-end=""
-            id={lineId(cardId, shown.length + 1)}
+            key={`changed-${from}`}
+            id={lineId(cardId, from)}
+            className="files-line-mark"
+            data-changed={`${from}-${to}`}
+            style={markAt(from, to - from + 1)}
           />
-        ) : null}
+        ))}
+        {lines.changed.flatMap(({ from, to }) =>
+          to === from
+            ? []
+            : [
+                <span
+                  key={`last-${to}`}
+                  id={lineId(cardId, to)}
+                  className="files-line-mark"
+                  style={markAt(to, 1)}
+                />,
+              ],
+        )}
+        {lines.removedBefore.map((line) => (
+          <span
+            key={`removed-${line}`}
+            id={lineId(cardId, line)}
+            className="files-line-mark"
+            data-removed-before={line}
+            style={markAt(line, 0)}
+          />
+        ))}
+        <span className="files-text">{text}</span>
       </code>
     </pre>
   )

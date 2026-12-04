@@ -1547,8 +1547,26 @@
   .files-card-name > .files-copy {
     @apply size-5 shrink-0 [&>svg]:size-3.5;
   }
+  /*
+   * A file's text, and each line's number in a gutter beside it, as today's
+   * (prismStyles.ts): the stylesheet's own (`data-numbers`, fileCard.tsx),
+   * so it is no text to find or copy, and as wide as the last number. The
+   * lines don't wrap and the two share a line height, so each number stays
+   * beside its line.
+   */
   .files-card > pre {
-    @apply m-0 max-h-[32rem] overflow-auto p-3 font-mono text-xs;
+    @apply m-0 max-h-[32rem] overflow-auto p-3 font-mono text-xs leading-4 whitespace-pre;
+  }
+  .files-card > pre > code {
+    @apply relative isolate block w-max min-w-full;
+  }
+  /* Side by side, inline: a selection's text gains no line break before the file's. */
+  .files-card > pre > code > .files-text {
+    @apply inline-block align-top;
+  }
+  .files-card > pre > code::before {
+    @apply mr-2 inline-block border-r border-border pr-3 text-right align-top text-[11px] leading-4 text-muted-foreground select-none;
+    content: attr(data-numbers);
   }
   .files-card > .files-note {
     @apply m-0 px-3 py-2;
@@ -1584,34 +1602,15 @@
   .files-dismiss-all {
     @apply flex cursor-pointer items-center gap-1 rounded border border-border px-1.5 py-0.5 text-xs font-normal text-muted-foreground hover:bg-accent hover:text-foreground [&>svg]:size-3;
   }
-  .files-line {
-    @apply -mx-3 block min-h-[1lh] px-3;
-    counter-increment: files-line;
+  /* Under the text, the card's width: a run of changed lines, or where removed lines stood. */
+  .files-line-mark {
+    @apply absolute -inset-x-3 -z-10;
   }
-  /*
-   * Each line's number, as today's gutter (prismStyles.ts): the stylesheet's
-   * own, so it is no text to find or copy, and as wide as the card's last
-   * number (`--files-gutter`, fileCard.tsx) with its padding and rule.
-   */
-  .files-card > pre > code {
-    counter-reset: files-line;
-  }
-  .files-line::before {
-    @apply mr-2 inline-block border-r border-border pr-3 text-right text-[11px] text-muted-foreground select-none;
-    content: counter(files-line);
-    min-width: calc(var(--files-gutter, 1ch) + 0.75rem + 1px);
-  }
-  .files-line[data-end] {
-    counter-increment: none;
-  }
-  .files-line[data-end]::before {
-    content: none;
-  }
-  .files-line[data-changed] {
+  .files-line-mark[data-changed] {
     @apply bg-success-muted;
   }
-  .files-line[data-removed-before] {
-    @apply border-t-2 border-destructive;
+  .files-line-mark[data-removed-before] {
+    @apply -mt-px border-t-2 border-destructive;
   }
   .files-count:has(.files-changed) {
     @apply flex items-center gap-1.5;

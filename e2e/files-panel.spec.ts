@@ -337,7 +337,7 @@ test("generated files appear in the tree as blocks write them, and match the fol
   await expect(fold).toHaveAttribute("aria-expanded", "false")
   await expect(readme.locator("pre")).toHaveCount(0)
   await fold.click()
-  await expect(readme.locator(".files-line").first()).toBeVisible()
+  await expect(readme.locator("pre")).toBeVisible()
 
   // TemplateInline: writes its file on Generate, once its input has a value.
   const note = block(page, "note")
