@@ -498,6 +498,17 @@ function AzureAuthInteractive({
                 <AlertTriangle className="size-4 mt-0.5 flex-shrink-0" />
                 <div className="min-w-0">
                   <strong>Existing sign-in not usable:</strong> {auth.detectionWarning}
+                  {auth.unusableTenant?.mfaRequired && (
+                    <div className="mt-2" data-testid="azure-mfa-hint">
+                      Sign in to{" "}
+                      <strong>
+                        {auth.unusableTenant.tenant?.displayName ?? auth.unusableTenant.tenantId}
+                      </strong>{" "}
+                      with multi-factor authentication below. Or run{" "}
+                      <code>az login --tenant {auth.unusableTenant.tenantId}</code> to fix your own
+                      sign-in, then click Check again.
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -550,6 +561,7 @@ function AzureAuthInteractive({
                     tenantId={auth.signInTenantId}
                     setTenantId={auth.setSignInTenantId}
                     pinnedTenantId={resolvedTenantId}
+                    tenants={auth.knownTenants}
                     deviceCode={auth.deviceCode}
                     onStart={
                       auth.authMethod === "device_code"

@@ -55,6 +55,8 @@ interface RawAccount {
   tenantId?: string
   state?: string
   isDefault?: boolean
+  tenantDisplayName?: string
+  tenantDefaultDomain?: string
 }
 
 const TENANT_LEVEL_NAME = /^N\/A\(tenant level account\)$/
@@ -91,6 +93,27 @@ export const listAccounts = (ctx: AzContext) =>
     Effect.map((raws) => (raws ?? []).flatMap((raw) => toSubscription(raw) ?? [])),
   )
 
+/**
+ * The tenants az's profile lists, with the names az saved for them. Read from
+ * the profile, so it works while a tenant wants MFA before it gives a token.
+ */
+export const listProfileTenants = (ctx: AzContext) =>
+  runAzJson<RawAccount[]>(ctx, ["account", "list", "--all"]).pipe(
+    Effect.map((raws) => {
+      const tenants: AzureTenant[] = []
+      for (const raw of raws ?? []) {
+        const tenantId = raw.tenantId?.toLowerCase()
+        if (!tenantId || tenants.some((t) => t.tenantId === tenantId)) continue
+        tenants.push({
+          tenantId,
+          ...(raw.tenantDisplayName ? { displayName: raw.tenantDisplayName } : {}),
+          ...(raw.tenantDefaultDomain ? { defaultDomain: raw.tenantDefaultDomain } : {}),
+        })
+      }
+      return tenants
+    }),
+  )
+
 export const listTenants = (ctx: AzContext) =>
   runAzJson<{ value?: Array<{ tenantId?: string; displayName?: string; defaultDomain?: string }> }>(
     ctx,
@@ -121,6 +144,9 @@ const INTERACTION_REQUIRED =
   /\bAADSTS(50072|50074|50076|50078|50079|50158|50173|65001|70043|700082)\b|Interactive authentication is needed/i
 
 export const needsInteraction = (message: string) => INTERACTION_REQUIRED.test(message)
+
+/** Entra's "you must use multi-factor authentication" errors. */
+export const needsMfa = (message: string) => /\bAADSTS(50076|50079)\b/.test(message)
 
 export const principalFor = (ctx: AzContext, tenantId?: string) =>
   Effect.gen(function* () {

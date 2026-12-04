@@ -116,6 +116,15 @@ export function useAzureAuth({
   const [detectionAttempt, setDetectionAttempt] = useState(restoredAtMount ? -1 : 0)
 
   const [signInTenantId, setSignInTenantId] = useState(tenantId ?? "")
+  // The user typed or chose a tenant: detection no longer fills the field.
+  const tenantEditedRef = useRef(false)
+  // The tenants the Azure CLI knows, offered in the sign-in form's tenant field.
+  const [knownTenants, setKnownTenants] = useState<AzureTenant[]>([])
+  // The tenant of a CLI sign-in detection found but couldn't use, e.g. for MFA.
+  const [unusableTenant, setUnusableTenant] = useState<{
+    tenantId: string
+    mfaRequired: boolean
+  } | null>(null)
   const [clientId, setClientId] = useState("")
   const [spTenantId, setSpTenantId] = useState(tenantId ?? "")
   const [clientSecret, setClientSecret] = useState("")
@@ -220,7 +229,13 @@ export function useAzureAuth({
     const tenant =
       (
         result.tenants.find(
-          (t) => t.tenantId === (current?.tenantId ?? result.principal.tenantId),
+          (t) =>
+            t.tenantId ===
+            (
+              current?.tenantId ??
+              result.defaultTenantId ??
+              result.principal.tenantId
+            ).toLowerCase(),
         ) ?? result.tenants[0]
       )?.tenantId ?? ""
     setSelectedTenantId(tenant)
@@ -352,6 +367,16 @@ export function useAzureAuth({
           })
           if (cancelled) return
           if (data.cliMissing) setCliMissing(true)
+          if (step.source === "cli" && data.tenants) {
+            setKnownTenants(data.tenants)
+            // Sign in, by default, to the tenant the CLI is signed in to.
+            if (data.tenantId && !tenantEditedRef.current) setSignInTenantId(data.tenantId)
+            setUnusableTenant(
+              !data.found && data.tenantId
+                ? { tenantId: data.tenantId, mfaRequired: !!data.mfaRequired }
+                : null,
+            )
+          }
           if (data.found && data.source && data.principalName) {
             const found: DetectedAzureCredentials = {
               source: data.source,
@@ -417,6 +442,12 @@ export function useAzureAuth({
   }
 
   function handleRetryDetection() {
+    // From a sign-in that failed or is under way: drop it and check again.
+    if (authStatus !== "authenticated" && !changingTenant) {
+      stopAttempt()
+      setAuthStatus("pending")
+      setErrorMessage(null)
+    }
     setDetected(null)
     setDetectionWarning(null)
     setCliMissing(false)
@@ -645,7 +676,15 @@ export function useAzureAuth({
         ? null
         : signInHint({ invalidDetected: detectionWarning !== null, nothingDetected }),
     signInTenantId,
-    setSignInTenantId,
+    setSignInTenantId: (value: string) => {
+      tenantEditedRef.current = true
+      setSignInTenantId(value)
+    },
+    knownTenants,
+    unusableTenant: unusableTenant && {
+      ...unusableTenant,
+      tenant: knownTenants.find((t) => t.tenantId === unusableTenant.tenantId.toLowerCase()),
+    },
     clientId,
     setClientId,
     spTenantId,

@@ -83,6 +83,8 @@ export type AzureSignInResultIpc =
       status: "select_context"
       authType: AzureAuthType
       principal: AzurePrincipal
+      /** The tenant to show selected: the one the sign-in was for, else az's current one. */
+      defaultTenantId?: string
       tenants: AzureTenant[]
       subscriptions: AzureSubscription[]
     }
@@ -712,6 +714,10 @@ export interface IpcChannelMap {
       subscriptionId?: string
       subscriptionName?: string
       envVarPrefix?: string
+      /** The tenants the CLI's profile lists, with their names. */
+      tenants?: AzureTenant[]
+      /** The CLI sign-in was found, but its tenant wants multi-factor authentication. */
+      mfaRequired?: boolean
       error?: string
       cliMissing?: boolean
     }

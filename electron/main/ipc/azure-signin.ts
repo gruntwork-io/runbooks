@@ -16,9 +16,11 @@ import {
   interactiveLoginArgs,
   isTenantGuid,
   listAccounts,
+  listProfileTenants,
   listTenants,
   loginServicePrincipal,
   missingRolesMessage,
+  needsMfa,
   parseDeviceCodePrompt,
   principalFor,
   refreshSubscriptions,
@@ -27,9 +29,11 @@ import {
   setSubscription,
   tenantDefaultAccount,
   showAccount,
+  type AzureTenant,
   type DeviceCodePrompt,
   type RequiredRole,
 } from "../../../src/domain/azure/auth.ts"
+import type { AzurePrincipal } from "../../../src/domain/azure/claims.ts"
 import { azFailure, spawnAz, type AzContext } from "../../../src/domain/azure/cli.ts"
 import { AZURE_CLOUDS, isAzureCloud, type AzureCloud } from "../../../src/domain/azure/cloud.ts"
 import { azureSessionEnv, type AzureAuthType } from "../../../src/domain/azure/env.ts"
@@ -253,10 +257,12 @@ async function finishSignIn(
     ...options.subscriptions.map((sub) => sub.tenantId),
     ...options.tenants.map((tenant) => tenant.tenantId),
   ])
+  const defaultTenantId = (pinnedTenant ?? signedIn?.tenantId)?.toLowerCase()
   return {
     status: "select_context",
     authType: signIn.authType,
     principal,
+    ...(defaultTenantId ? { defaultTenantId } : {}),
     tenants: [...options.tenants],
     subscriptions: options.subscriptions.filter(
       (sub) => !pinnedTenant || sub.tenantId === pinnedTenant.toLowerCase(),
@@ -303,12 +309,28 @@ async function detectCliSignIn(cloud: AzureCloud | undefined) {
     if (cloud) await runtime.runPromise(setCloud(ctx, cloud))
     const account = await runtime.runPromise(showAccount(ctx))
     if (!account) return undefined
-    const principal = await runtime.runPromise(principalFor(ctx))
+    // The tenants az knows, for the sign-in form, whether or not this sign-in works.
+    const tenants = await runtime.runPromise(listProfileTenants(ctx)).catch((): AzureTenant[] => [])
+    let principal: AzurePrincipal
+    try {
+      principal = await runtime.runPromise(principalFor(ctx))
+    } catch (err) {
+      if (isCliMissing(err)) throw err
+      const error = toErrorMessage(err)
+      return {
+        found: false,
+        error,
+        tenantId: account.tenantId,
+        tenants,
+        ...(needsMfa(error) ? { mfaRequired: true } : {}),
+      }
+    }
     return {
       found: true,
       source: "cli" as const,
       principalName: principal.name,
       tenantId: account.tenantId,
+      tenants,
       ...(account.tenantLevel
         ? {}
         : { subscriptionId: account.id, subscriptionName: account.name }),
@@ -327,11 +349,14 @@ export async function handleDetect(params: {
   if (paramError) return { found: false, error: paramError }
 
   let lastError: string | undefined
+  // A CLI sign-in that is there but gives no token: its tenant, for the form.
+  let lastFailure: Awaited<ReturnType<typeof detectCliSignIn>>
   for (const source of params.sources) {
     try {
       if (source === "cli") {
         const found = await detectCliSignIn(params.cloud)
-        if (found) return found
+        if (found?.found) return found
+        if (found) lastFailure = found
         continue
       }
       const sp = await runtime.runPromise(detectEnvServicePrincipal(params.prefix || undefined))
@@ -350,6 +375,7 @@ export async function handleDetect(params: {
       lastError = toErrorMessage(err)
     }
   }
+  if (lastFailure) return lastFailure
   return { found: false, ...(lastError ? { error: lastError } : {}) }
 }
 
