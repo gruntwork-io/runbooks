@@ -185,6 +185,31 @@ describe("a field's view", () => {
   })
 })
 
+describe("a regex rule's pattern", () => {
+  // `RegExp.source` writes a `/` as `\/`, a line break as `\n`, and no
+  // pattern as `(?:)`: none of them what the author wrote.
+  const written = ["^[a-z]+/[a-z]+$", String.raw`^v\d+\.\d+$`, "a.b", String.raw`^\/$`, "x\ny", ""]
+
+  it("is shown as its author wrote it, in the view and in the field's error", () => {
+    const form = formOf(
+      toyFormSpec(
+        written.map((pattern, index) =>
+          field(`p${index}`, { default: "!!!", validations: [{ kind: "regex", pattern }] }),
+        ),
+      ),
+    )
+    const views = fieldViews(form, NONE)
+    expect(views.map((view) => view.validations)).toEqual(
+      written.map((pattern) => [{ kind: "regex", pattern }]),
+    )
+    // No pattern matches every value, so its field has no error.
+    expect(views.map((view) => view.error)).toEqual([
+      ...written.slice(0, -1).map((pattern) => `Must match pattern: ${pattern}`),
+      undefined,
+    ])
+  })
+})
+
 describe("a required field's message", () => {
   it("names the field by its label, as the window draws it", () => {
     const form = formOf(
