@@ -74,6 +74,16 @@ const busy = async (millis: number): Promise<number> => {
   return (used.user + used.system) / 1000 / millis
 }
 
+/**
+ * Whether `worker` ends within `millis`. A thread that ended runs nothing,
+ * which holds however busy the machine is; a share of CPU sampled after it
+ * does not (one read 0.72 of a core on a CI runner).
+ */
+const endsWithin = (worker: (typeof workers)[number] | undefined, millis: number) =>
+  worker === undefined
+    ? Promise.resolve(false)
+    : Promise.race([worker.exited.then(() => true), Bun.sleep(millis).then(() => false)])
+
 /** A million characters: past a preview's bound, and quick to render. */
 const MILLION = '{{ repeat 1000000 "x" }}'
 
@@ -117,9 +127,8 @@ describe("a template's render, in a worker thread of its own", () => {
     expect(took).toBeLessThan(LIMITS.previewTimeLimitMillis + 1_000)
     // A 10 ms timer, had the render held this thread, would not have ticked at all.
     expect(ticks).toBeGreaterThan(LIMITS.previewTimeLimitMillis / 10 / 2)
-    // The cut render no longer runs anywhere.
-    expect(await busy(500)).toBeLessThan(0.5)
-    expect(workers.at(-1)?.ended).toBe(true)
+    // The cut render no longer runs anywhere: its worker thread ends.
+    expect(await endsWithin(workers.at(-1), 1_000)).toBe(true)
     expect(await shared.runPromise(renderWith("{{ .a }}", { a: "next" }))).toBe("next")
     expect(workers.length).toBe(before + 1)
   }, 20_000)
@@ -128,6 +137,8 @@ describe("a template's render, in a worker thread of its own", () => {
   // render of each other block: a preview queued behind an endless one is
   // not cut for that wait.
   it("times a render from when it has the worker, so one queued behind a render cut at its limit renders", async () => {
+    // A worker that has loaded, whatever the tests before left.
+    await shared.runPromise(renderWith("warm"))
     const before = workers.length
     const views = await shared.runPromise(
       Effect.gen(function* () {
@@ -378,21 +389,25 @@ describe("a template's render, in a worker thread of its own", () => {
   )
 
   it("stops a render when a newer one starts in its place, as the engine's previews do", async () => {
-    const [during, olderExit, newer] = await shared.runPromise(
+    const [during, running, olderExit, newer] = await shared.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const renders = yield* FiberMap.make<number>()
           const older = yield* FiberMap.run(renders, 0, renderWith(ENDLESS))
           const cpu = yield* Effect.promise(() => busy(500))
+          // The worker the older render runs in: every other runtime's has ended.
+          const running = workers.filter((worker) => !worker.ended)
           const latest = yield* FiberMap.run(renders, 0, renderWith("{{ .a }}", { a: "newer" }))
-          return [cpu, yield* Fiber.await(older), yield* Fiber.join(latest)] as const
+          return [cpu, running, yield* Fiber.await(older), yield* Fiber.join(latest)] as const
         }),
       ),
     )
     expect(during).toBeGreaterThan(0.5)
     expect(Exit.isFailure(olderExit) && Cause.hasInterruptsOnly(olderExit.cause)).toBe(true)
     expect(newer).toBe("newer")
-    expect(await busy(500)).toBeLessThan(0.5)
+    // The older render no longer runs anywhere: its worker thread ended.
+    expect(running).toHaveLength(1)
+    expect(await endsWithin(running[0], 1_000)).toBe(true)
   }, 20_000)
 
   it("does not use again a worker whose memory grew past its bound, and uses one that did not", async () => {
