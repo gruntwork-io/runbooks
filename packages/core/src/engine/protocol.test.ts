@@ -27,6 +27,7 @@ import {
   Approval,
   ApprovalId,
   BASELINE_MCP_TOOLS,
+  type BlockSummary,
   BlockView,
   CancelBlock,
   Caller,
@@ -118,6 +119,21 @@ const blockId = Schema.decodeUnknownSync(BlockId)
 
 /** A decode that refuses a key its schema doesn't name, as the MCP server decodes a call's arguments. */
 const STRICT = { onExcessProperty: "error" } as const
+
+/** A status of a block with a lifecycle: a form's, task's or credential block's view has one. */
+const idle = { _tag: "Idle" } as const
+
+/** `view`, which the test made a task's: any other fails the test. */
+const taskView = (view: BlockView) => {
+  if (view.class !== "task") throw new Error(`Expected a task's view, got a ${view.class} block's.`)
+  return view
+}
+
+/** `view`, which the test made a form's: any other fails the test. */
+const formView = (view: BlockView) => {
+  if (view.class !== "form") throw new Error(`Expected a form's view, got a ${view.class} block's.`)
+  return view
+}
 
 const greet = Schema.decodeUnknownSync(BlockId)("greet")
 const config = Schema.decodeUnknownSync(BlockId)("config")
@@ -518,16 +534,16 @@ describe("engine protocol", () => {
       /at \["event"\]\["lines"\]\[0\]\["text"\]/,
     )
     const view = Schema.decodeUnknownSync(BlockView)
-    const base = { block: greet, tag: "Run", class: "task", actions: [], outputs: {} }
+    const base = { block: greet, tag: "Run", class: "task", status: idle, actions: [], outputs: {} }
     const page = (text: string) => ({
       run,
       offset: 0,
       total: 1,
       lines: [{ stream: "stderr", text }],
     })
-    expect(view({ ...base, log: page("x".repeat(16_384)) }).log?.lines[0]?.text).toHaveLength(
-      16_384,
-    )
+    expect(
+      taskView(view({ ...base, log: page("x".repeat(16_384)) })).log?.lines[0]?.text,
+    ).toHaveLength(16_384)
     expect(() => view({ ...base, log: page("x".repeat(16_385)) })).toThrow(
       /at \["log"\]\["lines"\]\[0\]\["text"\]/,
     )
@@ -556,6 +572,7 @@ describe("engine protocol", () => {
       block: greet,
       tag: "Run",
       class: "task",
+      status: idle,
       actions: [],
       outputs: {},
       instruction: [
@@ -587,13 +604,13 @@ describe("engine protocol", () => {
 
   it("lists the files a block's run touched by absolute path, up to a limit it says it reached", () => {
     const view = Schema.decodeUnknownSync(BlockView)
-    const base = { block: greet, tag: "Run", class: "task", actions: [], outputs: {} }
+    const base = { block: greet, tag: "Run", class: "task", status: idle, actions: [], outputs: {} }
     const files: ReadonlyArray<FileChange> = [
       { path: "/work/generated/main.tf", change: "created" },
       { path: "C:\\work\\generated\\old.tf", change: "deleted" },
     ]
-    expect(view({ ...base, files }).files).toEqual(files)
-    expect(view({ ...base, files, filesTruncated: true }).filesTruncated).toBe(true)
+    expect(taskView(view({ ...base, files })).files).toEqual(files)
+    expect(taskView(view({ ...base, files, filesTruncated: true })).filesTruncated).toBe(true)
     expect(() => view({ ...base, files, filesTruncated: false })).toThrow(/at \["filesTruncated"\]/)
     expect(() =>
       view({ ...base, files: [{ path: "generated/main.tf", change: "created" }] }),
@@ -607,16 +624,24 @@ describe("engine protocol", () => {
 
   it("carries what a task's run found as JSON, up to its limit as JSON", () => {
     const json = Schema.toCodecJson(BlockView)
-    const base = { block: "greet", tag: "Run", class: "task", actions: [], outputs: {} }
+    const base = {
+      block: "greet",
+      tag: "Run",
+      class: "task",
+      status: idle,
+      actions: [],
+      outputs: {},
+    }
     const findings = { tools: [{ name: "git", status: "found", version: "2.43.0" }] }
-    const view = Schema.decodeUnknownSync(json)({ ...base, findings })
+    const view = taskView(Schema.decodeUnknownSync(json)({ ...base, findings }))
     expect(view.findings).toEqual(findings)
     expect(Schema.encodeSync(json)(view)).toEqual({ ...base, findings })
     // As JSON, `{"note":"x...x"}` is 11 characters and the note.
     const note = (chars: number) => ({ note: "x".repeat(chars - 11) })
     expect(JSON.stringify(note(LIMITS.maxFindingsChars)).length).toBe(LIMITS.maxFindingsChars)
     expect(
-      Schema.decodeUnknownSync(json)({ ...base, findings: note(LIMITS.maxFindingsChars) }).findings,
+      taskView(Schema.decodeUnknownSync(json)({ ...base, findings: note(LIMITS.maxFindingsChars) }))
+        .findings,
     ).toEqual(note(LIMITS.maxFindingsChars))
     expect(() =>
       Schema.decodeUnknownSync(json)({ ...base, findings: note(LIMITS.maxFindingsChars + 1) }),
@@ -625,14 +650,21 @@ describe("engine protocol", () => {
 
   it("carries a block's notices, oldest first, at most its limit, and says when they change, through JSON", () => {
     const json = Schema.toCodecJson(BlockView)
-    const base = { block: "greet", tag: "Run", class: "task", actions: [], outputs: {} }
+    const base = {
+      block: "greet",
+      tag: "Run",
+      class: "task",
+      status: idle,
+      actions: [],
+      outputs: {},
+    }
     const notice = (n: number) => ({ heading: `Heading ${n}`, message: `Message ${n}.` })
     const notices = Array.from({ length: LIMITS.maxNotices }, (_, n) => notice(n))
-    const view = Schema.decodeUnknownSync(json)({ ...base, notices })
+    const view = taskView(Schema.decodeUnknownSync(json)({ ...base, notices }))
     expect([...(view.notices ?? [])]).toEqual(notices)
     expect(Schema.encodeSync(json)(view)).toEqual({ ...base, notices })
     // None is no key, not an empty list; one past the limit, or one without its message, is no view.
-    expect(Schema.decodeUnknownSync(json)(base).notices).toBeUndefined()
+    expect(taskView(Schema.decodeUnknownSync(json)(base)).notices).toBeUndefined()
     for (const wrong of [[], [...notices, notice(LIMITS.maxNotices)], [{ heading: "Gone" }]])
       expect(() => Schema.decodeUnknownSync(json)({ ...base, notices: wrong })).toThrow(
         /at \["notices"\]/,
@@ -644,10 +676,12 @@ describe("engine protocol", () => {
         Schema.decodeUnknownSync(json)({ ...base, notices: [{ ...notice(0), [text]: long }] }),
       ).toThrow(new RegExp(`at \\["notices"\\]\\[0\\]\\["${text}"\\]`))
       expect(
-        Schema.decodeUnknownSync(json)({
-          ...base,
-          notices: [{ ...notice(0), [text]: long.slice(1) }],
-        }).notices?.[0]?.[text],
+        taskView(
+          Schema.decodeUnknownSync(json)({
+            ...base,
+            notices: [{ ...notice(0), [text]: long.slice(1) }],
+          }),
+        ).notices?.[0]?.[text],
       ).toBe(long.slice(1))
     }
 
@@ -660,7 +694,14 @@ describe("engine protocol", () => {
 
   it("says how the files a block names changed on disk, within a limit it says it reached, through JSON", () => {
     const json = Schema.toCodecJson(BlockView)
-    const base = { block: "greet", tag: "Run", class: "task", actions: [], outputs: {} }
+    const base = {
+      block: "greet",
+      tag: "Run",
+      class: "task",
+      status: idle,
+      actions: [],
+      outputs: {},
+    }
     const line = (kind: string, text: string) => ({ kind, text })
     const onDisk = {
       hash: `sha256:${"a".repeat(64)}`,
@@ -750,7 +791,14 @@ describe("engine protocol", () => {
   it("carries what a block reads for its view, in what it shows and in its view, up to its limit as JSON", () => {
     const shown = Schema.toCodecJson(ShownView)
     const view = Schema.toCodecJson(BlockView)
-    const base = { block: "pick", tag: "Picker", class: "form", actions: [], outputs: {} }
+    const base = {
+      block: "pick",
+      tag: "Picker",
+      class: "form",
+      status: idle,
+      actions: [],
+      outputs: {},
+    }
     const levels = { path: "prod", levels: [{ _tag: "Listed", folders: ["us-east-1"] }] }
     const states: ReadonlyArray<ViewDataView> = [
       { _tag: "Waiting", by: [{ _tag: "EmptyInput", block: config, input: "region" }] },
@@ -763,7 +811,9 @@ describe("engine protocol", () => {
     for (const viewData of states) {
       const wire = JSON.parse(JSON.stringify(Schema.encodeSync(shown)({ index: 3, viewData })))
       expect(Schema.decodeUnknownSync(shown)(wire)).toEqual({ index: 3, viewData })
-      expect(Schema.decodeUnknownSync(view)({ ...base, viewData }).viewData).toEqual(viewData)
+      expect(formView(Schema.decodeUnknownSync(view)({ ...base, viewData })).viewData).toEqual(
+        viewData,
+      )
     }
     // As JSON, `{"note":"x...x"}` is 11 characters and the note: the data at its limit is kept, one more is no view.
     const note = (chars: number) => ({ note: "x".repeat(chars - 11) })
@@ -771,8 +821,9 @@ describe("engine protocol", () => {
     expect(JSON.stringify(note(LIMITS.maxViewDataChars)).length).toBe(LIMITS.maxViewDataChars)
     const read = (data: Schema.Json) => ({ _tag: "Read" as const, data })
     expect(
-      Schema.decodeUnknownSync(view)({ ...base, viewData: read(note(LIMITS.maxViewDataChars)) })
-        .viewData,
+      formView(
+        Schema.decodeUnknownSync(view)({ ...base, viewData: read(note(LIMITS.maxViewDataChars)) }),
+      ).viewData,
     ).toEqual(read(note(LIMITS.maxViewDataChars)))
     expect(() =>
       Schema.decodeUnknownSync(view)({
@@ -792,11 +843,11 @@ describe("engine protocol", () => {
     ).toThrow(/at \["viewData"\]/)
     for (const kind of ["display", "task"])
       expect(
-        Schema.decodeUnknownSync(view)({ ...base, class: kind, viewData: read({}) }).viewData,
-      ).toEqual(read({}))
+        Schema.decodeUnknownSync(view)({ ...base, class: kind, viewData: read({}) }),
+      ).toMatchObject({ class: kind, viewData: read({}) })
     expect(() =>
-      Schema.decodeUnknownSync(view)({ ...base, class: "credential", viewData: read({}) }),
-    ).toThrow(/Expected view data on a display, form or task block only/)
+      Schema.decodeUnknownSync(view, STRICT)({ ...base, class: "credential", viewData: read({}) }),
+    ).toThrow(/Expected no excess property\n  at \["viewData"\]/)
   })
 
   it("has no event of a form's folders: a block's view data changes with what it shows", () => {
@@ -818,6 +869,7 @@ describe("engine protocol", () => {
       block: "greet",
       tag: "Run",
       class: "task",
+      status: idle,
       actions: [],
       outputs: {},
       filesOnDisk: { hash: `sha256:${"a".repeat(64)}`, files },
@@ -1343,12 +1395,89 @@ describe("engine protocol", () => {
     )
   })
 
+  it("holds each key of a block's summary and view only on the classes that have it, through JSON", () => {
+    type Keys<U, C> = keyof Extract<U, { readonly class: C }>
+    type Head = "block" | "tag" | "class" | "title" | "actions" | "hidden"
+    // A display block has no lifecycle; only a task asks a question; an approval is a run's or a sign-in's.
+    expectTypeOf<Keys<BlockSummary, "display">>().toEqualTypeOf<Head>()
+    expectTypeOf<Keys<BlockSummary, "form">>().toEqualTypeOf<Head | "status">()
+    expectTypeOf<Keys<BlockSummary, "task">>().toEqualTypeOf<
+      Head | "status" | "approval" | "question"
+    >()
+    expectTypeOf<Keys<BlockSummary, "credential">>().toEqualTypeOf<Head | "status" | "approval">()
+    type TaskSummary = Extract<BlockSummary, { readonly class: "task" }>
+    type CredentialSummary = Extract<BlockSummary, { readonly class: "credential" }>
+    expectTypeOf<NonNullable<TaskSummary["approval"]>["action"]>().toEqualTypeOf<"run">()
+    expectTypeOf<"run">().not.toExtend<NonNullable<CredentialSummary["approval"]>["action"]>()
+    // A run's log, files, findings, labels and notices are a task's; a sign-in's state a credential block's.
+    type Lifecycle = Head | "status" | "sequence" | "outputs" | "filesOnDisk"
+    expectTypeOf<Keys<BlockView, "display">>().toEqualTypeOf<
+      Head | "sequence" | "filesOnDisk" | "viewData"
+    >()
+    expectTypeOf<Keys<BlockView, "form">>().toEqualTypeOf<
+      Lifecycle | "fields" | "sections" | "viewData"
+    >()
+    expectTypeOf<Keys<BlockView, "task">>().toEqualTypeOf<
+      | Lifecycle
+      | "approval"
+      | "question"
+      | "instruction"
+      | "labels"
+      | "log"
+      | "keptOutputs"
+      | "fields"
+      | "sections"
+      | "files"
+      | "filesTruncated"
+      | "findings"
+      | "viewData"
+      | "notices"
+    >()
+    expectTypeOf<Keys<BlockView, "credential">>().toEqualTypeOf<
+      Lifecycle | "approval" | "instruction" | "credential"
+    >()
+
+    const json = Schema.toCodecJson(BlockView)
+    const head = { block: "probe", tag: "Probe", actions: [] }
+    const minimal = {
+      display: { ...head, class: "display" },
+      form: { ...head, class: "form", status: idle, outputs: {} },
+      task: { ...head, class: "task", status: idle, outputs: {} },
+      credential: { ...head, class: "credential", status: idle, outputs: {} },
+    }
+    for (const view of Object.values(minimal)) {
+      const decoded: unknown = Schema.decodeUnknownSync(json, STRICT)(view)
+      expect(decoded).toEqual(view)
+    }
+    const elsewhere: ReadonlyArray<readonly [keyof typeof minimal, string, unknown]> = [
+      ["display", "status", idle],
+      ["display", "outputs", {}],
+      ["form", "approval", { approval: "a1", block: "probe", action: "run" }],
+      ["form", "labels", { run: "Probe", running: "Probing" }],
+      ["form", "log", { run: "r1", offset: 0, total: 0, lines: [] }],
+      ["form", "notices", [{ heading: "Gone", message: "It is gone." }]],
+      ["credential", "fields", []],
+      ["credential", "viewData", { _tag: "Reading" }],
+      ["task", "credential", { _tag: "Ready" }],
+    ]
+    // A client that checks the schema refuses another class's key; one that doesn't drops it.
+    for (const [kind, key, value] of elsewhere) {
+      const view = { ...minimal[kind], [key]: value }
+      expect(() => Schema.decodeUnknownSync(json, STRICT)(view)).toThrow(
+        new RegExp(`Expected no excess property\\n  at \\["${key}"\\]`),
+      )
+      const dropped: unknown = Schema.decodeUnknownSync(json)(view)
+      expect(dropped).toEqual(minimal[kind])
+    }
+  })
+
   it("carries a task's own words for its run through its view's JSON, and no other block's", () => {
     const json = Schema.toCodecJson(BlockView)
     const probe = {
       block: "tools",
       tag: "Probe",
       class: "task",
+      status: idle,
       actions: [],
       outputs: {},
       labels: { run: "Probe", running: "Probing", again: "Probe again" },
@@ -1358,11 +1487,13 @@ describe("engine protocol", () => {
     )
     expect(wire).toEqual(probe)
     const { again: _, ...twoWords } = probe.labels
-    expect(Schema.decodeUnknownSync(json)({ ...probe, labels: twoWords }).labels).toEqual(twoWords)
-    // A form's button is Submit, and a credential block's view has its own words.
-    for (const kind of ["form", "credential", "display"])
-      expect(() => Schema.decodeUnknownSync(json)({ ...probe, class: kind })).toThrow(
-        /Expected labels on a task only/,
+    expect(taskView(Schema.decodeUnknownSync(json)({ ...probe, labels: twoWords })).labels).toEqual(
+      twoWords,
+    )
+    // A form's button is Submit, and a credential block's view has its own words: neither has the key.
+    for (const kind of ["form", "credential"])
+      expect(() => Schema.decodeUnknownSync(json, STRICT)({ ...probe, class: kind })).toThrow(
+        /Expected no excess property\n  at \["labels"\]/,
       )
     // Both words, or neither.
     expect(() => Schema.decodeUnknownSync(json)({ ...probe, labels: { run: "Probe" } })).toThrow(
@@ -1633,6 +1764,7 @@ describe("engine protocol", () => {
       block: config,
       tag: "Form",
       class: "form",
+      status: idle,
       actions: ["run", "setValues", "confirmValues"],
       outputs: {},
       fields: [accounts],
