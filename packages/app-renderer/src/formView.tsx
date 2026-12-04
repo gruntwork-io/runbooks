@@ -56,12 +56,14 @@ import {
   type BlockView,
   type FieldView,
   fieldLabel,
+  markedOneLine,
   type SetValuesResult,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { holdsEnteredPart, holdsLinkedDefault, TemplateValue } from "./templateValue.tsx"
 import { ICONS } from "./icons.ts"
 import { Markdown } from "./markdown.tsx"
+import { ScriptText } from "./scriptText.tsx"
 
 /** A form value: what a field holds, and what `SetValues` takes. */
 export type FieldValue = NonNullable<FieldView["default"]>
@@ -581,6 +583,8 @@ function FormField({
 }) {
   const id = useId()
   const labelId = `${id}-label`
+  // As a name or a tooltip says the label: no mark can be drawn there.
+  const named = markedOneLine(fieldLabel(field.name))
   // Focus moving within the field, as from its box to its Reset, doesn't leave it.
   const leave = (event: FocusEvent<HTMLDivElement>) => {
     if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)))
@@ -588,7 +592,7 @@ function FormField({
   }
   const label = (
     <label htmlFor={id} id={labelId} className="form-label">
-      {fieldLabel(field.name)}
+      <ScriptText text={fieldLabel(field.name)} oneLine />
       {field.required && !isReadOnly(field) ? <span className="form-required">*</span> : null}
       {field.readOnly === undefined ? null : (
         <>
@@ -614,7 +618,7 @@ function FormField({
       <button
         type="button"
         className="form-reset"
-        aria-label={`Reset ${fieldLabel(field.name)} to its default`}
+        aria-label={`Reset ${named} to its default`}
         onClick={onReset}
       >
         <RotateCcw aria-hidden="true" />
@@ -631,7 +635,7 @@ function FormField({
     )
   const tip =
     description === null || field.descriptionAsTip !== true ? null : (
-      <FieldTip label={fieldLabel(field.name)}>{description}</FieldTip>
+      <FieldTip label={named}>{description}</FieldTip>
     )
   // Today's tabs stand alone: no label, Reset or help over them; the tab list is named for the field.
   if (field.type === "enum" && field.tabs !== undefined && !field.sensitive)
@@ -993,7 +997,7 @@ function TabsControl({
     <div
       id={id}
       role="tablist"
-      aria-label={tabs.label ?? fieldLabel(field.name)}
+      aria-label={markedOneLine(tabs.label ?? fieldLabel(field.name))}
       className="form-tabs"
     >
       {(field.options ?? []).map((option) => {
@@ -1051,7 +1055,7 @@ function ChoicesControl({
       ...options.filter((each) => (each === option) !== chosen.includes(each)),
       ...unlisted,
     ])
-  const name = fieldLabel(field.name)
+  const name = markedOneLine(fieldLabel(field.name))
   return (
     <div className="form-choices" role="group" aria-labelledby={labelId}>
       {isReadOnly(field) ? null : (
