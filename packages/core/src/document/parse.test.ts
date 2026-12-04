@@ -1268,6 +1268,17 @@ describe("parseRunbook", () => {
           "And 2 more warnings from here on, not listed one by one.",
         ],
       ])
+      // A runbook it refuses lists them the same way, beside its errors.
+      const refused = parse([...unknown(MAX_WARNINGS + 50), '<Runn id="x" />'].join("\n\n"))
+      const refusedWarnings = refused._tag === "Invalid" ? refused.warnings : []
+      expect(refused._tag).toBe("Invalid")
+      expect(refusedWarnings).toHaveLength(MAX_WARNINGS + 1)
+      expect(brief(refusedWarnings).slice(MAX_WARNINGS)).toEqual(many.slice(MAX_WARNINGS))
+    })
+
+    // The tests above count from it, so its value is pinned here.
+    it("lists at most 100 warnings and the one that counts the rest", () => {
+      expect(MAX_WARNINGS).toBe(100)
     })
 
     it("ignores a shared prop the block's class does not take", () => {
