@@ -49,6 +49,7 @@ import {
   Equal,
   Exit,
   FiberMap,
+  Function,
   Option,
   PubSub,
   Redacted,
@@ -4519,8 +4520,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       // One request waits for the person at a time: this one, in place of an approval.
       const blockRecord = recordAt(slot.index)
       const request = blockRecord.request
-      if (request?._tag === "Approval") emit(withdrawn(request.pending))
-      const held = request?._tag === "Asking" ? request : undefined
+      let held: Extract<PersonRequest, { readonly _tag: "Asking" }> | undefined
+      switch (request?._tag) {
+        case "Approval":
+          emit(withdrawn(request.pending))
+          break
+        case "Asking":
+          held = request
+          break
+        case undefined:
+          break
+        default:
+          Function.absurd(request)
+      }
       const existingFolder: ExistingFolder = { path, origin }
       blockRecord.request = {
         _tag: "Asking",
@@ -4615,17 +4627,27 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       update((emit) => {
         const blockRecord = recordAt(slot.index)
         const request = blockRecord.request
-        const held = request?._tag === "Approval" ? request.pending : undefined
-        const same =
-          held !== undefined &&
-          (held.asked._tag === "run"
-            ? asked._tag === "run" &&
-              asked.existingFolder?.choice === held.asked.existingFolder?.choice
-            : asked._tag === "act" && sameAction(held.asked.action, asked.action))
-        if (same) return held.approval.approval
-        if (held !== undefined) emit(withdrawn(held))
-        // One request waits for the person at a time: this one, in place of a question about a folder.
-        if (request?._tag === "Asking") emit(unasked(request.asking))
+        switch (request?._tag) {
+          case "Approval": {
+            const held = request.pending
+            const same =
+              held.asked._tag === "run"
+                ? asked._tag === "run" &&
+                  asked.existingFolder?.choice === held.asked.existingFolder?.choice
+                : asked._tag === "act" && sameAction(held.asked.action, asked.action)
+            if (same) return held.approval.approval
+            emit(withdrawn(held))
+            break
+          }
+          // One request waits for the person at a time: this one, in place of a question about a folder.
+          case "Asking":
+            emit(unasked(request.asking))
+            break
+          case undefined:
+            break
+          default:
+            Function.absurd(request)
+        }
         // A run's names the version of its block's next run it was asked against.
         const nextRunVersion =
           asked._tag === "run" ? records.get(slot.index)?.nextRun?.version : undefined
