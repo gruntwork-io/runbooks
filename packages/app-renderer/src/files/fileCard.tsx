@@ -59,24 +59,27 @@ export function FileCard({
       data-change={review?._tag}
     >
       <header>
-        {fold === undefined ? (
-          <span className="files-card-title">
-            <FileCode aria-hidden />
-            <span className="files-card-path">{file.path}</span>
-          </span>
-        ) : (
-          <button
-            type="button"
-            className="files-card-title"
-            aria-expanded={!fold.folded}
-            onClick={fold.onFold}
-          >
-            <ChevronRight aria-hidden data-open={fold.folded ? undefined : ""} />
-            <FileCode aria-hidden />
-            <span className="files-card-path">{file.path}</span>
-          </button>
-        )}
-        <CopyButton text={file.path} label="Copy file path" />
+        {/* The path and its copy button side by side, as today's. */}
+        <span className="files-card-name">
+          {fold === undefined ? (
+            <span className="files-card-title">
+              <FileCode aria-hidden />
+              <span className="files-card-path">{file.path}</span>
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="files-card-title"
+              aria-expanded={!fold.folded}
+              onClick={fold.onFold}
+            >
+              <ChevronRight aria-hidden data-open={fold.folded ? undefined : ""} />
+              <FileCode aria-hidden />
+              <span className="files-card-path">{file.path}</span>
+            </button>
+          )}
+          <CopyButton text={file.path} label="Copy file path" />
+        </span>
         {review === undefined ? null : (
           <span className="files-card-change">
             <ChangeSummary review={review} />

@@ -1348,8 +1348,11 @@
    * As today's (CollapsibleFileHeader.tsx): a chevron that folds the card,
    * when it folds, a file icon and the path, then a button that copies it.
    */
+  .files-card-name {
+    @apply flex min-w-0 flex-1 items-center gap-1;
+  }
   .files-card-title {
-    @apply flex min-w-0 flex-1 items-center gap-2 text-left [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground;
+    @apply flex min-w-0 items-center gap-2 text-left [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground;
   }
   button.files-card-title {
     @apply -my-1 -ml-1 cursor-pointer rounded-sm py-1 pl-1 hover:bg-accent;
@@ -1360,7 +1363,7 @@
   .files-card-title > .files-card-path {
     @apply min-w-0 truncate text-foreground;
   }
-  .files-card > header > .files-copy {
+  .files-card-name > .files-copy {
     @apply size-5 shrink-0 [&>svg]:size-3.5;
   }
   .files-card > pre {
