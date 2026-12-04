@@ -774,6 +774,9 @@ describe("the step count and the progress bar", () => {
       await barOf(renaming(), { blocks: viewsOf() }, { document: RUNBOOK })
       await user.hover(button())
       expect((await screen.findByRole("tooltip")).textContent).toBe("Go to the next step not done")
+      // Closed before the test ends, so no tooltip work is left for after the page is gone.
+      await user.keyboard("{Escape}")
+      await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull())
     })
 
     it("is no button once every step is done", async () => {
