@@ -1,6 +1,9 @@
 import { describe, it, expect, vi } from "vitest"
+import { useEffect } from "react"
 import { render, screen } from "@testing-library/react"
 import { TestWrapper } from "@/test/test-utils"
+import { useRunbookContext } from "@/contexts/useRunbook"
+import { BoilerplateVariableType } from "@/types/boilerplateVariable"
 import { GitAuth } from "../GitAuth"
 
 vi.mock("@/contexts/useInstructionMode", () => ({
@@ -39,4 +42,46 @@ describe("GitAuth — instruction mode", () => {
     expect(screen.getByText("workflow")).toBeInTheDocument()
     expect(screen.queryByText("gh auth login")).toBeNull()
   })
+
+  it("asks to log into either provider while the provider input is unanswered", () => {
+    render(
+      <TestWrapper>
+        <GitAuth id="git" inputsId="git-host" provider="{{ .inputs.GitProvider }}" />
+      </TestWrapper>,
+    )
+    expect(screen.getByText("Log into GitHub or GitLab")).toBeInTheDocument()
+  })
+
+  it("does not show the raw provider expression", () => {
+    render(
+      <TestWrapper>
+        <GitAuth id="git" inputsId="git-host" provider="{{ .inputs.GitProvider }}" />
+      </TestWrapper>,
+    )
+    expect(screen.queryByText(/\{\{/)).toBeNull()
+  })
+
+  it("names the provider the input resolves to", async () => {
+    render(
+      <TestWrapper>
+        <GitLabAnswer />
+        <GitAuth id="git" inputsId="git-host" provider="{{ .inputs.GitProvider }}" />
+      </TestWrapper>,
+    )
+    expect(await screen.findByText("Log into GitLab")).toBeInTheDocument()
+  })
 })
+
+function GitLabAnswer() {
+  const { registerInputs } = useRunbookContext()
+  useEffect(() => {
+    registerInputs(
+      "git-host",
+      { GitProvider: "gitlab" },
+      {
+        variables: [{ name: "GitProvider", description: "", type: BoilerplateVariableType.String }],
+      },
+    )
+  }, [registerInputs])
+  return null
+}

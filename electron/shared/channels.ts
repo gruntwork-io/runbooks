@@ -41,7 +41,9 @@ export type { AgentRequestEvent, AgentResponse, AgentServerStatus }
 import type { AzurePrincipal } from "../../src/domain/azure/claims.ts"
 import type { AzureSubscription, AzureTenant, RequiredRole } from "../../src/domain/azure/auth.ts"
 import type { AzureAuthType } from "../../src/domain/azure/env.ts"
+import type { AzureCloud } from "../../src/domain/azure/cloud.ts"
 export type {
+  AzureCloud as AzureCloudIpc,
   AzurePrincipal as AzurePrincipalIpc,
   AzureSubscription as AzureSubscriptionIpc,
   AzureTenant as AzureTenantIpc,
@@ -548,7 +550,9 @@ export interface IpcChannelMap {
   "google:gcloud-auth": {
     params: {
       blockId?: string
-      configuration: string
+      configuration?: string
+      /** The account the block showed. MAIN refuses to sign in as a different one. */
+      confirmedPrincipal?: string
       projectId?: string
       region?: string
       zone?: string
@@ -619,6 +623,8 @@ export interface IpcChannelMap {
       /** Which detection source is being confirmed. */
       source?: "env" | "adc" | "gcloud"
       configuration?: string
+      /** The account the block showed. MAIN refuses to sign in as a different one. */
+      confirmedPrincipal?: string
       projectId?: string
       region?: string
       zone?: string
@@ -691,7 +697,7 @@ export interface IpcChannelMap {
   }
 
   "azure:detect": {
-    params: { prefix?: string; sources: AzureDetectionSourceIpc[] }
+    params: { prefix?: string; sources: AzureDetectionSourceIpc[]; cloud?: AzureCloud }
     result: {
       found: boolean
       source?: AzureDetectionSourceIpc
@@ -709,11 +715,12 @@ export interface IpcChannelMap {
       blockId: string
       source: AzureDetectionSourceIpc
       prefix?: string
+      cloud?: AzureCloud
     }
     result: AzureSignInResultIpc
   }
   "azure:login-start": {
-    params: { blockId: string; deviceCode: boolean; tenantId?: string }
+    params: { blockId: string; deviceCode: boolean; tenantId?: string; cloud?: AzureCloud }
     result: { flowId?: string; error?: string; cliMissing?: boolean }
   }
   /**
@@ -738,6 +745,7 @@ export interface IpcChannelMap {
       tenantId: string
       clientSecret?: string
       certificatePath?: string
+      cloud?: AzureCloud
     }
     result: AzureSignInResultIpc
   }
@@ -975,12 +983,33 @@ export interface IpcChannelMap {
       host?: string
     } & VcsDetectionMeta
   }
+  // Re-read glab's token for the session's glab OAuth sign-in and swap a
+  // fresher one into the session env. Metadata only: no token crosses IPC.
+  // `not-glab` means the session credential is not one this applies to.
+  "gitlab:refresh-cli-credential": {
+    params: { host?: string; instanceUrl?: string }
+    result: GitLabCliRefreshResult
+  }
   // `host` is the GitLab instance host the repo lives on (self-hosted or
   // gitlab.com), derived by the renderer from the repo's remote URL.
   "gitlab:labels": {
     params: { owner: string; repo: string; host?: string }
     result: { labels?: string[] }
   }
+  // Repository browser queries. They use the session's GitLab token, sent
+  // only to the instance it is bound to; `host` (bare host, port kept) names
+  // that instance and defaults to it. A failure rejects.
+  "gitlab:namespaces": { params: { host?: string }; result: GitLabNamespace[] }
+  "gitlab:projects": {
+    params: {
+      namespace: { id: number; kind: GitLabNamespace["kind"] }
+      search?: string
+      host?: string
+    }
+    result: { projects: GitLabProject[]; truncated: boolean }
+  }
+  // `project` is the project's full path, such as `group/subgroup/project`.
+  "gitlab:refs": { params: { project: string; host?: string }; result: GitLabRef[] }
 
   // Git Operations
   /** A clone that fails rejects. */
@@ -1012,7 +1041,13 @@ export interface IpcChannelMap {
     result: GitLocalRepoResponse
   }
   "git:push": {
-    params: { worktreePath: string; branchName: string; provider?: "github" | "gitlab" }
+    params: {
+      worktreePath: string
+      branchName: string
+      provider?: "github" | "gitlab"
+      /** Renderer-chosen id for this push; each of its git:* events carries it back. */
+      requestId: string
+    }
     result: { ok: true } | { error: string }
   }
   "git:init-default-branch": {
@@ -1028,6 +1063,11 @@ export interface IpcChannelMap {
     result: { url: string; number: number } | { error: string }
   }
   "git:delete-branch": { params: { worktreePath: string; branch: string }; result: { ok: true } }
+  /** Commits HEAD has that origin's copy of `baseBranch` (else the local one) doesn't. */
+  "git:commits-ahead": {
+    params: { worktreePath: string; baseBranch: string }
+    result: { count: number }
+  }
 
   // Workspace
   /** The tree of `worktreePath`, a repo or one of its folders, as getWorkspaceTree builds it. */
@@ -1200,11 +1240,21 @@ export interface IpcEventMap {
   "watch:script-change": { componentIds: string[] }
   /** `cloneId` echoes the request's, so a listener can drop another clone's lines. */
   "git:clone-progress": { line: string; timestamp: string; cloneId?: string }
-  "git:log": { line: string; timestamp: string; replace?: boolean }
-  "git:status": { status: string; exitCode: number }
-  "git:pr-result": { prUrl: string; prNumber: number; branchName: string }
-  "git:outputs": { outputs: Record<string, string> }
-  "git:error": { message?: string; code?: string; branchName?: string }
+  // Every git:log, git:status, git:pr-result, git:outputs and git:error event
+  // has the `requestId` of the git:pull-request, git:merge-request or git:push
+  // that sent it, since several PR/MR blocks can be running at once.
+  "git:log": { requestId: string; line: string; timestamp: string; replace?: boolean }
+  "git:status": { requestId: string; status: string; exitCode: number }
+  "git:pr-result": {
+    requestId: string
+    prUrl: string
+    prNumber: number
+    branchName: string
+    /** The head branch already had this PR/MR open, and the push updated it. */
+    alreadyOpen: boolean
+  }
+  "git:outputs": { requestId: string; outputs: Record<string, string> }
+  "git:error": { requestId: string; message?: string; code?: string; branchName?: string }
   "file:open-runbook": { path: string; remoteSource?: string }
   "menu:open-url-prompt": void
   "menu:close-runbook": void
@@ -1229,6 +1279,13 @@ export interface IpcEventMap {
   // first block's credential — its AuthSuccess card renders a stale-session
   // warning off this event instead of implying its credential is still active.
   "vcs:session-changed": { provider: "github" | "gitlab"; host: string; source?: string }
+  // Main swapped a fresher glab token into the session (gitlab-cli-refresh.ts).
+  "gitlab:cli-credential-refreshed": {
+    host: string
+    user: GitHubUser
+    scopes?: string[]
+    expiresAt?: string
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1356,6 +1413,20 @@ export type VcsAuthOutcome = "valid" | "invalid" | "unreachable" | "absent"
 /** Transport-failure classification, mirrored from src/errors VcsTransportErrorKind. */
 export type VcsErrorKind = "tls" | "server-cert" | "network"
 
+export type GitLabCliRefreshResult =
+  | { outcome: "not-glab" }
+  | {
+      outcome: "refreshed" | "unchanged"
+      host: string
+      user: GitHubUser
+      scopes?: string[] | undefined
+      expiresAt?: string | undefined
+    }
+  | { outcome: "unreachable"; host: string; errorKind: VcsErrorKind; error?: string | undefined }
+  // glab reports a sign-in but gave no working token; main left the session credential as it was.
+  | { outcome: "transient"; host: string; error: string }
+  | { outcome: "failed"; host: string; error: string }
+
 /** Tri-state metadata carried by detection/validation results. */
 export interface VcsDetectionMeta {
   outcome?: VcsAuthOutcome
@@ -1426,6 +1497,27 @@ export interface GitHubRef {
   type: "branch" | "tag"
 }
 
+export interface GitLabNamespace {
+  id: number
+  kind: "group" | "user"
+  /** `group/subgroup`, or the username for a personal namespace. */
+  fullPath: string
+}
+
+export interface GitLabProject {
+  id: number
+  name: string
+  pathWithNamespace: string
+  httpUrlToRepo: string
+  defaultBranch?: string
+  visibility: string
+}
+
+export interface GitLabRef {
+  ref: string
+  type: "branch" | "tag"
+}
+
 /**
  * Select an existing local checkout instead of cloning. `path` is the directory
  * the user picked (absolute, or relative to the session working directory); the
@@ -1491,6 +1583,8 @@ export interface GitCloneRequest {
 }
 
 export interface PullRequestRequest {
+  /** Renderer-chosen id for this request; each of its git:* events carries it back. */
+  requestId: string
   worktreePath: string
   owner: string
   repo: string

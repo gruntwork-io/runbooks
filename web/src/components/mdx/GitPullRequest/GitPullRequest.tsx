@@ -29,6 +29,7 @@ import {
 import { useTemplateDependencies } from "@/components/mdx/_shared/hooks/useTemplateDependencies"
 import {
   deriveProviderFromAuth,
+  linkedAuthId,
   deriveProviderFromRepoUrl,
   hostFromRepoUrl,
 } from "@/components/mdx/_shared/lib/gitProvider"
@@ -42,6 +43,7 @@ import {
 } from "@/lib/sessionHistory"
 import { PR_PROVIDERS } from "./providers"
 import { useGitPullRequest } from "./hooks/useGitPullRequest"
+import { useCommitsAhead } from "./hooks/useCommitsAhead"
 import { PRForm } from "./components/PRForm"
 import { PRResultDisplay } from "./components/PRResult"
 import { WrongProviderError } from "./components/WrongProviderError"
@@ -124,7 +126,7 @@ function GitPullRequestInteractive({
     blockRef,
   )
   const { reportError, clearError } = useErrorReporting()
-  const { activeWorkTree } = useGitWorkTree()
+  const { activeWorkTree, treeVersion } = useGitWorkTree()
 
   // Runbook context for metadata
   const { runbookName } = useRunbookContext()
@@ -134,7 +136,7 @@ function GitPullRequestInteractive({
   // derive it from the linked auth block (its GIT_PROVIDER output), then from the
   // cloned repo's host as a last resort, defaulting to github. `cfg` drives every
   // provider-specific channel, token var, logo, and label.
-  const authId = gitAuthId ?? githubAuthId
+  const authId = linkedAuthId({ gitAuthId, githubAuthId })
   const authDerivedProvider = deriveProviderFromAuth(authId, rawOutputs)
   const repoUrlDerivedProvider = deriveProviderFromRepoUrl(activeWorkTree?.gitInfo?.repoUrl)
   const effectiveProvider =
@@ -246,6 +248,14 @@ function GitPullRequestInteractive({
       deletions: workspaceChanges.reduce((sum, c) => sum + c.deletions, 0),
     }
   }, [workspaceChanges])
+
+  // A branch that earlier steps committed to (and maybe pushed) has something
+  // to open a PR/MR from even with a clean working tree.
+  const commitsAhead = useCommitsAhead(
+    activeWorkTree?.localPath,
+    activeWorkTree?.gitInfo.ref,
+    `${treeVersion}:${workspaceChanges?.length ?? 0}`,
+  )
 
   // Resolve prefilled values with template expressions ({{ .inputs.X }} and {{ .outputs.X.Y }})
   const resolvedTitle = useMemo(
@@ -611,6 +621,7 @@ function GitPullRequestInteractive({
           repository: activeWorkTree?.gitInfo.repoUrl,
           url: prResult?.prUrl,
           number: prResult?.prNumber,
+          alreadyOpen: prResult?.alreadyOpen,
           branchConflict: conflictBranchName ?? undefined,
           changedFiles: changeSummary ?? undefined,
         },
@@ -893,6 +904,8 @@ function GitPullRequestInteractive({
                 status={effectiveStatus}
                 disabled={isFormDisabled}
                 changeSummary={changeSummary}
+                commitsAhead={commitsAhead.count}
+                refreshCommitsAhead={commitsAhead.refresh}
                 onSubmit={handleCreatePR}
                 onCancel={cancel}
               />

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useMemo } from "react"
+import type { ReactNode, RefObject } from "react"
 import { AlertTriangle, Loader2 } from "lucide-react"
 import { InlineMarkdown } from "@/components/mdx/_shared/components/InlineMarkdown"
 import { BlockIdLabel } from "@/components/mdx/_shared"
@@ -6,21 +7,23 @@ import { useComponentIdRegistry } from "@/contexts/ComponentIdRegistry"
 import { stringParam, useAgentBlock, useAgentDeferred, useLatest } from "@/contexts/useAgentBridge"
 import type { BlockComponentType } from "@/contexts/ComponentIdRegistry"
 import { useErrorReporting } from "@/contexts/useErrorReporting"
-import { useTemplateContext } from "@/contexts/useRunbook"
+import { useRunbookContext, useTemplateContext } from "@/contexts/useRunbook"
 import { useInstructionMode } from "@/contexts/useInstructionMode"
 import { useSessionHistory } from "@/contexts/useSessionHistory"
 import { parseSavedGitAuth } from "@/lib/sessionHistory"
 import { resolveTemplateReferences } from "@/lib/templateUtils"
+import type { BlockOutput, InputName } from "@/lib/templateUtils"
+import { normalizeBlockId } from "@/lib/utils"
 import { GitAuthInstruction } from "./GitAuthInstruction"
 
 import { ErrorDisplay } from "@/components/mdx/_shared/components/ErrorDisplay"
 import { BlockLink } from "@/components/mdx/_shared/components/BlockLink"
 import { CredentialExpiryNotice } from "@/components/mdx/_shared/components/CredentialExpiryNotice"
 import { DetectionHint } from "@/components/mdx/_shared/components/DetectionHint"
-import { useCredentialExpiry } from "@/components/mdx/_shared/hooks/useCredentialExpiry"
 import { DuplicateIdError } from "@/components/mdx/_shared/components/DuplicateIdError"
 import { AutoCollapse, CollapseButton } from "@/components/mdx/_shared/components/AutoCollapse"
 import { ProgressStep } from "@/components/mdx/_shared/components/ProgressStep"
+import { UnmetDependenciesWarning } from "@/components/mdx/_shared/components/UnmetDependenciesWarning"
 import type { AppError } from "@/types/error"
 import type { GitAuthProps, GitProvider } from "./types"
 import { PROVIDERS, isGitProvider } from "./providers"
@@ -30,6 +33,7 @@ import {
   StatusIcon,
   getStatusIconClasses,
   resolveDefaultAuthMethod,
+  useResolvedProvider,
 } from "./utils"
 import { ProviderSelect } from "./components/ProviderSelect"
 import { HostSelect } from "./components/HostSelect"
@@ -44,9 +48,11 @@ import { tryNormalizeGitHubHost } from "@/components/mdx/_shared/lib/githubHost"
 
 type GitAuthInternalProps = GitAuthProps & { __registryType?: BlockComponentType }
 
+const DEFAULT_TITLE = "Git Authentication"
+
 function GitAuthInteractive({
   id,
-  title = "Git Authentication",
+  title = DEFAULT_TITLE,
   description,
   provider: initialProvider = "github",
   hideProviderSelect = false,
@@ -124,10 +130,12 @@ function GitAuthInteractive({
   })
 
   // Selected provider (GitHub | GitLab)
-  const [provider, setProvider] = useState<GitProvider>(restored?.provider ?? initialProvider)
   // An invalid `provider` prop renders the validation error below, but the
-  // hooks still run first — give them a real config instead of undefined.
-  const providerConfig = isGitProvider(provider) ? PROVIDERS[provider] : PROVIDERS.github
+  // hooks still run first, so they start on GitHub.
+  const [provider, setProvider] = useState<GitProvider>(
+    restored?.provider ?? (isGitProvider(initialProvider) ? initialProvider : "github"),
+  )
+  const providerConfig = PROVIDERS[provider]
 
   // State for custom OAuth warning
   const [customOAuthDismissed, setCustomOAuthDismissed] = useState(false)
@@ -171,9 +179,27 @@ function GitAuthInteractive({
     setProvider(next)
   }
 
-  const expiry = useCredentialExpiry(
-    auth.authStatus === "authenticated" ? auth.expiresAt : undefined,
-  )
+  const withdrawSignIn = () => {
+    auth.cancelOAuth()
+    auth.clearRegisteredOutputs()
+    auth.resetAuth()
+    auth.resetDetectionState()
+  }
+
+  // `initialProvider` changes only when it is a template expression and the
+  // value it resolves to changes (see GitAuth below).
+  const followedProviderRef = useRef(initialProvider)
+  useEffect(() => {
+    if (followedProviderRef.current === initialProvider) return
+    followedProviderRef.current = initialProvider
+    // The switch also cancels a sign-in and withdraws outputs, which can't happen during render.
+    // oxlint-disable-next-line react-compiler/set-state-in-effect
+    if (isGitProvider(initialProvider)) handleSelectProvider(initialProvider)
+    else withdrawSignIn()
+  })
+
+  // A CLI OAuth sign-in being renewed from the CLI is not shown as expiring.
+  const expiry = auth.cliRenewing ? undefined : auth.expiry
 
   // "Other instance…" in the host picker asks for the instance-URL field.
   // Focused from here rather than from PatForm: the form remounts whenever
@@ -289,14 +315,13 @@ function GitAuthInteractive({
       },
       {
         name: "select_provider",
-        description: "Switch between GitHub and GitLab, as the block's provider picker does.",
+        description:
+          "Switch between GitHub and GitLab, as the block's provider picker does. Switching away from a signed-in provider signs out of it.",
         params: {
           provider: { type: "string", description: '"github" or "gitlab"', required: true },
         },
-        changes: false,
-        ...(hideProviderSelect || signedIn
-          ? { unavailable: "The provider can't be changed now." }
-          : {}),
+        changes: signedIn,
+        ...(hideProviderSelect ? { unavailable: "This block's provider is fixed." } : {}),
       },
       {
         name: "start_browser_sign_in",
@@ -411,8 +436,9 @@ function GitAuthInteractive({
   const statusClasses = getStatusClasses(shownStatus)
   const iconClasses = getStatusIconClasses(shownStatus)
 
-  // Provider picker is hidden when the author locks it or once authenticated.
-  const showProviderSelect = !hideProviderSelect && auth.authStatus !== "authenticated"
+  // The picker stays up after signing in: detection can sign in to one
+  // provider (say GitHub, from an earlier block) when the user wanted the other.
+  const showProviderSelect = !hideProviderSelect
 
   // Show custom OAuth warning if using non-default client ID and not dismissed
   const showCustomOAuthWarning =
@@ -532,7 +558,17 @@ function GitAuthInteractive({
               <CredentialExpiryNotice
                 expiresAt={auth.expiresAt}
                 expiry={expiry}
-                onSignInAgain={auth.reAuthenticate}
+                {...(auth.cliRenewError
+                  ? {
+                      // Re-detects, so a fresh CLI login is picked up at once.
+                      onSignInAgain: auth.retryUnreachable,
+                      remedy: {
+                        subject: `Your ${providerConfig.cli.binary} sign-in`,
+                        detail: auth.cliRenewError,
+                        actionLabel: "Re-authenticate",
+                      },
+                    }
+                  : { onSignInAgain: auth.reAuthenticate })}
               />
             )}
 
@@ -666,10 +702,139 @@ function GitAuthInteractive({
  */
 export function GitAuth(props: GitAuthInternalProps) {
   const { enabled: instructionMode } = useInstructionMode()
+  const { provider, isResolved, unmetInputDeps, unmetOutputDeps } = useResolvedProvider(
+    props.provider ?? "github",
+    props.inputsId,
+  )
   if (instructionMode) {
     return <GitAuthInstruction {...props} />
   }
-  return <GitAuthInteractive {...props} />
+  if (!isResolved && props.id) {
+    return (
+      <GitAuthAwaitingProvider
+        {...props}
+        unmetInputDeps={unmetInputDeps}
+        unmetOutputDeps={unmetOutputDeps}
+      />
+    )
+  }
+  return <GitAuthInteractive {...props} provider={provider} />
+}
+
+type GitAuthAwaitingProviderProps = GitAuthInternalProps & {
+  unmetInputDeps: InputName[]
+  unmetOutputDeps: BlockOutput[]
+}
+
+function GitAuthAwaitingProvider(props: GitAuthAwaitingProviderProps) {
+  const { id, inputsId, __registryType = "GitAuth", unmetInputDeps, unmetOutputDeps } = props
+  const blockRef = useRef<HTMLDivElement>(null)
+  const duplicate = useComponentIdRegistry(id, __registryType, blockRef)
+  const templateCtx = useTemplateContext(inputsId)
+  const title = resolveTemplateReferences(props.title ?? DEFAULT_TITLE, templateCtx)
+  useWithdrawnOutputs(id)
+  useAgentBlock(id, {
+    type: __registryType,
+    title,
+    status: () => "pending",
+    blockedBy: () => describeUnmetDependencies(unmetInputDeps, unmetOutputDeps),
+    detail: () => ({}),
+    readsForms: () => [inputsId ?? []].flat(),
+  })
+  if (duplicate.isDuplicate) {
+    return (
+      <DuplicateIdError
+        id={id}
+        {...duplicate}
+        componentName={__registryType}
+        className="runbook-block"
+      />
+    )
+  }
+  const description = props.description && resolveTemplateReferences(props.description, templateCtx)
+  return (
+    <AwaitingProviderCard id={id} blockRef={blockRef} title={title}>
+      <AwaitingProviderBody
+        description={description}
+        unmetInputDeps={unmetInputDeps}
+        unmetOutputDeps={unmetOutputDeps}
+      />
+    </AwaitingProviderCard>
+  )
+}
+
+interface AwaitingProviderBodyProps {
+  description: string | undefined
+  unmetInputDeps: InputName[]
+  unmetOutputDeps: BlockOutput[]
+}
+
+function AwaitingProviderBody({
+  description,
+  unmetInputDeps,
+  unmetOutputDeps,
+}: AwaitingProviderBodyProps) {
+  return (
+    <>
+      {description && (
+        <div className="text-md text-muted-foreground mb-4">
+          <InlineMarkdown>{description}</InlineMarkdown>
+        </div>
+      )}
+      <UnmetDependenciesWarning
+        blockType="sign-in block"
+        unmetInputDeps={unmetInputDeps}
+        unmetOutputDeps={unmetOutputDeps}
+      />
+    </>
+  )
+}
+
+interface AwaitingProviderCardProps {
+  id: string
+  blockRef: RefObject<HTMLDivElement | null>
+  title: string
+  children: ReactNode
+}
+
+function AwaitingProviderCard({ id, blockRef, title, children }: AwaitingProviderCardProps) {
+  return (
+    <div
+      ref={blockRef}
+      data-testid={id}
+      className={`runbook-block relative rounded-sm border ${getStatusClasses("pending")} mb-5 p-4`}
+    >
+      <ProgressStep done={false} />
+      <div className="absolute top-3 right-3 z-20">
+        <BlockIdLabel id={id} size="large" />
+      </div>
+      <div className="text-md font-bold text-foreground mb-2">
+        <InlineMarkdown>{title}</InlineMarkdown>
+      </div>
+      {children}
+    </div>
+  )
+}
+
+function useWithdrawnOutputs(id: string) {
+  const { registerOutputs, blockOutputs } = useRunbookContext()
+  const publishedOutputs = blockOutputs[normalizeBlockId(id)]?.values ?? {}
+  const hasPublishedOutputs = Object.keys(publishedOutputs).length > 0
+  useEffect(() => {
+    if (hasPublishedOutputs) registerOutputs(id, {})
+  }, [hasPublishedOutputs, id, registerOutputs])
+}
+
+function describeUnmetDependencies(
+  unmetInputDeps: InputName[],
+  unmetOutputDeps: BlockOutput[],
+): string[] {
+  return [
+    ...(unmetInputDeps.length > 0 ? [`Inputs without a value: ${unmetInputDeps.join(", ")}`] : []),
+    ...unmetOutputDeps.map(
+      (dep) => `Waiting for outputs of "${dep.blockId}": ${dep.outputNames.join(", ")}`,
+    ),
+  ]
 }
 
 // Set displayName for React DevTools and component detection

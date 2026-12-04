@@ -94,6 +94,8 @@ import {
   parseAuthDependencies,
   parseRunDependencies,
   parseShowWhenBlocks,
+  parseShowWhens,
+  type ShowWhenSpan,
   parseTemplateInlineBlocks,
   parseTemplateBlocks,
   lowercaseFirst,
@@ -103,6 +105,7 @@ import {
 } from "./validation.ts"
 import { AUTH_BLOCK_TYPES, PR_BLOCK_TYPES } from "./blockTypes.ts"
 import { AZURE_AUTH_ENV_VARS } from "../../src/domain/exec/authEnv.ts"
+import { AZURE_CLOUDS, isAzureCloud } from "../../src/domain/azure/cloud.ts"
 import { unknownBlocksError } from "../../src/runbooks-version.ts"
 import type { ParsedComponent } from "../../src/domain/registry/executable.ts"
 import { errorMessage } from "../../src/errors/message.ts"
@@ -112,6 +115,10 @@ import {
   showWhenBlockHolds,
   type ShowWhenBlock,
 } from "../../src/domain/exec/showWhenBlock.ts"
+import {
+  describeShowWhenOutput,
+  showWhenOutputHolds,
+} from "../../src/domain/exec/showWhenOutput.ts"
 
 // ---------------------------------------------------------------------------
 // Block types & states
@@ -333,10 +340,14 @@ export class TestExecutor {
   private validator!: InputValidator
   private templateInlines!: Map<string, TemplateInlineBlock>
   private templates!: Map<string, TemplateBlock>
-  private authDeps!: Map<string, AuthDependency>
+  private authDeps!: Map<string, readonly AuthDependency[]>
   private runDeps!: Map<string, string[]>
   // Each Check, Command and Finish block's `showWhenBlock` condition, by block ID
   private showWhenBlocks!: Map<string, ShowWhenBlock>
+  // The <ShowWhen> blocks, whose content shows only while an output has a value
+  private showWhens!: ShowWhenSpan[]
+  // What's wrong with the <ShowWhen> blocks the app shows a configuration error for
+  private showWhenErrors!: string[]
   // The blocks each block reads `.inputs` from, by block ID (inputsIdsOf)
   private inputsIds!: Map<string, string[]>
 
@@ -399,6 +410,9 @@ export class TestExecutor {
     this.authDeps = parseAuthDependencies(this.runbookPath)
     this.runDeps = parseRunDependencies(this.runbookPath)
     this.showWhenBlocks = parseShowWhenBlocks(this.runbookPath)
+    const showWhens = parseShowWhens(this.runbookPath)
+    this.showWhens = showWhens.spans
+    this.showWhenErrors = showWhens.errors
     this.inputsIds = new Map(
       this.validator.getComponents().map((block) => [block.id, inputsIdsOf(block)]),
     )
@@ -505,6 +519,12 @@ export class TestExecutor {
     if (unknown.length > 0) {
       result.status = "failed"
       result.error = unknownBlocksError(unknown)
+      result.duration = Date.now() - start
+      return result
+    }
+    if (this.showWhenErrors.length > 0) {
+      result.status = "failed"
+      result.error = this.showWhenErrors.join(" ")
       result.duration = Date.now() - start
       return result
     }
@@ -683,9 +703,9 @@ export class TestExecutor {
     return this.runDeps.get(blockId) ?? []
   }
 
-  /** The auth block block `blockId` references, if any. */
-  getAuthDependency(blockId: string): AuthDependency | undefined {
-    return this.authDeps.get(blockId)
+  /** The auth blocks block `blockId` references, as parseAuthDependencies orders them. */
+  getAuthDependencies(blockId: string): readonly AuthDependency[] {
+    return this.authDeps.get(blockId) ?? []
   }
 
   /** The configuration error the app would show in place of block `blockId`, or "". */
@@ -773,13 +793,12 @@ export class TestExecutor {
     if (!block) return []
     const reasons: string[] = []
 
-    const authDep = this.authDeps.get(blockId)
-    if (authDep) {
-      const state = this.blockStates.get(authDep.authBlockId)
+    for (const { authBlockId } of this.getAuthDependencies(blockId)) {
+      const state = this.blockStates.get(authBlockId)
       if (state === undefined) {
-        reasons.push(`Auth block "${authDep.authBlockId}" hasn't run yet`)
+        reasons.push(`Auth block "${authBlockId}" hasn't run yet`)
       } else if (state === "skipped") {
-        reasons.push(`Auth block "${authDep.authBlockId}" was skipped or found no credentials`)
+        reasons.push(`Auth block "${authBlockId}" was skipped or found no credentials`)
       }
     }
 
@@ -947,7 +966,9 @@ export class TestExecutor {
       const dependsOn = (this.runDeps.get(block.id) ?? []).some(
         (id) => normalizeBlockId(id) === target,
       )
-      const authBlock = this.authDeps.get(block.id)?.authBlockId === blockId
+      const authBlock = this.getAuthDependencies(block.id).some(
+        (dep) => dep.authBlockId === blockId,
+      )
       if (outputs.size === 0 && !dependsOn && !authBlock) continue
       result.push({
         block: block.id,
@@ -1026,17 +1047,18 @@ export class TestExecutor {
       return hiddenResult
     }
 
-    // 4. Check auth dependencies. A block whose auth block hasn't run, or was
-    // skipped, is blocked, which is what an `expect: blocked` step asserts.
-    // `expect: skip` skips the block whatever state its auth block is in.
-    if (step.expect !== "skip" && this.authDeps.has(block.id)) {
-      const authDep = this.authDeps.get(block.id)!
-      const authState = this.blockStates.get(authDep.authBlockId)
+    // 4. Check auth dependencies. A block with an auth block that hasn't run,
+    // or was skipped, is blocked, which is what an `expect: blocked` step
+    // asserts. `expect: skip` skips the block whatever state its auth blocks
+    // are in.
+    const authDeps = step.expect === "skip" ? [] : this.getAuthDependencies(block.id)
+    for (const { authBlockId } of authDeps) {
+      const authState = this.blockStates.get(authBlockId)
 
       if (authState === undefined) {
         result.passed = step.expect === "blocked"
         result.actualStatus = "blocked"
-        result.error = `Block depends on "${authDep.authBlockId}" which hasn't run yet`
+        result.error = `Block depends on "${authBlockId}" which hasn't run yet`
         result.duration = Date.now() - start
         return result
       }
@@ -1044,7 +1066,7 @@ export class TestExecutor {
       if (authState === "skipped") {
         result.passed = step.expect === "blocked"
         result.actualStatus = "blocked"
-        result.error = `Block depends on "${authDep.authBlockId}" which was skipped`
+        result.error = `Block depends on "${authBlockId}" which was skipped`
         result.duration = Date.now() - start
         return result
       }
@@ -1074,8 +1096,9 @@ export class TestExecutor {
   }
 
   /**
-   * The step's result when `showWhenBlock` decides it: the block is hidden,
-   * or the step expects it to be and it isn't. Null when the block runs.
+   * The step's result when `showWhenBlock` or a <ShowWhen> around the block
+   * decides it: the block is hidden, or the step expects it to be and it
+   * isn't. Null when the block runs.
    */
   private showWhenBlockResult(
     block: ParsedComponent,
@@ -1086,10 +1109,12 @@ export class TestExecutor {
     if (step.expect === "skip") return null
     const condition = this.showWhenBlocks.get(block.id) ?? null
     const latest = condition ? this.scriptResults.get(normalizeBlockId(condition.id)) : undefined
-    const shown = showWhenBlockHolds(condition, latest)
+    const why =
+      condition && !showWhenBlockHolds(condition, latest)
+        ? `it shows only when ${describeShowWhenBlock(condition)}, and "${condition.id}" ${latest ? `ended in ${latest}` : "hasn't run"}`
+        : this.hiddenByShowWhen(block)
 
-    if (!shown && condition) {
-      const why = `it shows only when ${describeShowWhenBlock(condition)}, and "${condition.id}" ${latest ? `ended in ${latest}` : "hasn't run"}`
+    if (why) {
       result.actualStatus = "hidden"
       result.passed = implicit || step.expect === "hidden"
       if (!result.passed) result.error = `Block is hidden: ${why}`
@@ -1104,8 +1129,34 @@ export class TestExecutor {
       result.passed = false
       result.error = condition
         ? `Expected block to be hidden, but "${condition.id}" ended in ${latest}`
-        : "Expected block to be hidden, but it has no showWhenBlock"
+        : this.showWhensAround(block).length > 0
+          ? "Expected block to be hidden, but every <ShowWhen> around it shows it"
+          : "Expected block to be hidden, but it has no showWhenBlock and is in no <ShowWhen>"
       return result
+    }
+    return null
+  }
+
+  /** The <ShowWhen> blocks the block is in, outermost first. */
+  private showWhensAround(block: ParsedComponent): ShowWhenSpan[] {
+    return this.showWhens.filter((span) => span.start < block.index && block.index < span.end)
+  }
+
+  /** Why a <ShowWhen> around the block hides it, or null while every one shows it. */
+  private hiddenByShowWhen(block: ParsedComponent): string | null {
+    const around = this.showWhensAround(block)
+    if (around.length === 0) return null
+    const outputs = this.templateOutputs()
+    const shownOutputs = this.templateOutputs(maskOutputs)
+    for (const { condition } of around) {
+      const key = normalizeBlockId(condition.blockId)
+      const value = outputs[key]?.[condition.output]
+      if (showWhenOutputHolds(condition, value)) continue
+      const actual =
+        value === undefined
+          ? `${condition.blockId} hasn't output ${condition.output}`
+          : `it is "${shownOutputs[key]?.[condition.output]}"`
+      return `it is in a <ShowWhen> that shows only when ${describeShowWhenOutput(condition)}, and ${actual}`
     }
     return null
   }
@@ -1411,15 +1462,10 @@ export class TestExecutor {
       if (this.activeWorkTreePath) env["REPO_FILES"] = this.activeWorkTreePath
       for (const { envVar, path: logFile } of [scriptLog, ...levelLogs]) env[envVar] = logFile
 
-      // Inject auth block credentials if this block has an auth dependency
-      if (this.authDeps.has(foundExec.componentId)) {
-        const authDep = this.authDeps.get(foundExec.componentId)!
-        const creds = this.authBlockCredentials.get(authDep.authBlockId)
-        if (creds) {
-          for (const [k, v] of Object.entries(creds)) {
-            env[k] = v
-          }
-        }
+      // The credentials of each auth block the block references, merged in
+      // the app's order
+      for (const { authBlockId } of this.getAuthDependencies(foundExec.componentId)) {
+        Object.assign(env, this.authBlockCredentials.get(authBlockId))
       }
 
       // Then the block's env, as data, as in the app
@@ -2237,6 +2283,15 @@ export class TestExecutor {
     const prefix = step.env_prefix ?? ""
     const creds: Record<string, string> = {}
 
+    const cloud = stringProp(block.props, "cloud")
+    if (cloud && !isAzureCloud(cloud)) {
+      result.passed = this.matchesExpectedStatus(step.expect, "fail")
+      result.actualStatus = "fail"
+      result.error = `cloud must be one of ${AZURE_CLOUDS.join(", ")}`
+      result.duration = Date.now() - start
+      return result
+    }
+
     const sp =
       this.findAzureServicePrincipal(prefix) ?? (prefix ? this.findAzureServicePrincipal("") : null)
     const cliDir = sp ? null : this.resolveAzureCliDir()
@@ -2290,6 +2345,7 @@ export class TestExecutor {
       creds["ARM_SUBSCRIPTION_ID"] = subscriptionId
       creds["AZURE_SUBSCRIPTION_ID"] = subscriptionId
     }
+    if (cloud) creds["ARM_ENVIRONMENT"] = cloud
 
     this.authBlockCredentials.set(block.id, creds)
 
@@ -2472,7 +2528,7 @@ export class TestExecutor {
     if (url.protocol !== "https:") return process.env
     const host = url.host.toLowerCase()
 
-    const authId = stringProp(block.props, "gitAuthId") || stringProp(block.props, "githubAuthId")
+    const authId = this.getAuthDependencies(block.id)[0]?.authBlockId
     const provider: GitProvider | undefined =
       (authId ? this.gitAuthTokens.get(authId)?.provider : undefined) ??
       (host === "gitlab.com" ? "gitlab" : isGitHubHost(host) ? "github" : undefined)

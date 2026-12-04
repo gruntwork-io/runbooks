@@ -119,7 +119,12 @@ const SavedPullRequestSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("none") }),
   z.object({
     status: z.literal("created"),
-    result: z.object({ prUrl: z.string(), prNumber: z.number(), branchName: z.string() }),
+    result: z.object({
+      prUrl: z.string(),
+      prNumber: z.number(),
+      branchName: z.string(),
+      alreadyOpen: z.boolean().optional(),
+    }),
     /** What the main process registered as the block's outputs for it */
     outputs: z.record(z.string(), z.string()),
   }),
@@ -269,7 +274,7 @@ const GoogleSignInSchema = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("block"), blockId: z.string() }),
   z.object({ kind: z.literal("key-file"), keyPath: z.string() }),
-  z.object({ kind: z.literal("gcloud"), configuration: z.string() }),
+  z.object({ kind: z.literal("gcloud"), configuration: z.string().optional() }),
 ])
 
 export type GoogleSignIn = z.infer<typeof GoogleSignInSchema>

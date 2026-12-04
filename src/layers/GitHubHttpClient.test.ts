@@ -261,6 +261,56 @@ describe("GitHubHttpClient pull requests", () => {
     ])
   })
 
+  describe("findOpenPullRequest", () => {
+    const lookup = { owner: "o", repo: "r", baseBranch: "main", headBranch: "feat" }
+    const pull = (over: Record<string, unknown> = {}) => ({
+      html_url: "https://github.com/o/r/pull/20",
+      number: 20,
+      state: "open",
+      head: { ref: "feat", repo: { id: 1 } },
+      base: { ref: "main", repo: { id: 1 } },
+      ...over,
+    })
+    const find = () =>
+      Effect.runPromise(
+        withClient(Effect.flatMap(GitHubClient, (c) => c.findOpenPullRequest("ghp_test", lookup))),
+      )
+
+    it("asks for open PRs from owner:branch into the base, and returns the match", async () => {
+      const urls: string[] = []
+      mockFetch((url) => {
+        urls.push(url)
+        return json([pull()])
+      })
+
+      expect(await find()).toEqual({
+        url: "https://github.com/o/r/pull/20",
+        number: 20,
+        branch: "feat",
+      })
+      expect(urls).toEqual([
+        "https://api.github.com/repos/o/r/pulls?head=o%3Afeat&base=main&state=open",
+      ])
+    })
+
+    it("skips a PR from a fork's branch of the same name, and one whose fork was deleted", async () => {
+      mockFetch(() =>
+        json([
+          pull({ head: { ref: "feat", repo: { id: 2 } } }),
+          pull({ head: { ref: "feat", repo: null } }),
+        ]),
+      )
+      expect(await find()).toBeUndefined()
+    })
+
+    it("skips a closed PR, and one into another base", async () => {
+      mockFetch(() =>
+        json([pull({ state: "closed" }), pull({ base: { ref: "develop", repo: { id: 1 } } })]),
+      )
+      expect(await find()).toBeUndefined()
+    })
+  })
+
   it("addLabels POSTs the labels to the PR's issue", async () => {
     const calls: Array<{ url: string; method?: string | undefined; body?: unknown }> = []
     mockFetch((url, init) => {
@@ -340,13 +390,13 @@ describe("GitHubHttpClient OAuth device flow", () => {
   it("reports slow_down with GitHub's new interval instead of plain pending", async () => {
     mockFetch(() => json({ error: "slow_down", interval: 10 }))
 
-    expect(await poll()).toEqual({ pending: true, slowDown: true, interval: 10 })
+    expect(await poll()).toEqual({ status: "slowDown", interval: 10 })
   })
 
   it("reports authorization_pending as plain pending", async () => {
     mockFetch(() => json({ error: "authorization_pending" }))
 
-    expect(await poll()).toEqual({ pending: true })
+    expect(await poll()).toEqual({ status: "pending" })
   })
 })
 
@@ -498,6 +548,13 @@ describe("GitHubHttpClient host routing", () => {
             bad,
           ),
         ),
+        runResult((c) =>
+          c.findOpenPullRequest(
+            "t",
+            { owner: "o", repo: "r", baseBranch: "main", headBranch: "f" },
+            bad,
+          ),
+        ),
         runResult((c) => c.addLabels("t", "o", "r", 1, ["bug"], bad)),
       ]
       for (const result of await Promise.all(attempts)) {
@@ -628,7 +685,7 @@ describe("GitHubHttpClient host routing", () => {
       )
       expect(start.verificationUri).toBe("https://ghes.example.com/login/device")
       const poll = await run((c) => c.pollOAuthToken("Iv1.ghes", "dc", "ghes.example.com:8443"))
-      expect(poll).toEqual({ token: "gho_new" })
+      expect(poll).toEqual({ status: "complete", token: "gho_new" })
       expect(calls.map((c) => [c.method, c.url])).toEqual([
         ["POST", "https://ghes.example.com:8443/login/device/code"],
         ["POST", "https://ghes.example.com:8443/login/oauth/access_token"],
@@ -643,7 +700,7 @@ describe("GitHubHttpClient host routing", () => {
       )
       await run((c) => c.startOAuthDeviceFlow("Iv1.ghec", ["repo"], "acme.ghe.com"))
       const poll = await run((c) => c.pollOAuthToken("Iv1.ghec", "dc", "acme.ghe.com"))
-      expect(poll).toEqual({ pending: true })
+      expect(poll).toEqual({ status: "pending" })
       expect(calls.map((c) => c.url)).toEqual([
         "https://acme.ghe.com/login/device/code",
         "https://acme.ghe.com/login/oauth/access_token",

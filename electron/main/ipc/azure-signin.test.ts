@@ -49,6 +49,7 @@ interface FakeAz {
   mfaTenants?: string[]
   /** Tenants that refuse this account outright. */
   refusingTenants?: string[]
+  cloudName?: string
 }
 
 const tenantArg = (args: string[]) =>
@@ -86,6 +87,8 @@ function respond(args: string[]): SpawnResponse {
       : out("ERROR: Please run 'az login' to setup account.", "stderr", 1)
   }
   if (cmd.startsWith("account set")) return out("")
+  if (cmd.startsWith("cloud set")) return out("")
+  if (cmd.startsWith("cloud show")) return out(az.cloudName ?? "AzureCloud")
   if (cmd.startsWith("account get-access-token")) {
     const tenant = tenantArg(args)
     if (tenant && az.mfaTenants?.includes(tenant)) {
@@ -260,7 +263,7 @@ describe("tenant and subscription choice", () => {
     })
     expect(sessionEnv().ARM_TENANT_ID).toBeUndefined()
     expect(result.env.ARM_TENANT_ID).toBeUndefined()
-    const set = spawner.calls.find((call) => call.args[1] === "set")!
+    const set = spawner.calls.find((call) => call.args[0] === "account" && call.args[1] === "set")!
     expect(set.args).toEqual(expect.arrayContaining(["--subscription", "sub-1"]))
   })
 
@@ -416,6 +419,57 @@ describe("device code", () => {
   })
 })
 
+describe("cloud", () => {
+  it("points the block's dir at Azure Government before az login, and tells Terraform", async () => {
+    const started = await handleLoginStart({
+      blockId: "gov",
+      deviceCode: true,
+      cloud: "usgovernment",
+    })
+    let polled = await handleLoginPoll({ flowId: started.flowId! })
+    for (let i = 0; polled.status === "pending" && i < 50; i++) {
+      await Bun.sleep(5)
+      polled = await handleLoginPoll({ flowId: started.flowId! })
+    }
+    const result = authenticated(polled)
+    expect(spawner.calls[0]!.args.slice(0, 4)).toEqual([
+      "cloud",
+      "set",
+      "--name",
+      "AzureUSGovernment",
+    ])
+    expect(spawner.calls[0]!.env!.AZURE_CONFIG_DIR).toBe(result.configDir)
+    expect(spawner.calls[1]!.args[0]).toBe("login")
+    expect(result.env.ARM_ENVIRONMENT).toBe("usgovernment")
+    expect(sessionEnv().ARM_ENVIRONMENT).toBe("usgovernment")
+  })
+
+  it("signs in to the public cloud without a cloud", async () => {
+    const result = authenticated(
+      await handleServicePrincipal({
+        blockId: "sp",
+        clientId: "app-id",
+        tenantId: GUEST_TENANT,
+        clientSecret: "s3cret",
+      }),
+    )
+    expect(spawner.calls.some((call) => call.args[0] === "cloud")).toBe(false)
+    expect(result.env.ARM_ENVIRONMENT).toBe("public")
+  })
+
+  it("refuses a cloud it doesn't know without running az", async () => {
+    const result = await handleServicePrincipal({
+      blockId: "sp",
+      clientId: "app-id",
+      tenantId: GUEST_TENANT,
+      clientSecret: "s3cret",
+      cloud: "china" as never,
+    })
+    expect(result).toMatchObject({ status: "failed" })
+    expect(spawner.calls).toHaveLength(0)
+  })
+})
+
 describe("detection", () => {
   it("reports an environment service principal from its names, without signing in", async () => {
     processEnv = {
@@ -534,6 +588,26 @@ describe("signing in with the user's own az login", () => {
       expect(azArgs().indexOf("account list --refresh")).toBeLessThan(
         azArgs().indexOf("account list --all"),
       )
+    })
+  })
+
+  it("points the copy at the block's cloud before reading it", async () => {
+    await withUserAzureDir(async () => {
+      const result = authenticated(
+        await handleConfirmDetected({ blockId: "cli", source: "cli", cloud: "usgovernment" }),
+      )
+      expect(azArgs()[0]).toBe("cloud set --name")
+      expect(spawner.calls[0]!.args).toContain("AzureUSGovernment")
+      expect(spawner.calls[0]!.env!.AZURE_CONFIG_DIR).toBe(result.configDir)
+    })
+  })
+
+  it("without a cloud, keeps the copy's cloud and tells Terraform which it is", async () => {
+    az.cloudName = "AzureUSGovernment"
+    await withUserAzureDir(async () => {
+      const result = authenticated(await handleConfirmDetected({ blockId: "cli", source: "cli" }))
+      expect(azArgs()).not.toContain("cloud set --name")
+      expect(result.env.ARM_ENVIRONMENT).toBe("usgovernment")
     })
   })
 
@@ -845,6 +919,58 @@ describe("changing tenant", () => {
     )
     expect(guest.configDir).toBe(home.configDir)
     expect(guest.env.AZURE_EXTENSION_DIR).toBe(`${home.configDir}/cliextensions`)
+  })
+
+  it("lists subscriptions created since the block signed in", async () => {
+    twoTenants()
+    const home = await signedInTo("lz", HOME_TENANT, "sub-home")
+    az.refreshed = [
+      ...az.accounts,
+      { id: "sub-new", name: "Created since sign-in", tenantId: GUEST_TENANT },
+    ]
+    const picker = await handleChangeTenant({
+      blockId: "lz",
+      configDir: home.configDir,
+      authType: "cli",
+      tenantId: HOME_TENANT,
+    })
+    if (picker.status !== "select_context") throw new Error(`got ${JSON.stringify(picker)}`)
+    expect(picker.subscriptions.map((s) => s.id)).toContain("sub-new")
+    const refresh = spawner.calls.find((call) => call.args.includes("--refresh"))!
+    expect(refresh.env!.AZURE_CONFIG_DIR).toBe(home.configDir)
+  })
+
+  it("keeps the block's cloud after a runbook switch forgot its sign-in", async () => {
+    twoTenants()
+    az.cloudName = "AzureUSGovernment"
+    const started = await handleLoginStart({
+      blockId: "gov",
+      deviceCode: false,
+      cloud: "usgovernment",
+    })
+    await settle(() => handleLoginPoll({ flowId: started.flowId! }))
+    const home = authenticated(
+      await handleSelectContext({
+        blockId: "gov",
+        tenantId: HOME_TENANT,
+        subscriptionId: "sub-home",
+      }),
+    )
+    resetAzureSignIns()
+    await handleChangeTenant({
+      blockId: "gov",
+      configDir: home.configDir,
+      authType: "cli",
+      tenantId: HOME_TENANT,
+    })
+    const guest = authenticated(
+      await handleSelectContext({
+        blockId: "gov",
+        tenantId: GUEST_TENANT,
+        subscriptionId: "sub-1",
+      }),
+    )
+    expect(guest.env.ARM_ENVIRONMENT).toBe("usgovernment")
   })
 
   it("refuses a service principal, and a dir main didn't create", async () => {

@@ -6,7 +6,10 @@ import { useSessionHistory } from "@/contexts/useSessionHistory"
 import { sensitiveOutput, type OutputValues } from "@/lib/outputValues"
 import { parseSavedAzureAuth, type SavedAzureAuth } from "@/lib/sessionHistory"
 import { signInHint } from "@/components/mdx/_shared/lib/signInHint"
-import type { AzureSignInResultIpc } from "../../../../../../electron/shared/channels.ts"
+import type {
+  AzureCloudIpc,
+  AzureSignInResultIpc,
+} from "../../../../../../electron/shared/channels.ts"
 import { AZURE_SECRET_ENV_VARS } from "../../../../../../src/domain/azure/env.ts"
 import type {
   AzureAuthMethod,
@@ -24,6 +27,9 @@ import { detectionPlan, resolveDefaultAuthMethod } from "../utils"
 
 interface UseAzureAuthOptions {
   id: string
+  cloud?: AzureCloudIpc | undefined
+  /** No detection while true: the block's cloud isn't known yet, or is invalid. */
+  held?: boolean
   tenantId?: string | undefined
   subscriptionId?: string | undefined
   requiredRoles?: AzureRequiredRole[] | undefined
@@ -67,6 +73,8 @@ function outputsFor(env: Record<string, string>, info: AzureSignInInfo): OutputV
 
 export function useAzureAuth({
   id,
+  cloud,
+  held = false,
   tenantId,
   subscriptionId,
   requiredRoles,
@@ -144,6 +152,7 @@ export function useAzureAuth({
   )
 
   const roles = requiredRoles && requiredRoles.length > 0 ? { requiredRoles } : {}
+  const cloudParam = cloud ? { cloud } : {}
   const pins = {
     ...(tenantId ? { tenantId } : {}),
     ...(subscriptionId ? { subscriptionId } : {}),
@@ -263,6 +272,7 @@ export function useAzureAuth({
         tenantId: tenantId ?? saved.tenantId,
         ...(pinnedSubscription ? { subscriptionId: pinnedSubscription } : {}),
         ...roles,
+        ...cloudParam,
         principalObjectId: saved.principal.objectId,
       })
     } catch {
@@ -327,7 +337,7 @@ export function useAzureAuth({
 
   const planKey = JSON.stringify(plan)
   useEffect(() => {
-    if (!sessionReady || detectionAttempt < 0) return
+    if (!sessionReady || detectionAttempt < 0 || held) return
     const steps = JSON.parse(planKey) as typeof plan
     if (steps.length === 0) return
     let cancelled = false
@@ -338,6 +348,7 @@ export function useAzureAuth({
           const data = await api.invoke("azure:detect", {
             ...(step.prefix !== undefined ? { prefix: step.prefix } : {}),
             sources: [step.source],
+            ...(cloud ? { cloud } : {}),
           })
           if (cancelled) return
           if (data.cliMissing) setCliMissing(true)
@@ -381,7 +392,7 @@ export function useAzureAuth({
     return () => {
       cancelled = true
     }
-  }, [api, sessionReady, planKey, detectionAttempt])
+  }, [api, sessionReady, planKey, detectionAttempt, cloud, held])
 
   function handleConfirmDetected() {
     if (!detected) return
@@ -393,6 +404,7 @@ export function useAzureAuth({
         source,
         ...(prefix ? { prefix } : {}),
         ...pins,
+        ...cloudParam,
       }),
     ).then(() => setDetectionStatus("done"))
   }
@@ -425,6 +437,7 @@ export function useAzureAuth({
         blockId: id,
         deviceCode: useDeviceCode,
         ...tenantPin,
+        ...cloudParam,
       })
       if (flowRef.current !== flow) return
       const flowId = started.flowId
@@ -481,6 +494,7 @@ export function useAzureAuth({
         ...(useCertificate ? { certificatePath: certificatePath.trim() } : { clientSecret }),
         ...(subscriptionId ? { subscriptionId } : {}),
         ...roles,
+        ...cloudParam,
       }),
     ).then(() => setClientSecret(""))
   }

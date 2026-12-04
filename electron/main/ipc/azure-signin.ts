@@ -10,6 +10,7 @@ import {
   userAzureExtensionDir,
 } from "./azure-config-dirs.ts"
 import {
+  activeCloud,
   checkRequiredRoles,
   detectEnvServicePrincipal,
   interactiveLoginArgs,
@@ -22,6 +23,7 @@ import {
   principalFor,
   refreshSubscriptions,
   resolveContextOptions,
+  setCloud,
   setSubscription,
   tenantDefaultAccount,
   showAccount,
@@ -29,6 +31,7 @@ import {
   type RequiredRole,
 } from "../../../src/domain/azure/auth.ts"
 import { azFailure, spawnAz, type AzContext } from "../../../src/domain/azure/cli.ts"
+import { AZURE_CLOUDS, isAzureCloud, type AzureCloud } from "../../../src/domain/azure/cloud.ts"
 import { azureSessionEnv, type AzureAuthType } from "../../../src/domain/azure/env.ts"
 import { ENV_PREFIX_PATTERN } from "../../../src/domain/env-prefix.ts"
 import { redactSecrets, registerSecret } from "../../../src/domain/vcs/redact.ts"
@@ -66,6 +69,8 @@ const SUPERSEDED: Result = { status: "failed", error: "This sign-in was cancelle
 
 interface BlockSignIn {
   readonly ctx: AzContext
+  /** Undefined for a detected az login in a cloud Runbooks doesn't support. */
+  readonly cloud: AzureCloud | undefined
   readonly authType: AzureAuthType
   readonly clientId?: string | undefined
   readonly clientSecret?: string | undefined
@@ -279,13 +284,23 @@ const invalidPrefix = (prefix: string | undefined) =>
     ? `Invalid env prefix "${prefix}": must match ${ENV_PREFIX_PATTERN}`
     : undefined
 
+const invalidCloud = (cloud: unknown) =>
+  cloud !== undefined && !isAzureCloud(cloud)
+    ? `Invalid Azure cloud ${JSON.stringify(cloud)}: must be one of ${AZURE_CLOUDS.join(", ")}`
+    : undefined
+
 const DETECT_KEY = " detect"
 
-async function detectCliSignIn() {
+/**
+ * A block without `cloud` takes your az login in whichever cloud it's in; a
+ * block with one finds only a sign-in to that cloud.
+ */
+async function detectCliSignIn(cloud: AzureCloud | undefined) {
   if (!hasUserAzureSignIn()) return undefined
   const dir = copyUserConfigDir(DETECT_KEY)
   try {
     const ctx: AzContext = { configDir: dir }
+    if (cloud) await runtime.runPromise(setCloud(ctx, cloud))
     const account = await runtime.runPromise(showAccount(ctx))
     if (!account) return undefined
     const principal = await runtime.runPromise(principalFor(ctx))
@@ -306,15 +321,16 @@ async function detectCliSignIn() {
 export async function handleDetect(params: {
   prefix?: string
   sources: AzureDetectionSourceIpc[]
+  cloud?: AzureCloud
 }) {
-  const prefixError = invalidPrefix(params.prefix)
-  if (prefixError) return { found: false, error: prefixError }
+  const paramError = invalidPrefix(params.prefix) ?? invalidCloud(params.cloud)
+  if (paramError) return { found: false, error: paramError }
 
   let lastError: string | undefined
   for (const source of params.sources) {
     try {
       if (source === "cli") {
-        const found = await detectCliSignIn()
+        const found = await detectCliSignIn(params.cloud)
         if (found) return found
         continue
       }
@@ -338,16 +354,17 @@ export async function handleDetect(params: {
 }
 
 /**
- * The copy of the user's az login lists the subscriptions az saw when it last
- * fetched them, which leaves out any created since. Fetch them again; when
- * that fails, sign in with the list as it is.
+ * A config dir lists the subscriptions az saw when it last fetched them, which
+ * leaves out any created since: in a copy of the user's az login, or in a
+ * block's dir when its tenant is changed. Fetch them again; when that fails,
+ * go on with the list as it is.
  */
-async function refreshCopiedSubscriptions(ctx: AzContext): Promise<void> {
+async function refreshSubscriptionList(ctx: AzContext): Promise<void> {
   try {
     await runtime.runPromise(refreshSubscriptions(ctx))
   } catch (err) {
     log.warn(
-      `Couldn't refresh the Azure subscriptions in ${ctx.configDir}; using the list copied from the az login: ${toErrorMessage(err)}`,
+      `Couldn't refresh the Azure subscriptions in ${ctx.configDir}; using the list az has: ${toErrorMessage(err)}`,
     )
   }
 }
@@ -357,10 +374,11 @@ export async function handleConfirmDetected(
     blockId: string
     source: AzureDetectionSourceIpc
     prefix?: string
+    cloud?: AzureCloud
   },
 ): Promise<Result> {
-  const prefixError = invalidPrefix(params.prefix)
-  if (prefixError) return { status: "failed", error: prefixError }
+  const paramError = invalidPrefix(params.prefix) ?? invalidCloud(params.cloud)
+  if (paramError) return { status: "failed", error: paramError }
   const at = newAttempt(params.blockId)
 
   if (params.source === "cli") {
@@ -372,8 +390,10 @@ export async function handleConfirmDetected(
     }
     const ctx: AzContext = { configDir: dir, extensionDir: userAzureExtensionDir() }
     return signInOrRelease(at, dir, async () => {
-      await refreshCopiedSubscriptions(ctx)
-      return finishSignIn(at, { ctx, authType: "cli" }, params)
+      const cloud = params.cloud ?? (await runtime.runPromise(activeCloud(ctx)))
+      if (params.cloud) await runtime.runPromise(setCloud(ctx, params.cloud))
+      await refreshSubscriptionList(ctx)
+      return finishSignIn(at, { ctx, cloud, authType: "cli" }, params)
     })
   }
 
@@ -384,7 +404,7 @@ export async function handleConfirmDetected(
     return { status: "failed", error: "No service principal found in the environment any more" }
   }
   const subscriptionId = params.subscriptionId ?? sp.subscriptionId
-  return signInServicePrincipal(at, sp, {
+  return signInServicePrincipal(at, params.cloud, sp, {
     ...params,
     ...(subscriptionId ? { subscriptionId } : {}),
   })
@@ -399,6 +419,7 @@ interface ServicePrincipalInput {
 
 async function signInServicePrincipal(
   at: Attempt,
+  cloud: AzureCloud | undefined,
   creds: ServicePrincipalInput,
   pins: AzureSignInPinsIpc,
 ): Promise<Result> {
@@ -406,11 +427,14 @@ async function signInServicePrincipal(
   const dir = createConfigDir(at.blockId)
   const ctx: AzContext = { configDir: dir }
   return signInOrRelease(at, dir, async () => {
+    if (cloud) await runtime.runPromise(setCloud(ctx, cloud))
     await runtime.runPromise(loginServicePrincipal(ctx, creds))
     return finishSignIn(
       at,
       {
         ctx,
+        // A new config dir starts in the public cloud
+        cloud: cloud ?? "public",
         authType: "service_principal",
         clientId: creds.clientId,
         clientSecret: creds.clientSecret,
@@ -428,6 +452,7 @@ export async function handleServicePrincipal(
     tenantId: string
     clientSecret?: string
     certificatePath?: string
+    cloud?: AzureCloud
   },
 ): Promise<Result> {
   const clientId = params.clientId?.trim()
@@ -435,8 +460,11 @@ export async function handleServicePrincipal(
   if (!clientId || !tenantId) {
     return { status: "failed", error: "A client ID and a tenant ID are required" }
   }
+  const cloudError = invalidCloud(params.cloud)
+  if (cloudError) return { status: "failed", error: cloudError }
   return signInServicePrincipal(
     newAttempt(params.blockId),
+    params.cloud,
     {
       clientId,
       tenantId,
@@ -461,6 +489,7 @@ interface LoginFlow {
   readonly id: string
   readonly at: Attempt
   readonly dir: string
+  readonly cloud: AzureCloud | undefined
   readonly tenantSignIn?: TenantSignIn | undefined
   readonly authType: AzureAuthType
   readonly startedAt: number
@@ -494,11 +523,15 @@ export async function handleLoginStart(params: {
   blockId: string
   deviceCode: boolean
   tenantId?: string
+  cloud?: AzureCloud
 }): Promise<LoginStart> {
+  const cloudError = invalidCloud(params.cloud)
+  if (cloudError) return { error: cloudError }
   const at = newAttempt(params.blockId)
   const dir = createConfigDir(params.blockId)
   let process: SpawnedProcess
   try {
+    if (params.cloud) await runtime.runPromise(setCloud({ configDir: dir }, params.cloud))
     process = await runtime.runPromise(
       spawnAz(
         { configDir: dir },
@@ -509,7 +542,16 @@ export async function handleLoginStart(params: {
     abandonConfigDir(params.blockId, dir)
     return startError(err)
   }
-  return { flowId: watchFlow(at, dir, params.deviceCode ? "device_code" : "cli", process) }
+  return {
+    flowId: watchFlow(
+      at,
+      dir,
+      // A new config dir starts in the public cloud
+      params.cloud ?? "public",
+      params.deviceCode ? "device_code" : "cli",
+      process,
+    ),
+  }
 }
 
 /**
@@ -542,12 +584,15 @@ export async function handleTenantLoginStart(params: {
     choice: { tenantId: params.tenantId, subscriptionId: params.subscriptionId },
     ...(previous && !previous.tenantLevel ? { previousSubscriptionId: previous.id } : {}),
   }
-  return { flowId: watchFlow(at, ctx.configDir, signIn.authType, process, tenantSignIn) }
+  return {
+    flowId: watchFlow(at, ctx.configDir, signIn.cloud, signIn.authType, process, tenantSignIn),
+  }
 }
 
 function watchFlow(
   at: Attempt,
   dir: string,
+  cloud: AzureCloud | undefined,
   authType: AzureAuthType,
   process: SpawnedProcess,
   tenantSignIn?: TenantSignIn,
@@ -556,6 +601,7 @@ function watchFlow(
     id: `azure-login-${++nextFlowId}`,
     at,
     dir,
+    cloud,
     ...(tenantSignIn ? { tenantSignIn } : {}),
     authType,
     startedAt: Date.now(),
@@ -639,7 +685,11 @@ export async function handleLoginPoll(
       flow.result = finishTenantSignIn(flow, flow.tenantSignIn, params)
     } else {
       flow.result = signInOrRelease(flow.at, flow.dir, () =>
-        finishSignIn(flow.at, { ctx: { configDir: flow.dir }, authType: flow.authType }, params),
+        finishSignIn(
+          flow.at,
+          { ctx: { configDir: flow.dir }, cloud: flow.cloud, authType: flow.authType },
+          params,
+        ),
       )
     }
     void flow.result.finally(() => flows.delete(flow.id))
@@ -696,24 +746,30 @@ export async function handleChangeTenant(params: {
     }
   }
   let signIn = signInsByBlock.get(params.blockId)
-  if (signIn?.ctx.configDir !== params.configDir) {
-    // A sign-in from before a runbook switch, which forgets the block's
-    // sign-in but leaves its dir.
-    if (!adoptConfigDir(params.blockId, params.configDir)) {
-      return { status: "failed", error: "This sign-in ended when Runbooks quit. Sign in again." }
-    }
-    const extensionDir =
-      params.extensionDir && params.extensionDir !== `${params.configDir}/cliextensions`
-        ? params.extensionDir
-        : undefined
-    signIn = {
-      ctx: { configDir: params.configDir, ...(extensionDir ? { extensionDir } : {}) },
-      authType: params.authType,
-    }
-  }
-  signInsByBlock.set(params.blockId, signIn)
-  const { ctx } = signIn
   try {
+    if (signIn?.ctx.configDir !== params.configDir) {
+      // A sign-in from before a runbook switch, which forgets the block's
+      // sign-in but leaves its dir.
+      if (!adoptConfigDir(params.blockId, params.configDir)) {
+        return { status: "failed", error: "This sign-in ended when Runbooks quit. Sign in again." }
+      }
+      const extensionDir =
+        params.extensionDir && params.extensionDir !== `${params.configDir}/cliextensions`
+          ? params.extensionDir
+          : undefined
+      const ctx: AzContext = {
+        configDir: params.configDir,
+        ...(extensionDir ? { extensionDir } : {}),
+      }
+      signIn = {
+        ctx,
+        cloud: await runtime.runPromise(activeCloud(ctx)),
+        authType: params.authType,
+      }
+    }
+    signInsByBlock.set(params.blockId, signIn)
+    const { ctx } = signIn
+    await refreshSubscriptionList(ctx)
     const [accounts, tenants] = await Promise.all([
       runtime.runPromise(listAccounts(ctx)),
       runtime.runPromise(listTenants(ctx)),

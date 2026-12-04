@@ -47,6 +47,8 @@ export interface AzureAuthProps {
   id: string
   title?: string
   description?: string
+  /** `public` or `usgovernment`, or a template that resolves to one */
+  cloud?: string
   tenantId?: string
   subscriptionId?: string
   requiredRoles?: AzureRequiredRoleIpc[]
