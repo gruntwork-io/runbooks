@@ -847,6 +847,36 @@ describe("resuming a session", () => {
     ])
   })
 
+  it("says an older version saved the runs of a session saved before log lines had a time, not that they could not be decrypted", async () => {
+    const on = machine(FORM_AND_DEPLOY)
+    await start(on, fillAndDeploy)
+    // As Runbooks saved a run before each log line took `at`: version 1.
+    let untimed = 0
+    for (const row of on.database.events()) {
+      if (row.kind !== "run") continue
+      const json = Option.getOrThrow(testPlaintext(row.payload))
+      const without = json.replace(/,"at":"[^"]*"/g, "")
+      if (without !== json) untimed++
+      on.database.put({ ...row, version: 1, payload: testCiphertext(without) })
+    }
+    // The deploy's, which logged a line; the form's submit logged none.
+    expect(untimed).toBe(1)
+
+    const resumed = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        return { view: rb.view, form: yield* rb.block("form"), deploy: yield* rb.block("deploy") }
+      }),
+    )
+    expect(resumed.view.resumed?.problems).toEqual([
+      { _tag: "OlderVersion", version: 1, blocks: [blockId("form"), blockId("deploy")] },
+    ])
+    expect(valuesOf(resumed.form.fields).region).toEqual({ _tag: "Shown", value: "eu-west-1" })
+    expect(resumed.form.status).toEqual({ _tag: "Idle" })
+    expect(resumed.deploy.status).toEqual({ _tag: "Idle" })
+  })
+
   it("opens a session a newer version saved with nothing of it taken back", async () => {
     const on = machine(FORM_AND_DEPLOY)
     await start(on, fillAndDeploy)
