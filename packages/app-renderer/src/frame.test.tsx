@@ -1852,7 +1852,8 @@ describe("a task's default view", () => {
         {
           actions: ["run", "cancel", "reset"],
           labels: { run: "Clone", running: "Cloning", again: "Clone again" },
-          existingFolder: { path, origin: by },
+          // The tests' working folder is /work/s.
+          existingFolder: { path, inWorkingFolder: path.replace("/work/s/", ""), origin: by },
         },
       )
     const live = makeLiveStore()
@@ -1904,13 +1905,16 @@ describe("a task's default view", () => {
     ] as const) {
       const asked = askingAbout("person")
       const question = screen.getByRole("region", { name: "A folder already there" })
-      expect(question.querySelector("strong")?.textContent).toBe("The folder is already there")
-      expect(question.querySelector("code")?.textContent).toBe("/work/s/infra")
-      // What each answer does, in the block's word for its run.
+      // Today's: a warning icon, its title, and the folder in the session's working folder.
+      expect(question.querySelector("svg")).not.toBeNull()
+      expect(question.querySelector("strong")?.textContent).toBe("Local path already exists")
+      expect(question.querySelector("code")?.textContent).toBe("session/infra")
+      expect(question.querySelector("code")?.getAttribute("title")).toBe("/work/s/infra")
+      // Today's words, in the block's word for its run, and what Use existing does.
       for (const part of [
-        "Delete & Clone deletes it, and any changes made to its files are lost.",
-        "Use existing keeps it as it is, as the run's result.",
-        "Cancel leaves the folder and the block as they are.",
+        "The local path (session/infra) is not empty.",
+        "Delete it and clone? Any changes you've made to files in this directory will be lost.",
+        "Use existing keeps it as it is.",
       ])
         expect(question.textContent).toContain(part)
       expect(question.textContent).not.toContain("AI agent")
@@ -1962,7 +1966,7 @@ describe("a task's default view", () => {
     expect(
       screen.getByRole("region", { name: "A folder already there" }).querySelector("code")
         ?.textContent,
-    ).toBe("/work/s/other")
+    ).toBe("session/other")
     expect(offs()).toEqual([false, false, false])
     expect([...asked]).toEqual([
       'clone {"_tag":"RunBlock","existingFolder":{"choice":"delete","path":"/work/s/infra"}}',
@@ -2022,9 +2026,9 @@ describe("a task's default view", () => {
     askingAbout("agent")
     const question = screen.getByRole("region", { name: "A folder already there" })
     expect(Array.from(question.querySelectorAll("p"), (p) => p.textContent)).toEqual([
-      "The folder is already there",
+      "Local path already exists",
       "An AI agent asks to run this block. Delete & Clone or Use existing approves its run, which runs on this machine with your credentials. Cancel denies it.",
-      "/work/s/infra is already there. Delete & Clone deletes it, and any changes made to its files are lost. Use existing keeps it as it is, as the run's result. Cancel leaves the folder and the block as they are.",
+      "The local path (session/infra) is not empty. Delete it and clone? Any changes you've made to files in this directory will be lost. Use existing keeps it as it is.",
     ])
   })
 

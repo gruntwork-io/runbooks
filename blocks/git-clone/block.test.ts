@@ -1242,7 +1242,7 @@ describe("a clone", () => {
     )
     expect(asked.answer).toEqual({ _tag: "ExistingFolder", path: asked.path })
     expect(question).toEqual({
-      existingFolder: { path: asked.path, origin: "person" },
+      existingFolder: { path: asked.path, inWorkingFolder: "infra", origin: "person" },
       status: { _tag: "Idle" },
       actions: ["run", "cancel", "setValues", "confirmValues"],
     })
