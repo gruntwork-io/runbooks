@@ -579,7 +579,10 @@ const fieldViewFields = {
    * fields whose templates read it, which is an error on that value and on
    * each default that reads it, whichever field is read first. A typed
    * value that reads a field with an error stays as typed, as one that
-   * can't render does.
+   * can't render does. It is one line: each invisible character, tab and
+   * line break in it, the label, option, pattern or author's message it
+   * quotes among them, is written as its mark (`markedOneLine`), at most
+   * `MAX_MARKS` of them.
    */
   error: Schema.optionalKey(Schema.String),
   validations: Schema.Array(ValidationView),
