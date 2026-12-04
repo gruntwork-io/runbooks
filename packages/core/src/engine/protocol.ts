@@ -868,6 +868,17 @@ export const BlockSummary = Schema.Struct({
   existingFolder: Schema.optionalKey(ExistingFolder),
   actions: Schema.Array(BlockAction),
   /**
+   * Present while the block's own fields, empty or invalid, are all that
+   * keep it from running, or a form from being submitted: a RunBlock is
+   * refused `NeedsInput`, and would start were they filled. Absent while
+   * anything else holds it too: its status `Blocked`, a run going, or a
+   * task that stays done. It says what a done or failed task's status,
+   * which stays its run's, does not. A window offers the run's button, and
+   * its press shows the fields' errors and asks nothing, as today's
+   * Generate does. A hidden task keeps it, and shows no button.
+   */
+  runNeedsInput: Schema.optionalKey(Schema.Literal(true)),
+  /**
    * Present while the block is hidden: its `ShownView.hidden`, by its id,
    * so an agent or the test CLI reading one block knows it without the
    * document's places. A hidden task's actions lack `run`. No event
@@ -2574,9 +2585,11 @@ export const EngineEvent = Schema.Union([
    * it waits for runs, or an `exclusive` block, and can again once that
    * block ends; a task hidden or shown again loses or gains `run`, and one
    * an agent's run awaits approval for, or that asks what to do with an
-   * existing folder (`existingFolder`), gains `cancel`. A change that moves
-   * the status too comes as that `BlockStatusChanged` alone, after which
-   * the view has the actions.
+   * existing folder (`existingFolder`), gains `cancel`. It comes too when
+   * `BlockSummary.runNeedsInput` comes or goes while the actions stay, as
+   * a done task's whose field is empty once a block it waits for is not
+   * done. A change that moves the status too comes as that
+   * `BlockStatusChanged` alone, after which the view has the actions.
    */
   Schema.TaggedStruct("BlockActionsChanged", {
     block: BlockId,

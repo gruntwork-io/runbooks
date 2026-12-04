@@ -2195,8 +2195,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** Each done form's and credential block's outputs, as last published. */
   const published = new Map<number, ReadonlyMap<string, Held<string>>>()
   const statuses = new Map<number, BlockStatus>()
-  /** Each block's actions as of its status logged last, or its `BlockActionsChanged` since. */
-  const actionsLogged = new Map<number, ReadonlyArray<BlockAction>>()
+  /**
+   * Each block's actions, and whether only its fields hold its run (`runNeedsInput`), as of its
+   * status logged last, or its `BlockActionsChanged` since.
+   */
+  const actionsLogged = new Map<number, string>()
   const log = makeWindow(EVENT_LOG, options.firstSequence)
   /** The last event the session has logged, as a view's `sequence`: none while it has logged none. */
   const lastLogged = (): { readonly sequence?: number } =>
@@ -3537,13 +3540,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       if (status === undefined) return []
       const before = statuses.get(slot.index)
       const actions = actionsOf(slot, status)
-      const actionsBefore = actionsLogged.get(slot.index)
-      actionsLogged.set(slot.index, actions)
+      const offered = `${actions.join()} ${runNeedsInput(slot, status)}`
+      const offeredBefore = actionsLogged.get(slot.index)
+      actionsLogged.set(slot.index, offered)
       if (before === undefined || !sameStatus(before, status)) {
         statuses.set(slot.index, status)
         return [{ _tag: "BlockStatusChanged", block: slot.id, status }]
       }
-      return actionsBefore === undefined || actionsBefore.join() === actions.join()
+      return offeredBefore === undefined || offeredBefore === offered
         ? []
         : [{ _tag: "BlockActionsChanged", block: slot.id, actions }]
     })
@@ -4925,6 +4929,27 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     }
   }
 
+  /**
+   * Whether only the block's own fields hold its run (`BlockSummary.runNeedsInput`): `runActionsOf`
+   * would offer `run` were they filled. A hidden task's counts, as no event says when it hides.
+   */
+  const runNeedsInput = (slot: Slot, status: BlockStatus | undefined): boolean => {
+    if (notReady(slot)?._tag !== "NeedsInput") return false
+    switch (slot.node.class) {
+      case "display":
+      case "credential":
+        return false
+      // A task's own form has no Submit.
+      case "form":
+        return slot.node.nestedIn === undefined
+      case "task":
+        return (
+          status?._tag === "NeedsInput" ||
+          ((status?._tag === "Done" || status?._tag === "Failed") && !keptDone(slot, status))
+        )
+    }
+  }
+
   /** Whether `slot` passed and a run would do nothing more (`TaskBlock.staysDone`): it runs again once reset. */
   const keptDone = (slot: Slot, status: BlockStatus | undefined): boolean =>
     status?._tag === "Done" &&
@@ -4967,6 +4992,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ...(awaiting === undefined ? {} : { approval: awaiting.approval }),
       ...(asking === undefined ? {} : { existingFolder: asking.existingFolder }),
       actions: actionsOf(slot, status),
+      ...(runNeedsInput(slot, status) ? { runNeedsInput: true } : {}),
       ...(mayHide(slot.node) && hiddenAt(slot.index) ? { hidden: true } : {}),
     }
   }
