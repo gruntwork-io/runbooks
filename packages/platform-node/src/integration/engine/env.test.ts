@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test"
 import * as nodeFs from "node:fs"
 import * as os from "node:os"
 import * as nodePath from "node:path"
-import { Effect } from "effect"
+import { DateTime, Effect } from "effect"
 import { type UseEnvSession, withEnvSession } from "@runbooks/core/test-utils/envSessions"
 import { ChildProcessSpawnerLive } from "../../layers/ChildProcessSpawner.ts"
 import { NodeFileSystemLive } from "../../layers/NodeFileSystem.ts"
@@ -191,13 +191,14 @@ describe("what a real script writes", () => {
 })
 
 describe("the generated files, on a real filesystem", () => {
-  it("copies what a real script left in $GENERATED_FILES, an empty folder too, and logs each link it does not copy", async () => {
+  it("copies what a real script left in $GENERATED_FILES, an empty folder too, and logs each link it does not copy, at the time it found it", async () => {
     const script = [
       'mkdir -p "$GENERATED_FILES/vpc" "$GENERATED_FILES/empty"',
       'echo main > "$GENERATED_FILES/main.tf"',
       'echo vpc > "$GENERATED_FILES/vpc/vpc.tf"',
       'ln -s /etc/hosts "$GENERATED_FILES/hosts"',
     ].join(" && ")
+    const started = Date.now()
     const { generated, view } = await withShells([shell("s", script)], {}, (rb) =>
       Effect.gen(function* () {
         expect(yield* rb.run("s")).toEqual(done)
@@ -213,9 +214,15 @@ describe("the generated files, on a real filesystem", () => {
       { path: nodePath.join(generated, "main.tf"), change: "created" },
       { path: nodePath.join(generated, "vpc", "vpc.tf"), change: "created" },
     ])
-    expect(view.log?.lines.map(({ text }) => text)).toContain(
-      "Runbooks did not copy hosts from $GENERATED_FILES: it is a symbolic link.",
+    const ended = Date.now()
+    const link = view.log?.lines.find(
+      ({ text }) =>
+        text === "Runbooks did not copy hosts from $GENERATED_FILES: it is a symbolic link.",
     )
+    expect(link?.stream).toBe("stderr")
+    // A window starts the line with its time: when the run found the link.
+    const at = link === undefined ? Number.NaN : DateTime.toEpochMillis(link.at)
+    expect(at >= started && at <= ended).toBe(true)
   })
 
   it("fails a run whose file would land outside the generated folder through a link there", async () => {
