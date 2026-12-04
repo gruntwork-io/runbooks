@@ -156,6 +156,13 @@ export const ConfigWarningCode = Schema.Literals([
 ])
 export type ConfigWarningCode = typeof ConfigWarningCode.Type
 
+/**
+ * The most warnings a runbook's document lists, in file order. One more
+ * counts the rest, so a file full of ignored settings can't make what
+ * lists them too big to show, send or read.
+ */
+export const MAX_WARNINGS = 100
+
 export class ConfigWarning extends Schema.TaggedClass<ConfigWarning>()("ConfigWarning", {
   code: ConfigWarningCode,
   message: Schema.String,

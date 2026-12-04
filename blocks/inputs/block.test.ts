@@ -4,7 +4,11 @@ import { Effect, Layer, Redacted, Schema, Stream } from "effect"
 import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
-import type { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
+import {
+  type ConfigError,
+  type ConfigWarning,
+  MAX_WARNINGS,
+} from "@runbooks/core/document/configError"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { DocumentBlock, EngineClient, SessionId } from "@runbooks/core/protocol"
@@ -386,6 +390,42 @@ describe("Inputs", () => {
       blocks: ["Configured"],
       fields: [["a", null]],
     })
+  })
+
+  it("lists a file's first ignored settings, and then one warning that counts the rest", async () => {
+    const over = 50
+    const yaml = [
+      "variables:",
+      ...Array.from({ length: MAX_WARNINGS + over }, (_, index) => [
+        `  - name: v${index}`,
+        "    x-schema: { a: string }",
+      ]).flat(),
+    ].join("\n")
+    const warnings = await withSession(
+      '<Inputs id="config" path="vpc" />',
+      (s) =>
+        Effect.succeed(
+          s.warnings.map(({ code, location: { file, span }, message }) => [
+            code,
+            file,
+            span.start.line,
+            message,
+          ]),
+        ),
+      { "vpc/boilerplate.yml": yaml },
+    )
+    // Each variable's `x-schema` is on its second line: 3, 5, 7 and on.
+    expect(warnings.slice(0, MAX_WARNINGS).map(([, , line]) => line)).toEqual(
+      Array.from({ length: MAX_WARNINGS }, (_, index) => 3 + 2 * index),
+    )
+    expect(warnings.slice(MAX_WARNINGS)).toEqual([
+      [
+        "ignoredSetting",
+        "/rb/vpc/boilerplate.yml",
+        3 + 2 * MAX_WARNINGS,
+        `And ${over} more ignored settings from here on, not listed one by one.`,
+      ],
+    ])
   })
 
   it("starts each field `prefilledVariables` names with its value, from the YAML or a file", async () => {

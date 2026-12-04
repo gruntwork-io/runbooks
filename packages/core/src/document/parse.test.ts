@@ -13,7 +13,7 @@ import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
 import { blocksOf, isAlias, isChooser } from "@runbooks/blocks-core/registry"
 import { errorsOf, propsOf } from "../test-utils/blockNode.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
-import type { ConfigError, ConfigWarning } from "./configError.ts"
+import { type ConfigError, type ConfigWarning, MAX_WARNINGS } from "./configError.ts"
 import { configErrors, type RunbookDocument } from "./document.ts"
 import { fillProps } from "./fill.ts"
 import { ContentHash } from "./contentHash.ts"
@@ -1212,6 +1212,41 @@ describe("parseRunbook", () => {
         ["unknownProp", 1, "<Run> has no `comand` prop, so it is ignored."],
       ])
       expect(doc.warnings[0]?.suggestion).toBe("command")
+    })
+
+    // So many can come from one runbook, and the files its blocks name, that
+    // what lists them would be too big to show, send or read.
+    it("lists the first warnings in file order, and then one that counts the rest, naming their kind when they share one", () => {
+      const unknown = (count: number) =>
+        Array.from(
+          { length: count },
+          (_, index) => `<Run id="r${index}" command="ls" comand="pwd" />`,
+        )
+      const many = warnings(unknown(MAX_WARNINGS + 50).join("\n\n"))
+      expect(many.slice(0, MAX_WARNINGS).map(([code, line]) => [code, line])).toEqual(
+        Array.from({ length: MAX_WARNINGS }, (_, index) => ["unknownProp", 1 + 2 * index]),
+      )
+      expect(many.slice(MAX_WARNINGS)).toEqual([
+        [
+          "unknownProp",
+          1 + 2 * MAX_WARNINGS,
+          "And 50 more props a block doesn't take from here on, not listed one by one.",
+        ],
+      ])
+      expect(warnings(unknown(MAX_WARNINGS).join("\n\n"))).toHaveLength(MAX_WARNINGS)
+      const mixed = [
+        ...unknown(MAX_WARNINGS),
+        '<Run id="z" command="ls" awsAuthId="aws" />',
+        '<CloudLogin id="aws" />',
+        '<Run id="y" command="ls" comand="pwd" />',
+      ].join("\n\n")
+      expect(warnings(mixed).slice(MAX_WARNINGS)).toEqual([
+        [
+          "deprecatedProp",
+          1 + 2 * MAX_WARNINGS,
+          "And 2 more warnings from here on, not listed one by one.",
+        ],
+      ])
     })
 
     it("ignores a shared prop the block's class does not take", () => {
