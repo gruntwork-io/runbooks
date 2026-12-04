@@ -364,11 +364,9 @@ export function clickMenuItem(app: ElectronApplication, labels: readonly string[
 }
 
 /**
- * A heading in the runbook's own text, by its name. The runbook's name
- * above it is a heading too (runbook.tsx: the document's title, or its
- * folder's name), and `getByRole`'s `name` matches any heading whose name
- * holds it, case aside: a runbook in a folder named `scrollbar` that opens
- * with "# Scrollbar" has two. So this looks in the runbook's body alone.
+ * A heading in the runbook's own text, by its name. `getByRole`'s `name`
+ * matches any heading whose name holds it, case aside, and a note or prompt
+ * outside the runbook's body may have one. So this looks in the body alone.
  */
 export const runbookHeading = (page: Page, name: string): Locator =>
   page.locator(".runbook-body").getByRole("heading", { name })
@@ -376,9 +374,9 @@ export const runbookHeading = (page: Page, name: string): Locator =>
 /** Waits for `page`'s first draw after it loads: the window launched or reloaded, or another opened. */
 export async function expectFirstDraw(page: Page): Promise<void> {
   await expect(
-    page.getByRole("banner").locator(".app-title"),
+    page.getByRole("banner").getByRole("img", { name: "Gruntwork Runbooks" }),
     "the window drew its title bar",
-  ).toHaveText("Runbooks", FIRST_DRAW)
+  ).toBeVisible(FIRST_DRAW)
 }
 
 /** Trusts the runbook through the trust prompt. */

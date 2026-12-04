@@ -182,7 +182,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "get_document",
       title: "Show a session's runbook",
       description:
-        "The session's runbook as written, as the window draws it: its hash, its markdown as a tree, and each block in document order, with its index, tag, id, class and where it is written. It changes only with a DocumentChanged event, which renews every index.",
+        "The session's runbook as written, as the window draws it: its hash, its markdown as a tree, and each block in document order, with its index, tag, id (and `idAsWritten`, the id as the author wrote it, where that differs), class and where it is written. It changes only with a DocumentChanged event, which renews every index.",
       hints: READ,
     },
     GetBlock: {

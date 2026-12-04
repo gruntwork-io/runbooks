@@ -293,7 +293,9 @@ function SessionsList({
   const groups = groupByRunbook(listed?.sessions ?? [], query, current?.path)
   return (
     <Modal
-      className="sessions-dialog sm:max-w-2xl"
+      // The dialog's own width, as today's: it asked for max-w-2xl, which
+      // the dialog's sm:max-w-lg overrode from a small window up.
+      className="sessions-dialog"
       backdrop="sessions-backdrop"
       title="Sessions"
       description="Open a saved session to pick up where it left off, or delete one you no longer need."

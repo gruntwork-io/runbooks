@@ -115,7 +115,9 @@ async function windowOver(main: FakeMain, heading: string) {
   const scope = await Effect.runPromise(Scope.make())
   scopes.push(scope)
   const engine = await Effect.runPromise(Scope.provide(makeEngineClient(main.bridge), scope))
-  const { container } = render(<App engine={engine} commands={makeWindowCommands(engine)} />)
+  const { container } = render(
+    <App engine={engine} commands={makeWindowCommands(engine)} version="0.31.0" />,
+  )
   await screen.findByRole("heading", { name: heading })
   return { user, container }
 }

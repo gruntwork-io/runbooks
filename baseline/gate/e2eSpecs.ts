@@ -270,12 +270,12 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/concurrent-runs.spec.ts",
-        test: "stops one running block with its Cancel, and the other keeps running",
-        asserts: 'await expect(status(stopped), "stopped by its Cancel").toHaveText("Cancelled")',
+        test: "stops one running block with its Stop, and the other keeps running",
+        asserts: 'await expect(status(stopped), "stopped by its Stop").toHaveText("Cancelled")',
       },
       {
         file: "e2e/concurrent-runs.spec.ts",
-        test: "stops one running block with its Cancel, and the other keeps running",
+        test: "stops one running block with its Stop, and the other keeps running",
         asserts: 'await expect(survivor).toHaveAttribute("data-outcome", "success")',
       },
       {
@@ -334,7 +334,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/window.spec.ts",
         test: "shows the renderer's page",
-        asserts: 'await expect(page).toHaveTitle("Runbooks")',
+        asserts: 'await expect(page).toHaveTitle("Gruntwork Runbooks")',
       },
       {
         file: "e2e/window.spec.ts",
@@ -622,15 +622,14 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/inputs.spec.ts",
-        test: "end-to-end: the form in its order, the engine's error at once, Submit; deploy reads it, greet its own form",
+        test: "end-to-end: the form in its order, Name's required error once the person leaves it, a Submit Name holds sends nothing, then Submit; deploy reads it, greet its own form",
         asserts:
           'await expect(config.locator(".form-label")).toHaveText(["Name*", "Region", "Count"])',
       },
       {
         file: "e2e/runbook.spec.ts",
-        test: "shows its title, headings, a list, a code block, a link and a block's frame",
-        asserts:
-          'await expect(page.getByRole("heading", { level: 1, name: "Walk the document" })).toBeVisible()',
+        test: "shows its name in the title bar, headings, a list, a code block, a link and a block's frame",
+        asserts: 'await expect(page.getByTestId("runbook-name")).toHaveText("Walk the document")',
       },
       {
         file: "e2e/template-inline.spec.ts",
@@ -773,30 +772,30 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/long-paths.spec.ts",
-        test: "stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways",
+        test: "stay inside their blocks in a 1024px window, identifiers in a table on one line, and the pane never scrolls sideways",
         asserts: "expect(frames).toBeGreaterThanOrEqual(BLOCKS)",
       },
       {
         file: "e2e/long-paths.spec.ts",
-        test: "stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways",
+        test: "stay inside their blocks in a 1024px window, identifiers in a table on one line, and the pane never scrolls sideways",
         asserts: "expect(overflows).toEqual([])",
       },
       {
         file: "e2e/long-paths.spec.ts",
-        test: "stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways",
+        test: "stay inside their blocks in a 1024px window, identifiers in a table on one line, and the pane never scrolls sideways",
         asserts:
           "expect(await code.evaluate((element) => element.getClientRects().length), id).toBe(1)",
       },
       {
         file: "e2e/long-paths.spec.ts",
-        test: "stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways",
+        test: "stay inside their blocks in a 1024px window, identifiers in a table on one line, and the pane never scrolls sideways",
         asserts: "expect(pane.scroll).toBe(pane.client)",
       },
       // The command box clear of the block id label (:295).
       {
         file: "e2e/long-paths.spec.ts",
-        test: "stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways",
-        asserts: "expect(script.y, id).toBeGreaterThanOrEqual(label.y + label.height)",
+        test: "stay inside their blocks in a 1024px window, identifiers in a table on one line, and the pane never scrolls sideways",
+        asserts: "expect(below || beside, id).toBe(true)",
       },
     ],
   },
@@ -917,11 +916,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/launch.spec.ts",
         test: "again with a runbook's path, from another folder, shows that runbook in the first window",
-        asserts: [
-          "await expect(",
-          'page.getByRole("heading", { level: 1, name: "Command, end to end" }),',
-          ").toBeVisible()",
-        ].join("\n"),
+        asserts: 'await expect(page.getByTestId("runbook-name")).toHaveText("end-to-end")',
       },
     ],
     uncovered: [
@@ -938,6 +933,18 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         what: "GitClone's local checkout named relative to the session's working folder (:406)",
         change: "localCheckout",
+      },
+      {
+        what: "the window's title as the session's name and the app's (:205, :303), now with the runbook's name between them",
+        change: "windowTitle",
+        cites: [
+          {
+            file: "e2e/sessions.spec.ts",
+            test: "renames the session from the title bar, and keeps the name and the directory on the next launch",
+            asserts:
+              'await expect(first.page).toHaveTitle("prod-deploy - runbook - Gruntwork Runbooks")',
+          },
+        ],
       },
       {
         what: "after a relaunch, the submitted form offering no Submit (:370-372): the rebuilt form shows Undo Submit, and keeps Submit beside it",
@@ -1439,8 +1446,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/git-clone.spec.ts",
         test: GIT_CLONE_EXISTING_FOLDER,
-        asserts:
-          'await expect(question.locator("strong")).toHaveText("The folder is already there")',
+        asserts: 'await expect(question.locator("strong")).toHaveText("Local path already exists")',
       },
       {
         file: "e2e/git-clone.spec.ts",

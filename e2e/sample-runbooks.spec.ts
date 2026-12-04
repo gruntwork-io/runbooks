@@ -166,7 +166,9 @@ test.describe("the sample runbooks in the window", () => {
 
     // The repo Command's own form: once it has an org, the Command can run, and the CI preview renders it.
     const repo = block(page, "create-infrastructure-live-root-repo")
-    await expect(repo.getByText("Waiting for:")).toBeVisible()
+    // It names the empty field by its label, at its buttons.
+    await expect(repo.locator(".block-blockers")).toContainText("Waiting for input values:")
+    await expect(repo.locator(".block-blockers")).toContainText("GitHub Org Name in")
     await expect(repo.getByRole("textbox", { name: "GitHub Repo Name" })).toHaveValue(
       "infrastructure-live-root",
     )
@@ -181,7 +183,7 @@ test.describe("the sample runbooks in the window", () => {
     const mise = block(page, "mise-config-inputs")
     await mise.getByRole("textbox", { name: "OpenTofu Version" }).fill("1")
     await mise.getByRole("textbox", { name: "Terragrunt Version" }).fill("2")
-    await expect(mise.locator(".block-status")).toHaveText("Ready")
+    await expect(mise).toHaveAttribute("data-status", "Idle")
     await mise.getByRole("button", { name: "Generate", exact: true }).click()
     await expect(mise).toHaveAttribute("data-status", "Done")
     await expect(mise).toHaveAttribute("data-outcome", "success")
@@ -199,9 +201,7 @@ test.describe("the sample runbooks in the window", () => {
     await wide(launched)
     await trust(page)
     const form = block(page, "infra-live-elements-inputs")
-    await expect(form.locator(".block-status")).toHaveText(
-      "Needs input: AWS Accounts, Org Name Prefix, Default Tags, Catalog Repositories",
-    )
+    await expect(form).toHaveAttribute("data-status", "NeedsInput")
     await expect(form.getByRole("combobox", { name: "Default Region" })).toHaveValue("us-east-1")
     await expect(form.getByRole("textbox", { name: "Root Terragrunt File Name" })).toHaveValue(
       "root.hcl",
@@ -215,7 +215,7 @@ test.describe("the sample runbooks in the window", () => {
     await form.getByRole("textbox", { name: "Root Terragrunt File Name" }).fill("terragrunt2.hcl")
     await form.getByRole("textbox", { name: "Org Name Prefix" }).fill("acme")
     await fillAccountsTagsAndCatalog(form)
-    await expect(form.locator(".block-status")).toHaveText("Ready")
+    await expect(form).toHaveAttribute("data-status", "Idle")
     await form.getByRole("button", { name: "Generate", exact: true }).click()
     await expect(form).toHaveAttribute("data-status", "Done")
     await expect(form).toHaveAttribute("data-outcome", "success")
@@ -287,7 +287,7 @@ test.describe("the sample runbooks in the window", () => {
     const test1 = block(page, "test1")
     await test1.getByRole("textbox", { name: "Org Name Prefix" }).fill("demo3_prefix")
     await fillAccountsTagsAndCatalog(test1)
-    await expect(test1.locator(".block-status")).toHaveText("Ready")
+    await expect(test1).toHaveAttribute("data-status", "Idle")
     await test1.getByRole("button", { name: "Generate", exact: true }).click()
     await expect(test1).toHaveAttribute("data-status", "Done")
     await expect(test1).toHaveAttribute("data-outcome", "success")
@@ -424,7 +424,7 @@ test.describe("the sample runbooks in the window", () => {
     await project.getByRole("textbox", { name: "Project Name" }).fill("test-project")
     await project.getByRole("textbox", { name: "Author" }).fill("Alice")
     // run-setup waits for the project's Author: it is Ready once the engine has it.
-    await expect(block(page, "run-setup").locator(".block-status")).toHaveText("Ready")
+    await expect(block(page, "run-setup")).toHaveAttribute("data-status", "Idle")
     await project.getByRole("button", { name: "Generate", exact: true }).click()
     await expect(project).toHaveAttribute("data-status", "Done")
     await expect(project).toHaveAttribute("data-outcome", "success")
@@ -502,7 +502,11 @@ test.describe("the sample runbooks in the window", () => {
     await expect(createRepo.getByRole("textbox", { name: "GitHub Org Name" })).toHaveValue("")
     await expect(createRepo.getByRole("textbox", { name: "Repo Name" })).toHaveValue("my-next-app")
     const clone = block(page, "clone-repo")
-    await expect(clone.getByRole("combobox", { name: "Source" })).toHaveValue("clone")
+    await expect(
+      clone
+        .getByRole("tablist", { name: "Repository source" })
+        .getByRole("tab", { name: "Clone from remote" }),
+    ).toHaveAttribute("aria-selected", "true")
     await expect(clone.getByRole("textbox", { name: "Git URL" })).toHaveValue(EMPTY_REPO)
     const scaffold = block(page, "create-next-app")
     await expect(scaffold.getByRole("combobox", { name: "Language" })).toHaveValue("TypeScript")

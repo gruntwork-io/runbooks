@@ -1043,6 +1043,7 @@ export const fieldViews = (form: Form, sources: FormSources): ReadonlyArray<Fiel
       const common = {
         name: field.name,
         description,
+        ...(field.descriptionAsTip && { descriptionAsTip: field.descriptionAsTip }),
         required: field.required,
         sensitive: field.sensitive,
         ...(field.section === undefined ? {} : { section: field.section }),
@@ -1076,13 +1077,23 @@ function typedView<Common extends Omit<FieldView, "type">>(
 ): FieldView {
   switch (field.type) {
     case "string":
-      return { ...common, type: field.type, ...(field.multiline && { multiline: field.multiline }) }
+      return {
+        ...common,
+        type: field.type,
+        ...(field.multiline && { multiline: field.multiline }),
+        ...(field.placeholder === undefined ? {} : { placeholder: field.placeholder }),
+      }
     case "int":
     case "float":
     case "bool":
       return { ...common, type: field.type }
     case "enum":
-      return { ...common, type: field.type, ...options }
+      return {
+        ...common,
+        type: field.type,
+        ...options,
+        ...(field.tabs === undefined ? {} : { tabs: field.tabs }),
+      }
     case "list":
       return {
         ...common,

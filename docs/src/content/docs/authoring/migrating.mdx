@@ -292,7 +292,7 @@ To update, write `generateFile` or `generateFile={true}` on a block that should 
 
 ## Exit code 2 is a warning
 
-Earlier versions showed a Command that exited 2 as failed, and the blocks that named it in `dependsOn` kept waiting. Now exit code 2 is a warning for every block that runs a script: Runbooks keeps its outputs, its `$RUNBOOK_ENV` and its generated files, and the blocks that name it in `dependsOn` or `envFrom` can run. Its status line says: "The script exited with code 2, a warning: its outputs are kept, and the blocks after it can run."
+Earlier versions showed a Command that exited 2 as failed, and the blocks that named it in `dependsOn` kept waiting. Now exit code 2 is a warning for every block that runs a script: Runbooks keeps its outputs, its `$RUNBOOK_ENV` and its generated files, and the blocks that name it in `dependsOn` or `envFrom` can run. Its status line says: "Done, with warnings: exit code 2 keeps the outputs, and the blocks after it can run."
 
 To update, if a script exits 2 to stop the blocks after it, make it exit 1, or any code but 0 and 2:
 
@@ -358,10 +358,9 @@ See [Watch mode](/commands/watch/).
 
 A `<Command>`, `<Check>` or `<Finish>` with a script shows, above its button, its environment variables with their values and its script, as earlier versions did. Now the button runs only what it shows: if the block's run is drawn again between what you read and your click, as when someone types in a form it reads or a block it reads from finishes a run, the block doesn't run, says so, and shows the run as it is now, and you click again. Earlier versions ran with the values at the click.
 
-- Every script shows its language and number of lines, inline or in a file, in each of the three blocks. Earlier versions showed them for a script file of a Command only.
+- A script file shows its language and number of lines in each of the three blocks. Earlier versions showed them for a script file of a Command only.
 - A [sensitive](/authoring/blocks/command/#setting-variables-with-env) value shows by its name only. Earlier versions showed its value.
 - An invisible character in a script, such as U+202E, shows by its code point.
-- A script file's **View Source Code** opens above the button. Earlier versions opened it under the button and the logs.
 - The variables a block named in `envFrom` gives aren't shown, so **Run** runs those as that block last set them.
 - An AI agent's request to run a block shows the run it asks for, and **Approve** runs exactly that.
 
@@ -445,7 +444,7 @@ See [Inputs](/authoring/blocks/inputs/).
 
 ### ShowWhen
 
-- A misconfigured `<ShowWhen>` is that block's error, shown as any misconfigured block is: a red frame with its tag and ID, each error with its line, and its content inside. Earlier versions showed an "Invalid ShowWhen" box above its content, and failed every test of the runbook.
+- A misconfigured `<ShowWhen>` is that block's error, shown as any misconfigured block is: a red frame with its ID badge, each error with its line, and its content inside. Earlier versions showed an "Invalid ShowWhen" box above its content, and failed every test of the runbook.
 - An `output` that names an output its block doesn't declare is a configuration error, and so is one its block declares sensitive.
 - A block hidden by `showWhenBlock` or a `<ShowWhen>` can't be run by an agent either.
 - In a runbook test, only a block that runs, such as a Command, Check or Finish, is `hidden` inside a `<ShowWhen>` that hides it. A sign-in block or a `<DirPicker>` inside one runs as its step says.

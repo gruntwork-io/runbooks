@@ -136,7 +136,7 @@ A step can name a `<ShowWhen>` by its `id`. It expects `success` when the block 
 ## Changes from earlier versions
 
 - A `<ShowWhen>` with a configuration error is that block's error. Earlier versions failed every test of its runbook.
-- A misconfigured `<ShowWhen>` shows as any misconfigured block does: a red frame with its tag and ID, then each error with its line, such as `Line 13: …`, and its content inside the frame. Earlier versions showed an "Invalid ShowWhen" box, with an alert icon, a title and the message, above its content.
+- A misconfigured `<ShowWhen>` shows as any misconfigured block does: a red frame with its ID badge, then each error with its line, such as `Line 13: …`, and its content inside the frame. Earlier versions showed an "Invalid ShowWhen" box, with an alert icon, a title and the message, above its content.
 - An `output` that names an output its block doesn't declare is a configuration error. Earlier versions showed or hid by `whenUnknown` and said nothing.
 - A block hidden by `showWhenBlock` or a `<ShowWhen>` can't be started by an agent either. Earlier versions let an agent run it.
 - In a runbook test, only a block that runs, such as a Command, Check or Finish, is `hidden` inside a `<ShowWhen>` that hides it. A sign-in block, such as `<AwsAuth>`, or a `<DirPicker>` inside one runs as its step says. Earlier versions reported every block in it but `<Inputs>` as `hidden`, and didn't run it.

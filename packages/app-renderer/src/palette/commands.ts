@@ -38,6 +38,7 @@ import {
   type Settings,
   type SettingsChange,
 } from "@runbooks/core/protocol"
+import type { Pages } from "../blockLink.tsx"
 import { filesCommands, type GeneratedFilesShown } from "../files/commands.ts"
 import { find, findInPage } from "../find/commands.ts"
 import { logsCommands, type SessionLogs } from "../logs/commands.ts"
@@ -144,6 +145,12 @@ export interface Navigation {
   readonly jump: (section: Section) => void
   /** The runbook's pages, when it has two or more. */
   readonly pages: PageMoves | undefined
+  /**
+   * Shows the hidden page that holds the element `id` names, as a link to
+   * it does (`Pages.show`), for the title bar's step count, which no page
+   * holds: false, with nothing done, for an element on no hidden page.
+   */
+  readonly showHidden: Pages["show"]
 }
 
 /**

@@ -1214,6 +1214,27 @@ describe("parseRunbook", () => {
       expect(doc.warnings[0]?.suggestion).toBe("command")
     })
 
+    it("ignores a front matter title that isn't text, with a warning at its line", () => {
+      for (const [value, kind] of [
+        ["2024", "a number"],
+        ["true", "true"],
+        ["", "null"],
+        ["[Deploy]", "a list"],
+      ]) {
+        const doc = parsed(`---\nrunbooks: ">= 0.28"\ntitle: ${value}\n---\n\n# Deploy\n`)
+        expect(doc.frontMatter, value).toEqual({ runbooks: ">= 0.28" })
+        expect(brief(doc.warnings), value).toEqual([
+          [
+            "ignoredSetting",
+            3,
+            `The front matter's \`title\` is ${kind}, not text, so it is ignored. Quote it, as in title: "2024".`,
+          ],
+        ])
+      }
+      expect(parsed('---\ntitle: "2024"\n---\n').frontMatter).toEqual({ title: "2024" })
+      expect(parsed('---\ntitle: "2024"\n---\n').warnings).toEqual([])
+    })
+
     // So many can come from one runbook, and the files its blocks name, that
     // what lists them would be too big to show, send or read.
     it("lists the first warnings in file order, and then one that counts the rest, naming their kind when they share one", () => {

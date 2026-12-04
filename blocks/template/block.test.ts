@@ -998,6 +998,7 @@ describe("Template's Generate", () => {
     expect(view.log?.lines).toContainEqual({
       stream: "stderr",
       text: expect.stringMatching(/link\.tf.*symbolic link/),
+      at: expect.anything(),
     })
   })
 

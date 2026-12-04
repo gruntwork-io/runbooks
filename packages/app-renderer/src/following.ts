@@ -33,7 +33,7 @@ import type {
   TrustState,
   Unwatched,
 } from "@runbooks/core/protocol"
-import { fieldLabel } from "@runbooks/core/protocol"
+import { fieldLabel, markedOneLine } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "./defect.ts"
 import { askToHide, hiddenKeysIn } from "./hidden.ts"
 import { follow, type LiveStore, makeLiveStore } from "./live.ts"
@@ -505,15 +505,21 @@ function ran(result: RunResult, naming: boolean): string | undefined {
   }
 }
 
+/**
+ * A field as a said line names it: by its label, as the form shows it, its
+ * invisible characters marked (`markedOneLine`), so none reorders the line.
+ */
+const named = (field: string): string => markedOneLine(fieldLabel(field))
+
 /** Why the engine didn't run a block, each field by its label, as the form shows it. */
 function refused(reason: Refusal): string {
   switch (reason._tag) {
     case "Blocked":
       return "It didn't run: it is waiting, as it says above."
     case "NeedsInput":
-      return `It didn't run: it needs ${reason.fields.map(fieldLabel).join(", ")}.`
+      return `It didn't run: it needs ${reason.fields.map(named).join(", ")}.`
     case "NeedsReview":
-      return `It didn't run: ${reason.unreviewed.map(fieldLabel).join(", ")} in ${reason.form} are not reviewed.`
+      return `It didn't run: ${reason.unreviewed.map(named).join(", ")} in ${reason.form} are not reviewed.`
     case "AlreadyRunning":
       return "It is already running."
     case "AlreadyDone":
@@ -559,7 +565,7 @@ function entered(result: SetValuesResult): string | undefined {
   const rejected = Object.entries(result.rejected)
   return rejected.length === 0
     ? undefined
-    : rejected.map(([field, why]) => `${field}: ${why}`).join(" ")
+    : rejected.map(([field, why]) => `${markedOneLine(field)}: ${why}`).join(" ")
 }
 
 /** What a credential action's answer says, when it was not taken. */

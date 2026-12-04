@@ -35,7 +35,12 @@ function windowCommands() {
 /** The window's commands with a runbook open: it publishes its places (`navigation.ts`). */
 function withRunbook() {
   const commands = windowCommands()
-  commands.publish("navigation", { sections: () => [], jump: () => undefined, pages: undefined })
+  commands.publish("navigation", {
+    sections: () => [],
+    jump: () => undefined,
+    pages: undefined,
+    showHidden: () => false,
+  })
   return commands
 }
 

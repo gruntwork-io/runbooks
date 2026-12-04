@@ -1,12 +1,16 @@
 import { describe, expect, it } from "bun:test"
+import { DateTime } from "effect"
 import type { LogLine } from "@runbooks/core/protocol"
 import { logFile, logFileName, structuredLog } from "./download.ts"
 
 // The files a run's log downloads as. Today's tests (web/src/lib/logs.test.ts)
 // are their specification; logView.test.tsx saves them from the view.
 
+/** When the lines were taken: no test reads it. */
+const AT = DateTime.makeUnsafe(0)
+
 const lines = (...texts: string[]): ReadonlyArray<LogLine> =>
-  texts.map((text) => ({ stream: "stdout", text }))
+  texts.map((text) => ({ stream: "stdout", text, at: AT }))
 
 describe("structuredLog", () => {
   const BLOCK = "test-block"

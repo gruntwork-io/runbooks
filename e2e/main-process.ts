@@ -38,7 +38,7 @@ export async function runInMain<Arg>(
  * window.outerWidth/outerHeight can read larger, because they also count any
  * frame border drawn outside that size. Since Electron 43 a frameless window on
  * Linux has one: under Xvfb, with no shadow to draw, it is 4px on the left,
- * right and bottom, so a 900px-wide window reports an outerWidth of 908.
+ * right and bottom, so a 1024px-wide window reports an outerWidth of 1032.
  */
 export async function resizeMainWindow(
   app: ElectronApplication,

@@ -5,6 +5,7 @@ import {
   INVISIBLE_CHARACTER,
   invisibleCharactersIn,
   markedInvisible,
+  markedOneLine,
 } from "./invisible.ts"
 
 const invisible = (codePoint: number): boolean =>
@@ -79,6 +80,12 @@ describe("a text's invisible characters marked for a reader with no window", () 
       "a[U+200B ×3]b[U+200B][U+200C]c",
     )
     expect(markedInvisible("\u{1f600}\ufe0f\tline\r\nnext")).toBe("\u{1f600}\ufe0f\tline\r\nnext")
+  })
+
+  it("marks one line's tabs and line breaks too, a run of one as one mark, and keeps U+FE0F", () => {
+    expect(markedOneLine("a\u202eb\tc\r\nd\t\te\u26a0\ufe0f")).toBe(
+      "a[U+202E]b[U+0009]c[U+000D][U+000A]d[U+0009 ×2]e\u26a0\ufe0f",
+    )
   })
 
   it("names a code point as Unicode does, in four hex digits at least", () => {

@@ -32,4 +32,10 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 
 ### Also new
 
+- Drop a runbook file, or the folder that holds its `runbook.mdx`, onto the window to open it in place of the one on screen. A file that isn't a `.mdx` or `.md` file, or a runbook that doesn't open, leaves the runbook on screen, and a box on the window says why. [Docs](https://runbooks.gruntwork.io/intro/ui_tour/)
 - When Runbooks can't save a session, as when the disk is full or another program holds its database, a note above the runbook says so and why, and goes once a save succeeds. An agent sees it as `notSaved` in `get_session`. [Docs](https://runbooks.gruntwork.io/commands/sessions/) (#1813)
+- The title bar names a runbook by the `title` in its front matter, when it sets one, with the folder's name and the file's path in the name's tooltip. A `title` that isn't text, such as `title: 2024`, is ignored with a warning. [Docs](https://runbooks.gruntwork.io/authoring/runbook-structure/#front-matter) (#1834)
+- The window's title names the runbook between the session and the app, as in `elegant-elephant - Deploy the service - Gruntwork Runbooks`. [Docs](https://runbooks.gruntwork.io/commands/sessions/#session-names) (#1834)
+- While a step is left, the title bar's step count, such as "2 of 5 steps done", is a button: each click scrolls to the next step not done, in whichever chapter holds it. [Docs](https://runbooks.gruntwork.io/authoring/blocks/#progress) (#1834)
+- The window can't be made narrower than 1024 pixels, where it could be 800, which squeezed the runbook, the title bar and the files panel. (#1834)
+- A form's **Submit**, and GitClone's **Clone**, can be clicked while only the form's own fields are empty or invalid: clicking then shows each field's message and how many there are, and a field's message shows once you leave it. Every sign-in block's buttons, a sign-in method's help and **Clone complete** read at 4.5:1 contrast or more in light and dark, and `<AwsAuth>` signs in with the blue button the other sign-in blocks use. [Docs](https://runbooks.gruntwork.io/authoring/blocks/inputs/) (#1834)

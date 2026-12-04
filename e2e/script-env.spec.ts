@@ -48,7 +48,7 @@ test.describe("A block's env in the window", () => {
     await expect(print.locator(".block-blockers").getByRole("listitem")).toHaveText([
       "fetch_title to run successfully",
     ])
-    await expect(check).toHaveCount(0)
+    await expect(check).toBeDisabled()
     const env = print.getByRole("region", { name: "Environment variables" })
     await expect(env.locator("dd")).toHaveText(["fetch_title.title waits for fetch_title"])
     await expect(env.getByRole("link", { name: "fetch_title" })).toHaveAttribute(

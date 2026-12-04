@@ -41,7 +41,7 @@ describe("the Header menu", () => {
         version: "0.31.0",
       }),
     )
-    render(<App engine={engine} commands={commands} />)
+    render(<App engine={engine} commands={commands} version="0.31.0" />)
     await screen.findByRole("heading", { name: "Open a runbook to get started." })
     await user.click(screen.getByRole("button", { name: "Menu" }))
     const items = [...screen.getByRole("menu").querySelectorAll("[role]")]

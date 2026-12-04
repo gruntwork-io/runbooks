@@ -57,7 +57,7 @@ test.describe("the rebuilt app's window", { tag: "@packaged" }, () => {
   test("shows the renderer's page", async ({ launch }) => {
     const { page } = await launch()
     expect(page.url()).toBe(PAGE)
-    await expect(page).toHaveTitle("Runbooks")
+    await expect(page).toHaveTitle("Gruntwork Runbooks")
   })
 
   test.describe("logging the inline script it refuses", () => {
@@ -232,7 +232,7 @@ test.describe("the rebuilt app's window", { tag: "@packaged" }, () => {
         const { page } = await launch({
           env: { ELECTRON_RENDERER_URL: `http://127.0.0.1:${port}/` },
         })
-        await expect(page).toHaveTitle("Runbooks")
+        await expect(page).toHaveTitle("Gruntwork Runbooks")
         expect({ url: page.url(), asked }).toEqual({ url: PAGE, asked: [] })
       } finally {
         devServer.close()
@@ -266,9 +266,9 @@ test.describe("the rebuilt app's window", { tag: "@packaged" }, () => {
     // Locators would wait for the refused navigation to finish, and it never does.
     const shown = await page.evaluate(() => [
       location.href,
-      document.querySelector("header .app-title")?.textContent,
+      document.querySelector("header [role=img]")?.getAttribute("aria-label"),
     ])
-    expect(shown).toEqual([PAGE, "Runbooks"])
+    expect(shown).toEqual([PAGE, "Gruntwork Runbooks"])
   })
 
   test.describe("logging the local file it may not open", () => {

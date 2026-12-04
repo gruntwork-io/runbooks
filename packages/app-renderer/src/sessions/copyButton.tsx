@@ -1,5 +1,5 @@
 /**
- * The session bar's copy buttons, as today's title bar has them
+ * The title bar's copy buttons, as today's has them
  * (web/src/components/layout/CopyIconButton.tsx): hovering or focusing one
  * says what it copies, and a click copies it and says so for a moment,
  * whether or not the pointer is still on it. Where today's says nothing

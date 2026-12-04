@@ -41,6 +41,16 @@ const COUNT = new Intl.NumberFormat("en-US")
 /** A run of one invisible character, the character captured. */
 const INVISIBLE_RUN = new RegExp(`(${INVISIBLE_CHARACTER.source})\\1*`, "gu")
 
+/** A run of one invisible character, tab or line break, the character captured. */
+const ONE_LINE_RUN = new RegExp(`(${INVISIBLE_CHARACTER.source}|[\\t\\n\\r])\\1*`, "gu")
+
+/** The mark for a run of one character: `[U+202E]`, or `[U+200B ×3]` for a run of three. */
+const markOf = (run: string, character: string): string => {
+  const name = codePointName(character.codePointAt(0) ?? 0)
+  const count = run.length / character.length
+  return count === 1 ? `[${name}]` : `[${name} ×${COUNT.format(count)}]`
+}
+
 /**
  * `text` with each run of one invisible character (`INVISIBLE_CHARACTER`)
  * written as a mark that names its code point, as a window marks it in
@@ -50,11 +60,17 @@ const INVISIBLE_RUN = new RegExp(`(${INVISIBLE_CHARACTER.source})\\1*`, "gu")
  * sequence, and U+202E can't reorder the line.
  */
 export function markedInvisible(text: string): string {
-  return text.replace(INVISIBLE_RUN, (run: string, character: string) => {
-    const name = codePointName(character.codePointAt(0) ?? 0)
-    const count = run.length / character.length
-    return count === 1 ? `[${name}]` : `[${name} ×${COUNT.format(count)}]`
-  })
+  return text.replace(INVISIBLE_RUN, markOf)
+}
+
+/**
+ * `text`, meant as one line, such as a path, marked as `markedInvisible`
+ * marks it, and each tab and line break too, as `ScriptText` draws one
+ * line (`oneLine`): for a tooltip or a label, where no mark can be drawn
+ * and a tab or a line break would pass for a space.
+ */
+export function markedOneLine(text: string): string {
+  return text.replace(ONE_LINE_RUN, markOf)
 }
 
 /** Where an invisible character is in a text, as the repo's scan names one: `line:column U+XXXX`. */

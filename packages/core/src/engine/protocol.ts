@@ -33,9 +33,11 @@ import {
 import {
   ElementTypes,
   FieldValue,
+  IconName,
   LengthRule,
   PlainRule,
   Section,
+  Tabs,
 } from "@runbooks/blocks-core/form"
 import { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import { CredentialAction, CredentialState } from "../credential/lifecycle.ts"
@@ -81,6 +83,9 @@ export { describeShowCondition } from "../document/showCondition.ts"
  */
 export { fieldLabel } from "./label.ts"
 
+/** The icons a task's picture, a sign-in method's tab and a field's tabs name, which the window maps to lucide's. */
+export type { IconName } from "@runbooks/blocks-core/form"
+
 /**
  * Whether a name may be a session's (`RenameSession`): the window checks
  * it as the person types, in the engine's words, and the engine again.
@@ -114,6 +119,9 @@ export { INVISIBLE_CHARACTER } from "../document/invisible.ts"
 
 /** How a mark names a code point, the window's and the engine's alike. */
 export { codePointName } from "../document/invisible.ts"
+
+/** One line of text, such as a path, with its invisible characters, tabs and line breaks written as marks: for a tooltip or a label. */
+export { markedOneLine } from "../document/invisible.ts"
 
 // ---------------------------------------------------------------------------
 // Identifiers and limits
@@ -519,6 +527,8 @@ const fieldViewFields = {
    * children when there is none.
    */
   description: TreeNode,
+  /** The window shows the description behind an (i) beside the label (`Field.descriptionAsTip`). */
+  descriptionAsTip: Schema.optionalKey(Schema.Literal(true)),
   required: Schema.Boolean,
   sensitive: Schema.Boolean,
   /** The section the window groups the field in. */
@@ -611,9 +621,17 @@ export const FieldView = Schema.Union([
     ...fieldViewFields,
     /** The window draws it as a box of several lines. */
     multiline: Schema.optionalKey(Schema.Literal(true)),
+    /** An example of what to type, shown in the empty box (`Field.placeholder`). */
+    placeholder: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({ type: Schema.Literals(["int", "float", "bool"]), ...fieldViewFields }),
-  Schema.Struct({ type: Schema.Literal("enum"), ...fieldViewFields, ...shownOptions }),
+  Schema.Struct({
+    type: Schema.Literal("enum"),
+    ...fieldViewFields,
+    ...shownOptions,
+    /** The window draws the options as tabs, each with its icon (`Field.tabs`). Absent: a drop-down. */
+    tabs: Tabs,
+  }),
   Schema.Struct({
     type: Schema.Literal("list"),
     ...fieldViewFields,
@@ -640,6 +658,12 @@ export const LogLine = Schema.Struct({
   stream: Schema.Literals(["stdout", "stderr"]),
   /** At most `LIMITS.maxLogLineLength` characters: a longer line is cut. */
   text: Schema.String.check(Schema.isMaxLength(LIMITS.maxLogLineLength)),
+  /**
+   * When the engine took the line from the run, or wrote it of the run (an
+   * output it dropped, a warning): a window starts the line with it, as
+   * today's does.
+   */
+  at: Schema.DateTimeUtc,
 })
 export type LogLine = typeof LogLine.Type
 
@@ -757,6 +781,15 @@ export type BlockAction = typeof BlockAction.Type
 export const ExistingFolder = Schema.Struct({
   path: AbsolutePath,
   /**
+   * The folder's label in the session's working folder, which a run's
+   * folder is always in (`labelInside`): `infra-live`. A window shows it
+   * as today's did, `session/infra-live`, the whole `path` on hover.
+   * Absent where the path's text can't give one, as a `\` in a folder's
+   * name on macOS or Linux, and for the working folder itself: a window
+   * then shows the whole `path`.
+   */
+  inWorkingFolder: Schema.optionalKey(Schema.String),
+  /**
    * Who asked for the run that met the folder. An agent's question is
    * also its approval: the person's answer starts the run the agent asked
    * for, so a window says an agent asked. It goes when agent access is
@@ -832,6 +865,22 @@ export const BlockSummary = Schema.Struct({
    */
   existingFolder: Schema.optionalKey(ExistingFolder),
   actions: Schema.Array(BlockAction),
+  /**
+   * Present while the block's own fields, empty or invalid, are all that
+   * keep it from running, or a form from being submitted: a RunBlock is
+   * refused `NeedsInput`, and would start were they filled. Absent while
+   * anything else holds it too: its status `Blocked`, a run going, or a
+   * task that stays done. It says what a done or failed task's status,
+   * which stays its run's, does not. A window offers the run's button, and
+   * its press shows the fields' errors and asks nothing, as today's
+   * Generate does. A hidden task keeps it, and shows no button.
+   */
+  runNeedsInput: Schema.optionalKey(
+    Schema.Literal(true).annotate({
+      description:
+        "Present while the block's own fields, empty or invalid, are all that hold its run, or a form's submit. Its `actions` still lack `run`, and run_block is refused with NeedsInput, naming the fields, until they are filled.",
+    }),
+  ),
   /**
    * Present while the block is hidden: its `ShownView.hidden`, by its id,
    * so an agent or the test CLI reading one block knows it without the
@@ -982,7 +1031,7 @@ export type FolderView = typeof FolderView.Type
 /**
  * What a block of each class may carry beside what every block does: a
  * page (`DocumentBlock.page`), a place in a task as its own form
- * (`nestedIn`), previews, `finishesSession`, `messages` and labels
+ * (`nestedIn`), previews, `finishesSession`, `messages`, an icon and labels
  * (`BlockView.labels`). A block that carries more is refused.
  */
 function carriedBy(blockClass: BlockClass): {
@@ -991,6 +1040,7 @@ function carriedBy(blockClass: BlockClass): {
   readonly previews: boolean
   readonly finishesSession: boolean
   readonly messages: boolean
+  readonly icon: boolean
   readonly labels: boolean
 } {
   const none = {
@@ -999,6 +1049,7 @@ function carriedBy(blockClass: BlockClass): {
     previews: false,
     finishesSession: false,
     messages: false,
+    icon: false,
     labels: false,
   }
   switch (blockClass) {
@@ -1007,7 +1058,14 @@ function carriedBy(blockClass: BlockClass): {
     case "form":
       return { ...none, nested: true }
     case "task":
-      return { ...none, previews: true, finishesSession: true, messages: true, labels: true }
+      return {
+        ...none,
+        previews: true,
+        finishesSession: true,
+        messages: true,
+        icon: true,
+        labels: true,
+      }
     case "credential":
       return none
   }
@@ -1693,6 +1751,19 @@ const placedBlock = {
   class: BlockClass,
   /** Normalized, as `BlockSummary.block`. Absent only for a display block written without one. */
   id: Schema.optionalKey(BlockId),
+  /**
+   * The id as the author wrote it, where it differs from `id`: hyphens kept
+   * (`check-git` for `check_git`). The window shows and copies the id as
+   * written. Absent: `id` is as written.
+   */
+  idAsWritten: Schema.optionalKey(Schema.String),
+  /**
+   * For a task whose block names one, for an alias its block's
+   * (`TaskBlock.icon`): the picture its frame draws while it hasn't run, a
+   * misconfigured one's too, as what is wrong is its props, not its block.
+   * Absent for every other block.
+   */
+  icon: Schema.optionalKey(IconName),
   /** Where the block is written in the runbook. */
   span: Span,
   /**
@@ -1715,11 +1786,21 @@ const placedBlock = {
   page: Schema.optionalKey(Page),
 }
 
-/** A page is a display block's. */
-const pageOnDisplay = (block: { readonly class: BlockClass; readonly page?: Page }) =>
-  block.page !== undefined && !carriedBy(block.class).page
-    ? "Expected a page to be a display block."
-    : undefined
+/** An id comes as written only beside an id it differs from, and a page is a display block's. */
+const placedProblem = (block: {
+  readonly class: BlockClass
+  readonly id?: BlockId
+  readonly idAsWritten?: string
+  readonly icon?: IconName
+  readonly page?: Page
+}) =>
+  block.idAsWritten !== undefined && (block.id === undefined || block.idAsWritten === block.id)
+    ? "Expected idAsWritten only beside an id it differs from."
+    : block.icon !== undefined && !carriedBy(block.class).icon
+      ? "Expected an icon on a task only."
+      : block.page !== undefined && !carriedBy(block.class).page
+        ? "Expected a page to be a display block."
+        : undefined
 
 export const DocumentBlock = Schema.Union([
   Schema.TaggedStruct("Configured", {
@@ -1800,6 +1881,9 @@ export const DocumentBlock = Schema.Union([
     Schema.makeFilter(
       (block: {
         readonly class: BlockClass
+        readonly id?: BlockId
+        readonly idAsWritten?: string
+        readonly icon?: IconName
         readonly step: boolean
         readonly nestedIn?: number
         readonly props?: Schema.Json
@@ -1819,7 +1903,7 @@ export const DocumentBlock = Schema.Union([
                 ? "Expected messages on a task only."
                 : block.previews !== undefined && !carriedBy(block.class).previews
                   ? "Expected previews on a display or task block only."
-                  : pageOnDisplay(block),
+                  : placedProblem(block),
     ),
   ),
   /**
@@ -1830,7 +1914,7 @@ export const DocumentBlock = Schema.Union([
   Schema.TaggedStruct("Misconfigured", {
     ...placedBlock,
     errors: Schema.NonEmptyArray(ConfigError),
-  }).check(Schema.makeFilter(pageOnDisplay)),
+  }).check(Schema.makeFilter(placedProblem)),
 ])
 export type DocumentBlock = typeof DocumentBlock.Type
 
@@ -2504,9 +2588,11 @@ export const EngineEvent = Schema.Union([
    * it waits for runs, or an `exclusive` block, and can again once that
    * block ends; a task hidden or shown again loses or gains `run`, and one
    * an agent's run awaits approval for, or that asks what to do with an
-   * existing folder (`existingFolder`), gains `cancel`. A change that moves
-   * the status too comes as that `BlockStatusChanged` alone, after which
-   * the view has the actions.
+   * existing folder (`existingFolder`), gains `cancel`. It comes too when
+   * `BlockSummary.runNeedsInput` comes or goes while the actions stay, as
+   * a done task's whose field is empty once a block it waits for is not
+   * done. A change that moves the status too comes as that
+   * `BlockStatusChanged` alone, after which the view has the actions.
    */
   Schema.TaggedStruct("BlockActionsChanged", {
     block: BlockId,
