@@ -729,7 +729,9 @@ const NoticeText = Schema.String.check(Schema.isMaxLength(LIMITS.maxNoticeChars)
  * the block contract), its heading over its message, each of which the
  * engine cuts to `LIMITS.maxNoticeChars`.
  */
-const NoticeView = Schema.Struct({ heading: NoticeText, message: NoticeText })
+const NoticeView = Schema.Struct({ heading: NoticeText, message: NoticeText }).annotate({
+  identifier: "NoticeView",
+})
 
 /** A choice's key, as a block's question offers it and an answer names it. */
 const ChoiceKey = Schema.String.check(
@@ -758,7 +760,7 @@ export const ChoiceView = Schema.Union([
     does: Schema.String,
     destructive: Schema.optionalKey(Schema.Literal(true)),
   }),
-])
+]).annotate({ identifier: "ChoiceView" })
 export type ChoiceView = typeof ChoiceView.Type
 
 /**

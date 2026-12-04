@@ -503,6 +503,34 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("holds a question's choice and a block's notice once each, in its `$defs`, though a non-empty list names its element twice", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const held = {
+        open_session: ["ChoiceView"],
+        get_session: ["ChoiceView"],
+        get_block: ["ChoiceView", "NoticeView"],
+        wait_for_block: ["ChoiceView", "NoticeView"],
+        read_events: ["ChoiceView"],
+      }
+      for (const [name, ids] of Object.entries(held)) {
+        const schema = tools.find((tool) => tool.name === name)?.outputSchema
+        const text = JSON.stringify(schema)
+        const defs: Record<string, unknown> = Object.assign({}, schema?.["$defs"])
+        const times = (part: string) => text.split(part).length - 1
+        for (const id of ids) {
+          expect([name, id, defs[id] === undefined ? 0 : times(JSON.stringify(defs[id]))]).toEqual([
+            name,
+            id,
+            1,
+          ])
+          // The list's first element and the rest each refer to it.
+          expect([name, id, times(`"$ref":"#/$defs/${id}"`)]).toEqual([name, id, 2])
+        }
+      }
+    })
+  })
+
   it("says what a block's question and notices are where an agent reads them: get_block, get_session and read_events, wherever served", async () => {
     for (const where of ["window", "headless"] as const)
       await withTools(
