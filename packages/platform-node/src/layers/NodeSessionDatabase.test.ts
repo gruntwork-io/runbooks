@@ -258,6 +258,24 @@ describe("the sessions database file", () => {
     migrated.close()
   })
 
+  it("refuses a remembered trust whose time is text, as its table is strict", async () => {
+    await run((db) => db.rememberedTrust("/rb/a.mdx"))
+    const made = new DatabaseSync(file)
+    try {
+      const put = made.prepare(
+        "INSERT INTO remembered_trust (runbook, hashes, at) VALUES (?, ?, ?)",
+      )
+      expect(() => put.run("/rb/a.mdx", "{}", "soon")).toThrow(
+        "cannot store TEXT value in INTEGER column remembered_trust.at",
+      )
+      expect(made.prepare("SELECT count(*) AS rows FROM remembered_trust").get()).toEqual({
+        rows: 0,
+      })
+    } finally {
+      made.close()
+    }
+  })
+
   it("leaves a file that is not a database as it is, and keeps this run's sessions in memory", async () => {
     nodeFs.mkdirSync(data)
     nodeFs.writeFileSync(file, "not a database, ".repeat(512))
