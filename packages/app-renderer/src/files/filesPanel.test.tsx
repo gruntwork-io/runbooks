@@ -264,6 +264,22 @@ describe("the Files panel", () => {
     expect(code("long.txt")?.style.getPropertyValue("--files-gutter")).toBe("2ch")
   })
 
+  it("draws a file's text in as many elements whatever its lines, as one text, so a copy gives the file", async () => {
+    const lines = (count: number) =>
+      Array.from({ length: count }, (_, i) => `line ${i + 1}\n`).join("")
+    await shown({
+      generated: {
+        folder: FOLDER,
+        files: [text("short.txt", lines(3)), text("long.txt", lines(3_000))],
+      },
+    })
+    const card = (path: string) => screen.getByTestId(`code-file-${path}`)
+    const elements = (path: string) => card(path).getElementsByTagName("*").length
+    await screen.findByTestId("code-file-long.txt")
+    expect(elements("long.txt")).toBe(elements("short.txt"))
+    expect(card("long.txt").querySelector("pre")?.textContent).toBe(lines(3_000))
+  })
+
   it("starts each card folded past 25 files, as today's, and opens the one picked in the tree", async () => {
     const many = Array.from({ length: 26 }, (_, i) =>
       text(`f${String(i).padStart(2, "0")}.txt`, "x\n"),
