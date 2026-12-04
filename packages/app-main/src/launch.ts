@@ -383,7 +383,9 @@ const COUNT = new Intl.NumberFormat("en-US")
  * invisible character, tab and line break marked (`markedOneLine`), so
  * none reorders what the person reads or passes for a space, then cut to
  * its first `MAX_NOTICE_LINE` characters and how many were cut. It is
- * redacted before it is cut, so a cut can't leave a secret's start.
+ * redacted first: before it is cut, so a cut can't leave a secret's
+ * start, and before it is marked, as a tab's mark after an Authorization
+ * header's colon would pass for its credentials and leave the value.
  */
 const noticeLine = (line: string): string => {
   const marked = markedOneLine(redactSecrets(line))
