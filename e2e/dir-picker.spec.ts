@@ -1,12 +1,14 @@
 /**
  * DirPicker in the window, end to end: each of its test runbooks
  * (blocks/dir-picker/testdata) opened in place and trusted through the
- * trust prompt, then used as its runbook_test.yml uses it: the path picked
- * through the folder dropdowns, one level at a time, and submitted, and
- * the block that reads `PATH` run, with each block's status and outputs as
- * the window shows them; a typed path that the dropdowns follow; and each
- * configuration error in its block's place. The old app's kitchen-sink
- * check ("renders with labels", "has no errors") runs on these runbooks.
+ * trust prompt, which says the block may list the folders under its root,
+ * as it lists none before, then used as its runbook_test.yml uses it: the
+ * path picked through the folder dropdowns, one level at a time, and
+ * submitted, and the block that reads `PATH` run, with each block's status
+ * and outputs as the window shows them; a typed path that the dropdowns
+ * follow; and each configuration error in its block's place. The old
+ * app's kitchen-sink check ("renders with labels", "has no errors") runs
+ * on these runbooks.
  *
  * Runs against the build in app-out/: `just app-test-e2e` builds it first.
  */
@@ -30,6 +32,16 @@ test.describe("DirPicker in the window", () => {
     await expectCleanRunbook(page)
     const target = page.locator("#runbook-block-target")
     const show = page.locator("#runbook-block-show")
+    // Listing reads this computer, so the block lists nothing until the runbook is trusted:
+    // it says so, with no dropdown to show empty, and the prompt says what it will read.
+    await expect(
+      target.getByText("Lists folders to pick from once you trust this runbook."),
+    ).toBeVisible()
+    await expect(target.getByRole("combobox")).toHaveCount(0)
+    const prompt = page.getByRole("region", { name: "Trust this runbook" })
+    await expect(prompt.getByRole("listitem").filter({ hasText: "<DirPicker> target" })).toHaveText(
+      "<DirPicker> target (Pick the environment folder) may list the folders under its root folder.",
+    )
     await trust(page)
 
     await expect(target).toHaveAttribute("aria-label", "<DirPicker> block")

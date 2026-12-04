@@ -1,0 +1,27 @@
+# DirPicker, through symbolic links
+
+`envs` holds `prod` and `staging`. The links each block below picks in are made by the CLI's test, `runbooks mcp, a block's view data`, as a repository can't hold a loop or a folder no one may open: `envs-link` leads to `envs`, and in `envs`, `away` leads out of the runbook's folder, `loop` to itself, `file-link` to a file, and `dangling` to nothing, and `locked` is a folder of mode 000.
+
+`envs` lists `envs`'s folders, and no link among them.
+
+<DirPicker title="Pick the environment folder" id="envs" rootDir="envs" />
+
+`linked_root` picks in `envs` through `envs-link`.
+
+<DirPicker title="Pick through the link" id="linked_root" rootDir="envs-link" />
+
+`away` says its root leads outside the runbook's folder, and reads nothing in it.
+
+<DirPicker title="Pick outside" id="away" rootDir="envs/away" />
+
+`loop` says its root leads outside: its real path can't be found.
+
+<DirPicker title="Pick in a loop" id="loop" rootDir="envs/loop" />
+
+`file`, `dangling` and `locked` each say their root could not be read.
+
+<DirPicker title="Pick in a file" id="file" rootDir="envs/file-link" />
+
+<DirPicker title="Pick in nothing" id="dangling" rootDir="envs/dangling" />
+
+<DirPicker title="Pick in a locked folder" id="locked" rootDir="envs/locked" />

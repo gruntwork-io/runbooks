@@ -39,9 +39,10 @@
  *   task's own view takes the place of its markdown children, which it
  *   gets and draws where it chooses, and its class's default draws below
  *   it: a form's fields and actions, a task's fields, actions, log and
- *   outputs. A form's view gets its fields and folders too
- *   (`BlockView.fields`, `BlockView.folders`), and a task's what its
- *   latest run found (`BlockView.findings`). A task that runs a script
+ *   outputs. A form's view gets its fields too (`BlockView.fields`), and
+ *   a task's what its latest run found (`BlockView.findings`). A display,
+ *   form or task block's view gets what the engine last read for it, its
+ *   view data (`ShownView.viewData`). A task that runs a script
  *   draws its next run (`ShownView.nextRun`) above its actions: its `env`
  *   filled, and its scripts (`nextRun.tsx`). Its run sends the version of
  *   the next run drawn when the person clicked (`RunBlock.nextRunVersion`),
@@ -514,6 +515,12 @@ export function BlockFrame({
   const folded = folds && done && !opened
   // Nothing hides in instruction mode: each block says its condition instead.
   const condition = instructionMode && block._tag === "Configured" ? block.showWhen : undefined
+  // For a block that reads view data: its latest read's state, or None before the engine sends one,
+  // as before trust. A display block's frame says no more of it, so a test waits on this.
+  const viewDataState =
+    block._tag === "Configured" && block.viewDataDoes !== undefined
+      ? (shown?.viewData?._tag ?? "None")
+      : undefined
   return (
     <section
       className={bare ? "block-bare" : "block"}
@@ -524,6 +531,7 @@ export function BlockFrame({
       data-class={block.class}
       data-status={status?._tag}
       data-outcome={done ? status.outcome : undefined}
+      data-view-data={viewDataState}
       style={FRAME_STYLE}
     >
       {nested || bare ? null : (
@@ -600,9 +608,9 @@ export function BlockFrame({
                 <InstructionBody
                   instruction={view?.instruction}
                   fields={fields}
-                  previewed={
-                    block.class === "task" && shown?.preview !== undefined ? (
-                      <InstructedPreview
+                  drawnAbove={
+                    block.class === "task" && shown?.viewData !== undefined ? (
+                      <InstructedView
                         block={block}
                         view={view}
                         act={act}
@@ -611,7 +619,7 @@ export function BlockFrame({
                         runbook={runbook}
                         session={session}
                         values={shown.values}
-                        preview={shown.preview}
+                        viewData={shown.viewData}
                       />
                     ) : null
                   }
@@ -642,7 +650,7 @@ export function BlockFrame({
                     runbook={runbook}
                     session={session}
                     values={shown?.values}
-                    preview={shown?.preview}
+                    viewData={shown?.viewData}
                   >
                     {children}
                   </Body>
@@ -937,14 +945,45 @@ function alone(runsAlone: Extract<Blocker, { readonly _tag: "Exclusive" }>["runs
  */
 function BlockNotice({ notice }: { readonly notice: NonNullable<BlockView["notices"]>[number] }) {
   return (
-    // A status, so a notice posted mid-run, as a PATH not read again is, is announced.
-    <section className="block-notice" role="status" aria-label={notice.heading}>
-      <AlertTriangle aria-hidden="true" />
-      <div>
-        <p className="block-notice-heading">{notice.heading}</p>
-        <p className="block-notice-message">{notice.message}</p>
-      </div>
-    </section>
+    <>
+      {/* So a notice posted mid-run, as a PATH not read again is, is announced. */}
+      <Announced>
+        <p>{notice.heading}</p>
+        <p>{notice.message}</p>
+      </Announced>
+      <section className="block-notice" aria-label={notice.heading}>
+        <AlertTriangle aria-hidden="true" />
+        <div>
+          <p className="block-notice-heading">{notice.heading}</p>
+          <p className="block-notice-message">{notice.message}</p>
+        </div>
+      </section>
+    </>
+  )
+}
+
+/**
+ * How long after a status region is drawn it gets its words: a screen
+ * reader announces a change to a region it already has, and often not a
+ * region drawn with its words in it.
+ */
+const ANNOUNCE_AFTER_MILLIS = 100
+
+/**
+ * A status (`role="status"`) a screen reader announces as it is drawn:
+ * drawn empty, then given `children` `ANNOUNCE_AFTER_MILLIS` later. Only
+ * a reader has it: what it says is drawn beside it.
+ */
+function Announced({ children }: { readonly children: ReactNode }) {
+  const [given, setGiven] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setGiven(true), ANNOUNCE_AFTER_MILLIS)
+    return () => clearTimeout(timer)
+  }, [])
+  return (
+    <div role="status" className="sr-only">
+      {given ? children : null}
+    </div>
   )
 }
 
@@ -1174,7 +1213,7 @@ function Body({
   runbook,
   session,
   values,
-  preview,
+  viewData,
   children,
 }: {
   readonly block: Configured
@@ -1204,8 +1243,8 @@ function Body({
   readonly session: string
   /** The values its view is sent (`ShownView.values`), for a block whose view is sent them. */
   readonly values: ShownView["values"]
-  /** The file it previews (`ShownView.preview`), for a block that previews one. */
-  readonly preview: ShownView["preview"]
+  /** What the engine last read for its view (`ShownView.viewData`), for a block that declares it. */
+  readonly viewData: ShownView["viewData"]
   readonly children: ReactNode
 }) {
   const drawn = useContext(ViewsContext)
@@ -1233,7 +1272,7 @@ function Body({
           oneLine={oneLine}
           instructionMode={instructionMode}
           {...(values === undefined ? {} : { values })}
-          {...(preview === undefined ? {} : { preview })}
+          {...(viewData === undefined ? {} : { viewData })}
         >
           {children}
         </Own>
@@ -1258,9 +1297,8 @@ function Body({
         oneLine={oneLine}
         instructionMode={instructionMode}
         {...(values === undefined ? {} : { values })}
-        {...(preview === undefined ? {} : { preview })}
+        {...(viewData === undefined ? {} : { viewData })}
         {...(block.class !== "form" || view?.fields === undefined ? {} : { fields: view.fields })}
-        {...(view?.folders === undefined ? {} : { folders: view.folders })}
         {...(view?.findings === undefined ? {} : { findings: view.findings })}
       >
         {children}
@@ -1632,57 +1670,64 @@ function BlockQuestion({
     event.preventDefault()
     cancel()
   }
+  const agentAsks =
+    origin === "agent"
+      ? `An AI agent asks to run this block. ${orList(choices.map(({ label }) => label))} approves its run, which runs on this machine with your credentials. Cancel denies it.`
+      : undefined
   return (
-    // A status, so a question asked as the person or an agent asks for the run is announced.
-    <section className="block-question" role="status" aria-label={heading}>
-      <AlertTriangle aria-hidden="true" />
-      <div>
-        <p>
-          <strong>{heading}</strong>
-        </p>
-        {origin === "agent" ? (
+    <>
+      {/* So a question asked as the person or an agent asks for the run is announced. */}
+      <Announced>
+        <p>{heading}</p>
+        {agentAsks === undefined ? null : <p>{agentAsks}</p>}
+        <p>{subjectLabel ?? subject}</p>
+        <p>{message}</p>
+      </Announced>
+      <section className="block-question" aria-label={heading}>
+        <AlertTriangle aria-hidden="true" />
+        <div>
           <p>
-            An AI agent asks to run this block. {orList(choices.map(({ label }) => label))} approves
-            its run, which runs on this machine with your credentials. Cancel denies it.
+            <strong>{heading}</strong>
           </p>
-        ) : null}
-        <p>
-          {/* The engine marked each invisible character in both, so each shows as it is. */}
-          <code title={subject}>{subjectLabel ?? subject}</code>
-        </p>
-        <p className="block-question-message">{message}</p>
-        <div className="block-actions">
-          {/* Each answer names the subject it was given for: the engine asks again if that changed. */}
-          {choices.map((choice) => (
+          {agentAsks === undefined ? null : <p>{agentAsks}</p>}
+          <p>
+            {/* The engine marked each invisible character in both, so each shows as it is. */}
+            <code title={subject}>{subjectLabel ?? subject}</code>
+          </p>
+          <p className="block-question-message">{message}</p>
+          <div className="block-actions">
+            {/* Each answer names the subject it was given for: the engine asks again if that changed. */}
+            {choices.map((choice) => (
+              <Button
+                key={choice.key}
+                type="button"
+                // Only a choice the person alone gives is destructive.
+                variant={
+                  "destructive" in choice && choice.destructive === true ? "destructive" : "outline"
+                }
+                size="sm"
+                disabled={off}
+                onKeyDown={escape}
+                onClick={() => send({ _tag: "RunBlock", answer: { choice: choice.key, subject } })}
+              >
+                {choice.label}
+              </Button>
+            ))}
             <Button
-              key={choice.key}
               type="button"
-              // Only a choice the person alone gives is destructive.
-              variant={
-                "destructive" in choice && choice.destructive === true ? "destructive" : "outline"
-              }
+              variant="outline"
               size="sm"
               disabled={off}
+              autoFocus={origin === "person"}
               onKeyDown={escape}
-              onClick={() => send({ _tag: "RunBlock", answer: { choice: choice.key, subject } })}
+              onClick={cancel}
             >
-              {choice.label}
+              Cancel
             </Button>
-          ))}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={off}
-            autoFocus={origin === "person"}
-            onKeyDown={escape}
-            onClick={cancel}
-          >
-            Cancel
-          </Button>
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
+    </>
   )
 }
 
@@ -1855,21 +1900,21 @@ function OutputValue({
 }
 
 /**
- * A block in instruction mode: its markdown, its own form's fields, the
- * file it previews, then its instruction, once the engine sent it.
+ * A block in instruction mode: its markdown, its own form's fields, its
+ * own view with its view data, then its instruction, once the engine sent it.
  */
 function InstructionBody({
   instruction,
   fields,
-  previewed,
+  drawnAbove,
   runbook,
   session,
   children,
 }: {
   readonly instruction: Instruction | undefined
   readonly fields: ReactNode
-  /** A task's own view of the file it previews (`InstructedPreview`), or nothing. */
-  readonly previewed: ReactNode
+  /** A task's own view, with its view data (`InstructedView`), or nothing. */
+  readonly drawnAbove: ReactNode
   /** The runbook and session a text step's markdown is walked with, as a form's descriptions are. */
   readonly runbook: string
   readonly session: string
@@ -1879,7 +1924,7 @@ function InstructionBody({
     <div className="block-body">
       {children}
       {fields}
-      {previewed}
+      {drawnAbove}
       {instruction === undefined ? null : (
         <div className="block-instruction">
           {instruction.map((step, index) => (
@@ -1892,15 +1937,16 @@ function InstructionBody({
 }
 
 /**
- * In instruction mode, the own view of a task that previews a file
- * (`ShownView.preview`), drawn above its instruction, so the person sees
- * the file rendered and writes it themselves, as today's TemplateInline
- * shows its preview there and writes nothing. It gets the preview, the
- * blockers and the asset URLs as in `Body`, and no markdown children,
- * which the instruction's body draws. Its `act` is the frame's, which in
- * instruction mode sends nothing but a form's values.
+ * In instruction mode, the own view of a task with view data
+ * (`ShownView.viewData`), drawn above its instruction, so the person sees
+ * what it read, as TemplateInline's file rendered, and writes it
+ * themselves, as today's TemplateInline shows its file there and writes
+ * nothing. It gets the view data, the blockers and the asset URLs as in
+ * `Body`, and no markdown children, which the instruction's body draws.
+ * Its `act` is the frame's, which in instruction mode sends nothing but a
+ * form's values.
  */
-function InstructedPreview({
+function InstructedView({
   block,
   view,
   act,
@@ -1909,7 +1955,7 @@ function InstructedPreview({
   runbook,
   session,
   values,
-  preview,
+  viewData,
 }: {
   readonly block: Configured
   readonly view: BlockView | undefined
@@ -1919,7 +1965,7 @@ function InstructedPreview({
   readonly runbook: string
   readonly session: string
   readonly values: ShownView["values"]
-  readonly preview: NonNullable<ShownView["preview"]>
+  readonly viewData: NonNullable<ShownView["viewData"]>
 }) {
   const drawn = useContext(ViewsContext)
   const Own = drawn[variantViewKey(block)] ?? drawn[block.block]
@@ -1937,7 +1983,7 @@ function InstructedPreview({
       oneLine={oneLine}
       // Drawn only in instruction mode, above the task's instruction.
       instructionMode
-      preview={preview}
+      viewData={viewData}
       {...(values === undefined ? {} : { values })}
     />
   )

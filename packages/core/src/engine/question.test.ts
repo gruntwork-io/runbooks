@@ -362,6 +362,42 @@ describe("a run whose folder is already there", () => {
   }, 10_000)
 })
 
+describe("a block's question check that throws as it is asked, before it makes an effect", () => {
+  it("is taken as one that dies: a reply is refused, and a run with no answer starts", async () => {
+    const Throws = defineTask({
+      name: "Throws",
+      since: "0.1.0",
+      class: "task",
+      props: Schema.Struct({ label: Schema.String }),
+      children: { kind: "none" },
+      references: {},
+      runbookFiles: () => [],
+      provides: ["run"],
+      effects: ["files"],
+      outputs: () => ({}),
+      question: {
+        choices: [{ key: "go", label: "Go", does: "It goes." }],
+        ask: () => {
+          throw new Error("The check broke.")
+        },
+      },
+      run: () => Stream.empty,
+      instruction: () => [],
+    })
+    await withSession(
+      '<Throws id="throws" label="throws" />',
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.ask("throws", "go", "anything")).toEqual(unchecked)
+          expect((yield* rb.view("throws")).question).toBeUndefined()
+          expect((yield* rb.ask("throws"))._tag).toBe("Started")
+          expect((yield* rb.wait("throws")).block.status).toEqual(done)
+        }),
+      { blocks: { Throws } },
+    )
+  })
+})
+
 describe("an answer about a folder the block doesn't ask about now", () => {
   it("asks about the folder the run makes now, and is refused when none is in the way: nothing is deleted", async () => {
     await withSession(FRESH, (rb, fs) =>
@@ -964,6 +1000,41 @@ describe("a question whose subject is past the limit", () => {
           expect(question?.subjectLabel).toBe(cut)
           expect(question?.heading).toBe(cut)
           expect(question?.message).toBe(cut)
+        }),
+    )
+  })
+
+  it("never cuts a mark in two in a subject's label, a heading or a message: one that doesn't fit before the ellipsis goes whole", async () => {
+    // Marked, U+202E is eight characters: `[U+202E]`, two past the limit here.
+    const long = `${"y".repeat(LIMITS.maxQuestionChars - 6)}\\u202e`
+    await withSession(
+      ASKS(1, ` subjectLabel={"${long}"} heading={"${long}"} message={"${long}"}`),
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.ask("asks")).toEqual(asked("x"))
+          const question = (yield* rb.view("asks")).question
+          const cut = `${"y".repeat(LIMITS.maxQuestionChars - 6)}…`
+          expect(question?.subjectLabel).toBe(cut)
+          expect(question?.heading).toBe(cut)
+          expect(question?.message).toBe(cut)
+        }),
+    )
+  })
+
+  it("cuts a subject's label, a heading or a message far past the limit before it redacts it, so its time is bounded: the run the cut splits goes too", async () => {
+    // 14,000 characters with no `@`, which the redaction leaves as they are: cut after it, they would show.
+    const long = "oauth2:".repeat(2_000)
+    await withSession(
+      ASKS(1, ` subjectLabel="${long}" heading="${long}" message="${long}"`),
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.ask("asks")).toEqual(asked("x"))
+          const question = (yield* rb.view("asks")).question
+          expect([question?.subjectLabel, question?.heading, question?.message]).toEqual([
+            "…",
+            "…",
+            "…",
+          ])
         }),
     )
   })

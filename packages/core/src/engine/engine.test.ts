@@ -56,8 +56,8 @@ const blockId = Schema.decodeSync(BlockId)
 
 type Script = (input: TaskInput) => Stream.Stream<TaskEvent<string>, TaskError>
 
-/** How many times a `<Counted>` form was asked for its folders, in every session. */
-const folderAsks = { count: 0 }
+/** How many times a `<Counted>` form was asked what its view data reads, in every session. */
+const viewDataAsks = { count: 0 }
 
 /** `<Steps>`' and `<StepsForm>`'s props: a list of steps, each with an optional markdown note. */
 const StepsProps = Schema.Struct({
@@ -185,16 +185,21 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       shown: { props: ["steps"], nestedMarkdown: { steps: stepNotes } },
     }),
     /**
-     * A `<Picker>` that counts each time it is asked for its folders
-     * (`folderAsks`), which every step that derives the session's state
-     * does. Its root is a repository it waits for none of, so it lists none.
+     * A `<Picker>` that counts each time it is asked what its view data
+     * reads (`viewDataAsks`), which every step that derives the session's
+     * state does. It reads none, and its data is empty.
      */
     Counted: defineForm({
       ...TOY_REGISTRY.Picker,
       name: "Counted",
-      folders: () => {
-        folderAsks.count++
-        return { root: { root: "repository", path: "." }, field: "path", depth: undefined }
+      viewData: {
+        schema: Schema.Struct({}),
+        does: "count",
+        templates: () => {
+          viewDataAsks.count++
+          return []
+        },
+        read: () => Effect.succeed({}),
       },
     }),
     /**
@@ -5360,13 +5365,13 @@ describe("a run's lines", () => {
         yield* rb.trust
         const asksDuring = (block: string) =>
           Effect.gen(function* () {
-            const before = folderAsks.count
+            const before = viewDataAsks.count
             yield* rb.run(block)
             expect((yield* rb.wait(block)).block.status).toEqual({
               _tag: "Done",
               outcome: "success",
             })
-            return folderAsks.count - before
+            return viewDataAsks.count - before
           })
         const one = yield* asksDuring("one")
         const many = yield* asksDuring("many")

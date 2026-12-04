@@ -82,7 +82,7 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
       children: { kind: "none" },
       references: {},
       runbookFiles: () => [],
-      provides: ["run", "repository"],
+      provides: ["run"],
       effects: ["repository", "network"],
       outputs: () => ({}),
       fields: (p) =>
@@ -168,8 +168,9 @@ const commandsFor = (engine: Engine["Service"], session: SessionId) => {
   return {
     set: (block: string, values: Readonly<Record<string, FieldValue>>) =>
       engine.setValues({ ...target(block), values }),
-    /** A form's folders, as its view has them now. */
-    folders: (block: string) => Effect.map(engine.getBlock(target(block)), (view) => view.folders),
+    /** A block's view data, as its view has it now. */
+    viewData: (block: string) =>
+      Effect.map(engine.getBlock(target(block)), (view) => view.viewData),
     /** The block's status once its run ends. */
     run: (block: string) =>
       Effect.gen(function* () {

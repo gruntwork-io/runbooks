@@ -12,6 +12,7 @@ import {
   defineTask,
 } from "@runbooks/blocks-core/contract"
 import { blocksOf, isAlias, isChooser, type Registry } from "@runbooks/blocks-core/registry"
+import type { ViewDataView } from "@runbooks/core/protocol"
 import * as registry from "./index.ts"
 import * as ownViews from "./views.ts"
 import {
@@ -117,7 +118,10 @@ describe("a view map drawing from the props the engine sends", () => {
   /** Count's view, drawing one more than its decoded count. */
   const CountView: View<typeof CountProps.Type> = ({ props, status, children }) =>
     createElement("p", null, `${props.count + 1} ${status?._tag ?? "no status"}`, children)
-  const drawnFrom = (Drawn: View<Schema.Json, Schema.Json> | undefined, props: Schema.Json) => {
+  const drawnFrom = (
+    Drawn: View<Schema.Json, Schema.Json, Schema.Json> | undefined,
+    props: Schema.Json,
+  ) => {
     if (Drawn === undefined) throw new Error("no view")
     return renderToStaticMarkup(
       createElement(
@@ -254,6 +258,64 @@ describe("a view map drawing from the props the engine sends", () => {
     expectTypeOf<ViewsFor<typeof checks>["Checks"]>().toEqualTypeOf<
       View<{}, { readonly count: number }> | undefined
     >()
+  })
+
+  it("gives a view what its block read for it, a Read's data decoded with its block's schema, each other state as the engine sent it, and says so when the data does not decode", () => {
+    /** What a toy gauge reads, which the engine sends encoded: `count` as a string. */
+    const Gauged = Schema.Struct({ count: Schema.NumberFromString })
+    const gauges = {
+      Gauge: defineDisplay({
+        name: "Gauge",
+        since: "0.31.0",
+        class: "display",
+        props: Schema.Struct({}),
+        children: { kind: "none" },
+        references: {},
+        runbookFiles: () => [],
+        provides: [],
+        effects: [],
+        asWritten: [],
+        viewData: {
+          schema: Gauged,
+          does: "read its gauge",
+          read: () => Effect.succeed({ count: 1 }),
+        },
+      }),
+    } satisfies Registry
+    // One more than the count: "21" were the count the string the engine sent.
+    const GaugeView: View<{}, never, typeof Gauged.Type> = ({ viewData }) =>
+      createElement(
+        "p",
+        null,
+        viewData === undefined
+          ? "nothing read"
+          : viewData._tag === "Read"
+            ? `${viewData.data.count + 1} read`
+            : viewData._tag,
+      )
+    const Drawn = viewsFromJson(gauges, { Gauge: GaugeView }).Gauge
+    if (Drawn === undefined) throw new Error("no view")
+    const drawnWith = (viewData?: ViewDataView) =>
+      renderToStaticMarkup(
+        createElement(Drawn, {
+          props: {},
+          markdown: {},
+          status: undefined,
+          act: () => {},
+          hidden: { has: () => false, hide: () => {} },
+          assetUrl: (url) => url,
+          oneLine: (text) => text,
+          instructionMode: false,
+          ...(viewData === undefined ? {} : { viewData }),
+        }),
+      )
+    expect(drawnWith({ _tag: "Read", data: { count: "2" } })).toBe("<p>3 read</p>")
+    expect(drawnWith({ _tag: "Reading" })).toBe("<p>Reading</p>")
+    expect(drawnWith({ _tag: "TooLarge" })).toBe("<p>TooLarge</p>")
+    expect(drawnWith()).toBe("<p>nothing read</p>")
+    expect(drawnWith({ _tag: "Read", data: { count: 2 } })).toBe(
+      '<p class="block-no-view">The window can&#x27;t read what &lt;Gauge&gt; read for its view.</p>',
+    )
   })
 
   it("keeps a view only for a tag that names a block in the registry, not an alias's", () => {

@@ -10,7 +10,7 @@ import {
   DocumentBlock,
   DocumentView,
   NextRunVersion,
-  PreviewView,
+  ViewDataView,
   SessionId,
   Settings,
   type ShownView,
@@ -35,6 +35,18 @@ const { buttonVariants } = await import("@runbooks/ui/button")
 const { Markdown, useShownFrames } = await import("./markdown.tsx")
 const { act: inReact, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
+
+/**
+ * Each status region on the page, drawn empty, then, once a screen reader
+ * would have them, the same regions with their words: each region's lines.
+ */
+const announced = async (): Promise<ReadonlyArray<ReadonlyArray<string | null>>> => {
+  const regions = screen.getAllByRole("status")
+  expect(regions.map((region) => region.textContent)).toEqual(regions.map(() => ""))
+  await inReact(() => Effect.runPromise(Effect.sleep(150)))
+  expect(screen.getAllByRole("status")).toEqual(regions)
+  return regions.map((region) => Array.from(region.querySelectorAll("p"), (p) => p.textContent))
+}
 afterEach(cleanup)
 
 // The frame the walk draws each block in, over document blocks as the
@@ -192,7 +204,7 @@ describe("a block's frame", () => {
   })
 
   it("gives a view the window's one-line drawing: each invisible character, tab and line break a mark", () => {
-    const Named: View<Schema.Json, Schema.Json> = ({ oneLine }) => (
+    const Named: View<Schema.Json, Schema.Json, Schema.Json> = ({ oneLine }) => (
       <p className="named">{oneLine("a\u202Eb\tc\nd")}</p>
     )
     const shown = renderToStaticMarkup(
@@ -215,7 +227,7 @@ describe("a block's frame", () => {
 
   /** The page with one display block drawn by a view that shows its props, or nothing. */
   const displayed = (block: DocumentBlock) => {
-    const Note: View<Schema.Json, Schema.Json> = ({ props, children }) =>
+    const Note: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, children }) =>
       props === "gone" ? null : (
         <div className="note">
           {JSON.stringify(props)} {children}
@@ -266,7 +278,7 @@ describe("a block's frame", () => {
 
   it("draws a chooser's block with the view for its class, which the map holds under its name and class", () => {
     const named =
-      (name: string): View<Schema.Json, Schema.Json> =>
+      (name: string): View<Schema.Json, Schema.Json, Schema.Json> =>
       ({ props }) => <div className={name}>{JSON.stringify(props)}</div>
     const drawnWith = (block: DocumentBlock) =>
       renderToStaticMarkup(
@@ -322,7 +334,7 @@ describe("a block's frame", () => {
 
   it("gives a view what the person hid in its own runbook, and asks to hide a key there", () => {
     const asked: string[] = []
-    const Hides: View<Schema.Json, Schema.Json> = ({ hidden }) => {
+    const Hides: View<Schema.Json, Schema.Json, Schema.Json> = ({ hidden }) => {
       hidden.hide("billing")
       return <p>{`welcome ${hidden.has("welcome")}, intro ${hidden.has("intro")}`}</p>
     }
@@ -460,11 +472,11 @@ describe("a block's id", () => {
   })
 })
 
-/** A preview that waits for `by`, as the engine sends it. */
+/** View data that waits for `by`, as the engine sends it. */
 const waitingOn = (by: ReadonlyArray<unknown>) => {
-  const preview = Schema.decodeUnknownSync(PreviewView)({ _tag: "Waiting", file: "a.txt", by })
-  if (preview._tag !== "Waiting") throw new Error("not a waiting preview")
-  return preview
+  const viewData = Schema.decodeUnknownSync(ViewDataView)({ _tag: "Waiting", by })
+  if (viewData._tag !== "Waiting") throw new Error("not waiting view data")
+  return viewData
 }
 
 /** A block's view as the engine sends it, for `following`. */
@@ -1423,7 +1435,7 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown()).toEqual(folded)
   })
 
-  it("says each notice the engine posted under the block's description, its heading over its message, as a warning, oldest first", () => {
+  it("says each notice the engine posted under the block's description, its heading over its message, as a warning, oldest first, and announces each", async () => {
     const notices = [
       {
         heading: "This block's repository is gone",
@@ -1453,7 +1465,7 @@ describe("a block's frame, as the engine has the block", () => {
       </FollowingContext>,
     )
     for (const notice of notices) {
-      const said = screen.getByRole("status", { name: notice.heading })
+      const said = screen.getByRole("region", { name: notice.heading })
       expect(said.className).toBe("block-notice")
       expect(said.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
       expect([...said.querySelectorAll("p")].map((line) => line.textContent)).toEqual([
@@ -1467,6 +1479,8 @@ describe("a block's frame, as the engine has the block", () => {
     expect(said.indexOf("Clones it.")).toBeLessThan(said.indexOf(notices[0].heading))
     expect(said.indexOf(notices[0].message)).toBeLessThan(said.indexOf(notices[1].heading))
     expect(said.indexOf(notices[1].message)).toBeLessThan(said.indexOf("Cancelled"))
+    // A status region of its own, drawn empty, then given the notice's words, so a reader announces them.
+    expect(await announced()).toEqual(notices.map(({ heading, message }) => [heading, message]))
   })
 
   it("says nothing under a block whose view has no notices", () => {
@@ -1485,7 +1499,7 @@ describe("a block's frame, as the engine has the block", () => {
   })
 
   it("draws each block's title and description, and a display block's props, as the engine filled them, and as written where it filled none", () => {
-    const Toy: View<Schema.Json, Schema.Json> = ({ props }) => (
+    const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ props }) => (
       <div className="toy">{JSON.stringify(props)}</div>
     )
     const live = makeLiveStore()
@@ -1539,7 +1553,7 @@ describe("a block's frame, as the engine has the block", () => {
   })
 
   it("gives a display block's and a form's view the values the engine sent it, and none to another", () => {
-    const Toy: View<Schema.Json, Schema.Json> = ({ props, values }) => (
+    const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, values }) => (
       <div className="toy">{JSON.stringify([props, values ?? "none"])}</div>
     )
     const live = makeLiveStore()
@@ -1596,27 +1610,33 @@ describe("a block's frame, as the engine has the block", () => {
     ])
   })
 
-  it("gives a display block's and a task's view the preview the engine sent it, and none to another", () => {
-    const Toy: View<Schema.Json, Schema.Json> = ({ props, preview }) => (
-      <div className="toy">{JSON.stringify([props, preview ?? "none"])}</div>
+  it("gives a display, form or task block's view the view data the engine sent it, and none to another", () => {
+    const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, viewData }) => (
+      <div className="toy">{JSON.stringify([props, viewData ?? "none"])}</div>
     )
+    const rendered = { _tag: "Rendered", file: "a.txt", text: "<redacted>" }
     const live = makeLiveStore()
     live.set({
-      blocks: new Map([view("gen", { _tag: "Idle" })].map((v) => [v.block, v])),
+      blocks: new Map(
+        [view("gen", { _tag: "Idle" }), view("pick", { _tag: "Idle" }, { class: "form" })].map(
+          (v) => [v.block, v],
+        ),
+      ),
       shown: new Map([
-        [0, { index: 0, preview: { _tag: "Rendered", file: "a.txt", text: "<redacted>" } }],
-        [2, { index: 2, preview: { _tag: "Rendering", file: "c.txt" } }],
+        [0, { index: 0, viewData: { _tag: "Read", data: rendered } }],
+        [2, { index: 2, viewData: { _tag: "Reading" } }],
+        [3, { index: 3, viewData: { _tag: "TookTooLong" } }],
       ]),
     })
     const following = { ...followingViews(), live }
     const shown = renderToStaticMarkup(
-      <ViewsContext value={{ Note: Toy, Run: Toy }}>
+      <ViewsContext value={{ Note: Toy, Run: Toy, Pick: Toy }}>
         <FollowingContext value={following}>
           <Markdown
             document={{
               tree: {
                 type: "root",
-                children: [0, 1, 2].map((index) => ({ type: "block", index, children: [] })),
+                children: [0, 1, 2, 3].map((index) => ({ type: "block", index, children: [] })),
               },
               blocks: [
                 placed({ block: "Note", class: "display", step: false, props: { kind: "a" } }),
@@ -1634,6 +1654,13 @@ describe("a block's frame, as the engine has the block", () => {
                   class: "task",
                   props: { kind: "c" },
                 }),
+                placed({
+                  index: 3,
+                  id: "pick",
+                  block: "Pick",
+                  class: "form",
+                  props: { kind: "d" },
+                }),
               ],
             }}
             runbook={RUNBOOK}
@@ -1646,20 +1673,62 @@ describe("a block's frame, as the engine has the block", () => {
       JSON.parse(m[1]!.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">")),
     )
     expect(toys).toEqual([
-      [{ kind: "a" }, { _tag: "Rendered", file: "a.txt", text: "<redacted>" }],
+      [{ kind: "a" }, { _tag: "Read", data: rendered }],
       [{ kind: "b" }, "none"],
-      [{ kind: "c" }, { _tag: "Rendering", file: "c.txt" }],
+      [{ kind: "c" }, { _tag: "Reading" }],
+      [{ kind: "d" }, { _tag: "TookTooLong" }],
     ])
   })
 
+  it("says on the frame of a block that reads view data its latest read's state, None before one, and nothing on another's", () => {
+    const live = makeLiveStore()
+    live.set({
+      blocks: new Map(),
+      shown: new Map([[0, { index: 0, viewData: { _tag: "Read", data: { entries: 3 } } }]]),
+    })
+    const following = { ...followingViews(), live }
+    const Toy: View<Schema.Json, Schema.Json, Schema.Json> = () => <div className="toy" />
+    const note = (index: number, reads: boolean) =>
+      placed({
+        index,
+        block: "Note",
+        class: "display",
+        step: false,
+        props: {},
+        ...(reads ? { viewDataDoes: "count the files in the runbook's folder" } : {}),
+      })
+    const shown = renderToStaticMarkup(
+      <ViewsContext value={{ Note: Toy }}>
+        <FollowingContext value={following}>
+          <Markdown
+            document={{
+              tree: {
+                type: "root",
+                children: [0, 1, 2].map((index) => ({ type: "block", index, children: [] })),
+              },
+              blocks: [note(0, true), note(1, true), note(2, false)],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>
+      </ViewsContext>,
+    )
+    const states = Array.from(
+      shown.matchAll(/<section[^>]*>/g),
+      ([tag]) => /data-view-data="([^"]*)"/.exec(tag)?.[1] ?? "absent",
+    )
+    expect(states).toEqual(["Read", "None", "absent"])
+  })
+
   it("gives a display block's and a task's view the frame's blockers, each block a link to its frame, or its text when the page draws none, and Cancel for one the engine offers a cancel", () => {
-    // As a preview that waits gives them (`PreviewView`).
+    // As view data that waits gives them (`ViewDataView`).
     const { by } = waitingOn([
       { _tag: "EmptyInput", block: "config", input: "id" },
       { _tag: "WaitingFor", block: "build", capability: "run" },
       { _tag: "WaitingFor", block: "gone", capability: "run" },
     ])
-    const Toy: View<Schema.Json, Schema.Json> = ({ blockers }) => (
+    const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ blockers }) => (
       <div className="toy">{blockers === undefined ? "none" : blockers(by)}</div>
     )
     const shown = renderToStaticMarkup(
@@ -1704,7 +1773,7 @@ describe("a block's frame, as the engine has the block", () => {
   })
 
   it("gives a display block's view each of its markdown props drawn inline: the engine's filled trees, the written ones where it filled none, and none where its shown props have none", () => {
-    const Toy: View<Schema.Json, Schema.Json> = ({ markdown }) => (
+    const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ markdown }) => (
       <div className="toy">
         {Object.entries<ReactNode>(markdown).map(([name, drawn]) => (
           <span key={name} data-prop={name}>
@@ -1806,7 +1875,7 @@ describe("a block's frame, as the engine has the block", () => {
   })
 
   it("gives a task's view the markdown nested in a prop it shows, under its key, as the engine filled it or as written", () => {
-    const Toy: View<Schema.Json, Schema.Json> = ({ markdown }) => (
+    const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ markdown }) => (
       <div className="toy">
         {Object.entries<ReactNode>(markdown).map(([name, drawn]) => (
           <span key={name} data-key={name}>
@@ -2141,14 +2210,12 @@ describe("a task's default view", () => {
     )
   })
 
-  it("draws a form's own view in place of its markdown, which it gets, above its fields and Submit, with its fields and folders", () => {
-    const Picks: View<Schema.Json, Schema.Json> = ({ props, fields, folders, children }) => (
+  it("draws a form's own view in place of its markdown, which it gets, above its fields and Submit, with its fields", () => {
+    const Picks: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, fields, children }) => (
       <div className="picks">
-        {JSON.stringify(props)} {fields?.map((field) => field.name).join(",")}{" "}
-        {folders?.levels.length} {children}
+        {JSON.stringify(props)} {fields?.map((field) => field.name).join(",")} {children}
       </div>
     )
-    const folders = { path: "prod", levels: [{ _tag: "Listed", folders: ["dev", "prod"] }] }
     const configured = (props: Record<string, unknown>, more: Record<string, unknown> = {}) =>
       renderToStaticMarkup(
         <ViewsContext value={{ Example: Picks }}>
@@ -2175,9 +2242,9 @@ describe("a task's default view", () => {
           </FollowingContext>
         </ViewsContext>,
       )
-    const shown = configured({ props: { label: "Env" } }, { folders })
+    const shown = configured({ props: { label: "Env" } })
     expect(shown).toContain(
-      '<div class="picks">{&quot;label&quot;:&quot;Env&quot;} region 1 <p>Its markdown.</p></div>',
+      '<div class="picks">{&quot;label&quot;:&quot;Env&quot;} region <p>Its markdown.</p></div>',
     )
     // In this order: the view, the markdown in it, the field, Submit.
     const order = [
@@ -2191,7 +2258,7 @@ describe("a task's default view", () => {
     expect([...at].sort((a, b) => a - b)).toEqual(at)
     expect(shown.split("<p>Its markdown.</p>")).toHaveLength(2)
     // A form that writes none of the props it shows still draws its view, with none.
-    expect(configured({})).toContain('<div class="picks">{} region  <p>Its markdown.</p></div>')
+    expect(configured({})).toContain('<div class="picks">{} region <p>Its markdown.</p></div>')
   })
 
   it("draws a task's own form inside the task, with no header, status or Submit", () => {
@@ -2301,7 +2368,7 @@ describe("a task's default view", () => {
     return asked
   }
 
-  const region = () => screen.getByRole("status", { name: "Local path already exists" })
+  const region = () => screen.getByRole("region", { name: "Local path already exists" })
 
   /** The question's buttons, as the person reaches them. */
   const answers = () => {
@@ -2447,13 +2514,23 @@ describe("a task's default view", () => {
     expect(region().textContent).toContain("An AI agent asks to run this block.")
   })
 
-  it("says an agent asked for the run when its run met the question, naming each choice, as the person's answer approves it", () => {
+  it("says an agent asked for the run when its run met the question, naming each choice, as the person's answer approves it, and announces it", async () => {
     askingAbout("agent")
-    expect(Array.from(region().querySelectorAll("p"), (p) => p.textContent)).toEqual([
+    const words = [
       "Local path already exists",
       "An AI agent asks to run this block. Delete & Clone or Use existing approves its run, which runs on this machine with your credentials. Cancel denies it.",
       "session/infra",
       FOLDER_QUESTION.message,
+    ]
+    expect(Array.from(region().querySelectorAll("p"), (p) => p.textContent)).toEqual(words)
+    // A status region of its own, drawn empty, then given the question's words, so a reader announces them.
+    expect(await announced()).toEqual([words])
+  })
+
+  it("announces the person's own question, a status region drawn empty, then given its words", async () => {
+    askingAbout("person")
+    expect(await announced()).toEqual([
+      ["Local path already exists", "session/infra", FOLDER_QUESTION.message],
     ])
   })
 
@@ -2842,13 +2919,13 @@ describe("a task's default view", () => {
   })
 
   it("draws a task's own view in place of its markdown, which it gets, with its props and status, and its run and log below", () => {
-    const Toy: View<Schema.Json, Schema.Json> = ({ props, status, children }) => (
+    const Toy: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, status, children }) => (
       <div className="toy">
         {JSON.stringify(props)} {status?._tag} {children}
       </div>
     )
     const drawn = (
-      Own: View<Schema.Json, Schema.Json>,
+      Own: View<Schema.Json, Schema.Json, Schema.Json>,
       props: Record<string, unknown> = {},
       more: Record<string, unknown> = {},
     ) =>
@@ -2902,14 +2979,14 @@ describe("a task's default view", () => {
     // A view that draws no children hides them.
     expect(drawn(() => <div className="quiet" />)).not.toContain("Its markdown.")
     // A task's own form's fields are the frame's to draw, below the view: the view gets none.
-    const Fields: View<Schema.Json, Schema.Json> = ({ fields }) => (
+    const Fields: View<Schema.Json, Schema.Json, Schema.Json> = ({ fields }) => (
       <div className="fields">{String(fields?.length)}</div>
     )
     const withForm = drawn(Fields, {}, { fields: [REGION] })
     expect(withForm).toContain('<div class="fields">undefined</div>')
     expect(withForm).toContain('data-testid="field-region"')
     // What its latest run found, as the engine sent it, and none where it sent none.
-    const Found: View<Schema.Json, Schema.Json> = ({ findings }) => (
+    const Found: View<Schema.Json, Schema.Json, Schema.Json> = ({ findings }) => (
       <div className="found">{JSON.stringify(findings) ?? "none"}</div>
     )
     expect(drawn(Found, {}, { findings: { tools: ["git"] } })).toContain(
@@ -4027,7 +4104,7 @@ describe("instruction mode", () => {
 
   it("runs nothing, even when a view asks as it draws", () => {
     const asked: string[] = []
-    const Asks: View<Schema.Json, Schema.Json> = ({ act }) => {
+    const Asks: View<Schema.Json, Schema.Json, Schema.Json> = ({ act }) => {
       act({ _tag: "RunBlock" })
       return <p>A view that asks.</p>
     }
@@ -4067,7 +4144,7 @@ describe("instruction mode", () => {
 
   it("takes a form's values, which its instruction reads, while it runs nothing", () => {
     const asked: string[] = []
-    const Enters: View<Schema.Json, Schema.Json> = ({ act }) => {
+    const Enters: View<Schema.Json, Schema.Json, Schema.Json> = ({ act }) => {
       act({ _tag: "SetValues", values: { region: "us-east-1" } })
       act({ _tag: "ResetBlock" })
       return <p>A form.</p>
@@ -4101,7 +4178,7 @@ describe("instruction mode", () => {
 
   /** The task `gen` in instruction mode, its own view `Own`, the engine having sent `shown` of it. */
   const instructedTask = (
-    Own: View<Schema.Json, Schema.Json>,
+    Own: View<Schema.Json, Schema.Json, Schema.Json>,
     shown: Omit<ShownView, "index"> | undefined,
     act: Following["act"] = () => Effect.never,
   ) => {
@@ -4138,65 +4215,57 @@ describe("instruction mode", () => {
     )
   }
 
-  /** A task's own view that draws the file it previews, and what it waits for. */
-  const Previews: View<Schema.Json, Schema.Json> = ({ preview, blockers }) =>
-    preview === undefined ? (
-      <p>No preview.</p>
+  /** A task's own view that draws its view data, a file's text, and what it waits for. */
+  const Previews: View<Schema.Json, Schema.Json, Schema.Json> = ({ viewData, blockers }) =>
+    viewData === undefined ? (
+      <p>No view data.</p>
     ) : (
       <div className="toy">
-        {preview._tag === "Rendered" ? preview.text : preview._tag}
-        {preview._tag === "Waiting" ? blockers?.(preview.by) : null}
+        {viewData._tag === "Read" ? JSON.stringify(viewData.data) : viewData._tag}
+        {viewData._tag === "Waiting" ? blockers?.(viewData.by) : null}
       </div>
     )
 
-  it("draws a task's own view of the file it previews above its instruction, as today's TemplateInline", () => {
+  it("draws a task's own view with its view data above its instruction, as today's TemplateInline draws its file", () => {
     const shown = instructedTask(Previews, {
-      preview: { _tag: "Rendered", file: "a.txt", text: "name = edge" },
+      viewData: { _tag: "Read", data: "name = edge" },
     })
-    expect(shown).toContain('<div class="toy">name = edge</div>')
+    expect(shown).toContain('<div class="toy">&quot;name = edge&quot;</div>')
     expect(shown.indexOf("name = edge")).toBeLessThan(shown.indexOf("Save the file above"))
     expect(shown).not.toContain(">Run</button>")
     const waiting = instructedTask(Previews, {
-      preview: {
-        _tag: "Waiting",
-        file: "a.txt",
-        by: waitingOn([{ _tag: "WaitingFor", block: "gone", capability: "run" }]).by,
-      },
+      viewData: waitingOn([{ _tag: "WaitingFor", block: "gone", capability: "run" }]),
     })
     expect(waiting).toContain('<code class="block-link">gone</code> to run successfully')
   })
 
-  it("sends nothing the view of a task's preview asks for but a form's values: no run, which is its Generate", () => {
+  it("sends nothing the view of a task with view data asks for but a form's values: no run, which is its Generate", () => {
     const asked: string[] = []
-    const Asks: View<Schema.Json, Schema.Json> = ({ act }) => {
+    const Asks: View<Schema.Json, Schema.Json, Schema.Json> = ({ act }) => {
       act({ _tag: "RunBlock" })
       act({ _tag: "ResetBlock" })
       act({ _tag: "CancelBlock" })
       act({ _tag: "SetValues", values: { name: "edge" } })
       return <p>A view that asks.</p>
     }
-    const shown = instructedTask(
-      Asks,
-      { preview: { _tag: "Rendering", file: "a.txt" } },
-      (block, request) => {
-        asked.push(`${request._tag} ${block}`)
-        return Effect.never
-      },
-    )
+    const shown = instructedTask(Asks, { viewData: { _tag: "Reading" } }, (block, request) => {
+      asked.push(`${request._tag} ${block}`)
+      return Effect.never
+    })
     expect(shown).toContain("A view that asks.")
     expect(asked).toEqual(["SetValues gen"])
   })
 
-  it("draws no view of a task that previews no file, only its instruction", () => {
+  it("draws no view of a task with no view data, only its instruction", () => {
     const shown = instructedTask(Previews, undefined)
-    expect(shown).not.toContain("No preview.")
+    expect(shown).not.toContain("No view data.")
     expect(shown).toContain("Save the file above as a.txt.")
     const titled = instructedTask(Previews, { title: "Generate the file" })
-    expect(titled).not.toContain("No preview.")
+    expect(titled).not.toContain("No view data.")
   })
 
   it("tells a block's own view whether the window is in instruction mode, a display's and a task's drawn above its instruction", () => {
-    const Says: View<Schema.Json, Schema.Json> = ({ instructionMode }) => (
+    const Says: View<Schema.Json, Schema.Json, Schema.Json> = ({ instructionMode }) => (
       <p className="toy">{instructionMode ? "instruction mode" : "not instruction mode"}</p>
     )
     const display = (on: boolean) =>
@@ -4216,9 +4285,9 @@ describe("instruction mode", () => {
       )
     expect(display(true)).toContain('<p class="toy">instruction mode</p>')
     expect(display(false)).toContain('<p class="toy">not instruction mode</p>')
-    expect(
-      instructedTask(Says, { preview: { _tag: "Rendered", file: "a.txt", text: "a" } }),
-    ).toContain('<p class="toy">instruction mode</p>')
+    expect(instructedTask(Says, { viewData: { _tag: "Read", data: "a" } })).toContain(
+      '<p class="toy">instruction mode</p>',
+    )
     const task = renderToStaticMarkup(
       <ViewsContext value={{ Run: Says }}>
         <FollowingContext value={followingViews(view("gen", { _tag: "Idle" }))}>
@@ -4238,7 +4307,7 @@ describe("instruction mode", () => {
 
   it("sends no Cancel and no credential action a view asks for", () => {
     const asked: string[] = []
-    const Asks: View<Schema.Json, Schema.Json> = ({ act }) => {
+    const Asks: View<Schema.Json, Schema.Json, Schema.Json> = ({ act }) => {
       act({ _tag: "CancelBlock" })
       act({ _tag: "ActOnCredential", action: { _tag: "Confirm" } })
       return <p>A view that asks.</p>

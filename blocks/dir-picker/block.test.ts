@@ -3,18 +3,19 @@ import { Effect, Layer, Redacted, Schema, Stream } from "effect"
 import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ConfigError } from "@runbooks/core/document/configError"
+import { MARK_PATTERN, markedOneLine } from "@runbooks/core/document/invisible"
+import { FileReadError } from "@runbooks/core/errors"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type {
   DocumentBlock,
   EngineClient,
   FieldView,
-  FolderView,
   SessionId,
   ShownView,
 } from "@runbooks/core/protocol"
 import { RELATIVE_NO_UP_PATTERN } from "@runbooks/core/relative-path"
-import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
@@ -22,7 +23,13 @@ import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { dirPicker } from "./block.ts"
+import {
+  dirPicker,
+  DirPickerFolders,
+  MAX_FOLDERS_PER_LEVEL,
+  MAX_LEVELS,
+  MAX_LISTED_CHARS,
+} from "./block.ts"
 
 // DirPicker through the engine, as a client drives it: the real parser and
 // the real session, over an in-memory file system. A toy task, `Show`,
@@ -32,6 +39,7 @@ import { dirPicker } from "./block.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
+const decodeFolders = Schema.decodeUnknownSync(DirPickerFolders)
 
 const show = defineTask({
   name: "Show",
@@ -70,19 +78,34 @@ interface Session {
   readonly shown: (block: string) => Effect.Effect<string | undefined, unknown>
   /** What the block at `index` shows filled, when it shows any (`SessionView.shown`). */
   readonly filled: (index: number) => Effect.Effect<ShownView | undefined, unknown>
-  /** The form's folders once they are listed for `path`. */
-  readonly listed: (block: string, path: string) => Effect.Effect<FolderView, unknown>
+  /** The form's folders once they are listed for `path` (its view data's `Folders`). */
+  readonly listed: (
+    block: string,
+    path: string,
+  ) => Effect.Effect<Extract<DirPickerFolders, { readonly _tag: "Folders" }>, unknown>
+  /** The form's view data, as the engine has it now, its `Read` decoded. */
+  readonly viewData: (block: string) => Effect.Effect<unknown, unknown>
   /** Writes a file in the session's file system, as a run would. */
   readonly write: (file: string) => Effect.Effect<void, unknown>
 }
 
-/** A trusted session of `runbook`, in `/rb`, beside `files`. */
+/** What else a session's file system holds, and how a test changes it. */
+interface Disk {
+  /** Each symbolic link, to the path it leads to. */
+  readonly links?: Readonly<Record<string, string>>
+  /** The file system the session reads, from the in-memory one: it as it is unless given. */
+  readonly through?: (fs: FileSystemShape) => FileSystemShape
+}
+
+/** A trusted session of `runbook`, in `/rb`, beside `files` and what `disk` adds. */
 const withSession = <A>(
   runbook: string,
   use: (s: Session) => Effect.Effect<A, unknown>,
   files: Readonly<Record<string, string>> = {},
+  disk: Disk = {},
 ) => {
-  const fs = testFileSystem({ [RUNBOOK]: runbook, ...files }, ["/rb"])
+  const memory = testFileSystem({ [RUNBOOK]: runbook, ...files }, ["/rb"], disk.links)
+  const fs = disk.through?.(memory) ?? memory
   return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -124,12 +147,21 @@ const withSession = <A>(
           listed: (block, path) =>
             Effect.gen(function* () {
               for (let tries = 0; tries < 5000; tries++) {
-                const { folders } = yield* view(block)
-                if (folders?.path === path) return folders
+                const { viewData } = yield* view(block)
+                if (viewData?._tag === "Read") {
+                  const data = decodeFolders(viewData.data)
+                  if (data._tag === "Folders" && data.path === path) return data
+                }
                 yield* Effect.sleep("1 millis")
               }
               return yield* Effect.die(new Error(`${block}'s folders for ${path} never came.`))
             }),
+          viewData: (block) =>
+            Effect.map(view(block), ({ viewData }) =>
+              viewData?._tag === "Read"
+                ? { ...viewData, data: decodeFolders(viewData.data) }
+                : viewData,
+            ),
           write: (file) => Effect.orDie(fs.writeFile(file, "")),
         })
       }).pipe(
@@ -184,6 +216,9 @@ const textOf = (node: unknown): string => {
 }
 
 const PICKER = '<DirPicker title="Pick the environment folder" id="target" rootDir="." />'
+/** What the field says of a path that holds a mark. */
+const MARKED =
+  "Must not hold a mark such as [U+202E]. An agent is given one in place of a character no one sees in a folder's name, and can't type that name: pick that folder in the window. A folder whose own name holds such text can't be used: rename it."
 const READER = '<Show id="reader" text="{{ .outputs.target.PATH }}" />'
 
 describe("DirPicker", () => {
@@ -318,7 +353,10 @@ describe("DirPicker", () => {
         ])
         // The window is shown the pattern as written, `/` and all.
         expect((yield* s.fields("target")).map((field) => field.validations)).toEqual([
-          [{ kind: "regex", pattern: RELATIVE_NO_UP_PATTERN, message }],
+          [
+            { kind: "regex", pattern: RELATIVE_NO_UP_PATTERN, message },
+            { kind: "regex", pattern: `^(?![\\s\\S]*${MARK_PATTERN})`, message: MARKED },
+          ],
         ])
         // A refused path is never PATH, even on a Submit; one taken is, as written.
         yield* s.set("target", "../x")
@@ -330,6 +368,45 @@ describe("DirPicker", () => {
         yield* s.set("target", "a\\b")
         expect(yield* s.submit("target")).toEqual({ _tag: "Submitted" })
         expect(yield* s.outputs("target")).toEqual({ PATH: { _tag: "Shown", value: "a\\b" } })
+      }),
+    )
+  })
+
+  it("refuses a path that holds a mark an agent is given for a character no one sees, which no folder's name holds, and takes the name itself", async () => {
+    // As get_block gives an agent `prod\u202efdp.txt`, and other runs.
+    const names = ["prod\u202efdp.txt", "a\u200b\u200b\u200bb", "tab\there", "e\u{e0041}f"]
+    const marked = names.map(markedOneLine)
+    expect(marked).toEqual([
+      "prod[U+202E]fdp.txt",
+      "a[U+200B ×3]b",
+      "tab[U+0009]here",
+      "e[U+E0041]f",
+    ])
+    // Text like a mark that no mark writes.
+    const taken = ["[U+202e]", "[U+20]", "U+202E", "a[b]/c", ...names.map((name) => `envs/${name}`)]
+    await withSession([PICKER, READER].join("\n\n"), (s) =>
+      Effect.gen(function* () {
+        const results: Array<readonly [string, string | null, string | undefined]> = []
+        for (const path of [...marked, "envs/prod[U+202E]fdp.txt/x", ...taken]) {
+          const { errors } = yield* s.client.SetValues({
+            session: s.session,
+            block: blockId("target"),
+            values: { path },
+          })
+          results.push([path, errors["path"] ?? null, (yield* s.status("target"))?._tag])
+        }
+        expect(results).toEqual([
+          ...[...marked, "envs/prod[U+202E]fdp.txt/x"].map(
+            (path) => [path, MARKED, "NeedsInput"] as const,
+          ),
+          ...taken.map((path) => [path, null, "Idle"] as const),
+        ])
+        yield* s.set("target", "prod[U+202E]fdp.txt")
+        expect(yield* s.submit("target")).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "NeedsInput", fields: ["path"] },
+        })
+        expect(yield* s.outputs("target")).toEqual({})
       }),
     )
   })
@@ -494,13 +571,371 @@ describe("DirPicker", () => {
     await withSession(runbook, (s) =>
       Effect.gen(function* () {
         yield* s.write(`/work/${s.session}/live/modules/vpc/main.tf`)
+        // No repository yet: the read says so, and lists nothing.
+        for (let tries = 0; tries < 5000; tries++) {
+          if ((yield* s.viewData("target")) !== undefined) break
+          yield* Effect.sleep("1 millis")
+        }
+        expect(yield* s.viewData("target")).toEqual({
+          _tag: "Read",
+          data: { _tag: "NoRepository" },
+        })
         yield* s.run("repo")
         expect(yield* s.listed("target", "")).toEqual({
+          _tag: "Folders",
           path: "",
           levels: [{ _tag: "Listed", folders: ["modules"] }],
         })
       }),
     )
+  })
+
+  it("names what its read does, for the trust prompt: it lists the folders under its root", async () => {
+    await withSession(PICKER, (s) =>
+      Effect.sync(() => {
+        const [picker] = s.blocks
+        expect(picker?._tag === "Configured" ? picker.viewDataDoes : undefined).toBe(
+          "list the folders under its root folder",
+        )
+      }),
+    )
+  })
+
+  it("lists no symbolic link, walks no path through one, and refuses a root whose real path leaves the runbook's folder", async () => {
+    const files = {
+      "/rb/envs/prod/main.tf": "",
+      "/outside/Documents/notes.txt": "",
+    }
+    const links = {
+      // A link to a folder in the runbook's: not listed, as today's app lists none.
+      "/rb/envs/inside": "/rb/envs/prod",
+      "/rb/envs/prod/away": "/outside/Documents",
+      // A link out of the runbook's folder.
+      "/rb/linked": "/outside",
+    }
+    // The in-memory file system's containment check follows no link: this
+    // one follows each, as the real one does, by each path's real path.
+    const following = (fs: FileSystemShape): FileSystemShape => ({
+      ...fs,
+      isContainedInReal: (at, container) =>
+        Effect.all([fs.canonicalPath(at), fs.canonicalPath(container)]).pipe(
+          Effect.map(([real, base]) => real === base || real.startsWith(`${base}/`)),
+          Effect.orElseSucceed(() => false),
+        ),
+    })
+    const levels = (props: string, path = "") =>
+      withSession(
+        `<DirPicker title="Pick the environment folder" id="target" ${props} />`,
+        (s) =>
+          Effect.gen(function* () {
+            if (path !== "") yield* s.set("target", path)
+            return (yield* s.listed("target", path)).levels
+          }),
+        files,
+        { links, through: following },
+      )
+    expect(await levels('rootDir="envs"')).toEqual([{ _tag: "Listed", folders: ["prod"] }])
+    // A path through a link is no path through a listed folder: the walk stops there.
+    expect(await levels('rootDir="envs"', "prod/away")).toEqual([
+      { _tag: "Listed", folders: ["prod"] },
+    ])
+    // Nothing in the folder the link leads to is read.
+    expect(await levels('rootDir="linked"')).toEqual([
+      { _tag: "Outside", message: "linked leads outside /rb." },
+    ])
+    expect(await levels('rootDir="linked/Documents"')).toEqual([
+      { _tag: "Outside", message: "linked/Documents leads outside /rb." },
+    ])
+  })
+
+  it("says a folder it could not read could not be read, and lists nothing below it", async () => {
+    const files = { "/rb/envs/prod/main.tf": "", "/rb/envs/lo\u202Ecked/main.tf": "" }
+    const locked = (fs: FileSystemShape): FileSystemShape => ({
+      ...fs,
+      readdirWithTypes: (at) =>
+        at === "/rb/envs/lo\u202Ecked"
+          ? Effect.fail(new FileReadError({ path: at, cause: "permission denied" }))
+          : fs.readdirWithTypes(at),
+    })
+    const levels = await withSession(
+      '<DirPicker title="Pick the environment folder" id="target" rootDir="envs" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.set("target", "lo\u202Ecked")
+          return (yield* s.listed("target", "lo\u202Ecked")).levels
+        }),
+      files,
+      { through: locked },
+    )
+    // The name as it is on disk, which a path names; the message, which only a reader reads, marked.
+    expect(levels).toEqual([
+      { _tag: "Listed", folders: ["lo\u202Ecked", "prod"] },
+      { _tag: "Unreadable", message: "envs/lo[U+202E]cked could not be read." },
+    ])
+  })
+
+  it("marks each invisible character in the message for a folder that leads outside, as only a reader reads it", async () => {
+    const files = { "/rb/envs/prod/main.tf": "", "/rb/envs/aw\u202Eay/main.tf": "" }
+    // A folder listed as a folder whose real path leaves the root by the time it is walked.
+    const away = (fs: FileSystemShape): FileSystemShape => ({
+      ...fs,
+      isContainedInReal: (at, container) =>
+        at === "/rb/envs/aw\u202Eay" ? Effect.succeed(false) : fs.isContainedInReal(at, container),
+    })
+    const levels = await withSession(
+      '<DirPicker title="Pick the environment folder" id="target" rootDir="envs" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.set("target", "aw\u202Eay")
+          return (yield* s.listed("target", "aw\u202Eay")).levels
+        }),
+      files,
+      { through: away },
+    )
+    expect(levels).toEqual([
+      { _tag: "Listed", folders: ["aw\u202Eay", "prod"] },
+      { _tag: "Outside", message: "envs/aw[U+202E]ay leads outside /rb." },
+    ])
+  })
+
+  it("bounds what it lists: the first folders of a level, the names' length, and how many levels", async () => {
+    const levelsOf = (files: Readonly<Record<string, string>>, path = "") =>
+      withSession(
+        '<DirPicker title="Pick the environment folder" id="target" rootDir="envs" />',
+        (s) =>
+          Effect.gen(function* () {
+            if (path !== "") yield* s.set("target", path)
+            return (yield* s.listed("target", path)).levels
+          }),
+        files,
+      )
+    const named = (count: number, name: (index: number) => string) =>
+      Object.fromEntries(
+        Array.from({ length: count }, (_, index) => [`/rb/envs/${name(index)}/main.tf`, ""]),
+      )
+    const many = named(
+      MAX_FOLDERS_PER_LEVEL + 1,
+      (index) => `env-${String(index).padStart(4, "0")}`,
+    )
+    const [first] = await levelsOf(many)
+    expect(first).toEqual({
+      _tag: "Listed",
+      folders: Array.from(
+        { length: MAX_FOLDERS_PER_LEVEL },
+        (_, index) => `env-${String(index).padStart(4, "0")}`,
+      ),
+      truncated: true,
+    })
+    // A path that names a folder past the cut still lists the level inside it.
+    const past = `env-${MAX_FOLDERS_PER_LEVEL}`
+    const [, inPast] = await levelsOf({ ...many, [`/rb/envs/${past}/inner/main.tf`]: "" }, past)
+    expect(inPast).toEqual({ _tag: "Listed", folders: ["inner"] })
+    // Long names: no more than MAX_LISTED_CHARS of them in all, each quoted as JSON writes it.
+    const long = (index: number) => `${String(index).padStart(3, "0")}${"x".repeat(1_997)}`
+    const [longFirst] = await levelsOf(named(200, long))
+    const kept = Math.floor(MAX_LISTED_CHARS / 2_002)
+    expect(longFirst).toEqual({
+      _tag: "Listed",
+      folders: Array.from({ length: kept }, (_, index) => long(index)),
+      truncated: true,
+    })
+    // A path deeper than 32 levels, today's `maxLevels`, lists 32.
+    expect(MAX_LEVELS).toBe(32)
+    const deep = Array.from({ length: 34 }, (_, index) => `d${index}`)
+    const deepLevels = await levelsOf(
+      { [`/rb/envs/${deep.join("/")}/main.tf`]: "" },
+      deep.join("/"),
+    )
+    expect(deepLevels.length).toBe(32)
+  })
+
+  it("spends one budget of names on every level: a level below the root lists what the levels above left", async () => {
+    // 100 names of 2,000 characters, 2,002 as JSON, in `a` and in `a/<its first>`.
+    const long = (index: number) => `${String(index).padStart(3, "0")}${"x".repeat(1_997)}`
+    const files = Object.fromEntries(
+      Array.from({ length: 100 }, (_, index) => [
+        [`/rb/envs/a/${long(index)}/main.tf`, ""],
+        [`/rb/envs/a/${long(0)}/${long(index)}/main.tf`, ""],
+      ]).flat(),
+    )
+    const path = `a/${long(0)}`
+    const levels = await withSession(
+      '<DirPicker title="Pick the environment folder" id="target" rootDir="envs" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.set("target", path)
+          return (yield* s.listed("target", path)).levels
+        }),
+      files,
+    )
+    // `"a"` takes 3, the level below 200,200: what is left lists 30 names of the third level.
+    const left = MAX_LISTED_CHARS - 3 - 100 * 2_002
+    expect(left).toBe(61_941)
+    expect(levels).toEqual([
+      { _tag: "Listed", folders: ["a"] },
+      { _tag: "Listed", folders: Array.from({ length: 100 }, (_, index) => long(index)) },
+      {
+        _tag: "Listed",
+        folders: Array.from({ length: 30 }, (_, index) => long(index)),
+        truncated: true,
+      },
+    ])
+  })
+
+  it("lists below a root near the budget only what the root left, so the names of every level together stay within it", async () => {
+    // 128 names of 2,002 characters as JSON in the root, and 100 in its first folder.
+    const long = (index: number) => `${String(index).padStart(3, "0")}${"x".repeat(1_997)}`
+    const files = Object.fromEntries([
+      ...Array.from({ length: 128 }, (_, index) => [`/rb/envs/${long(index)}/main.tf`, ""]),
+      ...Array.from({ length: 100 }, (_, index) => [
+        `/rb/envs/${long(0)}/${long(index)}/main.tf`,
+        "",
+      ]),
+    ])
+    const levels = await withSession(
+      '<DirPicker title="Pick the environment folder" id="target" rootDir="envs" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.set("target", long(0))
+          return (yield* s.listed("target", long(0))).levels
+        }),
+      files,
+    )
+    // The root takes 256,256, which leaves 5,888: two names of the level below.
+    expect(MAX_LISTED_CHARS - 128 * 2_002).toBe(5_888)
+    expect(levels).toEqual([
+      { _tag: "Listed", folders: Array.from({ length: 128 }, (_, index) => long(index)) },
+      { _tag: "Listed", folders: [long(0), long(1)], truncated: true },
+    ])
+    const listed = levels.flatMap((level) => (level._tag === "Listed" ? level.folders : []))
+    const chars = listed.reduce((sum, name) => sum + JSON.stringify(name).length, 0)
+    expect(chars).toBeLessThanOrEqual(MAX_LISTED_CHARS)
+  })
+
+  it("counts a name as JSON writes it, so a level of names full of control characters lists its first, not a listing past the engine's bound", async () => {
+    // 1,200 names of 212 characters, 1,254 as JSON: 1,000 of them were 1.25 million characters, which the engine kept none of.
+    const name = (index: number) => `${String(index).padStart(4, "0")}${"\u0001".repeat(208)}`
+    expect(JSON.stringify(name(0)).length).toBe(1_254)
+    const files = Object.fromEntries(
+      Array.from({ length: 1_200 }, (_, index) => [`/rb/envs/${name(index)}/main.tf`, ""]),
+    )
+    const viewData: unknown = await withSession(
+      '<DirPicker title="Pick the environment folder" id="target" rootDir="envs" />',
+      (s) =>
+        Effect.gen(function* () {
+          // Until its read ends: read, or kept as too large.
+          for (;;) {
+            const read = yield* s.viewData("target")
+            if (
+              typeof read === "object" &&
+              read !== null &&
+              "_tag" in read &&
+              read._tag !== "Waiting" &&
+              read._tag !== "Reading"
+            )
+              return read
+            yield* Effect.sleep("1 millis")
+          }
+        }),
+      files,
+    )
+    expect(viewData).toEqual({
+      _tag: "Read",
+      data: {
+        _tag: "Folders",
+        path: "",
+        levels: [
+          {
+            _tag: "Listed",
+            folders: Array.from({ length: Math.floor(MAX_LISTED_CHARS / 1_254) }, (_, index) =>
+              name(index),
+            ),
+            truncated: true,
+          },
+        ],
+      },
+    })
+  })
+
+  it("counts a name as an agent's tools mark it, when marks make it longer than its JSON", async () => {
+    // U+202E is one character as JSON, and eight marked: `[U+202E]`.
+    const name = (index: number) => `${String(index).padStart(4, "0")}${"a\u202E".repeat(100)}`
+    expect(JSON.stringify(name(0)).length).toBe(206)
+    const files = Object.fromEntries(
+      Array.from({ length: 400 }, (_, index) => [`/rb/envs/${name(index)}/main.tf`, ""]),
+    )
+    const [level] = await withSession(
+      '<DirPicker title="Pick the environment folder" id="target" rootDir="envs" />',
+      (s) => Effect.map(s.listed("target", ""), ({ levels }) => levels),
+      files,
+    )
+    // 4 + 100 × 9 characters marked, 906 with its quotes.
+    expect(level).toEqual({
+      _tag: "Listed",
+      folders: Array.from({ length: Math.floor(MAX_LISTED_CHARS / 906) }, (_, index) =>
+        name(index),
+      ),
+      truncated: true,
+    })
+  })
+
+  it("walks a typed path only through a folder its level lists: not into a folder whose name starts with `.`", async () => {
+    const levels = await withSession(
+      '<DirPicker title="Pick the environment folder" id="target" rootDir="envs" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.set("target", ".git/objects")
+          return (yield* s.listed("target", ".git/objects")).levels
+        }),
+      { "/rb/envs/prod/main.tf": "", "/rb/envs/.git/objects/pack/main.tf": "" },
+    )
+    expect(levels).toEqual([{ _tag: "Listed", folders: ["prod"] }])
+  })
+
+  it("says a folder the OS refuses to open could not be read, not that it leads outside, and reads nothing in it", async () => {
+    const files = { "/rb/envs/prod/main.tf": "", "/outside/locked/main.tf": "" }
+    const read: string[] = []
+    // As Bun's realpath on macOS refuses a folder of mode 000 (EACCES), which
+    // fails the containment check closed, though `lstat` answers: the folder
+    // is no link. (The in-memory one knows only the folders it was given.)
+    const refusing = (fs: FileSystemShape): FileSystemShape => ({
+      ...fs,
+      isSymbolicLink: (at) =>
+        at === "/rb/envs/locked" || at === "/rb/away/locked"
+          ? Effect.succeed(false)
+          : fs.isSymbolicLink(at),
+      isContainedInReal: (at, container) =>
+        at.endsWith("locked") ? Effect.succeed(false) : fs.isContainedInReal(at, container),
+      realpath: (at) =>
+        at.endsWith("locked")
+          ? Effect.fail(new FileReadError({ path: at, cause: { code: "EACCES" } }))
+          : fs.realpath(at),
+      readdirWithTypes: (at) => {
+        read.push(at)
+        return fs.readdirWithTypes(at)
+      },
+    })
+    const levelsIn = (rootDir: string) =>
+      withSession(
+        `<DirPicker title="Pick the environment folder" id="target" rootDir="${rootDir}" />`,
+        (s) => Effect.map(s.listed("target", ""), (folders) => folders.levels),
+        { ...files, "/rb/envs/locked/main.tf": "" },
+        {
+          links: { "/rb/away-locked": "/outside/locked", "/rb/away": "/outside" },
+          through: refusing,
+        },
+      )
+    expect(await levelsIn("envs/locked")).toEqual([
+      { _tag: "Unreadable", message: "envs/locked could not be read." },
+    ])
+    // A link out to a folder the OS refuses, or a folder in one, still leads outside.
+    expect(await levelsIn("away-locked")).toEqual([
+      { _tag: "Outside", message: "away-locked leads outside /rb." },
+    ])
+    expect(await levelsIn("away/locked")).toEqual([
+      { _tag: "Outside", message: "away/locked leads outside /rb." },
+    ])
+    expect(read.filter((at) => at.endsWith("locked"))).toEqual([])
   })
 
   it("shows its labels and caption, filled, and waits for nothing they read: its path is its only input", async () => {

@@ -5,7 +5,7 @@
  * rewritten in the test file system, as an editor saving it would.
  */
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { Deferred, Effect, Fiber, Layer, Logger, Option, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
   defineTask,
@@ -50,6 +50,7 @@ import {
   type SessionView,
   type SettingsChange,
   UnknownApproval,
+  type ViewDataView,
 } from "./protocol.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -1027,7 +1028,7 @@ describe("reloading a session's runbook", () => {
     )
   })
 
-  it("renders at its new place a block a reload moves before the render it asked for starts: that render is for its old place", () => {
+  it("reads at its new place the view data of a block a reload moves before the read it asked for starts: that read is for its old place", () => {
     const gate = makeGate()
     const database = memorySessionDatabase()
     const saving = makeHold()
@@ -1046,8 +1047,8 @@ describe("reloading a session's runbook", () => {
         yield* rb.trust
         yield* rb.start("first")
         yield* Deferred.await(gate.taken)
-        // The run ends, and `shows` asks to render what it gave. The render
-        // starts once the run's save ends, which waits.
+        // The run ends, and `shows` asks to read its view data with what it
+        // gave. The read starts once the run's save ends, which waits.
         database.holding.set("putEvent", saving)
         yield* Deferred.succeed(gate.open, undefined)
         yield* Deferred.await(saving.reached)
@@ -1056,19 +1057,19 @@ describe("reloading a session's runbook", () => {
         const reloading = yield* Effect.forkChild(
           rb.save(runbookOf('<Run id="new" command="none" />', first, shows)),
         )
-        const preview = Effect.map(
+        const viewData = Effect.map(
           rb.session,
-          (view) => view.shown.find((shown) => shown.index === 2)?.preview,
+          (view) => view.shown.find((shown) => shown.index === 2)?.viewData,
         )
-        for (let tries = 0; (yield* preview) === undefined; tries++) {
+        for (let tries = 0; (yield* viewData) === undefined; tries++) {
           if (tries === 2_000) return yield* Effect.die(new Error("The reload never came."))
           yield* Effect.sleep("1 millis")
         }
         yield* Deferred.succeed(saving.release, undefined)
         expect(yield* Fiber.join(reloading)).toEqual({ _tag: "Reloaded" })
-        for (let tries = 0; (yield* preview)?._tag !== "Rendered"; tries++) {
+        for (let tries = 0; (yield* viewData)?._tag !== "Read"; tries++) {
           if (tries === 2_000)
-            return yield* Effect.die(new Error(`It shows ${JSON.stringify(yield* preview)}.`))
+            return yield* Effect.die(new Error(`It shows ${JSON.stringify(yield* viewData)}.`))
           yield* Effect.sleep("1 millis")
         }
       }),
@@ -1082,7 +1083,7 @@ describe("reloading a session's runbook", () => {
     )
   })
 
-  it("renders nothing again for a block whose render ended that a reload puts where a render waits to start", () => {
+  it("reads nothing again for a block whose read ended that a reload puts where a read waits to start", () => {
     const gate = makeGate()
     const database = memorySessionDatabase()
     const saving = makeHold()
@@ -1097,11 +1098,19 @@ describe("reloading a session's runbook", () => {
       Effect.gen(function* () {
         const rb = yield* opened
         yield* rb.trust
-        const previewAt = (index: number) =>
+        const viewDataAt = (index: number) =>
           Effect.map(
             rb.session,
-            (view) => view.shown.find((shown) => shown.index === index)?.preview,
+            (view) => view.shown.find((shown) => shown.index === index)?.viewData,
           )
+        /** The file the view data a toy read gives names. */
+        const fileOf = (got: ViewDataView | undefined): unknown =>
+          got?._tag === "Read" &&
+          typeof got.data === "object" &&
+          got.data !== null &&
+          "file" in got.data
+            ? got.data["file"]
+            : undefined
         const until = <A, E>(get: Effect.Effect<A, E>, done: (got: A) => boolean) =>
           Effect.gen(function* () {
             for (let tries = 0; !done(yield* get); tries++) {
@@ -1110,23 +1119,23 @@ describe("reloading a session's runbook", () => {
               yield* Effect.sleep("1 millis")
             }
           })
-        yield* until(previewAt(2), (got) => got?._tag === "Rendered")
+        yield* until(viewDataAt(2), (got) => got?._tag === "Read")
         yield* rb.start("first")
         yield* Deferred.await(gate.taken)
-        // The run ends, and `shows` asks to render what it gave. The render
-        // starts at its place once the run's save ends, which waits.
+        // The run ends, and `shows` asks to read its view data with what it
+        // gave. The read starts at its place once the run's save ends, which waits.
         database.holding.set("putEvent", saving)
         yield* Deferred.succeed(gate.open, undefined)
         yield* Deferred.await(saving.reached)
         expect((yield* rb.block("first")).status?._tag).toBe("Done")
-        // `still`, its render ended, takes that place, and `shows` moves.
+        // `still`, its read ended, takes that place, and `shows` moves.
         const reloading = yield* Effect.forkChild(rb.save(runbookOf(first, still, shows)))
-        yield* until(previewAt(1), (got) => got?.file === "still.txt")
+        yield* until(viewDataAt(1), (got) => fileOf(got) === "still.txt")
         yield* Deferred.succeed(saving.release, undefined)
         expect(yield* Fiber.join(reloading)).toEqual({ _tag: "Reloaded" })
-        yield* until(previewAt(2), (got) => got?._tag === "Rendered")
-        // Past the turn a render started at place 1 waits for.
-        yield* Effect.sleep(2 * LIMITS.previewEveryMillis)
+        yield* until(viewDataAt(2), (got) => got?._tag === "Read")
+        // Past the turn a read started at place 1 waits for.
+        yield* Effect.sleep(2 * LIMITS.viewDataEveryMillis)
         expect([...rendered].sort()).toEqual(["still", "{{ .outputs.first.out }}"])
       }),
       {
@@ -2162,6 +2171,8 @@ describe("a reload that starts every block over", () => {
       `<Note id="note${suffix}" confirmationText="Version ${version}">Read this.</Note>`,
       `<Render id="render${suffix}" file="out${version}.txt">\n\`\`\`\n{{ .outputs.task${suffix}.out }}\n\`\`\`\n</Render>`,
       `<Picker id="picker${suffix}" />`,
+      // Its read of its view data fails, which the session logs once.
+      `<Gauge id="gauge${suffix}" value="die" />`,
       `<CloudLogin id="cloud${suffix}" account="111" note="v${version}" region="{{ .inputs.region${version} }}" inputsId="form${suffix}" />`,
       `<Script id="script${suffix}" path="deploy.sh" />`,
       `<Run id="agent${suffix}" command="agent${version}" />`,
@@ -2228,6 +2239,8 @@ describe("a reload that starts every block over", () => {
               if (size > blocks) over[store] = `${size} entries for ${blocks} blocks`
           },
         }),
+        // The gauge's failed reads, which are what the test means them to be.
+        Effect.provide(Logger.layer([])),
       ),
       {
         scripts,

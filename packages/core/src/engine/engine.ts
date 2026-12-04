@@ -30,7 +30,7 @@ import {
   type TaskEvent,
   TaskTimedOut,
 } from "@runbooks/blocks-core/contract"
-import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
+import { type Registry, type ServicesOf, viewDataOf } from "@runbooks/blocks-core/registry"
 import { CredentialProviders } from "../credential/provider.ts"
 import { prepareStateDir } from "../credential/stateDir.ts"
 import { type FileFact, readRunbookFile } from "../document/files.ts"
@@ -113,7 +113,6 @@ import {
 } from "../domain/files/review.ts"
 import { sessionNameCandidates, sessionNameProblem } from "../domain/sessions/names.ts"
 import { RANDOM_BYTES, sessionIdAt } from "../domain/sessions/ids.ts"
-import { listFolders } from "./folders.ts"
 import { resolvePaths, sessionRoots } from "./roots.ts"
 import { copyGenerated, makeRunFiles, readRunFiles } from "./runFiles.ts"
 import {
@@ -531,13 +530,17 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                   )
             return Stream.provideContext(limited, Context.add(services, Scope.Scope, scope))
           },
+          // A block's check, its question and its view data's read are each
+          // made as the effect runs (`suspend`), so a block that throws as it
+          // is asked, before it makes an effect, dies as one whose effect
+          // dies, and its caller takes it so.
           checkResumed: (block, props, resumed) => {
             // As `start`'s run: the block is one of `registry`'s.
             const check: Effect.Effect<
               Option.Option<Notice>,
               never,
               ServicesOf<R>
-            > = block.checkResumed?.(props, resumed) ?? Effect.succeedNone
+            > = Effect.suspend(() => block.checkResumed?.(props, resumed) ?? Effect.succeedNone)
             return Effect.provideContext(check, services)
           },
           ask: (block, props, input) => {
@@ -546,7 +549,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               Option.Option<Question>,
               never,
               ServicesOf<R>
-            > = block.question?.ask(props, input) ?? Effect.succeedNone
+            > = Effect.suspend(() => block.question?.ask(props, input) ?? Effect.succeedNone)
             return Effect.provideContext(asked, services)
           },
           resolve: (at, named, repository) =>
@@ -560,9 +563,13 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               Effect.provideContext(prepareStateDir(config.stateDir), fileSystem),
               providers.open(provider, config),
             ),
-          listFolders: (request) => Effect.provideContext(listFolders(request), fileSystem),
-          renderPreview: (template, variables, bounds) =>
-            renderer.renderPreview(template, variables, bounds),
+          readViewData: (block, props, input) => {
+            // As `start`'s run: the block is one of `registry`'s. Made as it runs, as `ask` is.
+            const read: Effect.Effect<unknown, never, ServicesOf<R>> = Effect.suspend(
+              () => viewDataOf(block)?.read(props, input) ?? Effect.void,
+            )
+            return Effect.provideContext(read, services)
+          },
         }
         /** Each session id's entry: the open sessions in the order they opened. */
         const entries = new Map<SessionId, SessionEntry>()

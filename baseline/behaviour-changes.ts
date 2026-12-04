@@ -1,5 +1,5 @@
 /**
- * The thirty-four behaviour changes the rebuild makes on purpose
+ * The thirty-five behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -50,6 +50,7 @@ export type BehaviourChange =
   | "windowTitle"
   | "leastWidth"
   | "stepCountButton"
+  | "dirPickerAfterTrust"
   | "pathNotice"
 
 interface Change {
@@ -387,6 +388,21 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "While a step is left, it is a button that scrolls to the next step not done, each click to the one after the last it went to, showing the chapter that holds it",
     unpinned:
       "No baseline fixture or old e2e spec reads or clicks the count. packages/app-renderer/src/titleBar.test.tsx tests the button, and e2e/title-bar.spec.ts clicks it through a runbook's chapters.",
+  },
+  /**
+   * DirPicker's folders are its view data (blocks/dir-picker/block.ts,
+   * `viewData`), which the engine reads for any block only once the session
+   * is trusted, since a read reaches the person's machine as a run does.
+   * The trust prompt lists the block by what its read does. Today's
+   * DirPicker listed as the runbook opened, with no trust
+   * (web/src/components/mdx/DirPicker/hooks/useDirPicker.ts, `fetchDirs`).
+   */
+  dirPickerAfterTrust: {
+    before: "DirPicker's dropdowns list the folders under its root as the runbook opens",
+    after:
+      "They list them once the runbook is trusted, and the trust prompt says the block may list the folders under its root folder; until then the block says so, with no dropdown, and the path can be typed",
+    unpinned:
+      "No baseline fixture or old e2e spec reads DirPicker's dropdowns before trust: kitchen-sink.spec.ts checks only that its DirPicker shows its title and no error, which it still does. blocks/dir-picker/View.test.tsx, packages/core/src/engine/formViewData.test.ts and packages/app-renderer/src/trustPrompt.test.tsx test the new behaviour, and e2e/dir-picker.spec.ts drives it.",
   },
   /**
    * Prerequisites' "What changed" (blocks/prerequisites/docs.mdx). Today's

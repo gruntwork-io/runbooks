@@ -84,6 +84,7 @@ import type {
   TaskLabels,
   TaskReads,
   TaskValues,
+  ViewInput,
 } from "@runbooks/blocks-core/contract"
 import {
   labelsOf,
@@ -100,6 +101,7 @@ import {
   markdownPropsOf,
   type Registry,
   shownPropsOf,
+  viewDataOf,
   viewPropsSchema,
 } from "@runbooks/blocks-core/registry"
 import { type Blocker, BlockStatus, type Outcome } from "@runbooks/blocks-core/status"
@@ -128,7 +130,7 @@ import {
   jsonHoldsReference,
 } from "../document/fill.ts"
 import { cutText } from "../cut-text.ts"
-import { cutTo, noticesWith, shownQuestion } from "./blockWords.ts"
+import { noticesWith, shownQuestion, shownReadFailure } from "./blockWords.ts"
 import { TEMPLATE_EXPR_RE } from "../domain/boilerplate/templateString.ts"
 import { markdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
@@ -161,8 +163,6 @@ import {
   type EventPage,
   FieldView,
   type FilesOnDisk,
-  type FolderLevel,
-  type FolderView,
   Forbidden,
   type Instruction,
   type FileChange,
@@ -177,7 +177,6 @@ import {
   type Origin,
   type QuestionView,
   type OutputView,
-  type PreviewView,
   type PreviousFinished,
   type ReferenceSource,
   type Refusal,
@@ -193,6 +192,7 @@ import {
   type SessionView,
   type SetValuesResult,
   ShownView,
+  type ViewDataView,
   type TrustResult,
   UnknownApproval,
   UnknownBlock,
@@ -261,16 +261,10 @@ import {
   versioned,
   type Versioned,
 } from "./nextRun.ts"
-import { folderDepth, type FolderRequest } from "./folders.ts"
 import { type Held, hold, redacted, reveal, visible } from "./held.ts"
 import type { Linked, LinkLookup, ValueRender } from "./linked.ts"
-import {
-  type PreviewRequest,
-  previewVariables,
-  type RenderPreview,
-  renderPreview,
-} from "./preview.ts"
 import type { Copied, CopyFailed, RunFiles, RunWrote } from "./runFiles.ts"
+import { boundedRead, viewInputOf, viewReadKey } from "./viewData.ts"
 import type { RunRoots } from "./roots.ts"
 import {
   fileHashesOf,
@@ -381,8 +375,9 @@ export interface Runner {
   /**
    * Asks a task's block whether what a done run that a resumed session
    * took back left is still there (`TaskBlock.checkResumed`): None for a
-   * block that doesn't check. It fails as the block's check does, which
-   * the session takes as an answer that can't tell.
+   * block that doesn't check. It dies as the block's check does, or as
+   * the block throws as it is asked, which the session takes as an answer
+   * that can't tell.
    */
   readonly checkResumed: (
     block: TaskOf<AnyBlock>,
@@ -398,7 +393,8 @@ export interface Runner {
   /**
    * Asks a task's block whether a run with this input meets its question
    * now (`TaskQuestion.ask`), with the block's services, as `start` runs
-   * it: None for a block that asks none.
+   * it: None for a block that asks none. It dies as the block's check
+   * does, or as the block throws as it is asked.
    */
   readonly ask: (
     block: TaskOf<AnyBlock>,
@@ -413,14 +409,17 @@ export interface Runner {
   readonly copyGenerated: (from: string, to: string) => Effect.Effect<Copied, CopyFailed>
   /** Opens a credential block's provider by its registry name, in the scope it is given. */
   readonly openProvider: OpenProvider
-  /** Lists a form's folders for its view (`listFolders`): a read, which no machine effect names. */
-  readonly listFolders: (request: FolderRequest) => Effect.Effect<ReadonlyArray<FolderLevel>>
   /**
-   * Renders a block's preview (`preview` in the block contract): the
-   * template's own code, which writes no file, starts no process and reads
-   * no environment, so no machine effect names it either.
+   * Reads a block's view data (`ViewData.read` in the block contract) with
+   * the block's services, as `ask` asks a task's question. It never fails:
+   * what goes wrong is the block's to say in its data. It dies as the
+   * block's read does, or as the block throws as it is asked.
    */
-  readonly renderPreview: RenderPreview
+  readonly readViewData: (
+    block: AnyBlock,
+    props: unknown,
+    input: ViewInput,
+  ) => Effect.Effect<unknown>
 }
 
 /**
@@ -699,27 +698,26 @@ interface FieldRenders {
 }
 
 /**
- * A block's preview (`ShownView.preview`): what it shows now, and the
- * render it last asked for, if it asks for one, by its request as a key,
- * and whether that render ended and shows: a render that ends for another
- * is stale, and dropped.
+ * A read of a block's view data the block asked for: what it reads, as a
+ * key (`viewReadKey`), and with what; the ask's own number, which no other
+ * ask of the session has; and whether that read ended and shows. A read's
+ * result is taken only while its block's ask has its number, so one that
+ * ends after its block asked for another, or after a reset, is dropped.
  */
-interface BlockPreview {
-  readonly shown: PreviewView
-  readonly asked:
-    | { readonly key: string; readonly request: PreviewRequest; readonly ended: boolean }
-    | undefined
+interface ViewDataAsk {
+  readonly key: string
+  readonly token: number
+  readonly input: ViewInput
+  readonly ended: boolean
 }
 
 /**
- * A form's folders: the listing it asks for now, by its request as a key
- * (a listing that comes back for another is stale, and dropped), and what
- * was last listed (`BlockView.folders`).
+ * A block's view data (`ShownView.viewData`): what it shows now, and the
+ * read it last asked for, if it asks for one (`ViewDataAsk`).
  */
-interface BlockFolders {
-  readonly key: string
-  readonly request: FolderRequest
-  readonly listed: FolderView | undefined
+interface BlockViewData {
+  readonly shown: ViewDataView
+  readonly asked: ViewDataAsk | undefined
 }
 
 /**
@@ -761,10 +759,12 @@ interface BlockRecord {
   fieldsLogged: ReadonlyArray<FieldView> | undefined
   /** Its `filesOnDisk`, while it has one. */
   onDisk: FilesOnDisk | undefined
-  preview: BlockPreview | undefined
-  /** When its latest render started, in milliseconds: the next starts `previewEveryMillis` after. */
-  previewStarted: number | undefined
-  folders: BlockFolders | undefined
+  /** Its view data, while the session reads it (`BlockViewData`). */
+  viewData: BlockViewData | undefined
+  /** When its latest read of its view data started, in milliseconds: the next starts `LIMITS.viewDataEveryMillis` after. */
+  viewDataStarted: number | undefined
+  /** The defect's message its last failed read of its view data logged: the same one is logged once. */
+  viewDataFailureLogged: string | undefined
   /** What it shows, as last logged. */
   shownLogged: ShownView | undefined
   /** Its next run as last drafted: its version, and what it was drafted from. */
@@ -802,13 +802,14 @@ type Before =
  * over has done nothing, and its form keeps the values of the fields it
  * still has, unreviewed, as a resumed session's form does.
  *
- * What the session last logged of a block, and its preview, follow its id,
- * kept or not, so the changes the next step derives compare against them.
- * A render its preview asked for that has not ended was asked for its
- * place: it goes unless the block stays there, and the block asks again.
+ * What the session last logged of a block, and its view data, follow its
+ * id, kept or not, so the changes the next step derives compare against
+ * them. A read its view data asked for that has not ended was asked for
+ * its place: it goes unless the block stays there, and the block asks
+ * again.
  *
- * What the session read of the document for a block (its folders' listing,
- * what it shows, its next run) is read again: every place is new.
+ * What the session read of the document for a block (what it shows, its
+ * next run) is read again: every place is new.
  *
  * What waited for the person about a block is withdrawn: it was asked
  * about the block as it was (`withdrawnByReload`).
@@ -836,18 +837,18 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
     actionsLogged: had?.actionsLogged,
     fieldsLogged: had?.fieldsLogged,
     onDisk: had?.onDisk,
-    preview:
-      had?.preview === undefined
+    viewData:
+      had?.viewData === undefined
         ? undefined
         : {
-            shown: had.preview.shown,
+            shown: had.viewData.shown,
             asked:
-              before._tag !== "New" && (before.stays || had.preview.asked?.ended === true)
-                ? had.preview.asked
+              before._tag !== "New" && (before.stays || had.viewData.asked?.ended === true)
+                ? had.viewData.asked
                 : undefined,
           },
-    previewStarted: had?.previewStarted,
-    folders: undefined,
+    viewDataStarted: had?.viewDataStarted,
+    viewDataFailureLogged: had?.viewDataFailureLogged,
     shownLogged: undefined,
     nextRun: undefined,
     nextRunScripts: undefined,
@@ -956,9 +957,6 @@ const choiceView = (choice: Choice<string>): ChoiceView => {
     ? { key, label, personOnly: true, destructive: true }
     : { key, label, personOnly: true }
 }
-
-/** A question's subject label, heading or message, cut to `LIMITS.maxQuestionChars`. */
-const cutQuestionText = (text: string): string => cutTo(LIMITS.maxQuestionChars, text)
 
 /** Whether a window would show `a` and `b` alike: the choices are the block's, so the same. */
 const sameQuestion = (a: QuestionView, b: QuestionView): boolean =>
@@ -1366,13 +1364,8 @@ function nestedMarkdownOf(
   })
 }
 
-/**
- * `block`'s `preview` (`preview` in the block contract): a display or task
- * block's, when it declares one.
- */
-function previewOfBlock(block: AnyBlock) {
-  return block.class === "display" || block.class === "task" ? block.preview : undefined
-}
+/** What a read of `block`'s view data may do (`ViewData.does`), for a block that declares it. */
+const viewDataDoesOf = (block: AnyBlock): string | undefined => viewDataOf(block)?.does
 
 /** The session's document as a window renders it, each block's props as `readBlocks` encoded them. */
 function documentViewOf(
@@ -1418,6 +1411,7 @@ function documentViewOf(
       const scriptFiles =
         node.class === "task" ? heldScriptFiles(node, texts.get(node.index) ?? NO_FILES) : []
       const markdown = markdownOf(block, sent, node.props, markdownTree)
+      const does = viewDataDoesOf(block)
       return {
         _tag: "Configured",
         ...placed,
@@ -1430,7 +1424,7 @@ function documentViewOf(
         ...(block.class === "task" && block.messages !== undefined
           ? { messages: block.messages }
           : {}),
-        ...(previewOfBlock(block) === undefined ? {} : { previews: true }),
+        ...(does === undefined ? {} : { viewDataDoes: does }),
         ...(sent === undefined ? {} : { props: sent }),
         ...(markdown === undefined ? {} : { markdown }),
         ...(scriptFiles.length === 0 ? {} : { scriptFiles: scriptFiles.map((held) => held.path) }),
@@ -2292,19 +2286,36 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   let credentialSlotAt = new Map(credentialSlots.map((slot) => [slot.index, slot]))
   const scope = yield* Scope.make()
   /**
-   * Each form's listing while it runs, by block index: one at most, as a new
-   * one interrupts the one before (`relist`), and the scope's close ends
-   * them all.
+   * Each block's read of its view data while it runs or waits its turn, by
+   * block index: one at most, as a newer one interrupts it (latest wins),
+   * and the scope's close ends them all.
    */
-  const listings = yield* Scope.provide(FiberMap.make<number>(), scope)
-  const startListing = yield* FiberMap.runtime(listings)()
+  const viewReads = yield* Scope.provide(FiberMap.make<number>(), scope)
+  const startViewRead = yield* FiberMap.runtime(viewReads)()
+  /** The number the next ask of a read of view data takes (`ViewDataAsk.token`). */
+  let viewDataAsks = 0
   /**
-   * Each preview's render while it runs or waits its turn, by block index:
-   * one at most, as a newer one interrupts it (latest wins), and the
-   * scope's close ends them all.
+   * The characters of each `Read` view data as JSON, once counted: each
+   * stays the same object while a block shows it, through a reload too.
    */
-  const renders = yield* Scope.provide(FiberMap.make<number>(), scope)
-  const startRender = yield* FiberMap.runtime(renders)()
+  const viewDataChars = new WeakMap<ViewDataView, number>()
+  /** The characters of `shown` as JSON, if it is a `Read`, for the session's bound. */
+  const charsOfViewData = (shown: ViewDataView | undefined): number => {
+    if (shown?._tag !== "Read") return 0
+    const known = viewDataChars.get(shown)
+    if (known !== undefined) return known
+    const chars = JSON.stringify(shown.data).length
+    viewDataChars.set(shown, chars)
+    return chars
+  }
+  /**
+   * Each block's props as one text, for the key of its reads
+   * (`viewReadKey`): encoded with its own schema, once for each node of
+   * the document. Props that do not encode, which the parse decoded with
+   * the same schema, take a text no other node's has, so a reload reads
+   * them again.
+   */
+  const propsKeys = new WeakMap<ConfiguredNode, string>()
   /**
    * What the boilerplate renderer made of each template a form's value or
    * default holds that the fill does not render, by template and
@@ -3350,7 +3361,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const shows = showingOf(node)
     const values = viewValuesFor(node)
     const hidden = mayHide(node) ? hiddenAt(node.index) : undefined
-    const preview = records.get(node.index)?.preview?.shown
+    const viewData = records.get(node.index)?.viewData?.shown
     const nextRun = nextRunOf(node)
     const reads =
       (title !== undefined && holdsReference(title)) ||
@@ -3359,14 +3370,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     if (!reads)
       return values === undefined &&
         hidden === undefined &&
-        preview === undefined &&
+        viewData === undefined &&
         nextRun === undefined
         ? undefined
         : {
             index: node.index,
             ...(values === undefined ? {} : { values }),
             ...(hidden === true ? { hidden } : {}),
-            ...(preview === undefined ? {} : { preview }),
+            ...(viewData === undefined ? {} : { viewData }),
             ...(nextRun === undefined ? {} : { nextRun }),
           }
     const sources = fillSourcesOf(node)
@@ -3393,7 +3404,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ...(markdown === undefined ? {} : { markdown }),
       ...(values === undefined ? {} : { values }),
       ...(hidden === true ? { hidden } : {}),
-      ...(preview === undefined ? {} : { preview }),
+      ...(viewData === undefined ? {} : { viewData }),
       ...(nextRun === undefined ? {} : { nextRun }),
     }
   }
@@ -3971,90 +3982,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       return [[slot.id, credentials.restart(slot.index)] as const]
     })
 
-  /**
-   * What a form's folders are listed for now (`FormBlock.folders`): the
-   * root's folder, the start in it, its field's path and the depth. None
-   * in an untrusted session, for a form whose root is not there (the
-   * repository it waits for is not done), and for a sensitive field, whose
-   * levels would tell its value.
-   */
-  const folderRequestOf = (slot: Slot): FolderRequest | undefined => {
-    const { node } = slot
-    if (trust._tag === "Untrusted" || node._tag === "Misconfigured" || node.class !== "form")
-      return undefined
-    if (node.block.folders === undefined) return undefined
-    const { root, field, depth } = node.block.folders(node.props)
-    const base =
-      root.root === "repository"
-        ? Option.getOrUndefined(Option.map(repositoryFor(slot), (ref) => ref.path))
-        : roots[root.root]
-    const entry = formNowAt(slot.index)?.find((held) => held.field.name === field)
-    if (base === undefined || entry === undefined || entry.field.sensitive) return undefined
-    const value = entry.value === undefined ? undefined : reveal(entry.value)
-    return {
-      base,
-      start: root.path,
-      path: typeof value === "string" ? value : "",
-      depth: folderDepth(depth),
-    }
-  }
-
-  /**
-   * The forms whose listing starts over, in the caller's step: each whose
-   * request (`folderRequestOf`) changed since it last asked, and each with
-   * a listing running that it asks for no more, as after a reload. A form
-   * that asks for none now drops its folders, and logs that they went.
-   */
-  const foldersToList = (emit: (event: EngineEvent) => void): ReadonlyArray<number> => {
-    const asking = slots.flatMap((slot) => {
-      const request = folderRequestOf(slot)
-      const key = request === undefined ? undefined : JSON.stringify(request)
-      const blockRecord = recordAt(slot.index)
-      const asked = blockRecord.folders
-      if (key === asked?.key) return []
-      if (key === undefined || request === undefined) {
-        blockRecord.folders = undefined
-        if (asked?.listed !== undefined) emit({ _tag: "FoldersChanged", block: slot.id })
-        return []
-      }
-      blockRecord.folders = { key, request, listed: asked?.listed }
-      return [slot.index]
-    })
-    // Once the session is closing, its scope's close ends every listing, and
-    // a closed FiberMap cannot be iterated: its iterator throws.
-    const unasked = closing()
-      ? []
-      : Array.from(listings, ([index]) => index).filter(
-          (index) => records.get(index)?.folders === undefined,
-        )
-    return [...asking, ...unasked]
-  }
-
-  /**
-   * Lists the folders the form at `index` asks for when it starts, if any,
-   * and takes them if it still asks for them when the listing ends: one that
-   * ends as its form asks for others is stale, and dropped. What it lists is
-   * read at its start, so the last to start lists what the form asks for
-   * last, whichever step's started it.
-   */
-  const listFoldersFor = (index: number): Effect.Effect<void> =>
-    Effect.suspend(() => {
-      const asked = records.get(index)?.folders
-      if (asked === undefined || trust._tag === "Untrusted") return Effect.void
-      return Effect.flatMap(trust.runner.listFolders(asked.request), ([first, ...rest]) =>
-        update((emit) => {
-          const slot = slotAt.get(index)
-          if (first === undefined || slot === undefined) return
-          const blockRecord = records.get(index)
-          const now = blockRecord?.folders
-          if (blockRecord === undefined || now === undefined || now.key !== asked.key) return
-          const folders: FolderView = { path: asked.request.path, levels: [first, ...rest] }
-          blockRecord.folders = { ...now, listed: folders }
-          emit({ _tag: "FoldersChanged", block: slot.id })
-        }),
-      )
-    })
-
   /** Logs `events`, numbered on from the last, at `at`. */
   const logEvents = (events: ReadonlyArray<EngineEvent>, at: DateTime.Utc) => {
     const first = log.end()
@@ -4094,44 +4021,58 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     )
 
   /**
-   * Whether the session renders `node`'s preview (`ShownView.preview`): it
-   * is trusted, and the block declares `preview` and has no configuration
+   * Whether the session reads `node`'s view data (`ShownView.viewData`): it
+   * is trusted, and the block declares `viewData` and has no configuration
    * errors. A task's instruction is told the same (`InstructionView`), so
    * the two can't differ.
    */
-  const rendersPreview = (node: BlockNode): boolean =>
-    trust._tag === "Trusted" &&
-    node._tag === "Configured" &&
-    previewOfBlock(node.block) !== undefined
+  const readsViewData = (node: BlockNode): boolean =>
+    trust._tag === "Trusted" && node._tag === "Configured" && viewDataOf(node.block) !== undefined
+
+  /** `node`'s props as one text (`propsKeys`). */
+  const propsKeyOf = (node: ConfiguredNode): string => {
+    const known = propsKeys.get(node)
+    if (known !== undefined) return known
+    const encoded = Schema.encodeUnknownOption(Schema.toCodecJson(node.block.props))(node.props)
+    const key = Option.isSome(encoded)
+      ? JSON.stringify(encoded.value)
+      : `unencoded ${(viewDataAsks += 1)}`
+    propsKeys.set(node, key)
+    return key
+  }
 
   /**
-   * What `node`'s preview is short of a render (`preview` in the block
+   * What `node`'s view data is short of a read (`ViewData` in the block
    * contract): none outside a trusted session, for a block that declares
    * none, or one with configuration errors; `Waiting` while a field its
-   * file or template reads is empty, or a block whose outputs they read is
-   * not done; else what to render.
-   * What it reads holds nothing else up: it is no edge.
+   * templates read is empty, or a block whose outputs they read is not
+   * done; else what to read with, and its key. What it reads holds
+   * nothing else up: it is no edge.
    */
-  const previewOf = (
+  const viewDataAskOf = (
     node: BlockNode,
-  ): PreviewView | { readonly _tag: "Render"; readonly request: PreviewRequest } | undefined => {
-    if (node._tag === "Misconfigured") return undefined
-    const preview = rendersPreview(node) ? previewOfBlock(node.block) : undefined
-    if (preview === undefined) return undefined
-    const { file: name, template } = preview(node.props)
-    const file = fill(name, fillSourcesOf(node)).value
+  ):
+    | ViewDataView
+    | { readonly _tag: "Ask"; readonly key: string; readonly input: ViewInput }
+    | undefined => {
+    if (node._tag === "Misconfigured" || !readsViewData(node)) return undefined
+    const declared = viewDataOf(node.block)
+    if (declared === undefined) return undefined
+    const templates = declared.templates?.(node.props) ?? []
+    // Its own form as it is now, as its view sets it; another as a block that reads it gets it.
+    const formFor = (index: number) => (index === node.index ? formNowAt(index) : readFormAt(index))
     const reads = [
       ...inputsReadBy(node, blockIndices),
       ...(node.id === undefined ? [] : [{ index: node.index, id: node.id }]),
     ]
     const inputs = new Set(
-      [name, template].flatMap((text) =>
+      templates.flatMap((text) =>
         templateReferences(text).flatMap((ref) => (ref._tag === "Input" ? [ref.path] : [])),
       ),
     )
-    const outputs = new Map<string, ReadonlyMap<string, Held<string>>>()
+    const outputs = new Map<BlockId, ReadonlyMap<string, Held<string>>>()
     const unpublished = new Set<BlockId>()
-    for (const read of outputsRead(name, template)) {
+    for (const read of outputsRead(...templates)) {
       const slot = slots.find((candidate) => candidate.id === read.block)
       const given = slot === undefined ? undefined : outputsAsRead(slot, readFormAt)
       if (given === undefined) {
@@ -4143,96 +4084,135 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         outputs.set(read.block, new Map([...(outputs.get(read.block) ?? []), [read.key, held]]))
     }
     const by: ReadonlyArray<Blocker> = [
-      ...emptyInputsIn(reads, Array.from(inputs), readFormAt),
+      ...emptyInputsIn(reads, Array.from(inputs), formFor),
       ...Array.from(unpublished, (target): Blocker => ({
         _tag: "WaitingFor",
         block: target,
         capability: "run",
       })),
     ]
-    if (by.length > 0) return { _tag: "Waiting", file, by }
+    const [first, ...rest] = by
+    if (first !== undefined) return { _tag: "Waiting", by: [first, ...rest] }
     const values = new Map<string, Held<FieldValue>>()
     for (const index of valueSourcesOf(node)) {
-      const form = readFormAt(index)
+      const form = formFor(index)
       if (form !== undefined)
         for (const [key, held] of heldValuesOf(form, formSourcesOf(index))) values.set(key, held)
     }
-    return {
-      _tag: "Render",
-      request: { file, template, variables: previewVariables(values, outputs) },
-    }
+    const slot = slotAt.get(node.index)
+    const input = viewInputOf(values, outputs, {
+      roots,
+      repository: slot === undefined ? Option.none() : repositoryFor(slot),
+    })
+    return { _tag: "Ask", key: viewReadKey(propsKeyOf(node), input), input }
   }
 
-  /** What `BlockPreview.asked` keys a preview's request by. */
-  const previewKeyOf = (request: PreviewRequest): string => JSON.stringify(request)
-
   /**
-   * The previews whose render starts over, in the caller's step: each whose
-   * request (`previewOf`) changed since it last asked, and each with a
-   * render running that it asks for no more. Each other preview takes what
-   * `previewOf` says: none or `Waiting`. One that asks again
-   * keeps what it shows until its render ends, unless it shows none yet.
+   * The blocks whose read of their view data starts over, in the caller's
+   * step: each whose ask (`viewDataAskOf`) changed since it last asked,
+   * and each with a read running that it asks for no more. Each other
+   * block takes what `viewDataAskOf` says: none, or `Waiting`. One that
+   * asks again keeps what it shows until its read ends, unless it shows
+   * none yet, or only that it waits.
    */
-  const previewsToRender = (): ReadonlyArray<number> => {
+  const viewDataToRead = (): ReadonlyArray<number> => {
     const asking = document.blocks.flatMap((node) => {
-      const now = previewOf(node)
+      const now = viewDataAskOf(node)
       const blockRecord = recordAt(node.index)
-      if (now === undefined || now._tag !== "Render") {
-        blockRecord.preview = now === undefined ? undefined : { shown: now, asked: undefined }
+      if (now === undefined || now._tag !== "Ask") {
+        blockRecord.viewData = now === undefined ? undefined : { shown: now, asked: undefined }
         return []
       }
-      const key = previewKeyOf(now.request)
-      if (key === blockRecord.preview?.asked?.key) return []
-      const before = blockRecord.preview?.shown
-      blockRecord.preview = {
-        shown:
-          before === undefined || before._tag === "Waiting"
-            ? { _tag: "Rendering", file: now.request.file }
-            : before,
-        asked: { key, request: now.request, ended: false },
+      if (now.key === blockRecord.viewData?.asked?.key) return []
+      const before = blockRecord.viewData?.shown
+      viewDataAsks += 1
+      blockRecord.viewData = {
+        shown: before === undefined || before._tag === "Waiting" ? { _tag: "Reading" } : before,
+        asked: { key: now.key, token: viewDataAsks, input: now.input, ended: false },
       }
       return [node.index]
     })
-    // Once the session is closing, its scope's close ends every render, and
+    // Once the session is closing, its scope's close ends every read, and
     // a closed FiberMap cannot be iterated: its iterator throws.
     const unasked = closing()
       ? []
-      : Array.from(renders, ([index]) => index).filter(
-          (index) => records.get(index)?.preview?.asked === undefined,
+      : Array.from(viewReads, ([index]) => index).filter(
+          (index) => records.get(index)?.viewData?.asked === undefined,
         )
     return [...asking, ...unasked]
   }
 
   /**
-   * Renders the preview the block at `index` asks for when its turn comes,
-   * `previewEveryMillis` after its last render started, and takes it if it
-   * still asks for it when the render ends: a newer request interrupts this
-   * one (`startRender`), waiting or rendering. What it renders is read at
-   * its start, so the last to start renders what the block asks for last.
-   * It renders nothing for an ask that ended: a reload put that ask's block
-   * where the block before left this start.
+   * Reads the view data the block at `index` asks for when its turn comes,
+   * `LIMITS.viewDataEveryMillis` after its last read started, within the
+   * engine's bounds (`boundedRead`), and takes it if the block's ask still
+   * has this ask's number when the read ends: a newer ask interrupts this
+   * read (`startViewRead`), waiting or reading, and a read that ends
+   * before the newer one starts, or before a reset, is dropped. What it
+   * reads is read at its start, so the last to start reads what the block
+   * asks for last. It reads nothing for an ask that ended: a reload put
+   * that ask's block where the block before left this start.
    */
-  const renderPreviewFor = (index: number): Effect.Effect<void> =>
+  const readViewDataFor = (index: number): Effect.Effect<void> =>
     Effect.suspend(() => {
-      const asked = records.get(index)?.preview?.asked
-      if (asked === undefined || asked.ended || trust._tag === "Untrusted") return Effect.void
-      const render: RenderPreview = trust.runner.renderPreview
+      const asked = records.get(index)?.viewData?.asked
+      const node = document.blocks[index]
+      const declared = node === undefined ? undefined : viewDataOf(node.block)
+      if (
+        asked === undefined ||
+        asked.ended ||
+        // Redundant, as defence in depth: a block asks for a read only in a
+        // trusted session (`readsViewData`), and losing trust drops its ask,
+        // so this never holds. It keeps a read from starting untrusted if
+        // that changes, and gives the runner below.
+        trust._tag === "Untrusted" ||
+        node?._tag !== "Configured" ||
+        declared === undefined
+      )
+        return Effect.void
+      const runner = trust.runner
       return Effect.gen(function* () {
-        const last = records.get(index)?.previewStarted
+        const last = records.get(index)?.viewDataStarted
         const wait =
           last === undefined
             ? 0
-            : last + LIMITS.previewEveryMillis - (yield* Clock.currentTimeMillis)
+            : last + LIMITS.viewDataEveryMillis - (yield* Clock.currentTimeMillis)
         if (wait > 0) yield* Effect.sleep(wait)
         const startedAt = yield* Clock.currentTimeMillis
         const starting = records.get(index)
-        if (starting !== undefined) starting.previewStarted = startedAt
-        const view = yield* renderPreview(render, asked.request)
-        yield* update(() => {
+        if (starting !== undefined) starting.viewDataStarted = startedAt
+        const { view, failure } = yield* boundedRead(
+          runner.readViewData(node.block, node.props, asked.input),
+          declared.schema,
+        )
+        const failed = yield* update((): string | undefined => {
           const blockRecord = records.get(index)
-          if (blockRecord === undefined || blockRecord.preview?.asked?.key !== asked.key) return
-          blockRecord.preview = { shown: view, asked: { ...asked, ended: true } }
+          // Only the token tells this ask from the one after it: a reset asks
+          // again for the same read, the same key, and saves (`persist`)
+          // before it starts that read, which interrupts this one. A read
+          // that ends while that save runs gets here first, and is dropped
+          // (viewDataToken.test.ts).
+          if (blockRecord === undefined || blockRecord.viewData?.asked?.token !== asked.token)
+            return
+          // The session's bound: every other block's data, as it is, and this.
+          let others = 0
+          for (const [at, other] of records)
+            if (at !== index) others += charsOfViewData(other.viewData?.shown)
+          const kept: ViewDataView =
+            others + charsOfViewData(view) > LIMITS.maxSessionViewDataChars
+              ? { _tag: "SessionFull" }
+              : view
+          blockRecord.viewData = { shown: kept, asked: { ...asked, ended: true } }
+          if (failure === undefined || blockRecord.viewDataFailureLogged === failure) return
+          blockRecord.viewDataFailureLogged = failure
+          return failure
         })
+        // So the block's author can find why: in the log only, as it's a
+        // fault in the block, redacted and one line (`shownReadFailure`).
+        if (failed !== undefined)
+          yield* Effect.logWarning(
+            `${node.tag} ${node.id === undefined ? `at block index ${index}` : `"${node.id}"`} failed to read its view data: ${shownReadFailure(failed)}`,
+          )
       })
     })
 
@@ -4274,8 +4254,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         events.push(...inOnePass(() => derivedOutputChanges()))
         const restarted = restarts(emit)
         const started = credentials.enter(startWith, emit)
-        const relist = foldersToList(emit)
-        const rerender = previewsToRender()
+        const reread = viewDataToRead()
         events.push(
           ...inOnePass(() => [
             ...approvalChanges(),
@@ -4295,8 +4274,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             logged: false,
             started,
             restarted,
-            relist: [],
-            rerender: [],
+            reread: [],
             last: lastLogged(),
           }
         logEvents(events, at)
@@ -4305,8 +4283,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           logged: events.length > 0,
           started,
           restarted,
-          relist,
-          rerender,
+          reread,
           last: lastLogged(),
         }
       }),
@@ -4337,17 +4314,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           ? Effect.void
           : credentials.begin(started, trust.runner.openProvider),
       ),
-      // Each form's listing starts over, interrupting the one before: once the
-      // session's scope has closed, each comes interrupted.
-      Effect.tap(({ relist }) =>
+      // Each block's read of its view data starts over, interrupting the one
+      // before: once the session's scope has closed, each comes interrupted.
+      Effect.tap(({ reread }) =>
         Effect.sync(() => {
-          for (const index of relist) startListing(index, listFoldersFor(index))
-        }),
-      ),
-      // Each preview's render starts over, interrupting the one before.
-      Effect.tap(({ rerender }) =>
-        Effect.sync(() => {
-          for (const index of rerender) startRender(index, renderPreviewFor(index))
+          for (const index of reread) startViewRead(index, readViewDataFor(index))
         }),
       ),
       Effect.map(({ result, last }) => ({ result, ...last })),
@@ -4667,11 +4638,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       }
       const shown: QuestionView = {
         subject: question.subject,
-        ...(question.subjectLabel === undefined
-          ? {}
-          : { subjectLabel: cutQuestionText(question.subjectLabel) }),
-        heading: cutQuestionText(question.heading),
-        message: cutQuestionText(question.message),
+        ...(question.subjectLabel === undefined ? {} : { subjectLabel: question.subjectLabel }),
+        heading: question.heading,
+        message: question.message,
         choices: Arr.map(choices, choiceView),
         origin,
       }
@@ -5460,7 +5429,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const instructionOf = (slot: Slot): Instruction | undefined => {
     const written = Option.isSome(slot.runnable)
       ? slot.runnable.value.node.block.instruction(slot.runnable.value.node.props, readsFor(slot), {
-          previewed: rendersPreview(slot.node),
+          viewDrawn: readsViewData(slot.node),
         })
       : credentialInstructionOf(slot)
     return written?.map((step) => {
@@ -5523,7 +5492,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     logOffset = 0,
     logLimit: number = LIMITS.defaultLogLimit,
   ): BlockView => {
-    const { run, form: blockForm, onDisk: shown, notices, folders: asked } = recordAt(slot.index)
+    const { run, form: blockForm, onDisk: shown, notices, viewData } = recordAt(slot.index)
     const form = blockForm?.now
     const outputs = outputsPublished(slot)
     // A block whose detection waits for a source's block shows no state: its status says what it waits for.
@@ -5533,7 +5502,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         : undefined
     const instruction = instructionOf(slot)
     const labels = labelsFor(slot)
-    const folders = asked?.listed
     const sections = form === undefined ? [] : sectionsOf(form)
     // Outputs a cancelled rerun kept, of a block that has outputs to read.
     const keptOutputs =
@@ -5559,7 +5527,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         ? {}
         : { findings: run.findings }),
       ...(shown === undefined ? {} : { filesOnDisk: shown }),
-      ...(folders === undefined ? {} : { folders }),
+      ...(viewData === undefined ? {} : { viewData: viewData.shown }),
       ...(notices === undefined ? {} : { notices }),
     }
   }
@@ -5668,18 +5636,18 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               stays: was.index === slot.index,
             }
           }
-          // A block with no id is not followed: it keeps the preview its place
-          // had only when the block there before had no id either, and it asks
-          // for the same render, which only the new document says (below).
+          // A block with no id is not followed: it keeps the view data its
+          // place had only when the block there before had no id either, and
+          // it asks for the same read, which only the new document says (below).
           const unnamed = new Map(
             document.blocks.flatMap((node) => {
               const had = records.get(node.index)
-              const asked = had?.preview?.asked
-              return node.id === undefined && had?.preview !== undefined && asked !== undefined
+              const asked = had?.viewData?.asked
+              return node.id === undefined && had?.viewData !== undefined && asked !== undefined
                 ? [
                     [
                       node.index,
-                      { shown: had.preview.shown, asked, started: had.previewStarted },
+                      { shown: had.viewData.shown, asked, started: had.viewDataStarted },
                     ] as const,
                   ]
                 : []
@@ -5729,19 +5697,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               logFields(slot, fieldViews(form, formSourcesOf(slot.index)), emit)
           }
           refreshOnDisk(emit)
-          // Each block with no id that asks for the render its place's had (`unnamed`).
+          // Each block with no id that asks for the read its place's had (`unnamed`).
           for (const node of document.blocks) {
             const was = node.id === undefined ? unnamed.get(node.index) : undefined
-            const now = was === undefined ? undefined : previewOf(node)
-            if (
-              was === undefined ||
-              now?._tag !== "Render" ||
-              previewKeyOf(now.request) !== was.asked.key
-            )
-              continue
+            const now = was === undefined ? undefined : viewDataAskOf(node)
+            if (was === undefined || now?._tag !== "Ask" || now.key !== was.asked.key) continue
             const blockRecord = recordAt(node.index)
-            blockRecord.preview = { shown: was.shown, asked: was.asked }
-            if (was.started !== undefined) blockRecord.previewStarted = was.started
+            blockRecord.viewData = { shown: was.shown, asked: was.asked }
+            if (was.started !== undefined) blockRecord.viewDataStarted = was.started
           }
           return stopped
         })
@@ -6196,6 +6159,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             if (form !== undefined && form.submit.state !== "never")
               form.submit = { state: "reset", last: form.submit.last }
             clearNotices(slot, emit)
+            // Its view data is read again, from nothing: a read under way is dropped when it ends.
+            blockRecord.viewData = undefined
             if (run === undefined) return
             if (outputsOfRun(run) !== undefined) emit({ _tag: "OutputsWithdrawn", block: slot.id })
             blockRecord.run = undefined

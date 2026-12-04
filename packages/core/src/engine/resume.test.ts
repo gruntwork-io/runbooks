@@ -173,7 +173,9 @@ const checksAsked: string[] = []
  * A `<Clone>` whose run makes its repository's folder and gives it as
  * `path`, and which checks a resumed run (`TaskBlock.checkResumed`): the
  * folder gone from the machine's files is gone. The check of one whose
- * `url` ends in `broken.git` dies. Each check says it started (`checksAsked`).
+ * `url` ends in `broken.git` dies, and of one in `thrown.git` throws as it
+ * is asked, before it makes an effect. Each other check says it started
+ * (`checksAsked`).
  */
 const checked = defineTask({
   ...TOY_REGISTRY.Clone,
@@ -186,8 +188,9 @@ const checked = defineTask({
         return { _tag: "Output", key: "path", value: input.paths.target } as const
       }),
     ),
-  checkResumed: (p, { repository }) =>
-    Effect.gen(function* () {
+  checkResumed: (p, { repository }) => {
+    if (p.url.endsWith("thrown.git")) throw new CheckBroke()
+    return Effect.gen(function* () {
       checksAsked.push(p.url)
       if (p.url.endsWith("broken.git")) return yield* Effect.die(new CheckBroke())
       if (p.url.endsWith("slow.git"))
@@ -202,7 +205,8 @@ const checked = defineTask({
         heading: "This block's repository is gone",
         message: `Nothing is at ${at}.`,
       })
-    }),
+    })
+  },
 })
 
 /** The repository each `<Branched>` check was given, in order. */
@@ -4187,19 +4191,20 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     '<Run id="after" command="deploy" dependsOn="lost" />',
   ].join("\n\n")
 
-  /** Runs each `<Checked>`, and gives the folder each made, by block. */
-  const runAll = Effect.gen(function* () {
-    const rb = yield* open
-    yield* rb.trust
-    const made: Record<string, string> = {}
-    for (const block of ["broken", "kept", "lost"]) {
-      yield* rb.run(block)
-      const path = (yield* rb.block(block)).outputs.path
-      if (path?._tag !== "Shown") throw new Error(`${block} gave no path`)
-      made[block] = path.value
-    }
-    return made
-  })
+  /** Runs each of `blocks`, each a `<Checked>`, and gives the folder each made, by block. */
+  const runAll = (blocks: ReadonlyArray<string> = ["broken", "kept", "lost"]) =>
+    Effect.gen(function* () {
+      const rb = yield* open
+      yield* rb.trust
+      const made: Record<string, string> = {}
+      for (const block of blocks) {
+        yield* rb.run(block)
+        const path = (yield* rb.block(block)).outputs.path
+        if (path?._tag !== "Shown") throw new Error(`${block} gave no path`)
+        made[block] = path.value
+      }
+      return made
+    })
 
   /** Waits until the session sends `tag` about `block`. */
   const eventAbout = (
@@ -4224,7 +4229,7 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
 
   it("starts over a done run whose check finds what it left gone, and says what until the block runs again; keeps one still there, and one whose check broke", async () => {
     const { on, disk } = machineWithDisk(RUNBOOK_CHECKED)
-    const made = await start(on, runAll)
+    const made = await start(on, runAll())
     await Effect.runPromise(
       Effect.all([
         disk.rm(made.broken ?? "", { recursive: true }),
@@ -4273,9 +4278,36 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     expect(resumed.ran.notices).toBeUndefined()
   })
 
+  it("keeps a done run whose check throws as it is asked, before it makes an effect, as one whose check dies", async () => {
+    const { on, disk } = machineWithDisk(
+      [
+        '<Checked id="thrown" url="https://example.com/acme/thrown.git" />',
+        '<Checked id="lost" url="https://example.com/acme/lost.git" />',
+      ].join("\n\n"),
+    )
+    const made = await start(on, runAll(["thrown", "lost"]))
+    await Effect.runPromise(
+      Effect.all([
+        disk.rm(made.thrown ?? "", { recursive: true }),
+        disk.rm(made.lost ?? "", { recursive: true }),
+      ]),
+    )
+    const views = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* withdrawn(rb.view.session, "lost")
+        return { thrown: yield* rb.block("thrown"), lost: yield* rb.block("lost") }
+      }),
+    )
+    expect(views.thrown.status).toEqual({ _tag: "Done", outcome: "success" })
+    expect(views.thrown.notices).toBeUndefined()
+    expect(views.lost.status).toEqual({ _tag: "Idle" })
+  })
+
   it("says what is gone until the block is reset, and saves it as started over with nothing said of it: the next resume has it not done, and checks nothing of it", async () => {
     const { on, disk } = machineWithDisk(RUNBOOK_CHECKED)
-    const made = await start(on, runAll)
+    const made = await start(on, runAll())
     await Effect.runPromise(disk.rm(made.lost ?? "", { recursive: true }))
     const [before, after] = await start(
       on,

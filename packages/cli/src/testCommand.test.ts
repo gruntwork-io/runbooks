@@ -192,7 +192,7 @@ const fresh = defineTask({
   children: { kind: "none" },
   references: {},
   runbookFiles: () => [],
-  provides: ["run", "repository"],
+  provides: ["run"],
   effects: [],
   outputs: () => ({ answer: { sensitive: false } }),
   paths: (p) => ({ target: { root: "working", path: p.path } }),

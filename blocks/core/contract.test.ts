@@ -23,7 +23,6 @@ import {
   type FormBlock,
   type NestedReference,
   type Notice,
-  type Preview,
   type PropError,
   type PropErrors,
   type Question,
@@ -41,6 +40,8 @@ import {
   type TaskQuestion,
   type TaskReads,
   type TaskValues,
+  type ViewData,
+  type ViewInput,
   writtenTrue,
 } from "./contract.ts"
 import { type Field, type FieldValue, FormSpec } from "./form.ts"
@@ -381,7 +382,7 @@ describe("what the compiler rejects", () => {
       children: none,
       references: urlReferences,
       runbookFiles: () => [],
-      provides: ["run", "repository"],
+      provides: ["run"],
       effects: ["repository"],
       outputs: () => ({}),
       paths: () => ({ target: { root: "working", path: "repo" } }),
@@ -415,19 +416,23 @@ describe("what the compiler rejects", () => {
     expectTypeOf<Parameters<NonNullable<Task["paths"]>>[1]>().toEqualTypeOf<TaskValues>()
   })
 
-  it("a task that does not provide run, and a display block that provides anything", () => {
+  it("a task that does not provide run, or lists repository, and a display block that provides anything", () => {
     type TaskProvides = TaskBlock<object, never, never>["provides"]
     expectTypeOf<readonly ["values"]>().not.toExtend<TaskProvides>()
     expectTypeOf<readonly ["run", "values", "env"]>().toExtend<TaskProvides>()
+    // Naming the path it makes one in (`repository`) is what gives it repository.
+    expectTypeOf<readonly ["run", "repository"]>().not.toExtend<TaskProvides>()
     expectTypeOf<readonly ["values"]>().not.toExtend<
       ReturnType<typeof defineDisplay<object>>["provides"]
     >()
   })
 
-  it("a credential block that does not provide env", () => {
+  it("a credential block that does not provide env, or lists git-credential", () => {
     type Provides = CredentialBlock<object>["provides"]
     expectTypeOf<readonly ["git-credential"]>().not.toExtend<Provides>()
-    expectTypeOf<readonly ["env", "git-credential"]>().toExtend<Provides>()
+    expectTypeOf<readonly ["env"]>().toExtend<Provides>()
+    // Mapping its values to one (`gitCredential`) is what gives it git-credential.
+    expectTypeOf<readonly ["env", "git-credential"]>().not.toExtend<Provides>()
   })
 
   it("a credential block that does not name the variables its provider sets", () => {
@@ -676,33 +681,70 @@ describe("what the compiler rejects", () => {
     }>().not.toExtend<Shown>()
   })
 
-  it("a preview on a form or a credential block, or one that is no pair of texts or asks for a service", () => {
-    expectTypeOf<"preview">().toExtend<keyof DisplayBlock<object>>()
-    expectTypeOf<"preview">().toExtend<keyof TaskBlock<object, never, never>>()
-    expectTypeOf<"preview">().not.toExtend<keyof FormBlock<object>>()
-    expectTypeOf<"preview">().not.toExtend<keyof CredentialBlock<object>>()
-    type Of = NonNullable<DisplayBlock<object>["preview"]>
-    expectTypeOf<() => { file: string; template: string }>().toExtend<Of>()
-    expectTypeOf<() => { file: string; template: number }>().not.toExtend<Of>()
-    expectTypeOf<() => { template: string }>().not.toExtend<Of>()
-    // The block names the file; only the engine renders it.
-    expectTypeOf<() => Effect.Effect<Preview>>().not.toExtend<Of>()
-    expectTypeOf<NonNullable<TaskBlock<object, never, never>["preview"]>>().toEqualTypeOf<Of>()
+  it("view data on a credential block, or a read that fails, gives what its schema does not, or asks a service its block does not", () => {
+    class Disk extends Context.Service<Disk, { readonly list: Effect.Effect<string> }>()("Disk") {}
+    type Listed = { readonly folders: ReadonlyArray<string> }
+    expectTypeOf<"viewData">().toExtend<keyof DisplayBlock<object>>()
+    expectTypeOf<"viewData">().toExtend<keyof FormBlock<object>>()
+    expectTypeOf<"viewData">().toExtend<keyof TaskBlock<object, never, never>>()
+    expectTypeOf<"viewData">().not.toExtend<keyof CredentialBlock<object>>()
+    // Each class's is the same declaration, with the block's services.
+    type Of = NonNullable<FormBlock<object, never, Listed, Disk>["viewData"]>
+    expectTypeOf<Of>().toEqualTypeOf<ViewData<object, Listed, Disk>>()
+    expectTypeOf<
+      NonNullable<TaskBlock<object, never, Disk, never, never, never, string, Listed>["viewData"]>
+    >().toEqualTypeOf<Of>()
+    type Read = Of["read"]
+    const listed = { folders: ["prod"] }
+    expectTypeOf<() => Effect.Effect<Listed, never, Disk>>().toExtend<Read>()
+    expectTypeOf<() => Effect.Effect<Listed>>().toExtend<Read>()
+    // A read says what went wrong in its data: it never fails.
+    expectTypeOf<() => Effect.Effect<Listed, TaskFailed, Disk>>().not.toExtend<Read>()
+    expectTypeOf<() => Effect.Effect<{ readonly folders: number }>>().not.toExtend<Read>()
+    class Network extends Context.Service<Network, { readonly get: Effect.Effect<string> }>()(
+      "Network",
+    ) {}
+    expectTypeOf<() => Effect.Effect<Listed, never, Network>>().not.toExtend<Read>()
+    expectTypeOf(Effect.succeed(listed)).toExtend<ReturnType<Read>>()
+    // Its schema encodes it as JSON, as findings' does.
+    expectTypeOf(Schema.Struct({ folders: Schema.Array(Schema.String) })).toExtend<Of["schema"]>()
+    expectTypeOf(Schema.Struct({ at: Schema.Date })).not.toExtend<
+      ViewData<object, { readonly at: Date }, never>["schema"]
+    >()
+    // Its templates are its props' texts, read before trust.
+    expectTypeOf<(p: object) => ReadonlyArray<string>>().toExtend<NonNullable<Of["templates"]>>()
+    expectTypeOf<() => Effect.Effect<ReadonlyArray<string>>>().not.toExtend<
+      NonNullable<Of["templates"]>
+    >()
   })
 
-  it("a display that previews without naming the props it keeps as written, if only as []", () => {
+  it("a value a read of view data gets in clear, a secret it could hand every client", () => {
+    expectTypeOf<ViewInput["values"]>().toEqualTypeOf<ReadonlyMap<string, FieldValue>>()
+    expectTypeOf<ViewInput["outputs"]>().toEqualTypeOf<
+      ReadonlyMap<BlockId, ReadonlyMap<string, string>>
+    >()
+    // A run's values are redacted, as they hold secrets in clear underneath: a read gets none of them.
+    expectTypeOf<TaskValues>().not.toExtend<ViewInput["values"]>()
+    expectTypeOf<ViewInput>().not.toHaveProperty("env")
+  })
+
+  it("a display with view data that does not name the props it keeps as written, if only as []", () => {
     type Props = { readonly text: string; readonly file: string }
-    type Base = Omit<DisplayBlock<Props>, "preview" | "asWritten">
-    type Previews = Base & { readonly preview: (p: Props) => Preview }
-    expectTypeOf<Previews>().not.toExtend<DisplayBlock<Props>>()
-    expectTypeOf<Previews & { readonly asWritten: readonly [] }>().toExtend<DisplayBlock<Props>>()
-    expectTypeOf<Previews & { readonly asWritten: readonly ["text"] }>().toExtend<
-      DisplayBlock<Props>
+    type Base = Omit<DisplayBlock<Props>, "viewData" | "asWritten">
+    type Reads = Base & {
+      readonly viewData: ViewData<Props, { readonly text: string }, never>
+    }
+    expectTypeOf<Reads>().not.toExtend<DisplayBlock<Props, { readonly text: string }>>()
+    expectTypeOf<Reads & { readonly asWritten: readonly [] }>().toExtend<
+      DisplayBlock<Props, { readonly text: string }>
     >()
-    expectTypeOf<Previews & { readonly asWritten: readonly ["nope"] }>().not.toExtend<
-      DisplayBlock<Props>
+    expectTypeOf<Reads & { readonly asWritten: readonly ["text"] }>().toExtend<
+      DisplayBlock<Props, { readonly text: string }>
     >()
-    // One that shows no preview may keep props as written, or name none.
+    expectTypeOf<Reads & { readonly asWritten: readonly ["nope"] }>().not.toExtend<
+      DisplayBlock<Props, { readonly text: string }>
+    >()
+    // One that reads none may keep props as written, or name none.
     expectTypeOf<Base>().toExtend<DisplayBlock<Props>>()
     expectTypeOf<Base & { readonly asWritten: readonly ["text"] }>().toExtend<DisplayBlock<Props>>()
   })
@@ -745,9 +787,9 @@ describe("writtenTrue", () => {
 })
 
 describe("BEFORE_TRUST", () => {
-  it("lets the engine call every function a block declares before trust, but the three that get services: checkResumed, a question's ask, and run", () => {
+  it("lets the engine call every function a block declares before trust, but the four that get services: checkResumed, a question's ask, view data's read, and run", () => {
     const afterTrust = Object.entries(BEFORE_TRUST).filter(([, allowed]) => !allowed)
-    expect(afterTrust.map(([name]) => name)).toEqual(["checkResumed", "ask", "run"])
+    expect(afterTrust.map(([name]) => name)).toEqual(["checkResumed", "ask", "read", "run"])
   })
 })
 

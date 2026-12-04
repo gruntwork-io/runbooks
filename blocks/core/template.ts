@@ -5,7 +5,7 @@
  * these here.
  */
 import { Predicate, Redacted } from "effect"
-import type { BlockOutputs, TaskValues } from "./contract.ts"
+import type { BlockOutputs, TaskValues, ViewInput } from "./contract.ts"
 import type { FieldValue } from "./form.ts"
 
 /**
@@ -28,6 +28,23 @@ export function templateVariables(
       Array.from(keys, ([key, value]) => [key, Redacted.value(value)]),
     )
   // `inputs` and `outputs` last, so a value of either name is only under `inputs`.
+  return { ...inputs, inputs, outputs: read }
+}
+
+/**
+ * What a template a read of view data renders reads (`ViewInput`), in the
+ * shape `templateVariables` gives a run's: each value and output as every
+ * client may see it, a sensitive one `<redacted>`, as data, never as a
+ * template.
+ */
+export function viewTemplateVariables(
+  input: Pick<ViewInput, "values" | "outputs">,
+): Record<string, unknown> {
+  // Entries, not assignment: a field named `__proto__` is a key like any other.
+  const inputs = Object.fromEntries(input.values)
+  const read = Object.fromEntries(
+    Array.from(input.outputs, ([block, keys]) => [block, Object.fromEntries(keys)]),
+  )
   return { ...inputs, inputs, outputs: read }
 }
 

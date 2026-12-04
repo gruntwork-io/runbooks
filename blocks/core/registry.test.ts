@@ -15,11 +15,14 @@ import {
   blocksOf,
   type BlockTags,
   type PropsOf,
+  providesOf,
   type Registry,
   registryProblems,
   resolveTag,
   type ServicesOf,
   type TagsOfClass,
+  type ViewDataOf,
+  viewDataOf,
 } from "./registry.ts"
 
 class Clock extends Context.Service<Clock, { readonly now: Effect.Effect<number> }>()("Clock") {}
@@ -117,6 +120,57 @@ const shows = {
   shown: { props: ["command"] },
 } satisfies TaskBlock<typeof ShellProps.Type, "at", Clock, never, "command">
 
+class Disk extends Context.Service<
+  Disk,
+  { readonly folders: (at: string) => Effect.Effect<ReadonlyArray<string>> }
+>()("Disk") {}
+
+const Folders = Schema.Struct({ folders: Schema.Array(Schema.String) })
+
+/** A form whose view picks from the folders its read lists, with its block's Disk. */
+const lister = defineForm({
+  name: "Lister",
+  since: "0.31.0",
+  class: "form",
+  props: Schema.Struct({ root: Schema.String }),
+  children: none,
+  references: {},
+  runbookFiles: () => [],
+  provides: ["values"],
+  effects: [],
+  outputs: () => ({}),
+  fields: () => Effect.succeed({ fields: [], sections: [] }),
+  viewData: {
+    schema: Folders,
+    does: "list the folders in its root folder",
+    read: (p, input) =>
+      Effect.gen(function* () {
+        const disk = yield* Disk
+        return { folders: yield* disk.folders(`${input.roots.runbook}/${p.root}`) }
+      }),
+  },
+})
+
+/** A display block that shows its text as its read last gave it, with no service. */
+const echo = defineDisplay({
+  name: "Echo",
+  since: "0.31.0",
+  class: "display",
+  props: Schema.Struct({ text: Schema.String }),
+  children: none,
+  references: {},
+  runbookFiles: () => [],
+  provides: [],
+  effects: [],
+  asWritten: ["text"],
+  viewData: {
+    schema: Schema.Struct({ text: Schema.String }),
+    does: "show its text",
+    templates: (p) => [p.text],
+    read: (p) => Effect.succeed({ text: p.text }),
+  },
+})
+
 describe("the registry's types", () => {
   it("give each tag's props, through an alias too", () => {
     expectTypeOf<PropsOf<Toy["Note"]>>().toEqualTypeOf<{ readonly title: string }>()
@@ -133,9 +187,41 @@ describe("the registry's types", () => {
     expectTypeOf<TagsOfClass<Toy, "task">>().toEqualTypeOf<"Shell">()
   })
 
-  it("collect the services the blocks need", () => {
+  it("collect the services the blocks need, a read of view data's too", () => {
     expectTypeOf<ServicesOf<Toy>>().toEqualTypeOf<Clock>()
     expectTypeOf<ServicesOf<{ Shows: typeof shows }>>().toEqualTypeOf<Clock>()
+    expectTypeOf<ServicesOf<{ Lister: typeof lister }>>().toEqualTypeOf<Disk>()
+    expectTypeOf<ServicesOf<Toy & { Lister: typeof lister; Echo: typeof echo }>>().toEqualTypeOf<
+      Clock | Disk
+    >()
+    // A block that reads none for its view, or needs no service to, adds none.
+    expectTypeOf<ServicesOf<{ Note: typeof note; Echo: typeof echo }>>().toBeNever()
+  })
+
+  it("give what each block reads for its view, never for one that reads none", () => {
+    expectTypeOf<ViewDataOf<typeof lister>>().toEqualTypeOf<typeof Folders.Type>()
+    expectTypeOf<ViewDataOf<typeof echo>>().toEqualTypeOf<{ readonly text: string }>()
+    expectTypeOf<ViewDataOf<Toy["Note"]>>().toBeNever()
+    expectTypeOf<ViewDataOf<Toy["Shell"]>>().toBeNever()
+    expectTypeOf<ViewDataOf<Toy["Pick"]>>().toBeNever()
+    const pickEcho = defineChooser({
+      name: "Pick",
+      since: "0.31.0",
+      variants: [{ ...echo, name: "Pick" }, pickAsked],
+      choose: () => pickAsked,
+    })
+    expectTypeOf<ViewDataOf<typeof pickEcho>>().toEqualTypeOf<{ readonly text: string }>()
+  })
+})
+
+describe("viewDataOf", () => {
+  it("gives a display, form or task block's view data, and none for a block that reads none", () => {
+    expect(viewDataOf(lister)?.does).toBe("list the folders in its root folder")
+    expect(viewDataOf(echo)?.templates?.({ text: "{{ .inputs.name }}" })).toEqual([
+      "{{ .inputs.name }}",
+    ])
+    expect(viewDataOf(note)).toBeUndefined()
+    expect(viewDataOf(shell)).toBeUndefined()
   })
 })
 
@@ -236,23 +322,20 @@ describe("registryProblems", () => {
     ])
   })
 
-  it("names a task that provides a repository without naming its path, or the reverse", () => {
+  it("gives `repository` to a task that names the path it makes one in, and to no other", () => {
     const clone = {
       ...shell,
       name: "Clone",
-      provides: ["run", "repository"],
       paths: () => ({ target: { root: "working", path: "repo" } }),
       repository: "target",
     } satisfies TaskBlock<typeof ShellProps.Type, "at", Clock, "target">
-    const broken = {
-      Clone: clone,
-      Lost: { ...clone, name: "Lost", repository: undefined },
-      Stray: { ...clone, name: "Stray", provides: ["run"] },
-    } satisfies Registry
-    expect(registryProblems(broken)).toEqual([
-      "Lost: provides repository, so it names the path it makes it in",
-      "Stray: names a repository path, but does not provide repository",
-    ])
+    expect(providesOf(clone)).toEqual(["run", "repository"])
+    expect(providesOf({ ...clone, repository: undefined })).toEqual(["run"])
+    expect(providesOf(shell)).toEqual(["run"])
+    // A task lists only what it gives on its own: `repository` comes from the member.
+    expectTypeOf<readonly ["run", "repository"]>().not.toExtend<typeof shell.provides>()
+    // No agreement to check: a task can't list it without the member, or the reverse.
+    expect(registryProblems({ Clone: clone, Shell: shell })).toEqual([])
   })
 
   it("names a task whose question offers one choice twice, each choice once", () => {
@@ -290,7 +373,22 @@ describe("registryProblems", () => {
     ])
   })
 
-  it("names a credential block that provides a git credential without mapping its values to one, or the reverse", () => {
+  it("names a task whose question offers a choice with an empty key, which no answer can name", () => {
+    const keyed = (name: string, key: string) => ({
+      ...shell,
+      name,
+      question: {
+        choices: [{ key, label: "Go", does: "It goes." }] as const,
+        ask: () => Effect.succeedNone,
+      },
+    })
+    const blocks = { Named: keyed("Named", "go"), Empty: keyed("Empty", "") } satisfies Registry
+    expect(registryProblems(blocks)).toEqual([
+      "Empty: its question offers a choice with an empty key, which no answer can name",
+    ])
+  })
+
+  it("gives `git-credential` to a credential block that maps its values to one, and to no other", () => {
     const unmapped = defineCredential({
       name: "Login",
       since: "0.31.0",
@@ -299,7 +397,7 @@ describe("registryProblems", () => {
       children: none,
       references: {},
       runbookFiles: () => [],
-      provides: ["env", "git-credential"],
+      provides: ["env"],
       effects: ["network"],
       scope: "git",
       provider: "git",
@@ -325,15 +423,13 @@ describe("registryProblems", () => {
           token,
         })),
     }
-    const broken = {
-      Login: login,
-      Unmapped: { ...unmapped, name: "Unmapped" },
-      Stray: { ...login, name: "Stray", provides: ["env"] },
-    } satisfies Registry
-    expect(registryProblems(broken)).toEqual([
-      "Unmapped: provides git-credential, so it maps its values to one (gitCredential)",
-      "Stray: maps its values to a git credential, but does not provide git-credential",
-    ])
+    expect(providesOf(login)).toEqual(["env", "git-credential"])
+    expect(providesOf(unmapped)).toEqual(["env"])
+    // A credential block lists only `env`: `git-credential` comes from the member.
+    expectTypeOf<readonly ["env", "git-credential"]>().not.toExtend<typeof unmapped.provides>()
+    expect(registryProblems({ Login: login, Unmapped: { ...unmapped, name: "Unmapped" } })).toEqual(
+      [],
+    )
   })
 
   it("names a block that shows props from a schema that is no struct, which a view's are picked from", () => {
@@ -384,7 +480,12 @@ describe("registryProblems", () => {
       effects: [],
       markdown: ["title"],
       asWritten: ["text"],
-      preview: (p) => ({ file: "snippet.txt", template: p.text }),
+      viewData: {
+        schema: Schema.Struct({ file: Schema.String, template: Schema.String }),
+        does: "render the file its template shows",
+        templates: (p) => [p.text],
+        read: (p) => Effect.succeed({ file: "snippet.txt", template: p.text }),
+      },
     })
     const broken = {
       Snippet: snippet,

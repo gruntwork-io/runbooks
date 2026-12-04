@@ -114,6 +114,20 @@ const AGAIN_TEXT = [
 /** A runbook whose one block finishes the session. */
 const FINISHING = "/rb/finishing.mdx"
 
+/**
+ * Two display blocks that read view data, each text `fill` `size` times
+ * over: one whose marks fit, and one whose marks take it past the bound:
+ * 521,000 characters with 1,000 marks of 9, which fit `MAX_MARKS` and so
+ * are all written, for 528,000.
+ */
+const GAUGES = "/rb/gauges.mdx"
+/** The large block's `fill`: one invisible character, then plain text. */
+const LARGE_FILL = `a\u200b${"x".repeat(519)}`
+const GAUGES_TEXT = [
+  '<Gauge id="small" value="1" size={2} fill={"a\\u202e"} />',
+  `<Gauge id="large" value="2" size={1000} fill={"a\\u200b${"x".repeat(519)}"} />`,
+].join("\n\n")
+
 /** A runbook whose one block is a form with a field only its view sets (`Field.setBy`). */
 const ASKING = "/rb/asking.mdx"
 
@@ -251,6 +265,7 @@ const served = (settings: SettingsChange, database = memorySessionDatabase()) =>
       makeTestFileSystem({
         [RUNBOOK]: RUNBOOK_TEXT,
         [FINISHING]: '<Wrap id="done" />',
+        [GAUGES]: GAUGES_TEXT,
         [ASKING]: '<Ask id="where" question="Region?" answers={["region"]} />',
         [PERSONS]: PERSONS_TEXT,
         [LINKED]: LINKED_TEXT,
@@ -454,6 +469,10 @@ describe("the MCP tools", () => {
     expect(window.of("run_block")).toMatch(
       /The person may answer in the window: follow with wait_for_block\./,
     )
+    // Beside the window, the agent may still answer, with a choice the person alone doesn't give, or withdraw it.
+    expect(window.of("run_block")).toContain(
+      "Or answer it yourself: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or withdraw the question with cancel_block.",
+    )
 
     // Beside the window, none of that: the person answers there, and the agent waits.
     for (const text of [
@@ -474,6 +493,14 @@ describe("the MCP tools", () => {
     for (const said of [headless, window]) {
       expect(said.of("run_block")).toContain(
         "Only the person gives a `personOnly` choice: yours is Forbidden.",
+      )
+      // What Asked means, and where the question's words and choices are.
+      expect(said.of("run_block")).toContain(
+        "Asked means the block asks a question before its run, and nothing ran: get_block's `question` says what it is about (`subject`), its heading and message, and its `choices`, each a `key` and `label` with what it `does`, or `personOnly`.",
+      )
+      // With a subject, cancel_block withdraws that question alone, and says when it's no longer asked.
+      expect(said.of("cancel_block")).toContain(
+        "With `subject`, what that question is about, it withdraws that question only, and nothing else: `notAsked` when the block no longer asks it, as once the person answered it.",
       )
       for (const name of ["run_block", "cancel_block", "reset_block", "wait_for_block"])
         expect(said.of(name)).not.toMatch(/folder/i)
@@ -810,6 +837,122 @@ describe("the MCP tools", () => {
       "window",
       database,
     )
+  })
+
+  it("says, through each tool's schema, what a block reads for its view: get_block's `viewData`, and get_session's `shown`", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const schemaOf = (name: string) =>
+        JSON.stringify(tools.find((tool) => tool.name === name)?.outputSchema)
+      for (const name of ["get_block", "get_session"]) {
+        const schema = schemaOf(name)
+        expect(schema).toContain('"viewData"')
+        for (const state of [
+          "Waiting",
+          "Reading",
+          "Read",
+          "TooLarge",
+          "SessionFull",
+          "Unencodable",
+          "ReadFailed",
+          "TookTooLong",
+        ])
+          expect(schema).toContain(`"${state}"`)
+        // A form's folders and a block's preview are view data now, with no key of their own.
+        expect(schema).not.toContain('"folders"')
+        expect(schema).not.toContain('"preview"')
+      }
+      // Each block's data has its own shape, which its docs page gives.
+      const getBlock = tools.find((tool) => tool.name === "get_block")?.description
+      expect(getBlock).toContain("has `viewData` once the session is trusted")
+      expect(getBlock).toContain(
+        "the block's own, given under View data on its page: https://runbooks.gruntwork.io/authoring/blocks/ and the block's tag in lower case",
+      )
+    })
+  })
+
+  it("marks each string of a block's view data in get_block and wait_for_block, and gives TooLarge once marks take it past the bound, where a window gets it as read", async () => {
+    await withTools(AGENTS, async ({ mcp, person }) => {
+      const session = await person((client) => openTrusted(client, GAUGES))
+      const read = async (block: string) => {
+        for (let tries = 0; tries < 500; tries++) {
+          const viewData = (await call(mcp, "get_block", { session, block })).structured?.result
+            .viewData
+          if (viewData !== undefined && viewData._tag !== "Reading") return viewData
+          await Bun.sleep(10)
+        }
+        throw new Error(`${block} read nothing`)
+      }
+      expect(await read("small")).toEqual({
+        _tag: "Read",
+        data: { value: 1, text: "a[U+202E]a[U+202E]" },
+      })
+      expect(await read("large")).toEqual({ _tag: "TooLarge" })
+      // wait_for_block gives the block as get_block does, marks and all.
+      const waited = await call(mcp, "wait_for_block", { session, block: "small" })
+      expect(waited.structured?.result.timedOut).toBe(false)
+      expect(waited.structured?.result.block.viewData).toEqual({
+        _tag: "Read",
+        data: { value: 1, text: "a[U+202E]a[U+202E]" },
+      })
+      expect(waited.text).not.toContain("\u202e")
+      expect(waited.text).not.toContain("\\u202e")
+      const { shown } = await person((client) => client.GetSession({ session }))
+      expect(shown.map(({ viewData }) => viewData)).toEqual([
+        { _tag: "Read", data: { value: 1, text: "a\u202ea\u202e" } },
+        { _tag: "Read", data: { value: 2, text: LARGE_FILL.repeat(1_000) } },
+      ])
+    })
+  })
+
+  it("holds a block's view data's schema once in each tool's `$defs`: its state only where a session's view or its events give it, whole in get_block, as each tool says", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const toolOf = (name: string) => tools.find((tool) => tool.name === name)
+      const STATES = [
+        "Waiting",
+        "Reading",
+        "Read",
+        "TooLarge",
+        "SessionFull",
+        "Unencodable",
+        "ReadFailed",
+        "TookTooLong",
+      ]
+      for (const [name, id] of [
+        ["open_session", "ViewDataState"],
+        ["get_session", "ViewDataState"],
+        ["read_events", "ViewDataState"],
+        ["get_block", "ViewDataView"],
+        ["wait_for_block", "ViewDataView"],
+      ] as const) {
+        const schema = toolOf(name)?.outputSchema
+        const defs: Record<string, unknown> = Object.assign({}, schema?.["$defs"])
+        const def = JSON.stringify(defs[id])
+        const text = JSON.stringify(schema)
+        expect([name, Object.keys(defs).filter((key) => key.startsWith("ViewData"))]).toEqual([
+          name,
+          [id],
+        ])
+        expect([name, text.split(def).length - 1]).toEqual([name, 1])
+        for (const state of STATES) expect(def).toContain(`"${state}"`)
+        // Why a block waits, as its status and its view data say it: once.
+        expect([name, defs["Blocker"] === undefined]).toEqual([name, false])
+        expect([name, def.includes('"data"')]).toEqual([name, id === "ViewDataView"])
+      }
+      expect(toolOf("get_session")?.description).toContain(
+        "A block that reads data for its view has its `viewData` state here: a `Read` without its `data`, which get_block gives, or why its latest read kept none, such as `TooLarge`, `SessionFull` or `ReadFailed`.",
+      )
+      expect(toolOf("open_session")?.description).toContain(
+        "It gives the session as get_session does.",
+      )
+      expect(toolOf("read_events")?.description).toContain(
+        "ShownChanged gives a block's `viewData` state as get_session does, without a `Read`'s `data`.",
+      )
+      expect(toolOf("get_block")?.description).toContain(
+        "Each character a reader doesn't see in a string of `data`, such as U+202E, is written as its code point, `[U+202E]`, so a folder whose name holds one can't be named by it in a path. A read that kept no data says why, such as `TooLarge`, data that marks take past 524,288 characters as JSON; `SessionFull`, when the session's blocks already hold all the data it keeps; or `ReadFailed`, when the read failed.",
+      )
+    })
   })
 
   it("shows an agent a field's placeholder, a description shown as a tip, an enum's tabs and their icons, and a section that folds though it starts open, in get_block's answer", async () => {

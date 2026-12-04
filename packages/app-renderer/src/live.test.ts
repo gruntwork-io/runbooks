@@ -768,24 +768,25 @@ describe("the window following a session", () => {
     )
   })
 
-  it("re-reads a form whose folders were listed again, and shows them", async () => {
-    const form = (folders?: unknown) => ({
-      ...task("pick", folders === undefined ? {} : { folders }),
-      tag: "Picker",
-      class: "form",
-    })
-    const engine: Engine = { pick: form(), other: task("other") }
-    const main = fakeMain(answering(engine))
-    const folders = { path: "", levels: [{ _tag: "Listed", folders: ["dev", "prod"] }] }
+  it("shows a block's view data as each ShownChanged gives it, and reads the block no more for it", async () => {
+    const engine: Engine = { pick: { ...task("pick"), tag: "Picker", class: "form" } }
+    const main = fakeMain(
+      answering(engine, { shown: [{ index: 0, viewData: { _tag: "Reading" } }] }),
+    )
+    const listed = {
+      _tag: "Read",
+      data: { _tag: "Folders", path: "", levels: [{ _tag: "Listed", folders: ["dev", "prod"] }] },
+    }
+    const shownIn = (live: Live) => [...(live.shown ?? new Map()).values()]
     await following(main, (next) =>
       Effect.gen(function* () {
-        expect((yield* next).blocks.get("pick")?.folders).toBeUndefined()
-        engine.pick = form(folders)
-        main.stream("Events", [event({ _tag: "FoldersChanged", block: "pick" })])
-        expect<unknown>((yield* next).blocks.get("pick")?.folders).toEqual(folders)
-        engine.pick = form()
-        main.stream("Events", [event({ _tag: "FoldersChanged", block: "pick" })])
-        expect((yield* next).blocks.get("pick")?.folders).toBeUndefined()
+        expect<unknown>(shownIn(yield* next)).toEqual([{ index: 0, viewData: { _tag: "Reading" } }])
+        const reads = main.asked.filter(({ tag }) => tag === "GetBlock").length
+        main.stream("Events", [
+          event({ _tag: "ShownChanged", shown: { index: 0, viewData: listed } }),
+        ])
+        expect<unknown>(shownIn(yield* next)).toEqual([{ index: 0, viewData: listed }])
+        expect(main.asked.filter(({ tag }) => tag === "GetBlock").length).toBe(reads)
       }),
     )
   })

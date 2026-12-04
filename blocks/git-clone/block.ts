@@ -432,7 +432,7 @@ export const gitClone = defineTask({
   children: { kind: "none" },
   references: { gitAuthId: "git-credential" },
   runbookFiles: () => [],
-  provides: ["run", "repository"],
+  provides: ["run"],
   effects: ["process", "network", "repository"],
   icon: "git-branch",
   outputs: () => OUTPUTS,

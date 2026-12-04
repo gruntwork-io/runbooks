@@ -12,24 +12,26 @@ import { Schema } from "effect"
 import type {
   Alias,
   BlockClass,
+  Capability,
   Chooser,
   CredentialBlock,
   DisplayBlock,
   FormBlock,
   TaskBlock,
+  ViewData,
 } from "./contract.ts"
 import { MAX_CHOICE_KEY_CHARS } from "./contract.ts"
 
 /*
- * `any` stands for each block's own props, output keys and services. A
- * block's props type appears both in what it accepts and in what it returns,
- * so no other type admits every block.
+ * `any` stands for each block's own props, output keys, services and view
+ * data. A block's props type appears both in what it accepts and in what it
+ * returns, so no other type admits every block.
  */
 /** A block of any class. */
 export type AnyBlock =
-  | DisplayBlock<any>
-  | FormBlock<any, any>
-  | TaskBlock<any, any, any, any, any, any, any>
+  | DisplayBlock<any, any, any>
+  | FormBlock<any, any, any, any>
+  | TaskBlock<any, any, any, any, any, any, any, any>
   | CredentialBlock<any>
 
 /** A chooser of blocks of any class (`Chooser`). */
@@ -66,9 +68,25 @@ export type ViewPropsOf<B> = B extends { readonly variants: ReadonlyArray<infer 
 /** What a block's runs find for its view (`TaskBlock.findings`): never for a block that finds nothing; any of a chooser's variants'. */
 export type FindingsOf<B> = B extends { readonly variants: ReadonlyArray<infer V> }
   ? FindingsOf<V>
-  : B extends TaskBlock<any, any, any, any, any, infer F, any>
+  : B extends TaskBlock<any, any, any, any, any, infer F, any, any>
     ? F
     : never
+
+/** A block's view data (`ViewData`), or never for one that declares none. */
+type ViewDataDeclared<B> = B extends { readonly viewData?: infer D } ? NonNullable<D> : never
+
+/**
+ * What view data `D` gives, and the services its read asks for. Each
+ * distributes over `D`, so a block that declares none (`never`) gives
+ * never, not the `unknown` a match on `never` would infer.
+ */
+type ValueOfViewData<D> = D extends ViewData<any, infer V, any> ? V : never
+type ServicesOfViewData<D> = D extends ViewData<any, any, infer S> ? S : never
+
+/** What a block reads for its view (`ViewData`): never for a block that reads none; any of a chooser's variants'. */
+export type ViewDataOf<B> = B extends { readonly variants: ReadonlyArray<infer V> }
+  ? ViewDataOf<V>
+  : ValueOfViewData<ViewDataDeclared<B>>
 
 /** The tags that name a block or a chooser, not an alias. */
 export type BlockTags<R extends Registry> = {
@@ -88,15 +106,15 @@ export type TagsOfClass<R extends Registry, C extends BlockClass> = {
 
 /**
  * The services every block in `R` needs. Only a task's `run`,
- * `checkResumed` and its question's `ask` get any (`BEFORE_TRUST`). The
- * app's and the CLI's layers must provide all of them, so a block that
- * needs a new service fails the build of each client until it does.
+ * `checkResumed` and its question's `ask`, and any block's view data's
+ * `read`, get any (`BEFORE_TRUST`). The app's and the CLI's layers must
+ * provide all of them, so a block that needs a new service fails the build
+ * of each client until it does.
  */
 export type ServicesOf<R extends Registry> = {
   [T in BlockTags<R>]: VariantsOf<R[T]> extends infer V
-    ? V extends TaskBlock<any, any, infer S, any, any, any, any>
-      ? S
-      : never
+    ? | (V extends TaskBlock<any, any, infer S, any, any, any, any, any> ? S : never)
+      | ServicesOfViewData<ViewDataDeclared<V>>
     : never
 }[BlockTags<R>]
 
@@ -196,6 +214,32 @@ export const findingsSchemaOf = (block: AnyBlock): Schema.Codec<unknown, unknown
   block.class === "task" ? block.findings : undefined
 
 /**
+ * What `block` gives to blocks that name it: what it lists (`provides`),
+ * and what its members make it give. A task that names the path it makes a
+ * repository in (`TaskBlock.repository`) provides `repository`, and a
+ * credential block that maps its values to a git credential
+ * (`CredentialBlock.gitCredential`) provides `git-credential`, so neither
+ * can be listed without the member that serves it, or the reverse.
+ */
+export function providesOf(block: AnyBlock): ReadonlyArray<Capability> {
+  switch (block.class) {
+    case "display":
+    case "form":
+      return block.provides
+    case "task":
+      return block.repository === undefined ? block.provides : [...block.provides, "repository"]
+    case "credential":
+      return block.gitCredential === undefined
+        ? block.provides
+        : [...block.provides, "git-credential"]
+  }
+}
+
+/** What `block` reads for its view (`ViewData`): none for a credential block, or one that reads none. */
+export const viewDataOf = (block: AnyBlock): ViewData<any, unknown, any> | undefined =>
+  block.class === "credential" ? undefined : block.viewData
+
+/**
  * The schema of the props `block`'s view gets: a display block's own; for
  * another block, its props struct's fields for the props it shows, without
  * the struct's checks, which may span props the view does not get.
@@ -221,25 +265,16 @@ function blockProblems(tag: string, block: AnyBlock): ReadonlyArray<string> {
     if (!/^[a-z]+(?: [a-z]+)*$/.test(block.page.noun))
       problems.push(`${tag}: a page's noun is lower-case words, as "chapter"`)
   } else if (block.class === "task") {
-    const provides = block.provides.includes("repository")
-    if (provides && block.repository === undefined)
-      problems.push(`${tag}: provides repository, so it names the path it makes it in`)
-    if (!provides && block.repository !== undefined)
-      problems.push(`${tag}: names a repository path, but does not provide repository`)
     const keys = (block.question?.choices ?? []).map((choice) => choice.key)
     for (const twice of new Set(keys.filter((key, i) => keys.indexOf(key) !== i)))
       problems.push(`${tag}: its question offers ${twice} more than once`)
+    if (keys.includes(""))
+      problems.push(
+        `${tag}: its question offers a choice with an empty key, which no answer can name`,
+      )
     for (const long of keys.filter((key) => key.length > MAX_CHOICE_KEY_CHARS))
       problems.push(
         `${tag}: its question's choice ${long.slice(0, 20)}… is longer than ${MAX_CHOICE_KEY_CHARS} characters, the most an answer names`,
-      )
-  } else if (block.class === "credential") {
-    const provides = block.provides.includes("git-credential")
-    if (provides && block.gitCredential === undefined)
-      problems.push(`${tag}: provides git-credential, so it maps its values to one (gitCredential)`)
-    if (!provides && block.gitCredential !== undefined)
-      problems.push(
-        `${tag}: maps its values to a git credential, but does not provide git-credential`,
       )
   }
   switch (block.class) {

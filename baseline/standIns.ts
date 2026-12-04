@@ -123,7 +123,7 @@ export const STAND_IN: Registry = {
   TemplateInline: task("TemplateInline", ["files"]),
   GitClone: {
     ...task("GitClone", ["process", "network", "repository"]),
-    provides: ["run", "repository"],
+    provides: ["run"],
     paths: () => ({ clone: { root: "working", path: "." } }),
     repository: "clone",
   },
