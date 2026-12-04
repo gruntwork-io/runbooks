@@ -1,10 +1,14 @@
 import { describe, it, expect } from "bun:test"
-import { LengthRule } from "@runbooks/blocks-core/form"
+import { Option } from "effect"
+import { LengthRule, regexRule } from "@runbooks/blocks-core/form"
 import { readBoilerplateForm } from "./formSpec.ts"
 import { validateVariableValue } from "./validators.ts"
 
 const length = (min: number, max: number, message?: string): LengthRule =>
   LengthRule.make({ kind: "length", min, max, ...(message === undefined ? {} : { message }) })
+
+/** The rule that a value match `pattern`, which compiles. */
+const regexOf = (pattern: string) => Option.getOrThrow(regexRule(pattern))
 
 describe("validateVariableValue", () => {
   const required = { name: "project_name", required: true, validations: [] }
@@ -83,7 +87,7 @@ describe("validateVariableValue", () => {
     const code = {
       name: "code",
       required: true,
-      validations: [{ kind: "regex" as const, pattern: /^[A-Z]{3}$/ }, length(3, 3)],
+      validations: [regexOf("^[A-Z]{3}$"), length(3, 3)],
     }
     const version = { name: "version", validations: [{ kind: "semver" as const }] }
     expect(validateVariableValue(code, "")).toBe("code is required")
@@ -113,20 +117,9 @@ describe("a regex rule", () => {
   })
 
   it("matches its pattern anywhere in the value unless it is anchored", () => {
-    const rule = { name: "x", validations: [{ kind: "regex" as const, pattern: /[0-9]/ }] }
+    const rule = { name: "x", validations: [regexOf("[0-9]")] }
     expect(validateVariableValue(rule, "ab1")).toBeUndefined()
     expect(validateVariableValue(rule, "abc")).toBe("Must match pattern: [0-9]")
-  })
-
-  // `test` on a `g` pattern starts where its last match ended, so a value
-  // just checked would fail the second time.
-  it("checks a value alike each time, though its pattern has the g flag (fails if it matches with test)", () => {
-    const rule = { name: "x", validations: [{ kind: "regex" as const, pattern: /b/g }] }
-    expect(["xb", "xb", "xb"].map((value) => validateVariableValue(rule, value))).toEqual([
-      undefined,
-      undefined,
-      undefined,
-    ])
   })
 })
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
-import { Result } from "effect"
-import { type Field, LengthRule, MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
+import { Option, Result } from "effect"
+import { type Field, LengthRule, MAX_VALUE_DEPTH, regexRule } from "@runbooks/blocks-core/form"
 import { parseYaml, yamlData } from "../../document/yamlData.ts"
 import {
   boilerplateFileIn,
@@ -99,7 +99,7 @@ describe("a boilerplate config's form", () => {
         validations: [
           { kind: "required" },
           // Compiled with no flags, as today.
-          { kind: "regex", message: "lowercase", pattern: /^[a-z-0-9]+$/ },
+          Option.getOrThrow(regexRule("^[a-z-0-9]+$", "lowercase")),
           length(1, 20, "short"),
           length(2, 9),
         ],

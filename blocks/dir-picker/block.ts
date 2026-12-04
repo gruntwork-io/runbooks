@@ -23,17 +23,21 @@
  *   are props its view only shows (`shown`): what they read is filled in
  *   them, and nothing waits for it. Its path is the only input.
  */
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { BlockId, defineForm, inlineCode, requiredTitle } from "@runbooks/blocks-core/contract"
-import type { FormSpec } from "@runbooks/blocks-core/form"
+import { type FormSpec, regexRule } from "@runbooks/blocks-core/form"
 import { RELATIVE_NO_UP_PATTERN, pathParts, staysInside } from "@runbooks/core/relative-path"
 
 /** The field the person fills, and that `PATH` carries. */
 const PATH_FIELD = "path"
 
-/** What the field says of a path that doesn't match `RELATIVE_NO_UP_PATTERN`. */
-const RELATIVE_PATH_MESSAGE =
-  "Must be a path inside the folder: not absolute (no leading / or \\, and no drive letter such as C:), and with no .. part"
+/** The field's rule, a path inside the folder, and what it says of one that isn't. Its pattern compiles. */
+const RELATIVE_PATH = Option.toArray(
+  regexRule(
+    RELATIVE_NO_UP_PATTERN,
+    "Must be a path inside the folder: not absolute (no leading / or \\, and no drive letter such as C:), and with no .. part",
+  ),
+)
 
 /** Whether `written` names the runbook's folder itself, as `.` or `./` do. */
 const isRunbookFolder = (written: string): boolean =>
@@ -134,9 +138,7 @@ const formOf = (p: DirPickerProps): FormSpec => ({
       type: "string",
       description: `The folder, relative to ${rootOf(p)}, such as \`production/us-east-1\`.`,
       required: true,
-      validations: [
-        { kind: "regex", message: RELATIVE_PATH_MESSAGE, pattern: RELATIVE_NO_UP_PATTERN },
-      ],
+      validations: RELATIVE_PATH,
       sensitive: false,
       locked: false,
       hidden: false,

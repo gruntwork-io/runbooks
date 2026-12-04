@@ -340,9 +340,15 @@ const fieldError = (
     : outsideOptions(field, options, value)) ??
   validateVariableValue(field, value, fieldLabel(field.name))
 
-/** A validation rule as a client is shown it: a regex's pattern as its source text. */
+/** A validation rule as a client is shown it: a regex's pattern as its author wrote it, without its RegExp. */
 const ruleView = (rule: Validation): ValidationView =>
-  rule.kind === "regex" ? { ...rule, pattern: rule.pattern.source } : rule
+  rule.kind === "regex"
+    ? {
+        kind: rule.kind,
+        pattern: rule.pattern,
+        ...(rule.message === undefined ? {} : { message: rule.message }),
+      }
+    : rule
 
 interface Checked extends Entry {
   /** Its `showWhen` holds, or it has none. A field it hides is not asked for, nor checked. */

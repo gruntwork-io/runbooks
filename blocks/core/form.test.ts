@@ -7,6 +7,8 @@ import {
   isTemplateTrue,
   LengthRule,
   MAX_VALUE_DEPTH,
+  PatternText,
+  regexRule,
   Validation,
 } from "./form.ts"
 
@@ -168,14 +170,46 @@ describe("Validation", () => {
     }>().not.toExtend<Validation>()
   })
 
-  it("gives a regex rule a pattern that compiles, and takes no arguments for any other kind", () => {
-    const decoded = Schema.decodeUnknownSync(Validation)({ kind: "regex", pattern: /^[a-z]+$/ })
-    expect(decoded.kind === "regex" && decoded.pattern.test("abc")).toBe(true)
-    expect(strict(Validation, { kind: "regex", pattern: "^[a-z]+$" })).not.toBe("decoded")
+  it("gives a regex rule its pattern as written and that pattern compiled with no flags, and takes no arguments for any other kind", () => {
+    const rule = Option.getOrThrow(regexRule("^[a-z]+/[a-z]+$", "Two words."))
+    expect([rule.kind, rule.pattern, rule.regexp.source, rule.regexp.flags, rule.message]).toEqual([
+      "regex",
+      "^[a-z]+/[a-z]+$",
+      String.raw`^[a-z]+\/[a-z]+$`,
+      "",
+      "Two words.",
+    ])
+    expect(Option.isNone(regexRule("[0-9"))).toBe(true)
+    const written = { kind: "regex", pattern: "^[a-z]+$" }
+    expect(strict(Validation, { ...written, regexp: /^[a-z]+$/ })).toBe("decoded")
+    expect(strict(Validation, written)).not.toBe("decoded")
+    // The text shown is the pattern matched.
+    expect(strict(Validation, { ...written, regexp: /^[0-9]+$/ })).not.toBe("decoded")
+    expect(strict(Validation, { ...written, regexp: /^[a-z]+$/i })).not.toBe("decoded")
     expect(strict(Validation, { kind: "regex" })).not.toBe("decoded")
+    // Only its schema makes one, so its RegExp is its pattern's.
+    expectTypeOf<{
+      readonly kind: "regex"
+      readonly pattern: string
+      readonly regexp: RegExp
+    }>().not.toExtend<Validation>()
     expect(strict(Validation, { kind: "email", message: "Not an email." })).toBe("decoded")
+    expect(strict(Validation, { kind: "email", regexp: /x/ })).not.toBe("decoded")
     expect(strict(Validation, { kind: "email", pattern: /x/ })).not.toBe("decoded")
     expect(strict(Validation, { kind: "custom", args: [1] })).not.toBe("decoded")
+  })
+})
+
+describe("PatternText", () => {
+  // A block may build a pattern from its props: the refusal keeps the
+  // start of a long one, and shows a control character escaped.
+  it("refuses a pattern that doesn't compile, quoting the start of it as written, escaped", () => {
+    const long = "(" + "a".repeat(10_000)
+    const refused = (text: string) => refusal(Schema.decodeUnknownExit(PatternText)(text))
+    expect(refused("[0-9")).toContain(`the pattern "[0-9" isn't a valid regular expression`)
+    expect(refused(long)).toContain(`the pattern "${long.slice(0, 60)}" isn't`)
+    expect(refused("(\u001b[31m\n")).toContain(`the pattern "(\\u001b[31m\\n" isn't`)
+    expect(refused("^[a-z]+/[a-z]+$")).toBe("decoded")
   })
 })
 

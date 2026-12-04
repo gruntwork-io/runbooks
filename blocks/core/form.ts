@@ -3,7 +3,7 @@
  * variables, or a task's own parameters. It is data, so every client draws
  * the same form and the engine validates it once.
  */
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
 
 /** A field's value type, as boilerplate.yml spells it. */
 export const FieldType = Schema.Literals(["string", "int", "float", "bool", "list", "map", "enum"])
@@ -55,22 +55,67 @@ export const LengthRule = Schema.Struct({
   .pipe(Schema.brand("LengthRule"))
 export type LengthRule = typeof LengthRule.Type
 
+const compileRegExp = Schema.decodeUnknownOption(Schema.toCodecJson(Schema.RegExp))
+
+/** `text` compiled as a regular expression with no flags, or undefined when it doesn't compile. */
+const compiled = (text: string): RegExp | undefined =>
+  Option.getOrUndefined(compileRegExp({ source: text, flags: "" }))
+
+/** The most characters of a pattern an error quotes: a block may build one from its props. */
+const QUOTED_PATTERN_CHARS = 60
+
 /**
- * A value `pattern` matches, somewhere in it. The pattern is a `RegExp`, so
- * it compiles: block code writes a literal, which is checked as its file is
- * read, and the boilerplate reader compiles the text it reads with no
- * flags, as today's app did. The validator matches with
- * `String.prototype.search`, which keeps no `lastIndex`, so a `g` flag
- * changes nothing; a `y` flag would anchor the match at the value's start,
- * and nothing gives one. A client is shown its source text
- * (`ValidationView`).
+ * A regular expression as its author wrote it, which compiles with no
+ * flags. A decode refuses one that doesn't, quoting its first
+ * `QUOTED_PATTERN_CHARS` characters, a control character escaped.
+ */
+export const PatternText = Schema.String.check(
+  Schema.makeFilter((text: string) =>
+    compiled(text) !== undefined
+      ? undefined
+      : `the pattern ${JSON.stringify(Array.from(text).slice(0, QUOTED_PATTERN_CHARS).join(""))} isn't a valid regular expression`,
+  ),
+)
+
+/**
+ * A value `regexp` matches, somewhere in it. `pattern` is the text its
+ * author wrote, which the field's error and a client's view show, and
+ * `regexp` is it compiled with no flags, as today's app compiled it: a
+ * RegExp's `source` would write a `/` as `\/` and no pattern as `(?:)`.
+ * Made only by its schema (a decode, or `regexRule`), which checks that
+ * `regexp` is `pattern` compiled, so the text shown is the pattern matched.
+ * The validator matches with `String.prototype.search`.
  */
 export const RegexRule = Schema.Struct({
   kind: Schema.Literal("regex"),
-  pattern: Schema.RegExp,
+  pattern: PatternText,
+  regexp: Schema.RegExp,
   message,
 })
+  .check(
+    Schema.makeFilter(
+      ({ pattern, regexp }: { readonly pattern: string; readonly regexp: RegExp }) =>
+        regexp.flags === "" && compiled(pattern)?.source === regexp.source
+          ? undefined
+          : "its `regexp` is not its `pattern` compiled with no flags",
+    ),
+  )
+  .pipe(Schema.brand("RegexRule"))
 export type RegexRule = typeof RegexRule.Type
+
+/**
+ * The rule that a value match `pattern`, compiled with no flags, its error
+ * `says` when one doesn't; none when the pattern doesn't compile.
+ */
+export const regexRule = (pattern: string, says?: string): Option.Option<RegexRule> =>
+  Option.flatMap(Option.fromUndefinedOr(compiled(pattern)), (regexp) =>
+    RegexRule.makeOption({
+      kind: "regex",
+      pattern,
+      regexp,
+      ...(says === undefined ? {} : { message: says }),
+    }),
+  )
 
 /** A field's validation rule: its kind, and the arguments that kind takes. */
 export const Validation = Schema.Union([PlainRule, LengthRule, RegexRule])

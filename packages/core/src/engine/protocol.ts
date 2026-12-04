@@ -477,7 +477,7 @@ export type ValueLine = typeof ValueLine.Type
 
 /**
  * A field's validation rule as a client is shown it (`Validation`): a
- * regex rule's pattern as its source text.
+ * regex rule's pattern as its author wrote it, without its RegExp.
  */
 export const ValidationView = Schema.Union([
   PlainRule,
