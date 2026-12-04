@@ -132,6 +132,13 @@ export class GitError extends Data.TaggedError("GitError")<{
   readonly command: string
   readonly stderr: string
   readonly exitCode: number
+  /**
+   * Present when git didn't fail: Runbooks stopped `command`, or stopped
+   * reading what it printed, at a limit of its own or at a path it can't
+   * read. `stderr` is then Runbooks' sentence saying why, with any path
+   * in it marked as namedWord marks one, and `exitCode` is 1.
+   */
+  readonly stoppedByRunbooks?: true
 }> {}
 
 // Boilerplate
