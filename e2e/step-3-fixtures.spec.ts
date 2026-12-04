@@ -14,7 +14,8 @@
  *   it waits for trust, types each of the test case's `inputs` into its
  *   field (a list's items and a map's entries each added with Add), then
  *   takes each step in order: Run or Submit a task or form and
- *   see it Done or Failed; use the login a credential block found and see
+ *   see it Done or Failed; see a form expected to fail offer no Submit and
+ *   say it needs input; use the login a credential block found and see
  *   it signed in, or failed and saying why; see a
  *   blocked block's blockers, a block's configuration errors, a display
  *   block drawn without any, a hidden block not shown. A `skip` step is not
@@ -351,6 +352,14 @@ async function take(page: Page, step: Step) {
         if (await useIt.isVisible()) await useIt.click()
         await expect(frame).toHaveAttribute("data-status", "Failed")
         await expect(why).toHaveText(SIGN_IN_FAILED)
+        return
+      }
+      if (kind === "form" && step.expect === "fail") {
+        // As the CLI does: a form with a required field empty or invalid is not submitted, and
+        // fails saying it needs input. The window offers no Submit, and names the fields by label.
+        await expect(frame).toHaveAttribute("data-status", "NeedsInput")
+        await expect(frame.locator(".block-status")).toHaveText(/^Needs input: \S/)
+        await expect(frame.getByRole("button", { name: action, exact: true })).toHaveCount(0)
         return
       }
       if (kind !== "task" && kind !== "form") break

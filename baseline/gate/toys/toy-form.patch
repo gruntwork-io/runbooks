@@ -115,10 +115,10 @@ index 0000000000000000000000000000000000000000..1dde99c2ab87a7582a6b0ab6068fbfbb
 +/>
 diff --git a/blocks/toy-form/testdata/fills/runbook_test.yml b/blocks/toy-form/testdata/fills/runbook_test.yml
 new file mode 100644
-index 0000000000000000000000000000000000000000..03c443d1cfc1a7fedafcc2728886a4f349eabee7
+index 0000000000000000000000000000000000000000..b5dd3563907ee9446d53fd1f07f04c63c140cbc1
 --- /dev/null
 +++ b/blocks/toy-form/testdata/fills/runbook_test.yml
-@@ -0,0 +1,20 @@
+@@ -0,0 +1,26 @@
 +version: 1
 +
 +settings:
@@ -139,3 +139,9 @@ index 0000000000000000000000000000000000000000..03c443d1cfc1a7fedafcc2728886a4f3
 +            block: greet
 +            output: said
 +            value: toy/toy
++  - name: needs its field
++    steps:
++      - block: who
++        expect: fail
++      - block: greet
++        expect: blocked
