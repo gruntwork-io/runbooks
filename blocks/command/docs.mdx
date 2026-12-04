@@ -614,7 +614,7 @@ cp "$REPO_FILES/config.yaml" "$GENERATED_FILES/"
 
 ## Before a run
 
-The block's **Run** and **Stop** buttons are always there, greyed out while they can't act: **Run** while the block waits or runs, **Stop** while nothing runs.
+The block's **Run** and **Stop** buttons are always there, greyed out while they can't act: **Run** while the block waits or runs, **Stop** while nothing runs. Once a run is done or has failed, **Reset** beside them starts the block over: its result and outputs go, and the blocks that read them wait for it again. It isn't there while the block runs.
 
 Above them, the block shows what a run started now would run:
 

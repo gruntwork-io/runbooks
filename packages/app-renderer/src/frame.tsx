@@ -1213,7 +1213,8 @@ function Body({
       </Own>
     )
   switch (block.class) {
-    case "task":
+    case "task": {
+      const ended = view?.status?._tag === "Done" || view?.status?._tag === "Failed"
       return (
         <div className="block-body">
           {own}
@@ -1228,8 +1229,8 @@ function Body({
             }
             row={
               view?.fields === undefined
-                ? { _tag: "script", runsProcess: block.effects.includes("process") }
-                : { _tag: "ownForm" }
+                ? { _tag: "script", runsProcess: block.effects.includes("process"), ended }
+                : { _tag: "ownForm", ended }
             }
             act={act}
             tell={tell}
@@ -1237,6 +1238,7 @@ function Body({
           />
         </div>
       )
+    }
     // views.ts requires a view for every display block: this is one the document sent no props for.
     case "display":
       return <div className="block-body">{children}</div>
@@ -1330,15 +1332,26 @@ const LABELS = {
  *   are, drawn, off while it can't act, and a red Cancel shows while its
  *   run can be cancelled.
  * - `form`: a form's Submit, filled, drawn, off until every field it
- *   needs has a value.
+ *   needs has a value, and Undo Submit once submitted.
+ *
+ * A task's Reset, which today's has none of, shows only once it has
+ * `ended`, done or failed, as a quiet text button: never while it runs,
+ * where it would sit by Stop and a misclick would undo the run.
  */
 type ActionRow =
-  | { readonly _tag: "script"; readonly runsProcess: boolean }
-  | { readonly _tag: "ownForm" }
+  | { readonly _tag: "script"; readonly runsProcess: boolean; readonly ended: boolean }
+  | { readonly _tag: "ownForm"; readonly ended: boolean }
   | { readonly _tag: "form" }
 
 /** Today's small outline button (ScriptBlock.tsx). */
 const OUTLINE: ButtonLook = { variant: "outline", size: "sm" }
+
+/** A quiet text button, for a task's Reset. */
+const QUIET: ButtonLook = {
+  variant: "ghost",
+  size: "sm",
+  className: "text-muted-foreground hover:text-foreground",
+}
 
 /** Today's red outline button, Stop's and GitClone's Cancel (ScriptBlock.tsx, GitClone.tsx). */
 const RED =
@@ -1379,9 +1392,10 @@ export function buttonsFor(
     look,
     off: !offered.has("run"),
   })
-  const reset: ReadonlyArray<Action> = offered.has("reset")
-    ? [{ label: words.reset, request: { _tag: "ResetBlock" }, look: OUTLINE, off: false }]
-    : []
+  const reset = (look: ButtonLook, shown = true): ReadonlyArray<Action> =>
+    shown && offered.has("reset")
+      ? [{ label: words.reset, request: { _tag: "ResetBlock" }, look, off: false }]
+      : []
   const stop = (label: string, icon?: LucideIcon): Action => ({
     label,
     request: { _tag: "CancelBlock" },
@@ -1393,16 +1407,16 @@ export function buttonsFor(
       return [
         run(OUTLINE),
         ...(row.runsProcess || offered.has("cancel") ? [stop("Stop", Square)] : []),
-        ...reset,
+        ...reset(QUIET, row.ended),
       ]
     case "ownForm":
       return [
         run({ variant: "default", size: "sm" }),
         ...(offered.has("cancel") ? [stop("Cancel")] : []),
-        ...reset,
+        ...reset(QUIET, row.ended),
       ]
     case "form":
-      return [run({ variant: "default", size: "default" }), ...reset]
+      return [run({ variant: "default", size: "default" }), ...reset(OUTLINE)]
     default: {
       const unhandled: never = row
       throw new Error(`The frame has no action row ${JSON.stringify(unhandled)}.`)
@@ -1433,7 +1447,7 @@ function Actions({
 
 /** How today's app draws a button. */
 interface ButtonLook {
-  readonly variant: "default" | "outline"
+  readonly variant: "default" | "outline" | "ghost"
   readonly size: "default" | "sm"
   readonly className?: string
   /** Before its words, as today's Stop's square. */

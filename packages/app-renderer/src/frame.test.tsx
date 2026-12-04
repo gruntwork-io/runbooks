@@ -1823,7 +1823,6 @@ describe("a task's default view", () => {
     expect(shown({ _tag: "Running" }, ["cancel", "reset"])).toEqual([
       ["Run", true, ""],
       ["Stop", false, "square"],
-      ["Reset", false, ""],
     ])
     const [run, stop] = rowOf(
       page(
@@ -1921,7 +1920,6 @@ describe("a task's default view", () => {
     expect(rowOf(running).map(({ label, off }) => [label, off])).toEqual([
       ["Probe", true],
       ["Stop", false],
-      ["Reset", false],
     ])
     // A block without its own words says Run and Running.
     expect(
@@ -2328,7 +2326,7 @@ describe("a task's default view", () => {
     expect(
       buttonsFor(
         ["run", "cancel", "reset", "setValues", "confirmValues", "credential"],
-        { _tag: "script", runsProcess: true },
+        { _tag: "script", runsProcess: true, ended: true },
         { run: "Run", reset: "Reset" },
       ).map(({ label, request, off }) => ({ label, request, off })),
     ).toEqual([
