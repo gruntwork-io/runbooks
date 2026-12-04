@@ -470,6 +470,34 @@ describe("reloading a session's runbook", () => {
       { scripts: SCRIPTS, settings: { agentAccess: true } },
     ))
 
+  it("withdraws what agents asked of the person in the order they asked it, not the order of the blocks", () =>
+    withEngine(
+      BEFORE,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const recording = yield* rb.record
+        yield* rb.trust
+        const approvalOf = (block: string) =>
+          Effect.gen(function* () {
+            const asked = yield* Effect.provideService(rb.start(block), Caller, { origin: "agent" })
+            if (asked._tag !== "AwaitingApproval") throw new Error(JSON.stringify(asked))
+            return asked.approval
+          })
+        // `removed` comes after `kept` in the runbook, and is asked about first.
+        const removed = yield* approvalOf("removed")
+        const kept = yield* approvalOf("kept")
+        expect(yield* rb.save(AFTER)).toEqual({ _tag: "Reloaded" })
+        yield* rb.close
+        const events = yield* Fiber.join(recording)
+        expect(
+          events.flatMap(({ event }) =>
+            event._tag === "ApprovalResolved" ? [event.approval] : [],
+          ),
+        ).toEqual([removed, kept])
+      }),
+      { scripts: SCRIPTS, settings: { agentAccess: true } },
+    ))
+
   it("keeps each block that is as it was, starts over each that changed, drops each that went, and adds each new one", () =>
     withEngine(
       BEFORE,
