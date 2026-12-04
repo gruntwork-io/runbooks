@@ -74,8 +74,10 @@ export function keptViewData(
 /**
  * `read`, within the engine's bounds: stopped once it takes over
  * `LIMITS.viewDataTimeLimitMillis` (`TookTooLong`), and what it gave kept
- * as `keptViewData` keeps it. A read that dies, a fault in its block as
- * an encoding that fails is, keeps nothing either (`Unencodable`).
+ * as `keptViewData` keeps it. A read that dies, or throws, which the
+ * engine's runner makes a defect (`readViewData`), keeps nothing either,
+ * and says so (`ReadFailed`). A read that can't be interrupted runs to
+ * its end, past the time limit: a block bounds its own work.
  */
 export const boundedRead = (
   read: Effect.Effect<unknown>,
@@ -89,5 +91,5 @@ export const boundedRead = (
         onSome: (data) => keptViewData(schema, data),
       }),
     ),
-    Effect.catchDefect(() => Effect.succeed<ViewDataView>({ _tag: "Unencodable" })),
+    Effect.catchDefect(() => Effect.succeed<ViewDataView>({ _tag: "ReadFailed" })),
   )

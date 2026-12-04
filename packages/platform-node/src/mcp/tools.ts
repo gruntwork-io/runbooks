@@ -13,6 +13,7 @@ import {
 import { Cause, Effect, Exit, Schema } from "effect"
 import { RpcSchema } from "effect/rpc"
 import { type EngineClient, EngineProtocol } from "@runbooks/core/protocol"
+import { AGENT_RESULTS } from "./agentViews.ts"
 import {
   type AgentCommand,
   MCP_LIMITS,
@@ -129,6 +130,10 @@ const COMMANDS = (Object.keys(TOOLS) as Array<AgentCommand>).map((tag) => {
   return [tag, rpc] as const
 })
 
+/** The schema of a tool's result: its command's success, or what the tool gives of it (`AGENT_RESULTS`). */
+const resultSchemaOf = (tag: AgentCommand, rpc: Schemas): Schema.Codec<unknown, unknown> =>
+  AGENT_RESULTS[tag]?.schema ?? rpc.successSchema
+
 /**
  * One tool's call: the command, sent by `client`, its success encoded as
  * the protocol encodes it, and its typed error as a tool error. Anything
@@ -138,7 +143,8 @@ function callOf(client: EngineClient, rpc: Schemas, tag: AgentCommand) {
   // Each method of the client is the command of its name, as RpcClient makes them.
   const send = client[tag] as (payload: unknown) => Effect.Effect<unknown, unknown>
   const noPayload = rpc.payloadSchema.ast._tag === "Void"
-  const encodeSuccess = Schema.encodeUnknownEffect(Schema.toCodecJson(rpc.successSchema))
+  const given = AGENT_RESULTS[tag]
+  const encodeSuccess = Schema.encodeUnknownEffect(Schema.toCodecJson(resultSchemaOf(tag, rpc)))
   const encodeError = Schema.encodeUnknownEffect(Schema.toCodecJson(rpc.errorSchema))
   const isTypedError = Schema.is(rpc.errorSchema)
   return (args: unknown, signal: AbortSignal): Promise<CallToolResult> =>
@@ -146,7 +152,10 @@ function callOf(client: EngineClient, rpc: Schemas, tag: AgentCommand) {
       Effect.exit(send(noPayload ? undefined : args)).pipe(
         Effect.flatMap((exit) => {
           if (Exit.isSuccess(exit))
-            return Effect.map(encodeSuccess(exit.value), (result) => answer({ result }, false))
+            return Effect.map(
+              encodeSuccess(given === undefined ? exit.value : given.project(exit.value)),
+              (result) => answer({ result }, false),
+            )
           const error = Cause.findErrorOption(exit.cause)
           if (error._tag === "Some" && isTypedError(error.value))
             return Effect.map(encodeError(error.value), (encoded) =>
@@ -195,7 +204,7 @@ export function makeToolServer(call: ToolCall, version: string, served: ToolsSer
         title,
         description,
         inputSchema: standardOf(payloadOf(rpc), true),
-        outputSchema: standardOf(Schema.Struct({ result: rpc.successSchema }), false),
+        outputSchema: standardOf(Schema.Struct({ result: resultSchemaOf(tag, rpc) }), false),
         annotations: { title, ...hints },
       },
       (args, ctx) => call(tag, args, ctx.mcpReq.signal),

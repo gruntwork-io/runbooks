@@ -92,7 +92,9 @@ An [AI agent](/commands/mcp/) reads the folders the dropdowns list in `get_block
 - `{ "_tag": "Folders", "path": "production", "levels": [...] }`: the path the box held when the block listed them, and one level for each dropdown, the root's first. A level is `{ "_tag": "Listed", "folders": ["production", "staging"] }`, with `"truncated": true` when the folder holds more than it lists; `{ "_tag": "Unreadable", "message": "..." }`; or `{ "_tag": "Outside", "message": "..." }` for a folder whose real path leaves the runbook's folder, or the repository.
 - `{ "_tag": "NoRepository" }`: the block `gitCloneId` names hasn't made its repository yet.
 
-Each folder name is as it is on disk, so a path built from it names that folder. The dropdowns mark each character in a name that a reader doesn't see, such as one that reverses the text after it, by its code point, as `[U+202E]`, and so does a level's `message`.
+When Runbooks keeps no listing, the block says why under its title, and `viewData` says so too, as [the MCP page](/commands/mcp/#tools) lists: such as `TooLarge`, or `SessionFull` when the runbook's other blocks hold all the data a session keeps.
+
+The dropdowns mark each character in a name that a reader doesn't see, such as one that reverses the text after it, by its code point, as `[U+202E]`, and so do a level's `message` and `get_block`'s names. So an agent can't pick a folder whose name holds one: the marked name, in a path, doesn't name that folder. Type such a path yourself, or rename the folder.
 
 ## What changed
 
@@ -101,8 +103,8 @@ Each folder name is as it is on disk, so a path built from it names that folder.
 - The path must stay inside the root: an absolute path, or one with a `..` part, is refused. Before, any path the user typed was given to the blocks that read `PATH`.
 - Setting both `rootDir` and `gitCloneId` is a configuration error. Before, `rootDir` was used.
 - `rootDir` is relative to the runbook's folder, and stays inside it. Before, an absolute path also worked when it was inside the session's directory or a cloned repository.
-- A folder whose real path leaves the runbook's folder, or the repository, through a symbolic link, isn't listed: its dropdown says so.
-- A dropdown lists at most 1,000 folders, and there are at most 32 dropdowns. The names in all the dropdowns come to at most 262,144 characters: past that, a dropdown says it lists only its first folders.
+- A folder whose real path leaves the runbook's folder, or the repository, through a symbolic link, isn't listed: its dropdown says so. A folder you may not open says it could not be read.
+- A dropdown lists at most 1,000 folders, and there are at most 32 dropdowns. The names in all the dropdowns come to at most 262,144 characters, each counted as JSON writes it, in quotes and with a control character as six, or with each character a reader doesn't see marked, whichever is longer. Past that, a dropdown lists only its first folders, or none, and says so.
 - The dropdowns show once the user trusts the runbook, and the trust prompt lists the block. Before, they showed as the runbook opened.
 - The box is labelled **Path**, and `pathLabel` is a caption over it. The block needs a `title`. Before, it defaulted to "Select Directory".
 - A runbook test fills in the path from its `inputs`. Before, `runbooks test` couldn't run the block.

@@ -812,7 +812,9 @@ describe("engine protocol", () => {
       { _tag: "Reading" },
       { _tag: "Read", data: levels },
       { _tag: "TooLarge" },
+      { _tag: "SessionFull" },
       { _tag: "Unencodable" },
+      { _tag: "ReadFailed" },
       { _tag: "TookTooLong" },
     ]
     for (const viewData of states) {

@@ -124,6 +124,10 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
     spec: "dir-picker.spec.ts",
     opens: ["misconfigured", "root-dir"],
     how: "picking through the folder dropdowns",
+    unopened: {
+      links:
+        "Its symbolic links are made by packages/cli/src/mcp.test.ts, which reads its folders through `runbooks mcp`: a repository can't hold a loop of links or a folder of mode 000.",
+    },
   },
   finish: {
     spec: "finish.spec.ts",

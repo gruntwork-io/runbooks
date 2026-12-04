@@ -38,7 +38,7 @@ export const Blocker = Schema.Union([
     block: BlockId,
     runsAlone: Schema.Literals(["running", "waiting"]),
   }),
-])
+]).annotate({ identifier: "Blocker" })
 export type Blocker = typeof Blocker.Type
 
 /** How a done block finished. A warning (exit 2) still satisfies `dependsOn` and `envFrom`. */

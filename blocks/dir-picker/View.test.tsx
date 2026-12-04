@@ -127,6 +127,28 @@ describe("DirPicker's view", () => {
     expect(drawn({}, PROD)).not.toContain("Only the first")
   })
 
+  it("says a level past what the read lists lists none of its folders, not its first 0, and its one first folder in the singular", () => {
+    const levelWith = (folders: ReadonlyArray<string>) =>
+      drawn(
+        { dirLabels: ["Environment", "Region"] },
+        {
+          path: "prod",
+          levels: [
+            { _tag: "Listed", folders: ["prod"] },
+            { _tag: "Listed", folders, truncated: true },
+          ],
+        },
+      )
+    const none = levelWith([])
+    expect(none).toContain(
+      "None of its folders are listed, as the dropdowns above list as many names as Runbooks lists: type a path for one.",
+    )
+    expect(none).not.toContain("Only the first")
+    expect(levelWith(["us-east-1"])).toContain(
+      "Only the first folder is listed: type a path for another.",
+    )
+  })
+
   it("captions the Path box with pathLabel and pathLabelDescription, the description's markdown where it has a tree", () => {
     const both = { pathLabel: "Target Path", pathLabelDescription: "Deploys **prod**" }
     expect(drawn(both, PROD)).toContain(
@@ -170,7 +192,7 @@ describe("DirPicker's view", () => {
     }
   })
 
-  it("says so when the engine kept no listing: too large, too slow, or a fault in the read", () => {
+  it("says so when the engine kept no listing: too large, past the session's bound, too slow, or a fault in the read", () => {
     const alerts = (viewData: ViewDataDecoded<DirPickerFolders>) =>
       Array.from(
         drawnWith({}, viewData).matchAll(/<p role="alert"[^>]*>([^<]*)<\/p>/g),
@@ -184,6 +206,12 @@ describe("DirPicker's view", () => {
     ])
     expect(alerts({ _tag: "Unencodable" })).toEqual([
       "The folders could not be listed: type the path.",
+    ])
+    expect(alerts({ _tag: "SessionFull" })).toEqual([
+      "The folders aren&#x27;t listed: the runbook&#x27;s other blocks hold all the data Runbooks keeps for them, 8,388,608 characters. Type the path.",
+    ])
+    expect(alerts({ _tag: "ReadFailed" })).toEqual([
+      "Listing the folders failed, a fault in the block: type the path.",
     ])
   })
 })

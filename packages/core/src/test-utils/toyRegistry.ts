@@ -206,13 +206,18 @@ const render = defineTask({
  * the engine keeps of a read: `"never"` reads forever, `"die"` dies,
  * `"throw"` throws as it is asked, before it makes an effect, and any
  * other text that is no number gives NaN, which its schema can't encode as
- * JSON. `size` gives a text of that many characters too.
+ * JSON. `size` gives a text too, of `fill`, `x` unless given, that many
+ * times over.
  */
 const gauge = defineDisplay({
   name: "Gauge",
   since: "0.1.0",
   class: "display",
-  props: Schema.Struct({ value: Schema.String, size: Schema.optionalKey(Schema.Int) }),
+  props: Schema.Struct({
+    value: Schema.String,
+    size: Schema.optionalKey(Schema.Int),
+    fill: Schema.optionalKey(Schema.String),
+  }),
   children: { kind: "none" },
   asWritten: [],
   references: {},
@@ -228,7 +233,10 @@ const gauge = defineDisplay({
         ? Effect.never
         : p.value === "die"
           ? Effect.die(new Error("The gauge broke."))
-          : Effect.succeed({ value: Number(p.value), text: "x".repeat(p.size ?? 0) })
+          : Effect.succeed({
+              value: Number(p.value),
+              text: (p.fill ?? "x").repeat(p.size ?? 0),
+            })
     },
   },
 })

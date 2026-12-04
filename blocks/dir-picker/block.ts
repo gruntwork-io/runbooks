@@ -28,7 +28,7 @@
  *   are props its view only shows (`shown`): what they read is filled in
  *   them, and nothing waits for it. Its path is the only input.
  */
-import { Effect, Option, Schema } from "effect"
+import { Effect, Option, Predicate, Schema } from "effect"
 import {
   BlockId,
   defineForm,
@@ -39,7 +39,7 @@ import {
 import { type FormSpec, regexRule } from "@runbooks/blocks-core/form"
 import { joinedPath } from "@runbooks/core/domain/boilerplate/formSpec"
 import { RELATIVE_NO_UP_PATTERN, pathParts, staysInside } from "@runbooks/core/relative-path"
-import { markedOneLine } from "@runbooks/core/document/invisible"
+import { markedInvisible, markedOneLine } from "@runbooks/core/document/invisible"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 
 /** The field the person fills, and that `PATH` carries. */
@@ -144,10 +144,52 @@ export const MAX_FOLDERS_PER_LEVEL = 1_000
 
 /**
  * The most characters of folder names one read lists, every level's
- * together: well under the engine's bound on view data, which a listing
- * past it would lose whole.
+ * together, each name counted as `listedChars` counts it: well under the
+ * engine's bound on view data, which a listing past it would lose whole.
  */
 export const MAX_LISTED_CHARS = 262_144
+
+/**
+ * The characters `name` takes in the view data: as JSON writes it, quoted,
+ * with a control character as six (`\u0001`), or as an agent's tools give
+ * it, each invisible character marked (`[U+202E]`), whichever is longer.
+ * The engine's bound is on the JSON, and the tools' on the marked JSON, so
+ * a name that is short on disk may take many times its length.
+ */
+const listedChars = (name: string): number =>
+  Math.max(JSON.stringify(name).length, JSON.stringify(markedInvisible(name)).length)
+
+/** Whether `path` is `base` or in it, both spelled alike, by either separator. */
+const isWithin = (path: string, base: string): boolean =>
+  path === base || path.startsWith(`${base}/`) || path.startsWith(`${base}\\`)
+
+/** Whether `error` is the OS refusing to open a path: EACCES, or EPERM, as macOS refuses a protected folder. */
+const isDenied = (error: unknown): boolean =>
+  Predicate.hasProperty(error, "cause") &&
+  Predicate.hasProperty(error.cause, "code") &&
+  (error.cause.code === "EACCES" || error.cause.code === "EPERM")
+
+/**
+ * Whether the folder `at`, whose real path could not be shown to stay in
+ * `base`, is one the OS refuses to open, in `base`: its real path fails as
+ * denied, it is no link itself, which `lstat` still answers, and `base` or
+ * the folder it is in has a real path in `base`'s. Anything else, such as
+ * a link that leads out, a loop of links, or a link the OS refuses to
+ * follow, leads outside.
+ */
+const isRefused = Effect.fnUntraced(function* (base: string, at: string) {
+  const fs = yield* FileSystem
+  const real = yield* Effect.result(fs.realpath(at))
+  if (real._tag === "Success" || !isDenied(real.failure)) return false
+  const link = yield* Effect.result(fs.isSymbolicLink(at))
+  if (link._tag === "Failure" || link.success) return false
+  if (at === base) return true
+  const parent = at.slice(0, Math.max(at.lastIndexOf("/"), at.lastIndexOf("\\")))
+  const followed = yield* Effect.result(
+    Effect.all([fs.canonicalPath(parent), fs.canonicalPath(base)]),
+  )
+  return followed._tag === "Success" && isWithin(followed.success[0], followed.success[1])
+})
 
 /**
  * How many levels the view lists: one per label, unless `dirLabelsExtra`
@@ -169,21 +211,28 @@ const FolderLevel = Schema.Union([
      * Each folder's name, sorted by UTF-16 code unit as today's app sorts
      * them, none whose name starts with `.`, and no symbolic link. At most
      * `MAX_FOLDERS_PER_LEVEL`, the first in that order, and fewer when the
-     * names before reach `MAX_LISTED_CHARS`. Each as it is on disk, since a
-     * path, the person's or an agent's, names the folder by it: a view
-     * marks each invisible character in one it draws (`markedOneLine`).
+     * names before, counted by `listedChars`, reach `MAX_LISTED_CHARS`.
+     * Each as it is on disk, since the person's path names the folder by
+     * it: a view marks each invisible character in one it draws
+     * (`markedOneLine`), and an agent's tools mark each in one they give,
+     * so an agent can't name such a folder.
      */
     folders: Schema.Array(Schema.String).check(Schema.isMaxLength(MAX_FOLDERS_PER_LEVEL)),
     /** Present when the folder held more than `folders` lists. */
     truncated: Schema.optionalKey(Schema.Literal(true)),
   }),
   /**
-   * The folder could not be listed: it is not there, or not readable. Each
-   * message is one line, its invisible characters marked (`markedOneLine`),
-   * as only a person or an agent reads it.
+   * The folder could not be listed: it is not there, not a folder, or the
+   * OS refuses to open it. Each message is one line, its invisible
+   * characters marked (`markedOneLine`), as only a person or an agent
+   * reads it.
    */
   Schema.TaggedStruct("Unreadable", { message: Schema.String }),
-  /** The folder's real path leaves the root's folder, through a symbolic link: it is not listed. */
+  /**
+   * The folder's real path leaves the root's folder, through a symbolic
+   * link, or can't be shown to stay in it, as through a loop of links: it
+   * is not listed.
+   */
   Schema.TaggedStruct("Outside", { message: Schema.String }),
 ])
 export type FolderLevel = typeof FolderLevel.Type
@@ -222,19 +271,21 @@ interface LevelRead {
 const levelOf = Effect.fnUntraced(function* (base: string, at: string, left: number) {
   const fs = yield* FileSystem
   const shown = at === base ? "." : at.startsWith(`${base}/`) ? at.slice(base.length + 1) : at
+  const unreadable = {
+    level: { _tag: "Unreadable", message: markedOneLine(`${shown} could not be read.`) },
+    chars: 0,
+    folders: [],
+  } satisfies LevelRead
   if (!(yield* fs.isContainedInReal(at, base)))
-    return {
-      level: { _tag: "Outside", message: markedOneLine(`${shown} leads outside ${base}.`) },
-      chars: 0,
-      folders: [],
-    } satisfies LevelRead
+    return (yield* isRefused(base, at))
+      ? unreadable
+      : ({
+          level: { _tag: "Outside", message: markedOneLine(`${shown} leads outside ${base}.`) },
+          chars: 0,
+          folders: [],
+        } satisfies LevelRead)
   const listed = yield* Effect.result(fs.readdirWithTypes(at))
-  if (listed._tag === "Failure")
-    return {
-      level: { _tag: "Unreadable", message: markedOneLine(`${shown} could not be read.`) },
-      chars: 0,
-      folders: [],
-    } satisfies LevelRead
+  if (listed._tag === "Failure") return unreadable
   // A folder that is a symbolic link is not a folder in a listing, as today's.
   const folders = listed.success
     .filter((entry) => entry.isDirectory && !entry.name.startsWith("."))
@@ -243,8 +294,9 @@ const levelOf = Effect.fnUntraced(function* (base: string, at: string, left: num
   const sent: string[] = []
   let chars = 0
   for (const name of folders.slice(0, MAX_FOLDERS_PER_LEVEL)) {
-    if (chars + name.length > left) break
-    chars += name.length
+    const taken = listedChars(name)
+    if (chars + taken > left) break
+    chars += taken
     sent.push(name)
   }
   return {

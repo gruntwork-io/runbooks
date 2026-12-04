@@ -1089,16 +1089,22 @@ export interface ViewInput {
  *   from the read it started last: one from older values is dropped;
  * - within bounds: a read that takes over `LIMITS.viewDataTimeLimitMillis`
  *   is stopped, and the engine keeps no result over
- *   `LIMITS.maxViewDataChars` characters as JSON, none `schema` cannot
- *   encode, and none whose encoding is not JSON after all. A block bounds
- *   its own work tighter where it can, as a listing's size or a render's
- *   time, and says so in its data.
+ *   `LIMITS.maxViewDataChars` characters as JSON, none that would take
+ *   the session's blocks together past `LIMITS.maxSessionViewDataChars`,
+ *   none `schema` cannot encode, none whose encoding is not JSON after
+ *   all, and none of a read that dies or throws. A block bounds its own
+ *   work tighter where it can, as a listing's size or a render's time, and
+ *   says so in its data. A read that can't be interrupted runs to its end
+ *   past the time limit, beside the read after it: make none.
  *
  * A reset of the block drops its view data, and the engine reads it
  * again. A reload keeps what the block's last read gave, by its id, until
  * the read after it ends. What a read reads holds up nothing but the read.
- * Every client is sent its result, as a run's findings are, so it holds no
- * secret. Not saved: a resumed session reads it again.
+ * Every client is sent its result as the block gave it, as a run's
+ * findings are: the engine redacts nothing in it, as a block is compiled
+ * in and trusted, so a block gives no secret. Its read gets each
+ * sensitive value `<redacted>`. Not saved: a resumed session reads it
+ * again.
  */
 export interface ViewData<P, V, R> {
   /** The schema of what `read` gives: JSON, which its view decodes. */

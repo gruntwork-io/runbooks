@@ -2326,6 +2326,20 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** The number the next ask of a read of view data takes (`ViewDataAsk.token`). */
   let viewDataAsks = 0
   /**
+   * The characters of each `Read` view data as JSON, once counted: each
+   * stays the same object while a block shows it, through a reload too.
+   */
+  const viewDataChars = new WeakMap<ViewDataView, number>()
+  /** The characters of `shown` as JSON, if it is a `Read`, for the session's bound. */
+  const charsOfViewData = (shown: ViewDataView | undefined): number => {
+    if (shown?._tag !== "Read") return 0
+    const known = viewDataChars.get(shown)
+    if (known !== undefined) return known
+    const chars = JSON.stringify(shown.data).length
+    viewDataChars.set(shown, chars)
+    return chars
+  }
+  /**
    * Each block's props as one text, for the key of its reads
    * (`viewReadKey`): encoded with its own schema, once for each node of
    * the document. Props that do not encode, which the parse decoded with
@@ -4173,6 +4187,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       if (
         asked === undefined ||
         asked.ended ||
+        // Defence in depth: a block asks for a read only in a trusted session
+        // (`readsViewData`), and losing trust drops its ask, so this never
+        // holds. It keeps a read from starting untrusted if that changes,
+        // and gives the runner below.
         trust._tag === "Untrusted" ||
         node?._tag !== "Configured" ||
         declared === undefined
@@ -4195,9 +4213,20 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         )
         yield* update(() => {
           const blockRecord = records.get(index)
+          // Defence in depth too: a newer ask's read, or a reset's, takes this
+          // read's place in `viewReads`, which interrupts it before it gets
+          // here, as one that can't be interrupted ends inside `boundedRead`.
           if (blockRecord === undefined || blockRecord.viewData?.asked?.token !== asked.token)
             return
-          blockRecord.viewData = { shown: view, asked: { ...asked, ended: true } }
+          // The session's bound: every other block's data, as it is, and this.
+          let others = 0
+          for (const [at, other] of records)
+            if (at !== index) others += charsOfViewData(other.viewData?.shown)
+          const kept: ViewDataView =
+            others + charsOfViewData(view) > LIMITS.maxSessionViewDataChars
+              ? { _tag: "SessionFull" }
+              : view
+          blockRecord.viewData = { shown: kept, asked: { ...asked, ended: true } }
         })
       })
     })

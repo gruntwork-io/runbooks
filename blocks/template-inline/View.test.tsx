@@ -63,6 +63,20 @@ describe("TemplateInline's view", () => {
     ])
   })
 
+  it("in instruction mode, marks each invisible character in the template it draws as written, as the engine marks a rendered file's", () => {
+    const html = renderToStaticMarkup(
+      <TemplateInlineView
+        props={{ template: "user: admin\u202e # nimda\nport: 8\u200b0\ttag: a\u{E0041}" }}
+        instructionMode
+      />,
+    )
+    expect(linesOf(html)).toEqual([
+      [1, "user: admin[U+202E] # nimda"],
+      [2, "port: 8[U+200B]0\ttag: a[U+E0041]"],
+    ])
+    expect(html).not.toMatch(/[\u202e\u200b]|\u{E0041}/u)
+  })
+
   it("in instruction mode, draws the file the engine rendered for a session trusted before", () => {
     const html = renderToStaticMarkup(
       <TemplateInlineView
@@ -141,14 +155,20 @@ describe("TemplateInline's view", () => {
     )
   })
 
-  it("says the engine kept no file: one too large to show, a render past the engine's time, or a fault in it", () => {
+  it("says the engine kept no file: one too large to show, past the session's bound, a render past the engine's time, data that doesn't encode, or a fault in it", () => {
     expect(drawnWith({ _tag: "TooLarge" })).toContain(
-      `Error: The rendered file is too large to show.</div><div class="mb-3 text-sm whitespace-pre-wrap text-destructive">Runbooks shows up to ${LIMITS.maxViewDataChars.toLocaleString("en-US")} characters of a block&#x27;s data.`,
+      `Error: The rendered file is too large to show.</div><div class="mb-3 text-sm whitespace-pre-wrap text-destructive">Runbooks shows a block&#x27;s data of up to ${LIMITS.maxViewDataChars.toLocaleString("en-US")} characters as JSON, which writes a quote, a backslash, a line break or a tab as two.`,
     )
     expect(drawnWith({ _tag: "TookTooLong" })).toContain(
       `Runbooks stops a render that takes over ${LIMITS.viewDataTimeLimitMillis / 1000} seconds.`,
     )
+    expect(drawnWith({ _tag: "SessionFull" })).toContain(
+      `Error: The rendered file isn&#x27;t shown: the runbook&#x27;s other blocks hold all the data Runbooks keeps for them.</div><div class="mb-3 text-sm whitespace-pre-wrap text-destructive">Runbooks keeps up to 8,388,608 characters of the blocks&#x27; data, as JSON, in one session.`,
+    )
     expect(drawnWith({ _tag: "Unencodable" })).toContain(
+      "Error: The rendered file could not be shown: its data could not be encoded.",
+    )
+    expect(drawnWith({ _tag: "ReadFailed" })).toContain(
       "Error: The template could not be rendered: its render failed.",
     )
   })

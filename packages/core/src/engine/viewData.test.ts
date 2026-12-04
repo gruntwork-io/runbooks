@@ -465,9 +465,10 @@ describe("a block's view data", () => {
           expect(yield* rb.viewDataOnce(2, (got) => got?._tag !== "Reading")).toEqual({
             _tag: "Unencodable",
           })
+          // A read that dies, or throws as it is asked, is the block's fault, not its schema's.
           for (const index of [3, 4])
             expect(yield* rb.viewDataOnce(index, (got) => got?._tag !== "Reading")).toEqual({
-              _tag: "Unencodable",
+              _tag: "ReadFailed",
             })
         }),
     )
@@ -497,6 +498,97 @@ describe("a block's view data", () => {
           expect(calls.map(({ interrupted }) => interrupted)).toEqual([false, true, false])
         }),
       heldBy(gate),
+    )
+  })
+
+  // The reset's read takes the first's place, which interrupts it: it runs on, as its render
+  // can't be interrupted, past the newer read's start, and stops as the render ends, before the
+  // session would take what it gave. So the token's check behind that never decides here.
+  it("never shows what a read it asked for before a reset gives, though the read could not be stopped and its block asks for the same read again", async () => {
+    const first = Latch.makeUnsafe(false)
+    const second = Latch.makeUnsafe(false)
+    let renders = 0
+    await withViewData(
+      '<Render id="gen" file="a.txt">\n```\nAAA\n```\n</Render>',
+      (calls) =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* eventually(
+            Effect.sync(() => calls.length),
+            (asked) => asked === 1,
+          )
+          // The same read again, from nothing, while the first can't be stopped.
+          yield* rb.reset("gen")
+          yield* eventually(
+            Effect.sync(() => calls.length),
+            (asked) => asked === 2,
+          )
+          expect(calls.map(({ interrupted }) => interrupted)).toEqual([false, false])
+          yield* first.open
+          yield* eventually(
+            Effect.sync(() => calls[0]?.interrupted),
+            (interrupted) => interrupted === true,
+          )
+          yield* Effect.sleep("20 millis")
+          expect(yield* rb.viewData(0)).toEqual({ _tag: "Reading" })
+          yield* second.open
+          expect(yield* rb.viewDataOnce(0, isRendered("second"))).toEqual(
+            rendered("a.txt", "second"),
+          )
+        }),
+      // The first render can't be interrupted, and gives what the second doesn't.
+      () =>
+        Effect.suspend(() => {
+          renders += 1
+          return renders === 1
+            ? Effect.uninterruptible(first.await.pipe(Effect.as("first")))
+            : second.await.pipe(Effect.as("second"))
+        }),
+    )
+  })
+
+  // 16 blocks at `maxViewDataChars` fill `maxSessionViewDataChars`.
+  it("keeps the session's view data to `maxSessionViewDataChars` characters as JSON: a read past it isn't kept, and no other block's is dropped", async () => {
+    const size = LIMITS.maxViewDataChars - 21
+    expect(LIMITS.maxSessionViewDataChars / LIMITS.maxViewDataChars).toBe(16)
+    await withViewData(
+      Array.from(
+        { length: 17 },
+        (_, index) => `<Gauge value="${index % 10}" size={${size}} />`,
+      ).join("\n\n"),
+      () =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const rb = yield* open
+          const record = yield* rb.record
+          yield* rb.trust
+          const shown = engine.getSession({ session: rb.session })
+          const states = yield* eventually(
+            Effect.map(shown, (got) => got.shown.map(({ viewData }) => viewData?._tag)),
+            (tags) => tags.every((tag) => tag !== undefined && tag !== "Reading"),
+          )
+          expect(states.filter((tag) => tag === "Read").length).toBe(16)
+          expect(states.filter((tag) => tag === "SessionFull").length).toBe(1)
+          // What the window gets is 16 blocks' data, not 17.
+          expect(JSON.stringify((yield* shown).shown).length).toBeLessThan(
+            LIMITS.maxSessionViewDataChars + 10_000,
+          )
+          // Each block that showed its data still does: the read left out is the last to end.
+          yield* rb.close
+          const log: Iterable<EventEnvelope> = yield* Fiber.join(record)
+          const changes = Array.from(log).flatMap(({ event }) =>
+            event._tag === "ShownChanged" && event.shown.viewData !== undefined
+              ? [[event.shown.index, event.shown.viewData._tag] as const]
+              : [],
+          )
+          const ended = changes.filter(([, tag]) => tag !== "Reading")
+          expect(ended.at(-1)?.[1]).toBe("SessionFull")
+          for (const [index, tag] of ended.slice(0, -1)) {
+            expect(tag).toBe("Read")
+            expect(states[index]).toBe("Read")
+          }
+        }),
     )
   })
 
