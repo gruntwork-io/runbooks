@@ -23,7 +23,9 @@ import {
   LengthRule,
   ListItems,
   Options,
+  PatternText,
   PlainRule,
+  regexRule,
   type Validation,
 } from "@runbooks/blocks-core/form"
 import type { Registry } from "@runbooks/blocks-core/registry"
@@ -175,13 +177,20 @@ const run = defineTask({
   cosmetic: ["doneMessage"],
 })
 
-/** A rule as a toy form's YAML writes it: a regex's pattern is its text, compiled with no flags. */
+/**
+ * A rule as a toy form's YAML writes it: a regex's pattern is its text,
+ * compiled with no flags, and the decode refuses one that doesn't compile.
+ * Each plain kind is a member of its own, so a decode picks the member by
+ * `kind` and reports only that member's problems.
+ */
 const ToyRule = Schema.Union([
-  PlainRule,
+  ...PlainRule.fields.kind.literals.map((kind) =>
+    Schema.Struct({ kind: Schema.Literal(kind), message: PlainRule.fields.message }),
+  ),
   LengthRule,
   Schema.Struct({
     kind: Schema.Literal("regex"),
-    pattern: Schema.String,
+    pattern: PatternText,
     message: Schema.optionalKey(Schema.String),
   }),
 ])
@@ -231,7 +240,7 @@ export const ToyField = Schema.Union([
 export type ToyField = typeof ToyField.Type
 
 const ruleOf = (rule: typeof ToyRule.Type): Validation =>
-  rule.kind === "regex" ? { ...rule, pattern: new RegExp(rule.pattern) } : rule
+  rule.kind === "regex" ? Option.getOrThrow(regexRule(rule.pattern, rule.message)) : rule
 
 export const toyFormSpec = (fields: ReadonlyArray<ToyField>): FormSpec => ({
   fields: fields.map((field): Field => ({

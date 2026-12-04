@@ -64,7 +64,7 @@ describe("staysInside", () => {
 
 describe("RELATIVE_NO_UP_PATTERN", () => {
   it("matches exactly the paths neither absolute anywhere nor with a part that goes up", () => {
-    const pattern = RELATIVE_NO_UP_PATTERN
+    const pattern = new RegExp(RELATIVE_NO_UP_PATTERN)
     // Refused, refused as Windows reads them, then taken.
     const refused = [
       "/x",

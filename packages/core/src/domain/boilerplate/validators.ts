@@ -123,10 +123,8 @@ export const applyValidationRule = (value: string, rule: Validation): string | u
         ? undefined
         : failed(`Must be between ${rule.min} and ${rule.max} characters`)
     case "regex":
-      // `search`, not `test`: it keeps no `lastIndex` between values, so a
-      // pattern with the `g` flag checks each value alike (see RegexRule).
-      return value.search(rule.pattern) === -1
-        ? failed(`Must match pattern: ${rule.pattern.source}`)
+      return value.search(rule.regexp) === -1
+        ? failed(`Must match pattern: ${rule.pattern}`)
         : undefined
     // Required is checked before the rules; a custom rule is never checked.
     case "required":

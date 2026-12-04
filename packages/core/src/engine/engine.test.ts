@@ -2454,6 +2454,36 @@ describe("Engine values", () => {
     // Parsing 60,000 quotes takes about 1.5 s here and over 5 s on a busy CI runner.
   }, 30_000)
 
+  // The toy form's fields are its block's own, as a block's hand-built
+  // form is: its rule is a RegexRule only once its pattern compiles.
+  it("refuses at load a form whose regex validation's pattern doesn't compile, quoting the pattern as written", async () => {
+    await withEngine(
+      withFields('<Form id="config">', [
+        "- name: zip",
+        "  type: string",
+        "  validations:",
+        "    - kind: regex",
+        '      pattern: "[0-9"',
+      ]),
+      {},
+      Effect.gen(function* () {
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        const document = yield* (yield* Engine).getDocument({ session: view.session })
+        const config = document.blocks[0]
+        const errors = config?._tag === "Misconfigured" ? config.errors : []
+        expect(errors.map((e) => [e.code, e.location.block?.id, e.message])).toEqual([
+          [
+            "badChildren",
+            "config",
+            `The YAML in <Form> isn't valid: the pattern "[0-9" isn't a valid regular expression (at 0.validations.0.pattern).`,
+          ],
+        ])
+        expect((yield* rb.block("config")).status).toEqual({ _tag: "Misconfigured" })
+      }),
+    )
+  })
+
   it("marks a value reviewed once an agent sets or confirms it, and logs each change once", async () => {
     await withEngine(
       CONFIG,

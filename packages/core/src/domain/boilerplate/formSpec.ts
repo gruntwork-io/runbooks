@@ -27,6 +27,7 @@ import {
   LengthRule,
   MAX_VALUE_DEPTH,
   type Options,
+  regexRule,
   type Validation,
   ValidationKind,
 } from "@runbooks/blocks-core/form"
@@ -423,10 +424,10 @@ function validationsOf(
       case "regex": {
         if (args.length === 0)
           return refuse("needs a pattern, such as { type: regex, regex: ^[a-z]+$ }")
-        const pattern = compiled(String(args[0]))
-        return pattern === undefined
-          ? refuse("has a pattern that isn't a valid regular expression")
-          : [{ kind, pattern, ...withMessage }]
+        return Option.match(regexRule(String(args[0]), message), {
+          onNone: () => refuse("has a pattern that isn't a valid regular expression"),
+          onSome: (rule) => [rule],
+        })
       }
       case "required":
       case "url":
@@ -441,15 +442,6 @@ function validationsOf(
     }
   })
   return { validations, required: validations.some(({ kind }) => kind === "required") }
-}
-
-/** `text` compiled as a regular expression with no flags, or undefined when it doesn't compile. */
-function compiled(text: string): RegExp | undefined {
-  try {
-    return new RegExp(text)
-  } catch {
-    return undefined
-  }
 }
 
 /** A map's or a tuple's entry schema: each key's type, a type it doesn't know being text. */
