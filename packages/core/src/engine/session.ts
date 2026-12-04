@@ -1799,10 +1799,20 @@ export interface Session {
 export interface SessionWork {
   readonly decided: () => void
   readonly read: () => void
+  /**
+   * Once each reload is taken: how many blocks the document has, and how
+   * many entries each store of per-block state holds, by its name. A test
+   * reads it to bound what a session holds across reloads, which no view
+   * shows.
+   */
+  readonly reloaded: (held: {
+    readonly blocks: number
+    readonly stores: Readonly<Record<string, number>>
+  }) => void
 }
 
 export const SessionWork = Context.Reference<SessionWork>("runbooks/engine/SessionWork", {
-  defaultValue: () => ({ decided: () => {}, read: () => {} }),
+  defaultValue: () => ({ decided: () => {}, read: () => {}, reloaded: () => {} }),
 })
 
 export const makeSession = Effect.fnUntraced(function* (options: {
@@ -5065,6 +5075,36 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     }
   }
 
+  /** How many entries each store of per-block state holds (`SessionWork.reloaded`). */
+  const storeSizes = (): Readonly<Record<string, number>> => ({
+    onDisk: onDisk.size,
+    gone: gone.size,
+    folderViews: folderViews.size,
+    foldersAsked: foldersAsked.size,
+    previews: previews.size,
+    previewAsked: previewAsked.size,
+    previewStarts: previewStarts.size,
+    runs: runs.size,
+    unchecked: unchecked.length,
+    approvals: approvals.size,
+    askings: askings.size,
+    forms: forms.size,
+    starts: starts.size,
+    submits: submits.size,
+    lastSubmits: lastSubmits.size,
+    published: published.size,
+    statuses: statuses.size,
+    actionsLogged: actionsLogged.size,
+    fieldsLogged: fieldsLogged.size,
+    fieldRenders: fieldRenders.size,
+    nextRuns: nextRuns.size,
+    nextRunScriptsAt: nextRunScriptsAt.size,
+    readPlaces: readPlaces.size,
+    shownLogged: shownLogged.size,
+    savedBlocks: saved.blocks.size,
+    startingOver: startingOver.size,
+  })
+
   /** Moves each of `map`'s entries to the place its block has in `next`, keeping those `keep` allows. */
   const moveTo = <V>(
     map: Map<number, V>,
@@ -5261,6 +5301,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         reloading = false
         // Starts each credential block that starts over and nothing blocks.
         yield* update(() => undefined)
+        tally.reloaded({ blocks: document.blocks.length, stores: storeSizes() })
         return { _tag: "Reloaded" } as const
       }),
     )
