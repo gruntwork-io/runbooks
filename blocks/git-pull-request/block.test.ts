@@ -72,11 +72,14 @@ describe("GitPullRequest's props", () => {
     ])
   })
 
-  it("needs the repository it opens the request from, named in `repository`", () => {
-    expect(errorsOf(`${CLONE}<GitPullRequest id="pr" title="Open" />`)).toEqual([
-      expect.stringContaining(
-        'name the block that clones the repository in `repository`, such as repository="infra"',
-      ),
+  it("needs the repository it opens the request from, named in `repository`, a prop it requires", () => {
+    const missing =
+      'the `repository` prop of <GitPullRequest>: name the block that clones the repository in `repository`, such as repository="infra": the request is opened from that repository'
+    expect(errorsOf(`${CLONE}<GitPullRequest id="pr" title="Open" />`)).toEqual([missing])
+    // A required prop is refused with the other props, not only once they pass.
+    expect(errorsOf(`${CLONE}<GitPullRequest id="pr" />`)).toEqual([
+      "<GitPullRequest> needs the `title` prop.",
+      missing,
     ])
     expect(errorsOf(`${CLONE}<GitPullRequest id="pr" title="Open" repository="infra" />`)).toEqual(
       [],

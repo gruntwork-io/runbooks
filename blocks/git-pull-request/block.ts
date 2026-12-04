@@ -58,11 +58,18 @@ export const GitPullRequestProps = Schema.Struct({
         'Where the request is opened: `"github"`, a pull request, or `"gitlab"`, a merge request. Without it, the provider of the login `gitAuthId` names, else the one whose token the block has: with both tokens, or neither, the run fails. GitHubPullRequest and GitLabMergeRequest lock it: setting it on one is a configuration error.',
     }),
   ),
-  /** The block that clones or makes the repository the request is opened from (capability `repository`). */
-  repository: Schema.optionalKey(
-    BlockId.annotate({
-      description:
-        "ID of the block whose repository the request is opened from, such as a GitClone. A block without it is a configuration error. The block can't run until that block is done.",
+  /**
+   * The block that clones or makes the repository the request is opened
+   * from (capability `repository`). Required, so the run always has the
+   * repository: the parser refuses a block without it, in these words.
+   */
+  repository: BlockId.annotate({
+    description:
+      "ID of the block whose repository the request is opened from, such as a GitClone. A block without it is a configuration error. The block can't run until that block is done.",
+  }).pipe(
+    Schema.annotateKey({
+      messageMissingKey:
+        'name the block that clones the repository in `repository`, such as repository="infra": the request is opened from that repository',
     }),
   ),
   /** The git credential block whose token the push and the API call use (capability `git-credential`). */
@@ -106,17 +113,7 @@ export const GitPullRequestProps = Schema.Struct({
       description: `The form's starting Commit Message. Empty: "${DEFAULT_COMMIT_MESSAGE}". A \`\\n\` in it starts a new line.`,
     }),
   ),
-}).check(
-  Schema.makeFilter((p) =>
-    p.repository === undefined
-      ? {
-          path: ["repository"],
-          issue:
-            'name the block that clones the repository in `repository`, such as repository="infra": the request is opened from that repository',
-        }
-      : undefined,
-  ),
-)
+})
 export type GitPullRequestProps = typeof GitPullRequestProps.Type
 
 /**

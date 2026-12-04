@@ -460,10 +460,6 @@ const pullRequest = (
 ) =>
   Effect.gen(function* () {
     const { repository } = input
-    if (repository === undefined)
-      return yield* failed(
-        "This block names no repository: name the block that clones it in `repository`.",
-      )
     const repo = repository.path
     const provider = yield* providerOf(p, input)
     const noun = NOUN[provider]
