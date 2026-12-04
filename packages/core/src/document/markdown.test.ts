@@ -123,15 +123,17 @@ describe("markdownTree", () => {
     expect(markdownTree(quoted(60_000))).toBeUndefined()
   })
 
-  it("throws an error that isn't nesting, such as running out of stack, where too deep is undefined", () => {
-    // Called with the stack nearly spent, the parse runs out of it: that
-    // says nothing of how deep the text nests, so markdownTree throws,
-    // and the frame above tries again with a little more stack.
+  it("throws an error that isn't nesting, such as running out of stack, where too deep is undefined", async () => {
+    // markdown.ts loaded anew (no other import names this query), so the
+    // first call below is its processor's first parse. Called with the stack nearly spent, the parse runs out
+    // of it: that says nothing of how deep the text nests, so markdownTree
+    // throws, and the frame above tries again with a little more stack.
+    const fresh = (await import("./markdown.ts?first-parse")) as typeof import("./markdown.ts")
     const nearlySpent = (): TreeNode | undefined => {
       try {
         return nearlySpent()
       } catch {
-        return markdownTree("text")
+        return fresh.markdownTree("text")
       }
     }
     expect(nearlySpent()).toEqual(markdownTree("text"))
