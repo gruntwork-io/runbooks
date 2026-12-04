@@ -24,10 +24,12 @@ import type {
   CommitOptions,
 } from "../../services/GitClient.ts"
 import {
+  COLLECTED_OUTPUT_BOUNDS,
   drainOutput,
   ProcessSpawner,
   type ProcessSpawnerShape,
   quoteLines,
+  stdoutWithin,
 } from "../../services/ProcessSpawner.ts"
 import { Environment, type EnvironmentShape } from "../../services/Environment.ts"
 import { FileSystem, type FileSystemShape } from "../../services/FileSystem.ts"
@@ -389,6 +391,28 @@ function makeGitClient(deps: Deps): GitClientShape {
             ),
         }),
       ),
+
+    configValue: (key: string) =>
+      Effect.gen(function* () {
+        // In no repository of Runbooks': config as git reads it where
+        // Runbooks runs.
+        const proc = yield* deps.spawner.spawn("git", ["config", "--get", key], {
+          env: gitSpawnEnv(yield* deps.environment.getAll()),
+        })
+        const { stdout, stderr } = yield* drainOutput(
+          stdoutWithin(proc.output, COLLECTED_OUTPUT_BOUNDS),
+        )
+        const code = yield* proc.exitCode
+        // `git config --get` exits 1 for a key that isn't set.
+        if (code === 1) return undefined
+        if (code !== 0)
+          return yield* new GitError({
+            command: `git config --get ${key}`,
+            stderr: stderr.join("\n"),
+            exitCode: code,
+          })
+        return stdout.join("\n")
+      }).pipe(Effect.scoped),
 
     listRemoteRefs: (url: string, auth?: RemoteAuth) =>
       Effect.gen(function* () {

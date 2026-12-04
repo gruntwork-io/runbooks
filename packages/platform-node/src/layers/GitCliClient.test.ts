@@ -609,6 +609,20 @@ describe("GitCliClientLive.hasLocalBranch (real repo)", () => {
     }
   })
 
+  it("configValue reads a key from the user's config, and nothing for a key that isn't set", async () => {
+    // sandboxGitConfig puts GIT_CONFIG_GLOBAL back after the test.
+    const global = path.join(root, "global.gitconfig")
+    fs.writeFileSync(global, "[runbooks]\n\tprobed = schannel\n")
+    process.env.GIT_CONFIG_GLOBAL = global
+    expect(await run((g) => g.configValue("runbooks.probed"))).toEqual(Result.succeed("schannel"))
+    expect(await run((g) => g.configValue("runbooks.unset"))).toEqual(Result.succeed(undefined))
+    // A config git can't read is git's failure, not an unset key.
+    fs.writeFileSync(global, "[runbooks\n")
+    const unread = await run((g) => g.configValue("runbooks.probed"))
+    expect(unread._tag).toBe("Failure")
+    if (unread._tag === "Failure") expect((unread.failure as GitError).exitCode).toBe(128)
+  })
+
   it("listRemoteRefs names a remote's branches and tags, and nothing else it holds", async () => {
     const seed = path.join(root, "seed")
     git(seed, "tag", "v1.0.0")

@@ -1,5 +1,5 @@
 import { Context, Effect } from "effect"
-import type { GitError, SpawnError } from "../errors/index.ts"
+import type { GitError, OutputTooLarge, SpawnError } from "../errors/index.ts"
 
 export interface CloneOptions {
   /** Branch, tag or commit SHA to check out. Defaults to the remote's default branch. */
@@ -155,6 +155,13 @@ export interface GitClientShape {
    * Runbooks stopped (`stoppedByRunbooks`) past REF_LIST_MAX_CHARS or
    * REF_LIST_DEADLINE_MS.
    */
+  /**
+   * The value git reads for `key` where Runbooks runs (`git config --get`),
+   * in no repository of its own; undefined when the key isn't set.
+   */
+  readonly configValue: (
+    key: string,
+  ) => Effect.Effect<string | undefined, GitError | SpawnError | OutputTooLarge>
   readonly listRemoteRefs: (
     url: string,
     auth?: RemoteAuth,

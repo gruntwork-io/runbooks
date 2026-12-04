@@ -124,6 +124,14 @@ const makeStubGitClient = (overrides: Partial<GitClientShape> = {}): GitClientSh
         exitCode: 1,
       }),
     ),
+  configValue: (_key) =>
+    Effect.fail(
+      new GitError({
+        command: "config --get",
+        stderr: notConfigured("GitClient", "configValue"),
+        exitCode: 1,
+      }),
+    ),
   listRemoteRefs: (_url, _auth) =>
     Effect.fail(
       new GitError({
