@@ -4158,10 +4158,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       if (
         asked === undefined ||
         asked.ended ||
-        // Defence in depth: a block asks for a read only in a trusted session
-        // (`readsViewData`), and losing trust drops its ask, so this never
-        // holds. It keeps a read from starting untrusted if that changes,
-        // and gives the runner below.
+        // Redundant, as defence in depth: a block asks for a read only in a
+        // trusted session (`readsViewData`), and losing trust drops its ask,
+        // so this never holds. It keeps a read from starting untrusted if
+        // that changes, and gives the runner below.
         trust._tag === "Untrusted" ||
         node?._tag !== "Configured" ||
         declared === undefined
@@ -4184,9 +4184,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         )
         yield* update(() => {
           const blockRecord = records.get(index)
-          // Defence in depth too: a newer ask's read, or a reset's, takes this
-          // read's place in `viewReads`, which interrupts it before it gets
-          // here, as one that can't be interrupted ends inside `boundedRead`.
+          // Only the token tells this ask from the one after it: a reset asks
+          // again for the same read, the same key, and saves (`persist`)
+          // before it starts that read, which interrupts this one. A read
+          // that ends while that save runs gets here first, and is dropped
+          // (viewDataToken.test.ts).
           if (blockRecord === undefined || blockRecord.viewData?.asked?.token !== asked.token)
             return
           // The session's bound: every other block's data, as it is, and this.

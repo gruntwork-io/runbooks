@@ -502,7 +502,8 @@ describe("a block's view data", () => {
 
   // The reset's read takes the first's place, which interrupts it: it runs on, as its render
   // can't be interrupted, past the newer read's start, and stops as the render ends, before the
-  // session would take what it gave. So the token's check behind that never decides here.
+  // session would take what it gave. So the token's check behind that never decides here: a read
+  // that ends while a reset saves, before the interruption, does (viewDataToken.test.ts).
   it("never shows what a read it asked for before a reset gives, though the read could not be stopped and its block asks for the same read again", async () => {
     const first = Latch.makeUnsafe(false)
     const second = Latch.makeUnsafe(false)
