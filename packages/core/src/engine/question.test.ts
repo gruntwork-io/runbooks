@@ -1026,8 +1026,9 @@ describe("a question whose subject is past the limit", () => {
   })
 
   it("cuts a subject's label, a heading or a message far past the limit before it redacts it, so its time is bounded: the run the cut splits goes too", async () => {
-    // 14,000 characters with no `@`, which the redaction leaves as they are: cut after it, they would show.
-    const long = "oauth2:".repeat(2_000)
+    // One run of three times the limit, with no whitespace: the redaction reads only the start, twice the
+    // limit, so the run that cut splits goes, and none of it shows. Read whole, it would show, cut.
+    const long = "x".repeat(LIMITS.maxQuestionChars * 3)
     await withSession(
       ASKS(1, ` subjectLabel="${long}" heading="${long}" message="${long}"`),
       (rb) =>

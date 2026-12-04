@@ -721,6 +721,29 @@ interface BlockViewData {
 }
 
 /**
+ * The most distinct failures of one block's view data reads the session
+ * logs: a block whose read fails a new way each time would otherwise log a
+ * line at each read, as long as the session is open.
+ */
+const MAX_READ_FAILURES_LOGGED = 4
+
+/**
+ * The failures of a block's view data reads logged, as logged
+ * (`shownReadFailure`): each once, up to `MAX_READ_FAILURES_LOGGED`, and
+ * whether one past them was logged as the rest not being. It is kept across
+ * a reload, so a block that fails alike after it logs nothing more.
+ */
+interface LoggedReadFailures {
+  readonly messages: ReadonlyArray<string>
+  readonly rest: boolean
+}
+
+/** What a failed read of a block's view data logs: its message, or that the rest aren't logged. */
+type ReadFailureToLog =
+  | { readonly _tag: "Message"; readonly message: string }
+  | { readonly _tag: "Rest" }
+
+/**
  * What the session holds of one block of its document, at the block's
  * place (`records`). A reload makes every block's record anew
  * (`reloadedRecord`), which says what becomes of each thing a record holds.
@@ -763,8 +786,8 @@ interface BlockRecord {
   viewData: BlockViewData | undefined
   /** When its latest read of its view data started, in milliseconds: the next starts `LIMITS.viewDataEveryMillis` after. */
   viewDataStarted: number | undefined
-  /** The defect's message its last failed read of its view data logged: the same one is logged once. */
-  viewDataFailureLogged: string | undefined
+  /** The failures of its view data's reads logged so far (`LoggedReadFailures`). */
+  viewDataFailuresLogged: LoggedReadFailures | undefined
   /** What it shows, as last logged. */
   shownLogged: ShownView | undefined
   /** Its next run as last drafted: its version, and what it was drafted from. */
@@ -848,7 +871,7 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
                 : undefined,
           },
     viewDataStarted: had?.viewDataStarted,
-    viewDataFailureLogged: had?.viewDataFailureLogged,
+    viewDataFailuresLogged: had?.viewDataFailuresLogged,
     shownLogged: undefined,
     nextRun: undefined,
     nextRunScripts: undefined,
@@ -4234,7 +4257,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           runner.readViewData(node.block, node.props, asked.input),
           declared.schema,
         )
-        const failed = yield* update((): string | undefined => {
+        const shownFailure = failure === undefined ? undefined : shownReadFailure(failure)
+        const failed = yield* update((): ReadFailureToLog | undefined => {
           const blockRecord = records.get(index)
           // Only the token tells this ask from the one after it: a reset asks
           // again for the same read, the same key, and saves (`persist`)
@@ -4252,16 +4276,29 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               ? { _tag: "SessionFull" }
               : view
           blockRecord.viewData = { shown: kept, asked: { ...asked, ended: true } }
-          if (failure === undefined || blockRecord.viewDataFailureLogged === failure) return
-          blockRecord.viewDataFailureLogged = failure
-          return failure
+          if (shownFailure === undefined) return
+          const logged = blockRecord.viewDataFailuresLogged ?? { messages: [], rest: false }
+          if (logged.rest || logged.messages.includes(shownFailure)) return
+          if (logged.messages.length === MAX_READ_FAILURES_LOGGED) {
+            blockRecord.viewDataFailuresLogged = { ...logged, rest: true }
+            return { _tag: "Rest" }
+          }
+          blockRecord.viewDataFailuresLogged = {
+            messages: [...logged.messages, shownFailure],
+            rest: false,
+          }
+          return { _tag: "Message", message: shownFailure }
         })
         // So the block's author can find why: in the log only, as it's a
         // fault in the block, redacted and one line (`shownReadFailure`).
-        if (failed !== undefined)
+        if (failed !== undefined) {
+          const block = `${node.tag} ${node.id === undefined ? `at block index ${index}` : `"${node.id}"`}`
           yield* Effect.logWarning(
-            `${node.tag} ${node.id === undefined ? `at block index ${index}` : `"${node.id}"`} failed to read its view data: ${shownReadFailure(failed)}`,
+            failed._tag === "Message"
+              ? `${block} failed to read its view data: ${failed.message}`
+              : `${block} failed to read its view data in a fifth way: its other failures aren't logged.`,
           )
+        }
       })
     })
 

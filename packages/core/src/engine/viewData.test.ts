@@ -474,6 +474,48 @@ describe("a block's view data", () => {
     )
   })
 
+  it("logs at most four of a block's distinct read failures, a repeat of any of them never, and then once that the rest aren't", async () => {
+    const warnings: string[] = []
+    const logger = Logger.make(({ logLevel, message }) => {
+      if (logLevel === "Warn")
+        warnings.push(Array.isArray(message) ? message.join(" ") : String(message))
+    })
+    // Each read fails with the next of these: a repeat, then more than four kinds.
+    const says = ["one", "two", "one", "three", "four", "five", "six"]
+    let reads = 0
+    const runbook = (text: string) =>
+      `<Render id="gen" file="a.txt">\n\`\`\`\n${text}\n\`\`\`\n</Render>`
+    await withViewData(
+      runbook("read 0"),
+      (calls) =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          for (let read = 1; read < says.length; read++) {
+            yield* eventually(
+              Effect.sync(() => calls.length),
+              (asked) => asked === read,
+            )
+            yield* rb.reload(runbook(`read ${read}`))
+          }
+          yield* eventually(
+            Effect.sync(() => calls.length),
+            (asked) => asked === says.length,
+          )
+          yield* Effect.sleep("20 millis")
+          const failed = 'Render "gen" failed to read its view data'
+          expect(warnings).toEqual([
+            `${failed}: one`,
+            `${failed}: two`,
+            `${failed}: three`,
+            `${failed}: four`,
+            `${failed} in a fifth way: its other failures aren't logged.`,
+          ])
+        }).pipe(Effect.provide(Logger.layer([logger]))),
+      () => Effect.suspend(() => Effect.die(new Error(says[reads++] ?? "more"))),
+    )
+  })
+
   it("logs why a read failed, redacted and on one line, once for each message, and gives it to no client", async () => {
     const warnings: string[] = []
     const logger = Logger.make(({ logLevel, message }) => {

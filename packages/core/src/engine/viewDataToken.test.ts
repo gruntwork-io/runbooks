@@ -72,10 +72,11 @@ describe("a read of a block's view data that ends while a reset persists", () =>
         // The first read ends now: it is for the ask the reset replaced.
         yield* Deferred.succeed(first, undefined)
         yield* Effect.sleep("100 millis")
-        const during = yield* viewData
         // What it read before the reset is not shown while the reset still saves.
-        expect(textOf(during)).toBe("Reading")
+        const during = yield* viewData
+        // The save goes on before this asserts, so a failure ends the test at once, not at its timeout.
         yield* Deferred.succeed(saving.release, undefined)
+        expect(textOf(during)).toBe("Reading")
         yield* Fiber.join(resetting)
         // The reset's read starts, and is the one the block shows.
         yield* until(() => renders === 2)
