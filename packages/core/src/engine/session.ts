@@ -2118,20 +2118,28 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * `reloadFiles` takes, never read again.
    */
   const disk = new Map<RunbookPath, FileFact>()
-  /** Why the session holds back the runbook on disk, refused or unread, until a reload takes one. */
-  let refused: Exclude<ReloadHeld, { readonly _tag: "Running" }> | undefined
-  /** A reload that waits for the blocks running to end: the session takes it once none runs. */
-  let pending: { readonly read: ParsedRunbook; readonly files: ReloadFilesFrom } | undefined
+  /**
+   * What the session holds back of the runbook on disk, until a reload
+   * takes one: why it refused it or did not read it, or a reload that waits
+   * for the blocks running to end, which the session takes once none runs.
+   */
+  let reloadHold:
+    | { readonly _tag: "Refused"; readonly why: Exclude<ReloadHeld, { readonly _tag: "Running" }> }
+    | { readonly _tag: "Waiting"; readonly read: ParsedRunbook; readonly files: ReloadFilesFrom }
+    | undefined
   /** `SessionView.reloadHeld`, as last logged. */
   let heldShown: ReloadHeld | undefined
   /** Why the session watches nothing, once its watcher stopped. */
   let unwatched: Unwatched | undefined
   /** Why the session is not saved, from a save the database refused until one succeeds. */
   let notSaved: NotSaved | undefined
-  /** The run that finished the session, once one did (`TaskBlock.finishesSession`). */
-  let finished: Finished | undefined
-  /** Whether `SessionFinished` is logged: it comes once, in the step `finished` is set in. */
-  let finishedLogged = false
+  /**
+   * The run that finished the session, once one did
+   * (`TaskBlock.finishesSession`), with whether `SessionFinished` is logged
+   * (it comes once, in the step the run finished in) and whether that the
+   * session finished is saved.
+   */
+  let finishedBy: { readonly finished: Finished; logged: boolean; saved: boolean } | undefined
   let documentView = documentViewOf(document, opening.props, texts)
   let slots = slotsOf(document)
   /** The place of the block each id names, as `slots` has them. */
@@ -2441,8 +2449,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   let review: SavedReview | undefined
   /** The review last saved. */
   let savedReview: SavedReview | undefined
-  /** Whether that the session finished is saved. */
-  let savedFinish = false
   /** The runbook hash the saver records: the one the session opened with, until it reloads. */
   let savedRunbook = document.hash.runbook
   /** What the person calls the session (`rename`), and the name the saver records. */
@@ -2540,9 +2546,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           write(saver.trust(document.hash.combined), () => {
             record.trust = true
           })
-        if (finished !== undefined && !savedFinish)
-          write(saver.finish(DateTime.toEpochMillis(finished.at)), () => {
-            savedFinish = true
+        const finishing = finishedBy
+        if (finishing !== undefined && !finishing.saved)
+          write(saver.finish(DateTime.toEpochMillis(finishing.finished.at)), () => {
+            finishing.saved = true
           })
         // A name the database refuses, as one another Runbooks took, is tried
         // again each save, and leaves the session saved: it keeps the name it
@@ -3733,8 +3740,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * waited for until the session takes the reload.
    */
   const heldNow = (): ReloadHeld | undefined => {
-    if (refused !== undefined) return refused
-    if (pending === undefined) return undefined
+    if (reloadHold === undefined) return undefined
+    if (reloadHold._tag === "Refused") return reloadHold.why
     const [first, ...rest] = runningIds()
     return first === undefined ? heldShown : { _tag: "Running", blocks: [first, ...rest] }
   }
@@ -3744,9 +3751,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /** `SessionFinished`, in the step a run finished the session, after its block's status. */
   const finishedChanges = (): ReadonlyArray<EngineEvent> => {
-    if (finished === undefined || finishedLogged) return []
-    finishedLogged = true
-    return [{ _tag: "SessionFinished", block: finished.block }]
+    if (finishedBy === undefined || finishedBy.logged) return []
+    finishedBy.logged = true
+    return [{ _tag: "SessionFinished", block: finishedBy.finished.block }]
   }
 
   /** `ReloadHeldChanged`, when why the session holds back a reload moved. */
@@ -4727,11 +4734,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       flush(run, emit)
       if (Exit.isSuccess(exit)) {
         if (
-          finished === undefined &&
+          finishedBy === undefined &&
           !state.warned &&
           Option.exists(run.slot.runnable, ({ node }) => node.block.finishesSession === true)
         )
-          finished = { at, block: run.slot.id }
+          finishedBy = { finished: { at, block: run.slot.id }, logged: false, saved: false }
         run.state = {
           _tag: "Done",
           outcome: state.warned ? "warning" : "success",
@@ -5479,13 +5486,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** Reloads the runbook its watcher read, as `reload` says. The caller holds the lock. */
   const attempt = (read: RunbookRead, files: ReloadFilesFrom): Effect.Effect<RunbookReload> =>
     Effect.gen(function* () {
-      pending = undefined
+      reloadHold = read._tag === "Parsed" ? undefined : { _tag: "Refused", why: read }
       if (read._tag !== "Parsed") {
-        refused = read
         yield* update(() => undefined)
         return read
       }
-      refused = undefined
       const next =
         files === "read"
           ? read
@@ -5496,20 +5501,20 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               ),
             )
       const taken = yield* takeDocument(next, "watcher")
-      if (taken._tag === "Running") pending = { read, files }
+      if (taken._tag === "Running") reloadHold = { _tag: "Waiting", read, files }
       yield* update((emit) => refreshOnDisk(emit))
       return taken
     })
 
   /** Takes the reload held back for the blocks running, once none runs. */
   const letThrough = Effect.suspend(() =>
-    pending === undefined || runningIds().length > 0
+    reloadHold?._tag !== "Waiting" || runningIds().length > 0
       ? Effect.void
       : lock.withPermit(
           Effect.suspend(() =>
-            closing() || pending === undefined
+            closing() || reloadHold?._tag !== "Waiting"
               ? Effect.void
-              : Effect.asVoid(attempt(pending.read, pending.files)),
+              : Effect.asVoid(attempt(reloadHold.read, reloadHold.files)),
           ),
         ),
   )
@@ -5556,7 +5561,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ...(heldShown === undefined ? {} : { reloadHeld: heldShown }),
       ...(unwatched === undefined ? {} : { unwatched }),
       ...(notSaved === undefined ? {} : { notSaved }),
-      ...(finished === undefined ? {} : { finished }),
+      ...(finishedBy === undefined ? {} : { finished: finishedBy.finished }),
     }),
 
     documentView: () => documentView,
