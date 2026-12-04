@@ -622,7 +622,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/inputs.spec.ts",
-        test: "end-to-end: the form in its order, Name's required error once the person leaves it, Submit; deploy reads it, greet its own form",
+        test: "end-to-end: the form in its order, Name's required error once the person leaves it, a Submit Name holds sends nothing, then Submit; deploy reads it, greet its own form",
         asserts:
           'await expect(config.locator(".form-label")).toHaveText(["Name*", "Region", "Count"])',
       },

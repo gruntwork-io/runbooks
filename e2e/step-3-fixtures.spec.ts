@@ -357,9 +357,11 @@ async function take(page: Page, step: Step) {
       }
       if (kind === "form" && step.expect === "fail") {
         // As the CLI does: a form with a required field empty or invalid is not submitted, and
-        // fails saying it needs input. The window's Submit is off.
+        // fails saying it needs input. The window's Submit shows the errors and submits nothing.
         await expect(frame).toHaveAttribute("data-status", "NeedsInput")
-        await expect(frame.getByRole("button", { name: action, exact: true })).toBeDisabled()
+        await frame.getByRole("button", { name: action, exact: true }).click()
+        await expect(frame.getByRole("alert")).toContainText("above. Please fix")
+        await expect(frame).toHaveAttribute("data-status", "NeedsInput")
         return
       }
       if (kind !== "task" && kind !== "form") break

@@ -81,7 +81,7 @@ export { describeShowCondition } from "../document/showCondition.ts"
  * A field's label, from its name: the window draws it, and the engine's
  * messages about a field name it the same way.
  */
-export { fieldLabel, requiredError } from "./label.ts"
+export { fieldLabel } from "./label.ts"
 
 /** The icons a task's picture, a sign-in method's tab and a field's tabs name, which the window maps to lucide's. */
 export type { IconName } from "@runbooks/blocks-core/form"

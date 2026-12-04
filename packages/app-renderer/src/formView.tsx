@@ -30,6 +30,9 @@
  * control that takes its place. A value typed over a part that reads a
  * secret shows as one (`Hidden`), as the engine's view of it does.
  *
+ * A field's error, a rule's as well as "is required", shows once the person
+ * leaves the field, or presses the block's run (`ShownErrors`), as today's.
+ *
  * It looks as today's form does (BoilerplateInputsForm.tsx, FormControls.tsx),
  * with today's Buttons (`@runbooks/ui/button`).
  *
@@ -53,7 +56,6 @@ import {
   type BlockView,
   type FieldView,
   fieldLabel,
-  requiredError,
   type SetValuesResult,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
@@ -157,6 +159,55 @@ function settled(
 }
 
 type Section = NonNullable<BlockView["sections"]>[number]
+
+/**
+ * Whose errors the form shows, as today's form shows them
+ * (useFormValidation.ts): every field's once the person pressed the
+ * block's run (Submit, Clone or Run), and until then those of the fields
+ * they have left. The frame keeps it, as a reset of the block holds them
+ * back again.
+ */
+export type ShownErrors =
+  | { readonly _tag: "All" }
+  | { readonly _tag: "Left"; readonly fields: ReadonlySet<string> }
+
+/** Whether the form shows `name`'s error. */
+function showsError(shown: ShownErrors, name: string): boolean {
+  switch (shown._tag) {
+    case "All":
+      return true
+    case "Left":
+      return shown.fields.has(name)
+    default: {
+      const unhandled: never = shown
+      throw new Error(`The form has no rule for showing errors ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
+
+/**
+ * Today's line under the form's button after a press its fields' errors
+ * held (BoilerplateInputsForm.tsx): how many there are, and to fix them.
+ * Nothing once there are none.
+ */
+export function ErrorCount({ fields }: { readonly fields: ReadonlyArray<FieldView> }) {
+  const count = fields.filter((field) => field.error !== undefined).length
+  if (count === 0) return null
+  return (
+    <p className="mt-3 text-sm text-destructive" role="alert">
+      {count === 1 ? (
+        <>
+          There is <strong>1 validation error</strong> above. Please fix it before generating.
+        </>
+      ) : (
+        <>
+          There are <strong>{count} validation errors</strong> above. Please fix them before
+          generating.
+        </>
+      )}
+    </p>
+  )
+}
 
 /** `fields` in runs of one section each, in the order given: a field in no section is in none. */
 function runsOf(
@@ -270,7 +321,8 @@ function withPartDrafts(field: FieldView, drafts: ReadonlyMap<string, PartDraft>
 }
 
 export function FormView({
-  asked = false,
+  shownErrors,
+  onLeave,
   fields,
   sections,
   sequence,
@@ -279,12 +331,10 @@ export function FormView({
   session,
   onPage,
 }: {
-  /**
-   * The person pressed the block's run (Submit, Clone or Run): from then
-   * the form shows an empty required field's error, which it holds back
-   * until then, or until the person leaves the field, as today's does.
-   */
-  readonly asked?: boolean
+  /** Whose errors it shows (`ShownErrors`); any other field's it holds back. */
+  readonly shownErrors: ShownErrors
+  /** The person left the field `name`: the focus moved out of it. */
+  readonly onLeave: (name: string) => void
   readonly fields: ReadonlyArray<FieldView>
   readonly sections: ReadonlyArray<Section>
   /** The last event the view of the fields reflects (`BlockView.sequence`). */
@@ -305,8 +355,6 @@ export function FormView({
   readonly onPage: ReadonlySet<string>
 }) {
   const [drafts, setDrafts] = useState<ReadonlyMap<string, Draft>>(new Map())
-  // The fields the person has left, whose required error shows from then.
-  const [left, setLeft] = useState<ReadonlySet<string>>(new Set())
   const current = settled(drafts, fields, sequence)
   if (current !== drafts) setDrafts(current)
   const [partDrafts, setPartDrafts] = useState<ReadonlyMap<string, PartDraft>>(new Map())
@@ -390,19 +438,14 @@ export function FormView({
         onPart={(key, next) => changePart(field.name, key, next)}
         onPage={onPage}
         onReset={resettable(field, value) ? () => change(field.name, field.default) : undefined}
-        onLeave={() =>
-          setLeft((before) => (before.has(field.name) ? before : new Set(before).add(field.name)))
-        }
+        onLeave={() => onLeave(field.name)}
         runbook={runbook}
         session={session}
       />
     )
   }
-  // An empty required field's error waits for the person, as today's: every other shows at once.
   const shown = fields.map((field) =>
-    !asked && !left.has(field.name) && field.required && field.error === requiredError(field.name)
-      ? withoutError(field)
-      : field,
+    showsError(shownErrors, field.name) ? field : withoutError(field),
   )
   return (
     <div className="form">

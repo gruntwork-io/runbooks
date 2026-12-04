@@ -2413,7 +2413,7 @@ describe("a task's default view", () => {
   it("asks the engine for each action as the view asks for it", () => {
     expect(
       buttonsFor(
-        ["run", "cancel", "reset", "setValues", "confirmValues", "credential"],
+        { actions: ["run", "cancel", "reset", "setValues", "confirmValues", "credential"] },
         { _tag: "script", runsProcess: true, ended: true },
         { run: "Run", reset: "Reset" },
       ).map(({ label, request, off }) => ({ label, request, off })),

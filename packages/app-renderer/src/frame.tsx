@@ -50,7 +50,9 @@
  *   waits for the person's approval, its request draws it instead
  *   (`approvalRequest.tsx`). A task's default
  *   draws today's buttons for its class, each off while the engine doesn't
- *   offer its action (`BlockView.actions`, `buttonsFor`): a run as Run or
+ *   offer its action (`BlockView.actions`, `buttonsFor`), and a run on while
+ *   only the block's own fields hold it (`BlockView.runNeedsInput`), whose
+ *   press shows their errors and how many, as today's Generate: a run as Run or
  *   its block's own word for one, and once a run has ended its word for
  *   another, as "Check again" (`BlockView.labels`); and shows its latest
  *   run's log and outputs, as text; a form's draws its fields
@@ -158,7 +160,7 @@ import {
   useInstructionMode,
   useShown,
 } from "./following.ts"
-import { FormView } from "./formView.tsx"
+import { ErrorCount, FormView, type ShownErrors } from "./formView.tsx"
 import { ICONS } from "./icons.ts"
 import { BLOCK_ERRORS_CLASS } from "./issues.tsx"
 import { LogView } from "./logs/logView.tsx"
@@ -375,8 +377,10 @@ export function BlockFrame({
   const instructed = instructionMode && instructedIn(block.class)
   const hidden = useHidden(runbook)
   const [said, setSaid] = useState<string>()
-  // The person pressed the block's run since it last reset, for the form's required errors.
-  const [asked, setAsked] = useState(false)
+  // What shows the form's errors since the block last reset: the fields the person left, or a
+  // press of its run (`ShownErrors`). `Held`: the press found only the fields in the way, so it asked
+  // nothing, and the frame counts their errors under its buttons.
+  const [revealed, setRevealed] = useState<Revealed>(NONE_LEFT)
   // The next run the frame draws above Run, which instruction mode doesn't.
   const drawn = instructed ? undefined : shown?.nextRun
   // A run of what the person read: the engine refuses it once the block's next run is another (`NextRunChanged`).
@@ -392,10 +396,12 @@ export function BlockFrame({
           Effect.sync(() => setSaid(line)),
         )
   const act = (request: ViewRequest) => {
-    // A press of the block's run shows the form's required errors from then, as today's; a reset
-    // holds them back again.
-    if (request._tag === "RunBlock") setAsked(true)
-    else if (request._tag === "ResetBlock") setAsked(false)
+    // A press of the block's run shows every error from then, as today's; a reset holds them back again.
+    if (request._tag === "RunBlock") {
+      const held = view?.runNeedsInput === true
+      setRevealed(held ? HELD : PRESSED)
+      if (held) return
+    } else if (request._tag === "ResetBlock") setRevealed(NONE_LEFT)
     Effect.runFork(ask(request))
   }
   // As `ask`, ending with what the frame says of the answer: undefined when the engine took the
@@ -438,7 +444,14 @@ export function BlockFrame({
   const fields =
     view?.fields === undefined ? null : (
       <FormView
-        asked={asked}
+        shownErrors={revealed._tag === "Held" ? PRESSED : revealed}
+        onLeave={(name) =>
+          setRevealed((before) =>
+            before._tag !== "Left" || before.fields.has(name)
+              ? before
+              : { _tag: "Left", fields: new Set(before.fields).add(name) },
+          )
+        }
         fields={view.fields}
         sections={view.sections ?? []}
         sequence={view.sequence}
@@ -591,6 +604,11 @@ export function BlockFrame({
                     cancel={cancel}
                     hidden={hidden}
                     fields={fields}
+                    held={
+                      revealed._tag === "Held" && view?.runNeedsInput === true ? (
+                        <ErrorCount fields={view.fields ?? []} />
+                      ) : null
+                    }
                     nextRun={nextRun}
                     instructionMode={instructionMode}
                     onPage={onPage}
@@ -1119,6 +1137,7 @@ function Body({
   cancel,
   hidden,
   fields,
+  held,
   nextRun,
   instructionMode,
   onPage,
@@ -1141,6 +1160,8 @@ function Body({
   readonly hidden: Hidden
   /** The block's fields, a form's or a task's own, drawn. */
   readonly fields: ReactNode
+  /** How many errors its fields have, under its buttons, after a press they held (`ErrorCount`), or nothing. */
+  readonly held: ReactNode
   /** A task's next run, drawn (`NextRunView`), or nothing. */
   readonly nextRun: ReactNode
   /** Whether the window is in instruction mode, where the frame offers no action: it runs nothing. */
@@ -1239,6 +1260,7 @@ function Body({
             tell={tell}
             run={runLabel(view)}
           />
+          {held}
         </div>
       )
     }
@@ -1252,7 +1274,10 @@ function Body({
           {fields}
           {/* A task's own form has no Submit: the task's run uses its values. */}
           {instructionMode || view === undefined || block.nestedIn !== undefined ? null : (
-            <Actions buttons={buttonsFor(view.actions, { _tag: "form" }, LABELS.form)} act={act} />
+            <>
+              <Actions buttons={buttonsFor(view, { _tag: "form" }, LABELS.form)} act={act} />
+              {held}
+            </>
           )}
         </div>
       )
@@ -1276,6 +1301,17 @@ function Body({
     }
   }
 }
+
+/**
+ * What shows a form's errors (`ShownErrors`), and whether the latest press
+ * of the block's run was one its own fields held (`Held`): it showed every
+ * error and asked nothing, and the frame counts them under its buttons.
+ */
+type Revealed = ShownErrors | { readonly _tag: "Held" }
+
+const NONE_LEFT: Revealed = { _tag: "Left", fields: new Set() }
+const PRESSED = { _tag: "All" } as const satisfies ShownErrors
+const HELD: Revealed = { _tag: "Held" }
 
 /** A button of a block's action row: its words, what it asks the engine, how it looks, and whether it is off. */
 interface Action {
@@ -1334,8 +1370,8 @@ const LABELS = {
  *   Template. Its run is a small filled button, as Clone and Generate
  *   are, drawn, off while it can't act, and a red Cancel shows while its
  *   run can be cancelled.
- * - `form`: a form's Submit, filled, drawn, off until every field it
- *   needs has a value, and Undo Submit once submitted.
+ * - `form`: a form's Submit, filled, drawn, off while anything but its
+ *   own fields holds it, and Undo Submit once submitted.
  *
  * A task's Reset, which today's has none of, shows only once it has
  * `ended`, done or failed, as a quiet text button: never while it runs,
@@ -1381,10 +1417,11 @@ function buttonOf(action: BlockAction): "run" | "cancel" | "reset" | undefined {
 /**
  * The buttons `row` draws while the engine offers `actions`, labelled with
  * `words`, in today's order: the run, its stop, then a reset the engine
- * offers.
+ * offers. The run is on too while only the block's own fields hold it
+ * (`runNeedsInput`): its press shows their errors.
  */
 export function buttonsFor(
-  actions: ReadonlyArray<BlockAction>,
+  { actions, runNeedsInput }: Pick<BlockView, "actions" | "runNeedsInput">,
   row: ActionRow,
   words: ButtonWords,
 ): ReadonlyArray<Action> {
@@ -1393,7 +1430,7 @@ export function buttonsFor(
     label: words.run,
     request: { _tag: "RunBlock" },
     look,
-    off: !offered.has("run"),
+    off: !offered.has("run") && runNeedsInput !== true,
   })
   const reset = (look: ButtonLook, shown = true): ReadonlyArray<Action> =>
     shown && offered.has("reset")
@@ -1486,7 +1523,7 @@ function TaskView({
       {/* Until the engine says which it takes, none. */}
       {blockers}
       {view === undefined ? null : view.existingFolder === undefined ? (
-        <Actions buttons={buttonsFor(view.actions, row, { ...LABELS.task, run })} act={act} />
+        <Actions buttons={buttonsFor(view, row, { ...LABELS.task, run })} act={act} />
       ) : (
         // A question about another folder, or from another asker, starts over: open, and focused anew.
         <ExistingFolderQuestion

@@ -6,7 +6,6 @@
  * underscores and digits; IT acronyms are upper case, a few proper nouns
  * keep their own case, and any other word starts upper case.
  */
-import { requiredMessage } from "../domain/boilerplate/validators.ts"
 
 const ACRONYMS: ReadonlySet<string> = new Set(
   [
@@ -74,11 +73,3 @@ export function fieldLabel(name: string): string {
   }
   return merged.map(wordOf).join(" ")
 }
-
-/**
- * The engine's error for the required field `name` left empty, as the
- * form's check words it (`requiredMessage`). The window shows that one only
- * once the person has left the field or pressed the block's run, as
- * today's form does; any other error at once.
- */
-export const requiredError = (name: string): string => requiredMessage(fieldLabel(name))

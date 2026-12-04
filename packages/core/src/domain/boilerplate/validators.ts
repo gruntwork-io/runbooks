@@ -134,7 +134,7 @@ export const applyValidationRule = (value: string, rule: Validation): string | u
 }
 
 /** The error for a required value left empty, naming it by `label`. */
-export const requiredMessage = (label: string): string => `${label} is required`
+const requiredMessage = (label: string): string => `${label} is required`
 
 /**
  * Validates a value against a variable's definition: the required check

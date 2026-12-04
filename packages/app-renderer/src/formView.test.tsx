@@ -103,7 +103,6 @@ function lateEngine(
     const [left, setLeft] = useState<ReadonlySet<string>>(new Set())
     return (
       <FormView
-        asked={asked}
         shownErrors={asked ? { _tag: "All" } : { _tag: "Left", fields: left }}
         onLeave={(name) => setLeft((before) => new Set(before).add(name))}
         fields={now.fields}

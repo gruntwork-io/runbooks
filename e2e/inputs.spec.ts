@@ -57,7 +57,7 @@ async function expectWaitingFor(block: Locator, waiting: ReadonlyArray<string>) 
 }
 
 test.describe("Inputs in the window", () => {
-  test("end-to-end: the form in its order, Name's required error once the person leaves it, Submit; deploy reads it, greet its own form", async ({
+  test("end-to-end: the form in its order, Name's required error once the person leaves it, a Submit Name holds sends nothing, then Submit; deploy reads it, greet its own form", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("end-to-end")] })
@@ -71,22 +71,28 @@ test.describe("Inputs in the window", () => {
     await expect(config.locator(".form-label")).toHaveText(["Name*", "Region", "Count"])
     await expect(config.getByRole("combobox", { name: "Region" })).toHaveValue("us-east-1")
     await expect(config.getByRole("spinbutton", { name: "Count" })).toHaveValue("2")
-    // The form can't be submitted while Name is empty, and its required error shows once the
-    // person leaves the field, as today's.
+    // Name's required error shows once the person leaves the field, as today's.
     await expect(config).toHaveAttribute("data-status", "NeedsInput")
     await expect(config.getByTestId("field-Name").locator(".form-error")).toHaveCount(0)
-    await expect(config.getByRole("button", { name: "Submit" })).toBeDisabled()
     await config.getByRole("textbox", { name: "Name" }).focus()
     await config.getByRole("textbox", { name: "Name" }).blur()
     await expect(config.getByTestId("field-Name").locator(".form-error")).toHaveText(
       "Name is required",
     )
+    // Submit stays on while only Name holds it, as today's Generate: a press submits nothing, and
+    // says how many errors there are.
+    await config.getByRole("button", { name: "Submit" }).click()
+    await expect(config.getByRole("alert")).toHaveText(
+      "There is 1 validation error above. Please fix it before generating.",
+    )
+    await expect(config).toHaveAttribute("data-status", "NeedsInput")
     await expectWaitingFor(deploy, ["Name in config"])
     await expect(deploy.getByRole("button", { name: "Run" })).toBeDisabled()
 
     await config.getByRole("textbox", { name: "Name" }).fill("web")
     await config.getByRole("combobox", { name: "Region" }).selectOption("eu-west-1")
     await expect(config.locator(".form-error")).toHaveCount(0)
+    await expect(config.getByRole("alert")).toHaveCount(0)
     await expect(config).toHaveAttribute("data-status", "Idle")
     await config.getByRole("button", { name: "Submit" }).click()
     await expect(config).toHaveAttribute("data-status", "Done")
@@ -306,8 +312,10 @@ test.describe("Inputs in the window", () => {
     await form.getByRole("textbox", { name: "Required String" }).fill("given")
     const email = form.getByRole("textbox", { name: "Email Field" })
     await email.fill("not an address")
+    // Its rule's error shows once the person leaves the field, as today's.
+    await expect(field("email_field").locator(".form-error")).toHaveCount(0)
+    await email.blur()
     await expect(field("email_field").locator(".form-error")).toBeVisible()
-    await expect(form.getByRole("button", { name: "Submit" })).toBeDisabled()
     await email.fill("ops@example.com")
     await expect(field("email_field").locator(".form-error")).toHaveCount(0)
     await form.getByRole("spinbutton", { name: "Int Field" }).fill("7")
