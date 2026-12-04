@@ -5,10 +5,11 @@
  * today's reads it (src/domain/workspace/file.ts). Only the languages
  * runbooks generate are bundled; a file in any other shows plain.
  *
- * The highlighter's inline styles are off: each token is a span with
+ * No inline style: a renderer of its own draws each token as a span with
  * Prism's classes, which syntax.css colours, light and dark, and the
  * highlighter's own `<pre>` and `<code>`, and their styles, are left out
- * for the card's (fileCard.tsx).
+ * for the card's (fileCard.tsx). The highlighter's `useInlineStyles` is
+ * read only by those two and its own renderer, so it is not set.
  */
 import { Fragment, type ReactNode } from "react"
 import type { SyntaxHighlighterProps } from "react-syntax-highlighter"
@@ -75,7 +76,6 @@ export function SyntaxText({ text, path }: { readonly text: string; readonly pat
   return (
     <SyntaxHighlighter
       language={language}
-      useInlineStyles={false}
       wrapLines={false}
       PreTag={Bare}
       CodeTag={Bare}
