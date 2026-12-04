@@ -210,7 +210,8 @@ const SAID: ReadonlyArray<readonly [source: string, stderr: string, kind: GitFai
 
 /**
  * Failures whose lines quote text an author or a remote chooses (`echoed`):
- * a folder, a URL, a ref name. What it holds never changes the kind.
+ * a folder, a URL, a ref name. What it holds on one line never changes the
+ * kind (KNOWN_LIMIT has text with a line break).
  */
 const ECHOED: ReadonlyArray<
   readonly [where: string, said: (echoed: string) => string, kind: GitFailure["kind"]]
@@ -252,6 +253,37 @@ const ECHOED: ReadonlyArray<
 ]
 
 /**
+ * A known limit: git echoes a line break in a path as is, so a path that
+ * holds one splits git's line, or makes a line of its own that reads as
+ * another kind. Each row is git 2.54's ls-remote of a local path with no
+ * repository there, which git meant as repositoryNotFound, and the kind it
+ * reads as today; a fix flips them.
+ */
+const KNOWN_LIMIT: ReadonlyArray<
+  readonly [path: string, stderr: string, today: GitFailure["kind"]]
+> = [
+  [
+    "a path with a line break, which splits git's line",
+    [
+      "fatal: '/tmp/rows-YRDqgf/a",
+      "b' does not appear to be a git repository",
+      ...ACCESS_RIGHTS,
+    ].join("\n"),
+    "authenticationRefused",
+  ],
+  [
+    "a path that holds ssh's host key line",
+    [
+      "fatal: '/tmp/rows-YRDqgf/x",
+      "Host key verification failed.",
+      "y' does not appear to be a git repository",
+      ...ACCESS_RIGHTS,
+    ].join("\n"),
+    "hostKeyNotTrusted",
+  ],
+]
+
+/**
  * One line of each kind, in the order gitFailureOf reads them: a stderr
  * with lines of two kinds reads as the earlier, wherever its line is. The
  * last is git's line after any ssh failure, read only when no other says
@@ -285,6 +317,13 @@ describe("gitFailureOf", () => {
       expect(kindOf(said(line))).toBe(kind)
     })
   })
+
+  it.each(KNOWN_LIMIT)(
+    "reads git's not-found line for %s as another kind, a known limit",
+    (_path, stderr, today) => {
+      expect(kindOf(stderr)).toBe(today)
+    },
+  )
 
   const pairs = PRECEDENCE.flatMap(([first, firstLine], i) =>
     PRECEDENCE.slice(i + 1).map(

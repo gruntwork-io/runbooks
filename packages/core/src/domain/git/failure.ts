@@ -85,7 +85,10 @@ const curl =
  * only the lines git, curl, ssh or the remote print for that failure, by
  * their shape from the start of the line to its end, so text git quotes in
  * a line of its own (a folder, a URL, a branch) never reads as another
- * kind. A stderr with lines of two kinds reads as the earlier here:
+ * kind, as long as it holds no line break. git echoes one as is, so a path
+ * or name that holds one can split git's line or add a line of its own,
+ * which no reader can tell from git's: a known limit. A stderr with lines
+ * of two kinds reads as the earlier here:
  *
  *  - A checkout another user owns, an existing branch and a git without
  *    `add --sparse` first: git stops at them, and their lines quote a
