@@ -74,8 +74,25 @@ const SIGN_IN = {
 }
 const FORM = { tag: "Survey", id: "config", class: "form" }
 const NOTE = { tag: "Note", class: "display", step: false }
-const SHOWN_FILE = { tag: "Preview", class: "display", step: false, previews: true }
-const GENERATE = { tag: "Generate", id: "config", effects: ["files"], previews: true }
+const SHOWN_FILE = {
+  tag: "Preview",
+  class: "display",
+  step: false,
+  viewDataDoes: "render the file its template shows",
+}
+const GENERATE = {
+  tag: "Generate",
+  id: "config",
+  effects: ["files"],
+  viewDataDoes: "render the file its template shows",
+}
+/** A form that reads view data, as DirPicker lists its folders. */
+const PICKER = {
+  tag: "Picker",
+  id: "target",
+  class: "form",
+  viewDataDoes: "list the folders under its root folder",
+}
 const BROKEN = {
   _tag: "Misconfigured",
   tag: "Shell",
@@ -232,8 +249,8 @@ describe("the trust prompt", () => {
     },
   )
 
-  // The engine renders a preview's template only once trusted: without the prompt, its file would never show.
-  it("is shown when the only block that waits for trust is a display block that previews a file, and says trusting renders it", () => {
+  // The engine reads view data only once trusted: without the prompt, a display's would never show.
+  it("is shown when the only block that waits for trust is a display block that reads view data, and says what its read does", () => {
     const shown = page([NOTE, SHOWN_FILE])
     expect(shown).toContain('aria-label="Trust this runbook"')
     expect(shown).toContain(
@@ -242,10 +259,11 @@ describe("the trust prompt", () => {
     expect(listedIn(shown)).toEqual(["<Preview> may render the file its template shows."])
   })
 
-  it("says a task that previews a file may render it, after what its effects allow", () => {
-    expect(listedIn(page([COMMAND, GENERATE]))).toEqual([
+  it("says what a block's read of view data does, after what its effects allow: a task's, or a form's with no effect", () => {
+    expect(listedIn(page([COMMAND, GENERATE, PICKER]))).toEqual([
       "<Shell> setup (Set up) may run commands and scripts on this computer.",
       "<Generate> config may create and change files and render the file its template shows.",
+      "<Picker> target may list the folders under its root folder.",
     ])
   })
 

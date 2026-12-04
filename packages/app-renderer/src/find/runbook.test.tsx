@@ -116,9 +116,11 @@ const HINTED = Schema.decodeUnknownSync(DocumentView)({
   warnings: [],
 })
 
-const PartView: View<Schema.Json, Schema.Json> = ({ children }) => <section>{children}</section>
+const PartView: View<Schema.Json, Schema.Json, Schema.Json> = ({ children }) => (
+  <section>{children}</section>
+)
 /** As Prerequisites (blocks/prerequisites/View.tsx) draws a tool's install hint once its check passes. */
-const HintView: View<Schema.Json, Schema.Json> = () => (
+const HintView: View<Schema.Json, Schema.Json, Schema.Json> = () => (
   <div className="invisible" aria-hidden>
     Install: needle
   </div>

@@ -37,9 +37,10 @@
  *   task's own view takes the place of its markdown children, which it
  *   gets and draws where it chooses, and its class's default draws below
  *   it: a form's fields and actions, a task's fields, actions, log and
- *   outputs. A form's view gets its fields and folders too
- *   (`BlockView.fields`, `BlockView.folders`), and a task's what its
- *   latest run found (`BlockView.findings`). A task that runs a script
+ *   outputs. A form's view gets its fields too (`BlockView.fields`), and
+ *   a task's what its latest run found (`BlockView.findings`). A display,
+ *   form or task block's view gets what the engine last read for it, its
+ *   view data (`ShownView.viewData`). A task that runs a script
  *   draws its next run (`ShownView.nextRun`) above its actions: its `env`
  *   filled, and its scripts (`nextRun.tsx`). Its run sends the version of
  *   the next run drawn when the person clicked (`RunBlock.nextRunVersion`),
@@ -537,9 +538,9 @@ export function BlockFrame({
                 <InstructionBody
                   instruction={view?.instruction}
                   fields={fields}
-                  previewed={
-                    block.class === "task" && shown?.preview !== undefined ? (
-                      <InstructedPreview
+                  drawnAbove={
+                    block.class === "task" && shown?.viewData !== undefined ? (
+                      <InstructedView
                         block={block}
                         view={view}
                         act={act}
@@ -548,7 +549,7 @@ export function BlockFrame({
                         runbook={runbook}
                         session={session}
                         values={shown.values}
-                        preview={shown.preview}
+                        viewData={shown.viewData}
                       />
                     ) : null
                   }
@@ -574,7 +575,7 @@ export function BlockFrame({
                     runbook={runbook}
                     session={session}
                     values={shown?.values}
-                    preview={shown?.preview}
+                    viewData={shown?.viewData}
                   >
                     {children}
                   </Body>
@@ -1010,7 +1011,7 @@ function Body({
   runbook,
   session,
   values,
-  preview,
+  viewData,
   children,
 }: {
   readonly block: Configured
@@ -1038,8 +1039,8 @@ function Body({
   readonly session: string
   /** The values its view is sent (`ShownView.values`), for a block whose view is sent them. */
   readonly values: ShownView["values"]
-  /** The file it previews (`ShownView.preview`), for a block that previews one. */
-  readonly preview: ShownView["preview"]
+  /** What the engine last read for its view (`ShownView.viewData`), for a block that declares it. */
+  readonly viewData: ShownView["viewData"]
   readonly children: ReactNode
 }) {
   const drawn = useContext(ViewsContext)
@@ -1066,7 +1067,7 @@ function Body({
           blockers={blockersOf}
           instructionMode={instructionMode}
           {...(values === undefined ? {} : { values })}
-          {...(preview === undefined ? {} : { preview })}
+          {...(viewData === undefined ? {} : { viewData })}
         >
           {children}
         </Own>
@@ -1090,9 +1091,8 @@ function Body({
         blockers={blockersOf}
         instructionMode={instructionMode}
         {...(values === undefined ? {} : { values })}
-        {...(preview === undefined ? {} : { preview })}
+        {...(viewData === undefined ? {} : { viewData })}
         {...(block.class !== "form" || view?.fields === undefined ? {} : { fields: view.fields })}
-        {...(view?.folders === undefined ? {} : { folders: view.folders })}
         {...(view?.findings === undefined ? {} : { findings: view.findings })}
       >
         {children}
@@ -1418,21 +1418,21 @@ function OutputValue({ output }: { readonly output: OutputView }) {
 }
 
 /**
- * A block in instruction mode: its markdown, its own form's fields, the
- * file it previews, then its instruction, once the engine sent it.
+ * A block in instruction mode: its markdown, its own form's fields, its
+ * own view with its view data, then its instruction, once the engine sent it.
  */
 function InstructionBody({
   instruction,
   fields,
-  previewed,
+  drawnAbove,
   runbook,
   session,
   children,
 }: {
   readonly instruction: Instruction | undefined
   readonly fields: ReactNode
-  /** A task's own view of the file it previews (`InstructedPreview`), or nothing. */
-  readonly previewed: ReactNode
+  /** A task's own view, with its view data (`InstructedView`), or nothing. */
+  readonly drawnAbove: ReactNode
   /** The runbook and session a text step's markdown is walked with, as a form's descriptions are. */
   readonly runbook: string
   readonly session: string
@@ -1442,7 +1442,7 @@ function InstructionBody({
     <div className="block-body">
       {children}
       {fields}
-      {previewed}
+      {drawnAbove}
       {instruction === undefined ? null : (
         <div className="block-instruction">
           {instruction.map((step, index) => (
@@ -1455,15 +1455,16 @@ function InstructionBody({
 }
 
 /**
- * In instruction mode, the own view of a task that previews a file
- * (`ShownView.preview`), drawn above its instruction, so the person sees
- * the file rendered and writes it themselves, as today's TemplateInline
- * shows its preview there and writes nothing. It gets the preview, the
- * blockers and the asset URLs as in `Body`, and no markdown children,
- * which the instruction's body draws. Its `act` is the frame's, which in
- * instruction mode sends nothing but a form's values.
+ * In instruction mode, the own view of a task with view data
+ * (`ShownView.viewData`), drawn above its instruction, so the person sees
+ * what it read, as TemplateInline's file rendered, and writes it
+ * themselves, as today's TemplateInline shows its file there and writes
+ * nothing. It gets the view data, the blockers and the asset URLs as in
+ * `Body`, and no markdown children, which the instruction's body draws.
+ * Its `act` is the frame's, which in instruction mode sends nothing but a
+ * form's values.
  */
-function InstructedPreview({
+function InstructedView({
   block,
   view,
   act,
@@ -1472,7 +1473,7 @@ function InstructedPreview({
   runbook,
   session,
   values,
-  preview,
+  viewData,
 }: {
   readonly block: Configured
   readonly view: BlockView | undefined
@@ -1482,7 +1483,7 @@ function InstructedPreview({
   readonly runbook: string
   readonly session: string
   readonly values: ShownView["values"]
-  readonly preview: NonNullable<ShownView["preview"]>
+  readonly viewData: NonNullable<ShownView["viewData"]>
 }) {
   const drawn = useContext(ViewsContext)
   const Own = drawn[variantViewKey(block)] ?? drawn[block.block]
@@ -1499,7 +1500,7 @@ function InstructedPreview({
       blockers={blockersOf}
       // Drawn only in instruction mode, above the task's instruction.
       instructionMode
-      preview={preview}
+      viewData={viewData}
       {...(values === undefined ? {} : { values })}
     />
   )

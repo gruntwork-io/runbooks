@@ -186,7 +186,6 @@ function mark(
     case "LogLines":
     case "FilesChanged":
     case "FilesOnDiskChanged":
-    case "FoldersChanged":
     case "CredentialChanged":
     case "CredentialStartedOver":
     case "QuestionChanged":

@@ -269,8 +269,13 @@ const echoGreeting = (client: EngineClient, session: SessionId, value: string) =
     let preview: string | undefined
     for (let tries = 0; preview !== expected && tries < 250; tries++) {
       const { shown } = yield* client.GetSession({ session })
-      const hello = shown.find((block) => block.preview !== undefined)?.preview
-      preview = hello?._tag === "Rendered" ? hello.text.trimEnd() : undefined
+      // TemplateInline's view data: the file it rendered, as JSON.
+      const hello = shown.find((block) => block.viewData !== undefined)?.viewData
+      const file: unknown = hello?._tag === "Read" ? hello.data : undefined
+      preview =
+        typeof file === "object" && file !== null && "text" in file && typeof file.text === "string"
+          ? file.text.trimEnd()
+          : undefined
       if (preview !== expected) yield* Effect.sleep("20 millis")
     }
     yield* client.ResetBlock(say)

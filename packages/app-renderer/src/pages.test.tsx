@@ -4,7 +4,7 @@ import type { View } from "@runbooks/blocks/viewMap"
 import {
   BlockView,
   DocumentView,
-  PreviewView,
+  ViewDataView,
   SessionSummary,
   type ShownView,
 } from "@runbooks/core/protocol"
@@ -138,18 +138,17 @@ const IDLE: Live["blocks"] = new Map(
 )
 
 /** A part draws its content as a region named by its title, as Chapter's view does. */
-const PartView: View<Schema.Json, Schema.Json> = ({ props, children }) => (
+const PartView: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, children }) => (
   <section aria-label={String((props as { title?: unknown }).title)}>{children}</section>
 )
 
-/** What a preview that waits for `block` to run waits for, as the engine sends it. */
+/** What view data that waits for `block` to run waits for, as the engine sends it. */
 const waitingFor = (block: string) => {
-  const preview = Schema.decodeUnknownSync(PreviewView)({
+  const viewData = Schema.decodeUnknownSync(ViewDataView)({
     _tag: "Waiting",
-    file: "a.txt",
     by: [{ _tag: "WaitingFor", block, capability: "run" }],
   })
-  return preview._tag === "Waiting" ? preview.by : []
+  return viewData._tag === "Waiting" ? viewData.by : []
 }
 
 /** The runbook page over `document`, the engine holding `blocks` and `shown`. */
@@ -157,7 +156,7 @@ function page(
   document: DocumentView = THREE,
   blocks: Live["blocks"] = IDLE,
   shown: ReadonlyMap<number, ShownView> = new Map(),
-  views: Readonly<Record<string, View<Schema.Json, Schema.Json>>> = {},
+  views: Readonly<Record<string, View<Schema.Json, Schema.Json, Schema.Json>>> = {},
   /** The element it is drawn in, as the window's `.app-main`: the body's own by default. */
   into?: HTMLElement,
 ) {
@@ -478,7 +477,7 @@ describe("a runbook's pages", () => {
   it("shows the page a link that focuses its block goes to, as a waiting chip's does, then scrolls the frame to the middle and focuses it", async () => {
     const user = userEvent.setup()
     // A task's own view that draws a link that focuses the block it names.
-    const Chip: View<Schema.Json, Schema.Json> = ({ props }) =>
+    const Chip: View<Schema.Json, Schema.Json, Schema.Json> = ({ props }) =>
       (props as { readonly chip?: boolean }).chip === true ? (
         <BlockLink block="fourth" onPage={new Set(["fourth"])} focus label="Waits for fourth" />
       ) : null
@@ -497,7 +496,7 @@ describe("a runbook's pages", () => {
   it("shows the page of a block a view's blockers link to, then scrolls its frame to the middle", async () => {
     const user = userEvent.setup()
     // A task's own view that says what something of its own waits for.
-    const Waits: View<Schema.Json, Schema.Json> = ({ props, blockers }) => {
+    const Waits: View<Schema.Json, Schema.Json, Schema.Json> = ({ props, blockers }) => {
       const { waitsFor } = props as { readonly waitsFor?: string }
       return waitsFor === undefined ? null : blockers?.(waitingFor(waitsFor))
     }
