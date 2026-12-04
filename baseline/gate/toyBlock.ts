@@ -21,8 +21,9 @@
  * `git apply --include`, and each line the patch adds to a registry file,
  * appended to the end of that file (`registryLinesOf`), so the tree's own
  * registry lines may be in any order and any number. With the toys in, it
- * checks that they cover every class (`covered`, in a process of its own,
- * which loads the registry and the toys' fixtures: `uncovered`); runs the
+ * first checks that they cover every class (`covered`, in a process of its
+ * own, which loads the registry and the toys' fixtures: `uncovered`), and
+ * runs no other step if they don't; then it runs the
  * typecheck, lint, format check, knip and the unit tests a block added
  * must pass (`UNIT_TESTS`); runs the toys' fixtures through `runbooks
  * test`, then through `runbooks mcp` as an agent
@@ -731,7 +732,7 @@ export function putToysIn(root: string, toys: ReadonlyArray<Placed>): string | u
 }
 
 /**
- * What a run says when a step with the toys in fails: a toy may be out of
+ * What a run says when a check with the toys in fails: a toy may be out of
  * date with the tree, and these remake its patch.
  */
 const REMAKE =
@@ -739,6 +740,21 @@ const REMAKE =
 
 /** The exit code of a run a SIGINT stopped, as a shell gives a command it stops so. */
 const INTERRUPTED = 130
+
+/**
+ * A step of a run, by what its failure means: putting the toys in or
+ * taking them out (`toys`); `covered`, after whose failure no check can
+ * prove anything; or a check with the toys in (`check`), which a toy out
+ * of date with the tree fails, and a remade patch can fix.
+ */
+type StepKind = "toys" | "covered" | "check"
+
+/** How a step of a run ended. */
+interface StepResult {
+  readonly name: string
+  readonly kind: StepKind
+  readonly passed: boolean
+}
 
 async function run(window: boolean): Promise<number> {
   const toys = toysIn(TOYS_FOLDER)
@@ -752,13 +768,50 @@ async function run(window: boolean): Promise<number> {
   const { signal } = interrupt
   const onInterrupt = () => interrupt.abort()
   process.on("SIGINT", onInterrupt)
-  const results: Array<readonly [string, boolean]> = []
+  const results: Array<StepResult> = []
   /** Runs `check` as the step `name`, but once interrupted, and records how it ended, but if interrupted. */
-  const ran = async (name: string, check: () => Promise<boolean>): Promise<boolean> => {
+  const ran = async (
+    name: string,
+    kind: StepKind,
+    check: () => Promise<boolean>,
+  ): Promise<boolean> => {
     if (signal.aborted) return false
     const passed = await check()
-    if (!signal.aborted) results.push([name, passed])
+    if (!signal.aborted) results.push({ name, kind, passed })
     return passed
+  }
+  /** The steps with the toys in, `work` their folder for reports: none after covered fails. */
+  const steps = async (work: string): Promise<void> => {
+    const bun = process.execPath
+    const isCovered = await ran("covered", "covered", () =>
+      step("covered", [bun, import.meta.path, "covered"], signal),
+    )
+    if (!isCovered) return
+    const check = (name: string, command: ReadonlyArray<string>) =>
+      ran(name, "check", () => step(name, command, signal))
+    await check("typecheck", [bun, "check"])
+    await check("lint", [bun, "run", "lint"])
+    await check("format", [bun, "run", "fmt:check"])
+    await check("knip", [bun, "run", "knip"])
+    await check("unit tests", [bun, "test", ...UNIT_TESTS])
+    await ran(
+      "runbooks test",
+      "check",
+      async () => fixtures.length > 0 && (await throughTheCli(fixtures, work, signal)),
+    )
+    await ran(
+      "runbooks mcp",
+      "check",
+      async () => fixtures.length > 0 && (await throughMcp(fixtures, folders, work, signal)),
+    )
+    if (!window) return
+    const built = await check("app build", ["just", "app-build"])
+    await ran(
+      "window",
+      "check",
+      async () =>
+        built && fixtures.length > 0 && (await inTheWindow(fixtures, folders, work, signal)),
+    )
   }
   // The toys in the tree: none until all are, as putToysIn takes out those
   // it put in when one can't go in.
@@ -766,51 +819,29 @@ async function run(window: boolean): Promise<number> {
   let work: string | undefined
   try {
     const refused = putToysIn(ROOT, toys)
-    if (refused !== undefined) {
+    if (refused === undefined) {
+      placed = toys
+      work = mkdtempSync(path.join(tmpdir(), "baseline-toy-"))
+      await steps(work)
+    } else {
       console.error(refused)
-      results.push(["toys put in", false])
-      return 1
-    }
-    placed = toys
-    const folder = mkdtempSync(path.join(tmpdir(), "baseline-toy-"))
-    work = folder
-    const bun = process.execPath
-    await ran("covered", () => step("covered", [bun, import.meta.path, "covered"], signal))
-    await ran("typecheck", () => step("typecheck", [bun, "check"], signal))
-    await ran("lint", () => step("lint", [bun, "run", "lint"], signal))
-    await ran("format", () => step("format", [bun, "run", "fmt:check"], signal))
-    await ran("knip", () => step("knip", [bun, "run", "knip"], signal))
-    await ran("unit tests", () => step("unit tests", [bun, "test", ...UNIT_TESTS], signal))
-    await ran(
-      "runbooks test",
-      async () => fixtures.length > 0 && (await throughTheCli(fixtures, folder, signal)),
-    )
-    await ran(
-      "runbooks mcp",
-      async () => fixtures.length > 0 && (await throughMcp(fixtures, folders, folder, signal)),
-    )
-    if (window) {
-      const built = await ran("app build", () => step("app build", ["just", "app-build"], signal))
-      await ran(
-        "window",
-        async () =>
-          built && fixtures.length > 0 && (await inTheWindow(fixtures, folders, folder, signal)),
-      )
+      results.push({ name: "toys put in", kind: "toys", passed: false })
     }
   } finally {
     const left = [...placed].reverse().flatMap((toy) => takeOutToy(ROOT, toy) ?? [])
     for (const why of left) console.error(why)
-    if (placed.length > 0) results.push(["taken out", left.length === 0])
+    if (placed.length > 0)
+      results.push({ name: "taken out", kind: "toys", passed: left.length === 0 })
     if (work !== undefined) rmSync(work, { recursive: true, force: true })
-    for (const [name, ok] of results) console.log(`${ok ? "PASS" : "FAIL"} ${name}`)
+    for (const { name, passed } of results) console.log(`${passed ? "PASS" : "FAIL"} ${name}`)
     process.off("SIGINT", onInterrupt)
   }
   if (signal.aborted) {
     console.error("Interrupted: the run stopped, and the toys were taken out as above.")
     return INTERRUPTED
   }
-  const failed = results.filter(([, ok]) => !ok)
-  if (failed.some(([name]) => name !== "taken out" && name !== "toys put in")) console.error(REMAKE)
+  const failed = results.filter(({ passed }) => !passed)
+  if (failed.some(({ kind }) => kind === "check")) console.error(REMAKE)
   return failed.length === 0 ? 0 : 1
 }
 
