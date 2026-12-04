@@ -27,6 +27,7 @@ import {
   MachineEffect,
   RunbookPath,
   ShowCondition,
+  TaskIcon,
   TaskLabels,
   TaskMessages,
 } from "@runbooks/blocks-core/contract"
@@ -1011,7 +1012,7 @@ export type FolderView = typeof FolderView.Type
 /**
  * What a block of each class may carry beside what every block does: a
  * page (`DocumentBlock.page`), a place in a task as its own form
- * (`nestedIn`), previews, `finishesSession`, `messages` and labels
+ * (`nestedIn`), previews, `finishesSession`, `messages`, an icon and labels
  * (`BlockView.labels`). A block that carries more is refused.
  */
 function carriedBy(blockClass: BlockClass): {
@@ -1020,6 +1021,7 @@ function carriedBy(blockClass: BlockClass): {
   readonly previews: boolean
   readonly finishesSession: boolean
   readonly messages: boolean
+  readonly icon: boolean
   readonly labels: boolean
 } {
   const none = {
@@ -1028,6 +1030,7 @@ function carriedBy(blockClass: BlockClass): {
     previews: false,
     finishesSession: false,
     messages: false,
+    icon: false,
     labels: false,
   }
   switch (blockClass) {
@@ -1036,7 +1039,14 @@ function carriedBy(blockClass: BlockClass): {
     case "form":
       return { ...none, nested: true }
     case "task":
-      return { ...none, previews: true, finishesSession: true, messages: true, labels: true }
+      return {
+        ...none,
+        previews: true,
+        finishesSession: true,
+        messages: true,
+        icon: true,
+        labels: true,
+      }
     case "credential":
       return none
   }
@@ -1722,6 +1732,19 @@ const placedBlock = {
   class: BlockClass,
   /** Normalized, as `BlockSummary.block`. Absent only for a display block written without one. */
   id: Schema.optionalKey(BlockId),
+  /**
+   * The id as the author wrote it, where it differs from `id`: hyphens kept
+   * (`check-git` for `check_git`). The window shows and copies the id as
+   * written. Absent: `id` is as written.
+   */
+  idAsWritten: Schema.optionalKey(Schema.String),
+  /**
+   * For a task whose block names one, for an alias its block's
+   * (`TaskBlock.icon`): the picture its frame draws while it hasn't run, a
+   * misconfigured one's too, as what is wrong is its props, not its block.
+   * Absent for every other block.
+   */
+  icon: Schema.optionalKey(TaskIcon),
   /** Where the block is written in the runbook. */
   span: Span,
   /**
@@ -1744,11 +1767,21 @@ const placedBlock = {
   page: Schema.optionalKey(Page),
 }
 
-/** A page is a display block's. */
-const pageOnDisplay = (block: { readonly class: BlockClass; readonly page?: Page }) =>
-  block.page !== undefined && !carriedBy(block.class).page
-    ? "Expected a page to be a display block."
-    : undefined
+/** An id comes as written only beside an id it differs from, and a page is a display block's. */
+const placedProblem = (block: {
+  readonly class: BlockClass
+  readonly id?: BlockId
+  readonly idAsWritten?: string
+  readonly icon?: TaskIcon
+  readonly page?: Page
+}) =>
+  block.idAsWritten !== undefined && (block.id === undefined || block.idAsWritten === block.id)
+    ? "Expected idAsWritten only beside an id it differs from."
+    : block.icon !== undefined && !carriedBy(block.class).icon
+      ? "Expected an icon on a task only."
+      : block.page !== undefined && !carriedBy(block.class).page
+        ? "Expected a page to be a display block."
+        : undefined
 
 export const DocumentBlock = Schema.Union([
   Schema.TaggedStruct("Configured", {
@@ -1829,6 +1862,9 @@ export const DocumentBlock = Schema.Union([
     Schema.makeFilter(
       (block: {
         readonly class: BlockClass
+        readonly id?: BlockId
+        readonly idAsWritten?: string
+        readonly icon?: TaskIcon
         readonly step: boolean
         readonly nestedIn?: number
         readonly props?: Schema.Json
@@ -1848,7 +1884,7 @@ export const DocumentBlock = Schema.Union([
                 ? "Expected messages on a task only."
                 : block.previews !== undefined && !carriedBy(block.class).previews
                   ? "Expected previews on a display or task block only."
-                  : pageOnDisplay(block),
+                  : placedProblem(block),
     ),
   ),
   /**
@@ -1859,7 +1895,7 @@ export const DocumentBlock = Schema.Union([
   Schema.TaggedStruct("Misconfigured", {
     ...placedBlock,
     errors: Schema.NonEmptyArray(ConfigError),
-  }).check(Schema.makeFilter(pageOnDisplay)),
+  }).check(Schema.makeFilter(placedProblem)),
 ])
 export type DocumentBlock = typeof DocumentBlock.Type
 

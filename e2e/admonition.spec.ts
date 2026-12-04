@@ -63,7 +63,7 @@ test.describe("Admonition in the window", () => {
     await expect(noteOf(page, "a_warning")).toContainText("A warning")
     // The frame draws no header around a note: its view draws all of it.
     await expect(page.locator("#runbook-block-a_note .block-header")).toHaveCount(0)
-    await expect(page.locator("#runbook-block-a_note .block-tag")).toHaveCount(0)
+    await expect(page.locator("#runbook-block-a_note .block-corner")).toHaveCount(0)
 
     // Each type's box has its own background, from the view's Tailwind classes.
     const backgrounds = await Promise.all(
@@ -221,7 +221,8 @@ test.describe("Admonition in the window", () => {
   }) => {
     const { page } = await launch({ args: [testdata("misconfigured")] })
     const noType = page.locator("#runbook-block-no_type")
-    await expect(noType.locator(".block-header")).toContainText("<Admonition>")
+    // Its tag names the frame, as the header shows no tag, as today's.
+    await expect(noType).toHaveAttribute("aria-label", "<Admonition> block")
     await expect(noType.getByLabel("Configuration errors", { exact: true })).toHaveText(
       "Line 6: <Admonition> needs the `type` prop.",
     )

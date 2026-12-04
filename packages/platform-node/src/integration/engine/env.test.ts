@@ -157,7 +157,7 @@ describe("what a real script writes", () => {
       { PATH: "/usr/bin:/bin" },
       (rb) =>
         Effect.gen(function* () {
-          expect(yield* rb.run("warns")).toEqual({ _tag: "Done", outcome: "warning" })
+          expect(yield* rb.run("warns")).toEqual({ _tag: "Done", outcome: "warning", exitCode: 2 })
           expect(yield* rb.run("after")).toEqual(done)
           expect(rb.printedBy("after")).toEqual([base64("1")])
         }),

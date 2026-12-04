@@ -38,6 +38,22 @@ export const MachineEffect = Schema.Literals([
 export type MachineEffect = typeof MachineEffect.Type
 
 /**
+ * The picture a task draws while it hasn't run (`TaskBlock.icon`): a
+ * terminal, a question mark, a git branch, a pull request, a flag, a
+ * package. A closed set: the window draws each, and one it has no picture
+ * for fails its typecheck.
+ */
+export const TaskIcon = Schema.Literals([
+  "terminal",
+  "question",
+  "branch",
+  "pull-request",
+  "flag",
+  "package",
+])
+export type TaskIcon = typeof TaskIcon.Type
+
+/**
  * A task's own words for its run, where "Run" doesn't say what it does:
  * Check's "Check". The frame draws `run` on its run button and `running` as
  * its status while a run goes, in place of its own "Run" and "Running".
@@ -759,8 +775,18 @@ export type TaskEvent<K extends string, F = never> =
       readonly path: string
       readonly change: "created" | "modified" | "deleted"
     }
-  /** The run ends as a warning (exit 2): outputs are still published and later blocks still run. */
+  /**
+   * The run ends as a warning: outputs are still published and later
+   * blocks still run. `message` says why, which the engine adds to the log.
+   */
   | { readonly _tag: "Warning"; readonly message: string }
+  /**
+   * The run ends as a warning by its script's exit code (2), as `Warning`
+   * does. The engine keeps the code on the block's status (`Done.exitCode`),
+   * whose status line says what it means, and adds nothing to the log, which
+   * holds only what the script printed.
+   */
+  | { readonly _tag: "ExitWarning"; readonly exitCode: number }
   /**
    * What the run found, for its block's view (`TaskBlock.findings`). A
    * later one replaces it. The engine holds the latest until the run ends,
@@ -796,10 +822,7 @@ export const endWithExitCode = (exitCode: number): Stream.Stream<TaskEvent<never
     case 0:
       return Stream.empty
     case WARNING_EXIT_CODE:
-      return Stream.make({
-        _tag: "Warning",
-        message: `The script exited with code ${WARNING_EXIT_CODE}, a warning: its outputs are kept, and the blocks after it can run.`,
-      })
+      return Stream.make({ _tag: "ExitWarning", exitCode: WARNING_EXIT_CODE })
     default:
       return Stream.fail(
         new TaskFailed({ message: `The script exited with code ${exitCode}.`, exitCode }),
@@ -1138,6 +1161,13 @@ export interface TaskBlock<
   readonly class: "task"
   readonly provides: readonly ["run", ...ReadonlyArray<TaskCapability>]
   readonly effects: ReadonlyArray<MachineEffect>
+  /**
+   * The picture the window draws in the task's left column while it hasn't
+   * run; a spinner, a tick, a warning or a cross takes its place once it
+   * has. An alias has its block's. Absent: the task has no such column, as
+   * a block that only writes files has none.
+   */
+  readonly icon?: TaskIcon
   readonly outputs: (p: P) => OutputDecls<K>
   /** As a form block's: read when the runbook opens, before trust. */
   readonly fields?: (p: P, files: RunbookTexts) => Effect.Effect<FormSpec, PropErrors>

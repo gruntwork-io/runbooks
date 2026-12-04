@@ -966,6 +966,26 @@ describe("a task's log's View Logs bar", () => {
       { running: true },
     ))
 
+  it("is there before any run, as today's, closed, and opened says there are no logs yet", async () => {
+    render(
+      <LogView
+        block={BLOCK}
+        page={undefined}
+        status={Schema.decodeUnknownSync(BlockView.fields.status)({ _tag: "Idle" })}
+        runbook={RUNBOOK}
+      />,
+    )
+    expect(expanded()).toBe("false")
+    expect(bar().hasAttribute("aria-controls")).toBe(false)
+    expect(screen.queryByText("No logs yet.")).toBeNull()
+    await userEvent.setup().click(bar())
+    expect(expanded()).toBe("true")
+    const controls = bar().getAttribute("aria-controls")
+    expect(document.getElementById(controls!)?.textContent).toBe("No logs yet.")
+    // No tools: nothing to search, copy or maximize.
+    expect(screen.getAllByRole("button")).toEqual([bar()])
+  })
+
   it("says a run that wrote nothing wrote nothing", () =>
     withLog([], async () => {
       expect(expanded()).toBe("true")

@@ -324,7 +324,8 @@ async function take(page: Page, step: Step) {
     case "blocked":
       if (kind !== "task" && kind !== "form") break
       await expect(frame.locator(".block-blockers")).toBeVisible()
-      await expect(frame.getByRole("button", { name: action, exact: true })).toHaveCount(0)
+      // Drawn, as today's, and off.
+      await expect(frame.getByRole("button", { name: action, exact: true })).toBeDisabled()
       return
     case "success":
     case "fail": {
@@ -356,10 +357,9 @@ async function take(page: Page, step: Step) {
       }
       if (kind === "form" && step.expect === "fail") {
         // As the CLI does: a form with a required field empty or invalid is not submitted, and
-        // fails saying it needs input. The window offers no Submit, and names the fields by label.
+        // fails saying it needs input. The window's Submit is off.
         await expect(frame).toHaveAttribute("data-status", "NeedsInput")
-        await expect(frame.locator(".block-status")).toHaveText(/^Needs input: \S/)
-        await expect(frame.getByRole("button", { name: action, exact: true })).toHaveCount(0)
+        await expect(frame.getByRole("button", { name: action, exact: true })).toBeDisabled()
         return
       }
       if (kind !== "task" && kind !== "form") break

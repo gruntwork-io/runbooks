@@ -364,37 +364,56 @@
   }
 
   /*
-   * The header: the title at the left, in today's muted bold, and at the
-   * right, where today's ID label sits, the step mark, the tag and the id.
+   * The header: the title, in today's muted bold, clear of the corner. At
+   * the card's top right, as today's (ScriptBlock.tsx, BoilerplateInputsForm.tsx),
+   * the id badge (blockIdBadge.tsx) and the fold button beside it.
    */
   .block-header {
-    @apply mb-2 flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1;
+    @apply mr-10 mb-2 flex min-h-6 items-center;
+  }
+  /*
+   * With no title it holds at most the icon, drawn in its column: it takes
+   * no room. A task's or a sign-in's first row is then a full-width box (a
+   * script, its variables), which keeps clear of the corner, as today's
+   * does (ScriptBlock.tsx's `clearIdLabel`); a form's first row is a
+   * field's short label.
+   */
+  .block-header:not(:has(> .block-title)) {
+    @apply mb-0 min-h-0;
+  }
+  .block:not([data-class="form"]):has(> .block-corner > .block-id):not(
+      :has(> .block-header > .block-title)
+    ) {
+    @apply pr-16;
   }
   .block-title {
-    @apply order-1 min-w-0 flex-1 font-bold text-muted-foreground;
+    @apply min-w-0 flex-1 font-bold text-muted-foreground;
   }
-  .block-step {
-    @apply order-2 ml-auto text-sm text-muted-foreground;
+  .block-corner {
+    @apply absolute top-3 right-3 z-20 flex items-center gap-1;
   }
-  .block-step[data-done="true"] {
+  .block[data-class="form"] > .block-corner {
+    @apply top-2;
+  }
+  /* Today's BlockIdLabel, its large size: opaque while open, as it opens over the header. */
+  .block-id {
+    @apply relative flex w-fit cursor-pointer items-center gap-1.5 rounded bg-accent/50 px-1.5 py-0.5 font-mono text-xs whitespace-nowrap text-muted-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50;
+  }
+  .block-id[data-open="true"] {
+    @apply bg-popover shadow-sm ring-1 ring-border;
+  }
+  .block-id > svg {
+    @apply size-3.5 shrink-0;
+  }
+  .block-id > .block-id-copied {
     @apply text-success;
   }
-  .block .block-tag,
-  .block-id {
-    @apply order-3 rounded bg-accent/50 px-1.5 py-0.5 font-mono text-xs whitespace-nowrap text-muted-foreground;
-  }
-  .block .block-tag {
-    @apply ml-auto;
-  }
-  .block-step ~ .block-tag {
-    @apply ml-0;
-  }
-  .block-id {
-    @apply order-4;
+  .block-id-text {
+    @apply max-w-96 min-w-0 truncate font-medium text-popover-foreground;
   }
   /* Today's fold button (AutoCollapse.tsx). */
   .block-fold {
-    @apply order-5 cursor-pointer rounded px-1 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50;
+    @apply cursor-pointer rounded px-1 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50;
   }
   .block[data-folded="true"] > .block-header {
     @apply mb-0;
@@ -537,6 +556,10 @@
   .block .block-blockers ul {
     @apply m-0 list-none p-0;
   }
+  /* Today's hint under "Waiting for input values" (UnmetDependenciesWarning.tsx). */
+  .block .block-blockers p.block-blockers-hint {
+    @apply text-xs font-normal;
+  }
   .block-link {
     @apply rounded bg-warning-muted px-1 font-mono text-xs;
   }
@@ -571,6 +594,25 @@
   /* A run's log, as today's ViewLogs.tsx draws it: light text on a dark box, whatever the theme, stderr as stdout. */
   .block .block-log {
     @apply m-0 max-h-64 overflow-auto rounded-sm border border-border bg-gray-900 p-3 font-mono text-xs whitespace-pre-wrap text-gray-100;
+  }
+  /*
+   * The foot (frame.tsx's Foot), as today's ScriptBlock.tsx draws it: its
+   * bars span the card, under the icon column too, and the column's rule
+   * stops above them. The rule is the card's to its bottom padding, so the
+   * foot covers it with the card's own tint: its gap above is its padding,
+   * not a margin, which would leave the rule showing.
+   */
+  .block-foot {
+    @apply relative flex flex-col gap-2 bg-inherit pt-4;
+  }
+  .block-foot:empty {
+    @apply hidden;
+  }
+  .block:has(> .block-header > .block-icon) > .block-foot {
+    margin-left: calc(-3rem - 1px);
+  }
+  .block-foot > .source-view {
+    @apply mt-0;
   }
   /* A run's log under its View Logs bar (logs/logView.tsx), as today's ViewLogs.tsx: one bordered box. */
   .block .block-logs {
@@ -869,8 +911,12 @@
   .source-view-head {
     @apply flex flex-wrap items-center gap-2 px-3 py-2 text-sm transition-colors hover:bg-accent;
   }
+  /* Today's bar (ViewSourceCode.tsx): the toggle spans it, a chevron and a file before its words, as View Logs. */
   .source-view-head button {
-    @apply cursor-pointer text-foreground;
+    @apply flex min-h-6 flex-1 cursor-pointer items-center gap-2 text-left text-foreground;
+  }
+  .source-view-head button > svg {
+    @apply size-4 shrink-0 text-muted-foreground;
   }
   .source-view-path,
   .source-view-note,
@@ -952,17 +998,15 @@
   .next-run-too-large {
     @apply mt-0.5 block font-sans text-destructive;
   }
-  .block .next-run-facts {
-    @apply m-0 mb-2 flex flex-wrap items-center gap-x-1 gap-y-1 p-0 text-xs text-muted-foreground;
-  }
-  .block .next-run-facts dt {
-    @apply m-0 p-0 font-semibold not-italic;
-  }
-  .block .next-run-facts dd {
-    @apply m-0 mr-2 p-0 font-mono;
-  }
   .block .next-run-code {
     @apply m-0 max-h-64 overflow-auto rounded bg-gray-900 p-3 font-mono text-xs text-gray-100;
+  }
+  /* A next run's file facts above the buttons (sourceView.tsx's ScriptFacts), as today's metadata line: flush, its values plain. */
+  .block .next-run-script .source-view-facts {
+    @apply mb-1 px-0 pb-0;
+  }
+  .block .next-run-script .source-view-facts code {
+    @apply bg-transparent p-0 font-mono text-xs;
   }
   .block .next-run-code > code {
     @apply bg-transparent p-0 whitespace-pre-wrap wrap-anywhere;

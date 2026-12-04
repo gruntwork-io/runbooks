@@ -92,7 +92,7 @@ test.describe("AwsAuth in the window", () => {
 
     // The deploy waits for the sign-in.
     const deploy = blockOf(page, "deploy")
-    await expect(deploy.getByRole("button", { name: "Run" })).toHaveCount(0)
+    await expect(deploy.getByRole("button", { name: "Run" })).toBeDisabled()
 
     // Authenticate is off until the key and its secret are both typed.
     const authenticate = keys.getByRole("button", { name: "Authenticate" })
@@ -214,7 +214,7 @@ test.describe("AwsAuth in the window", () => {
     ).toBeVisible()
     await expect(cardOf(page, "aws")).toContainText(["arn:aws:iam::111111111111:user/fake-dev"])
     // Until it is confirmed, no block gets it.
-    await expect(blockOf(page, "deploy").getByRole("button", { name: "Run" })).toHaveCount(0)
+    await expect(blockOf(page, "deploy").getByRole("button", { name: "Run" })).toBeDisabled()
     // prod pins the account and role the login reaches: it needs no confirmation.
     await expect(blockOf(page, "prod").getByText("Signed in.")).toBeVisible()
 

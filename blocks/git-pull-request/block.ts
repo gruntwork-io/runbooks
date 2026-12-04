@@ -258,6 +258,7 @@ export const gitPullRequest = defineTask({
   runbookFiles: () => [],
   provides: ["run"],
   effects: ["process", "network", "repository", "push"],
+  icon: "pull-request",
   outputs: () => OUTPUTS,
   fields: (p) => Effect.succeed(formOf(p)),
   run: runPullRequest,

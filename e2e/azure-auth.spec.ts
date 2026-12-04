@@ -89,7 +89,7 @@ test.describe("AzureAuth in the window", () => {
 
     // The deploy waits for the sign-in.
     const deploy = blockOf(page, "deploy")
-    await expect(deploy.getByRole("button", { name: "Run" })).toHaveCount(0)
+    await expect(deploy.getByRole("button", { name: "Run" })).toBeDisabled()
 
     // A secret the fake knows no login for: the alert says the engine's lastError.
     await sp.getByLabel(/^Client ID/).fill(CLIENT_ID)

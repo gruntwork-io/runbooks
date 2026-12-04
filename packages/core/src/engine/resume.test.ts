@@ -24,6 +24,7 @@ import { TestClock } from "effect/testing"
 import {
   BlockId,
   defineTask,
+  endWithExitCode,
   TaskCancelled,
   type TaskError,
   type TaskEvent,
@@ -107,6 +108,7 @@ const SCRIPTS: Readonly<Record<string, Stream.Stream<TaskEvent<string>, TaskErro
   wide: Stream.fromIterable(["a", "b", "c", "d", "e"].map((c) => line(c.repeat(16_384)))),
   hang: Stream.never,
   warns: Stream.make({ _tag: "Warning", message: "one service is still starting" }),
+  exits2: Stream.concat(Stream.make(line("starting")), endWithExitCode(2)),
   writes: Stream.make(
     { _tag: "File", path: "/work/out/main.tf", change: "created" },
     { _tag: "File", path: "/work/out/old.tf", change: "deleted" },
@@ -3398,6 +3400,27 @@ describe("a finished session", () => {
     expect(again.view.resumed?.problems).toEqual([])
     expect(again.view.previousFinished).toBeUndefined()
     expect(again.done.status).toEqual({ _tag: "Done", outcome: "warning" })
+  })
+
+  it("keeps the exit code that made a run a warning, which the window explains", async () => {
+    const on = machine('<Wrap id="done" command="exits2" />')
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("done")
+      }),
+    )
+    const again = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        return yield* rb.block("done")
+      }),
+    )
+    expect(again.status).toEqual({ _tag: "Done", outcome: "warning", exitCode: 2 })
+    expect(again.log?.lines.map(({ text }) => text)).toEqual(["starting"])
   })
 })
 

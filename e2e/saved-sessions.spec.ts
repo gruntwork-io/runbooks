@@ -36,13 +36,13 @@ test.describe("Saved sessions", () => {
     const typed = first.page.locator("#runbook-block-config")
     await typed.getByRole("textbox", { name: "Name" }).fill("web")
     // Ready once the engine has the required Name, which it saves as it takes it.
-    await expect(typed.locator(".block-status")).toHaveText("Ready")
+    await expect(typed).toHaveAttribute("data-status", "Idle")
     await first.app.close()
 
     const { page } = await launch({ args: [RUNBOOK], env: INSECURE_KEY })
     const config = page.locator("#runbook-block-config")
     await expect(config.getByRole("textbox", { name: "Name" })).toHaveValue("web")
-    await expect(config.locator(".block-status")).toHaveText("Ready")
+    await expect(config).toHaveAttribute("data-status", "Idle")
     // Trusted, as it was left: no prompt.
     await expect(page.getByRole("region", { name: "Trust this runbook" })).toHaveCount(0)
   })

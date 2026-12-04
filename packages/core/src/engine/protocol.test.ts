@@ -1337,6 +1337,56 @@ describe("engine protocol", () => {
     )
   })
 
+  it("carries the picture a task's block names through JSON, configured or not, on a task only", () => {
+    const json = Schema.toCodecJson(DocumentBlock)
+    const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }
+    const shell = {
+      _tag: "Configured",
+      index: 0,
+      tag: "Shell",
+      block: "Shell",
+      class: "task",
+      id: "setup",
+      span,
+      icon: "terminal",
+      step: true,
+      effects: ["process"],
+    }
+    const broken = {
+      _tag: "Misconfigured",
+      index: 1,
+      tag: "Shell",
+      block: "Shell",
+      class: "task",
+      span,
+      icon: "terminal",
+      errors: [
+        {
+          _tag: "ConfigError",
+          code: "badProp",
+          message: "<Shell> needs the `command` prop.",
+          location: { file: "/rb/runbook.mdx", span },
+        },
+      ],
+    }
+    for (const block of [shell, broken]) {
+      const wire = JSON.parse(
+        JSON.stringify(Schema.encodeSync(json)(Schema.decodeUnknownSync(json)(block))),
+      )
+      expect(wire).toEqual(block)
+    }
+    for (const kind of ["form", "credential", "display"])
+      expect(() =>
+        Schema.decodeUnknownSync(json)({ ...shell, class: kind, effects: [], step: false }),
+      ).toThrow(/Expected an icon on a task only/)
+    expect(() => Schema.decodeUnknownSync(json)({ ...broken, class: "form" })).toThrow(
+      /Expected an icon on a task only/,
+    )
+    expect(() => Schema.decodeUnknownSync(json)({ ...shell, icon: "rocket" })).toThrow(
+      /at \["icon"\]/,
+    )
+  })
+
   it("carries which props are a task's messages through JSON, on a task only", () => {
     const json = Schema.toCodecJson(DocumentBlock)
     const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }
@@ -1673,6 +1723,36 @@ describe("engine protocol", () => {
       )
     const { nestedIn: _, ...placed } = wire
     expect(Schema.decodeUnknownSync(json)({ ...placed, step: true })).not.toHaveProperty("nestedIn")
+  })
+
+  it("carries a block's id as written only beside an id it differs from, configured or not", () => {
+    const json = Schema.toCodecJson(DocumentBlock)
+    const span = { start: { line: 4, column: 1 }, end: { line: 9, column: 10 } }
+    const placed = { index: 0, tag: "Run", block: "Run", class: "task", span }
+    const configured = { ...placed, _tag: "Configured", step: true, effects: [] }
+    const misconfigured = {
+      ...placed,
+      _tag: "Misconfigured",
+      errors: [
+        {
+          _tag: "ConfigError",
+          code: "badProp",
+          message: "<Run> needs the `command` prop.",
+          location: { file: "/rb/runbook.mdx", span },
+        },
+      ],
+    }
+    for (const block of [configured, misconfigured]) {
+      const written = { ...block, id: "check_git", idAsWritten: "check-git" }
+      expect(Schema.decodeUnknownSync(json)(written)).toMatchObject({ idAsWritten: "check-git" })
+      for (const refused of [
+        { ...block, idAsWritten: "check-git" },
+        { ...block, id: "check_git", idAsWritten: "check_git" },
+      ])
+        expect(() => Schema.decodeUnknownSync(json)(refused)).toThrow(
+          "Expected idAsWritten only beside an id it differs from",
+        )
+    }
   })
 
   it("answers a form's submit with no run to follow", () => {
