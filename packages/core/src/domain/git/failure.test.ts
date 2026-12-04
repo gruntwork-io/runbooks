@@ -23,9 +23,9 @@ const LACKING_BLOB = [
  * What git said, with where it came from, and the failure it reads as. "git
  * 2.54" rows are git 2.54.0 (Apple Git-157) with OpenSSH on macOS, run by
  * hand with GIT_TERMINAL_PROMPT=0, LC_ALL=C and no config, the http ones
- * against a local server answering every request with the status named;
- * "golang" rows are the Go CLI's isAuthError table (beta-v0.9.0
- * cmd/remote_open_test.go TestIsAuthError), kept where git prints them.
+ * against a local server answering every request with the status named
+ * (or, where it says so, only the pack request). Other rows name the
+ * program that printed them, through git.
  */
 const SAID: ReadonlyArray<readonly [source: string, stderr: string, kind: GitFailure["kind"]]> = [
   [
@@ -86,8 +86,8 @@ const SAID: ReadonlyArray<readonly [source: string, stderr: string, kind: GitFai
     "unreachable",
   ],
   [
-    "golang, a DNS failure for a repository named with 401",
-    "fatal: unable to access 'https://github.com/acme/svc-4013.git/': Could not resolve host: github.com",
+    "git 2.54, ls-remote of an unknown host, its repository named with 401",
+    "fatal: unable to access 'https://runbooks-probe.invalid/acme/svc-4013.git/': Could not resolve host: runbooks-probe.invalid",
     "unreachable",
   ],
   [
@@ -120,20 +120,21 @@ const SAID: ReadonlyArray<readonly [source: string, stderr: string, kind: GitFai
     "remote: no\nfatal: unable to access 'http://127.0.0.1:58324/o/r/': The requested URL returned error: 403",
     "authenticationRefused",
   ],
-  ["golang", "fatal: Authentication failed for 'https://...'", "authenticationRefused"],
-  ["golang", "fatal: could not read from remote repository", "authenticationRefused"],
   [
-    "golang",
-    "fatal: unable to access 'https://...': The requested URL returned error: 401",
+    "git 2.54, ls-remote ssh://git@127.0.0.1:<port>/o/r, the server closing the connection at once",
+    ["Connection closed by 127.0.0.1 port 55427", ...ACCESS_RIGHTS].join("\n"),
     "authenticationRefused",
   ],
-  ["golang", "remote: Invalid credentials", "authenticationRefused"],
   [
-    "golang",
-    "error: RPC failed; HTTP 403 curl 22 The requested URL returned error: 403",
+    "git 2.54, clone of http://127.0.0.1:<port>/o/r, refs listed and the pack request answered 403",
+    "Cloning into '/tmp/rows-YRDqgf/c-post403'...\nerror: RPC failed; HTTP 403 curl 22 The requested URL returned error: 403\nfatal: the remote end hung up unexpectedly",
     "authenticationRefused",
   ],
-  ["golang", "git@github.com: Permission denied (publickey,password).", "authenticationRefused"],
+  [
+    "git 2.54 with OpenSSH 10.3, ls-remote git@github.com:o/r.git with no key offered",
+    ["git@github.com: Permission denied (publickey).", ...ACCESS_RIGHTS].join("\n"),
+    "authenticationRefused",
+  ],
   [
     "git 2.54, ls-remote http://127.0.0.1:<port>/o/r, answered 404",
     "remote: no\nfatal: repository 'http://127.0.0.1:58323/o/r/' not found",
@@ -152,7 +153,6 @@ const SAID: ReadonlyArray<readonly [source: string, stderr: string, kind: GitFai
     "fatal: repository '/tmp/lines-tPYfOe/nothing' does not exist",
     "repositoryNotFound",
   ],
-  ["golang", "remote: Repository not found.", "repositoryNotFound"],
   [
     "GitHub over https, a repository the token can't see",
     "remote: Repository not found.\nfatal: repository 'https://github.com/o/r.git/' not found",
@@ -179,11 +179,6 @@ const SAID: ReadonlyArray<readonly [source: string, stderr: string, kind: GitFai
     "objectsMissing",
   ],
   [
-    "golang, 403 in the progress counters, not an HTTP status",
-    "Cloning into '/tmp/runbooks-remote-ab403c/repo'...\nReceiving objects:  89% (403/452)\nfatal: early EOF",
-    "objectsMissing",
-  ],
-  [
     "git's fetch-pack.c when index-pack fails, as remoteRunbook.test.ts feeds it",
     "fatal: index-pack failed",
     "objectsMissing",
@@ -198,12 +193,15 @@ const SAID: ReadonlyArray<readonly [source: string, stderr: string, kind: GitFai
     "Cloning into '/tmp/lines-tPYfOe/c3'...\nfatal: Remote branch nope not found in upstream origin",
     "other",
   ],
-  ["golang, nothing said", "", "other"],
-  ["golang", "fatal: not a git repository", "other"],
-  ["golang", "fatal: unable to find a suitable file for index pack", "other"],
+  ["nothing on standard error, as from a git a signal ended", "", "other"],
   [
-    "golang, a file system's permission error, not ssh's",
-    "fatal: could not create work tree dir '/tmp/x/repo': Permission denied",
+    "git 2.54, rev-parse outside any repository",
+    "fatal: not a git repository (or any of the parent directories): .git",
+    "other",
+  ],
+  [
+    "git 2.54, clone into a folder it may not write: the file system's permission error, not ssh's",
+    "fatal: could not create work tree dir '/tmp/rows-YRDqgf/ro/repo': Permission denied",
     "other",
   ],
 ]

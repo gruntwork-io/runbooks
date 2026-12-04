@@ -130,9 +130,8 @@ const READERS: ReadonlyArray<Reader> = [
     /^fatal: could not read (?:username|password) for '/,
     // ssh: `<user>@<host>: Permission denied (<methods>).`
     /^\S+: permission denied \([^\s)]+\)\.?$/,
-    /^remote: invalid credentials$/,
   ),
-  curl({ kind: "authenticationRefused" }, /^the requested url returned error: 40[13]$/),
+  curl({ kind: "authenticationRefused" }, /^the requested url returned error: 403$/),
   shaped(
     { kind: "repositoryNotFound" },
     /^fatal: repository '.*' (?:not found|does not exist)$/,
