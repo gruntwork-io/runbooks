@@ -842,9 +842,9 @@ describe("GitClone's form", () => {
       ["localPath", "infra-live", "Additional Settings"],
       ["adoptCheckout", undefined, "Additional Settings"],
     ])
-    expect(view.fields?.[0]?.optionLabels).toEqual({
-      clone: "Clone from remote",
-      local: "Use local checkout",
+    expect(view.fields?.[0]).toMatchObject({
+      options: ["clone", "local"],
+      optionLabels: { clone: "Clone from remote", local: "Use local checkout" },
     })
     expect(view.sections).toEqual([{ name: "Additional Settings", collapsed: true }])
     expect(view.status).toEqual({ _tag: "Idle" })

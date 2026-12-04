@@ -135,7 +135,7 @@ const formOf = (p: DirPickerProps): FormSpec => ({
       description: `The folder, relative to ${rootOf(p)}, such as \`production/us-east-1\`.`,
       required: true,
       validations: [
-        { kind: "regex", message: RELATIVE_PATH_MESSAGE, args: [RELATIVE_NO_UP_PATTERN] },
+        { kind: "regex", message: RELATIVE_PATH_MESSAGE, pattern: RELATIVE_NO_UP_PATTERN },
       ],
       sensitive: false,
       locked: false,

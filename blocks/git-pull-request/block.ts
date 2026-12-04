@@ -25,7 +25,7 @@ import {
   type Instruction,
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
-import type { Field, FormSpec } from "@runbooks/blocks-core/form"
+import type { FormSpec } from "@runbooks/blocks-core/form"
 import { isTemplateString } from "@runbooks/core/domain/boilerplate/templateString"
 import { namedWord, shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { branchProblem } from "./branch.ts"
@@ -118,16 +118,15 @@ export const GitPullRequestProps = Schema.Struct({
 )
 export type GitPullRequestProps = typeof GitPullRequestProps.Type
 
-const field = (name: string, description: string, more: Partial<Field>): Field => ({
+/** What each field has unless it says otherwise. */
+const field = (name: string, description: string) => ({
   name,
-  type: "string",
   description,
   required: false,
   validations: [],
   sensitive: false,
   locked: false,
   hidden: false,
-  ...more,
 })
 
 /** `start` as a field's default, when it holds text. */
@@ -140,38 +139,60 @@ export const formOf = (p: GitPullRequestProps): FormSpec => {
   const labels = (p.prefilledPullRequestLabels ?? []).filter((label) => label.trim() !== "")
   return {
     fields: [
-      field(names.title, `The ${noun.lower}'s title.`, {
+      {
+        ...field(names.title, `The ${noun.lower}'s title.`),
+        type: "string",
         required: true,
         ...startingWith(p.prefilledPullRequestTitle),
-      }),
-      field(names.description, `The ${noun.lower}'s description, in markdown.`, {
+      },
+      {
+        ...field(names.description, `The ${noun.lower}'s description, in markdown.`),
+        type: "string",
         multiline: true,
         ...startingWith(p.prefilledPullRequestDescription),
-      }),
-      field(
-        names.labels,
-        `Labels to apply to the ${noun.lower}. They must already exist in the repository.`,
-        { type: "list", ...(labels.length > 0 ? { default: labels } : {}) },
-      ),
-      field(
-        names.branchName,
-        `The new branch the changes are committed to and pushed, before the ${noun.lower} is opened from it. Empty: \`runbook/<the time, in seconds>\`.`,
-        { section: COMMIT_SECTION, ...startingWith(p.prefilledBranchName) },
-      ),
-      field(names.commitMessage, `The message of the commit. Empty: "${DEFAULT_COMMIT_MESSAGE}".`, {
+      },
+      {
+        ...field(
+          names.labels,
+          `Labels to apply to the ${noun.lower}. They must already exist in the repository.`,
+        ),
+        type: "list",
+        ...(labels.length > 0 ? { default: labels } : {}),
+      },
+      {
+        ...field(
+          names.branchName,
+          `The new branch the changes are committed to and pushed, before the ${noun.lower} is opened from it. Empty: \`runbook/<the time, in seconds>\`.`,
+        ),
+        type: "string",
+        section: COMMIT_SECTION,
+        ...startingWith(p.prefilledBranchName),
+      },
+      {
+        ...field(
+          names.commitMessage,
+          `The message of the commit. Empty: "${DEFAULT_COMMIT_MESSAGE}".`,
+        ),
+        type: "string",
         section: COMMIT_SECTION,
         ...startingWith(p.prefilledCommitMessage),
-      }),
-      field(
-        names.baseBranch,
-        `The branch the ${noun.lower} asks to merge into. Empty: the branch the repository's block checked out.`,
-        { section: COMMIT_SECTION },
-      ),
-      field(
-        names.replaceExistingBranch,
-        "Delete a local branch of the same name, if there is one and it is merged, before making the branch.",
-        { type: "bool", section: COMMIT_SECTION },
-      ),
+      },
+      {
+        ...field(
+          names.baseBranch,
+          `The branch the ${noun.lower} asks to merge into. Empty: the branch the repository's block checked out.`,
+        ),
+        type: "string",
+        section: COMMIT_SECTION,
+      },
+      {
+        ...field(
+          names.replaceExistingBranch,
+          "Delete a local branch of the same name, if there is one and it is merged, before making the branch.",
+        ),
+        type: "bool",
+        section: COMMIT_SECTION,
+      },
     ],
     sections: [{ name: COMMIT_SECTION, collapsed: true }],
   }

@@ -651,8 +651,10 @@ describe("Inputs", () => {
         ])
         yield* s.run("list_regions")
         const listed = yield* region()
-        expect(listed?.options).toEqual(["eastus", "westus2"])
-        expect(listed?.optionLabels).toEqual({ eastus: "East US", westus2: "westus2" })
+        expect(listed).toMatchObject({
+          options: ["eastus", "westus2"],
+          optionLabels: { eastus: "East US", westus2: "westus2" },
+        })
         expect(yield* s.status("config")).toEqual({ _tag: "Idle" })
         yield* s.set("config", { Region: "mars" })
         expect((yield* region())?.error).toBe("Expected one of: eastus, westus2.")
