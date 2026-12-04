@@ -324,19 +324,24 @@ const git = (...args: ReadonlyArray<string>) =>
 /**
  * Runs `command` from the root, with `env` on top of this process's
  * environment, its output to this process's, and says whether it exited 0.
+ * Once `signal` aborts, it stops the command, or runs none.
  */
-function step(
+async function step(
   name: string,
   command: ReadonlyArray<string>,
+  signal: AbortSignal,
   env: Readonly<Record<string, string>> = {},
-): boolean {
+): Promise<boolean> {
+  if (signal.aborted) return false
   console.log(`== ${name}: ${command.join(" ")}`)
-  const ran = Bun.spawnSync([...command], {
+  const ran = Bun.spawn([...command], {
     cwd: ROOT,
     env: { ...process.env, ...env },
     stdout: "inherit",
     stderr: "inherit",
+    signal,
   })
+  await ran.exited
   console.log(`== ${name}: exit ${ran.exitCode ?? ran.signalCode}`)
   return ran.exitCode === 0
 }
@@ -369,7 +374,11 @@ export const cliPassed = (ran: boolean, verdict: Verdict): boolean =>
   ran && verdictPassed(verdict) && verdict.passed > 0
 
 /** Runs the toys' fixtures through `runbooks test`, and says whether each test case passed. */
-function throughTheCli(fixtures: ReadonlyArray<string>, work: string): boolean {
+async function throughTheCli(
+  fixtures: ReadonlyArray<string>,
+  work: string,
+  signal: AbortSignal,
+): Promise<boolean> {
   const reportFile = path.join(work, "report.json")
   const folders = fixtures.map((fixture) => path.join(ROOT, fixture))
   const command = [
@@ -382,7 +391,7 @@ function throughTheCli(fixtures: ReadonlyArray<string>, work: string): boolean {
     reportFile,
     ...folders,
   ]
-  const ran = step("runbooks test", command)
+  const ran = await step("runbooks test", command, signal)
   if (!existsSync(reportFile)) return false
   const report = Schema.decodeUnknownSync(Schema.fromJsonString(TestReport))(
     readFileSync(reportFile, "utf8"),
@@ -401,23 +410,28 @@ function throughTheCli(fixtures: ReadonlyArray<string>, work: string): boolean {
  * says whether each one's test passed. A block's folder is its tag in
  * kebab case (blocks/index.test.ts), so it holds nothing a pattern reads.
  */
-function throughMcp(
+async function throughMcp(
   fixtures: ReadonlyArray<string>,
   folders: ReadonlyArray<string>,
   work: string,
-): boolean {
+  signal: AbortSignal,
+): Promise<boolean> {
   const junit = path.join(work, "mcp.xml")
-  const ran = step("runbooks mcp", [
-    process.execPath,
-    "test",
-    "--timeout",
-    "120000",
-    "baseline/step3Fixtures.test.ts",
-    "--test-name-pattern",
-    folders.join("|"),
-    "--reporter=junit",
-    `--reporter-outfile=${junit}`,
-  ])
+  const ran = await step(
+    "runbooks mcp",
+    [
+      process.execPath,
+      "test",
+      "--timeout",
+      "120000",
+      "baseline/step3Fixtures.test.ts",
+      "--test-name-pattern",
+      folders.join("|"),
+      "--reporter=junit",
+      `--reporter-outfile=${junit}`,
+    ],
+    signal,
+  )
   const passed = existsSync(junit) ? passedIn(readFileSync(junit, "utf8"), fixtures) : []
   for (const fixture of fixtures)
     console.log(`${passed.includes(fixture) ? "PASS" : "FAIL"} ${fixture} through runbooks mcp`)
@@ -429,13 +443,14 @@ function throughMcp(
  * in app-out/, with the registry's own test, and says whether each
  * fixture's tests passed.
  */
-function inTheWindow(
+async function inTheWindow(
   fixtures: ReadonlyArray<string>,
   folders: ReadonlyArray<string>,
   work: string,
-): boolean {
+  signal: AbortSignal,
+): Promise<boolean> {
   const report = path.join(work, "window.json")
-  const ran = step(
+  const ran = await step(
     "window",
     [
       "bunx",
@@ -450,6 +465,7 @@ function inTheWindow(
       [...folders, "drives each block's fixtures"].join("|"),
       "--reporter=list,json",
     ],
+    signal,
     { PLAYWRIGHT_JSON_OUTPUT_FILE: report },
   )
   const faults = existsSync(report)
@@ -658,13 +674,29 @@ export function putToysIn(root: string, toys: ReadonlyArray<Placed>): string | u
   return undefined
 }
 
-function run(window: boolean): number {
+/** The exit code of a run a SIGINT stopped, as a shell gives a command it stops so. */
+const INTERRUPTED = 130
+
+async function run(window: boolean): Promise<number> {
   const toys = toysIn(TOYS_FOLDER)
   const folders = toys.map(({ folder }) => folder)
   const fixtures = toys.flatMap(({ patch, folder }) =>
     fixturesIn(git("apply", "--numstat", patch).stdout.toString(), folder),
   )
+  // A SIGINT stops the step that runs and runs no more: the toys are then
+  // taken out, as at the end of any run.
+  const interrupt = new AbortController()
+  const { signal } = interrupt
+  const onInterrupt = () => interrupt.abort()
+  process.on("SIGINT", onInterrupt)
   const results: Array<readonly [string, boolean]> = []
+  /** Runs `check` as the step `name`, but once interrupted, and records how it ended, but if interrupted. */
+  const ran = async (name: string, check: () => Promise<boolean>): Promise<boolean> => {
+    if (signal.aborted) return false
+    const passed = await check()
+    if (!signal.aborted) results.push([name, passed])
+    return passed
+  }
   // The toys in the tree: none until all are, as putToysIn takes out those
   // it put in when one can't go in.
   let placed: ReadonlyArray<Toy> = []
@@ -677,19 +709,29 @@ function run(window: boolean): number {
       return 1
     }
     placed = toys
-    work = mkdtempSync(path.join(tmpdir(), "baseline-toy-"))
+    const folder = mkdtempSync(path.join(tmpdir(), "baseline-toy-"))
+    work = folder
     const bun = process.execPath
-    results.push(["typecheck", step("typecheck", [bun, "check"])])
-    results.push(["lint", step("lint", [bun, "run", "lint"])])
-    results.push(["format", step("format", [bun, "run", "fmt:check"])])
-    results.push(["knip", step("knip", [bun, "run", "knip"])])
-    results.push(["unit tests", step("unit tests", [bun, "test", ...UNIT_TESTS])])
-    results.push(["runbooks test", fixtures.length > 0 && throughTheCli(fixtures, work)])
-    results.push(["runbooks mcp", fixtures.length > 0 && throughMcp(fixtures, folders, work)])
+    await ran("typecheck", () => step("typecheck", [bun, "check"], signal))
+    await ran("lint", () => step("lint", [bun, "run", "lint"], signal))
+    await ran("format", () => step("format", [bun, "run", "fmt:check"], signal))
+    await ran("knip", () => step("knip", [bun, "run", "knip"], signal))
+    await ran("unit tests", () => step("unit tests", [bun, "test", ...UNIT_TESTS], signal))
+    await ran(
+      "runbooks test",
+      async () => fixtures.length > 0 && (await throughTheCli(fixtures, folder, signal)),
+    )
+    await ran(
+      "runbooks mcp",
+      async () => fixtures.length > 0 && (await throughMcp(fixtures, folders, folder, signal)),
+    )
     if (window) {
-      const built = step("app build", ["just", "app-build"])
-      results.push(["app build", built])
-      results.push(["window", built && fixtures.length > 0 && inTheWindow(fixtures, folders, work)])
+      const built = await ran("app build", () => step("app build", ["just", "app-build"], signal))
+      await ran(
+        "window",
+        async () =>
+          built && fixtures.length > 0 && (await inTheWindow(fixtures, folders, folder, signal)),
+      )
     }
   } finally {
     const left = [...placed].reverse().flatMap((toy) => takeOutToy(ROOT, toy) ?? [])
@@ -697,6 +739,11 @@ function run(window: boolean): number {
     if (placed.length > 0) results.push(["taken out", left.length === 0])
     if (work !== undefined) rmSync(work, { recursive: true, force: true })
     for (const [name, ok] of results) console.log(`${ok ? "PASS" : "FAIL"} ${name}`)
+    process.off("SIGINT", onInterrupt)
+  }
+  if (signal.aborted) {
+    console.error("Interrupted: the run stopped, and the toys were taken out as above.")
+    return INTERRUPTED
   }
   return results.every(([, ok]) => ok) ? 0 : 1
 }
@@ -704,7 +751,7 @@ function run(window: boolean): number {
 if (import.meta.main) {
   const [command, ...flags] = process.argv.slice(2)
   if (command === "count") process.exitCode = count()
-  else if (command === "run") process.exitCode = run(!flags.includes("--no-window"))
+  else if (command === "run") process.exitCode = await run(!flags.includes("--no-window"))
   else {
     console.error("Usage: bun baseline/gate/toyBlock.ts count | run [--no-window]")
     process.exitCode = 2

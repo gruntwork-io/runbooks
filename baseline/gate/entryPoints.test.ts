@@ -228,13 +228,14 @@ describe("bun baseline/gate/toyBlock.ts run", () => {
   }
 
   // The lint step, the second with the toys in, runs the copy's own `lint`
-  // script, which waits, so the signal comes while a step runs.
+  // script, which waits, so the signal comes while a step runs. It waits
+  // past RUN_WITHIN, so a gate that left the step running would be killed.
   it(
     "takes the toys out and exits 130 on SIGINT while a step runs",
     async () => {
       const root = treeFor(GATE, [...REGISTRY, ...PATCHES])
       write(root, {
-        "package.json": JSON.stringify({ private: true, scripts: { lint: "sleep 10" } }),
+        "package.json": JSON.stringify({ private: true, scripts: { lint: "sleep 60" } }),
       })
       const before = REGISTRY.map((file) => readFileSync(path.join(root, file), "utf8"))
       const gate = Bun.spawn({
