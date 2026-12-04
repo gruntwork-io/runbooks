@@ -112,10 +112,6 @@ export type TaskMessagesOf<P, S extends keyof P & string> = {
   readonly [K in keyof TaskMessages]?: StringPropOf<P> & S
 }
 
-/** The levels a block may use a driver plugin at. Anything beyond `read` makes a task external. */
-export const PluginLevel = Schema.Literals(["read", "create", "update", "delete"])
-export type PluginLevel = typeof PluginLevel.Type
-
 // ---------------------------------------------------------------------------
 // Identifiers and references
 // ---------------------------------------------------------------------------
@@ -344,14 +340,6 @@ export type ChildrenSpec<P> =
   | { readonly kind: "markdown"; readonly ownForm?: false }
   | { readonly kind: "yaml"; readonly prop: keyof P & string }
   | { readonly kind: "fence"; readonly prop: StringPropOf<P> }
-
-/** A driver plugin a form or task uses, and the credential scope it runs under. */
-export interface PluginUse<L extends PluginLevel = PluginLevel> {
-  /** The plugin's registry name. A runbook cannot name a binary of its own. */
-  readonly plugin: string
-  readonly levels: ReadonlyArray<L>
-  readonly credentialScope: string
-}
 
 /** What instruction mode shows instead of running the block. */
 export type InstructionStep =
@@ -1043,8 +1031,7 @@ type CosmeticProps<P> = ReadonlyArray<StringPropOf<P>>
 
 /**
  * Gives the runbook values. Edited by the person; done when submitted and
- * valid. It may not declare a machine effect, and may read a driver plugin
- * only at `read`.
+ * valid. It may not declare a machine effect.
  *
  * Every value it holds is a field, and every output is one of its fields
  * (`FormOutputDecl`), published while it is done. A value that comes from
@@ -1062,9 +1049,6 @@ export interface FormBlock<P, S extends keyof P & string = never> extends BlockB
    * configuration error of the block's.
    */
   readonly fields: (p: P, files: RunbookTexts) => Effect.Effect<FormSpec, PropErrors>
-  readonly plugins: ReadonlyArray<PluginUse<"read">>
-  /** Whether it is a progress step, for a block whose props decide. Absent means yes. */
-  readonly step?: (p: P) => boolean
   readonly shown?: ShownProps<P, S>
   readonly cosmetic?: CosmeticProps<P>
   /**
@@ -1072,14 +1056,7 @@ export interface FormBlock<P, S extends keyof P & string = never> extends BlockB
    * so callable before trust, though the engine lists them only after.
    */
   readonly folders?: (p: P) => FolderPicker
-  /**
-   * Whether its view is sent the values of the forms its `inputsId`
-   * names (`ShownView.values`), for a view that hands them on, as an
-   * Iframe's local page gets them: by field name, a later form's field
-   * winning, a sensitive value as `<redacted>`, and a field that holds
-   * none left out. The engine sends them again as they change. Its props'
-   * alone, so callable before trust. Absent: never sent.
-   */
+  /** As a display block's: whether its view is sent the values of the forms its `inputsId` names. */
   readonly viewValues?: (p: P) => boolean
 }
 
@@ -1285,8 +1262,6 @@ export interface TaskBlock<
     p: P,
     resumed: ResumedRun,
   ) => Effect.Effect<Option.Option<Gone>, never, R>
-  readonly plugins: ReadonlyArray<PluginUse>
-  readonly step?: (p: P) => boolean
   readonly shown?: ShownProps<P, S>
   /** Which of the props it shows are its messages (`TaskMessages`). Absent: none, so the window says its own words. */
   readonly messages?: TaskMessagesOf<P, NoInfer<S>>
@@ -1416,8 +1391,7 @@ export class CredentialError extends Schema.TaggedError<CredentialError>()("Cred
  *   it reads has, an output its block did not give), props its schema
  *   refuses once filled, or a prop that still holds `{{ }}` once filled
  *   (Filling, above), fail it with `PropError`, until what it reads
- *   changes. What its title, its description and the props it shows
- *   (`shown`) read fails nothing.
+ *   changes. What its title and its description read fails nothing.
  * - When the request its props make changes, or something blocks it
  *   again, its lifecycle starts over as a reloaded block's does: its call
  *   stops, its login is withdrawn, and its first detection tries that
@@ -1427,7 +1401,7 @@ export class CredentialError extends Schema.TaggedError<CredentialError>()("Cred
  *   as an agent's run of a task is: the request was made from the form's
  *   starting values.
  */
-export interface CredentialBlock<P, S extends keyof P & string = never> extends BlockBase<P> {
+export interface CredentialBlock<P> extends BlockBase<P> {
   readonly class: "credential"
   readonly provides: readonly ["env", ...ReadonlyArray<"git-credential">]
   /** What signing in may do: open a browser, reach the network, write its state directory. */
@@ -1450,7 +1424,6 @@ export interface CredentialBlock<P, S extends keyof P & string = never> extends 
   readonly request: (p: P) => CredentialRequest
   /** Its props filled, as `request` gets them. */
   readonly instruction: (p: P) => Instruction
-  readonly shown?: ShownProps<P, S>
   readonly cosmetic?: CosmeticProps<P>
   /**
    * The git credential a task that names this block in a `git-credential`
@@ -1536,7 +1509,6 @@ export const BEFORE_TRUST = {
   exclusive: true,
   staysDone: true,
   checkResumed: false,
-  step: true,
   folders: true,
   viewValues: true,
   showWhen: true,
@@ -1578,9 +1550,7 @@ export const defineTask = <
 >(
   block: TaskBlock<P, K, R, N, S, F>,
 ): TaskBlock<P, K, R, N, S, F> => block
-export const defineCredential = <P, S extends keyof P & string = never>(
-  block: CredentialBlock<P, S>,
-): CredentialBlock<P, S> => block
+export const defineCredential = <P>(block: CredentialBlock<P>): CredentialBlock<P> => block
 
 /**
  * A second MDX tag for a block, with some props locked: GitHubAuth is GitAuth

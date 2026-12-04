@@ -107,6 +107,5 @@ export const finish = defineTask({
   },
   // Not its successMessage, which its view draws with its next steps.
   messages: { warning: "warnMessage", failure: "failMessage", running: "runningMessage" },
-  plugins: [],
   cosmetic: ["title", "successMessage", "warnMessage", "failMessage", "runningMessage"],
 })

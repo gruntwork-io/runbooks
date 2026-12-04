@@ -137,11 +137,10 @@ export interface BoilerplateCli {
  * "exit code 1"). `label` names the command in that error. Nothing goes to
  * stdout, which `runbooks mcp` speaks JSON-RPC on.
  *
- * Every boilerplate subprocess goes through here: the cold render below and
- * the bundle build in NodeBundleProducer, each with the CLI the entry point
- * names.
+ * Every boilerplate subprocess goes through here, with the CLI the entry
+ * point names.
  */
-export function runBoilerplateCli(
+function runBoilerplateCli(
   cli: BoilerplateCli,
   args: string[],
   label: string,

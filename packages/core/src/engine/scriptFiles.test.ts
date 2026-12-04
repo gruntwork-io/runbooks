@@ -54,7 +54,6 @@ const script = defineTask({
   outputs: () => ({}),
   run: () => Stream.empty,
   instruction: () => [],
-  plugins: [],
 })
 
 /** As `Script`, saying nothing of what its scripts are written in. */

@@ -68,7 +68,6 @@ const shell = defineTask({
   outputs: () => ({}),
   run: () => Stream.empty,
   instruction: () => [],
-  plugins: [],
 })
 
 /** What each `Mint` last published, by its id: a test's look at what went in. */
@@ -111,7 +110,6 @@ const mint = defineTask({
       return Stream.fromIterable(outputs)
     }),
   instruction: () => [],
-  plugins: [],
 })
 
 /**
@@ -137,7 +135,6 @@ const fileForm = defineForm({
       ),
       toyFormSpec,
     ).pipe(Effect.orDie),
-  plugins: [],
 })
 
 /** Runs of each `Stall`, by its label. */
@@ -164,7 +161,6 @@ const stall = defineTask({
         : Stream.never
     }),
   instruction: () => [],
-  plugins: [],
 })
 
 const REGISTRY = { ...TOY_REGISTRY, Shell: shell, Mint: mint, Stall: stall, FileForm: fileForm }

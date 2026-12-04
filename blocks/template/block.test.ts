@@ -59,7 +59,6 @@ const echo = defineTask({
       ).join(" "),
     },
   ],
-  plugins: [],
 })
 
 /** A task that publishes the outputs `outputs` names, with the values `values` gives. */
@@ -80,7 +79,6 @@ const publisher = defineTask({
       { _tag: "Output", key: "token", value: p.secret ?? "t0ken" },
     ),
   instruction: () => [],
-  plugins: [],
 })
 
 /** One call of the stand-in renderer. */

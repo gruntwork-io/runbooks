@@ -223,7 +223,6 @@ describe("block definitions", () => {
       effects: [],
       outputs: () => ({}),
       fields: () => Effect.succeed({ fields: [], sections: [] }),
-      plugins: [],
     })
     const task = defineTask({
       name: "Fetch",
@@ -238,7 +237,6 @@ describe("block definitions", () => {
       outputs: () => ({ status: { sensitive: false } }),
       run: () => Stream.make({ _tag: "Output", key: "status", value: "200" } as const),
       instruction: (p) => [{ kind: "link", label: "Open", url: p.url }],
-      plugins: [],
     })
     const credential = defineCredential({
       name: "Cloud",
@@ -385,7 +383,6 @@ describe("what the compiler rejects", () => {
       repository: "target",
       run: () => Stream.empty,
       instruction: (p) => [{ kind: "code", language: "bash", code: `git clone ${p.url} repo` }],
-      plugins: [],
     })
     type Input = Parameters<typeof clone.run>[1]
     expectTypeOf<Input["paths"]>().toEqualTypeOf<{ readonly target: string }>()
@@ -536,7 +533,7 @@ describe("what the compiler rejects", () => {
     }>().not.toExtend<Shown>()
     expectTypeOf<
       NonNullable<TaskBlock<Props, never, never, never, "url">["shown"]>
-    >().toEqualTypeOf<NonNullable<CredentialBlock<Props, "url">["shown"]>>()
+    >().toEqualTypeOf<NonNullable<FormBlock<Props, "url">["shown"]>>()
     // Each `define*` takes the names from the literal, so a view can be typed by them.
     const form = defineForm({
       name: "Form",
@@ -550,12 +547,12 @@ describe("what the compiler rejects", () => {
       effects: [],
       outputs: () => ({}),
       fields: () => Effect.succeed({ fields: [], sections: [] }),
-      plugins: [],
       shown: { props: ["url"], markdown: ["url"] },
     })
     expectTypeOf(form).toEqualTypeOf<FormBlock<Props, "url">>()
-    // A display block shows every prop it has, so it names none.
+    // A display block shows every prop it has, so it names none. A credential block shows none.
     expectTypeOf<"shown">().not.toExtend<keyof DisplayBlock<Props>>()
+    expectTypeOf<"shown">().not.toExtend<keyof CredentialBlock<Props>>()
   })
 
   it("markdown nested in a prop the block does not show, or read from a value it is not", () => {

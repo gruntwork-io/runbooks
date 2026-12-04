@@ -4,7 +4,6 @@
 import { Effect } from "effect"
 import YAML from "yaml"
 import { join } from "node:path"
-import { GitHubClient } from "../../services/GitHubClient.ts"
 import type { GitHubTokenType } from "../../services/GitHubClient.ts"
 import { Environment } from "../../services/Environment.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
@@ -52,20 +51,6 @@ export const GH_ENV_OVERRIDES: CliEnvOverrides = {
 export { ENV_PREFIX_PATTERN }
 
 // ---------------------------------------------------------------------------
-// Token Validation
-// ---------------------------------------------------------------------------
-
-/**
- * Validate a GitHub token by calling the host's API (GET /user). `host`
- * defaults to github.com.
- */
-export const validateToken = (token: string, host?: string) =>
-  Effect.gen(function* () {
-    const ghClient = yield* GitHubClient
-    return yield* ghClient.validateToken(token, host)
-  })
-
-// ---------------------------------------------------------------------------
 // Token Type Detection
 // ---------------------------------------------------------------------------
 
@@ -89,26 +74,6 @@ export const detectTokenType = (token: string): GitHubTokenType => {
 // ---------------------------------------------------------------------------
 // OAuth Device Flow
 // ---------------------------------------------------------------------------
-
-/**
- * Start an OAuth device flow. Returns the device code, user code, and
- * verification URI that should be presented to the user.
- */
-export const startOAuthDeviceFlow = (clientId: string, scopes: string[], host?: string) =>
-  Effect.gen(function* () {
-    const ghClient = yield* GitHubClient
-    return yield* ghClient.startOAuthDeviceFlow(clientId, scopes, host)
-  })
-
-/**
- * Poll for the OAuth token after the user has completed browser-based
- * device authorization.
- */
-export const pollOAuthToken = (clientId: string, deviceCode: string, host?: string) =>
-  Effect.gen(function* () {
-    const ghClient = yield* GitHubClient
-    return yield* ghClient.pollOAuthToken(clientId, deviceCode, host)
-  })
 
 /**
  * Pick the OAuth app client ID for a device flow against `host`, or
@@ -540,58 +505,3 @@ export const detectHostsYmlCredentials = (host: string = DEFAULT_GITHUB_HOST) =>
  */
 export const detectGhConfigHosts = () =>
   readGhHostsYml().pipe(Effect.map((content) => (content ? parseGhHosts(content) : [])))
-
-// ---------------------------------------------------------------------------
-// GitHub API Queries
-// ---------------------------------------------------------------------------
-
-/**
- * List organizations the authenticated user belongs to.
- */
-export const listOrgs = (token: string, host?: string) =>
-  Effect.gen(function* () {
-    const ghClient = yield* GitHubClient
-    return yield* ghClient.listOrgs(token, host)
-  })
-
-/**
- * List repositories for an organization, with optional name filter.
- */
-export const listRepos = (token: string, org: string, query?: string, host?: string) =>
-  Effect.gen(function* () {
-    const ghClient = yield* GitHubClient
-    return yield* ghClient.listRepos(token, org, query, host)
-  })
-
-/**
- * Fetch a single repository by owner/name, including immutable numeric IDs.
- */
-export const getRepo = (token: string, owner: string, repo: string, host?: string) =>
-  Effect.gen(function* () {
-    const ghClient = yield* GitHubClient
-    return yield* ghClient.getRepo(token, owner, repo, host)
-  })
-
-/**
- * List refs (branches and tags) for a repository, with optional filter.
- */
-export const listRefs = (
-  token: string,
-  owner: string,
-  repo: string,
-  query?: string,
-  host?: string,
-) =>
-  Effect.gen(function* () {
-    const ghClient = yield* GitHubClient
-    return yield* ghClient.listRefs(token, owner, repo, query, host)
-  })
-
-/**
- * List labels defined on a repository.
- */
-export const listLabels = (token: string, owner: string, repo: string, host?: string) =>
-  Effect.gen(function* () {
-    const ghClient = yield* GitHubClient
-    return yield* ghClient.listLabels(token, owner, repo, host)
-  })

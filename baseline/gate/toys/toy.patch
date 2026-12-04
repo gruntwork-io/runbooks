@@ -22,10 +22,10 @@ index 000000000..954343ff4
 +}
 diff --git a/blocks/toy/block.ts b/blocks/toy/block.ts
 new file mode 100644
-index 000000000..c643af61a
+index 000000000..39f0e8ed2
 --- /dev/null
 +++ b/blocks/toy/block.ts
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,36 @@
 +/**
 + * Toy: the baseline gate's block (baseline/gate/toyBlock.ts), added in
 + * this folder and the registry's lines, then taken out again, to show that
@@ -61,7 +61,6 @@ index 000000000..c643af61a
 +    ),
 +  instruction: (p) => [{ kind: "text", markdown: `Say ${inlineCode(p.greeting)}.` }],
 +  shown: { props: ["greeting"] },
-+  plugins: [],
 +})
 diff --git a/blocks/toy/docs.mdx b/blocks/toy/docs.mdx
 new file mode 100644

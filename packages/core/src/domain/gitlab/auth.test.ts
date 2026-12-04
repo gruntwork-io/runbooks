@@ -74,7 +74,7 @@ describe("detectEnvCredentials", () => {
     expect(result).toBeUndefined()
   })
 
-  it("treats a blank token var as unset (like glab and hasEnvToken)", async () => {
+  it("treats a blank token var as unset, as glab does", async () => {
     const unprefixed = makeTestEnvironment({
       GITLAB_TOKEN: "  ",
       GITLAB_ACCESS_TOKEN: "glpat-access",

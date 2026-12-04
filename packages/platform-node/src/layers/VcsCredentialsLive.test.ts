@@ -1,6 +1,10 @@
-import { describe, it, expect, setSystemTime, afterEach, spyOn } from "bun:test"
+import { describe, it, expect, expectTypeOf, setSystemTime, afterEach, spyOn } from "bun:test"
 import { Effect, Layer, ManagedRuntime } from "effect"
-import { VcsCredentials, type VcsCredentialsShape } from "@runbooks/core/services/VcsCredentials"
+import {
+  type DetectionResult,
+  VcsCredentials,
+  type VcsCredentialsShape,
+} from "@runbooks/core/services/VcsCredentials"
 import { VcsCredentialsLive } from "./VcsCredentialsLive.ts"
 import { makeGitLabHttpClient } from "./GitLabHttpClient.ts"
 import { GitHubApiError, GitLabApiError } from "@runbooks/core/errors"
@@ -76,8 +80,7 @@ describe("VcsCredentialsLive — detection leg outcomes", () => {
       },
     })
     const result = await harness.use((vcs) => vcs.detectGitLabEnv("gitlab.com"))
-    expect(result.outcome).toBe("unreachable")
-    expect(result.errorKind).toBe("server-cert")
+    expect(result).toMatchObject({ outcome: "unreachable", errorKind: "server-cert" })
   })
 
   it("detectGitHubEnv: an UNCLASSIFIED transport failure (status 0, no kind) is unreachable+tls, never invalid", async () => {
@@ -93,9 +96,8 @@ describe("VcsCredentialsLive — detection leg outcomes", () => {
       },
     })
     const result = await harness.use((vcs) => vcs.detectGitHubEnv("github.com"))
-    expect(result.outcome).toBe("unreachable")
-    expect(result.errorKind).toBe("tls")
-    expect(result.warnings).toEqual([]) // never a token warning for a transport failure
+    expect(result).toMatchObject({ outcome: "unreachable", errorKind: "tls" })
+    expect(result).not.toHaveProperty("warnings") // never a token warning for a transport failure
   })
 
   it("detectGitHubEnv: a real 401 (HTTP status, no kind) is still invalid — status 0 is the discriminant", async () => {
@@ -108,7 +110,7 @@ describe("VcsCredentialsLive — detection leg outcomes", () => {
     })
     const result = await harness.use((vcs) => vcs.detectGitHubEnv("github.com"))
     expect(result.outcome).toBe("invalid")
-    expect(result.errorKind).toBeUndefined()
+    expect(result).not.toHaveProperty("errorKind")
   })
 
   it("detectGitHubCli: nothing found is absent — NOT an error (the repo may be public)", async () => {
@@ -119,8 +121,82 @@ describe("VcsCredentialsLive — detection leg outcomes", () => {
       }),
     })
     const result = await harness.use((vcs) => vcs.detectGitHubCli("github.com"))
-    expect(result.outcome).toBe("absent")
-    expect(result.warnings).toEqual([])
+    expect(result).toEqual({ outcome: "absent" })
+  })
+})
+
+describe("VcsCredentialsLive: what each outcome holds", () => {
+  /** The GitHub env leg for github.com, its token validated as `validateToken` answers. */
+  const envLeg = (validateToken: GitHubClientShape["validateToken"]) =>
+    makeHarness({ env: { GITHUB_TOKEN: "ghp_env" }, github: { validateToken } }).use((vcs) =>
+      vcs.detectGitHubEnv("github.com"),
+    )
+  const found = { token: "ghp_env", source: "env", envVar: "GITHUB_TOKEN" } as const
+
+  it("gives each outcome only its own fields", async () => {
+    const absent = await makeHarness().use((vcs) => vcs.detectGitHubEnv("github.com"))
+    expect(absent).toEqual({ outcome: "absent" })
+    expect(await envLeg(() => Effect.succeed({ user: OCTOCAT, scopes: ["repo"] }))).toEqual({
+      outcome: "valid",
+      ...found,
+      user: OCTOCAT,
+      scopes: ["repo"],
+      expiresAt: undefined,
+    })
+    expect(
+      await envLeg(() => Effect.fail(new GitHubApiError({ status: 0, message: "fetch failed" }))),
+    ).toEqual({
+      outcome: "unreachable",
+      ...found,
+      errorKind: "tls",
+      status: 0,
+      error: "fetch failed",
+    })
+    expect(
+      await envLeg(() =>
+        Effect.fail(new GitHubApiError({ status: 401, message: "Bad credentials" })),
+      ),
+    ).toEqual({
+      outcome: "invalid",
+      ...found,
+      status: 401,
+      error: "Bad credentials",
+      warnings: ["GITHUB_TOKEN is not valid for github.com"],
+    })
+  })
+
+  it("types each outcome with only its own fields", () => {
+    type Of<O extends DetectionResult["outcome"]> = keyof Extract<
+      DetectionResult,
+      { readonly outcome: O }
+    >
+    type Found = "token" | "source" | "envVar" | "divergenceHint"
+    expectTypeOf<Of<"absent">>().toEqualTypeOf<"outcome" | "hint">()
+    expectTypeOf<Of<"valid">>().toEqualTypeOf<"outcome" | Found | "user" | "scopes" | "expiresAt">()
+    expectTypeOf<Of<"unreachable">>().toEqualTypeOf<
+      "outcome" | Found | "errorKind" | "status" | "error"
+    >()
+    expectTypeOf<Of<"invalid">>().toEqualTypeOf<
+      "outcome" | Found | "status" | "error" | "warnings"
+    >()
+  })
+
+  it("types the fields each outcome must carry, though one may hold undefined", () => {
+    /** The keys of `T` a value of it must carry. */
+    type CarriedKeys<T> = {
+      [K in keyof T]-?: Partial<Pick<T, K>> extends Pick<T, K> ? never : K
+    }[keyof T]
+    type Carried<O extends DetectionResult["outcome"]> = CarriedKeys<
+      Extract<DetectionResult, { readonly outcome: O }>
+    >
+    expectTypeOf<Carried<"absent">>().toEqualTypeOf<"outcome">()
+    expectTypeOf<Carried<"valid">>().toEqualTypeOf<
+      "outcome" | "token" | "user" | "scopes" | "expiresAt"
+    >()
+    expectTypeOf<Carried<"unreachable">>().toEqualTypeOf<
+      "outcome" | "token" | "errorKind" | "status" | "error"
+    >()
+    expectTypeOf<Carried<"invalid">>().toEqualTypeOf<"outcome" | "warnings">()
   })
 })
 
@@ -209,9 +285,7 @@ describe("VcsCredentialsLive — env binding in the GitLab leg", () => {
       },
     })
     const result = await harness.use((vcs) => vcs.detectGitLabEnv("gitlab.com", "CI_"))
-    expect(result.outcome).toBe("valid")
-    expect(result.token).toBe("glpat-ci")
-    expect(result.envVar).toBe("CI_GITLAB_TOKEN")
+    expect(result).toMatchObject({ outcome: "valid", token: "glpat-ci", envVar: "CI_GITLAB_TOKEN" })
     expect(validated).toEqual(["glpat-ci"])
   })
 
@@ -227,8 +301,7 @@ describe("VcsCredentialsLive — env binding in the GitLab leg", () => {
       },
     })
     const result = await harness.use((vcs) => vcs.detectGitLabEnv("gitlab.com", "CI_"))
-    expect(result.outcome).toBe("absent")
-    expect(result.token).toBeUndefined()
+    expect(result).toEqual({ outcome: "absent" })
     expect(validateCalls).toBe(0)
   })
 
@@ -575,8 +648,7 @@ describe("VcsCredentialsLive — GitHub enterprise hosts", () => {
       const { validated, github } = recordingGitHub()
       const harness = makeHarness({ respond: ghPerHost({ [GHES]: "ghp_ghes" }), github })
       const result = await harness.use((vcs) => vcs.detectGitHubCli(GHES))
-      expect(result.outcome).toBe("valid")
-      expect(result.token).toBe("ghp_ghes")
+      expect(result).toMatchObject({ outcome: "valid", token: "ghp_ghes" })
       const read = harness.calls.find((c) => c.command === "gh" && c.args[1] === "token")!
       expect(read.args).toEqual(["auth", "token", "--hostname", GHES])
       expect(read.env!.GH_HOST).toBeUndefined()
@@ -671,8 +743,10 @@ describe("VcsCredentialsLive — GitHub enterprise hosts", () => {
         },
       })
       const result = await harness.use((vcs) => vcs.detectGitHubCli(GHES))
-      expect(result.outcome).toBe("invalid")
-      expect(result.warnings).toEqual([`GitHub CLI token for ${GHES} is invalid or expired`])
+      expect(result).toMatchObject({
+        outcome: "invalid",
+        warnings: [`GitHub CLI token for ${GHES} is invalid or expired`],
+      })
     })
 
     it("hosts.yml fallback (gh absent) reads the requested host's entry only", async () => {
@@ -686,8 +760,7 @@ describe("VcsCredentialsLive — GitHub enterprise hosts", () => {
         github,
       })
       const result = await harness.use((vcs) => vcs.detectGitHubCli(GHES))
-      expect(result.outcome).toBe("valid")
-      expect(result.source).toBe("config")
+      expect(result).toMatchObject({ outcome: "valid", source: "config" })
       expect(validated).toEqual([{ token: "ghp_ghes", host: GHES }])
     })
   })
@@ -700,8 +773,7 @@ describe("VcsCredentialsLive — GitHub enterprise hosts", () => {
         github,
       })
       const result = await harness.use((vcs) => vcs.detectGitHubEnv(GHES))
-      expect(result.outcome).toBe("valid")
-      expect(result.envVar).toBe("GH_ENTERPRISE_TOKEN")
+      expect(result).toMatchObject({ outcome: "valid", envVar: "GH_ENTERPRISE_TOKEN" })
       expect(validated).toEqual([{ token: "e_tok", host: GHES }])
     })
 
@@ -740,8 +812,10 @@ describe("VcsCredentialsLive — GitHub enterprise hosts", () => {
         },
       })
       const result = await harness.use((vcs) => vcs.detectGitHubEnv(GHES))
-      expect(result.outcome).toBe("invalid")
-      expect(result.warnings).toEqual([`GH_ENTERPRISE_TOKEN is not valid for ${GHES}`])
+      expect(result).toMatchObject({
+        outcome: "invalid",
+        warnings: [`GH_ENTERPRISE_TOKEN is not valid for ${GHES}`],
+      })
     })
 
     it("prefix variant: <PREFIX>GH_HOST binds the prefixed enterprise token", async () => {
@@ -755,8 +829,7 @@ describe("VcsCredentialsLive — GitHub enterprise hosts", () => {
         github,
       })
       const result = await harness.use((vcs) => vcs.detectGitHubEnv(GHES, "MYAPP_"))
-      expect(result.outcome).toBe("valid")
-      expect(result.envVar).toBe("MYAPP_GH_ENTERPRISE_TOKEN")
+      expect(result).toMatchObject({ outcome: "valid", envVar: "MYAPP_GH_ENTERPRISE_TOKEN" })
       expect(validated).toEqual([{ token: "p_ent", host: GHES }])
     })
 
@@ -771,8 +844,7 @@ describe("VcsCredentialsLive — GitHub enterprise hosts", () => {
       })
       expect((await harness.use((vcs) => vcs.detectGitHubEnv(GHES))).outcome).toBe("absent")
       const result = await harness.use((vcs) => vcs.detectGitHubCli(GHES))
-      expect(result.source).toBe("cli")
-      expect(result.token).toBe("ghp_ghes")
+      expect(result).toMatchObject({ source: "cli", token: "ghp_ghes" })
       expect(validated).toEqual([{ token: "ghp_ghes", host: GHES }])
     })
   })
@@ -802,8 +874,11 @@ describe("VcsCredentialsLive — GitHub enterprise hosts", () => {
           const result = await harness.use((vcs) =>
             vcs.validateDirect("gitlab", instance, "glpat-pasted"),
           )
-          expect(result).toMatchObject({ outcome: "invalid", status: 400 })
-          expect(result.error).toContain("invalid GitLab instance URL")
+          expect(result).toMatchObject({
+            outcome: "invalid",
+            status: 400,
+            error: expect.stringContaining("invalid GitLab instance URL"),
+          })
         }
         expect(asked).toEqual([])
       } finally {
