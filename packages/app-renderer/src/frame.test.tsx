@@ -1409,6 +1409,47 @@ describe("a block's frame, as the engine has the block", () => {
     ])
   })
 
+  it("says on the frame of a block that reads view data its latest read's state, None before one, and nothing on another's", () => {
+    const live = makeLiveStore()
+    live.set({
+      blocks: new Map(),
+      shown: new Map([[0, { index: 0, viewData: { _tag: "Read", data: { entries: 3 } } }]]),
+    })
+    const following = { ...followingViews(), live }
+    const Toy: View<Schema.Json, Schema.Json, Schema.Json> = () => <div className="toy" />
+    const note = (index: number, reads: boolean) =>
+      placed({
+        index,
+        block: "Note",
+        class: "display",
+        step: false,
+        props: {},
+        ...(reads ? { viewDataDoes: "count the files in the runbook's folder" } : {}),
+      })
+    const shown = renderToStaticMarkup(
+      <ViewsContext value={{ Note: Toy }}>
+        <FollowingContext value={following}>
+          <Markdown
+            document={{
+              tree: {
+                type: "root",
+                children: [0, 1, 2].map((index) => ({ type: "block", index, children: [] })),
+              },
+              blocks: [note(0, true), note(1, true), note(2, false)],
+            }}
+            runbook={RUNBOOK}
+            session={SESSION}
+          />
+        </FollowingContext>
+      </ViewsContext>,
+    )
+    const states = Array.from(
+      shown.matchAll(/<section[^>]*>/g),
+      ([tag]) => /data-view-data="([^"]*)"/.exec(tag)?.[1] ?? "absent",
+    )
+    expect(states).toEqual(["Read", "None", "absent"])
+  })
+
   it("gives a display block's and a task's view the frame's blockers, each block a link to its frame, or its text when the page draws none, and Cancel for one the engine offers a cancel", () => {
     // As view data that waits gives them (`ViewDataView`).
     const { by } = waitingOn([

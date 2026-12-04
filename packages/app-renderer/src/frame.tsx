@@ -453,6 +453,12 @@ export function BlockFrame({
   const folded = folds && done && !opened
   // Nothing hides in instruction mode: each block says its condition instead.
   const condition = instructionMode && block._tag === "Configured" ? block.showWhen : undefined
+  // For a block that reads view data: its latest read's state, or None before the engine sends one,
+  // as before trust. A display block's frame says no more of it, so a test waits on this.
+  const viewDataState =
+    block._tag === "Configured" && block.viewDataDoes !== undefined
+      ? (shown?.viewData?._tag ?? "None")
+      : undefined
   return (
     <section
       className={bare ? "block-bare" : "block"}
@@ -463,6 +469,7 @@ export function BlockFrame({
       data-class={block.class}
       data-status={status?._tag}
       data-outcome={done ? status.outcome : undefined}
+      data-view-data={viewDataState}
       style={FRAME_STYLE}
     >
       {nested || bare ? null : (
