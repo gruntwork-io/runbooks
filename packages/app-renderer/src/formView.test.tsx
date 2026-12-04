@@ -164,6 +164,35 @@ describe("FormView", () => {
     expect(screen.getByTestId("field-ProjectName").textContent).toBe("Project Name")
   })
 
+  it("marks a field's control invalid while the field has an error, for today's red border, and a valid one not", () => {
+    lateEngine([
+      field("repoOrg", "string", { error: "Repo Org is required" }),
+      field("notes", "string", { multiline: true, error: "Notes is required" }),
+      field("count", "int", { error: "Count is required" }),
+      field("size", "enum", { options: ["s", "m"], error: "Size is required" }),
+      field("token", "string", { sensitive: true, error: "Token is required" }),
+      field("repoName", "string"),
+    ]).page()
+    const invalid = (name: string) =>
+      screen
+        .getByTestId(`field-${name}`)
+        .querySelector("input, select, textarea")
+        ?.getAttribute("aria-invalid")
+    expect(
+      ["repoOrg", "notes", "count", "size", "token", "repoName"].map((name) => [
+        name,
+        invalid(name),
+      ]),
+    ).toEqual([
+      ["repoOrg", "true"],
+      ["notes", "true"],
+      ["count", "true"],
+      ["size", "true"],
+      ["token", "true"],
+      ["repoName", null],
+    ])
+  })
+
   it("shows a text field's placeholder in its empty box, and none where the field has none", () => {
     lateEngine([
       field("gitUrl", "string", { placeholder: "https://github.com/org/repo.git" }),
