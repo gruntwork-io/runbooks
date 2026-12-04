@@ -2167,7 +2167,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /**
    * The done runs the session took back whose block checks them
    * (`TaskBlock.checkResumed`), until the session is trusted and checks
-   * each once (`checkResumed`), or a reload starts the block over or drops it.
+   * each once (`checkResumed`). It holds no more than the open took back.
    */
   const unchecked: Run[] = []
   /** Each block's pending approval, by block id: at most one. */
@@ -4089,11 +4089,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * Checks each done run the session took back whose block checks one, once
    * the session is trusted (`unchecked`): each in a fiber of its own in the
    * session's scope, apart from the step that trusted it, so a slow check
-   * holds up no other command, and closing the session stops it.
+   * holds up no other command, and closing the session stops it. A run its
+   * block no longer has (it ran or was reset, or a reload started it over
+   * or dropped it) is not checked: its answer would be thrown away.
    */
   const checkResumed = (runner: Runner): Effect.Effect<void> =>
     Effect.suspend(() => {
-      const runsToCheck = unchecked.splice(0)
+      const runsToCheck = unchecked.splice(0).filter((run) => holderOf(run) !== undefined)
       if (runsToCheck.length === 0) return Effect.void
       return Effect.flatMap(baseEnvironment, (base) => {
         const env: RunEnv = Object.fromEntries(base)
@@ -5204,9 +5206,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             if (slot !== undefined && form !== held) formsChanged.push(slot)
           }
           moveTo(runs, before, nextSlots, isKept)
-          // A run the reload took from its block is not checked once the session is trusted.
-          const held = new Set(runs.values())
-          unchecked.splice(0, unchecked.length, ...unchecked.filter((run) => held.has(run)))
           for (const block of gone.keys()) if (!isKept(block)) gone.delete(block)
           moveTo(fieldRenders, before, nextSlots, isKept)
           forms.clear()
