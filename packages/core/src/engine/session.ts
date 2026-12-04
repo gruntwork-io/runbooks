@@ -720,11 +720,10 @@ interface BlockRecord {
   /** Its form: none for a block without one. */
   form: BlockForm | undefined
   /**
-   * What is gone of a task a resumed session started over, as its check
-   * said (`BlockView.gone`), until the task runs again or is reset. Not
-   * saved.
+   * The warnings under it (`BlockView.notices`), oldest first, at most
+   * `LIMITS.maxNotices`: none while it has none (`postNotice`). Not saved.
    */
-  gone: Notice | undefined
+  notices: Notices | undefined
   /**
    * Each of its form's fields' renders, by the field's name
    * (`fieldRendersOf`). A field's renders wait for no other field's, nor
@@ -783,7 +782,7 @@ type Before =
  * block of a document just opened, from nothing.
  *
  * A block the reload keeps keeps what it did: its run, its form and its
- * Submit, what is gone of it, and its fields' renders. One that starts
+ * Submit, its notices, and its fields' renders. One that starts
  * over has done nothing, and its form keeps the values of the fields it
  * still has, unreviewed, as a resumed session's form does.
  *
@@ -814,7 +813,7 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
             start: fresh,
             submit: kept?.form?.submit ?? NEVER_SUBMITTED,
           },
-    gone: kept?.gone,
+    notices: kept?.notices,
     fieldRenders: kept?.fieldRenders ?? new Map(),
     published: had?.published,
     status: had?.status,
@@ -891,7 +890,7 @@ const repoFiles = (at: RunRoots): { readonly REPO_FILES?: string } =>
 const taskInput = (
   at: RunRoots,
   reads: TaskReads,
-  { env, envSources, pathNotRead }: RunEnvBuilt,
+  { env, envSources }: RunEnvBuilt,
   paths: Readonly<Record<string, string>>,
   gitCredential: Option.Option<GitCredentialRef>,
   existingFolder: ExistingFolderChoice | undefined,
@@ -904,12 +903,25 @@ const taskInput = (
   repository: at.repository,
   gitCredential,
   envSources,
-  pathNotRead,
   existingFolder: Option.fromUndefinedOr(existingFolder),
 })
 
-/** A run's environment, which block gave each variable, and why its PATH is the one from before, if it is. */
-type RunEnvBuilt = Pick<TaskInput, "env" | "envSources" | "pathNotRead">
+/** A run's environment, and which block gave each variable. */
+type RunEnvBuilt = Pick<TaskInput, "env" | "envSources">
+
+/** A block's notices (`BlockRecord.notices`). */
+type Notices = Arr.NonEmptyReadonlyArray<Notice>
+
+/**
+ * What the engine says under the block of a run whose PATH wasn't read
+ * again (`TaskBlock.freshPath`): that the run went on with the PATH it
+ * had, over the entry point's reason. Its heading isn't the window's
+ * notice's, "PATH wasn't read again", which says the same of every read.
+ */
+const pathNotReadNotice = ({ message }: PathNotRead): Notice => ({
+  heading: "The run used the PATH from before",
+  message,
+})
 
 /** What the session reads of one block when it opens. */
 interface BlockRead {
@@ -4309,6 +4321,37 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   }
 
   /**
+   * Posts `notice` under the block, after the ones it holds: past
+   * `LIMITS.maxNotices`, the oldest goes.
+   */
+  const postNotice = (slot: Slot, notice: Notice, emit: (event: EngineEvent) => void) => {
+    const blockRecord = recordAt(slot.index)
+    const held = blockRecord.notices ?? []
+    blockRecord.notices = Arr.append(held.slice(held.length + 1 - LIMITS.maxNotices), notice)
+    emit({ _tag: "NoticesChanged", block: slot.id })
+  }
+
+  /** Takes the block's notices away, as its next run starts or a reset does. */
+  const clearNotices = (slot: Slot, emit: (event: EngineEvent) => void) => {
+    const blockRecord = recordAt(slot.index)
+    if (blockRecord.notices === undefined) return
+    blockRecord.notices = undefined
+    emit({ _tag: "NoticesChanged", block: slot.id })
+  }
+
+  /**
+   * Says that `run`'s PATH wasn't read again (`TaskBlock.freshPath`), as
+   * it starts: in its log, and under its block while the block holds it.
+   */
+  const sayPathNotRead = (run: Run, why: PathNotRead) =>
+    update((emit) => {
+      if (run.state._tag !== "Running") return
+      run.log.push([logLine("stderr", `${why.message} The run used the PATH from before.`)])
+      const holder = holderOf(run)
+      if (holder !== undefined) postNotice(holder, pathNotReadNotice(why), emit)
+    })
+
+  /**
    * Asks `run`'s block whether what the run left is still there
    * (`TaskBlock.checkResumed`). One that is gone starts the block over, as a
    * reset does, and the block's view says what is gone, unless the block
@@ -4333,9 +4376,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const holder = holderOf(run)
         if (holder === undefined) return
         emit({ _tag: "OutputsWithdrawn", block: holder.id })
-        const blockRecord = recordAt(holder.index)
-        blockRecord.run = undefined
-        blockRecord.gone = found
+        recordAt(holder.index).run = undefined
+        postNotice(holder, found, emit)
       })
     })
 
@@ -4932,8 +4974,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /**
    * A process task's environment, with a warning for each variable two of
    * its sources set. For a block that asks (`TaskBlock.freshPath`), PATH is
-   * read again first, so the base holds what the read found. Any other task
-   * starts no process, so it gets none.
+   * read again first, so the base holds what the read found; a read that
+   * fails is said under the block and in the run's log, and the run goes
+   * on with the PATH it had. Any other task starts no process, so it gets
+   * none.
    */
   const runEnv = (
     run: Run,
@@ -4943,26 +4987,22 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     sensitive: ReadonlySet<string>,
   ) =>
     runnable.node.block.effects.includes("process")
-      ? Effect.flatMap(
-          runnable.node.block.freshPath === true ? freshPath : Effect.succeedNone,
-          (pathNotRead) =>
-            Effect.flatMap(ownEnv(run.slot.node.shared.env ?? {}, reads), (own) =>
-              Effect.flatMap(baseEnvironment, (base) =>
-                buildRunEnv({ base, sources, own, sensitive }),
-              ),
-            ).pipe(
-              Effect.tap(({ conflicts }) =>
-                conflicts.length === 0
-                  ? Effect.void
-                  : update((emit) => {
-                      for (const conflict of conflicts)
-                        emit({ _tag: "Warning", warning: conflictWarning(run.slot, conflict) })
-                    }),
-              ),
-              Effect.map(({ env, givenBy }) => ({ env, envSources: givenBy, pathNotRead })),
-            ),
-        )
-      : Effect.succeed<RunEnvBuilt>({ env: {}, envSources: new Map(), pathNotRead: Option.none() })
+      ? Effect.gen(function* () {
+          const notRead = yield* runnable.node.block.freshPath === true
+            ? freshPath
+            : Effect.succeedNone
+          if (Option.isSome(notRead)) yield* sayPathNotRead(run, notRead.value)
+          const own = yield* ownEnv(run.slot.node.shared.env ?? {}, reads)
+          const base = yield* baseEnvironment
+          const { env, givenBy, conflicts } = yield* buildRunEnv({ base, sources, own, sensitive })
+          if (conflicts.length > 0)
+            yield* update((emit) => {
+              for (const conflict of conflicts)
+                emit({ _tag: "Warning", warning: conflictWarning(run.slot, conflict) })
+            })
+          return { env, envSources: givenBy }
+        })
+      : Effect.succeed<RunEnvBuilt>({ env: {}, envSources: new Map() })
 
   /**
    * The run itself: its environment built and its paths resolved inside
@@ -5137,9 +5177,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           yield* update((emit) => {
             if (outputsOfRun(previous) !== undefined)
               emit({ _tag: "OutputsWithdrawn", block: slot.id })
-            const blockRecord = recordAt(slot.index)
-            blockRecord.run = run
-            blockRecord.gone = undefined
+            recordAt(slot.index).run = run
+            clearNotices(slot, emit)
           })
           // Started at once, so a cancel that comes before the run's first step still ends it.
           yield* Effect.forkIn(
@@ -5351,7 +5390,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     logOffset = 0,
     logLimit: number = LIMITS.defaultLogLimit,
   ): BlockView => {
-    const { run, form: blockForm, onDisk: shown, gone: lost, folders: asked } = recordAt(slot.index)
+    const { run, form: blockForm, onDisk: shown, notices, folders: asked } = recordAt(slot.index)
     const form = blockForm?.now
     const outputs = outputsPublished(slot)
     // A block whose detection waits for a source's block shows no state: its status says what it waits for.
@@ -5388,7 +5427,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         : { findings: run.findings }),
       ...(shown === undefined ? {} : { filesOnDisk: shown }),
       ...(folders === undefined ? {} : { folders }),
-      ...(lost === undefined ? {} : { gone: lost }),
+      ...(notices === undefined ? {} : { notices }),
     }
   }
 
@@ -5999,7 +6038,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             const { form, run } = blockRecord
             if (form !== undefined && form.submit.state !== "never")
               form.submit = { state: "reset", last: form.submit.last }
-            blockRecord.gone = undefined
+            clearNotices(slot, emit)
             if (run === undefined) return
             if (outputsOfRun(run) !== undefined) emit({ _tag: "OutputsWithdrawn", block: slot.id })
             blockRecord.run = undefined
