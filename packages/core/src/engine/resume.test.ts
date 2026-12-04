@@ -936,7 +936,11 @@ describe("resuming a session", () => {
       run: expect.any(String),
       offset: 1,
       total: 5,
-      lines: ["b", "c", "d", "e"].map((c) => ({ stream: "stdout", text: c.repeat(16_384) })),
+      lines: ["b", "c", "d", "e"].map((c) => ({
+        stream: "stdout",
+        text: c.repeat(16_384),
+        at: expect.anything(),
+      })),
     })
   })
 

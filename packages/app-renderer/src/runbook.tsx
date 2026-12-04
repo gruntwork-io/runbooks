@@ -1,5 +1,6 @@
 /**
- * An open runbook: the warnings the engine found in it, and its markdown,
+ * An open runbook: the bar that counts its issues (`issues.tsx`), the
+ * warnings the engine found in it, and its markdown,
  * walked (`markdown.tsx`), as the session holds it now: the page redraws
  * when the session reloads it (`live.ts`). Its name is in the title bar
  * (`titleBar.tsx`), as today's is.
@@ -32,6 +33,7 @@
 import type { DocumentView, SessionSummary } from "@runbooks/core/protocol"
 import { PagesContext } from "./blockLink.tsx"
 import { useDocument, useEnded, useInstructionMode } from "./following.ts"
+import { IssuesBar } from "./issues.tsx"
 import { Markdown, unknownParts } from "./markdown.tsx"
 import { usePages } from "./pages.tsx"
 import { navigationOf } from "./palette/navigation.ts"
@@ -59,6 +61,7 @@ export function Runbook({
   usePublished("navigation", navigationOf(sections.list, pages.moves, pages.pages))
   return (
     <PagesContext value={pages.pages}>
+      <IssuesBar document={document} runbook={session.path} />
       <article className="runbook markdown-body">
         {ended === undefined ? null : <p className="ended">{ended}</p>}
         {instructionMode ? (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Fiber, Option, Redacted, Schema, Stream } from "effect"
+import { DateTime, Deferred, Effect, Fiber, Option, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
   defineForm,
@@ -37,6 +37,7 @@ import {
   type FieldView,
   Forbidden,
   LIMITS,
+  type LogLine,
   type Origin,
   type OutputView,
   type RunResult,
@@ -1381,13 +1382,13 @@ describe("Engine", () => {
         expect(lines.map((l) => l.text).slice(0, 2)).toEqual(["one", "two"])
         expect(lines[2]?.text).toContain('"undeclared"')
         expect(lines[3]?.text).toContain('"toString"')
-        expect(lines[4]).toEqual({ stream: "stderr", text: "careful" })
+        expect(lines[4]).toEqual({ stream: "stderr", text: "careful", at: expect.anything() })
         if (started._tag !== "Started") throw new Error(`not started: ${started._tag}`)
         expect((yield* rb.block("a", { logOffset: 1, logLimit: 1 })).log).toEqual({
           run: started.run,
           offset: 1,
           total: 5,
-          lines: [{ stream: "stderr", text: "two" }],
+          lines: [{ stream: "stderr", text: "two", at: expect.anything() }],
         })
 
         yield* rb.close
@@ -1398,6 +1399,41 @@ describe("Engine", () => {
         expect(logged[0]?.offset).toBe(0)
         // A page names the run its events name.
         expect(new Set(logged.map((e) => e.run))).toEqual(new Set([started.run]))
+      }),
+    )
+  })
+
+  it("stamps each line of a run's log with the time the engine took it, as the log's page and events give it", async () => {
+    const noisy: Script = () =>
+      Stream.make(
+        { _tag: "Log", stream: "stdout", line: "one" },
+        { _tag: "Output", key: "undeclared", value: "x" },
+        { _tag: "Warning", message: "careful" },
+      )
+    const before = Date.now()
+    await withEngine(
+      '<Run id="a" command="noisy" />',
+      { noisy },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const recording = yield* rb.record
+        yield* rb.trust
+        yield* rb.run("a")
+        yield* rb.wait("a")
+        const after = Date.now()
+        const lines = (yield* rb.block("a")).log?.lines ?? []
+        /** When a line was taken, in milliseconds. */
+        const stamped = (line: LogLine) => DateTime.toEpochMillis(line.at)
+        expect(lines).toHaveLength(3)
+        for (const line of lines) {
+          expect(stamped(line)).toBeGreaterThanOrEqual(before)
+          expect(stamped(line)).toBeLessThanOrEqual(after)
+        }
+        yield* rb.close
+        const logged = (yield* Fiber.join(recording)).flatMap(({ event }) =>
+          event._tag === "LogLines" ? event.lines : [],
+        )
+        expect(logged.map(stamped)).toEqual(lines.map(stamped))
       }),
     )
   })
@@ -5106,7 +5142,7 @@ describe("a run's lines", () => {
           page.events.map(({ event }) =>
             event._tag === "LogLines" ? [event.offset, event.lines] : event._tag,
           ),
-        ).toEqual([[0, [{ stream: "stdout", text: "first" }]]])
+        ).toEqual([[0, [{ stream: "stdout", text: "first", at: expect.anything() }]]])
         yield* rb.wait("slow")
       }),
     )
@@ -5138,8 +5174,8 @@ describe("a run's lines", () => {
           offset: 5,
           total: MAX_RUN_LOG_LINES + 5,
           lines: [
-            { stream: "stdout", text: "5 xxxxxx" },
-            { stream: "stdout", text: "6 xxxxxx" },
+            { stream: "stdout", text: "5 xxxxxx", at: expect.anything() },
+            { stream: "stdout", text: "6 xxxxxx", at: expect.anything() },
           ],
         })
       }),

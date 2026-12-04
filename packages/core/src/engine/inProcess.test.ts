@@ -767,7 +767,7 @@ describe("the in-process transport", () => {
           run: started.run,
           offset: 1,
           total: 2,
-          lines: [{ stream: "stderr", text: "warn" }],
+          lines: [{ stream: "stderr", text: "warn", at: expect.anything() }],
         })
         const shown = {
           greeting: { _tag: "Shown", value: "hi" },

@@ -3,12 +3,15 @@
  * (web/src/assets/runbooks-logo-dark-alpha.svg and -light-alpha.svg), drawn
  * in the page: the CSP's img-src takes only runbook assets. The two files
  * differ only in their one color, which is `currentColor` here, so the
- * title bar's style picks it by theme (`.app-logo` in app.css).
+ * title bar's style picks it by theme (`.app-logo` in app.css). The cube's
+ * parts carry a class each (`logo-hex`, `logo-side`, `logo-top`,
+ * `logo-play`), so the welcome screen's style paints them in the brand's
+ * colors, as today's -dark-color.svg and -light-color.svg (`.welcome-logo`).
  */
-export function Logo() {
+export function Logo({ className }: { readonly className: "app-logo" | "welcome-logo" }) {
   return (
     <svg
-      className="app-logo"
+      className={className}
       role="img"
       aria-label="Gruntwork Runbooks"
       width="1124"
@@ -93,38 +96,49 @@ export function Logo() {
         fill="currentColor"
       />
       <path
+        className="logo-hex"
         d="M234.835 67.4639V188.535L129.997 249.07L25.1587 188.535V67.4639L129.997 6.92871L234.835 67.4639Z"
         stroke="currentColor"
         strokeWidth={12}
       />
       <path
+        className="logo-side"
         d="M33.6704 73.1382C33.9698 74.7339 35.7011 79.5131 45.644 85.2544C57.8583 92.3071 63.7051 89.9794 63.7378 89.9663L63.7993 89.9302V204.265L33.6704 186.868V73.1382ZM33.7036 72.5142L33.6704 72.5337V72.4956L33.7036 72.5142Z"
         fill="currentColor"
       />
       <path
+        className="logo-top"
         d="M132.642 15.3833L162.772 32.7806L63.7342 89.9667C63.7342 89.9667 57.8889 92.3273 45.6404 85.2548C33.3919 78.1822 33.6047 72.5694 33.6047 72.5694L132.642 15.3833Z"
         fill="currentColor"
         fillOpacity="0.5"
       />
       <path
+        className="logo-side"
         d="M66.6372 92.1704C66.9366 93.7661 68.6679 98.5453 78.6108 104.287C90.8188 111.336 96.666 109.014 96.7046 108.999L96.7671 108.962V223.297L66.6372 205.9V92.1704ZM66.6704 91.5464L66.6372 91.5659V91.5278L66.6704 91.5464Z"
         fill="currentColor"
       />
       <path
+        className="logo-top"
         d="M165.605 34.4155L195.735 51.8128L96.6971 108.999C96.6971 108.999 90.8518 111.36 78.6033 104.287C66.3548 97.2144 66.5676 91.6016 66.5676 91.6016L165.605 34.4155Z"
         fill="currentColor"
         fillOpacity="0.5"
       />
       <path
+        className="logo-side"
         d="M99.8799 111.311C100.179 112.907 101.911 117.686 111.854 123.427C124.059 130.475 129.906 128.156 129.947 128.139L130.01 128.103V242.438L99.8799 225.041V111.311ZM99.9131 110.687L99.8799 110.707V110.668L99.9131 110.687Z"
         fill="currentColor"
       />
       <path
+        className="logo-top"
         d="M198.844 53.5562L228.974 70.9534L129.936 128.14C129.936 128.14 124.091 130.5 111.842 123.428C99.5935 116.355 99.8064 110.742 99.8064 110.742L198.844 53.5562Z"
         fill="currentColor"
         fillOpacity="0.5"
       />
-      <path d="M144.737 217.374V138.374L213.229 177.747L144.737 217.374Z" fill="currentColor" />
+      <path
+        className="logo-play"
+        d="M144.737 217.374V138.374L213.229 177.747L144.737 217.374Z"
+        fill="currentColor"
+      />
     </svg>
   )
 }

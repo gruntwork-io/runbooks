@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
-import { Effect, Fiber, Queue, Schema } from "effect"
+import { DateTime, Effect, Fiber, Queue, Schema } from "effect"
 import type { ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { View, ViewRequest } from "@runbooks/blocks/viewMap"
@@ -351,6 +351,9 @@ const waitingOn = (by: ReadonlyArray<unknown>) => {
 }
 
 /** A block's view as the engine sends it, for `following`. */
+/** When a log's lines were taken. */
+const LOGGED_AT = DateTime.makeUnsafe("2026-12-03T22:00:14Z")
+
 const view = (
   block: string,
   status: Record<string, unknown>,
@@ -2054,7 +2057,7 @@ describe("a task's default view", () => {
                 run: "run-1",
                 offset,
                 total,
-                lines: texts.map((line) => ({ stream: "stdout", text: line })),
+                lines: texts.map((line) => ({ stream: "stdout", text: line, at: LOGGED_AT })),
               },
             },
           ),
@@ -2066,7 +2069,12 @@ describe("a task's default view", () => {
       const host = document.createElement("div")
       host.innerHTML = markup
       const body = host.querySelector('pre[aria-label="Log output"]')
-      return { lines: body?.textContent, part: host.querySelector(".block-log-part")?.textContent }
+      // Its lines, without the Running... under them while the run goes on.
+      const lines = [...(body?.querySelectorAll("[data-log-line]") ?? [])]
+      return {
+        lines: lines.map((line) => line.textContent).join(""),
+        part: host.querySelector(".block-log-part")?.textContent,
+      }
     }
     expect(drawn(log(0, 2, ["one", "two"]))).toEqual({ lines: "one\ntwo\n", part: undefined })
     expect(drawn(log(300, 500, ["three hundred and one"]))).toEqual({
@@ -2091,7 +2099,12 @@ describe("a task's default view", () => {
       </FollowingContext>,
     )
     expect(screen.queryByRole("button", { name: "View Logs" })).toBeNull()
-    const log = { run: "run-1", offset: 0, total: 1, lines: [{ stream: "stdout", text: "ran" }] }
+    const log = {
+      run: "run-1",
+      offset: 0,
+      total: 1,
+      lines: [{ stream: "stdout", text: "ran", at: LOGGED_AT }],
+    }
     inReact(() =>
       live.set({
         blocks: new Map([["setup", view("setup", { _tag: "Done", outcome: "success" }, { log })]]),
@@ -2109,7 +2122,12 @@ describe("a task's default view", () => {
 
   it("maximizes a log over the window, its backdrop outside the block's frame, which clips", async () => {
     const live = makeLiveStore()
-    const log = { run: "run-1", offset: 0, total: 1, lines: [{ stream: "stdout", text: "ran" }] }
+    const log = {
+      run: "run-1",
+      offset: 0,
+      total: 1,
+      lines: [{ stream: "stdout", text: "ran", at: LOGGED_AT }],
+    }
     live.set({
       blocks: new Map([["setup", view("setup", { _tag: "Done", outcome: "success" }, { log })]]),
     })
@@ -2131,7 +2149,7 @@ describe("a task's default view", () => {
     const frame = maximize.closest("section")
     expect(frame?.getAttribute("style")).toContain("clip-path")
     await userEvent.setup().click(maximize)
-    const dialog = screen.getByRole("dialog", { name: "Logs: setup" })
+    const dialog = screen.getByRole("dialog", { name: "Logs \u2013 setup" })
     const backdrop = screen.getByTestId("maximized-log-backdrop")
     expect(frame?.contains(backdrop)).toBe(false)
     expect(frame?.contains(dialog)).toBe(false)
@@ -2270,7 +2288,7 @@ describe("a task's default view", () => {
                     run: "run-1",
                     offset: 0,
                     total: 1,
-                    lines: [{ stream: "stdout", text: "ran" }],
+                    lines: [{ stream: "stdout", text: "ran", at: LOGGED_AT }],
                   },
                   ...more,
                 },

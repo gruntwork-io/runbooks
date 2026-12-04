@@ -92,10 +92,13 @@ export const ask = (engine: EngineClient): Effect.Effect<Shown> =>
 export function App({
   engine,
   commands,
+  version,
 }: {
   readonly engine: EngineClient
   /** The window's commands, which the application menu runs too (`WindowCommands.run`). */
   readonly commands: WindowCommands
+  /** The app's version, which the page is built with: the welcome screen says it. */
+  readonly version: string
 }) {
   const [shown, setShown] = useState<Shown>({ _tag: "Asking" })
   // Each switch or reset asks again what is shown.
@@ -143,6 +146,7 @@ export function App({
             notice={notice}
             requests={requests}
             openFromUrl={openFromUrl}
+            version={version}
           />
         ) : (
           <>
@@ -158,6 +162,7 @@ export function App({
                 notice={notice}
                 requests={requests}
                 openFromUrl={openFromUrl}
+                version={version}
               />
             </main>
           </>
@@ -178,6 +183,7 @@ function Content({
   notice,
   requests,
   openFromUrl,
+  version,
 }: {
   readonly engine: EngineClient
   readonly shown: Shown
@@ -189,12 +195,13 @@ function Content({
   readonly requests: SessionRequests
   /** Opens the Open from URL dialog, which the welcome screen offers. */
   readonly openFromUrl: () => void
+  readonly version: string
 }) {
   switch (shown._tag) {
     case "Asking":
       return <p className="asking">Asking the engine.</p>
     case "Welcome":
-      return <Welcome engine={engine} openFromUrl={openFromUrl} />
+      return <Welcome engine={engine} openFromUrl={openFromUrl} version={version} />
     case "Runbook":
       return (
         <Followed

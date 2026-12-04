@@ -336,15 +336,16 @@ export interface TimedRender {
 }
 
 /**
- * A line as a run's log holds it, in at most `LIMITS.maxLogLineLength`
- * characters: `text` as it is, or, when it is longer or the run cut it
- * already (`cut` characters left out), its start and a note of how many
- * characters were cut. A start never ends in half a character.
+ * A line as a run's log holds it, taken `at`, in at most
+ * `LIMITS.maxLogLineLength` characters: `text` as it is, or, when it is
+ * longer or the run cut it already (`cut` characters left out), its start
+ * and a note of how many characters were cut. A start never ends in half a
+ * character.
  */
-function logLine(stream: LogLine["stream"], text: string, cut = 0): LogLine {
-  if (cut === 0 && text.length <= LIMITS.maxLogLineLength) return { stream, text }
+function logLine(at: DateTime.Utc, stream: LogLine["stream"], text: string, cut = 0): LogLine {
+  if (cut === 0 && text.length <= LIMITS.maxLogLineLength) return { stream, text, at }
   const start = cutText(text, CUT_LINE_KEEPS)
-  return { stream, text: start + cutNote(cut + text.length - start.length) }
+  return { stream, text: start + cutNote(cut + text.length - start.length), at }
 }
 /** How often a run's new log lines go out, as one `LogLines` event. */
 const LOG_FLUSH_INTERVAL: Duration.Input = "250 millis"
@@ -3718,17 +3719,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * own fibers call it, and a session's close ends them before it marks
    * the session closed, so no step of it comes after. `sayNotSaved` calls
    * it too, for whether the session is saved, which nothing reads either,
-   * and never once the session is closing.
+   * and never once the session is closing. `change` gets the step's time,
+   * which its events are logged at and its log lines say, as `update`'s.
    */
   const updateRunning = (
-    change: (emit: (event: EngineEvent) => void) => void,
+    change: (emit: (event: EngineEvent) => void, at: DateTime.Utc) => void,
   ): Effect.Effect<void> =>
     Effect.clockWith((clock) =>
       Effect.sync(() => {
         const events: EngineEvent[] = []
-        change((event) => events.push(event))
+        const at = DateTime.makeUnsafe(clock.currentTimeMillisUnsafe())
+        change((event) => events.push(event), at)
         if (events.length === 0) return false
-        logEvents(events, DateTime.makeUnsafe(clock.currentTimeMillisUnsafe()))
+        logEvents(events, at)
         return true
       }),
     ).pipe(
@@ -4407,27 +4410,30 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     value: string,
     marked: boolean,
     lines: LogLine[],
+    at: DateTime.Utc,
   ) => {
     const decl = Object.hasOwn(runnable.outputs, key) ? runnable.outputs[key] : undefined
     if (decl === undefined)
-      lines.push(logLine("stderr", `Output "${key}" was dropped: the block does not declare it.`))
+      lines.push(
+        logLine(at, "stderr", `Output "${key}" was dropped: the block does not declare it.`),
+      )
     else state.outputs.set(key, hold(decl.sensitive || marked, value))
   }
 
   /** What a run's script wrote to `$RUNBOOK_OUTPUT` and `$RUNBOOK_ENV`, held as its events are. */
   const recordWrote = (run: Run, runnable: Runnable, wrote: RunWrote) =>
-    update(() => {
+    update((_, at) => {
       const state = run.state
       if (state._tag !== "Running") return
       const lines: LogLine[] = []
       for (const [key, { value, marked }] of wrote.outputs)
-        holdOutput(state, runnable, key, Redacted.value(value), marked, lines)
+        holdOutput(state, runnable, key, Redacted.value(value), marked, lines, at)
       for (const [name, value] of wrote.env) state.env.set(name, value)
       run.log.push(lines)
     })
 
   const record = (run: Run, runnable: Runnable, batch: ReadonlyArray<TaskEvent<string, unknown>>) =>
-    updateRunning((emit) => {
+    updateRunning((emit, at) => {
       const state = run.state
       if (state._tag !== "Running") return
       const lines: LogLine[] = []
@@ -4435,22 +4441,22 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       for (const event of batch) {
         switch (event._tag) {
           case "Log":
-            lines.push(logLine(event.stream, event.line, event.cut))
+            lines.push(logLine(at, event.stream, event.line, event.cut))
             break
           case "Output":
-            holdOutput(state, runnable, event.key, event.value, false, lines)
+            holdOutput(state, runnable, event.key, event.value, false, lines, at)
             break
           case "File":
             files.push({ path: event.path, change: event.change })
             break
           case "Warning":
             state.warned = true
-            lines.push(logLine("stderr", event.message))
+            lines.push(logLine(at, "stderr", event.message))
             break
           case "Findings": {
             const kept = keptFindings(runnable.node.block, event.findings)
             run.findings = Result.getOrUndefined(kept)
-            if (Result.isFailure(kept)) lines.push(logLine("stderr", kept.failure))
+            if (Result.isFailure(kept)) lines.push(logLine(at, "stderr", kept.failure))
             break
           }
           case "CheckedOut":
@@ -4482,12 +4488,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /** Records what a run copied from `$GENERATED_FILES`, and logs each link it did not copy. */
   const recordCopied = (run: Run, { changes, truncated, links }: Copied) =>
-    update((emit) => {
+    update((emit, at) => {
       if (run.state._tag !== "Running") return
       if (truncated) run.filesTruncated = true
       run.log.push(
         links.map((link) =>
           logLine(
+            at,
             "stderr",
             `Runbooks did not copy ${link} from $GENERATED_FILES: it is a symbolic link.`,
           ),

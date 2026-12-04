@@ -141,23 +141,46 @@
   }
 
   /*
-   * The welcome (welcome.tsx), as today's WelcomeScreen.tsx: a line in the
-   * middle of the pane, over a card for each way to open a runbook.
+   * The welcome (welcome.tsx), as today's WelcomeScreen.tsx: the logo and a
+   * line in the middle of the pane, over a card for each way to open a
+   * runbook, and the app's version under them.
+   */
+  /*
+   * Centred as today's, in the window's height less 5rem from its top: the
+   * room under the 4rem header, less 9rem at its foot, lifts it the 72px
+   * that takes.
    */
   .welcome {
-    @apply flex min-h-full max-w-lg flex-col justify-center px-6;
+    @apply flex min-h-full max-w-lg flex-col justify-center px-6 pb-36;
   }
   .welcome > h1 {
     @apply mb-10 text-center text-lg font-normal text-muted-foreground;
+  }
+  /* In the brand's colors, as today's runbooks-logo-dark-color.svg and, in the dark theme, -light-color.svg. */
+  .welcome-logo {
+    @apply mx-auto mb-6 h-20 w-auto shrink-0 text-[#160C56] dark:text-white;
+  }
+  .welcome-logo .logo-hex {
+    @apply fill-[#1F64E5] stroke-[#160C56] dark:fill-[#160C56] dark:stroke-[#1F64E5];
+  }
+  .welcome-logo .logo-side {
+    @apply fill-[#160C56] dark:fill-[#1F64E5];
+  }
+  .welcome-logo .logo-top {
+    @apply fill-white;
+    fill-opacity: 1;
+  }
+  .welcome-logo .logo-play {
+    @apply fill-[#89E3BA];
+  }
+  .welcome-version {
+    @apply mt-8 text-center text-xs text-muted-foreground;
   }
   .welcome-way {
     @apply flex items-start gap-3 rounded-lg border border-border bg-muted p-4 text-xs text-muted-foreground;
   }
   .welcome-way > svg {
     @apply mt-0.5 size-5 shrink-0;
-  }
-  .welcome-way pre {
-    @apply mt-2;
   }
   .welcome-way p code {
     @apply rounded bg-accent px-1.5 py-0.5 font-mono text-[11px];
@@ -561,6 +584,57 @@
   }
   .block .block-logs .block-log {
     @apply rounded-none border-0 border-t;
+  }
+  /*
+   * The issues bar (issues.tsx), as today's ErrorSummaryBanner.tsx: under
+   * the title bar, centred over the window, red with an error, amber with
+   * warnings only.
+   */
+  .issues {
+    @apply fixed top-15 left-1/2 z-50 flex w-max max-w-[min(42rem,calc(100%-2rem))] -translate-x-1/2 items-center justify-center gap-6 rounded-lg border border-warning/30 bg-warning-muted p-4 text-warning-foreground shadow-md;
+  }
+  .issues[data-errors] {
+    @apply border-destructive/30 bg-destructive-muted text-destructive;
+  }
+  .issues-title {
+    @apply font-medium;
+  }
+  .issues-counts {
+    @apply flex items-center gap-4 text-sm;
+  }
+  .issues-errors,
+  .issues-warnings {
+    @apply flex items-center gap-1 [&>svg]:size-4;
+  }
+  .issues-errors {
+    @apply text-destructive;
+  }
+  .issues-warnings {
+    @apply text-warning-foreground;
+  }
+  .issues-copy {
+    @apply flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-sm transition-colors hover:bg-black/5 [&>svg]:size-3.5;
+  }
+  .issues-copy[data-copied] {
+    @apply bg-success-muted text-success;
+  }
+  .issues-details {
+    @apply flex items-center gap-2 text-sm;
+  }
+  .issues-position {
+    @apply tabular-nums opacity-75;
+  }
+  .issues-details > button {
+    @apply cursor-pointer underline underline-offset-2 hover:opacity-80;
+  }
+  /* Each log line's time, before it, as today's (logs/logBody.tsx). */
+  [data-log-line][data-time]::before {
+    @apply mr-2 text-gray-400;
+    content: attr(data-time);
+  }
+  /* While the run goes on, under its last line, as today's (logs/logBody.tsx). */
+  .log-running {
+    @apply block animate-pulse font-mono text-xs text-gray-400;
   }
   /* Long lines scroll unless the log wraps them (logs/logView.tsx), as today's. */
   .block .block-log.block-log-nowrap {
@@ -1341,12 +1415,17 @@
     @apply m-0 text-base font-semibold text-foreground;
   }
   .files-panel-header > button,
-  .files-show,
   .files-copy {
     @apply inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground [&>svg]:size-4;
   }
+  /*
+   * As today's (App.tsx): a "<>" button beside the runbook's card, at its
+   * top, outside the pane that scrolls. The card is 55rem wide and
+   * centred in the pane (.runbook), which is the split's width while the
+   * panel is hidden.
+   */
   .files-show {
-    @apply absolute top-3 right-5 z-20 hidden border border-border bg-bg-default shadow-sm;
+    @apply absolute top-3 left-[calc(50%+27.5rem+0.75rem)] z-20 hidden cursor-pointer rounded-lg border border-border p-3 text-muted-foreground transition-all duration-200 hover:bg-accent [&>svg]:size-5;
   }
   /*
    * Centred in a row of its own above the pane it shows, as today's
@@ -1369,9 +1448,9 @@
     @apply mb-1 text-sm font-medium text-foreground;
   }
   .files-path {
-    @apply mb-3 flex items-center gap-1 font-mono text-xs text-muted-foreground;
+    @apply mb-3 flex items-center gap-1 font-mono text-xs text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0;
   }
-  .files-path > span:first-child {
+  .files-path > span:first-of-type {
     @apply min-w-0 truncate;
   }
   .files-copied {
@@ -1401,6 +1480,28 @@
   }
   .files-card-lines {
     @apply shrink-0 text-muted-foreground;
+  }
+  /*
+   * As today's (CollapsibleFileHeader.tsx): a chevron that folds the card,
+   * when it folds, a file icon and the path, then a button that copies it.
+   */
+  .files-card-name {
+    @apply flex min-w-0 flex-1 items-center gap-1;
+  }
+  .files-card-title {
+    @apply flex min-w-0 items-center gap-2 text-left [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground;
+  }
+  button.files-card-title {
+    @apply -my-1 -ml-1 cursor-pointer rounded-sm py-1 pl-1 hover:bg-accent;
+  }
+  .files-card-title > svg[data-open] {
+    @apply rotate-90;
+  }
+  .files-card-title > .files-card-path {
+    @apply min-w-0 truncate text-foreground;
+  }
+  .files-card-name > .files-copy {
+    @apply size-5 shrink-0 [&>svg]:size-3.5;
   }
   .files-card > pre {
     @apply m-0 max-h-[32rem] overflow-auto p-3 font-mono text-xs;
@@ -1441,6 +1542,26 @@
   }
   .files-line {
     @apply -mx-3 block min-h-[1lh] px-3;
+    counter-increment: files-line;
+  }
+  /*
+   * Each line's number, as today's gutter (prismStyles.ts): the stylesheet's
+   * own, so it is no text to find or copy, and as wide as the card's last
+   * number (`--files-gutter`, fileCard.tsx) with its padding and rule.
+   */
+  .files-card > pre > code {
+    counter-reset: files-line;
+  }
+  .files-line::before {
+    @apply mr-2 inline-block border-r border-border pr-3 text-right text-[11px] text-muted-foreground select-none;
+    content: counter(files-line);
+    min-width: calc(var(--files-gutter, 1ch) + 0.75rem + 1px);
+  }
+  .files-line[data-end] {
+    counter-increment: none;
+  }
+  .files-line[data-end]::before {
+    content: none;
   }
   .files-line[data-changed] {
     @apply bg-success-muted;

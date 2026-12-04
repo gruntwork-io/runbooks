@@ -98,6 +98,9 @@ const values = (named: Record<string, string | null>): Saved => ({
   payload: { values: named },
 })
 
+/** When the saved runs' lines were taken. */
+const LOGGED_AT = DateTime.makeUnsafe(86_400_000)
+
 const DONE: Saved = {
   kind: "run",
   payload: {
@@ -106,7 +109,7 @@ const DONE: Saved = {
     outputs: [{ key: "secretUrl", value: "https://out-SECRET", sensitive: true }],
     env: { DEPLOY_TOKEN: "env-SECRET" },
     repository: { path: "/work/repo", remoteUrl: null, branch: "release/1.2" },
-    log: { omitted: 3, lines: [{ stream: "stdout", text: "deployed" }] },
+    log: { omitted: 3, lines: [{ stream: "stdout", text: "deployed", at: LOGGED_AT }] },
   },
 }
 
@@ -751,7 +754,7 @@ describe("a finished session", () => {
 })
 
 describe("a run's saved log", () => {
-  const out = (text: string) => ({ stream: "stdout" as const, text })
+  const out = (text: string) => ({ stream: "stdout" as const, text, at: LOGGED_AT })
 
   it(`keeps the last ${MAX_SAVED_LOG_LINES} lines, and says how many came before`, () => {
     const lines = Array.from({ length: 600 }, (_, n) => out(`line ${n}`))

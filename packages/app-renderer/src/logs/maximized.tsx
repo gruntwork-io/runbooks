@@ -6,7 +6,7 @@
  * until Minimize logs, Escape, a click outside it or focus leaving it.
  * Escape closes an open search first.
  */
-import { Minimize2 } from "lucide-react"
+import { Minimize2, SquareTerminal } from "lucide-react"
 import type { ReactNode, RefObject } from "react"
 import type { BlockView } from "@runbooks/core/protocol"
 import { AppModal } from "@runbooks/ui/app-modal"
@@ -71,9 +71,12 @@ export function Maximized({
         className="flex items-center justify-between gap-2 border-b border-border px-4 py-2"
         {...FIND_IGNORE}
       >
-        <DialogTitle className="m-0 truncate text-sm leading-normal font-medium">
-          {`Logs: ${block}`}
-        </DialogTitle>
+        <div className="flex min-w-0 items-center gap-2">
+          <SquareTerminal className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <DialogTitle className="m-0 truncate text-sm leading-normal font-medium">
+            {`Logs \u2013 ${block}`}
+          </DialogTitle>
+        </div>
         <div className="flex items-center gap-1">
           {tools}
           <IconButton label="Minimize logs" Icon={Minimize2} onClick={onClose} />

@@ -1,12 +1,17 @@
 /**
- * A Files panel card of one file: its path, its lines and its text, or why
- * it has none. The generated files' tree shows one for each file; a
- * repository's All files tab, one for the file picked. A generated file
- * changed since the person reviewed it says how in its header, with a
- * button that reviews it, and shows the lines that changed, as today's
- * (CodeFileCollection.tsx).
+ * A Files panel card of one file, as today's (CodeFileCollection.tsx and
+ * CollapsibleFileHeader.tsx): a header with a file icon, its path, a
+ * button that copies the path and its line count, and under it its text,
+ * each line numbered, or why it has none. The generated files' tree shows
+ * one for each file, and a chevron in its header folds it; a repository's
+ * All files tab, one for the file picked. A generated file changed since
+ * the person reviewed it says how in its header, with a button that
+ * reviews it, and shows the lines that changed.
+ *
+ * Today's coloured the text by its language. That would take a highlighter
+ * the window does not bundle, so the text is plain.
  */
-import { CheckIcon } from "lucide-react"
+import { CheckIcon, ChevronRight, FileCode } from "lucide-react"
 import {
   type GeneratedFile,
   type GeneratedReview,
@@ -14,6 +19,7 @@ import {
   type RepositoryFile,
   type ReviewLines,
 } from "@runbooks/core/protocol"
+import { CopyButton } from "./copy.tsx"
 import { summaryText } from "./review.ts"
 import { sizeText } from "./words.ts"
 
@@ -21,12 +27,19 @@ import { sizeText } from "./words.ts"
 export const lineCount = (text: string): number =>
   text === "" ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0)
 
+/** How a card folds: whether it is folded, and what folds or opens it. */
+export interface Fold {
+  readonly folded: boolean
+  readonly onFold: () => void
+}
+
 /** A file's card. `id` is what a tree item scrolls to. */
 export function FileCard({
   id,
   file,
   review,
   onDismiss,
+  fold,
 }: {
   readonly id: string
   readonly file: GeneratedFile | RepositoryFile
@@ -34,6 +47,8 @@ export function FileCard({
   readonly review?: GeneratedReview
   /** Reviews it: the card's Dismiss, shown while it has `review`. */
   readonly onDismiss?: () => void
+  /** Folds it, by its header's chevron: a card without shows its text. */
+  readonly fold?: Fold
 }) {
   const { content } = file
   return (
@@ -44,7 +59,27 @@ export function FileCard({
       data-change={review?._tag}
     >
       <header>
-        <span className="files-card-path">{file.path}</span>
+        {/* The path and its copy button side by side, as today's. */}
+        <span className="files-card-name">
+          {fold === undefined ? (
+            <span className="files-card-title">
+              <FileCode aria-hidden />
+              <span className="files-card-path">{file.path}</span>
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="files-card-title"
+              aria-expanded={!fold.folded}
+              onClick={fold.onFold}
+            >
+              <ChevronRight aria-hidden data-open={fold.folded ? undefined : ""} />
+              <FileCode aria-hidden />
+              <span className="files-card-path">{file.path}</span>
+            </button>
+          )}
+          <CopyButton text={file.path} label="Copy file path" />
+        </span>
         {review === undefined ? null : (
           <span className="files-card-change">
             <ChangeSummary review={review} />
@@ -68,11 +103,13 @@ export function FileCard({
           </span>
         ) : null}
       </header>
-      <FileText
-        file={file}
-        lines={review?._tag === "Modified" ? review.lines : undefined}
-        cardId={id}
-      />
+      {fold?.folded === true ? null : (
+        <FileText
+          file={file}
+          lines={review?._tag === "Modified" ? review.lines : undefined}
+          cardId={id}
+        />
+      )}
     </article>
   )
 }
@@ -104,11 +141,17 @@ export const linesOf = (text: string): ReadonlyArray<string> => {
   return lines
 }
 
+/** No line changed, for a text the engine gives no lines of. */
+const UNCHANGED: ReviewLines = { additions: 0, deletions: 0, changed: [], removedBefore: [] }
+
 /**
- * The text, each line its own element when `lines` says which changed:
- * those are marked, as is each line removed lines stood before.
+ * The text, each line its own element, numbered by the stylesheet in a
+ * gutter as wide as the last number (`--files-gutter`), as today's: the
+ * numbers are no text, so find in page and a copy leave them out. When
+ * `lines` says which changed, those are marked, as is each line removed
+ * lines stood before.
  */
-function ChangedText({
+function NumberedText({
   text,
   lines,
   cardId,
@@ -124,9 +167,10 @@ function ChangedText({
   )
   const removedBefore = new Set(lines.removedBefore)
   const shown = linesOf(text)
+  const gutter = `${String(shown.length).length}ch`
   return (
     <pre>
-      <code>
+      <code ref={(code) => code?.style.setProperty("--files-gutter", gutter)}>
         {shown.map((line, i) => (
           <span
             // A line's text may repeat: its number is what it is.
@@ -144,6 +188,8 @@ function ChangedText({
           <span
             className="files-line"
             data-removed-before=""
+            // No line of the text: it has no number.
+            data-end=""
             id={lineId(cardId, shown.length + 1)}
           />
         ) : null}
@@ -164,13 +210,7 @@ function FileText({
   const { content } = file
   switch (content._tag) {
     case "Text":
-      return lines === undefined ? (
-        <pre>
-          <code>{content.text}</code>
-        </pre>
-      ) : (
-        <ChangedText text={content.text} lines={lines} cardId={cardId} />
-      )
+      return <NumberedText text={content.text} lines={lines ?? UNCHANGED} cardId={cardId} />
     case "Binary":
       return <p className="files-note">{`Binary file (${sizeText(file.size)}), not shown.`}</p>
     case "TooLarge":

@@ -403,7 +403,7 @@ describe("the Header menu's AI Agent Access… item", () => {
     )
     render(
       <>
-        <App engine={engine} commands={commands} />
+        <App engine={engine} commands={commands} version="0.31.0" />
         <AgentAccess control={control} />
       </>,
     )

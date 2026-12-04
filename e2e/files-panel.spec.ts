@@ -327,6 +327,18 @@ test("generated files appear in the tree as blocks write them, and match the fol
   await treeItem(page, "config").click()
   await expect(treeItem(page, "app.yaml")).toHaveCount(0)
 
+  // As today's: the folder in the session's own, and a card that folds by
+  // its header.
+  await expect(panelText(page, "session/generated")).toBeVisible()
+  const readme = generatedFile(page, "README.md")
+  const fold = readme.getByRole("button", { name: "README.md", exact: true })
+  await expect(fold).toHaveAttribute("aria-expanded", "true")
+  await fold.click()
+  await expect(fold).toHaveAttribute("aria-expanded", "false")
+  await expect(readme.locator("pre")).toHaveCount(0)
+  await fold.click()
+  await expect(readme.locator(".files-line").first()).toBeVisible()
+
   // TemplateInline: writes its file on Generate, once its input has a value.
   const note = block(page, "note")
   await note.getByRole("textbox", { name: "Note" }).fill("hello from inline")
@@ -559,6 +571,14 @@ test("the divider between the runbook and the panel drags, keeps its place acros
   launch,
 }) => {
   let { app, page } = await open(launch)
+  // Hidden, the panel's show button stands beside the runbook's card, at
+  // its top, as today's did, not at the window's edge.
+  const card = await page.locator(".runbook").boundingBox()
+  const show = await page.getByRole("button", { name: "Show generated files" }).boundingBox()
+  if (!card || !show) throw new Error("The runbook's card or the show button isn't on screen")
+  expect(show.x - (card.x + card.width)).toBeGreaterThan(4)
+  expect(show.x - (card.x + card.width)).toBeLessThan(24)
+  expect(Math.abs(show.y - card.y)).toBeLessThan(2)
   await showFiles(page)
   const defaultX = await dividerX(page)
   // The divider takes the layout its stripe's 6px: the panel starts there.

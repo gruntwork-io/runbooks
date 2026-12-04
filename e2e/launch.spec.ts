@@ -102,8 +102,17 @@ test.describe("launching the rebuilt app", () => {
     async ({ launch }) => {
       const { page } = await launch()
       const welcome = page.getByRole("region", { name: "Open a runbook" })
-      await expect(welcome).toContainText("on the command line")
-      await expect(welcome).toContainText("runbook.mdx")
+      // Today's logo above the ways, and the app's version under them.
+      await expect(welcome.getByRole("img", { name: "Gruntwork Runbooks" })).toBeVisible()
+      await expect(welcome).toContainText(/Runbooks v\d+\.\d+\.\d+/)
+      // Centred, as today's, in the window's height less 5rem from its top:
+      // a little above the middle of the window.
+      const logo = await welcome.getByRole("img", { name: "Gruntwork Runbooks" }).boundingBox()
+      const version = await welcome.getByText(/^Runbooks v/).boundingBox()
+      const height = await page.evaluate(() => window.innerHeight)
+      if (logo === null || version === null) throw new Error("The welcome screen is not laid out.")
+      const middle = (logo.y + version.y + version.height) / 2
+      expect(Math.abs(middle - (height - 80) / 2)).toBeLessThan(4)
       // The header's Menu shows outside it, as today's does. Main runs Open
       // Runbook and Install (system.spec.ts), and Open from URL opens the
       // window's dialog (system/openFromUrl.test.tsx): it holds no other

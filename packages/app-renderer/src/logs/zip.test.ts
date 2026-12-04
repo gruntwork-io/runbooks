@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test"
-import { Effect, Schema } from "effect"
+import { DateTime, Effect, Schema } from "effect"
 import JSZip from "jszip"
 import { BlockView, SessionId } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
@@ -23,6 +23,9 @@ const block = Schema.decodeSync(BlockView.fields.block)
 /** Each block's run, as the engine holds it: its lines, or why `GetBlock` fails. */
 type Runs = Record<string, ReadonlyArray<string> | { readonly failure: unknown }>
 
+/** When the lines were taken. */
+const LOGGED_AT = DateTime.makeUnsafe("2026-12-03T22:00:14Z")
+
 /** `block`'s view, with its run's log from `offset`, at most `limit` lines. */
 const viewOf = (id: string, texts: ReadonlyArray<string>, offset = 0, limit = texts.length) =>
   Schema.decodeUnknownSync(BlockView)({
@@ -36,7 +39,9 @@ const viewOf = (id: string, texts: ReadonlyArray<string>, offset = 0, limit = te
       run: `run-${id}`,
       offset,
       total: texts.length,
-      lines: texts.slice(offset, offset + limit).map((text) => ({ stream: "stdout", text })),
+      lines: texts
+        .slice(offset, offset + limit)
+        .map((text) => ({ stream: "stdout", text, at: LOGGED_AT })),
     },
   })
 
