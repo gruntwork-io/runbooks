@@ -910,7 +910,7 @@ describe("the MCP tools", () => {
         expect([name, def.includes('"data"')]).toEqual([name, id === "ViewDataView"])
       }
       expect(toolOf("get_session")?.description).toContain(
-        "A block that reads data for its view has its `viewData` state here, a `Read` without its `data`: get_block gives the data.",
+        "A block that reads data for its view has its `viewData` state here: a `Read` without its `data`, which get_block gives, or why its latest read kept none, such as `TooLarge`, `SessionFull` or `ReadFailed`.",
       )
       expect(toolOf("open_session")?.description).toContain(
         "It gives the session as get_session does.",
@@ -919,7 +919,7 @@ describe("the MCP tools", () => {
         "ShownChanged gives a block's `viewData` state as get_session does, without a `Read`'s `data`.",
       )
       expect(toolOf("get_block")?.description).toContain(
-        "Each character a reader doesn't see in a string of `data`, such as U+202E, is written as its code point, `[U+202E]`, so a folder whose name holds one can't be named by it in a path. Data that marks take past 524,288 characters as JSON is `TooLarge`.",
+        "Each character a reader doesn't see in a string of `data`, such as U+202E, is written as its code point, `[U+202E]`, so a folder whose name holds one can't be named by it in a path. A read that kept no data says why, such as `TooLarge`, data that marks take past 524,288 characters as JSON; `SessionFull`, when the session's blocks already hold all the data it keeps; or `ReadFailed`, when the read failed.",
       )
     })
   })
