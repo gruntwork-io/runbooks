@@ -25,10 +25,13 @@ This release rebuilds Runbooks. Most runbooks open unchanged, and some need edit
 - **Saved sessions and settings.** Updating is one-way. The theme, custom CA certificate and agent access settings carry over, and sessions an earlier version saved aren't resumed: a runbook opens in a new session. Going back to an earlier version, or running it beside this one, isn't supported. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#saved-sessions-and-settings)
 - **Watch mode.** With `--watch --disable-live-file-reload`, a reload runs an edited inline command. Only script files keep their text until reloaded from their block. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#watch-mode)
 - **Clone limits.** A `<GitClone>` run stops, and fails, at 10 minutes, and a clone from a Git URL at 2 GiB, 100,000 files and folders, or a path longer than the system opens. An adopted local checkout's clone has only the time limit. A remote runbook's clone stops at all four. Earlier versions set no limit. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#gitclone)
+- **A clone into a folder already there.** A `<GitClone>` asks **Delete & Clone**, **Use existing** or **Cancel**, with the folder's path on a line of its own. Only you delete the folder: an AI agent's run asks you in the window, or uses the folder as it is, and a runbook test's step says `answer: delete` or `answer: use`. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#gitclone)
 - **MCP tools.** The ten tools keep their names, and take the engine's arguments and give its results. An agent written against them needs changing. [Guide](https://runbooks.gruntwork.io/authoring/migrating/#ai-agents)
 
 ## ✨ New Features
 
 ### Also new
 
+- When a `<Prerequisites>` check can't read PATH again from your login shell, a notice under the block's description says it used the PATH from before, from the run's start until the block runs again or is reset. An agent sees it in `get_block`'s `notices`. [Docs](https://runbooks.gruntwork.io/authoring/blocks/prerequisites/)
+- An AI agent sees the question a block asks before its run, such as a `<GitClone>`'s about a folder already there, in `get_block`'s `question`, with its choices, and answers it with `run_block`'s `answer`. [Docs](https://runbooks.gruntwork.io/commands/mcp/#a-blocks-question)
 - When Runbooks can't save a session, as when the disk is full or another program holds its database, a note above the runbook says so and why, and goes once a save succeeds. An agent sees it as `notSaved` in `get_session`. [Docs](https://runbooks.gruntwork.io/commands/sessions/) (#1813)
