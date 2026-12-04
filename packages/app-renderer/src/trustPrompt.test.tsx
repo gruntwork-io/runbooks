@@ -297,6 +297,23 @@ describe("the trust prompt", () => {
     expect(page([COMMAND])).not.toContain("You chose to trust this runbook")
   })
 
+  it("says what changed since as a status, which a screen reader announces as the prompt shows", () => {
+    const named = {
+      _tag: "Named",
+      files: [{ path: "deploy.sh", change: "changed" }],
+      more: 0,
+    }
+    render(pageOf([COMMAND], { trust: { trusted: false, changed: named } }))
+    expect(screen.getByRole("status").textContent).toBe(
+      "You chose to trust this runbook until it changed, and it has:deploy.sh changed",
+    )
+    cleanup()
+    render(pageOf([COMMAND], { trust: { trusted: false, changed: { _tag: "Unnamed" } } }))
+    expect(screen.getByRole("status").textContent).toBe(
+      "You chose to trust this runbook until it changed, and it has. Runbooks can't say which of its files changed.",
+    )
+  })
+
   it("lists each block that declares an effect, each effect in plain words, while the session is untrusted", () => {
     const shown = page([NOTE, COMMAND, FORM, SIGN_IN, BROKEN])
     expect(shown).toContain('aria-label="Trust this runbook"')
