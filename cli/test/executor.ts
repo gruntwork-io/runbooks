@@ -1464,6 +1464,7 @@ export class TestExecutor {
       env["GENERATED_FILES"] = filesDir
       env[PLAN_DIR_ENV_VAR] = planDir
       if (this.activeWorkTreePath) env["REPO_FILES"] = this.activeWorkTreePath
+      env["RUNBOOK_SOURCE_FILES"] = path.resolve(path.dirname(this.runbookPath))
       for (const { envVar, path: logFile } of [scriptLog, ...levelLogs]) env[envVar] = logFile
 
       // The credentials of each auth block the block references, merged in
