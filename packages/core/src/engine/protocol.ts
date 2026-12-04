@@ -899,6 +899,20 @@ export const Answer = Schema.Union([
 export type Answer = typeof Answer.Type
 
 /** What a block's summary starts with, whatever its class. */
+/**
+ * `shown`, a union on a block's class, once it has a member for every
+ * block class (`BlockClass`). A class without one fails the typecheck
+ * here, naming it: a new class gets its own summary, view and place in
+ * the document, and then each client's choice by class fails until it
+ * handles the class.
+ */
+const everyClass = <S extends { readonly Type: { readonly class: BlockClass } }>(
+  shown: S &
+    ([Exclude<BlockClass, S["Type"]["class"]>] extends [never]
+      ? unknown
+      : { readonly "a block class with no member": Exclude<BlockClass, S["Type"]["class"]> }),
+): S => shown
+
 const summaryHead = <C extends BlockClass>(blockClass: C) => ({
   /** Normalized: hyphens become underscores. */
   block: BlockId,
@@ -962,12 +976,9 @@ const CredentialSummary = Schema.Struct({
  * class, each holding only what a block of that class has. A display
  * block has no status, and only a task has a question.
  */
-export const BlockSummary = Schema.Union([
-  DisplaySummary,
-  FormSummary,
-  TaskSummary,
-  CredentialSummary,
-])
+export const BlockSummary = everyClass(
+  Schema.Union([DisplaySummary, FormSummary, TaskSummary, CredentialSummary]),
+)
 export type BlockSummary = typeof BlockSummary.Type
 
 /** A file a run wrote, changed or removed. */
@@ -1245,46 +1256,48 @@ const viewKeys = {
  * credential block's; view data a display, form or task block's. A
  * display block publishes no outputs.
  */
-export const BlockView = Schema.Union([
-  Schema.Struct({
-    ...DisplaySummary.fields,
-    ...Struct.pick(viewKeys, ["sequence", "filesOnDisk", "viewData"]),
-  }),
-  Schema.Struct({
-    ...FormSummary.fields,
-    ...Struct.pick(viewKeys, [
-      "sequence",
-      "outputs",
-      "fields",
-      "sections",
-      "filesOnDisk",
-      "viewData",
-    ]),
-  }),
-  Schema.Struct({
-    ...TaskSummary.fields,
-    ...Struct.pick(viewKeys, [
-      "sequence",
-      "instruction",
-      "labels",
-      "log",
-      "outputs",
-      "keptOutputs",
-      "fields",
-      "sections",
-      "files",
-      "filesTruncated",
-      "findings",
-      "filesOnDisk",
-      "viewData",
-      "notices",
-    ]),
-  }),
-  Schema.Struct({
-    ...CredentialSummary.fields,
-    ...Struct.pick(viewKeys, ["sequence", "instruction", "outputs", "credential", "filesOnDisk"]),
-  }),
-])
+export const BlockView = everyClass(
+  Schema.Union([
+    Schema.Struct({
+      ...DisplaySummary.fields,
+      ...Struct.pick(viewKeys, ["sequence", "filesOnDisk", "viewData"]),
+    }),
+    Schema.Struct({
+      ...FormSummary.fields,
+      ...Struct.pick(viewKeys, [
+        "sequence",
+        "outputs",
+        "fields",
+        "sections",
+        "filesOnDisk",
+        "viewData",
+      ]),
+    }),
+    Schema.Struct({
+      ...TaskSummary.fields,
+      ...Struct.pick(viewKeys, [
+        "sequence",
+        "instruction",
+        "labels",
+        "log",
+        "outputs",
+        "keptOutputs",
+        "fields",
+        "sections",
+        "files",
+        "filesTruncated",
+        "findings",
+        "filesOnDisk",
+        "viewData",
+        "notices",
+      ]),
+    }),
+    Schema.Struct({
+      ...CredentialSummary.fields,
+      ...Struct.pick(viewKeys, ["sequence", "instruction", "outputs", "credential", "filesOnDisk"]),
+    }),
+  ]),
+)
 export type BlockView = typeof BlockView.Type
 
 /**
@@ -1940,68 +1953,70 @@ const markdownWithProps = Schema.makeFilter(
  * each class with only the keys it carries; or misconfigured, with its
  * errors in place of a view.
  */
-export const DocumentBlock = Schema.Union([
-  Schema.TaggedStruct("Configured", {
-    ...placedBlock,
-    class: Schema.Literal("display"),
-    ...pageKey,
-    ...stepKey(false),
-    ...noEffects,
-    ...Struct.pick(configuredKeys, ["viewDataDoes", "props", "markdown", "showWhen"]),
-  }).check(markdownWithProps),
-  Schema.TaggedStruct("Configured", {
-    ...placedBlock,
-    class: Schema.Literal("form"),
-    ...stepKey(true),
-    ...noEffects,
-    ...Struct.pick(configuredKeys, ["viewDataDoes", "props", "markdown"]),
-  }).check(markdownWithProps),
-  Schema.TaggedStruct("Configured", {
-    ...placedBlock,
-    class: Schema.Literal("form"),
-    ...stepKey(false),
-    ...noEffects,
-    ...Struct.pick(configuredKeys, ["nestedIn", "viewDataDoes", "props", "markdown"]),
-  }).check(markdownWithProps),
-  Schema.TaggedStruct("Configured", {
-    ...placedBlock,
-    class: Schema.Literal("task"),
-    ...stepKey(true),
-    ...effectsKey,
-    ...Struct.pick(configuredKeys, [
-      "finishesSession",
-      "messages",
-      "viewDataDoes",
-      "props",
-      "markdown",
-      "scriptFiles",
-      "showWhen",
-    ]),
-  }).check(markdownWithProps),
-  Schema.TaggedStruct("Configured", {
-    ...placedBlock,
-    class: Schema.Literal("credential"),
-    ...stepKey(true),
-    ...effectsKey,
-    ...Struct.pick(configuredKeys, ["props", "markdown"]),
-  }).check(markdownWithProps),
-  /**
-   * The block's configuration has errors: the parser's, then those the
-   * engine found when the session opened, as a form it could not read. Its
-   * status is `Misconfigured`, and a window shows these in place of its view.
-   */
-  Schema.TaggedStruct("Misconfigured", {
-    ...placedBlock,
-    class: Schema.Literal("display"),
-    ...pageKey,
-    errors: Schema.NonEmptyArray(ConfigError),
-  }),
-  Schema.TaggedStruct("Misconfigured", {
-    ...placedBlock,
-    class: Schema.Literals(["form", "task", "credential"]),
-    errors: Schema.NonEmptyArray(ConfigError),
-  }),
-])
+export const DocumentBlock = everyClass(
+  Schema.Union([
+    Schema.TaggedStruct("Configured", {
+      ...placedBlock,
+      class: Schema.Literal("display"),
+      ...pageKey,
+      ...stepKey(false),
+      ...noEffects,
+      ...Struct.pick(configuredKeys, ["viewDataDoes", "props", "markdown", "showWhen"]),
+    }).check(markdownWithProps),
+    Schema.TaggedStruct("Configured", {
+      ...placedBlock,
+      class: Schema.Literal("form"),
+      ...stepKey(true),
+      ...noEffects,
+      ...Struct.pick(configuredKeys, ["viewDataDoes", "props", "markdown"]),
+    }).check(markdownWithProps),
+    Schema.TaggedStruct("Configured", {
+      ...placedBlock,
+      class: Schema.Literal("form"),
+      ...stepKey(false),
+      ...noEffects,
+      ...Struct.pick(configuredKeys, ["nestedIn", "viewDataDoes", "props", "markdown"]),
+    }).check(markdownWithProps),
+    Schema.TaggedStruct("Configured", {
+      ...placedBlock,
+      class: Schema.Literal("task"),
+      ...stepKey(true),
+      ...effectsKey,
+      ...Struct.pick(configuredKeys, [
+        "finishesSession",
+        "messages",
+        "viewDataDoes",
+        "props",
+        "markdown",
+        "scriptFiles",
+        "showWhen",
+      ]),
+    }).check(markdownWithProps),
+    Schema.TaggedStruct("Configured", {
+      ...placedBlock,
+      class: Schema.Literal("credential"),
+      ...stepKey(true),
+      ...effectsKey,
+      ...Struct.pick(configuredKeys, ["props", "markdown"]),
+    }).check(markdownWithProps),
+    /**
+     * The block's configuration has errors: the parser's, then those the
+     * engine found when the session opened, as a form it could not read. Its
+     * status is `Misconfigured`, and a window shows these in place of its view.
+     */
+    Schema.TaggedStruct("Misconfigured", {
+      ...placedBlock,
+      class: Schema.Literal("display"),
+      ...pageKey,
+      errors: Schema.NonEmptyArray(ConfigError),
+    }),
+    Schema.TaggedStruct("Misconfigured", {
+      ...placedBlock,
+      class: Schema.Literals(["form", "task", "credential"]),
+      errors: Schema.NonEmptyArray(ConfigError),
+    }),
+  ]),
+)
 export type DocumentBlock = typeof DocumentBlock.Type
 
 /**
