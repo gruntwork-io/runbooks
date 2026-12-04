@@ -968,11 +968,11 @@ describe("resolveRemoteRunbook (real git)", () => {
   }, 30_000)
 
   it("an http:// auth failure says tokens need https, not which token to set", async () => {
-    // The fixture has no such repo; git's "Could not read from remote
-    // repository" reads as an auth failure.
+    // The fixture has no such repo; git's "does not appear to be a git
+    // repository" reads as not found, which a hidden repository also is.
     const err = await openError("git::http://git.example.com/org/missing.git//runbooks/vpc")
     expect(err.message).toBe(
-      "authentication required for git.example.com/org/missing: access tokens are sent only over https, so use an https:// URL",
+      "authentication required for git.example.com/org/missing: access tokens are sent only over https, so use an https:// URL, or check that the repository exists",
     )
   }, 30_000)
 
@@ -1022,12 +1022,13 @@ describe("resolveRemoteRunbook (real git)", () => {
 
   it("a failed ref lookup gets the classified hint and never clones on a guessed ref", async () => {
     // The fixture has no such repo, so the ls-remote that splits the browser
-    // URL's ref and path fails ("Could not read from remote repository").
+    // URL's ref and path fails ("does not appear to be a git repository").
     const err = await openError("https://git.example.com/org/missing/tree/main/runbooks/vpc")
 
     expect(err.message).toBe(
       "authentication failed for git.example.com/org/missing (token may be invalid or expired): " +
-        "verify GH_ENTERPRISE_TOKEN and GH_HOST=git.example.com, or re-run: gh auth login --hostname git.example.com",
+        "verify GH_ENTERPRISE_TOKEN and GH_HOST=git.example.com, check that the repository exists, " +
+        "or re-run: gh auth login --hostname git.example.com",
     )
     expect(spawns.some((s) => s.args[0] === "ls-remote")).toBe(true)
     expect(spawns.some((s) => s.args[0] === "clone")).toBe(false)

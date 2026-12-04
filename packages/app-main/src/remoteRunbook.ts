@@ -111,6 +111,9 @@ type Transport = "https" | "http" | "ssh"
  *   no token:   authentication required for <host>/<owner>/<repo>: set <VAR>, or run: <cmd>
  *   with token: authentication failed for <repo> (token may be invalid or
  *               expired): verify <VAR>, or re-run: <cmd>
+ *
+ * A repository not found adds "check that the repository exists" before
+ * the command, since git can't tell a hidden repository from a missing one.
  */
 export function classifyCloneError(opts: {
   host: string
@@ -126,34 +129,48 @@ export function classifyCloneError(opts: {
   const ssh = transport === "ssh"
   // A plain git source can name a repo with no owner (`git.corp.net/infra.git`).
   const repoPath = [host, owner, repo].filter(Boolean).join("/")
-  const refused = (): ClassifiedCloneError => {
-    if (ssh) {
+  /**
+   * The auth hint: `head`, then `remedies` as one list, the last after an
+   * "or", and `command` (a remedy naming a command) last of all, so it
+   * ends the hint. A repository not found (`notFound`) may also not exist,
+   * which git can't tell from one the host hides: that remedy goes last
+   * but for the command.
+   */
+  const refused = (notFound: boolean): ClassifiedCloneError => {
+    const hint = (head: string, remedies: ReadonlyArray<string>, command?: string) => {
+      const all = [...remedies, ...(notFound ? ["check that the repository exists"] : [])]
+      const listed = command === undefined ? all : [...all, command]
+      const last = listed.at(-1)
       return {
-        kind: "auth",
-        hint: `SSH authentication failed for ${repoPath}: check that your SSH key is loaded (ssh-add) and has access to the repository, or use an https:// URL`,
+        kind: "auth" as const,
+        hint:
+          last === undefined
+            ? head
+            : `${head}: ${listed.length === 1 ? last : `${listed.slice(0, -1).join(", ")}, or ${last}`}`,
       }
     }
-    if (transport === "http") {
-      return {
-        kind: "auth",
-        hint: `authentication required for ${repoPath}: access tokens are sent only over https, so use an https:// URL`,
-      }
-    }
+    if (ssh)
+      return hint(`SSH authentication failed for ${repoPath}`, [
+        "check that your SSH key is loaded (ssh-add) and has access to the repository",
+        "use an https:// URL",
+      ])
+    if (transport === "http")
+      return hint(`authentication required for ${repoPath}`, [
+        "access tokens are sent only over https, so use an https:// URL",
+      ])
     const hints = authHintForHost(host, provider)
-    if (!hadToken) {
-      return {
-        kind: "auth",
-        hint: hints
-          ? `authentication required for ${repoPath}: set ${hints.envRemedy}, or run: ${hints.cliCmd}`
-          : `authentication required for ${repoPath}: provide an access token for ${host}`,
-      }
-    }
-    return {
-      kind: "auth",
-      hint: hints
-        ? `authentication failed for ${repoPath} (token may be invalid or expired): verify ${hints.envRemedy}, or re-run: ${hints.cliCmd}`
-        : `authentication failed for ${repoPath} (token may be invalid or expired)`,
-    }
+    if (!hadToken)
+      return hints
+        ? hint(
+            `authentication required for ${repoPath}`,
+            [`set ${hints.envRemedy}`],
+            `run: ${hints.cliCmd}`,
+          )
+        : hint(`authentication required for ${repoPath}`, [`provide an access token for ${host}`])
+    const head = `authentication failed for ${repoPath} (token may be invalid or expired)`
+    return hints
+      ? hint(head, [`verify ${hints.envRemedy}`], `re-run: ${hints.cliCmd}`)
+      : hint(head, [])
   }
   const failure = gitFailureOf({ stderr })
   switch (failure.kind) {
@@ -166,7 +183,7 @@ export function classifyCloneError(opts: {
             kind: "auth",
             hint: `the SSH host key for ${host} is not trusted yet: connect to it once from a terminal to verify and save its key, or use an https:// URL`,
           }
-        : refused()
+        : refused(false)
     case "stalled":
       return {
         kind: "network",
@@ -174,10 +191,12 @@ export function classifyCloneError(opts: {
       }
     case "unreachable":
       return { kind: "network", hint: `Could not reach ${host}. Check your internet connection.` }
-    // A private repository is a 404 to a client without access, as in the Go CLI.
     case "authenticationRefused":
+      return refused(false)
+    // A private repository is a 404 to a client without access, as in the Go
+    // CLI, and so is one that isn't there.
     case "repositoryNotFound":
-      return refused()
+      return refused(true)
     case "stoppedByRunbooks":
     case "dubiousOwnership":
     case "branchExists":
