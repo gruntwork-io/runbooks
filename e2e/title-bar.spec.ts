@@ -1,0 +1,197 @@
+/**
+ * The window's title bar, end to end, as today's app has it: the window
+ * has no frame (packages/app-main/src/system/theme.ts), and the page's
+ * header is its title bar (packages/app-renderer/src/titleBar.tsx). On
+ * macOS the traffic lights sit inset in it; on Windows and Linux Electron
+ * draws the window's controls over its right end, in the theme's colors.
+ *
+ * Runs against the build in app-out/: `just app-build` builds it first.
+ */
+import fs from "node:fs"
+import path from "node:path"
+import type { Locator, Page, TestInfo } from "@playwright/test"
+import { expect, expectCleanRunbook, type Launched, test } from "./fixtures.ts"
+import { readFromMain, resizeMainWindow, runInMain } from "./main-process.ts"
+
+const WALK = path.join(import.meta.dirname, "runbooks", "walk")
+
+/** The window as main has it: where it and its page are, its least size, and its background. */
+const windowOf = (app: Launched["app"]) =>
+  readFromMain(
+    app,
+    ({ BrowserWindow }) => {
+      const [win] = BrowserWindow.getAllWindows()
+      if (win === undefined) throw new Error("no window")
+      return {
+        bounds: win.getBounds(),
+        content: win.getContentBounds(),
+        least: win.getMinimumSize(),
+        background: win.getBackgroundColor().toUpperCase(),
+      }
+    },
+    undefined,
+  )
+
+/** Where `locator` is drawn, failing when it isn't. */
+async function boxOf(locator: Locator) {
+  const box = await locator.boundingBox()
+  if (box === null) throw new Error(`${locator.toString()} is not drawn`)
+  return box
+}
+
+/** The Window Controls Overlay as the page reads it, which Electron shows with `titleBarOverlay`. */
+const overlayOf = (page: Page) =>
+  page.evaluate(() => {
+    const overlay = (
+      navigator as Navigator & {
+        windowControlsOverlay?: { visible: boolean; getTitlebarAreaRect(): DOMRect }
+      }
+    ).windowControlsOverlay
+    if (overlay === undefined || !overlay.visible) return undefined
+    const { x, width, height } = overlay.getTitlebarAreaRect()
+    return { right: x + width, height }
+  })
+
+const menuOf = (page: Page) => page.getByRole("banner").getByRole("button", { name: "Menu" })
+
+test.describe("the window's title bar", () => {
+  test("is the page's header: no frame above it, today's least size, and the window's controls clear of the Menu", async ({
+    launch,
+  }) => {
+    const { app, page } = await launch({ args: [WALK] })
+    await expectCleanRunbook(page)
+    const shown = await windowOf(app)
+    // A frame's title bar would put the page below the window's top.
+    expect(shown.content.y).toBe(shown.bounds.y)
+    expect(shown.least).toEqual([800, 600])
+    const header = await boxOf(page.getByRole("banner"))
+    // As high as the controls Electron draws over it on Windows and Linux (TITLE_BAR_HEIGHT).
+    expect({ y: header.y, height: header.height }).toEqual({ y: 0, height: 64 })
+    // Past macOS's traffic lights.
+    const logo = await boxOf(
+      page.getByRole("banner").getByRole("img", { name: "Gruntwork Runbooks" }),
+    )
+    expect({ x: logo.x, height: logo.height }).toEqual({ x: 80, height: 32 })
+
+    const overlay = await overlayOf(page)
+    if (process.platform === "darwin") expect(overlay).toBeUndefined()
+    else {
+      // Electron's minimize, maximize and close, as high as the header, left of which the Menu sits.
+      expect(overlay?.height).toBe(64)
+      const menu = await boxOf(menuOf(page))
+      expect(menu.x + menu.width).toBeLessThanOrEqual(overlay?.right ?? 0)
+    }
+  })
+
+  // An element with no region of its own is dragged with the header it is in.
+  test("is dragged by the header, and by nothing in it a click or a hover is for, nor the Menu that opens over it", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [WALK] })
+    await expectCleanRunbook(page)
+    const regions = () =>
+      page.evaluate(() => {
+        const header = document.querySelector("header")
+        if (header === null) throw new Error("no header")
+        const regionOf = (element: Element) =>
+          getComputedStyle(element).getPropertyValue("-webkit-app-region")
+        return {
+          header: regionOf(header),
+          controls: Array.from(
+            header.querySelectorAll("button, input, [data-testid='runbook-name']"),
+            (element) =>
+              `${element.getAttribute("aria-label") ?? element.textContent}: ${regionOf(element)}`,
+          ),
+          menus: Array.from(
+            document.querySelectorAll("[data-radix-popper-content-wrapper]"),
+            regionOf,
+          ),
+        }
+      })
+    expect(await regions()).toEqual({
+      header: "drag",
+      controls: [
+        "Copy runbook path: no-drag",
+        "walk: no-drag",
+        "Copy session name: no-drag",
+        expect.stringMatching(/^Rename session [a-z-]+: no-drag$/),
+        "Copy session directory: no-drag",
+        "Menu: no-drag",
+      ],
+      menus: [],
+    })
+    // The session's name, renamed in place, is a field.
+    await page.getByTestId("session-name").click()
+    await expect(
+      page.getByRole("banner").getByRole("textbox", { name: "Session name" }),
+    ).toBeFocused()
+    expect((await regions()).controls).toContain("Session name: no-drag")
+    await page.keyboard.press("Escape")
+
+    await menuOf(page).click()
+    await expect(page.getByRole("menu")).toBeVisible()
+    expect((await regions()).menus).toEqual(["no-drag"])
+  })
+
+  test("cuts a long runbook name short at 800px wide, between the logo and the Menu", async ({
+    launch,
+  }, testInfo: TestInfo) => {
+    const folder = testInfo.outputPath(
+      "a-runbook-whose-folder-name-is-much-too-long-to-show-whole-in-the-title-bar",
+    )
+    fs.mkdirSync(folder, { recursive: true })
+    fs.writeFileSync(path.join(folder, "runbook.mdx"), "# Long name\n")
+    const { app, page } = await launch({ args: [folder] })
+    await expectCleanRunbook(page)
+    await resizeMainWindow(app, 800, 600)
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(800)
+
+    const banner = page.getByRole("banner")
+    const name = banner.getByTestId("runbook-name")
+    const logo = await boxOf(banner.getByRole("img", { name: "Gruntwork Runbooks" }))
+    const menu = await boxOf(menuOf(page))
+    const shown = await boxOf(name)
+    expect(shown.x).toBeGreaterThan(logo.x + logo.width)
+    expect(shown.x + shown.width).toBeLessThan(menu.x)
+    // The rest of the session's part fits before the Menu too.
+    const folderButton = await boxOf(banner.getByRole("button", { name: "Copy session directory" }))
+    expect(folderButton.x + folderButton.width).toBeLessThan(menu.x)
+    // Cut short, and whole in its tooltip.
+    expect(await name.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true)
+    await expect(name).toHaveAttribute("title", path.basename(folder))
+  })
+
+  test("below 768px wide, as zoomed in at 800, shows only the session's part: no runbook name and no Menu", async ({
+    launch,
+  }) => {
+    const { app, page } = await launch({ args: [WALK] })
+    await expectCleanRunbook(page)
+    await resizeMainWindow(app, 800, 600)
+    const banner = page.getByRole("banner")
+    await expect(menuOf(page)).toBeVisible()
+    await expect(banner.getByTestId("runbook-name")).toBeVisible()
+
+    await runInMain(
+      app,
+      ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(1.25),
+      undefined,
+    )
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(640)
+    await expect(menuOf(page)).toBeHidden()
+    await expect(banner.getByTestId("runbook-name")).toBeHidden()
+    await expect(banner.getByTestId("session-name")).toBeVisible()
+    await expect(banner.getByRole("button", { name: "Copy session directory" })).toBeVisible()
+  })
+
+  test("colors the window by the theme, from launch and at each change", async ({ launch }) => {
+    const { app, page } = await launch({ settings: { theme: "dark" } })
+    // Today's: the page's own background, which shows before it paints.
+    expect((await windowOf(app)).background).toBe("#1F1F1F")
+    await menuOf(page).click()
+    await page.getByRole("menuitemradio", { name: "Light" }).click()
+    await expect.poll(async () => (await windowOf(app)).background).toBe("#FAF9F5")
+    await menuOf(page).click()
+    await page.getByRole("menuitemradio", { name: "Dark" }).click()
+    await expect.poll(async () => (await windowOf(app)).background).toBe("#1F1F1F")
+  })
+})

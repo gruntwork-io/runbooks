@@ -135,7 +135,7 @@ import { cliActions } from "./system/cliInstallDialogs.ts"
 import { chooseCustomCa } from "./system/customCaChoice.ts"
 import { askToOpenRunbook, closeRunbook } from "./system/systemMenu.ts"
 import { makeLivePath, populateShellEnv } from "./system/shellEnvironment.ts"
-import { serveTheme, windowBackground } from "./system/theme.ts"
+import { followWindowColors, serveTheme, windowFrame } from "./system/theme.ts"
 import { BUNDLE_FILE, makeMainTrust, serveCustomCa } from "./system/trust.ts"
 import { startUpdater } from "./system/updater.ts"
 import { appBoilerplate } from "./vendoredBoilerplate.ts"
@@ -585,10 +585,13 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
   const appWindow = new BrowserWindow({
     width: 1280,
     height: 900,
+    minWidth: 800,
+    minHeight: 600,
     // Hidden until its page's first paint, in the theme's colors
     // (app-renderer/src/main.tsx), as today's window is.
     show: false,
-    backgroundColor: windowBackground(nativeTheme),
+    // No frame: the page's header is the title bar (system/theme.ts).
+    ...windowFrame(process.platform, nativeTheme),
     webPreferences: {
       session: windowSession,
       preload: PRELOAD,
@@ -613,6 +616,7 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
     openInBrowser(url)
   })
   appWindow.once("ready-to-show", () => appWindow.show())
+  followWindowColors(appWindow, nativeTheme, process.platform)
   return appWindow
 }
 
