@@ -122,6 +122,20 @@ describe("markdownTree", () => {
     // Past where a walk that takes a stack frame a level runs out of stack, in every runtime.
     expect(markdownTree(quoted(60_000))).toBeUndefined()
   })
+
+  it("throws an error that isn't nesting, such as running out of stack, where too deep is undefined", () => {
+    // Called with the stack nearly spent, the parse runs out of it: that
+    // says nothing of how deep the text nests, so markdownTree throws,
+    // and the frame above tries again with a little more stack.
+    const nearlySpent = (): TreeNode | undefined => {
+      try {
+        return nearlySpent()
+      } catch {
+        return markdownTree("text")
+      }
+    }
+    expect(nearlySpent()).toEqual(markdownTree("text"))
+  })
 })
 
 describe("allowedParts", () => {
