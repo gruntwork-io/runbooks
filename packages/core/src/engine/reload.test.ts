@@ -2245,7 +2245,8 @@ describe("a reload that starts every block over", () => {
     ).then(() => {
       expect(over).toEqual({})
       // Each store held something for a reload to clear, but four. Only a
-      // resumed session's check fills `gone`; the next test fills
+      // resumed session's check, or a run whose PATH wasn't read again,
+      // fills `notices`; the next test fills
       // `resuming`; a block is `startingOver` only while its start-over
       // runs, apart from any step; and each save empties `removedSaved`
       // while the database deletes, in the reload's own step.
@@ -2253,7 +2254,7 @@ describe("a reload that starts every block over", () => {
         Object.keys(most)
           .filter((store) => most[store] === 0)
           .sort(),
-      ).toEqual(["records.gone", "removedSaved", "resuming", "startingOver"])
+      ).toEqual(["records.notices", "removedSaved", "resuming", "startingOver"])
     })
   })
 
