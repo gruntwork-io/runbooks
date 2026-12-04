@@ -8,7 +8,7 @@
  * fixture calls `globalThis.runbooksE2eStart()`.
  */
 import fs from "node:fs"
-import { app, BrowserWindow } from "electron"
+import { app } from "electron"
 
 // Electron leaves `-r <this file>` in main's argv, where the app would take
 // this file for the runbook to open. Playwright's loader has taken its own.
@@ -26,24 +26,3 @@ const started = new Promise((resolve) => {
 })
 app.whenReady = () => started.then(ready)
 globalThis.runbooksE2eStart = start
-
-// On macOS a test's window never takes the person's focus: the app runs as
-// an accessory app (no Dock icon, never the active app), windows show
-// without activating, and focus calls do nothing. The window is created
-// hidden and shown at ready-to-show (main.ts), so every show passes through
-// here. Chromium would throttle a window that never comes to the front, so
-// its backgrounding is off. Other platforms run as they are; CI runs Linux.
-if (process.platform === "darwin") {
-  const accessory = () => app.setActivationPolicy("accessory")
-  app.once("will-finish-launching", accessory)
-  app.once("ready", accessory)
-  app.commandLine.appendSwitch("disable-backgrounding-occluded-windows")
-  app.commandLine.appendSwitch("disable-renderer-backgrounding")
-  app.commandLine.appendSwitch("disable-background-timer-throttling")
-  BrowserWindow.prototype.show = function () {
-    this.showInactive()
-  }
-  BrowserWindow.prototype.focus = () => {}
-  BrowserWindow.prototype.moveTop = () => {}
-  app.focus = () => {}
-}
