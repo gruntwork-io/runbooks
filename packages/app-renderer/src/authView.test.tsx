@@ -336,6 +336,81 @@ describe("the common auth view", () => {
     expect(screen.getByRole("tabpanel").firstElementChild?.tagName).toBe("DIV")
   })
 
+  it("gives each field the placeholder and help line its block gives, and the method's questions as disclosures", async () => {
+    const words = (...children: ReadonlyArray<Record<string, unknown>>) => ({
+      type: "root",
+      children: [{ type: "paragraph", children }],
+    })
+    const keys = {
+      ...CREDENTIALS,
+      look: {
+        help: [
+          {
+            question: "Where are my keys?",
+            answer: {
+              type: "root",
+              children: [
+                {
+                  type: "list",
+                  ordered: true,
+                  children: [
+                    {
+                      type: "listItem",
+                      children: [
+                        {
+                          type: "paragraph",
+                          children: [{ type: "text", value: "Open the console." }],
+                        },
+                      ],
+                    },
+                    {
+                      type: "listItem",
+                      children: [
+                        { type: "paragraph", children: [{ type: "text", value: "Create a key." }] },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+        fields: {
+          accessKeyId: { placeholder: "AKIAIOSFODNN7EXAMPLE" },
+          secretAccessKey: { placeholder: "wJalrEXAMPLEKEY" },
+          defaultRegion: {
+            help: words(
+              { type: "text", value: "Sets " },
+              { type: "inlineCode", value: "AWS_REGION" },
+              { type: "text", value: "." },
+            ),
+          },
+        },
+      },
+    }
+    lived({ _tag: "SignedOut", methods: [keys] })
+    const key = screen.getByLabelText(/Access Key ID/)
+    expect(key.getAttribute("placeholder")).toBe("AKIAIOSFODNN7EXAMPLE")
+    expect(screen.getByLabelText(/Secret Access Key/).getAttribute("placeholder")).toBe(
+      "wJalrEXAMPLEKEY",
+    )
+    expect(key.getAttribute("aria-describedby")).toBeNull()
+    const region = screen.getByLabelText(/Default Region/)
+    expect(region.getAttribute("placeholder")).toBeNull()
+    const help = document.getElementById(region.getAttribute("aria-describedby") ?? "")
+    expect(help?.textContent).toBe("Sets AWS_REGION.")
+    expect(help?.querySelector("code")?.textContent).toBe("AWS_REGION")
+    const question = screen.getByText("Where are my keys?")
+    expect(question.tagName).toBe("SUMMARY")
+    const disclosure = question.closest("details")
+    expect(disclosure?.open).toBe(false)
+    await userEvent.setup().click(question)
+    expect(disclosure?.open).toBe(true)
+    expect(
+      [...(disclosure?.querySelectorAll("ol > li") ?? [])].map((item) => item.textContent),
+    ).toEqual(["Open the console.", "Create a key."])
+  })
+
   it("marks a field the method signs in without as optional, and no required field or field of a oneOf group", () => {
     const key = {
       name: "key",
