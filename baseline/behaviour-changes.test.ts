@@ -47,12 +47,12 @@ describe("the behaviour changes, against today's tree", () => {
     expect(patchFiles()).toEqual(sorted(Object.keys(PATCHES)))
   })
 
-  it("pins each of the thirty-two changes with a patch or an old e2e spec the map names it for, or says why nothing relies on it", () => {
+  it("pins each of the thirty-three changes with a patch or an old e2e spec the map names it for, or says why nothing relies on it", () => {
     const pinned = new Set([
       ...Object.values(PATCHES).flat(),
       ...itemsOf(E2E_COUNTERPARTS).flatMap(({ item }) => ("change" in item ? [item.change] : [])),
     ])
-    expect(Object.keys(CHANGES)).toHaveLength(32)
+    expect(Object.keys(CHANGES)).toHaveLength(33)
     const neither = Object.entries(CHANGES)
       .filter(
         ([id, change]) =>

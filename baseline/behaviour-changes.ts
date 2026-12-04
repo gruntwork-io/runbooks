@@ -1,5 +1,5 @@
 /**
- * The thirty-two behaviour changes the rebuild makes on purpose
+ * The thirty-three behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -49,6 +49,7 @@ export type BehaviourChange =
   | "runbookTitle"
   | "windowTitle"
   | "leastWidth"
+  | "stepCountButton"
 
 interface Change {
   readonly before: string
@@ -378,6 +379,13 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "As narrow as 1024 pixels: the layouts for a narrower page show only when it is zoomed in",
     unpinned:
       "No baseline fixture reads the window's size. The old find-in-page, long-paths and runbook-scrollbar specs size the window 900 wide for the layout below 1250px; their counterparts in e2e/ size it 1024 wide, which shows that layout too. e2e/title-bar.spec.ts asserts the least size, the title bar's layout below 1250px at it, and its layout below 768px zoomed in.",
+  },
+  stepCountButton: {
+    before: "The title bar's count of the steps done is text",
+    after:
+      "While a step is left, it is a button that scrolls to the next step not done, each click to the one after the last it went to, showing the chapter that holds it",
+    unpinned:
+      "No baseline fixture or old e2e spec reads or clicks the count. packages/app-renderer/src/titleBar.test.tsx tests the button, and e2e/title-bar.spec.ts clicks it through a runbook's chapters.",
   },
 }
 
