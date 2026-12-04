@@ -55,6 +55,7 @@ import {
   type GitCredentialRef,
   inlineCode,
   type InstructionStep,
+  type MethodLook,
   type OutputDecls,
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
@@ -73,6 +74,8 @@ import { shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { ENV_PREFIX_PATTERN } from "@runbooks/core/domain/env-prefix"
 import {
   DEFAULT_GITHUB_HOST,
+  githubHostKind,
+  githubWebBase,
   isGitHubDotCom,
   tryNormalizeGitHubHost,
 } from "@runbooks/core/domain/git/github-host"
@@ -98,6 +101,7 @@ import {
   oauthClientIdSetting,
   PROVIDER_LABELS,
   SETTINGS,
+  TOKEN_FIELD,
 } from "@runbooks/core/domain/gitAuth/request"
 
 /** Where today's block looks with no `detectCredentials`. */
@@ -120,6 +124,127 @@ const Prefix = Schema.String.check(
 const LABELS = {
   [METHODS.oauth]: "Sign in with GitHub",
   [METHODS.pat]: "Personal Access Token",
+}
+
+/** Today's token prefixes, by provider, as its placeholder shows them. */
+const TOKEN_PREFIXES = { github: ["github_pat_...", "ghp_..."], gitlab: ["glpat-..."] } as const
+
+/** `items`, joined with commas and a last "or". */
+const eitherOf = (items: ReadonlyArray<string>): string =>
+  items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`
+
+/**
+ * Where `provider` serves its pages at `host`, as `pinnedHost` gives it (a
+ * GitHub host, a GitLab instance's base URL), or at its public host.
+ */
+const originOf = (provider: GitProvider, host: string | undefined): string =>
+  provider === "github"
+    ? githubWebBase(host ?? DEFAULT_GITHUB_HOST)
+    : (host ?? DEFAULT_GITLAB_BASE_URL)
+
+/** The host gh or glab and the environment name for `host`: undefined for the provider's public one. */
+const ownHost = (provider: GitProvider, host: string | undefined): string | undefined =>
+  host === undefined || host === DEFAULT_HOSTS[provider]
+    ? undefined
+    : host.replace(/^https?:\/\//i, "")
+
+/**
+ * Today's "How do I create a token?" for `provider` at `host` (its public
+ * host when undefined): GitLab's scopes, GitHub's fine-grained token, and
+ * a classic one on Enterprise Server, which may not have fine-grained ones.
+ */
+const createSteps = (provider: GitProvider, host: string | undefined): string => {
+  const origin = originOf(provider, host)
+  const link = (url: string) => `[${url.replace(/^https?:\/\//, "")}](${url})`
+  if (provider === "gitlab")
+    return `1. Create a personal access token: ${link(`${origin}/-/user_settings/personal_access_tokens`)}
+2. Select scopes: choose \`api\` for full access, or \`read_repository\` and \`write_repository\` for clone and push only.
+3. Create and copy the token, and paste it above. GitLab personal access tokens start with \`glpat-\`.`
+  if (host !== undefined && githubHostKind(host) === "ghes")
+    return `1. Create a personal access token: ${link(`${origin}/settings/tokens/new`)}
+2. Select scopes: choose \`repo\` (clone, push, and pull requests).
+3. Generate and copy the token, and paste it above. Classic tokens start with \`ghp_\`.`
+  return `1. Create a fine-grained token: ${link(`${origin}/settings/personal-access-tokens/new`)}
+2. Set repository access: select "Only select repositories" and choose the repos you need, or "All repositories" for broader access.
+3. Grant these permissions:
+   - **Contents**: Read and write (for clone/push)
+   - **Pull requests**: Read and write (for creating PRs)
+   - **Metadata**: Read-only (required, usually auto-selected)
+4. Generate and copy the token, and paste it above. Fine-grained tokens start with \`github_pat_\`.`
+}
+
+/** The variable that holds a token for `provider` at `host`, and the one naming the host, when it isn't the public one. */
+const tokenVariables = (provider: GitProvider, host: string | undefined): string => {
+  const own = ownHost(provider, host)
+  if (provider === "gitlab")
+    return own === undefined
+      ? "Set `GITLAB_TOKEN` to your GitLab access token."
+      : `Set \`GITLAB_TOKEN\` to your access token there, and \`GITLAB_HOST\` to \`${own}\`.`
+  if (own === undefined) return "Set `GITHUB_TOKEN` to your GitHub access token."
+  const variable = githubHostKind(own) === "ghes" ? "GH_ENTERPRISE_TOKEN" : "GITHUB_TOKEN"
+  return `Set \`${variable}\` to your access token there, and \`GH_HOST\` to \`${own}\`.`
+}
+
+/** Today's "How can I authenticate to GitLab automatically?", for `provider` at `host`. */
+const autoQuestion = (provider: GitProvider, host: string | undefined) => {
+  const label = PROVIDER_LABELS[provider]
+  const own = ownHost(provider, host)
+  const login = `${provider === "github" ? "gh" : "glab"} auth login${own === undefined ? "" : ` --hostname ${own}`}`
+  return {
+    question: `How can I authenticate to ${label} automatically?`,
+    answer: `Runbooks can detect your ${label} credentials so you don't have to sign in each time.
+
+**Option 1: ${provider === "github" ? "GitHub CLI" : "glab CLI"}.** Run \`${login}\` in your terminal.
+
+**Option 2: Environment variable.** ${tokenVariables(provider, host)}
+
+Then click **Check again**, and Runbooks finds them: no need to reload the runbook.`,
+  }
+}
+
+/** How each method's tab is drawn, in today's words: the token's, for the providers and host the block pins. */
+const looksOf = (p: GitAuthProps): { readonly [method: string]: MethodLook } => {
+  const offered = providersOf(p)
+  const host = pinnedHost(p)
+  const pinned = offered.length === 1 ? offered[0] : undefined
+  const detects = p.detectCredentials !== false
+  return {
+    [METHODS.oauth]: {
+      icon: "external-link",
+      description: "Sign in with GitHub in your browser, with a code the block shows you.",
+      submit: "Sign in with GitHub",
+      help: detects ? [autoQuestion("github", pinned === "github" ? host : undefined)] : [],
+    },
+    [METHODS.pat]: {
+      icon: "key-round",
+      description: `Enter a ${eitherOf(offered.map((provider) => PROVIDER_LABELS[provider]))} Personal Access Token.`,
+      help: [
+        ...offered.map((provider) => ({
+          question:
+            pinned === undefined
+              ? `How do I create a ${PROVIDER_LABELS[provider]} token?`
+              : "How do I create a token?",
+          answer: createSteps(provider, pinned === undefined ? undefined : host),
+        })),
+        ...(detects && offered.includes("gitlab")
+          ? [autoQuestion("gitlab", pinned === "gitlab" ? host : undefined)]
+          : []),
+      ],
+      fields: {
+        [TOKEN_FIELD]:
+          pinned === "gitlab"
+            ? { placeholder: "Your GitLab access token (glpat-...)" }
+            : pinned === "github"
+              ? {
+                  placeholder: eitherOf(TOKEN_PREFIXES.github),
+                  help: "Fine-grained tokens start with `github_pat_`, classic tokens with `ghp_`",
+                }
+              : {
+                  placeholder: `Your ${eitherOf(offered.map((provider) => PROVIDER_LABELS[provider]))} access token (${eitherOf(offered.flatMap((provider) => TOKEN_PREFIXES[provider]))})`,
+                },
+      },
+    },
+  }
 }
 
 /** Where to look for a login. */
@@ -628,6 +753,7 @@ export const request = (p: GitAuthProps): CredentialRequest => {
     methods: requestMethods(p.methods),
     defaultMethod: Option.some(startingMethod(p)),
     methodDefaults: {},
+    methodLooks: looksOf(p),
   }
 }
 

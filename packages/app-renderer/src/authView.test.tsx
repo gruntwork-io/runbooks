@@ -221,7 +221,7 @@ describe("the common auth view", () => {
     expect(screen.getByLabelText(/Secret Access Key/)).toHaveProperty("type", "password")
     await userEvent.setup().click(screen.getByRole("tab", { name: "AWS SSO" }))
     expect(screen.getByText("AWS SSO can't be used: No browser.")).toBeDefined()
-    expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Authenticate" })).toBeNull()
   })
 
   it("sends what the person typed, the secret as a Redacted, and keeps no secret in the page", async () => {
@@ -229,7 +229,7 @@ describe("the common auth view", () => {
     const user = userEvent.setup()
     await user.type(screen.getByLabelText(/Access Key ID/), "AKIAEXAMPLE")
     await user.type(screen.getByLabelText(/Secret Access Key/), "typed-secret-9c2e")
-    await click("Sign in")
+    await click("Authenticate")
     const [request] = sent
     if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
       throw new Error(`sent ${JSON.stringify(sent)}`)
@@ -248,6 +248,167 @@ describe("the common auth view", () => {
     })
     expect(screen.getByLabelText(/Secret Access Key/)).toHaveProperty("value", "")
     expect(document.body.innerHTML).not.toContain("typed-secret-9c2e")
+  })
+
+  it("names its button Authenticate, or the method's own words, and keeps it off until each required field and one field of each oneOf group holds a value", async () => {
+    const user = userEvent.setup()
+    const block = lived({ _tag: "SignedOut", methods: [CREDENTIALS], defaultMethod: "credentials" })
+    const button = () => screen.getByRole("button", { name: "Authenticate" })
+    expect(button()).toHaveProperty("disabled", true)
+    await user.type(screen.getByLabelText(/Access Key ID/), "AKIAEXAMPLE")
+    expect(button()).toHaveProperty("disabled", true)
+    await user.type(screen.getByLabelText(/Secret Access Key/), "typed-secret-9c2e")
+    expect(button()).toHaveProperty("disabled", false)
+    await user.clear(screen.getByLabelText(/Access Key ID/))
+    expect(button()).toHaveProperty("disabled", true)
+    // A required field the block fills in counts as filled.
+    cleanup()
+    lived({ _tag: "SignedOut", methods: [SSO], defaultMethod: "sso" })
+    expect(button()).toHaveProperty("disabled", false)
+    // One field of a oneOf group will do; a method of its own words names its button so.
+    cleanup()
+    const principal = {
+      name: "service_principal",
+      label: "Service Principal",
+      fields: [
+        { name: "clientId", label: "Client ID", required: true, secret: false },
+        { name: "clientSecret", label: "Client Secret", required: false, secret: true },
+        { name: "certificate", label: "Certificate", required: false, secret: false },
+      ],
+      oneOf: [["clientSecret", "certificate"]],
+      defaults: {},
+      look: { submit: "Sign in", help: [], fields: {} },
+    }
+    lived({ _tag: "SignedOut", methods: [principal] })
+    const signIn = () => screen.getByRole("button", { name: "Sign in" })
+    await user.type(screen.getByLabelText(/Client ID/), "00000000")
+    expect(signIn()).toHaveProperty("disabled", true)
+    await user.type(screen.getByLabelText("Certificate"), "/tmp/sp.pem")
+    expect(signIn()).toHaveProperty("disabled", false)
+    expect(block.sent).toEqual([])
+  })
+
+  it("says it found no login beside Check again, draws each tab's icon, and the chosen method's words under the tabs", () => {
+    const keys = {
+      ...CREDENTIALS,
+      look: {
+        icon: "key-round",
+        description: {
+          type: "root",
+          children: [
+            {
+              type: "paragraph",
+              children: [
+                { type: "text", value: "Signs in with " },
+                { type: "strong", children: [{ type: "text", value: "access keys" }] },
+                { type: "text", value: "." },
+              ],
+            },
+          ],
+        },
+        help: [],
+        fields: {},
+      },
+    }
+    lived({
+      _tag: "SignedOut",
+      methods: [keys, SSO],
+      defaultMethod: "credentials",
+      nothingFound: true,
+    })
+    const check = screen.getByRole("button", { name: "Check again" })
+    expect(check.parentElement?.textContent).toBe(
+      "No existing credentials found. Sign in below.Check again",
+    )
+    expect(
+      screen.getByRole("tab", { name: "Static Credentials" }).querySelector("svg.lucide-key-round"),
+    ).not.toBeNull()
+    expect(screen.getByRole("tab", { name: "AWS SSO" }).querySelector("svg")).toBeNull()
+    const panel = screen.getByRole("tabpanel")
+    expect(panel.firstElementChild?.textContent).toBe("Signs in with access keys.")
+    expect(panel.querySelector("strong")?.textContent).toBe("access keys")
+    // Found a login it was told not to use, or looks nowhere: it says nothing of what it found.
+    cleanup()
+    lived({ _tag: "SignedOut", methods: [SSO] })
+    expect(screen.getByRole("button", { name: "Check again" }).parentElement?.textContent).toBe(
+      "Check again",
+    )
+    expect(screen.getByRole("tabpanel").firstElementChild?.tagName).toBe("DIV")
+  })
+
+  it("gives each field the placeholder and help line its block gives, and the method's questions as disclosures", async () => {
+    const words = (...children: ReadonlyArray<Record<string, unknown>>) => ({
+      type: "root",
+      children: [{ type: "paragraph", children }],
+    })
+    const keys = {
+      ...CREDENTIALS,
+      look: {
+        help: [
+          {
+            question: "Where are my keys?",
+            answer: {
+              type: "root",
+              children: [
+                {
+                  type: "list",
+                  ordered: true,
+                  children: [
+                    {
+                      type: "listItem",
+                      children: [
+                        {
+                          type: "paragraph",
+                          children: [{ type: "text", value: "Open the console." }],
+                        },
+                      ],
+                    },
+                    {
+                      type: "listItem",
+                      children: [
+                        { type: "paragraph", children: [{ type: "text", value: "Create a key." }] },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+        fields: {
+          accessKeyId: { placeholder: "AKIAIOSFODNN7EXAMPLE" },
+          secretAccessKey: { placeholder: "wJalrEXAMPLEKEY" },
+          defaultRegion: {
+            help: words(
+              { type: "text", value: "Sets " },
+              { type: "inlineCode", value: "AWS_REGION" },
+              { type: "text", value: "." },
+            ),
+          },
+        },
+      },
+    }
+    lived({ _tag: "SignedOut", methods: [keys] })
+    const key = screen.getByLabelText(/Access Key ID/)
+    expect(key.getAttribute("placeholder")).toBe("AKIAIOSFODNN7EXAMPLE")
+    expect(screen.getByLabelText(/Secret Access Key/).getAttribute("placeholder")).toBe(
+      "wJalrEXAMPLEKEY",
+    )
+    expect(key.getAttribute("aria-describedby")).toBeNull()
+    const region = screen.getByLabelText(/Default Region/)
+    expect(region.getAttribute("placeholder")).toBeNull()
+    const help = document.getElementById(region.getAttribute("aria-describedby") ?? "")
+    expect(help?.textContent).toBe("Sets AWS_REGION.")
+    expect(help?.querySelector("code")?.textContent).toBe("AWS_REGION")
+    const question = screen.getByText("Where are my keys?")
+    expect(question.tagName).toBe("SUMMARY")
+    const disclosure = question.closest("details")
+    expect(disclosure?.open).toBe(false)
+    await userEvent.setup().click(question)
+    expect(disclosure?.open).toBe(true)
+    expect(
+      [...(disclosure?.querySelectorAll("ol > li") ?? [])].map((item) => item.textContent),
+    ).toEqual(["Open the console.", "Create a key."])
   })
 
   it("marks a field the method signs in without as optional, and no required field or field of a oneOf group", () => {
@@ -337,7 +498,7 @@ describe("the common auth view", () => {
     const user = userEvent.setup()
     await user.type(screen.getByLabelText("Constructor (optional)"), "one")
     await user.type(screen.getByLabelText("Proto (optional)"), "two")
-    await click("Sign in")
+    await click("Authenticate")
     const [request] = sent
     if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
       throw new Error(`sent ${JSON.stringify(sent)}`)
@@ -374,7 +535,7 @@ describe("the common auth view", () => {
     await user.type(screen.getByLabelText(/Access Key ID/), "AKIAEXAMPLE")
     await user.type(screen.getByLabelText(/Secret Access Key/), "typed-secret-9c2e")
     await user.clear(screen.getByLabelText("Default Region (optional)"))
-    await click("Sign in")
+    await click("Authenticate")
     const [request] = sent
     if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
       throw new Error(`sent ${JSON.stringify(sent)}`)
@@ -841,7 +1002,7 @@ describe("the common auth view, signed out again", () => {
     await user.click(screen.getByRole("tab", { name: "AWS SSO" }))
     await user.clear(screen.getByLabelText(/SSO Start URL/))
     await user.type(screen.getByLabelText(/SSO Start URL/), TYPED)
-    await click("Sign in")
+    await click("Authenticate")
     block.move({ _tag: "SigningIn", method: "sso", url: "https://device.example/", waiting: true })
     return block
   }

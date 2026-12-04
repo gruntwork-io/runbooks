@@ -34,6 +34,10 @@ The block shows one tab per sign-in method the AWS provider offers:
 
 Each tab also has a **Default Region**, which `defaultRegion` fills in.
 
+Each tab's button, **Authenticate** on **Static Credentials**, **Sign in with SSO** on **AWS SSO** and **Use Selected Profile** on **Local Profile**, stays off until each field the tab needs holds a value.
+
+Each tab has an icon, and **AWS SSO** opens with a line saying what it does. Each field shows an example of what it takes, and **Default Region** says that it sets `AWS_REGION`.
+
 ### Choosing which methods to offer
 
 `methods` lists the tabs the block shows, in the order it shows them: `"credentials"` (Static Credentials), `"sso"` (AWS SSO) and `"profile"` (Local Profile). Without it, the block shows all three. Use it when you know a method won't work for your runbook.
@@ -150,7 +154,7 @@ The block looks once the runbook is trusted, at each source in order, and offers
 | `{[{ block: 'assume-role' }, 'env']}` | Waits for `assume-role` first, and falls back to the environment if it fails or gives no credentials |
 | `{['env', { block: 'assume-role' }]}` | Checks the environment first, and waits for `assume-role` only if the environment has no credentials |
 
-If no source has credentials that work, the user signs in, and the block says why the first credentials it found didn't work. Once the block has found credentials, or asks the user to sign in, a later run of the source's block changes nothing. **Check again** looks at every source again, from the first. It also reads the operating system's trust store again: when a CA certificate was installed there since Runbooks started, the block reconnects to AWS trusting it (see [Custom CA certificates](/security/custom-ca-certificates/)).
+If no source has credentials that work, the user signs in, and the block says why the first credentials it found didn't work. When no source had any, it says "No existing credentials found. Sign in below." beside **Check again**. Once the block has found credentials, or asks the user to sign in, a later run of the source's block changes nothing. **Check again** looks at every source again, from the first. It also reads the operating system's trust store again: when a CA certificate was installed there since Runbooks started, the block reconnects to AWS trusting it (see [Custom CA certificates](/security/custom-ca-certificates/)).
 
 Each of these is a configuration error, which shows in the block's place:
 

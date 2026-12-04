@@ -39,6 +39,12 @@ A GitAuth block that doesn't lock its provider offers both:
 
 GitLab has no **Sign in with GitHub** counterpart: no GitLab app is registered for Runbooks.
 
+**Personal Access Token**'s button, **Authenticate**, stays off until the token field holds one.
+
+Each tab has an icon and a line saying what it does. **Personal Access Token**'s names the providers the block offers: "Enter a GitLab Personal Access Token." for a block that pins GitLab.
+
+**Personal Access Token**'s field shows what the token starts with, and the tab answers "How do I create a token?", with the token page of the host the block pins, and "How can I authenticate to GitLab automatically?", with glab's login and `GITLAB_TOKEN`. **Sign in with GitHub** answers the same for GitHub. A block that pins no provider asks how to create each provider's token. With `detectCredentials={false}`, neither tab asks how to authenticate automatically.
+
 **Sign in with GitHub** waits for the code until GitHub says it has expired, 15 minutes at most. If it expires before the user enters it, the block says "The code expired before it was entered: sign in again." If the user declines on GitHub's page, it says "The sign-in was declined on GitHub." Any other failure, such as a network or certificate error, shows that error.
 
 The block opens on **Sign in with GitHub** when it offers it, and on **Personal Access Token** otherwise. `defaultTab="pat"` opens it on the token.
@@ -282,7 +288,7 @@ The block looks once the runbook is trusted, at each source in order, for the pr
 
 A host that takes no more requests for now, a rate limit (an HTTP 429, or GitHub's 403 with its rate-limit headers), hasn't refused the token: the block says the host takes no more requests for now, and to wait, then **Check again** or sign in again. When the host's answer says how long, in its `Retry-After` or GitHub's `x-ratelimit-reset`, the block says about how long, such as "about 12 minutes"; it leaves out a time already past, or more than a day away.
 
-If no source has a token that works, the user signs in, and the block says why the first token it found didn't work, then names every other host whose token at the same source didn't work either, in the order it checked them. It names at most ten hosts in each list, those refused and those left unchecked, and counts the rest. Once the block has found a token, or asks the user to sign in, a later run of the source's block changes nothing. **Check again** looks at every source again, from the first.
+If no source has a token, the block says "No existing credentials found. Sign in below." beside **Check again**. If no source has a token that works, the user signs in, and the block says why the first token it found didn't work, then names every other host whose token at the same source didn't work either, in the order it checked them. It names at most ten hosts in each list, those refused and those left unchecked, and counts the rest. Once the block has found a token, or asks the user to sign in, a later run of the source's block changes nothing. **Check again** looks at every source again, from the first.
 
 Each of these is a configuration error, which shows in the block's place:
 
