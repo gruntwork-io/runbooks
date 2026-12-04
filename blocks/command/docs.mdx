@@ -39,7 +39,7 @@ Write exactly one of `command` and `path`: both, or neither, is a configuration 
 | `repository` | `string` | No |  | No | ID of a block that gives a repository, such as a GitClone. The script starts in that repository, and `$REPO_FILES` holds its path. The block can't run until that block is done. |
 | `successMessage` | `string` | No |  | Yes | What the block's status line says once the script exits 0, in place of "Done". Inline markdown. |
 | `failMessage` | `string` | No |  | Yes | What the status line says once the script exits with any code but 0 or 2, in place of "Failed:" and the exit code. Inline markdown. |
-| `runningMessage` | `string` | No |  | Yes | What the status line says while the script runs, in place of "Running". Inline markdown. |
+| `runningMessage` | `string` | No |  | Yes | What the status line says while the script runs, in place of "Running...". Inline markdown. |
 | `title` | `string` | No |  | Yes | The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`. |
 | `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
 | `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
@@ -167,7 +167,7 @@ A script that runs past `timeoutMs` fails too.
 
 ### Messages
 
-The block's status line says how its run stands: "Running", "Done", "Done, with warnings", or "Failed:" and why. `runningMessage`, `successMessage` and `failMessage` put your own words in its place, in the same line:
+The block's status line says how its run stands: "Running...", "Done", "Done, with warnings", or "Failed:" and why. `runningMessage`, `successMessage` and `failMessage` put your own words in its place, in the same line:
 
 ```mdx
 <Command
@@ -487,7 +487,7 @@ Command and Check blocks can run at the same time. A block's Run button is disab
 <Command id="migrate" envFrom="login" dependsOn="deploy" exclusive path="scripts/migrate.sh" />
 ```
 
-A block that is waiting names the blocks it is waiting for, and for an `exclusive` block, which of the two runs alone. Click a name to scroll to that block. A block that is running has a **Cancel** button beside its name, such as **Cancel build**, which stops it as that block's own **Cancel** does.
+A block that is waiting names the blocks it is waiting for, and for an `exclusive` block, which of the two runs alone. Click a name to scroll to that block. A block that is running has a **Cancel** button beside its name, such as **Cancel build**, which stops it as that block's own **Stop** does.
 
 Stopping a block that is running again after a success leaves it cancelled, not done: Runbooks can't tell what the stopped run changed. It keeps the outputs its earlier run gave, so a block that only reads them can run with them, and it says so: "Cancelled. Blocks that read this one still use its earlier outputs, and the cancelled run may have changed things." A block that names it in `dependsOn` or `envFrom` waits for a run that succeeds. A block stopped on its first run, or after a run that failed, says "Cancelled", has no outputs, and the blocks that wait for it wait for another run.
 
@@ -614,7 +614,9 @@ cp "$REPO_FILES/config.yaml" "$GENERATED_FILES/"
 
 ## Before a run
 
-Above its **Run** button, the block shows what a run started now would run:
+The block's **Run** and **Stop** buttons are always there, greyed out while they can't act: **Run** while the block waits or runs, **Stop** while nothing runs.
+
+Above them, the block shows what a run started now would run:
 
 - **Environment variables.** Each variable its `env` sets, by name, with its value as a run would get it. Each value it reads from an input or another block's output shows as a chip. A [sensitive](#setting-variables-with-env) value shows its name and "hidden: it is sensitive", never the value. A value with nothing yet says what it waits for, with a link to the block: the block whose output it reads, or the form whose field is empty. A value that isn't there says "missing: a run fails". Once the values shown come to 64K characters, each value after says "not shown: too much to show before a run, but a run gets it". A variable whose name and value come to more than a process takes for one variable, 128 KiB, says "Too large", with its size in bytes, as a run fails before it starts.
 - **The script.** An inline `command` shows its language, its number of lines and its text as written, in a box that scrolls once it's long. A script file named with `path` shows its path, language and number of lines, and **View Source Code** opens its text there, above the button.

@@ -76,9 +76,9 @@ test.describe("Inputs in the window", () => {
     await expect(config.getByTestId("field-Name").locator(".form-error")).toHaveText(
       "Name is required",
     )
-    await expect(config.getByRole("button", { name: "Submit" })).toHaveCount(0)
+    await expect(config.getByRole("button", { name: "Submit" })).toBeDisabled()
     await expectWaitingFor(deploy, ["config to have its values"])
-    await expect(deploy.getByRole("button", { name: "Run" })).toHaveCount(0)
+    await expect(deploy.getByRole("button", { name: "Run" })).toBeDisabled()
 
     await config.getByRole("textbox", { name: "Name" }).fill("web")
     await config.getByRole("combobox", { name: "Region" }).selectOption("eu-west-1")
@@ -303,7 +303,7 @@ test.describe("Inputs in the window", () => {
     const email = form.getByRole("textbox", { name: "Email Field" })
     await email.fill("not an address")
     await expect(field("email_field").locator(".form-error")).toBeVisible()
-    await expect(form.getByRole("button", { name: "Submit" })).toHaveCount(0)
+    await expect(form.getByRole("button", { name: "Submit" })).toBeDisabled()
     await email.fill("ops@example.com")
     await expect(field("email_field").locator(".form-error")).toHaveCount(0)
     await form.getByRole("spinbutton", { name: "Int Field" }).fill("7")
@@ -486,7 +486,7 @@ test.describe("Inputs in the window", () => {
     await expect(org).toHaveValue("")
     await expect(createRepo.getByRole("textbox", { name: "Repo Name" })).toHaveValue("my-next-app")
     await expectWaitingFor(createRepo, ["repo_inputs to have its values"])
-    await expect(createRepo.getByRole("button", { name: "Run" })).toHaveCount(0)
+    await expect(createRepo.getByRole("button", { name: "Run" })).toBeDisabled()
     await org.fill("acme")
     await run(createRepo)
     await expectOutputs(createRepo, { repo: "acme/my-next-app" })

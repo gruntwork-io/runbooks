@@ -50,7 +50,7 @@ Your service is live. Next, [set up alerting](https://example.com/alerts).
 </Finish>
 ```
 
-Clicking **Finish** runs the check, and the block says **Running the final check**, or its `runningMessage`, until it ends. Its exit code decides what happens:
+Clicking **Finish** runs the check, and the block says **Running the final check...**, or its `runningMessage`, until it ends. **Stop** stops it. Its exit code decides what happens:
 
 | Exit code | Result | Outputs and `$RUNBOOK_ENV` | Blocks that name it in `dependsOn` or `envFrom` |
 |-----------|--------|----------------------------|--------------------------------------------------|
@@ -95,7 +95,7 @@ A runbook can have more than one `<Finish>`, for example one at the end of each 
 | `successMessage` | `string` | No |  | Yes | What the block says above the next steps once the runbook is finished, in place of "You finished this runbook!". Inline markdown. |
 | `warnMessage` | `string` | No |  | Yes | What the block's status line says once the final check exits 2, in place of "Done, with warnings". Inline markdown. |
 | `failMessage` | `string` | No |  | Yes | What the status line says once the final check exits with any other code, in place of "Failed:" and the exit code. A check that is stopped, runs past `timeoutMs` or fails before its script starts says what happened in Runbooks' words. Inline markdown. |
-| `runningMessage` | `string` | No |  | Yes | What the status line says while the final check runs, in place of "Running the final check". Inline markdown. |
+| `runningMessage` | `string` | No |  | Yes | What the status line says while the final check runs, in place of "Running the final check...". Inline markdown. |
 | `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
 | `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
 | `inputsId` | `string \| string[]` | No |  | No | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |

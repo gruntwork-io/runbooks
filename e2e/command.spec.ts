@@ -5,7 +5,7 @@
  * block: each block's status, log and outputs as the window shows them, and
  * what its script left on disk, and the messages runbook's words in the
  * status line in place of the window's. The stop runbook's test is
- * packages/cli/src/main.test.ts's: it stops the run, here with Cancel.
+ * packages/cli/src/main.test.ts's: it stops the run, here with Stop.
  *
  * The suite's command-preview runbook (e2e/runbooks) checks what a Command
  * shows of its next run before Run: its script, its env as a run would get
@@ -46,7 +46,7 @@ test.describe("Command in the window", () => {
     await expect(setup).toHaveAttribute("data-status", "Idle")
     // consume reads setup's output and variables.
     await expect(consume.getByText("Waiting for:")).toBeVisible()
-    await expect(consume.getByRole("button", { name: "Run" })).toHaveCount(0)
+    await expect(consume.getByRole("button", { name: "Run" })).toBeDisabled()
 
     await setup.getByRole("button", { name: "Run" }).click()
     await expect(setup).toHaveAttribute("data-status", "Done")
@@ -150,7 +150,7 @@ test.describe("Command in the window", () => {
     await expect(greet.locator(".next-run-facts dd")).toHaveText(["bash", "1"])
     await expect(envOf(greet).locator("dt")).toHaveText(["GREETING_NAME", "API_TOKEN"])
     await expect(envOf(greet).locator("dd")).toHaveText(["world", "Token hidden: it is sensitive"])
-    await expect(greet.getByRole("button", { name: "Run", exact: true })).toHaveCount(0)
+    await expect(greet.getByRole("button", { name: "Run", exact: true })).toBeDisabled()
     // later's env waits for greet's output, and links to greet.
     await expect(envOf(later).locator("dd")).toHaveText(["greet.greeted waits for greet"])
     await expect(envOf(later).getByRole("link", { name: "greet" })).toHaveAttribute(
@@ -181,7 +181,7 @@ test.describe("Command in the window", () => {
     expect(await holdingToken()).toEqual([])
   })
 
-  test("stops a running Command with Cancel: it says it was cancelled, and none of its processes outlives it", async ({
+  test("stops a running Command with Stop: it says it was cancelled, and none of its processes outlives it", async ({
     launch,
   }, testInfo) => {
     // The script writes its own pid and its two sleeps' here (scripts/sleeps.sh).
@@ -200,11 +200,11 @@ test.describe("Command in the window", () => {
       await trust(page)
 
       await sleeps.getByRole("button", { name: "Run" }).click()
-      await expect(sleeps.locator(".block-status")).toHaveText("Running")
+      await expect(sleeps.locator(".block-status")).toHaveText("Running...")
       await expect.poll(() => pids().length).toBe(3)
-      await expect(sleeps.getByRole("button", { name: "Run" })).toHaveCount(0)
+      await expect(sleeps.getByRole("button", { name: "Run" })).toBeDisabled()
 
-      await sleeps.getByRole("button", { name: "Cancel" }).click()
+      await sleeps.getByRole("button", { name: "Stop" }).click()
       await expect(sleeps.locator(".block-status")).toHaveText("Cancelled")
       // The block answered once its processes had ended.
       expect(pids().filter(alive)).toEqual([])

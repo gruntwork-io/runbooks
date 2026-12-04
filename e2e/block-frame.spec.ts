@@ -25,7 +25,7 @@ const savedInstructionMode = (userDataDir: string): unknown => {
 }
 
 test.describe("a block's frame", () => {
-  test("shows a Command's id badge, and that it waits for trust, with no Run", async ({
+  test("shows a Command's id badge, and that it waits for trust, with Run off", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [runbook("walk")] })
@@ -33,7 +33,7 @@ test.describe("a block's frame", () => {
     const block = page.getByRole("region", { name: "<Command> block" })
     await expect(block.getByRole("button", { name: "Copy block ID" })).toHaveText("ID")
     await expect(block.getByText("Waiting for you to trust this runbook.")).toBeVisible()
-    await expect(block.getByRole("button", { name: "Run" })).toHaveCount(0)
+    await expect(block.getByRole("button", { name: "Run" })).toBeDisabled()
   })
 
   test("says which block a Command waits for, and its link scrolls to that block", async ({

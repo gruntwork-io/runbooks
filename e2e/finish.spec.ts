@@ -3,7 +3,7 @@
  * (blocks/finish/testdata) opened in place and trusted through the trust
  * prompt, then run in the window as their runbook_test.yml runs them,
  * block by block, with the Finish button: each block's status, log and
- * outputs as the window shows them, and "Running the final check" while
+ * outputs as the window shows them, and "Running the final check..." while
  * one runs. Then Finish's view: its next steps and success message only
  * once it passes, and the confetti as it does. Then the session: a warning
  * leaves it to resume, and a clean pass finishes it, so the runbook's next
@@ -96,7 +96,7 @@ test.describe("Finish in the window", () => {
     await expect(failed.getByRole("button", { name: "Finish", exact: true })).toBeVisible()
   })
 
-  test("says Running the final check while one runs, and offers Cancel in place of Finish", async ({
+  test("says Running the final check... while one runs, and offers Stop, with Finish off", async ({
     launch,
   }, testInfo) => {
     // The final check waits for this file (blocks/finish/testdata/waits).
@@ -108,9 +108,9 @@ test.describe("Finish in the window", () => {
     await trust(page)
 
     await waits.getByRole("button", { name: "Finish", exact: true }).click()
-    await expect(waits.locator(".block-status")).toHaveText("Running the final check")
-    await expect(waits.getByRole("button", { name: "Finish", exact: true })).toHaveCount(0)
-    await expect(waits.getByRole("button", { name: "Cancel" })).toBeVisible()
+    await expect(waits.locator(".block-status")).toHaveText("Running the final check...")
+    await expect(waits.getByRole("button", { name: "Finish", exact: true })).toBeDisabled()
+    await expect(waits.getByRole("button", { name: "Stop" })).toBeEnabled()
 
     fs.writeFileSync(go, "")
     await expect(waits).toHaveAttribute("data-status", "Done")

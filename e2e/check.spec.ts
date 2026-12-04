@@ -62,7 +62,7 @@ test.describe("Check in the window", () => {
     await expect(missing.getByRole("button", { name: "Check", exact: true })).toBeVisible()
   })
 
-  test("says Checking while a check runs, and offers Cancel in place of Check", async ({
+  test("says Checking... while a check runs, and offers Stop, with Check off", async ({
     launch,
   }, testInfo) => {
     // The check waits for this file (blocks/check/testdata/waits).
@@ -74,9 +74,9 @@ test.describe("Check in the window", () => {
     await trust(page)
 
     await waits.getByRole("button", { name: "Check", exact: true }).click()
-    await expect(waits.locator(".block-status")).toHaveText("Checking")
-    await expect(waits.getByRole("button", { name: "Check", exact: true })).toHaveCount(0)
-    await expect(waits.getByRole("button", { name: "Cancel" })).toBeVisible()
+    await expect(waits.locator(".block-status")).toHaveText("Checking...")
+    await expect(waits.getByRole("button", { name: "Check", exact: true })).toBeDisabled()
+    await expect(waits.getByRole("button", { name: "Stop" })).toBeEnabled()
 
     fs.writeFileSync(go, "")
     await expect(waits).toHaveAttribute("data-status", "Done")

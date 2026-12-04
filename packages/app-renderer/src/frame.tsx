@@ -24,8 +24,8 @@
  *   chapter's content is;
  * - its status, as the engine has it (`following.ts`), and what it waits
  *   for: each block it waits for is a link that scrolls to that block's
- *   frame, when the page draws one. A task that runs is "Running", or what
- *   its block calls a run going (`BlockView.labels`). A task that names
+ *   frame, when the page draws one. A task that runs is "Running...", or
+ *   what its block calls a run going (`BlockView.labels`). A task that names
  *   its messages (`DocumentBlock.messages`) says the one for its status in
  *   their place, filled when it reads a value (`SessionView.shown`), as
  *   today's Command and Check say theirs (`messageOf`);
@@ -49,14 +49,15 @@
  *   the frame says so and draws the new one. While an agent's run of it
  *   waits for the person's approval, its request draws it instead
  *   (`approvalRequest.tsx`). A task's default
- *   offers the actions the engine says it takes now (`BlockView.actions`),
- *   a run as Run or its block's own word for one, and once a run has
- *   ended its word for another, as "Check again" (`BlockView.labels`),
- *   and shows its latest run's log and outputs, as text; a form's draws its
- *   fields (`formView.tsx`), then offers its actions, a run as Submit. A
- *   task with its own form (`BlockView.fields`) draws its fields above its
- *   actions, with the same view. A credential block's default is not
- *   written yet, and a display block always has a view;
+ *   draws today's buttons for its class, each off while the engine doesn't
+ *   offer its action (`BlockView.actions`, `buttonsFor`): a run as Run or
+ *   its block's own word for one, and once a run has ended its word for
+ *   another, as "Check again" (`BlockView.labels`); and shows its latest
+ *   run's log and outputs, as text; a form's draws its fields
+ *   (`formView.tsx`), then its Submit. A task with its own form
+ *   (`BlockView.fields`) draws its fields above its actions, with the same
+ *   view. A credential block's default is not written yet, and a display
+ *   block always has a view;
  * - under the body, a source view ("View Source Code") for each script file
  *   the block names (`DocumentBlock.scriptFiles`) that its next run doesn't
  *   show above its actions, closed at first (`sourceView.tsx`);
@@ -110,6 +111,7 @@ import {
   Loader2,
   type LucideIcon,
   PackageCheck,
+  Square,
   SquareTerminal,
   XCircle,
 } from "lucide-react"
@@ -767,7 +769,7 @@ function Status({
     case "Blocked":
       return <Blockers by={status.by} onPage={onPage} cancel={cancel} />
     case "Running":
-      return <p className="block-status">{message ?? running}</p>
+      return <p className="block-status">{message ?? `${running}...`}</p>
     case "Done":
       return (
         <p className="block-status">
@@ -989,11 +991,9 @@ function CancelWaited({
   return (
     <>
       {" "}
-      <Button
-        type="button"
-        {...lookOf({ _tag: "CancelBlock" }, false)}
-        onClick={() => cancel(block)}
-      >{`Cancel ${block}`}</Button>
+      <Button type="button" {...OUTLINE} className={RED} onClick={() => cancel(block)}>
+        {`Cancel ${block}`}
+      </Button>
     </>
   )
 }
@@ -1130,6 +1130,11 @@ function Body({
           {nextRun}
           <TaskView
             view={view}
+            row={
+              view?.fields === undefined
+                ? { _tag: "script", runsProcess: block.effects.includes("process") }
+                : { _tag: "ownForm" }
+            }
             idAsWritten={block.idAsWritten}
             act={act}
             tell={tell}
@@ -1146,9 +1151,10 @@ function Body({
         <div className="block-body">
           {own}
           {fields}
-          {!instructionMode ? (
-            <Actions buttons={buttonsFor(view?.actions ?? [], LABELS.form)} act={act} form />
-          ) : null}
+          {/* A task's own form has no Submit: the task's run uses its values. */}
+          {instructionMode || view === undefined || block.nestedIn !== undefined ? null : (
+            <Actions buttons={buttonsFor(view.actions, { _tag: "form" }, LABELS.form)} act={act} />
+          )}
         </div>
       )
     case "credential":
@@ -1172,12 +1178,20 @@ function Body({
   }
 }
 
+/** A button of a block's action row: its words, what it asks the engine, how it looks, and whether it is off. */
 interface Action {
   readonly label: string
   readonly request: ViewRequest
+  readonly look: ButtonLook
+  /** Off: drawn, as today's, but the engine doesn't offer its action now. */
+  readonly off: boolean
 }
 
-/** What a task's run is called, on its button and in its status while it runs, unless its block says. */
+/**
+ * What a task's run is called, on its button and in its status while it
+ * runs, unless its block says. The status adds "...", as today's
+ * "Running..." does.
+ */
 const RUN_WORDS: TaskLabels = { run: "Run", running: "Running" }
 
 /** What a task's run is called: its block's own words for now (`BlockView.labels`), or Run and Running. */
@@ -1211,48 +1225,111 @@ const LABELS = {
   form: { run: "Submit", reset: "Undo Submit" },
 } as const satisfies Record<string, ButtonWords>
 
-/** The buttons a default view offers for `actions`, labelled with `words`, and what each asks the engine. */
+/**
+ * Which of today's action rows a block draws:
+ * - `script`: a task with no form of its own, as today's Command, Check
+ *   and Prerequisites. A small outline run and a red Stop with a square,
+ *   each drawn, off while it can't act. A task that runs no process has
+ *   nothing to stop until its run can be: its Stop shows only then.
+ * - `ownForm`: a task with a form of its own, as today's GitClone and
+ *   Template. Its run is a small filled button, as Clone and Generate
+ *   are, drawn, off while it can't act, and a red Cancel shows while its
+ *   run can be cancelled.
+ * - `form`: a form's Submit, filled, drawn, off until every field it
+ *   needs has a value.
+ */
+type ActionRow =
+  | { readonly _tag: "script"; readonly runsProcess: boolean }
+  | { readonly _tag: "ownForm" }
+  | { readonly _tag: "form" }
+
+/** Today's small outline button (ScriptBlock.tsx). */
+const OUTLINE: ButtonLook = { variant: "outline", size: "sm" }
+
+/** Today's red outline button, Stop's and GitClone's Cancel (ScriptBlock.tsx, GitClone.tsx). */
+const RED =
+  "text-destructive hover:text-destructive hover:bg-destructive-muted disabled:text-muted-foreground disabled:hover:bg-transparent"
+
+/** The button an action is drawn as, if any: a form's values, an agent's review and a sign-in's own have none. */
+function buttonOf(action: BlockAction): "run" | "cancel" | "reset" | undefined {
+  switch (action) {
+    case "run":
+    case "cancel":
+    case "reset":
+      return action
+    case "setValues":
+    case "confirmValues":
+    case "credential":
+      return undefined
+    default: {
+      const unhandled: never = action
+      throw new Error(`The frame has no button for ${String(unhandled)}.`)
+    }
+  }
+}
+
+/**
+ * The buttons `row` draws while the engine offers `actions`, labelled with
+ * `words`, in today's order: the run, its stop, then a reset the engine
+ * offers.
+ */
 export function buttonsFor(
   actions: ReadonlyArray<BlockAction>,
-  words: ButtonWords = LABELS.task,
+  row: ActionRow,
+  words: ButtonWords,
 ): ReadonlyArray<Action> {
-  return actions.flatMap((action): ReadonlyArray<Action> => {
-    switch (action) {
-      case "run":
-        return [{ label: words.run, request: { _tag: "RunBlock" } }]
-      case "cancel":
-        return [{ label: "Cancel", request: { _tag: "CancelBlock" } }]
-      case "reset":
-        return [{ label: words.reset, request: { _tag: "ResetBlock" } }]
-      // A form's values (its fields), an agent's review, and a credential block's actions.
-      case "setValues":
-      case "confirmValues":
-      case "credential":
-        return []
-      default: {
-        const unhandled: never = action
-        throw new Error(`The task view has no button for ${String(unhandled)}.`)
-      }
-    }
+  const offered = new Set(actions.map(buttonOf))
+  const run = (look: ButtonLook): Action => ({
+    label: words.run,
+    request: { _tag: "RunBlock" },
+    look,
+    off: !offered.has("run"),
   })
+  const reset: ReadonlyArray<Action> = offered.has("reset")
+    ? [{ label: words.reset, request: { _tag: "ResetBlock" }, look: OUTLINE, off: false }]
+    : []
+  const stop = (label: string, icon?: LucideIcon): Action => ({
+    label,
+    request: { _tag: "CancelBlock" },
+    look: { ...OUTLINE, className: RED, ...(icon === undefined ? {} : { icon }) },
+    off: !offered.has("cancel"),
+  })
+  switch (row._tag) {
+    case "script":
+      return [
+        run(OUTLINE),
+        ...(row.runsProcess || offered.has("cancel") ? [stop("Stop", Square)] : []),
+        ...reset,
+      ]
+    case "ownForm":
+      return [
+        run({ variant: "default", size: "sm" }),
+        ...(offered.has("cancel") ? [stop("Cancel")] : []),
+        ...reset,
+      ]
+    case "form":
+      return [run({ variant: "default", size: "default" }), ...reset]
+    default: {
+      const unhandled: never = row
+      throw new Error(`The frame has no action row ${JSON.stringify(unhandled)}.`)
+    }
+  }
 }
 
 /** A row of today's buttons, each asking the engine for its request. */
 function Actions({
   buttons,
   act,
-  form = false,
 }: {
   readonly buttons: ReadonlyArray<Action>
   readonly act: (request: ViewRequest) => void
-  /** Whether they are a form's, whose submit is its primary button. */
-  readonly form?: boolean
 }) {
   if (buttons.length === 0) return null
   return (
     <div className="block-actions">
-      {buttons.map(({ label, request }) => (
-        <Button key={label} type="button" {...lookOf(request, form)} onClick={() => act(request)}>
+      {buttons.map(({ label, request, look: { icon, ...look }, off }) => (
+        <Button key={label} type="button" {...look} disabled={off} onClick={() => act(request)}>
+          {icon === undefined ? null : createElement(icon, { "aria-hidden": "true" })}
           {label}
         </Button>
       ))}
@@ -1260,26 +1337,13 @@ function Actions({
   )
 }
 
-/** How today's app draws a button that asks for `request`. */
+/** How today's app draws a button. */
 interface ButtonLook {
   readonly variant: "default" | "outline"
   readonly size: "default" | "sm"
   readonly className?: string
-}
-
-/** Today's Stop button (ScriptBlock.tsx): an outline button in red. */
-const STOP =
-  "text-destructive hover:text-destructive hover:bg-destructive-muted disabled:text-muted-foreground disabled:hover:bg-transparent"
-
-/**
- * A form's submit is today's primary button (BoilerplateInputsForm.tsx), a
- * task's cancel its red Stop, and the rest its small outline buttons
- * (ScriptBlock.tsx).
- */
-function lookOf(request: ViewRequest, form: boolean): ButtonLook {
-  if (form && request._tag === "RunBlock") return { variant: "default", size: "default" }
-  if (request._tag === "CancelBlock") return { variant: "outline", size: "sm", className: STOP }
-  return { variant: "outline", size: "sm" }
+  /** Before its words, as today's Stop's square. */
+  readonly icon?: LucideIcon
 }
 
 /**
@@ -1289,6 +1353,7 @@ function lookOf(request: ViewRequest, form: boolean): ButtonLook {
  */
 function TaskView({
   view,
+  row,
   idAsWritten,
   act,
   tell,
@@ -1296,6 +1361,8 @@ function TaskView({
   runbook,
 }: {
   readonly view: BlockView | undefined
+  /** Which of today's action rows it draws (`ActionRow`). */
+  readonly row: ActionRow
   /** Its block's id as the author wrote it, which its maximized log's title names. */
   readonly idAsWritten: string | undefined
   readonly act: (request: ViewRequest) => void
@@ -1308,8 +1375,9 @@ function TaskView({
 }) {
   return (
     <>
-      {view?.existingFolder === undefined ? (
-        <Actions buttons={buttonsFor(view?.actions ?? [], { ...LABELS.task, run })} act={act} />
+      {/* Until the engine says which it takes, none. */}
+      {view === undefined ? null : view.existingFolder === undefined ? (
+        <Actions buttons={buttonsFor(view.actions, row, { ...LABELS.task, run })} act={act} />
       ) : (
         // A question about another folder, or from another asker, starts over: open, and focused anew.
         <ExistingFolderQuestion

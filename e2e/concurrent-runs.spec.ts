@@ -45,7 +45,7 @@ test.describe("blocks running at once", () => {
     await trust(page)
 
     await waiter.getByRole("button", { name: "Run", exact: true }).click()
-    await expect(status(waiter)).toHaveText("Running")
+    await expect(status(waiter)).toHaveText("Running...")
     // The waiter waits for the file only the signaller makes.
     expect(fs.existsSync(flag("signal"))).toBe(false)
 
@@ -55,7 +55,7 @@ test.describe("blocks running at once", () => {
     await expect(waiter).toHaveAttribute("data-outcome", "success")
   })
 
-  test("stops one running block with its Cancel, and the other keeps running", async ({
+  test("stops one running block with its Stop, and the other keeps running", async ({
     launch,
   }, testInfo) => {
     const { flag, launchOptions } = flagsFor(testInfo)
@@ -65,13 +65,13 @@ test.describe("blocks running at once", () => {
     await trust(page)
 
     await stopped.getByRole("button", { name: "Run", exact: true }).click()
-    await expect(status(stopped)).toHaveText("Running")
+    await expect(status(stopped)).toHaveText("Running...")
     await survivor.getByRole("button", { name: "Run", exact: true }).click()
-    await expect(status(survivor)).toHaveText("Running")
+    await expect(status(survivor)).toHaveText("Running...")
 
-    await stopped.getByRole("button", { name: "Cancel", exact: true }).click()
-    await expect(status(stopped), "stopped by its Cancel").toHaveText("Cancelled")
-    await expect(status(survivor)).toHaveText("Running")
+    await stopped.getByRole("button", { name: "Stop", exact: true }).click()
+    await expect(status(stopped), "stopped by its Stop").toHaveText("Cancelled")
+    await expect(status(survivor)).toHaveText("Running...")
 
     fs.writeFileSync(flag("release"), "")
     await expect(survivor).toHaveAttribute("data-status", "Done")
@@ -94,7 +94,7 @@ test.describe("blocks running at once", () => {
     // Before the producer has run: the consumer waits, and nothing runs to cancel.
     await expect(waiting(consumer)).toHaveText(["producer to run successfully"])
     await expect(cancelProducer).toHaveCount(0)
-    await expect(consumer.getByRole("button", { name: "Run", exact: true })).toHaveCount(0)
+    await expect(consumer.getByRole("button", { name: "Run", exact: true })).toBeDisabled()
 
     await producer.getByRole("button", { name: "Run", exact: true }).click()
     await expect(producer).toHaveAttribute("data-status", "Done")
@@ -104,11 +104,11 @@ test.describe("blocks running at once", () => {
     await expect(consumer).toHaveAttribute("data-status", "Idle")
 
     await producer.getByRole("button", { name: "Run", exact: true }).click()
-    await expect(status(producer)).toHaveText("Running")
+    await expect(status(producer)).toHaveText("Running...")
     // The second run has written its own output, "run 2", and waits.
     await expect.poll(() => fs.readFileSync(flag("runs"), "utf8")).toBe("2\n")
     await expect(waiting(consumer)).toHaveText(["producer to run successfully Cancel producer"])
-    await expect(consumer.getByRole("button", { name: "Run", exact: true })).toHaveCount(0)
+    await expect(consumer.getByRole("button", { name: "Run", exact: true })).toBeDisabled()
 
     await cancelProducer.click()
     // The producer is no longer done, but keeps its first run's output, which
@@ -139,11 +139,11 @@ test.describe("blocks running at once", () => {
 
     // A block runs: the exclusive block waits for it.
     await waiter.getByRole("button", { name: "Run", exact: true }).click()
-    await expect(status(waiter)).toHaveText("Running")
+    await expect(status(waiter)).toHaveText("Running...")
     await expect(waiting(alone)).toHaveText([
       "waiter to finish: this block runs alone Cancel waiter",
     ])
-    await expect(alone.getByRole("button", { name: "Run", exact: true })).toHaveCount(0)
+    await expect(alone.getByRole("button", { name: "Run", exact: true })).toBeDisabled()
     // A block that doesn't run alone runs beside it.
     await expect(bystander).toHaveAttribute("data-status", "Idle")
 
@@ -153,12 +153,12 @@ test.describe("blocks running at once", () => {
 
     // The exclusive block runs: every other block waits for it.
     await alone.getByRole("button", { name: "Run", exact: true }).click()
-    await expect(status(alone)).toHaveText("Running")
+    await expect(status(alone)).toHaveText("Running...")
     await expect(waiting(bystander)).toHaveText(["alone to finish: it runs alone Cancel alone"])
-    await expect(bystander.getByRole("button", { name: "Check", exact: true })).toHaveCount(0)
+    await expect(bystander.getByRole("button", { name: "Check", exact: true })).toBeDisabled()
     // A block that has run keeps its status, and can't run again until then.
     await expect(status(waiter)).toHaveText("Cancelled")
-    await expect(waiter.getByRole("button", { name: "Run", exact: true })).toHaveCount(0)
+    await expect(waiter.getByRole("button", { name: "Run", exact: true })).toBeDisabled()
 
     fs.writeFileSync(flag("alone"), "")
     await expect(alone).toHaveAttribute("data-status", "Done")

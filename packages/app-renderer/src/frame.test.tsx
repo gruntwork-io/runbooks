@@ -525,7 +525,7 @@ describe("a block's frame, as the engine has the block", () => {
   })
 
   it.each([
-    [{ _tag: "Running" }, "Running"],
+    [{ _tag: "Running" }, "Running..."],
     [{ _tag: "Done", outcome: "success" }, "Done"],
     [{ _tag: "Done", outcome: "warning" }, "Done, with warnings"],
     [
@@ -660,7 +660,7 @@ describe("a block's frame, as the engine has the block", () => {
       expect(statusOf(done, deploy({ props: { ...PROPS, successMessage: " " } }))).toBe("Done")
       expect(statusOf(done, deploy({ messages: { failure: "failMessage" } }))).toBe("Done")
       expect(statusOf(done, placed({ id: "deploy", props: PROPS }))).toBe("Done")
-      expect(statusOf({ _tag: "Running" }, deploy({ messages: {} }))).toBe("Running")
+      expect(statusOf({ _tag: "Running" }, deploy({ messages: {} }))).toBe("Running...")
     })
 
     it("draws a message as markdown from its tree, filled as the engine sent it, and as written before", () => {
@@ -1821,8 +1821,11 @@ describe("a task's default view", () => {
     expect(running).toContain('<p class="block-status">Probing...</p>')
     expect(running).not.toContain(">Running")
     // Its other actions keep the frame's words.
-    expect(running).toContain(button("Cancel", STOP))
-    expect(running).toContain(button("Reset", OUTLINE))
+    expect(rowOf(running).map(({ label, off }) => [label, off])).toEqual([
+      ["Probe", true],
+      ["Stop", false],
+      ["Reset", false],
+    ])
     // A block without its own words says Run and Running.
     expect(
       page(followingViews(view("setup", { _tag: "Running" })), placed({ id: "setup" })),
@@ -2226,11 +2229,15 @@ describe("a task's default view", () => {
 
   it("asks the engine for each action as the view asks for it", () => {
     expect(
-      buttonsFor(["run", "cancel", "reset", "setValues", "confirmValues", "credential"]),
+      buttonsFor(
+        ["run", "cancel", "reset", "setValues", "confirmValues", "credential"],
+        { _tag: "script", runsProcess: true },
+        { run: "Run", reset: "Reset" },
+      ).map(({ label, request, off }) => ({ label, request, off })),
     ).toEqual([
-      { label: "Run", request: { _tag: "RunBlock" } },
-      { label: "Cancel", request: { _tag: "CancelBlock" } },
-      { label: "Reset", request: { _tag: "ResetBlock" } },
+      { label: "Run", request: { _tag: "RunBlock" }, off: false },
+      { label: "Stop", request: { _tag: "CancelBlock" }, off: false },
+      { label: "Reset", request: { _tag: "ResetBlock" }, off: false },
     ])
   })
 
@@ -3020,8 +3027,8 @@ describe("a block's frame, following the engine", () => {
     expect(ready).toContain('data-status="Idle"')
     expect(ready).not.toContain('class="block-status"')
     expect(ready).toContain(">Run</button>")
-    expect(running).toContain('<p class="block-status">Running</p>')
-    expect(running).toContain(">Cancel</button>")
+    expect(running).toContain('<p class="block-status">Running...</p>')
+    expect(running).toContain("Stop</button>")
     expect(done).toContain('<p class="block-status">Done</p>')
   })
 
