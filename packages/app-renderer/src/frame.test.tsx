@@ -169,13 +169,13 @@ describe("a block's frame", () => {
     expect(shown({})).toContain('<p class="block-status">Done</p>')
   })
 
-  it("draws a closed source view under a task's body for each script file it names, and none for a block that names none", () => {
+  it("draws a closed source view at a task's foot for each script file it names, as today's, and none for a block that names none", () => {
     const shown = framed(
       placed({ id: "greet", scriptFiles: ["greet.sh", "lib/util.sh"] }),
       text("Greets."),
     )
     expect(shown).toContain(
-      '<div class="block-body"><p>Greets.</p></div><section class="source-view" aria-label="Source of greet.sh">',
+      '<div class="block-body"><p>Greets.</p></div><div class="block-foot"><section class="source-view" aria-label="Source of greet.sh">',
     )
     expect(shown).toContain('<section class="source-view" aria-label="Source of lib/util.sh">')
     expect(shown.match(/class="source-view"/g)).toHaveLength(2)
@@ -830,6 +830,31 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown).toContain(
       '<li><a href="#runbook-block-config" class="block-link">config</a></li>',
     )
+  })
+
+  it("draws a task's log bar at its foot, under its icon column, before any run, as today's, and none for a task that runs no process, as today's Template", () => {
+    const foot = (block: DocumentBlock, status: Record<string, unknown>, fields = {}) => {
+      const box = globalThis.document.createElement("div")
+      box.innerHTML = page(followingViews(view(block.id ?? "", status, fields)), block)
+      return box.querySelector("section > .block-foot")
+    }
+    const script = placed({ id: "greet", effects: ["process"], icon: "terminal" })
+    const ready = foot(script, { _tag: "Idle" })
+    expect(ready?.parentElement?.lastElementChild).toBe(ready ?? null)
+    expect(ready?.querySelector(".block-logs-bar button")?.textContent).toBe("View Logs")
+    expect(ready?.querySelector(".block-logs-bar button")?.getAttribute("aria-expanded")).toBe(
+      "false",
+    )
+    const log = { run: "run-1", offset: 0, total: 1, lines: [{ stream: "stdout", text: "ok" }] }
+    const written = foot(
+      placed({ id: "render", effects: ["files"] }),
+      {
+        _tag: "Done",
+        outcome: "success",
+      },
+      { log },
+    )
+    expect(written?.querySelector(".block-logs") ?? null).toBeNull()
   })
 
   it("says what a task waits for at its buttons, under its body, as today's", () => {

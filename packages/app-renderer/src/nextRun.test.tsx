@@ -339,7 +339,7 @@ describe("a task's next run, in its frame", () => {
     expect(screen.getByLabelText("Script").textContent).toBe("echo hi")
   })
 
-  it("draws a file script's source view above Run, closed, its language and lines from the next run, and no second one under the body", () => {
+  it("draws a file script's language, lines and path above Run, as today's metadata line, and its source view, closed, at the block's foot", () => {
     drawn(
       following(
         [view("consume", READY, { actions: ["run"] })],
@@ -361,13 +361,17 @@ describe("a task's next run, in its frame", () => {
     const sources = Array.from(frameOf("consume").querySelectorAll(".source-view"), (one) =>
       one.getAttribute("aria-label"),
     )
-    // The file its next run runs above Run, and one it names but doesn't run under the body.
+    // Each file it names at its foot, the one its next run runs too.
     expect(sources).toEqual(["Source of scripts/consume.sh", "Source of scripts/lib.sh"])
     const source = screen.getByRole("region", { name: "Source of scripts/consume.sh" })
     const run = screen.getByRole("button", { name: "Run" })
-    expect(source.compareDocumentPosition(run) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(run.compareDocumentPosition(source) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(source.closest(".block-foot")).not.toBeNull()
     expect(source.querySelector(".source-view-head")?.textContent).toBe(
-      "View Source CodePath: scripts/consume.shLanguage:bashLines:6",
+      "View Source CodePath: scripts/consume.sh",
+    )
+    expect(frameOf("consume").querySelector(".next-run-script")?.textContent).toBe(
+      "Language:bashLines:6Path:scripts/consume.sh",
     )
     expect(
       screen.getAllByRole("button", { name: "View Source Code" })[0]?.getAttribute("aria-expanded"),
