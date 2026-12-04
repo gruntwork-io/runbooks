@@ -87,18 +87,40 @@ describe("RELATIVE_NO_UP_PATTERN", () => {
 })
 
 describe("labelInside", () => {
-  it('gives the rest of a path after its root and a separator, on either system, and "" for the root itself', () => {
+  it("gives the rest of a path after its root and a separator, on either system", () => {
     const cases: ReadonlyArray<readonly [string, string, string | undefined]> = [
       ["/work", "/work/infra-live", "infra-live"],
       ["/work/", "/work/envs/dev", "envs/dev"],
-      ["/work", "/work", ""],
       ["/", "/repo", "repo"],
       ["/work", "/work//infra", "infra"],
       ["C:\\work", "C:\\work\\infra", "infra"],
       ["C:\\", "C:\\infra", "infra"],
+      ["C:\\work\\", "C:\\work\\infra", "infra"],
     ]
     for (const [root, path, rest] of cases)
       expect([root, path, labelInside(root, path)]).toEqual([root, path, rest])
+  })
+
+  it("gives no empty label: none for the root itself, by any of its spellings", () => {
+    for (const [root, path] of [
+      ["/work", "/work"],
+      ["/work/", "/work"],
+      ["/work", "/work/"],
+      ["/work", "/work//"],
+      ["/", "/"],
+      ["C:\\work", "C:\\work\\"],
+      ["C:\\", "C:\\"],
+    ] as const)
+      expect([root, path, labelInside(root, path)]).toEqual([root, path, undefined])
+  })
+
+  it("reads a \\ that ends a root that uses / as part of its last folder's name, as the system does", () => {
+    // /work\ is a folder named `work\`: /work and /work/x are beside it, not in it.
+    for (const [root, path] of [
+      ["/work\\", "/work"],
+      ["/work\\", "/work/x"],
+    ] as const)
+      expect([root, path, labelInside(root, path)]).toEqual([root, path, undefined])
   })
 
   it("gives nothing for a path outside its root: a sibling whose name starts with the root's, one as long as the root, or one that differs only in case", () => {
@@ -112,7 +134,7 @@ describe("labelInside", () => {
       expect([root, path, labelInside(root, path)]).toEqual([root, path, undefined])
   })
 
-  it("gives nothing where text alone can't place the path: an empty root or path, a . or .. part, or a \\ under a root that uses /", () => {
+  it("gives nothing where text alone can't place the path: an empty root or path, a . part or one Windows reads as .., or a \\ under a root that uses /", () => {
     for (const [root, path] of [
       ["", "/x"],
       ["/", ""],
@@ -121,6 +143,10 @@ describe("labelInside", () => {
       ["/work", "/work/a/../b"],
       ["/work", "/work/./x"],
       ["C:\\work", "C:\\work\\..\\x"],
+      // Windows reads these as `..`, so they place no path on any system, though macOS and Linux read them as names.
+      ["/work", "/work/.../x"],
+      ["/work", "/work/.. /x"],
+      ["C:\\work", "C:\\work\\...\\x"],
       // On a system whose separator is /, a \ is part of a name: /work\x is a sibling of /work.
       ["/work", "/work\\x"],
       ["/work", "/work/a\\b"],
