@@ -328,6 +328,28 @@ describe("bun baseline/gate/toyBlock.ts run", () => {
   const PATCHES = readdirSync(path.join(ROOT, "baseline/gate/toys")).map(
     (name) => `baseline/gate/toys/${name}`,
   )
+  const FOLDERS = PATCHES.map((patch) => `blocks/${path.basename(patch, ".patch")}/`)
+  /** This tree's version, which the toys' fixtures are parsed for: covered passes in a copy with it. */
+  const { version } = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as {
+    readonly version: string
+  }
+
+  /** A copy of what the gate reads of this tree, with a package.json of this version and `scripts`. */
+  function treeRunning(scripts: Readonly<Record<string, string>>): string {
+    const root = treeFor(GATE, [...REGISTRY, ...PATCHES])
+    write(root, { "package.json": JSON.stringify({ private: true, version, scripts }) })
+    return root
+  }
+
+  /** What the run at `root` changed of the registry's files, given them `before`, and the toys' folders it left. */
+  const leftIn = (root: string, before: ReadonlyArray<string>) => ({
+    changed: REGISTRY.filter(
+      (file, at) => readFileSync(path.join(root, file), "utf8") !== before[at],
+    ),
+    left: FOLDERS.filter((folder) => existsSync(path.join(root, folder))),
+  })
+  const registryOf = (root: string) =>
+    REGISTRY.map((file) => readFileSync(path.join(root, file), "utf8"))
 
   /** `stream`'s text, read until `done` holds for it or the stream ends. */
   async function readUntil(
@@ -352,11 +374,8 @@ describe("bun baseline/gate/toyBlock.ts run", () => {
   it(
     "takes the toys out and exits 130 on SIGINT while a step runs",
     async () => {
-      const root = treeFor(GATE, [...REGISTRY, ...PATCHES])
-      write(root, {
-        "package.json": JSON.stringify({ private: true, scripts: { lint: "sleep 60" } }),
-      })
-      const before = REGISTRY.map((file) => readFileSync(path.join(root, file), "utf8"))
+      const root = treeRunning({ lint: "sleep 60" })
+      const before = registryOf(root)
       const gate = Bun.spawn({
         cmd: [process.execPath, path.join(root, GATE), "run", "--no-window"],
         cwd: root,
@@ -368,16 +387,12 @@ describe("bun baseline/gate/toyBlock.ts run", () => {
       expect(out).toContain("\n== lint: ")
       gate.kill("SIGINT")
       await gate.exited
-      expect({
-        exit: gate.exitCode,
-        signal: gate.signalCode,
-        changed: REGISTRY.filter(
-          (file, at) => readFileSync(path.join(root, file), "utf8") !== before[at],
-        ),
-        left: PATCHES.map((patch) => `blocks/${path.basename(patch, ".patch")}/`).filter((folder) =>
-          existsSync(path.join(root, folder)),
-        ),
-      }).toEqual({ exit: 130, signal: null, changed: [], left: [] })
+      expect({ exit: gate.exitCode, signal: gate.signalCode, ...leftIn(root, before) }).toEqual({
+        exit: 130,
+        signal: null,
+        changed: [],
+        left: [],
+      })
     },
     TEST_WITHIN,
   )
@@ -386,21 +401,16 @@ describe("bun baseline/gate/toyBlock.ts run", () => {
   it(
     "exits 1 when a step with the toys in fails, naming the recipes that remake a toy's patch, and takes the toys out",
     async () => {
-      const root = treeFor(GATE, [...REGISTRY, ...PATCHES])
-      write(root, {
-        "package.json": JSON.stringify({ private: true, scripts: { lint: "exit 1" } }),
-      })
-      const before = REGISTRY.map((file) => readFileSync(path.join(root, file), "utf8"))
+      const root = treeRunning({ lint: "exit 1" })
+      const before = registryOf(root)
       const ran = await run(root, GATE, "run", "--no-window")
       expect({
         exit: ran.exit,
-        covered: ran.lines.some((line) => line.startsWith("== covered: ")),
+        covered: ran.lines.includes("PASS covered"),
         lint: ran.lines.includes("FAIL lint"),
         takenOut: ran.lines.includes("PASS taken out"),
         remake: ran.stderr.includes("`just gate-toy-block-patch <name>` remakes the patch"),
-        changed: REGISTRY.filter(
-          (file, at) => readFileSync(path.join(root, file), "utf8") !== before[at],
-        ),
+        ...leftIn(root, before),
       }).toEqual({
         exit: 1,
         covered: true,
@@ -408,6 +418,36 @@ describe("bun baseline/gate/toyBlock.ts run", () => {
         takenOut: true,
         remake: true,
         changed: [],
+        left: [],
+      })
+    },
+    TEST_WITHIN,
+  )
+
+  // With no credential toy, covered fails. Each step after it fails in the
+  // copy too, so a run that went on would print each one's `== <step>: exit`.
+  it(
+    "runs covered first, and once it fails runs no other step, takes the toys out and exits 1, naming no recipe that remakes a patch",
+    async () => {
+      const root = treeRunning({ lint: "exit 1" })
+      rmSync(path.join(root, "baseline/gate/toys/toy-auth.patch"))
+      const before = registryOf(root)
+      const ran = await run(root, GATE, "run", "--no-window")
+      expect({
+        exit: ran.exit,
+        steps: ran.lines.flatMap((line) => /^== (.+): exit /u.exec(line)?.[1] ?? []),
+        summary: ran.lines.filter((line) => /^(?:PASS|FAIL) /u.test(line)),
+        noToy: ran.stderr.split("\n").includes("No toy is credential."),
+        remake: ran.stderr.includes("gate-toy-block-patch"),
+        ...leftIn(root, before),
+      }).toEqual({
+        exit: 1,
+        steps: ["covered"],
+        summary: ["FAIL covered", "PASS taken out"],
+        noToy: true,
+        remake: false,
+        changed: [],
+        left: [],
       })
     },
     TEST_WITHIN,
