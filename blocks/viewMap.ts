@@ -36,8 +36,8 @@ import type { BlockClass, NestedMarkdownKey, StringPropOf } from "@runbooks/bloc
 import type { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import type {
   ActOnCredential,
+  Answer,
   CancelBlock,
-  ExistingFolderReply,
   FieldView,
   FolderView,
   ResetBlock,
@@ -62,15 +62,18 @@ type Requested = ViewRpc extends infer R
     : never
   : never
 
+/** An answer to the question the window shows, naming what it is about. */
+type Reply = Extract<Answer, { readonly subject: string }>
+
 /**
  * What a view may ask the engine for. The frame adds the session and the
- * block. A run's answer about a folder already there is a reply to the
- * question the window shows, naming its folder (`ExistingFolderReply`),
- * never an answer sent ahead, for a folder no one saw.
+ * block. A run's answer to its block's question is a reply to the
+ * question the window shows, naming its subject (`Reply`), never an
+ * answer sent ahead, for a question no one saw.
  */
 export type ViewRequest = Requested extends infer Q
   ? Q extends { readonly _tag: "RunBlock" }
-    ? Omit<Q, "existingFolder"> & { readonly existingFolder?: ExistingFolderReply }
+    ? Omit<Q, "answer"> & { readonly answer?: Reply }
     : Q
   : never
 

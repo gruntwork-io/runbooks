@@ -127,11 +127,11 @@ import {
   type BlockAction,
   type BlockView,
   type DocumentBlock,
-  type ExistingFolder,
   fieldLabel,
   type Instruction,
   type NextRun,
   type OutputView,
+  type QuestionView,
   type ShownView,
   describeShowCondition,
 } from "@runbooks/core/protocol"
@@ -1254,8 +1254,8 @@ function lookOf(request: ViewRequest, form: boolean): ButtonLook {
 
 /**
  * A task's default view: the actions it takes now, or the question its run
- * asks about a folder already there in their place, and its latest run's
- * log and outputs.
+ * asks in their place (`BlockView.question`), and its latest run's log and
+ * outputs.
  */
 function TaskView({
   view,
@@ -1266,7 +1266,7 @@ function TaskView({
 }: {
   readonly view: BlockView | undefined
   readonly act: (request: ViewRequest) => void
-  /** As `act`, ending with what the frame said of the answer, for the question about a folder. */
+  /** As `act`, ending with what the frame said of the answer, for the block's question. */
   readonly tell: (request: ViewRequest) => Effect.Effect<string | undefined>
   /** Its run button's label (`runLabel`). */
   readonly run: string
@@ -1275,14 +1275,13 @@ function TaskView({
 }) {
   return (
     <>
-      {view?.existingFolder === undefined ? (
+      {view?.question === undefined ? (
         <Actions buttons={buttonsFor(view?.actions ?? [], { ...LABELS.task, run })} act={act} />
       ) : (
-        // A question about another folder, or from another asker, starts over: open, and focused anew.
-        <ExistingFolderQuestion
-          key={`${view.existingFolder.origin} ${view.existingFolder.path}`}
-          folder={view.existingFolder}
-          run={runWords(view).run}
+        // A question about another subject, or from another asker, starts over: open, and focused anew.
+        <BlockQuestion
+          key={`${view.question.origin} ${view.question.subject}`}
+          question={view.question}
           tell={tell}
         />
       )}
@@ -1294,32 +1293,32 @@ function TaskView({
   )
 }
 
+/** Labels as a sentence says them: "A", "A or B", "A, B or C". */
+const orList = (labels: ReadonlyArray<string>) =>
+  labels.length < 2 ? labels.join("") : `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}`
+
 /**
- * What the person does with the folder a task's run makes anew, which is
- * already there (`BlockView.existingFolder`), as today's GitClone asks
- * before it clones over a folder: Delete & Clone deletes it and runs, in
- * today's destructive red; Use existing runs with the folder as it is; and
- * Cancel withdraws the question, leaving the folder and the block as they
- * were. Each is the engine's, naming the folder: a run with
- * `existingFolder`, or CancelBlock with it, which stops no run another
- * window's answer started.
+ * The question a task's run asks before it starts (`BlockView.question`),
+ * in its block's words: its heading, what it is about (`subject`) on a
+ * line of its own, its message, and a button for each of its choices, in
+ * the block's order, a destructive one in red, then Cancel, which
+ * withdraws the question and leaves the block as it was. Each answer is
+ * the engine's, naming the subject: a run with `answer`, or CancelBlock
+ * with it, which stops no run another window's answer started.
  *
  * It takes one answer at a time, as ApprovalRequest does: its buttons are
  * off from a press until the engine answers, and stay off once the engine
  * took the answer, until the question goes or another is asked. Escape is
  * Cancel. The person's own question puts the focus on Cancel, the one
  * answer that changes nothing; an agent's takes no focus, as the person
- * may be typing elsewhere. The buttons keep today's order, which Tab
- * follows, so from Cancel the destructive one is the furthest back.
+ * may be typing elsewhere. Tab follows the block's order, so from Cancel
+ * the first choice is the furthest back.
  */
-function ExistingFolderQuestion({
-  folder: { path, origin },
-  run,
+function BlockQuestion({
+  question: { subject, heading, message, choices, origin },
   tell,
 }: {
-  readonly folder: ExistingFolder
-  /** The block's word for its run, after Delete &. */
-  readonly run: string
+  readonly question: QuestionView
   readonly tell: (request: ViewRequest) => Effect.Effect<string | undefined>
 }) {
   const [answering, setAnswering] = useState<"open" | "asking" | "taken">("open")
@@ -1333,50 +1332,42 @@ function ExistingFolderQuestion({
     )
   }
   // Bound to this question, as the answers are: once another answer took it, it stops nothing.
-  const cancel = () => send({ _tag: "CancelBlock", existingFolder: path })
+  const cancel = () => send({ _tag: "CancelBlock", subject })
   const escape = (event: KeyboardEvent) => {
     if (event.key !== "Escape") return
     event.preventDefault()
     cancel()
   }
   return (
-    <section className="block-existing-folder" aria-label="A folder already there">
+    <section className="block-question" aria-label={heading}>
       <p>
-        <strong>The folder is already there</strong>
+        <strong>{heading}</strong>
       </p>
       {origin === "agent" ? (
         <p>
-          An AI agent asks to run this block. Delete &amp; {run} or Use existing approves its run,
-          which runs on this machine with your credentials. Cancel denies it.
+          An AI agent asks to run this block. {orList(choices.map(({ label }) => label))} approves
+          its run, which runs on this machine with your credentials. Cancel denies it.
         </p>
       ) : null}
       <p>
-        <code>{path}</code> is already there. Delete &amp; {run} deletes it, and any changes made to
-        its files are lost. Use existing keeps it as it is, as the run's result. Cancel leaves the
-        folder and the block as they are.
+        <code>{subject}</code>
       </p>
+      <p>{message}</p>
       <div className="block-actions">
-        {/* Each answer names the folder it was given for: the engine asks again if that changed. */}
-        <Button
-          type="button"
-          variant="destructive"
-          size="sm"
-          disabled={off}
-          onKeyDown={escape}
-          onClick={() => send({ _tag: "RunBlock", existingFolder: { choice: "delete", path } })}
-        >
-          Delete &amp; {run}
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={off}
-          onKeyDown={escape}
-          onClick={() => send({ _tag: "RunBlock", existingFolder: { choice: "use", path } })}
-        >
-          Use existing
-        </Button>
+        {/* Each answer names the subject it was given for: the engine asks again if that changed. */}
+        {choices.map(({ key, label, destructive }) => (
+          <Button
+            key={key}
+            type="button"
+            variant={destructive === true ? "destructive" : "outline"}
+            size="sm"
+            disabled={off}
+            onKeyDown={escape}
+            onClick={() => send({ _tag: "RunBlock", answer: { choice: key, subject } })}
+          >
+            {label}
+          </Button>
+        ))}
         <Button
           type="button"
           variant="outline"

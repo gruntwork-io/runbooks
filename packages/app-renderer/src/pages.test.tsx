@@ -537,12 +537,23 @@ describe("a runbook's pages", () => {
     expect(position()).toBe("Part 1 of 3 · One")
   })
 
-  it("shows the page of a block whose agent's run asks about a folder already there, as its answer approves that run; the person's own question moves nothing", async () => {
+  it("shows the page of a block whose agent's run asks its question, as its answer approves that run; the person's own question moves nothing", async () => {
     const live = page()
     const question = (origin: "person" | "agent") =>
       new Map([
         ...IDLE,
-        ["second", viewOf("second", { existingFolder: { path: "/work/s/infra", origin } })],
+        [
+          "second",
+          viewOf("second", {
+            question: {
+              subject: "/work/s/infra",
+              heading: "The folder is already there",
+              message: "Delete it, or use it as it is.",
+              choices: [{ key: "use", label: "Use existing", does: "It uses it as it is." }],
+              origin,
+            },
+          }),
+        ],
       ])
     const back = () =>
       userEvent.setup().click(screen.getByRole("button", { name: "Previous part: One" }))

@@ -375,15 +375,15 @@ const ask = (
       // With the version of the next run the frame drew, which the engine runs only while it is the block's.
       case "RunBlock": {
         // A reply to the question the window shows, never sent ahead: its two keys only, so a
-        // view that sent no path, or `ahead`, sends nothing the engine takes.
-        const reply = request.existingFolder
+        // view that sent no subject, or `ahead`, sends nothing the engine takes.
+        const reply = request.answer
         return Effect.map(
           engine.RunBlock({
             session,
             block,
             ...(reply === undefined
               ? {}
-              : { existingFolder: { choice: reply.choice, path: reply.path } }),
+              : { answer: { choice: reply.choice, subject: reply.subject } }),
             ...(request.nextRunVersion === undefined
               ? {}
               : { nextRunVersion: request.nextRunVersion }),
@@ -396,9 +396,7 @@ const ask = (
           engine.CancelBlock({
             session,
             block,
-            ...(request.existingFolder === undefined
-              ? {}
-              : { existingFolder: request.existingFolder }),
+            ...(request.subject === undefined ? {} : { subject: request.subject }),
           }),
           cancelled,
         )
@@ -481,7 +479,7 @@ const answered = <A>(
 
 /**
  * What a run's answer says, when the run did not start. `naming` says the
- * run answered a question about a folder, naming it: asked again, the
+ * run answered its block's question, naming its subject: asked again, the
  * person is told why.
  */
 function ran(result: RunResult, naming: boolean): string | undefined {
@@ -493,8 +491,8 @@ function ran(result: RunResult, naming: boolean): string | undefined {
       return "It runs once you approve it."
     case "Refused":
       return refused(result.reason)
-    // The block asks what to do with the folder, in place of its buttons.
-    case "ExistingFolder":
+    // The block asks its question, in place of its buttons.
+    case "Asked":
       return naming
         ? "It didn't run: the question you answered had changed or gone by then, so it asks again."
         : undefined
@@ -526,10 +524,13 @@ function refused(reason: Refusal): string {
     // form's starting values still hide, and when it or a block it reads runs: true words for each.
     case "NextRunChanged":
       return "It didn't run: what it runs was drawn again before your click reached it. Read it, then run it again."
-    case "ExistingFolderGone":
-      return "It didn't run: the folder it asked about isn't in its way any more. Run it again."
-    case "ExistingFolderUnchecked":
-      return "It didn't run: Runbooks couldn't tell in time whether the folder is still there. Answer again."
+    case "QuestionGone":
+      return "It didn't run: the question it asked doesn't hold any more. Run it again."
+    case "QuestionUnchecked":
+      return "It didn't run: Runbooks couldn't tell in time whether its question still holds. Answer again."
+    // The window sends only a choice the question it shows offers: the block changed since.
+    case "NotOffered":
+      return "It didn't run: its question doesn't offer that answer any more. Run it again."
     default: {
       const unhandled: never = reason
       throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)
@@ -546,7 +547,7 @@ function cancelled(result: CancelResult): string | undefined {
       return "It wasn't running, so nothing was cancelled."
     // Another answer took the question first: the block shows what came of it.
     case "notAsked":
-      return "It no longer asked about that folder, so nothing was cancelled."
+      return "It no longer asked that question, so nothing was cancelled."
     default: {
       const unhandled: never = result
       throw new Error(`The window has no words for ${JSON.stringify(unhandled)}.`)

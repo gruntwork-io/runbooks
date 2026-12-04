@@ -180,14 +180,14 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
   const current = Math.min(at.page, pages.length - 1)
 
   // An agent's request the window has not seen shows the page of its block: an approval, or
-  // the question its run met about a folder, which the person's answer approves. Each is
-  // seen while it is pending, so a question that went and is asked again shows its page again.
+  // the question its run met, which the person's answer approves. Each is seen while it is
+  // pending, so a question that went and is asked again shows its page again.
   const requests = [...views.values()].flatMap((view) => [
     ...(view.approval === undefined
       ? []
       : [{ block: view.block, key: `approval ${view.approval.approval}` }]),
-    ...(view.existingFolder?.origin === "agent"
-      ? [{ block: view.block, key: `folder ${view.block} ${view.existingFolder.path}` }]
+    ...(view.question?.origin === "agent"
+      ? [{ block: view.block, key: `question ${view.block} ${view.question.subject}` }]
       : []),
   ])
   const pending = new Set(requests.map((request) => request.key))
