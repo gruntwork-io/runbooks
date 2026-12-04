@@ -16,7 +16,7 @@ import * as http from "node:http"
 import type { AddressInfo } from "node:net"
 import * as os from "node:os"
 import * as path from "node:path"
-import { Effect, Fiber, Option, Result, Layer } from "effect"
+import { Cause, Effect, Fiber, Option, Result, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import {
   CLONE_DEADLINE_MS,
@@ -817,6 +817,58 @@ describe("GitCliClientLive.stageAll in a sparse checkout (real repo)", () => {
     // The file that is not on disk keeps its bit, so neither this `add` nor a
     // later one stages it as a deletion.
     expect(flags()).toBe("H modules/eks/main.tf\nS modules/rds/main.tf\n")
+  })
+
+  /** Has this git keep skip-worktree bits as git 2.34 and 2.35 do (see above). */
+  const keepSkipWorktreeBits = () => {
+    process.env.GIT_CONFIG_COUNT = "1"
+    process.env.GIT_CONFIG_KEY_0 = "sparse.expectFilesOutsideOfPatterns"
+    process.env.GIT_CONFIG_VALUE_0 = "true"
+  }
+
+  it("leaves a file under a symlinked folder out of the cone, as git does", async () => {
+    // A block made modules/rds a link to a folder that has a main.tf, and the
+    // checkout ignores the link, so `add` leaves it be. git reads no path
+    // through a link: cleared, the bit would have `add` stage
+    // modules/rds/main.tf as deleted.
+    keepSkipWorktreeBits()
+    const elsewhere = path.join(root, "elsewhere")
+    fs.mkdirSync(elsewhere)
+    fs.writeFileSync(path.join(elsewhere, "main.tf"), "# elsewhere\n")
+    fs.symlinkSync(elsewhere, path.join(work, "modules", "rds"))
+    fs.appendFileSync(path.join(work, ".git", "info", "exclude"), "/modules/rds\n")
+
+    await runStageAll(work)
+
+    expect(gitOut(work, "ls-files", "-t", "--", "modules/rds/main.tf")).toBe(
+      "S modules/rds/main.tf\n",
+    )
+    expect(staged()).toEqual(EVERY_CHANGE)
+  })
+
+  it("stops when it can't tell whether a file outside the cone is there", async () => {
+    // A folder it may not search: its main.tf may be there or not, and
+    // either guess commits the wrong thing (the edit left out, or a deletion).
+    keepSkipWorktreeBits()
+    const rds = path.join(work, "modules", "rds")
+    fs.mkdirSync(rds)
+    fs.writeFileSync(path.join(rds, "main.tf"), "# rds, edited\n")
+    fs.chmodSync(rds, 0o000)
+    try {
+      const exit = await Effect.runPromise(
+        Effect.gen(function* () {
+          return yield* (yield* GitClient).stageAll(work)
+        }).pipe(Effect.provide(layer), Effect.exit),
+      )
+      expect(exit._tag).toBe("Failure")
+      if (exit._tag === "Failure") expect(Cause.hasDies(exit.cause)).toBe(true)
+    } finally {
+      fs.chmodSync(rds, 0o755)
+    }
+    expect(gitOut(work, "ls-files", "-t", "--", "modules/rds/main.tf")).toBe(
+      "S modules/rds/main.tf\n",
+    )
+    expect(staged()).toEqual([""])
   })
 
   it("names the git it needs when git has no `add --sparse` (before 2.34)", async () => {
