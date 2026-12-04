@@ -1174,6 +1174,44 @@ describe("parseRunbook", () => {
       expect(configErrors(result)).toEqual([])
       expect(edgesFrom(result)).toEqual([2])
     })
+
+    const warningsOf = (result: ReturnType<typeof parseRunbook>) =>
+      result._tag === "Parsed" ? result.document.warnings : result.warnings
+
+    // Earlier versions filled these in; now the script gets the text, and the run misbehaves.
+    it("warns at each `{{ .inputs }}` and `{{ .outputs }}` reference in a script, and the block still runs", () => {
+      const result = withScripts(
+        [
+          '<Sh id="a" command="true" outputs={["k"]} />',
+          `<Sh id="b" command='aws s3 mb "s3://{{ .inputs.bucket }}"' />`,
+          '<Sh id="c" path="scripts/use.sh" />',
+        ].join("\n\n"),
+        '#!/usr/bin/env bash\necho ready\ndeploy --tag "{{ .outputs.a.k }}"\n',
+      )
+      expect(configErrors(result)).toEqual([])
+      expect(result._tag === "Parsed" && result.document.blocks.map((node) => node._tag)).toEqual([
+        "Configured",
+        "Configured",
+        "Configured",
+      ])
+      const warnings = warningsOf(result)
+      expect(
+        warnings.map(({ code, location: { file, span, block, prop } }) => [
+          code,
+          file,
+          span.start.line,
+          span.start.column,
+          block?.id,
+          prop,
+        ]),
+      ).toEqual([
+        ["referenceInScript", "demo/runbook.mdx", 3, 12, "b", "command"],
+        ["referenceInScript", "demo/scripts/use.sh", 3, 18, "c", "path"],
+      ])
+      // What the author acts on: the `env` entry that passes the value instead.
+      expect(warnings[0]?.message).toContain('env={{ bucket: "{{ .inputs.bucket }}" }}')
+      expect(warnings[1]?.message).toContain('env={{ k: "{{ .outputs.a.k }}" }}')
+    })
   })
 
   describe("which errors refuse the runbook", () => {
