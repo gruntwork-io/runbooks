@@ -32,7 +32,7 @@ test.describe("DirPicker in the window", () => {
     const show = page.locator("#runbook-block-show")
     await trust(page)
 
-    await expect(target.locator(".block-header")).toContainText("<DirPicker>")
+    await expect(target).toHaveAttribute("aria-label", "<DirPicker> block")
     await expect(target.getByLabel("Configuration errors", { exact: true })).toHaveCount(0)
     await expect(target.locator(".form-label")).toHaveText(["Path*"])
     await expect(target.getByTestId("field-path").locator(".form-description")).toHaveText(

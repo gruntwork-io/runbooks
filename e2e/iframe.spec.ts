@@ -297,7 +297,7 @@ test.describe("Iframe in the window", () => {
     const errorsOf = (id: string) =>
       blockOf(page, id).getByLabel("Configuration errors", { exact: true })
 
-    await expect(blockOf(page, "no_src").locator(".block-header")).toContainText("<Iframe>")
+    await expect(blockOf(page, "no_src")).toHaveAttribute("aria-label", "<Iframe> block")
     await expect(errorsOf("no_src")).toHaveText("Line 7: <Iframe> needs the `src` prop.")
     await expect(errorsOf("plain_http")).toContainText(
       "the `src` prop of <Iframe>: use an https:// URL, an http:// URL on localhost or 127.0.0.1",

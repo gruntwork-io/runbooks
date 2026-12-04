@@ -221,7 +221,8 @@ test.describe("Admonition in the window", () => {
   }) => {
     const { page } = await launch({ args: [testdata("misconfigured")] })
     const noType = page.locator("#runbook-block-no_type")
-    await expect(noType.locator(".block-header")).toContainText("<Admonition>")
+    // Its tag names the frame, as the header shows no tag, as today's.
+    await expect(noType).toHaveAttribute("aria-label", "<Admonition> block")
     await expect(noType.getByLabel("Configuration errors", { exact: true })).toHaveText(
       "Line 6: <Admonition> needs the `type` prop.",
     )

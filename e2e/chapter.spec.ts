@@ -183,7 +183,7 @@ test.describe("Chapter in the window", () => {
 
     // An untitled chapter is named by its number.
     await expect(bar).toContainText("Chapter 1 of 4 · Chapter 1")
-    await expect(frameOf(page, "untitled").locator(".block-header")).toContainText("<Chapter>")
+    await expect(frameOf(page, "untitled")).toHaveAttribute("aria-label", "<Chapter> block")
     await expect(
       frameOf(page, "untitled").getByLabel("Configuration errors", { exact: true }),
     ).toHaveText("Line 7: <Chapter> needs the `title` prop.")

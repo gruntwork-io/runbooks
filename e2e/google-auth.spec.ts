@@ -85,9 +85,9 @@ test.describe("GoogleAuth in the window", () => {
     await expect(key.getByLabel(/^Project ID/)).toHaveValue("fake-project-prod")
     await expect(key.getByLabel(/^Service account key/)).toHaveAttribute("type", "password")
 
-    // The deploy waits for the sign-in.
+    // The deploy waits for the sign-in: its Run is drawn, and off.
     const deploy = blockOf(page, "deploy")
-    await expect(deploy.getByRole("button", { name: "Run" })).toHaveCount(0)
+    await expect(deploy.getByRole("button", { name: "Run" })).toBeDisabled()
 
     // A key the fake knows no login for: the alert says the engine's lastError.
     await key.getByLabel(/^Service account key/).fill(WRONG_KEY)
