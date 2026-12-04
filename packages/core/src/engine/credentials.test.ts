@@ -622,6 +622,20 @@ describe("detecting a credential", () => {
     )
   })
 
+  // DetectionHint.tsx's "No existing credentials found. Sign in below."
+  it("says it found nothing once each source was looked in, and not for a block that looks nowhere", async () => {
+    await withCloud('<CloudLogin id="cloud" />', { cloud: cloud() }, (rb) =>
+      Effect.gen(function* () {
+        expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({ nothingFound: true })
+      }),
+    )
+    await withCloud('<CloudLogin id="cloud" detect={false} />', { cloud: cloud() }, (rb) =>
+      Effect.gen(function* () {
+        expect(yield* rb.until("cloud", "SignedOut")).not.toHaveProperty("nothingFound")
+      }),
+    )
+  })
+
   // useGoogleAuth.test.ts "detectCredentials={false} starts done and never
   // probes for credentials". Its detection phase ended at once; here the
   // block starts signed out, so the name says that.

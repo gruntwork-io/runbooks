@@ -288,6 +288,54 @@ describe("the common auth view", () => {
     expect(block.sent).toEqual([])
   })
 
+  it("says it found no login beside Check again, draws each tab's icon, and the chosen method's words under the tabs", () => {
+    const keys = {
+      ...CREDENTIALS,
+      look: {
+        icon: "key-round",
+        description: {
+          type: "root",
+          children: [
+            {
+              type: "paragraph",
+              children: [
+                { type: "text", value: "Signs in with " },
+                { type: "strong", children: [{ type: "text", value: "access keys" }] },
+                { type: "text", value: "." },
+              ],
+            },
+          ],
+        },
+        help: [],
+        fields: {},
+      },
+    }
+    lived({
+      _tag: "SignedOut",
+      methods: [keys, SSO],
+      defaultMethod: "credentials",
+      nothingFound: true,
+    })
+    const check = screen.getByRole("button", { name: "Check again" })
+    expect(check.parentElement?.textContent).toBe(
+      "No existing credentials found. Sign in below.Check again",
+    )
+    expect(
+      screen.getByRole("tab", { name: "Static Credentials" }).querySelector("svg.lucide-key-round"),
+    ).not.toBeNull()
+    expect(screen.getByRole("tab", { name: "AWS SSO" }).querySelector("svg")).toBeNull()
+    const panel = screen.getByRole("tabpanel")
+    expect(panel.firstElementChild?.textContent).toBe("Signs in with access keys.")
+    expect(panel.querySelector("strong")?.textContent).toBe("access keys")
+    // Found a login it was told not to use, or looks nowhere: it says nothing of what it found.
+    cleanup()
+    lived({ _tag: "SignedOut", methods: [SSO] })
+    expect(screen.getByRole("button", { name: "Check again" }).parentElement?.textContent).toBe(
+      "Check again",
+    )
+    expect(screen.getByRole("tabpanel").firstElementChild?.tagName).toBe("DIV")
+  })
+
   it("marks a field the method signs in without as optional, and no required field or field of a oneOf group", () => {
     const key = {
       name: "key",
