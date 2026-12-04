@@ -4,50 +4,20 @@
  * A variable with `x-show-when: { OtherVar: value | [values] }` shows only
  * while every condition holds. A hidden one isn't asked for: it isn't
  * validated, and the block uses its default instead of what was entered
- * before it was hidden. Both the form (web/) and the `runbooks test` CLI use
- * this module, so they agree on which fields count. The renderer bundles it
- * directly, so it must stay free of Node and Electron imports.
+ * before it was hidden. The engine's form decides which fields count with
+ * this module, and the boilerplate reader checks the conditions with it.
  */
-
-import { untouchedValue, type UntouchedValueVariable } from "./untouchedValue.ts"
 
 /** The values each variable a field depends on must have for it to show, by variable name. */
 type ShowWhen = Record<string, string[]>
 
-/**
- * The parts of a boilerplate variable this module reads. Typed structurally so
- * the renderer's BoilerplateVariable fits as well.
- */
-export interface ShowWhenVariable extends UntouchedValueVariable {
+/** The parts of a boilerplate variable this module reads. */
+export interface ShowWhenVariable {
   name: string
-  default?: unknown
+  type: string
+  options?: readonly unknown[]
   showWhen?: Readonly<Record<string, readonly string[]>>
 }
-
-/**
- * The value of a hidden variable without a default: what its control shows
- * empty (false for a bool, blank elements for a tuple), else an empty value of
- * its type. Never nothing, as a render fails on a variable that has no value.
- */
-export function emptyValue(variable: ShowWhenVariable): unknown {
-  const untouched = untouchedValue(variable)
-  if (untouched !== undefined) return untouched
-  switch (variable.type) {
-    case "list":
-      return []
-    case "map":
-      return {}
-    case "int":
-    case "float":
-      return 0
-    default:
-      return ""
-  }
-}
-
-/** What a hidden variable's value is: its default, else an empty value. */
-const configDefault = (variable: ShowWhenVariable): unknown =>
-  variable.default ?? emptyValue(variable)
 
 /** A condition's value as the field's value is compared with it. */
 const conditionValue = (value: unknown): string | undefined =>
@@ -88,31 +58,12 @@ function meets(value: unknown, accepted: readonly string[]): boolean {
 }
 
 /**
- * The names of the variables `x-show-when` hides, given the form's values.
- * A condition on a variable that is itself hidden sees that variable's
- * default (defaultOf), as the block does. A condition naming a variable the
- * form doesn't have doesn't hide the field, and nor does a cycle: both are
- * configuration errors (showWhenProblems), and a field nobody can see would
- * be lost silently.
- */
-export function hiddenVariables<T extends ShowWhenVariable>(
-  variables: readonly T[],
-  values: Readonly<Record<string, unknown>>,
-  defaultOf: (variable: T) => unknown = configDefault,
-): Set<string> {
-  const isShown = showsOf(variables, (variable, shown) =>
-    shown ? values[variable.name] : defaultOf(variable),
-  )
-  return new Set(variables.filter((variable) => !isShown(variable)).map((v) => v.name))
-}
-
-/**
  * Whether `x-show-when` shows each variable, decided when it is first
  * asked: a condition sees `valueOf` the variable it names, told whether
- * that variable is shown itself, so a caller gives a hidden one's default
- * (`hiddenVariables`). A condition naming a variable the form doesn't
- * have doesn't hide the field, and nor does a cycle, as for
- * `hiddenVariables`.
+ * that variable is shown itself, so a caller gives a hidden one's default.
+ * A condition naming a variable the form doesn't have doesn't hide the
+ * field, and nor does a cycle: both are configuration errors
+ * (`showWhenProblems`), and a field nobody can see would be lost silently.
  */
 export function showsOf<T extends ShowWhenVariable>(
   variables: readonly T[],
@@ -138,21 +89,6 @@ export function showsOf<T extends ShowWhenVariable>(
     return result
   }
   return isShown
-}
-
-/** The values with each hidden variable's replaced by its default (defaultOf). */
-export function withHiddenDefaults<T extends ShowWhenVariable>(
-  variables: readonly T[],
-  values: Readonly<Record<string, unknown>>,
-  hidden: ReadonlySet<string>,
-  defaultOf: (variable: T) => unknown = configDefault,
-): Record<string, unknown> {
-  if (hidden.size === 0) return { ...values }
-  const result: Record<string, unknown> = { ...values }
-  for (const variable of variables) {
-    if (hidden.has(variable.name)) result[variable.name] = defaultOf(variable)
-  }
-  return result
 }
 
 /**

@@ -8,12 +8,9 @@
  * `{{ fromJson .outputs.list_regions.regions }}` whose output is a JSON array
  * of options.
  *
- * The form (web/) and the `runbooks test` CLI both use this module, so an
- * option list means the same to both. The renderer bundles it directly, so it
- * must stay free of Node and Electron imports.
+ * The boilerplate reader reads options written in the YAML with this module,
+ * and the engine's form reads them from an output with it.
  */
-
-import { isTemplateString } from "./templateString.ts"
 
 /** An option with the text it is shown as. */
 export interface OptionItem {
@@ -108,14 +105,6 @@ export function optionFields(
   return fields
 }
 
-/** A variable's options with the text each is shown as. */
-export function optionItems(variable: OptionFields): OptionItem[] {
-  return (variable.options ?? []).map((option) => {
-    const value = String(option)
-    return { value, label: variable.optionLabels?.[value] ?? value }
-  })
-}
-
 /** What an output reference reads: the options, or why the output can't be used as them. */
 export type OutputOptions = { ok: true; items: OptionItem[] } | { ok: false; error: string }
 
@@ -174,33 +163,4 @@ function describeJson(value: unknown): string {
   if (Array.isArray(value)) return "an array"
   if (typeof value === "object") return "an object without a string value"
   return `a ${typeof value}`
-}
-
-/**
- * The error on a value that isn't one of a variable's options, or undefined.
- * Only for options that come from an output, once they've been read: a static
- * list is enforced by its control, as it always was. A template value (a
- * linked default) becomes an option only when the render resolves it, so it
- * isn't checked here.
- */
-export function optionMembershipError(
-  variable: OptionFields & { type?: string },
-  value: unknown,
-): string | undefined {
-  if (!variable.optionsFrom || !variable.options) return undefined
-  const allowed = new Set(variable.options.map(String))
-  if (variable.type === "enum") {
-    if (value === undefined || value === null || value === "" || isTemplateString(value))
-      return undefined
-    const text = typeof value === "string" ? value : JSON.stringify(value)
-    return allowed.has(text) ? undefined : `"${text}" isn't one of the options.`
-  }
-  if (variable.type === "list" && Array.isArray(value)) {
-    const outside = value.filter((item) => !isTemplateString(item) && !allowed.has(String(item)))
-    if (outside.length === 0) return undefined
-    return outside.length === 1
-      ? `"${String(outside[0])}" isn't one of the options.`
-      : `${outside.map((item) => `"${String(item)}"`).join(", ")} aren't among the options.`
-  }
-  return undefined
 }

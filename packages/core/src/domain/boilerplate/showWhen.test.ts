@@ -1,12 +1,22 @@
 import { describe, it, expect } from "bun:test"
-import {
-  emptyValue,
-  hiddenVariables,
-  parseShowWhen,
-  showWhenProblems,
-  withHiddenDefaults,
-  type ShowWhenVariable,
-} from "./showWhen.ts"
+import { parseShowWhen, showsOf, showWhenProblems, type ShowWhenVariable } from "./showWhen.ts"
+
+/** A variable as the engine's form gives it to `showsOf`, with its default. */
+type Variable = ShowWhenVariable & { readonly default?: unknown }
+
+/**
+ * The variables `showsOf` hides, a condition seeing a shown variable's
+ * value in `values`, and a hidden one's default, as the engine's form does.
+ */
+const hiddenVariables = (
+  variables: ReadonlyArray<Variable>,
+  values: Readonly<Record<string, unknown>>,
+): Set<string> => {
+  const isShown = showsOf(variables, (variable, shown) =>
+    shown ? values[variable.name] : variable.default,
+  )
+  return new Set(variables.filter((variable) => !isShown(variable)).map(({ name }) => name))
+}
 
 describe("parseShowWhen", () => {
   it("reads a value, or a list of values, for each variable, as strings", () => {
@@ -33,8 +43,8 @@ describe("parseShowWhen", () => {
   })
 })
 
-describe("hiddenVariables", () => {
-  const layout: ShowWhenVariable = {
+describe("showsOf", () => {
+  const layout: Variable = {
     name: "Layout",
     type: "enum",
     options: ["single", "caf"],
@@ -75,7 +85,7 @@ describe("hiddenVariables", () => {
   })
 
   it("sees a hidden field's default, not its value, in a condition on it", () => {
-    const sku: ShowWhenVariable = {
+    const sku: Variable = {
       name: "Firewall",
       type: "bool",
       default: false,
@@ -93,33 +103,6 @@ describe("hiddenVariables", () => {
     const a: ShowWhenVariable = { name: "A", type: "string", showWhen: { B: ["x"] } }
     const b: ShowWhenVariable = { name: "B", type: "string", showWhen: { A: ["x"] } }
     expect(hiddenVariables([a, b], { A: "x", B: "x" }).size).toBe(0)
-  })
-})
-
-describe("withHiddenDefaults", () => {
-  it("replaces each hidden field's value with its default, or an empty value", () => {
-    const variables: ShowWhenVariable[] = [
-      { name: "Shown", type: "string" },
-      { name: "Sku", type: "enum", options: ["a", "b"], default: "a" },
-      { name: "Id", type: "string" },
-    ]
-    expect(
-      withHiddenDefaults(variables, { Shown: "x", Sku: "b", Id: "y" }, new Set(["Sku", "Id"])),
-    ).toEqual({ Shown: "x", Sku: "a", Id: "" })
-  })
-})
-
-describe("emptyValue", () => {
-  it("is empty for the variable's type", () => {
-    expect(emptyValue({ name: "s", type: "string" })).toBe("")
-    expect(emptyValue({ name: "e", type: "enum" })).toBe("")
-    expect(emptyValue({ name: "b", type: "bool" })).toBe(false)
-    expect(emptyValue({ name: "i", type: "int" })).toBe(0)
-    expect(emptyValue({ name: "l", type: "list" })).toEqual([])
-    expect(emptyValue({ name: "m", type: "map" })).toEqual({})
-    expect(emptyValue({ name: "t", type: "list", schema: { "0": "string", "1": "bool" } })).toEqual(
-      ["", false],
-    )
   })
 })
 
