@@ -170,6 +170,26 @@ describe("a boilerplate config's form", () => {
       })
   })
 
+  // Today's app draws a `number` element as a number box, as it does an int or a float.
+  it("reads an `x-schema` element typed `number` as a number, in a map and a tuple", () => {
+    const { spec, problems } = read(
+      [
+        "variables:",
+        "  - name: Accounts",
+        "    type: map",
+        "    x-schema: { email: string, count: number, ratio: Number }",
+        "  - name: Pair",
+        "    type: list",
+        "    x-schema: { '0': string, '1': number }",
+      ].join("\n"),
+    )
+    expect(problems).toEqual([])
+    expect(spec.fields).toMatchObject([
+      { schema: { email: "string", count: "number", ratio: "number" } },
+      { items: { _tag: "Tuple", schema: { "0": "string", "1": "number" } } },
+    ])
+  })
+
   it("finds a config that isn't a map, variables that aren't a list, and a variable with no name", () => {
     const problems = (yaml: string) => read(yaml).problems
     expect(problems("- a list")).toEqual([
