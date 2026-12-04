@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it } from "bun:test"
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -641,6 +644,62 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     })
     expect(existsSync(path.join(root, last.folder))).toBe(false)
     expect(bytesOf(root)).toEqual(before)
+  })
+
+  it("takes nothing out through a symlink where a toy's folder goes, and keeps what it points at", () => {
+    const root = copyWith((_file, text) => text)
+    const elsewhere = mkdtempSync(path.join(tmpdir(), "toy-elsewhere-"))
+    roots.push(elsewhere)
+    mkdirSync(path.join(elsewhere, "empty"))
+    symlinkSync(elsewhere, path.join(root, "blocks/toy"))
+    // Its line in the tree too, as a run killed while it took the toy out leaves it.
+    const [line] = TASK_TOY.lines
+    if (line === undefined) throw new Error("The toy has no registry line")
+    appendFileSync(path.join(root, line.file), `${line.line}\n`)
+    expect(takeOutToy(root, TASK_TOY)).toContain("blocks/toy/ is a symlink")
+    expect(putToyIn(root, TASK_TOY)).toContain("blocks/toy/ is a symlink")
+    expect(existsSync(path.join(elsewhere, "empty"))).toBe(true)
+    expect(lstatSync(path.join(root, "blocks/toy")).isSymbolicLink()).toBe(true)
+  })
+
+  it("names a later toy it can't tell is in the tree, when one before it can't go in", () => {
+    const root = copyWith((_file, text) => text)
+    const [first] = TOYS
+    const last = TOYS.at(-1)
+    if (first === undefined || last === undefined || TOYS.length < 2)
+      throw new Error("The gate has fewer than two toys")
+    mkdirSync(path.join(root, first.folder))
+    writeFileSync(path.join(root, first.folder, "block.ts"), "export const mine = 1\n")
+    expect(putToyIn(root, last)).toBeUndefined()
+    const unreadable = path.join(root, last.folder)
+    chmodSync(unreadable, 0o000)
+    try {
+      expect(putToysIn(root, TOYS)?.why).toContain(
+        `Could not tell whether ${last.folder} is in the tree`,
+      )
+    } finally {
+      chmodSync(unreadable, 0o755)
+    }
+  })
+
+  it("names a later toy an earlier run left in that it can't take out, when one before it can't go in", () => {
+    const root = copyWith((_file, text) => text)
+    const [first] = TOYS
+    const last = TOYS.at(-1)
+    if (first === undefined || last === undefined || TOYS.length < 2)
+      throw new Error("The gate has fewer than two toys")
+    mkdirSync(path.join(root, first.folder))
+    writeFileSync(path.join(root, first.folder, "block.ts"), "export const mine = 1\n")
+    expect(putToyIn(root, last)).toBeUndefined()
+    const [line] = last.lines
+    if (line === undefined) throw new Error("The toy has no registry line")
+    const readOnly = path.join(root, line.file)
+    chmodSync(readOnly, 0o444)
+    try {
+      expect(putToysIn(root, TOYS)?.why).toContain(`Could not take out ${last.folder}`)
+    } finally {
+      chmodSync(readOnly, 0o644)
+    }
   })
 
   it("refuses a tree with a blocks/toy/ of its own, changes nothing, and names the command that removes it if a run left it", () => {
