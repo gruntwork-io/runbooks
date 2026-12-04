@@ -2,6 +2,7 @@ import { describe, it, expect } from "bun:test"
 import { Cause, Effect, Exit, Layer } from "effect"
 import {
   checkRequiredRoles,
+  checkTenantToken,
   detectEnvServicePrincipal,
   interactiveLoginArgs,
   listAccounts,
@@ -493,5 +494,45 @@ describe("refreshSubscriptions", () => {
   it("fails when az does", () => {
     const { exit } = run(refreshSubscriptions(CTX), () => stderr("ERROR: network unreachable"))
     expect(failureMessage(exit)).toContain("network unreachable")
+  })
+})
+
+describe("checkTenantToken", () => {
+  const TENANT = "141052b1-f3e4-49c2-91a3-dc349beb66f1"
+
+  it("is ready when az gets a token for the tenant", () => {
+    const { exit, calls } = run(checkTenantToken(CTX, TENANT), () => stdout("2026-12-04 18:00:00"))
+    expect(value(exit)).toEqual({ status: "ready" })
+    expect(calls[0]!.args).toEqual(
+      expect.arrayContaining(["account", "get-access-token", "--tenant", TENANT]),
+    )
+  })
+
+  it("needs MFA when the tenant asks for it, though the profile lists the tenant", () => {
+    const { exit } = run(checkTenantToken(CTX, TENANT), (args) =>
+      args[0] === "account" && args[1] === "get-access-token"
+        ? stderr(
+            "ERROR: AADSTS50076: Due to a configuration change made by your administrator, or because you moved to a new location, you must use multi-factor authentication to access 'x'.",
+          )
+        : stdout("[]"),
+    )
+    expect(value(exit)).toMatchObject({
+      status: "needs_mfa",
+      error: expect.stringContaining("AADSTS50076"),
+    })
+  })
+
+  it("has no access when the tenant refuses the account", () => {
+    const { exit } = run(checkTenantToken(CTX, TENANT), () =>
+      stderr(
+        "ERROR: AADSTS50020: User account from identity provider does not exist in tenant 'Fabrikam'.",
+      ),
+    )
+    expect(value(exit)).toMatchObject({ status: "no_access" })
+  })
+
+  it("fails only when az is missing", () => {
+    const { exit } = run(checkTenantToken(CTX, TENANT), () => "ENOENT")
+    expect(failureMessage(exit)).toContain(AZ_MISSING_MESSAGE)
   })
 })

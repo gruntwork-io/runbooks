@@ -60,7 +60,7 @@ const BLOCK_TYPE_NOTES: Record<string, string> = {
   AwsAuth:
     "Reads AWS credentials from AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY, AWS_PROFILE, or AWS_ROLE_ARN with AWS_WEB_IDENTITY_TOKEN_FILE. Never contacts AWS. Skips when none is set.",
   AzureAuth:
-    "Reads a service principal from ARM_*/AZURE_* variables, else uses the Azure CLI sign-in in AZURE_CONFIG_DIR or ~/.azure. Never runs az login or contacts Azure, and doesn't check requiredRoles. Skips when neither is found.",
+    "Reads a service principal from ARM_*/AZURE_* variables, else uses the Azure CLI sign-in in AZURE_CONFIG_DIR or ~/.azure. Never runs az login, and doesn't check requiredRoles. Skips when neither is found. Its tenant roles (tenants prop) resolve from the outputs so far; a block with azureTenants is blocked until each role's tenant is known and, with an Azure CLI sign-in, gives a token (az account get-access-token --tenant). A service principal's tenants aren't checked. Fix a tenant that needs MFA with az login --tenant in that config dir, then run the block again.",
   GoogleAuth:
     "Reads Google credentials from GOOGLE_APPLICATION_CREDENTIALS, GOOGLE_CREDENTIALS, an access token variable, or gcloud's ADC file. Never contacts Google.",
   GitHubAuth:

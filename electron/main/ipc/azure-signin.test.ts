@@ -7,6 +7,7 @@ import { runtime, sessionManager } from "./runtime.ts"
 import {
   handleCancel,
   handleChangeTenant,
+  handleCheckTenants,
   handleConfirmDetected,
   handleDetect,
   handleLoginPoll,
@@ -14,6 +15,8 @@ import {
   handleSelectContext,
   handleServicePrincipal,
   handleTenantLoginStart,
+  handleTenantRoleLoginPoll,
+  handleTenantRoleLoginStart,
   handleValidateSession,
   resetAzureSignIns,
 } from "./azure-signin.ts"
@@ -1087,5 +1090,146 @@ describe("changing tenant", () => {
       }),
     ).toMatchObject({ status: "failed" })
     expect(spawner.calls).toHaveLength(0)
+  })
+})
+
+describe("tenant roles", () => {
+  const settleRole = async (flowId: string) => {
+    let polled = await handleTenantRoleLoginPoll({ flowId })
+    for (let i = 0; polled.status === "pending" && i < 50; i++) {
+      await Bun.sleep(5)
+      polled = await handleTenantRoleLoginPoll({ flowId })
+    }
+    return polled
+  }
+
+  /** A block signed in with a service principal: a dir of its own, made by main. */
+  const signedInDir = async (blockId: string) =>
+    authenticated(
+      await handleServicePrincipal({
+        blockId,
+        clientId: "a",
+        tenantId: GUEST_TENANT,
+        clientSecret: "x",
+      }),
+    ).configDir
+
+  it("asks for a token per tenant and says what each needs", async () => {
+    const configDir = await signedInDir("roles")
+    az.tenants = [
+      { tenantId: GUEST_TENANT, displayName: "LZ Testing", defaultDomain: "lz.example.com" },
+      { tenantId: HOME_TENANT, displayName: "Billing", defaultDomain: "billing.example.com" },
+    ]
+    az.mfaTenants = [HOME_TENANT]
+    az.refusingTenants = ["0000aaaa-0000-0000-0000-000000000000"]
+
+    const result = await handleCheckTenants({
+      blockId: "roles",
+      configDir,
+      tenantIds: [GUEST_TENANT, HOME_TENANT, "0000aaaa-0000-0000-0000-000000000000"],
+    })
+
+    expect(result.tenants).toEqual([
+      {
+        tenantId: GUEST_TENANT,
+        status: "ready",
+        displayName: "LZ Testing",
+        defaultDomain: "lz.example.com",
+      },
+      {
+        tenantId: HOME_TENANT,
+        status: "needs_mfa",
+        error: expect.stringContaining("AADSTS50076"),
+        displayName: "Billing",
+        defaultDomain: "billing.example.com",
+      },
+      {
+        tenantId: "0000aaaa-0000-0000-0000-000000000000",
+        status: "no_access",
+        error: expect.stringContaining("AADSTS50020"),
+      },
+    ])
+    const tokenCalls = spawner.calls.filter((call) => call.args.includes("get-access-token"))
+    expect(tokenCalls.every((call) => call.env?.AZURE_CONFIG_DIR === configDir)).toBe(true)
+  })
+
+  it("doesn't call a tenant ready because the profile lists it", async () => {
+    const configDir = await signedInDir("listed")
+    az.accounts = [
+      { id: "sub-1", name: "LZ Testing", tenantId: GUEST_TENANT, isDefault: true },
+      { id: "sub-b", name: "Billing", tenantId: HOME_TENANT },
+    ]
+    az.mfaTenants = [HOME_TENANT]
+
+    const result = await handleCheckTenants({
+      blockId: "listed",
+      configDir,
+      tenantIds: [HOME_TENANT],
+    })
+    expect(result.tenants[0]!.status).toBe("needs_mfa")
+  })
+
+  it("says a dir main didn't make has ended, and runs nothing", async () => {
+    expect(
+      await handleCheckTenants({
+        blockId: "x",
+        configDir: "/home/me/.azure",
+        tenantIds: [HOME_TENANT],
+      }),
+    ).toEqual({ ended: true, tenants: [] })
+    expect(spawner.calls).toHaveLength(0)
+  })
+
+  it("signs in to one tenant in the block's dir, then gives the block its own default back", async () => {
+    const configDir = await signedInDir("mfa")
+    az.mfaTenants = [HOME_TENANT]
+    spawner.calls.length = 0
+
+    const started = await handleTenantRoleLoginStart({
+      blockId: "mfa",
+      configDir,
+      tenantId: HOME_TENANT,
+      deviceCode: true,
+      restoreTenantId: GUEST_TENANT,
+      restoreSubscriptionId: "sub-1",
+    })
+    expect(await settleRole(started.flowId!)).toEqual({ status: "done" })
+
+    const args = spawner.calls.map((call) => call.args.join(" "))
+    expect(args).toContainEqual(
+      expect.stringMatching(new RegExp(`^login .*--use-device-code --tenant ${HOME_TENANT}`)),
+    )
+    expect(args).toContain("account list --refresh -o none")
+    expect(args).toContain("account set --subscription sub-1")
+    expect(spawner.calls.every((call) => call.env?.AZURE_CONFIG_DIR === configDir)).toBe(true)
+
+    // The MFA sign-in made the tenant give tokens
+    const checked = await handleCheckTenants({
+      blockId: "mfa",
+      configDir,
+      tenantIds: [HOME_TENANT],
+    })
+    expect(checked.tenants[0]!.status).toBe("ready")
+  })
+
+  it("says why a tenant sign-in failed, and still gives the block its default back", async () => {
+    const configDir = await signedInDir("fails")
+    az.loginFails = "AADSTS50126: Invalid username or password."
+    const started = await handleTenantRoleLoginStart({
+      blockId: "fails",
+      configDir,
+      tenantId: HOME_TENANT,
+      deviceCode: false,
+      restoreTenantId: GUEST_TENANT,
+    })
+    const polled = await settleRole(started.flowId!)
+    expect(polled).toMatchObject({
+      status: "failed",
+      error: expect.stringContaining("AADSTS50126"),
+    })
+    expect(fs.existsSync(configDir)).toBe(true)
+    expect(spawner.calls.map((call) => call.args.join(" "))).toContain(
+      "account set --subscription sub-1",
+    )
   })
 })
