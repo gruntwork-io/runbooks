@@ -843,15 +843,6 @@
   .next-run-too-large {
     @apply mt-0.5 block font-sans text-destructive;
   }
-  .block .next-run-facts {
-    @apply m-0 mb-2 flex flex-wrap items-center gap-x-1 gap-y-1 p-0 text-xs text-muted-foreground;
-  }
-  .block .next-run-facts dt {
-    @apply m-0 p-0 font-semibold not-italic;
-  }
-  .block .next-run-facts dd {
-    @apply m-0 mr-2 p-0 font-mono;
-  }
   .block .next-run-code {
     @apply m-0 max-h-64 overflow-auto rounded bg-gray-900 p-3 font-mono text-xs text-gray-100;
   }

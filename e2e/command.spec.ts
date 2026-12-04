@@ -147,7 +147,6 @@ test.describe("Command in the window", () => {
     )
     // Capped at 16rem, so a long script scrolls inside its box and leaves Run in reach.
     await expect(script).toHaveCSS("max-height", "256px")
-    await expect(greet.locator(".next-run-facts dd")).toHaveText(["bash", "1"])
     await expect(envOf(greet).locator("dt")).toHaveText(["GREETING_NAME", "API_TOKEN"])
     await expect(envOf(greet).locator("dd")).toHaveText(["world", "Token hidden: it is sensitive"])
     await expect(greet.getByRole("button", { name: "Run", exact: true })).toBeDisabled()

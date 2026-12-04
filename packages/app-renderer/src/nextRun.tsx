@@ -258,7 +258,11 @@ function propText(block: Configured, prop: string): string | undefined {
   return typeof text === "string" ? text : undefined
 }
 
-/** One script of the next run: an inline one's facts and text, or a file's source view. */
+/**
+ * One script of the next run: an inline one's text, as today's draws it,
+ * its code alone, or a file's source view, which says its path, language
+ * and lines, since its text is out of sight.
+ */
 function ScriptView({ block, script }: { readonly block: Configured; readonly script: Script }) {
   const { source, language, lines } = script
   switch (source._tag) {
@@ -266,12 +270,6 @@ function ScriptView({ block, script }: { readonly block: Configured; readonly sc
       const text = propText(block, source.prop)
       return (
         <div className="next-run-script">
-          <dl className="next-run-facts">
-            <dt>Language:</dt>
-            <dd>{language}</dd>
-            <dt>Lines:</dt>
-            <dd>{lines}</dd>
-          </dl>
           <InvisibleNote script={script} where="below" />
           {text === undefined ? null : (
             <pre className="next-run-code" aria-label="Script">
