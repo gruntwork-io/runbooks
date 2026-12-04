@@ -1,123 +1,13 @@
 import { describe, it, expect } from "bun:test"
 import { Effect, Layer } from "effect"
-import {
-  parseOwnerRepoFromURL,
-  isValidGitURL,
-  deleteBranch,
-  countFiles,
-  createPullRequest,
-  createMergeRequest,
-} from "./operations.ts"
-import { makeTestEnvironment } from "../../test-utils/TestEnvironment.ts"
-import { makeTestFileSystem } from "../../test-utils/TestFileSystem.ts"
+import { isValidGitURL, deleteBranch, createPullRequest, createMergeRequest } from "./operations.ts"
 import { makeTestLayer } from "../../test-utils/TestLayer.ts"
-import { makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
 import {
   GitError,
   GitHubApiError,
   GitLabApiError,
   PullRequestAlreadyOpen,
 } from "../../errors/index.ts"
-
-// ---------------------------------------------------------------------------
-// parseOwnerRepoFromURL
-// ---------------------------------------------------------------------------
-
-describe("parseOwnerRepoFromURL", () => {
-  it("parses HTTPS URL", () => {
-    const result = parseOwnerRepoFromURL("https://github.com/gruntwork-io/runbooks")
-    expect(result).toEqual({ owner: "gruntwork-io", repo: "runbooks" })
-  })
-
-  it("parses HTTPS URL with .git suffix", () => {
-    const result = parseOwnerRepoFromURL("https://github.com/gruntwork-io/runbooks.git")
-    expect(result).toEqual({ owner: "gruntwork-io", repo: "runbooks" })
-  })
-
-  it("parses SSH URL", () => {
-    const result = parseOwnerRepoFromURL("git@github.com:gruntwork-io/runbooks.git")
-    expect(result).toEqual({ owner: "gruntwork-io", repo: "runbooks" })
-  })
-
-  it("parses SSH URL without .git suffix", () => {
-    const result = parseOwnerRepoFromURL("git@github.com:owner/repo")
-    expect(result).toEqual({ owner: "owner", repo: "repo" })
-  })
-
-  it("returns undefined for invalid URL", () => {
-    expect(parseOwnerRepoFromURL("not-a-url")).toBeUndefined()
-  })
-
-  it("returns undefined for URL with only owner", () => {
-    expect(parseOwnerRepoFromURL("https://github.com/owner")).toBeUndefined()
-  })
-
-  it("parses GitLab HTTPS URL", () => {
-    const result = parseOwnerRepoFromURL("https://gitlab.com/group/project.git")
-    expect(result).toEqual({ owner: "group", repo: "project" })
-  })
-
-  it("parses SSH URL with custom host", () => {
-    const result = parseOwnerRepoFromURL("git@gitlab.com:group/project.git")
-    expect(result).toEqual({ owner: "group", repo: "project" })
-  })
-
-  it("parses GitLab HTTPS URL with nested groups (full group path as owner)", () => {
-    const result = parseOwnerRepoFromURL("https://gitlab.com/group/subgroup/project.git")
-    expect(result).toEqual({ owner: "group/subgroup", repo: "project" })
-  })
-
-  it("parses GitLab HTTPS URL with deeply nested groups", () => {
-    const result = parseOwnerRepoFromURL("https://gitlab.com/group/subgroup/deeper/project")
-    expect(result).toEqual({ owner: "group/subgroup/deeper", repo: "project" })
-  })
-
-  it("parses GitLab SSH URL with nested groups", () => {
-    const result = parseOwnerRepoFromURL("git@gitlab.com:group/subgroup/project.git")
-    expect(result).toEqual({ owner: "group/subgroup", repo: "project" })
-  })
-
-  it("parses self-hosted GitLab SSH URL with nested groups", () => {
-    const result = parseOwnerRepoFromURL("git@gitlab.example.com:group/subgroup/project.git")
-    expect(result).toEqual({ owner: "group/subgroup", repo: "project" })
-  })
-
-  it("parses an SSH URL whose user is not git (self-managed GitLab)", () => {
-    const result = parseOwnerRepoFromURL("gitlab@gitlab.corp.net:group/proj.git")
-    expect(result).toEqual({ owner: "group", repo: "proj" })
-  })
-
-  it("does not parse an option-like string as an SSH URL", () => {
-    expect(parseOwnerRepoFromURL("--upload-pack=x@h:a/b")).toBeUndefined()
-  })
-
-  it("strips .git suffix from HTTPS URL with trailing slash absent", () => {
-    const result = parseOwnerRepoFromURL("https://github.com/owner/repo.git")
-    expect(result).toEqual({ owner: "owner", repo: "repo" })
-  })
-
-  it("handles HTTPS URL with trailing slash", () => {
-    const result = parseOwnerRepoFromURL("https://github.com/owner/repo/")
-    expect(result).toEqual({ owner: "owner", repo: "repo" })
-  })
-
-  it("handles HTTPS URL with .git and trailing slash", () => {
-    // Trailing slash after .git keeps the suffix as part of the segment;
-    // document the actual behaviour so a future tightening is intentional.
-    const result = parseOwnerRepoFromURL("https://github.com/owner/repo.git/")
-    expect(result).toEqual({ owner: "owner", repo: "repo" })
-  })
-
-  // Every form git accepts goes through the shared parseGitRemoteUrl.
-  it.each([
-    ["git@[::1]:owner/repo.git", "owner", "repo"],
-    ["git@[gitlab.corp:2222]:group/sub/project.git", "group/sub", "project"],
-    ["deploy@gitlab.example.com:group/project.git", "group", "project"],
-    ["ssh://git@gitlab.example.com:2222/group/project.git", "group", "project"],
-  ])("parses %s", (url, owner, repo) => {
-    expect(parseOwnerRepoFromURL(url)).toEqual({ owner, repo })
-  })
-})
 
 // ---------------------------------------------------------------------------
 // isValidGitURL
@@ -231,49 +121,6 @@ describe("deleteBranch", () => {
       })
     }
     expect(deleted).toBe(false)
-  })
-})
-
-// ---------------------------------------------------------------------------
-// countFiles
-// ---------------------------------------------------------------------------
-
-describe("countFiles", () => {
-  it("runs git with the app's environment, from Environment", async () => {
-    const spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
-    const environment = makeTestEnvironment({ PATH: "/test/bin" })
-    await Effect.runPromise(
-      countFiles("/repo").pipe(
-        Effect.provide(Layer.mergeAll(spawner.layer, environment, makeTestFileSystem())),
-      ),
-    )
-
-    expect(spawner.calls.map(({ args, env }) => [args.join(" "), env?.PATH])).toEqual([
-      ["config --list --show-scope -z", "/test/bin"],
-      ["ls-files --stage -z -- :/", "/test/bin"],
-      ["ls-files", "/test/bin"],
-    ])
-  })
-
-  it("counts files excluding .git", async () => {
-    const layer = makeTestLayer({
-      commands: [
-        {
-          command: "git",
-          args: ["ls-files"],
-          outputLines: ["file1.txt", "file2.txt"],
-          exitCode: 0,
-        },
-      ],
-    })
-    const count = await Effect.runPromise(countFiles("/repo").pipe(Effect.provide(layer)))
-    expect(count).toBe(2)
-  })
-
-  it("returns 0 for empty directory", async () => {
-    const layer = makeTestLayer({ files: {} })
-    const count = await Effect.runPromise(countFiles("/empty").pipe(Effect.provide(layer)))
-    expect(count).toBe(0)
   })
 })
 

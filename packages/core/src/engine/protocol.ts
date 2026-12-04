@@ -2007,7 +2007,11 @@ export type ResumeResult = typeof ResumeResult.Type
 export const DeleteResult = Schema.Union([
   /** Its saved state is gone, and its folder is in the system's trash. */
   Schema.TaggedStruct("Deleted", {}),
-  /** It is open, so nothing was deleted: close it, or switch to another, first. */
+  /**
+   * It is open, or another command is opening it or deleting it now, so
+   * nothing was deleted: close it, or switch to another, first. One being
+   * opened is open once that command ends, and so is answered as one open.
+   */
   Schema.TaggedStruct("SessionOpen", {}),
   /** Its folder could not be moved to the trash, as `message` says, so nothing was deleted. */
   Schema.TaggedStruct("NotTrashed", { message: Schema.String }),
@@ -2019,7 +2023,9 @@ export const LaunchResult = Schema.Union([
   /**
    * A launch that names no runbook found no session to resume: none was
    * launched from its folder, or none is saved, or the one that was has no
-   * runbook file now, or is being deleted. The window shows its welcome
+   * runbook file now, or another command is opening, replacing, closing or
+   * deleting it now: a launch has no session shown to try again from, so
+   * it answers this rather than `SessionBusy`. The window shows its welcome
    * screen, as today's does. So it does when the sessions database can't
    * say, which the engine's log says, rather than `SessionsUnreadable`: a
    * launch has nothing to resume either way, and the person opens a runbook
@@ -2259,6 +2265,17 @@ export type AgentAccessState = typeof AgentAccessState.Type
 
 export class UnknownSession extends Schema.TaggedError<UnknownSession>()("UnknownSession", {
   session: Schema.String,
+}) {}
+
+/**
+ * Another command is opening or closing the session `session`, or a reset
+ * or a switch is replacing it, now: the command that got this opened and
+ * closed nothing. Once the other command ends, the session is open, or
+ * closed and saved, so the same command sent again gets an answer of its
+ * own.
+ */
+export class SessionBusy extends Schema.TaggedError<SessionBusy>()("SessionBusy", {
+  session: SessionId,
 }) {}
 
 export class UnknownBlock extends Schema.TaggedError<UnknownBlock>()("UnknownBlock", {
@@ -2587,13 +2604,23 @@ export class ListSavedSessions extends Rpc.make("ListSavedSessions", {
  * `SessionOpen`, and closes nothing. Opening it counts as using it: it is
  * the one its runbook resumes next, unless it is finished.
  * `SessionsUnreadable` when the database can't read it, and nothing closes.
- * `UnknownSession` for `replacing` when it is not open, or another reset
- * or switch is replacing it now: nothing opens or closes.
+ * `UnknownSession` for `session` when it is not saved, or is being deleted
+ * now, and for `replacing` when it is not open. `SessionBusy` for either
+ * when another command is opening it, or a reset or a switch is replacing
+ * it, now, and for `session` when another command is closing it now: one
+ * being replaced or closed closes once that command ends. Either way
+ * nothing opens or closes.
  */
 export class ResumeSession extends Rpc.make("ResumeSession", {
   payload: { ...session, replacing: Schema.optionalKey(SessionId) },
   success: ResumeResult,
-  error: Schema.Union([UnknownSession, RunbookUnreadable, Forbidden, SessionsUnreadable]),
+  error: Schema.Union([
+    UnknownSession,
+    SessionBusy,
+    RunbookUnreadable,
+    Forbidden,
+    SessionsUnreadable,
+  ]),
 }) {}
 
 /**
@@ -2603,13 +2630,13 @@ export class ResumeSession extends Rpc.make("ResumeSession", {
  * person can switch back to it (`ResumeSession`). The new one takes the
  * folder its launch came from (`LaunchRunbook`'s `launchedFrom`), so a
  * launch there with no runbook resumes it. `UnknownSession` when the
- * session is not open, or another reset or switch is replacing it now:
- * nothing opens or closes.
+ * session is not open, and `SessionBusy` when another reset or switch is
+ * replacing it now: either way nothing opens or closes.
  */
 export class ResetSession extends Rpc.make("ResetSession", {
   payload: session,
   success: OpenResult,
-  error: Schema.Union([UnknownSession, RunbookUnreadable, Forbidden]),
+  error: Schema.Union([UnknownSession, SessionBusy, RunbookUnreadable, Forbidden]),
 }) {}
 
 /**
@@ -2636,10 +2663,12 @@ export class DeleteSavedSession extends Rpc.make("DeleteSavedSession", {
  * - Without `path`, the session most recently used of those launched from
  *   `launchedFrom`, or of all saved sessions when there is none: resumed as
  *   it was, or, when a run finished it, its runbook opened as `OpenSession`
- *   opens it. One the person has open already answers its view; one an
- *   agent has open is not the window's to take over (as `ResumeSession`'s
- *   `SessionOpen`), so its runbook opens as `OpenSession` opens it, in
- *   another session. `NothingToResume` when there is none to resume.
+ *   opens it. One the person has open already answers its view, unless a
+ *   reset or a switch is replacing it, or another command is closing it,
+ *   now; one an agent has open is not
+ *   the window's to take over (as `ResumeSession`'s `SessionOpen`), so its
+ *   runbook opens as `OpenSession` opens it, in another session.
+ *   `NothingToResume` when there is none to resume.
  * - `launchedFrom` is at most `LIMITS.maxLaunchFolderLength` characters.
  */
 export class LaunchRunbook extends Rpc.make("LaunchRunbook", {

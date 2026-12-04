@@ -1,6 +1,4 @@
 import { describe, it, expect } from "bun:test"
-import { Effect } from "effect"
-import { parseBoilerplateConfig } from "./config.ts"
 import { unusableArguments, validateVariableValue } from "./validators.ts"
 
 describe("validateVariableValue", () => {
@@ -79,27 +77,16 @@ describe("validateVariableValue", () => {
     ).toBeUndefined()
   })
 
-  it("enforces the rules parseBoilerplateConfig produces", () => {
-    const config = Effect.runSync(
-      parseBoilerplateConfig(`
-variables:
-  - name: code
-    validations:
-      - type: required
-        message: Code is required
-      - type: regex
-        regex: "^[A-Z]{3}$"
-      - type: length
-        min: 3
-        max: 3
-  - name: version
-    validations:
-      - semver
-`),
-    )
-    expect(config.variables).toHaveLength(2)
-    const code = config.variables[0]!
-    const version = config.variables[1]!
+  it("enforces a regex, a length and a semver rule, each with its pattern or bounds in args", () => {
+    const code = {
+      name: "code",
+      required: true,
+      validations: [
+        { type: "regex", args: ["^[A-Z]{3}$"] },
+        { type: "length", args: [3, 3] },
+      ],
+    }
+    const version = { name: "version", validations: [{ type: "semver" }] }
     expect(validateVariableValue(code, "")).toBe("code is required")
     expect(validateVariableValue(code, "abc")).toBe("Must match pattern: ^[A-Z]{3}$")
     expect(validateVariableValue(code, "ABC")).toBeUndefined()

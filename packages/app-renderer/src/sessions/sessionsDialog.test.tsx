@@ -444,6 +444,27 @@ describe("the Sessions dialog", () => {
     expect(opened).toEqual([])
   })
 
+  it("says which session is being opened or closed elsewhere when a switch finds one busy, and keeps the shown one", async () => {
+    const user = userEvent.setup()
+    const answers: Record<string, unknown> = {
+      // Another window is opening it.
+      [OLDER]: fails({ _tag: "SessionBusy", session: OLDER }),
+      // Another window is resetting the shown session.
+      [OTHER]: fails({ _tag: "SessionBusy", session: SHOWN }),
+    }
+    const { opened, open } = await sessionsOf({
+      ResumeSession: (payload) => answers[(payload as { session: string }).session],
+    })
+    await open()
+    const says = (sentence: string) =>
+      waitFor(() => expect(within(dialog()).getByRole("alert").textContent).toBe(sentence))
+    await user.click(row("quiet-otter"))
+    await says("quiet-otter is being opened or closed elsewhere. Try again.")
+    await user.click(row("calm-cedar"))
+    await says("brave-badger is being opened or closed elsewhere. Try again.")
+    expect(opened).toEqual([])
+  })
+
   it("deletes a session once the delete is confirmed, and leaves it listed when the trash refuses it", async () => {
     const user = userEvent.setup()
     const results: Record<string, unknown> = {
@@ -707,6 +728,17 @@ describe("Reset Session", () => {
     expect(opened).toEqual([])
   })
 
+  it("says the session is being opened or closed elsewhere when a reset finds it busy", async () => {
+    const { opened, requests } = await sessionsOf({
+      ResetSession: () => fails({ _tag: "SessionBusy", session: SHOWN }),
+    })
+    act(() => requests.resetSession())
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "brave-badger is being opened or closed elsewhere. Try again.",
+    )
+    expect(opened).toEqual([])
+  })
+
   it("sends one reset at a time: Reset Session again before the window shows the new session does nothing, and says nothing", async () => {
     let open: string = SHOWN
     const fresh = [FRESH, OTHER2]
@@ -716,8 +748,8 @@ describe("Reset Session", () => {
       // another reset is replacing.
       ResetSession: (payload) => {
         const { session } = payload as { session: string }
-        if (session !== open || answer !== undefined)
-          return fails({ _tag: "UnknownSession", session })
+        if (session !== open) return fails({ _tag: "UnknownSession", session })
+        if (answer !== undefined) return fails({ _tag: "SessionBusy", session })
         return new Promise((resolve) => {
           answer = () => {
             answer = undefined
@@ -760,7 +792,7 @@ describe("Reset Session", () => {
           answer = () => resolve(openedAs((payload as { session: string }).session))
         }),
       // As the engine does, it refuses a reset of the session a switch is replacing.
-      ResetSession: () => fails({ _tag: "UnknownSession", session: SHOWN }),
+      ResetSession: () => fails({ _tag: "SessionBusy", session: SHOWN }),
     })
     await open()
     await user.click(row("calm-cedar"))
@@ -785,7 +817,7 @@ describe("Reset Session", () => {
           answer = () => resolve(openedAs(FRESH))
         }),
       // As the engine does, it refuses a switch from the session a reset is replacing.
-      ResumeSession: () => fails({ _tag: "UnknownSession", session: SHOWN }),
+      ResumeSession: () => fails({ _tag: "SessionBusy", session: SHOWN }),
     })
     await open()
     act(() => requests.resetSession())
