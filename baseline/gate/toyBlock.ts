@@ -31,8 +31,9 @@
  * window (e2e/step-3-fixtures.spec.ts). It then takes the folders and
  * those lines out again, so the tree is as it was, byte for byte, and
  * exits 1 if any step failed, or if a toy could not be taken out, naming
- * what is left. A SIGINT stops the step that runs, and the run takes the
- * toys out and exits 130. A run killed so that it can't take them out
+ * what is left. A SIGINT or a SIGTERM stops the step that runs, and the
+ * run takes the toys out and exits 130 or 143, as a shell gives a command
+ * the signal stops (`STOP_SIGNALS`). A run killed so that it can't take them out
  * leaves them in, or part of them; the next run takes out what is there
  * first. `--no-window` leaves out the build and the window, for a machine
  * where an e2e run would take the screen.
@@ -738,8 +739,16 @@ export function putToysIn(root: string, toys: ReadonlyArray<Placed>): string | u
 const REMAKE =
   "A toy that no longer passes may be out of date with the tree. `just gate-toy-block-put <name>` puts blocks/<name>/ in from its patch; once it passes, `just gate-toy-block-patch <name>` remakes the patch and takes the toy out."
 
-/** The exit code of a run a SIGINT stopped, as a shell gives a command it stops so. */
-const INTERRUPTED = 130
+/**
+ * The signals that stop a run, and the exit code of a run each stopped, as
+ * a shell gives a command it stops so: 128 and the signal's number.
+ */
+const STOP_SIGNALS = [
+  { name: "SIGINT", exit: 130 },
+  { name: "SIGTERM", exit: 143 },
+] as const
+
+type StopSignal = (typeof STOP_SIGNALS)[number]
 
 /**
  * A step of a run, by what its failure means: putting the toys in or
@@ -762,12 +771,24 @@ async function run(window: boolean): Promise<number> {
   const fixtures = toys.flatMap(({ patch, folder }) =>
     fixturesIn(git("apply", "--numstat", patch).stdout.toString(), folder),
   )
-  // A SIGINT stops the step that runs and runs no more: the toys are then
-  // taken out, as at the end of any run.
+  // A SIGINT or SIGTERM stops the step that runs and runs no more: the toys
+  // are then taken out, as at the end of any run. The handlers stay until
+  // they are out, so the SIGTERM a cancel sends after its SIGINT can't stop
+  // the take-out.
   const interrupt = new AbortController()
   const { signal } = interrupt
-  const onInterrupt = () => interrupt.abort()
-  process.on("SIGINT", onInterrupt)
+  let stoppedBy: StopSignal | undefined
+  const handlers = STOP_SIGNALS.map(
+    (stop) =>
+      [
+        stop.name,
+        () => {
+          stoppedBy ??= stop
+          interrupt.abort()
+        },
+      ] as const,
+  )
+  for (const [name, handler] of handlers) process.on(name, handler)
   const results: Array<StepResult> = []
   /** Runs `check` as the step `name`, but once interrupted, and records how it ended, but if interrupted. */
   const ran = async (
@@ -834,11 +855,13 @@ async function run(window: boolean): Promise<number> {
       results.push({ name: "taken out", kind: "toys", passed: left.length === 0 })
     if (work !== undefined) rmSync(work, { recursive: true, force: true })
     for (const { name, passed } of results) console.log(`${passed ? "PASS" : "FAIL"} ${name}`)
-    process.off("SIGINT", onInterrupt)
+    for (const [name, handler] of handlers) process.off(name, handler)
   }
-  if (signal.aborted) {
-    console.error("Interrupted: the run stopped, and the toys were taken out as above.")
-    return INTERRUPTED
+  if (stoppedBy !== undefined) {
+    console.error(
+      `Stopped by ${stoppedBy.name}: the run stopped, and the toys were taken out as above.`,
+    )
+    return stoppedBy.exit
   }
   const failed = results.filter(({ passed }) => !passed)
   if (failed.some(({ kind }) => kind === "check")) console.error(REMAKE)
