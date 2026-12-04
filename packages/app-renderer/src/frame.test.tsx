@@ -3345,6 +3345,155 @@ describe("the window asking the engine for a block", () => {
 })
 
 describe("a block's frame, following the engine", () => {
+  /**
+   * The form `config`, its one required field empty, drawn over an engine a
+   * fake main serves. The person pastes a value into the field and presses
+   * Submit before the engine answers the value. Then the engine answers it,
+   * and has the form as `answered` from then, and a RunBlock answered `ran`.
+   * Gives the commands main was asked before and after that answer, and
+   * the field's errors and the frame's said line once the window has it.
+   */
+  const pressedBeforeTheAnswer = async (answered: Record<string, unknown>, ran: unknown) => {
+    let config: Record<string, unknown> = {
+      block: "config",
+      tag: "Example",
+      class: "form",
+      status: { _tag: "NeedsInput", fields: ["region"] },
+      actions: ["setValues", "confirmValues"],
+      runNeedsInput: true,
+      outputs: {},
+      fields: [{ ...REGION, error: "Region is required" }],
+      sequence: 2,
+    }
+    let answerValues = () => {}
+    const main = fakeMain((tag) => {
+      switch (tag) {
+        case "GetSession":
+          return {
+            session: SESSION,
+            name: "deploy",
+            path: RUNBOOK,
+            sequence: 2,
+            trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
+            blocks: [config],
+            shown: [],
+            warnings: [],
+          }
+        case "GetBlock":
+          return config
+        case "GetDocument":
+          return OPENED_JSON
+        // The value waits until the test answers it.
+        case "SetValues":
+          return new Promise((done) => {
+            answerValues = () => done({ errors: {}, rejected: {}, unreviewed: [], sequence: 3 })
+          })
+        case "RunBlock":
+          return ran
+        default:
+          return undefined
+      }
+    })
+    const user = userEvent.setup()
+    const asked = () =>
+      main.asked.map(({ tag }) => tag).filter((tag) => tag === "SetValues" || tag === "RunBlock")
+    return Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const engine = yield* makeEngineClient(main.bridge)
+          const following = followingOf(engine, Schema.decodeSync(SessionId)(SESSION), {
+            document: OPENED,
+            settings: Schema.decodeUnknownSync(Settings)(SETTINGS),
+          })
+          yield* Effect.acquireRelease(Effect.sync(following.start), (stop) => Effect.sync(stop))
+          const viewAt = (sequence: number) =>
+            Effect.gen(function* () {
+              while (following.live.get().blocks.get("config")?.sequence !== sequence)
+                yield* Effect.sleep("5 millis")
+            })
+          yield* viewAt(2)
+          render(
+            <FollowingContext value={following}>
+              <Markdown
+                document={{
+                  tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+                  blocks: [{ ...placed({ id: "config", class: "form" }), index: 0 }],
+                }}
+                runbook={RUNBOOK}
+                session={SESSION}
+              />
+            </FollowingContext>,
+          )
+          yield* Effect.promise(async () => {
+            await user.click(screen.getByRole("textbox", { name: /^region/i }))
+            await user.paste("eu-west-1")
+            await user.click(screen.getByRole("button", { name: "Submit" }))
+          })
+          const before = asked()
+          // The answer, and what the window does with it, as React takes them.
+          yield* Effect.promise(() =>
+            inReact(async () => {
+              config = { ...config, ...answered, sequence: 3 }
+              answerValues()
+              main.stream("Events", [
+                {
+                  session: SESSION,
+                  sequence: 3,
+                  at: "2026-12-04T12:00:00.000Z",
+                  event: { _tag: "FieldsChanged", block: "config", fields: [] },
+                },
+              ])
+              await Effect.runPromise(viewAt(3))
+              // What the press does once the window has the answer.
+              await Effect.runPromise(Effect.sleep("50 millis"))
+            }),
+          )
+          return {
+            before,
+            after: asked(),
+            errors: Array.from(
+              globalThis.document.querySelectorAll(".form-error"),
+              (error) => error.textContent,
+            ),
+            said: globalThis.document.querySelector(".block-said")?.textContent,
+          }
+        }),
+      ).pipe(Effect.timeout("2 seconds")),
+    )
+  }
+
+  it("submits a form whose last required value the person typed just before pressing Submit, once the engine has the value", async () => {
+    const { before, after, errors } = await pressedBeforeTheAnswer(
+      {
+        status: { _tag: "Idle" },
+        actions: ["setValues", "confirmValues", "run"],
+        runNeedsInput: undefined,
+        fields: [{ ...REGION, value: { _tag: "Shown", value: "eu-west-1" } }],
+      },
+      { _tag: "Submitted" },
+    )
+    // The press goes after the value, and only once the engine answered it.
+    expect([before, after]).toEqual([["SetValues"], ["SetValues", "RunBlock"]])
+    expect(errors).toEqual([])
+  })
+
+  it("shows the errors that still hold once the engine answers a value typed just before Submit, and submits nothing", async () => {
+    const { after, errors } = await pressedBeforeTheAnswer(
+      {
+        fields: [
+          {
+            ...REGION,
+            value: { _tag: "Shown", value: "eu-west-1" },
+            error: "Region must be one of us-east-1, us-west-2",
+          },
+        ],
+      },
+      { _tag: "Refused", reason: { _tag: "NeedsInput", fields: ["region"] } },
+    )
+    expect(after.at(0)).toBe("SetValues")
+    expect(errors).toEqual(["Region must be one of us-east-1, us-west-2"])
+  })
+
   it("moves from Ready to Running to Done as the engine's events say, offering what each takes", async () => {
     let greet: Record<string, unknown> = {
       block: "greet",
