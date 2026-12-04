@@ -1,7 +1,10 @@
 /**
  * The baseline gate's toy blocks: a block of each class, added in one
  * folder and the registry's lines, runs in the app, in `runbooks test` and
- * in `runbooks mcp`. Each toy is a patch in toys/, named for its folder,
+ * in `runbooks mcp`. For a credential block, that is one whose provider is
+ * served in process: one a plugin serves also needs a pin in
+ * resources/plugins.lock and a line in blocks/fakes.ts, which no toy
+ * shows. Each toy is a patch in toys/, named for its folder,
  * that adds blocks/<name>/ (the block, its docs, a fixture, and a view or
  * an in-process provider if it has one) and its lines in blocks/index.ts
  * and, with a view, blocks/views.ts or, with an in-process provider,
