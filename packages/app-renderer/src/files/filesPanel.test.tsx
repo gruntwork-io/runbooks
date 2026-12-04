@@ -1561,7 +1561,13 @@ describe("a card's syntax colours", () => {
   ].join("\n")
   const YAML = "# The app's settings\nname: main\nport: 8080\ndebug: false\n"
   /** The most characters a card colours, as the docs say. */
-  const MAX_CHARS = 32 * 1024
+  const MAX_CHARS = 8192
+  /** The longest line a card colours, as the docs say. */
+  const MAX_LINE = 1000
+  /** The most characters the generated files' cards colour in all, as the docs say. */
+  const BUDGET = 32 * 1024
+  /** `length` characters of HCL, in its short lines. */
+  const hclOf = (length: number) => HCL.repeat(Math.ceil(length / HCL.length)).slice(0, length)
   /** The text of each token of `kind` in a file's card, in order. */
   const tokens = (path: string, kind = "token") =>
     Array.from(
@@ -1627,6 +1633,13 @@ describe("a card's syntax colours", () => {
       "index.ts": ["let a: string = 1\n", "builtin", ["string"]],
       "main.go": ["package main\n", "keyword", ["package"]],
       "app.py": ["def f(): pass\n", "keyword", ["def", "pass"]],
+      // Today's reads these as JSON too, when the name has a stem.
+      "web.eslintrc": ['{"root": true}\n', "property", ['"root"']],
+      "web.prettierrc": ['{"semi": false}\n', "property", ['"semi"']],
+      "web.babelrc": ['{"presets": []}\n', "property", ['"presets"']],
+      "base.tsconfig": ['{"files": []}\n', "property", ['"files"']],
+      "base.jsconfig": ['{"include": []}\n', "property", ['"include"']],
+      "app.package": ['{"name": "app"}\n', "property", ['"name"']],
     }
     await shown({
       generated: {
@@ -1647,6 +1660,7 @@ describe("a card's syntax colours", () => {
       "app.tsx": "const a = <b />\n",
       "page.mdx": "# Page\n",
       ".env": "A=1\n",
+      ".eslintrc": '{"root": true}\n',
       // The extension is the file name's, not the path's.
       "config/.env": "A=1\n",
       "config/.json": '{"a": 1}\n',
@@ -1666,11 +1680,10 @@ describe("a card's syntax colours", () => {
   })
 
   it("colours a text at its limit, and shows a longer one plain, as the docs say", async () => {
-    const of = (length: number) => HCL.repeat(Math.ceil(length / HCL.length)).slice(0, length)
     await shown({
       generated: {
         folder: FOLDER,
-        files: [text("at.tf", of(MAX_CHARS)), text("past.tf", of(MAX_CHARS + 1))],
+        files: [text("at.tf", hclOf(MAX_CHARS)), text("past.tf", hclOf(MAX_CHARS + 1))],
       },
     })
     await screen.findByTestId("code-file-past.tf")
@@ -1685,6 +1698,47 @@ describe("a card's syntax colours", () => {
     await shown({ generated: { folder: FOLDER, files: [text("accents.tf", atLimit)] } })
     await screen.findByTestId("code-file-accents.tf")
     expect(tokens("accents.tf", "comment").length).toBeGreaterThan(0)
+  })
+
+  it("shows a text with a line longer than its limit plain, as the docs say", async () => {
+    // A long run in a line costs Prism the square of its length.
+    const line = (length: number) => `v = "${"QUJD".repeat(length).slice(0, length - 6)}"\n`
+    expect(line(MAX_LINE)).toHaveLength(MAX_LINE + 1)
+    await shown({
+      generated: {
+        folder: FOLDER,
+        files: [text("at.tf", HCL + line(MAX_LINE)), text("past.tf", HCL + line(MAX_LINE + 1))],
+      },
+    })
+    await screen.findByTestId("code-file-past.tf")
+    expect(tokens("at.tf", "comment")).toEqual(["# The VPC module, pinned"])
+    expect(tokens("past.tf")).toEqual([])
+  })
+
+  it("colours the generated files' first characters to a total, in the panel's order, and the rest plain", async () => {
+    const full = ["1.tf", "2.tf", "3.tf", "4.tf", "5.tf"]
+    await shown({
+      generated: {
+        folder: FOLDER,
+        files: [
+          // Plain, so it counts for nothing.
+          text("0-notes.txt", hclOf(MAX_CHARS)),
+          ...full.map((path) => text(path, hclOf(MAX_CHARS))),
+          // Past the total: the rest are plain, however short.
+          text("6.tf", HCL),
+        ],
+      },
+    })
+    await screen.findByTestId("code-file-6.tf")
+    expect(BUDGET / MAX_CHARS).toBe(4)
+    expect([...full, "6.tf"].map((path) => [path, tokens(path).length > 0])).toEqual([
+      ["1.tf", true],
+      ["2.tf", true],
+      ["3.tf", true],
+      ["4.tf", true],
+      ["5.tf", false],
+      ["6.tf", false],
+    ])
   })
 
   it("shows the largest file the engine gives as plain text", async () => {
