@@ -30,7 +30,13 @@ import {
   TaskLabels,
   TaskMessages,
 } from "@runbooks/blocks-core/contract"
-import { Field, FieldType, FieldValue, Section, Validation } from "@runbooks/blocks-core/form"
+import {
+  ElementTypes,
+  FieldValue,
+  LengthRule,
+  PlainRule,
+  Section,
+} from "@runbooks/blocks-core/form"
 import { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import { CredentialAction, CredentialState } from "../credential/lifecycle.ts"
 import { ConfigError, ConfigWarning, Span } from "../document/configError.ts"
@@ -469,9 +475,35 @@ export const ValueLine = Schema.Struct({
 })
 export type ValueLine = typeof ValueLine.Type
 
-export const FieldView = Schema.Struct({
+/**
+ * A field's validation rule as a client is shown it (`Validation`): a
+ * regex rule's pattern as its source text.
+ */
+export const ValidationView = Schema.Union([
+  PlainRule,
+  LengthRule,
+  Schema.Struct({
+    kind: Schema.Literal("regex"),
+    pattern: Schema.String,
+    message: Schema.optionalKey(Schema.String),
+  }),
+])
+export type ValidationView = typeof ValidationView.Type
+
+/**
+ * An enum's or a list's options as a client is shown them: as the runbook
+ * lists them, or, for options from an output (`OptionsSource`), the
+ * output's once its block has run. Absent while they wait for it.
+ */
+const shownOptions = {
+  options: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** The text each option is shown as, by value, where any differs from its value. */
+  optionLabels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+}
+
+/** What every field's view has, whatever its type. */
+const fieldViewFields = {
   name: Schema.String,
-  type: FieldType,
   /**
    * The field's description, which the author writes as markdown, as the
    * tree the window walks: the core parses it (`markdownTree`), as plain
@@ -481,21 +513,8 @@ export const FieldView = Schema.Struct({
   description: TreeNode,
   required: Schema.Boolean,
   sensitive: Schema.Boolean,
-  /**
-   * An enum's choices, or a list's suggested items: as the runbook lists
-   * them, or, for a field whose options come from an output
-   * (`Field.optionsFrom`), the output's once its block has run.
-   */
-  options: Schema.optionalKey(Schema.Array(Schema.String)),
-  optionLabels: Field.fields.optionLabels,
   /** The section the window groups the field in. */
-  section: Field.fields.section,
-  /** A map's or list's entries as structured fields: each field's name, to its type. */
-  schema: Field.fields.schema,
-  /** What the window calls one entry of `schema`'s: "Account". */
-  schemaInstanceLabel: Field.fields.schemaInstanceLabel,
-  /** A string the window draws as a box of several lines (`Field.multiline`). */
-  multiline: Field.fields.multiline,
+  section: Schema.optionalKey(Schema.String),
   /**
    * Absent while the field is empty: an optional int left blank has no
    * value, not `""`. A field that holds its linked default (`Field.default`)
@@ -539,7 +558,7 @@ export const FieldView = Schema.Struct({
    * can't render does.
    */
   error: Schema.optionalKey(Schema.String),
-  validations: Schema.Array(Validation),
+  validations: Schema.Array(ValidationView),
   /** An agent set or confirmed it. A default nobody looked at is unreviewed. */
   reviewed: Schema.Boolean,
   /**
@@ -575,7 +594,38 @@ export const FieldView = Schema.Struct({
    * `error` says so.
    */
   parts: Schema.optionalKey(Schema.Array(ValueLine)),
-})
+}
+
+/** A field as a client is shown it, by its type, as `Field` has it: each type carries only what it uses. */
+export const FieldView = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("string"),
+    ...fieldViewFields,
+    /** The window draws it as a box of several lines. */
+    multiline: Schema.optionalKey(Schema.Literal(true)),
+  }),
+  Schema.Struct({ type: Schema.Literals(["int", "float", "bool"]), ...fieldViewFields }),
+  Schema.Struct({ type: Schema.Literal("enum"), ...fieldViewFields, ...shownOptions }),
+  Schema.Struct({
+    type: Schema.Literal("list"),
+    ...fieldViewFields,
+    /** Absent: any text, typed one item at a time. */
+    items: Schema.optionalKey(
+      Schema.Union([
+        Schema.TaggedStruct("Choices", shownOptions),
+        Schema.TaggedStruct("Tuple", { schema: ElementTypes }),
+      ]),
+    ),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("map"),
+    ...fieldViewFields,
+    /** Each entry's fields, by name. Absent: each entry is one text. */
+    schema: Schema.optionalKey(ElementTypes),
+    /** What the window calls one entry of `schema`'s, such as "Account". */
+    schemaInstanceLabel: Schema.optionalKey(Schema.String),
+  }),
+])
 export type FieldView = typeof FieldView.Type
 
 export const LogLine = Schema.Struct({

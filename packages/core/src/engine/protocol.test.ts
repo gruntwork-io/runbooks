@@ -7,7 +7,7 @@ import {
   RunbookPath,
   type ScriptSource,
 } from "@runbooks/blocks-core/contract"
-import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
+import { LengthRule, MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
 import {
   type CredentialAction,
   type CredentialStateTag,
@@ -1460,6 +1460,46 @@ describe("engine protocol", () => {
         resumed: { ...wire.resumed, problems: [{ _tag: "Lost", blocks: [] }] },
       }),
     ).toThrow()
+  })
+
+  it("shows each field's type with only what it uses, and a regex rule's pattern as its text, through JSON", () => {
+    const json = Schema.toCodecJson(FieldView)
+    const common = {
+      name: "slug",
+      description: { type: "root", children: [] },
+      required: true,
+      sensitive: false,
+      reviewed: false,
+      linkedDefault: false,
+      unresolved: [],
+    } as const
+    const slug: FieldView = {
+      ...common,
+      type: "string",
+      multiline: true,
+      validations: [
+        { kind: "regex", pattern: "^[a-z]+$", message: "Lowercase letters." },
+        LengthRule.make({ kind: "length", min: 1, max: 20 }),
+        { kind: "required" },
+      ],
+    }
+    const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(slug)))
+    expect(wire.validations[0]).toEqual({
+      kind: "regex",
+      pattern: "^[a-z]+$",
+      message: "Lowercase letters.",
+    })
+    expect(Schema.decodeUnknownSync(json)(wire)).toEqual(slug)
+    const strict = (value: unknown) =>
+      Exit.isSuccess(Schema.decodeUnknownExit(json)(value, { onExcessProperty: "error" }))
+    expect(strict({ ...wire, type: "enum", options: ["a"] })).toBe(false)
+    const { multiline: _, ...oneLine } = wire
+    expect(strict({ ...oneLine, type: "enum", options: ["a"] })).toBe(true)
+    expect(strict({ ...oneLine, type: "list", options: ["a"] })).toBe(false)
+    expect(strict({ ...oneLine, type: "list", items: { _tag: "Choices", options: ["a"] } })).toBe(
+      true,
+    )
+    expect(strict({ ...oneLine, validations: [{ kind: "length", min: 1 }] })).toBe(false)
   })
 
   it("tells an empty field from one holding an empty string", () => {

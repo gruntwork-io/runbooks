@@ -9,7 +9,11 @@ import { Schema } from "effect"
 export const FieldType = Schema.Literals(["string", "int", "float", "bool", "list", "map", "enum"])
 export type FieldType = typeof FieldType.Type
 
-export const ValidationKind = Schema.Literals([
+/**
+ * The rules that take no arguments. `required` is checked as the field's
+ * `required` is; `custom` is a rule Runbooks doesn't know, never checked.
+ */
+const PLAIN_KINDS = [
   "required",
   "url",
   "email",
@@ -18,17 +22,54 @@ export const ValidationKind = Schema.Literals([
   "alphanumeric",
   "countrycode2",
   "semver",
-  "length",
-  "regex",
   "custom",
-])
+] as const
+
+/** Each kind of validation rule, as boilerplate.yml names it. */
+export const ValidationKind = Schema.Literals([...PLAIN_KINDS, "length", "regex"])
 export type ValidationKind = typeof ValidationKind.Type
 
-export const Validation = Schema.Struct({
-  kind: ValidationKind,
-  message: Schema.optionalKey(Schema.String),
-  args: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+/** What the field's error says when a value breaks the rule, in place of the rule's own words. */
+const message = Schema.optionalKey(Schema.String)
+
+/** A rule that takes no arguments. */
+export const PlainRule = Schema.Struct({ kind: Schema.Literals(PLAIN_KINDS), message })
+export type PlainRule = typeof PlainRule.Type
+
+/**
+ * A value at least `min` and at most `max` characters long. Made only by
+ * its schema (a decode, or `LengthRule.makeOption`), which refuses a `min`
+ * above `max`: no value would fit.
+ */
+export const LengthRule = Schema.Struct({
+  kind: Schema.Literal("length"),
+  min: Schema.Finite,
+  max: Schema.Finite,
+  message,
 })
+  .check(
+    Schema.makeFilter(({ min, max }: { readonly min: number; readonly max: number }) =>
+      min <= max ? undefined : `its least length, ${min}, is above its greatest, ${max}`,
+    ),
+  )
+  .pipe(Schema.brand("LengthRule"))
+export type LengthRule = typeof LengthRule.Type
+
+/**
+ * A value `pattern` matches, somewhere in it. The pattern is a `RegExp`, so
+ * it compiles: block code writes a literal, which is checked as its file is
+ * read, and the boilerplate reader compiles the text it reads. A client is
+ * shown its source text (`ValidationView`).
+ */
+export const RegexRule = Schema.Struct({
+  kind: Schema.Literal("regex"),
+  pattern: Schema.RegExp,
+  message,
+})
+export type RegexRule = typeof RegexRule.Type
+
+/** A field's validation rule: its kind, and the arguments that kind takes. */
+export const Validation = Schema.Union([PlainRule, LengthRule, RegexRule])
 export type Validation = typeof Validation.Type
 
 /** A form value. Lists and maps nest, at most `MAX_VALUE_DEPTH` levels deep. */
@@ -90,20 +131,52 @@ export const FieldValue: Schema.Codec<FieldValue> = Schema.declare(
 ).pipe(Schema.decodeTo(Shape))
 
 /**
- * A field's choices from another block's output: an enum's options, or a
- * list's items. The output is a JSON array, each entry a string or a
- * `{ value, label }`. The field waits for the block to run, and its value
- * must then be among them.
+ * Options written out, in order: each value, and the text each is shown
+ * as, by value, where any differs from its value.
  */
-export const OptionsSource = Schema.Struct({
+export const ListedOptions = Schema.TaggedStruct("Listed", {
+  values: Schema.NonEmptyArray(Schema.String),
+  labels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+})
+export type ListedOptions = typeof ListedOptions.Type
+
+/**
+ * Options from another block's output, a JSON array, each entry a string
+ * or a `{ value, label }`. The field waits for the block to run, and its
+ * value must then be among them.
+ */
+export const OptionsSource = Schema.TaggedStruct("FromOutput", {
   block: Schema.String,
   output: Schema.String,
 })
 export type OptionsSource = typeof OptionsSource.Type
 
-export const Field = Schema.Struct({
+/** An enum's choices, or a list's: written out, or another block's output. */
+export const Options = Schema.Union([ListedOptions, OptionsSource])
+export type Options = typeof Options.Type
+
+/**
+ * A boilerplate `x-schema`: each name to its type. A map's entry has a
+ * field per name; a tuple has an element per position, named "0", "1"
+ * and on.
+ */
+export const ElementTypes = Schema.Record(Schema.String, FieldType)
+export type ElementTypes = typeof ElementTypes.Type
+
+/**
+ * What a list's items are, when they are not any text typed one by one:
+ * chosen from options, or a tuple's elements, one per position of its
+ * schema, each of its type.
+ */
+export const ListItems = Schema.Union([
+  Schema.TaggedStruct("Choices", { options: Options }),
+  Schema.TaggedStruct("Tuple", { schema: ElementTypes }),
+])
+export type ListItems = typeof ListItems.Type
+
+/** What every field has, whatever its type. */
+const fieldFields = {
   name: Schema.NonEmptyString,
-  type: FieldType,
   description: Schema.String,
   /**
    * What the field starts with, and what its Reset puts back. One that
@@ -121,17 +194,9 @@ export const Field = Schema.Struct({
    */
   default: Schema.optionalKey(FieldValue),
   required: Schema.Boolean,
-  /** An enum's choices, or a list's suggested items. */
-  options: Schema.optionalKey(Schema.Array(Schema.String)),
-  /** The text each option is shown as, by value, where it differs from the value. */
-  optionLabels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-  optionsFrom: Schema.optionalKey(OptionsSource),
   validations: Schema.Array(Validation),
   /** The value is a secret: never logged, never sent to the window in clear. */
   sensitive: Schema.Boolean,
-  /** A structured map's entry schema: field name to type. */
-  schema: Schema.optionalKey(Schema.Record(Schema.String, FieldType)),
-  schemaInstanceLabel: Schema.optionalKey(Schema.String),
   section: Schema.optionalKey(Schema.String),
   /** Shown, but nobody can change it. */
   locked: Schema.Boolean,
@@ -149,15 +214,42 @@ export const Field = Schema.Struct({
   setBy: Schema.optionalKey(Schema.Literals(["view", "person"])),
   /** Shown only while each named field holds one of the listed values. */
   showWhen: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
-  /**
-   * A string whose value may hold line breaks, such as a pull request's
-   * description: the window draws a box of several lines, and the value
-   * keeps the breaks typed in it. Absent: one line, as a string's box has.
-   * Only a string field takes it (the engine's form refuses it on another
-   * type), and a sensitive one is still a password box.
-   */
-  multiline: Schema.optionalKey(Schema.Literal(true)),
-})
+}
+
+/**
+ * A form's field, by its type: each type carries only what it uses. A
+ * decode that refuses a key the struct lacks (`onExcessProperty: "error"`)
+ * refuses one on the wrong type, such as `multiline` on an enum.
+ */
+export const Field = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("string"),
+    ...fieldFields,
+    /**
+     * Its value may hold line breaks, such as a pull request's
+     * description: the window draws a box of several lines, and the value
+     * keeps the breaks typed in it. Absent: one line, as a string's box
+     * has. A sensitive one is still a password box.
+     */
+    multiline: Schema.optionalKey(Schema.Literal(true)),
+  }),
+  Schema.Struct({ type: Schema.Literals(["int", "float", "bool"]), ...fieldFields }),
+  Schema.Struct({ type: Schema.Literal("enum"), ...fieldFields, options: Options }),
+  Schema.Struct({
+    type: Schema.Literal("list"),
+    ...fieldFields,
+    /** Absent: any text, typed one item at a time. */
+    items: Schema.optionalKey(ListItems),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("map"),
+    ...fieldFields,
+    /** Each entry's fields, by name. Absent: each entry is one text. */
+    schema: Schema.optionalKey(ElementTypes),
+    /** What the window calls one entry of `schema`'s, such as "Account". Absent: "Entry name". */
+    schemaInstanceLabel: Schema.optionalKey(Schema.String),
+  }),
+])
 export type Field = typeof Field.Type
 
 /** A section a form's fields name (`Field.section`), which lists none of them itself. */
