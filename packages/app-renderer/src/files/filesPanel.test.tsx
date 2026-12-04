@@ -236,7 +236,11 @@ describe("the Files panel", () => {
       "lucide-chevron-right",
       "lucide-file-code",
     ])
-    await userEvent.click(within(card).getByRole("button", { name: "Copy file path" }))
+    // Beside the path, as today's: the stylesheet keeps the two together (.files-card-name).
+    const copy = within(card).getByRole("button", { name: "Copy file path" })
+    expect(copy.parentElement).toBe(fold.parentElement)
+    expect(copy.parentElement?.classList.contains("files-card-name")).toBe(true)
+    await userEvent.click(copy)
     expect(written).toEqual(["README.md"])
     expect(card.querySelector("header")?.textContent).toContain("3 lines")
 
