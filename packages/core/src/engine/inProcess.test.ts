@@ -1628,7 +1628,7 @@ describe("the session's document", () => {
     )
   })
 
-  it("gives each block's id as the author wrote it beside the normalized one, a misconfigured block's too, and none to a block written without one", async () => {
+  it("gives each block's id as the author wrote it beside the normalized one where they differ, a misconfigured block's too", async () => {
     const runbook = [
       '<Note title="Heads up">\n\nRead this.\n\n</Note>',
       '<Bash id="say-hi" command="echo hi" />',
@@ -1642,7 +1642,7 @@ describe("the session's document", () => {
           ["Configured", undefined, undefined],
           ["Configured", "say_hi", "say-hi"],
           ["Misconfigured", "broken_run", "broken-run"],
-          ["Configured", "plain", "plain"],
+          ["Configured", "plain", undefined],
         ])
       }),
     )

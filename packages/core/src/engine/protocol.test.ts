@@ -1616,6 +1616,36 @@ describe("engine protocol", () => {
     expect(Schema.decodeUnknownSync(json)({ ...placed, step: true })).not.toHaveProperty("nestedIn")
   })
 
+  it("carries a block's id as written only beside an id it differs from, configured or not", () => {
+    const json = Schema.toCodecJson(DocumentBlock)
+    const span = { start: { line: 4, column: 1 }, end: { line: 9, column: 10 } }
+    const placed = { index: 0, tag: "Run", block: "Run", class: "task", span }
+    const configured = { ...placed, _tag: "Configured", step: true, effects: [] }
+    const misconfigured = {
+      ...placed,
+      _tag: "Misconfigured",
+      errors: [
+        {
+          _tag: "ConfigError",
+          code: "badProp",
+          message: "<Run> needs the `command` prop.",
+          location: { file: "/rb/runbook.mdx", span },
+        },
+      ],
+    }
+    for (const block of [configured, misconfigured]) {
+      const written = { ...block, id: "check_git", idAsWritten: "check-git" }
+      expect(Schema.decodeUnknownSync(json)(written)).toMatchObject({ idAsWritten: "check-git" })
+      for (const refused of [
+        { ...block, idAsWritten: "check-git" },
+        { ...block, id: "check_git", idAsWritten: "check_git" },
+      ])
+        expect(() => Schema.decodeUnknownSync(json)(refused)).toThrow(
+          "Expected idAsWritten only beside an id it differs from",
+        )
+    }
+  })
+
   it("answers a form's submit with no run to follow", () => {
     const json = Schema.toCodecJson(RunResult)
     expect(Schema.decodeUnknownSync(json)({ _tag: "Submitted" })).toEqual({ _tag: "Submitted" })

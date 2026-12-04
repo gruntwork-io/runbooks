@@ -1635,6 +1635,12 @@ const placedBlock = {
   class: BlockClass,
   /** Normalized, as `BlockSummary.block`. Absent only for a display block written without one. */
   id: Schema.optionalKey(BlockId),
+  /**
+   * The id as the author wrote it, where it differs from `id`: hyphens kept
+   * (`check-git` for `check_git`). The window shows and copies the id as
+   * written. Absent: `id` is as written.
+   */
+  idAsWritten: Schema.optionalKey(Schema.String),
   /** Where the block is written in the runbook. */
   span: Span,
   /**
@@ -1657,11 +1663,18 @@ const placedBlock = {
   page: Schema.optionalKey(Page),
 }
 
-/** A page is a display block's. */
-const pageOnDisplay = (block: { readonly class: BlockClass; readonly page?: Page }) =>
-  block.page !== undefined && !carriedBy(block.class).page
-    ? "Expected a page to be a display block."
-    : undefined
+/** An id comes as written only beside an id it differs from, and a page is a display block's. */
+const placedProblem = (block: {
+  readonly class: BlockClass
+  readonly id?: BlockId
+  readonly idAsWritten?: string
+  readonly page?: Page
+}) =>
+  block.idAsWritten !== undefined && (block.id === undefined || block.idAsWritten === block.id)
+    ? "Expected idAsWritten only beside an id it differs from."
+    : block.page !== undefined && !carriedBy(block.class).page
+      ? "Expected a page to be a display block."
+      : undefined
 
 export const DocumentBlock = Schema.Union([
   Schema.TaggedStruct("Configured", {
@@ -1742,6 +1755,8 @@ export const DocumentBlock = Schema.Union([
     Schema.makeFilter(
       (block: {
         readonly class: BlockClass
+        readonly id?: BlockId
+        readonly idAsWritten?: string
         readonly step: boolean
         readonly nestedIn?: number
         readonly props?: Schema.Json
@@ -1761,7 +1776,7 @@ export const DocumentBlock = Schema.Union([
                 ? "Expected messages on a task only."
                 : block.previews !== undefined && !carriedBy(block.class).previews
                   ? "Expected previews on a display or task block only."
-                  : pageOnDisplay(block),
+                  : placedProblem(block),
     ),
   ),
   /**
@@ -1772,7 +1787,7 @@ export const DocumentBlock = Schema.Union([
   Schema.TaggedStruct("Misconfigured", {
     ...placedBlock,
     errors: Schema.NonEmptyArray(ConfigError),
-  }).check(Schema.makeFilter(pageOnDisplay)),
+  }).check(Schema.makeFilter(placedProblem)),
 ])
 export type DocumentBlock = typeof DocumentBlock.Type
 

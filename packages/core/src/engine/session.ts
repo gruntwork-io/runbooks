@@ -1093,6 +1093,9 @@ function documentViewOf(
         block: block.name,
         class: node.class,
         ...(node.id === undefined ? {} : { id: node.id }),
+        ...(node.idAsWritten === undefined || node.idAsWritten === node.id
+          ? {}
+          : { idAsWritten: node.idAsWritten }),
         span: node.span,
         ...(title === undefined ? {} : { title }),
         ...(description === undefined ? {} : { description }),
