@@ -558,6 +558,17 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
         Bun.spawnSync(["git", "apply", `--include=${FOLDER}*`, PATCH], { cwd: root })
         removeFrom(root, ["block.ts", "View.tsx"])
       },
+      "its folder's folders, with no file in them, and its lines": (root) => {
+        addToy(root, TASK_TOY)
+        removeFrom(root, [
+          "block.ts",
+          "View.tsx",
+          "docs.mdx",
+          "testdata/says/runbook.mdx",
+          "testdata/says/runbook_test.yml",
+        ])
+        mkdirSync(path.join(root, FOLDER, "testdata/says"), { recursive: true })
+      },
       "lines only": (root) => {
         for (const { file, line } of LINES) {
           const at = path.join(root, file)
@@ -635,6 +646,17 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     expect(toyIn(root, TASK_TOY)).toBe(false)
     expect(putToyIn(root, TASK_TOY)).toContain("`rm -rf blocks/toy/`")
     expect(readFileSync(block, "utf8")).toBe(changed)
+  })
+
+  it("refuses the toy's folder with a file its patch does not add beside the toy's own, and keeps it", () => {
+    const root = copyWith((_file, text) => text)
+    Bun.spawnSync(["git", "apply", `--include=${FOLDER}*`, PATCH], { cwd: root })
+    const notes = path.join(root, FOLDER, "notes.md")
+    writeFileSync(notes, "mine\n")
+    expect(toyIn(root, TASK_TOY)).toBe(false)
+    expect(putToyIn(root, TASK_TOY)).toContain("`rm -rf blocks/toy/`")
+    expect(readFileSync(notes, "utf8")).toBe("mine\n")
+    expect(wholeIn(root)).toBe(true)
   })
 
   /** The toy whose patch is `name`.patch. */

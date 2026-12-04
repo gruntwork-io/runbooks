@@ -618,16 +618,50 @@ const gitIn = (root: string, ...args: ReadonlyArray<string>) =>
 const hasLine = (root: string, { file, line }: RegistryLine): boolean =>
   linesOf(readFileSync(path.join(root, file), "utf8")).some((each) => withoutEnding(each) === line)
 
+/** The files under `folder` in the tree under `root`, each from the root: none if it is not there. */
+function filesUnder(root: string, folder: string): ReadonlyArray<string> {
+  const at = path.join(root, folder)
+  if (!existsSync(at)) return []
+  return readdirSync(at, { recursive: true, withFileTypes: true })
+    .filter((entry) => !entry.isDirectory())
+    .map((entry) => path.relative(root, path.join(entry.parentPath, entry.name)))
+}
+
+/** The files `patch`, a toy's patch's text, adds under `folder`. */
+const filesAddedUnder = (patch: string, folder: string): ReadonlySet<string> =>
+  new Set(
+    [...patch.matchAll(/^diff --git a\/\S+ b\/(\S+)$/gmu)].flatMap(([, file = ""]) =>
+      file.startsWith(folder) ? [file] : [],
+    ),
+  )
+
 /**
- * Whether any of `toy` is in the tree under `root`: its folder, as its
- * patch adds it, or any of its registry lines, as a run killed before it
- * took the toy out leaves them.
+ * The files of `toy`'s folder in the tree under `root`, if each is one its
+ * patch adds, as its patch adds it: what the gate put in and a run left,
+ * all of it, part of it, or none. Undefined if any is not, so the folder
+ * is not provably the gate's: a file in it changed or was added since it
+ * went in, or the tree has a block of its own there.
+ */
+function ownFilesIn(root: string, toy: Placed): ReadonlyArray<string> | undefined {
+  const present = filesUnder(root, toy.folder)
+  if (present.length === 0) return present
+  const added = filesAddedUnder(readFileSync(toy.patch, "utf8"), toy.folder)
+  if (!present.every((file) => added.has(file))) return undefined
+  const asAdded = gitIn(root, "apply", "--reverse", "--check", ...includesOf(present), toy.patch)
+  return asAdded.exitCode === 0 ? present : undefined
+}
+
+/** `files`, each by its whole path, as `git apply` takes them. */
+const includesOf = (files: ReadonlyArray<string>) => files.map((file) => `--include=${file}`)
+
+/**
+ * Whether any of `toy` is in the tree under `root`: a file of its folder,
+ * each there as its patch adds it (`ownFilesIn`), or any of its registry
+ * lines, as a run killed before it took the toy out, or while it did,
+ * leaves them.
  */
 export function toyIn(root: string, toy: Placed): boolean {
-  return (
-    gitIn(root, "apply", "--reverse", "--check", includeOf(toy), toy.patch).exitCode === 0 ||
-    toy.lines.some((each) => hasLine(root, each))
-  )
+  return (ownFilesIn(root, toy)?.length ?? 0) > 0 || toy.lines.some((each) => hasLine(root, each))
 }
 
 /**
@@ -640,7 +674,7 @@ export function addToy(root: string, toy: Placed): string | undefined {
   // The toy's folder is the gate's: a block of the tree's own there fails
   // here, so no line of the registry's can be the toy's but one the gate wrote.
   if (applied.exitCode !== 0)
-    return `The toy's folder does not apply: ${toy.folder} is the gate's own, and the tree may hold nothing there.\n${applied.stderr.toString()}`
+    return `${toy.folder} is the gate's own, and the tree holds files there that ${path.basename(toy.patch)} does not add as they are. If a run left them, \`rm -rf ${toy.folder}\` removes them.\n${applied.stderr.toString()}`
   for (const { file, line } of toy.lines)
     rewrite(path.join(root, file), (text) => withLine(text, line))
   return undefined
@@ -658,27 +692,37 @@ const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
 
 /**
- * Takes `toy` out of the tree under `root`, as much of it as is there: its
- * folder, and each of its registry lines, wherever in its file. The lines
- * are the toy's own: no other block can have one, since the gate owns its
- * folder (`addToy`). It rewrites only a file it takes a line out of. Says
- * why the toy is not out, or undefined once it is: its folder is still
- * there, as a file in it changed or was added since it went in, so its
- * patch no longer takes it out; a line is still there; or reading or
- * writing a file failed.
+ * Takes `toy` out of the tree under `root`, as much of it as is there: the
+ * files of its folder, if each is there as its patch adds it
+ * (`ownFilesIn`), and each of its registry lines, wherever in its file.
+ * The lines are the toy's own: no other block can have one, since the gate
+ * owns its folder (`addToy`). It rewrites only a file it takes a line out
+ * of. Says why the toy is not out, or undefined once it is: its folder is
+ * still there, as a file in it changed or was added since it went in, or
+ * git did not remove a file; a line is still there; or reading or writing
+ * a file failed.
  */
 export function takeOutToy(root: string, toy: Placed): string | undefined {
   const cannot = (why: string) => `Could not take out ${toy.folder}: ${why}`
   try {
-    if (gitIn(root, "apply", "--reverse", "--check", includeOf(toy), toy.patch).exitCode === 0) {
-      const out = gitIn(root, "apply", "--reverse", includeOf(toy), toy.patch)
-      if (out.exitCode !== 0) return cannot(out.stderr.toString().trim())
+    const own = ownFilesIn(root, toy)
+    let said = ""
+    if (own !== undefined && own.length > 0) {
+      const out = gitIn(root, "apply", "--reverse", ...includesOf(own), toy.patch)
+      said = out.stderr.toString().trim()
+      if (out.exitCode !== 0) return cannot(said)
     }
     for (const { file, line } of toy.lines)
       rewrite(path.join(root, file), (text) => withoutLine(text, line))
-    if (existsSync(path.join(root, toy.folder)))
+    const folder = path.join(root, toy.folder)
+    // Folders with no file in them: what a take-out stopped part way leaves.
+    if (own !== undefined && existsSync(folder) && filesUnder(root, toy.folder).length === 0)
+      rmSync(folder, { recursive: true })
+    if (existsSync(folder))
       return cannot(
-        `${toy.folder} is still in the tree: a file in it changed, or was added, since it went in, so its patch no longer takes it out.`,
+        own === undefined
+          ? `${toy.folder} is still in the tree: a file in it changed, or was added, since it went in, so its patch no longer takes it out.`
+          : `${toy.folder} is still in the tree: git did not remove it${said === "" ? "." : `, saying: ${said}`}`,
       )
     const left = toy.lines.filter((each) => hasLine(root, each))
     return left.length === 0
