@@ -821,7 +821,10 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
   }
 }
 
-/** A block's record as a document just opened makes it: its form, if it has one, as it starts. */
+/**
+ * What a block of a document just opened had before: nothing. Its record
+ * (`reloadedRecord`) holds only its form, if it has one, as it starts.
+ */
 const NEW: Before = { _tag: "New" }
 
 /** Each field of a block's record, by its name (`storeSizes`). */
@@ -1802,6 +1805,26 @@ type PersonRequest =
   | { readonly _tag: "Approval"; readonly order: number; readonly pending: Pending }
   | { readonly _tag: "Asking"; readonly order: number; readonly asking: Asking }
 
+/** The approval `request` waits for, if it is one. */
+const approvalIn = (request: PersonRequest): ReadonlyArray<Pending> => {
+  switch (request._tag) {
+    case "Approval":
+      return [request.pending]
+    case "Asking":
+      return []
+  }
+}
+
+/** The question about a folder `request` asks, if it is one. */
+const askingIn = (request: PersonRequest): ReadonlyArray<Asking> => {
+  switch (request._tag) {
+    case "Approval":
+      return []
+    case "Asking":
+      return [request.asking]
+  }
+}
+
 /**
  * A block a run takes env or outputs from (`envFrom`, or its templates'
  * `{{ .outputs }}`), as the run would take them: a credential block's
@@ -2355,7 +2378,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const recordAt = (index: number): BlockRecord => {
     const record = records.get(index)
     // The session changes only what a block of its document holds.
-    if (record === undefined) throw new Error(`The document has no block at ${index}.`)
+    if (record === undefined)
+      throw new Error(
+        `This is a bug in Runbooks, not in the runbook: the session has no record of a block at place ${index}.`,
+      )
     return record
   }
   /** The latest run of the block at `index`: none while it is idle. */
@@ -2376,15 +2402,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       .flatMap(({ request }) => (request === undefined ? [] : [request]))
       .sort((a, b) => a.order - b.order)
   /** Each pending approval, in the order asked. */
-  const approvalsAsked = (): ReadonlyArray<Pending> =>
-    requestsAsked().flatMap((request) => (request._tag === "Approval" ? [request.pending] : []))
+  const approvalsAsked = (): ReadonlyArray<Pending> => requestsAsked().flatMap(approvalIn)
   /** Each task that asks what to do with its existing folder, in the order asked. */
-  const askingsAsked = (): ReadonlyArray<Asking> =>
-    requestsAsked().flatMap((request) => (request._tag === "Asking" ? [request.asking] : []))
+  const askingsAsked = (): ReadonlyArray<Asking> => requestsAsked().flatMap(askingIn)
   /** What waits for the person about the block `block` names now, if anything. */
   const requestOf = (block: BlockId): PersonRequest | undefined => {
-    const slot = slots.find((candidate) => candidate.id === block)
-    return slot === undefined ? undefined : records.get(slot.index)?.request
+    const index = blockIndices.get(block)
+    return index === undefined ? undefined : records.get(index)?.request
   }
   /** The block's pending approval, if it has one. */
   const approvalOf = (block: BlockId): Pending | undefined => {
@@ -4392,9 +4416,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * would not start now (`runHolds`).
    */
   const askingChanges = (): ReadonlyArray<EngineEvent> => {
-    const dropped = withdrawnByReload.flatMap((request) =>
-      request._tag === "Asking" ? [request.asking] : [],
-    )
+    const dropped = withdrawnByReload.flatMap(askingIn)
     withdrawnByReload = withdrawnByReload.filter((request) => request._tag !== "Asking")
     return [
       ...dropped.map(unasked),
@@ -4496,9 +4518,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /** `ApprovalResolved`, denied, for each approval that no longer holds: one a reload withdrew, or one `holds` says. */
   const approvalChanges = (): ReadonlyArray<EngineEvent> => {
-    const dropped = withdrawnByReload.flatMap((request) =>
-      request._tag === "Approval" ? [request.pending] : [],
-    )
+    const dropped = withdrawnByReload.flatMap(approvalIn)
     withdrawnByReload = withdrawnByReload.filter((request) => request._tag !== "Approval")
     return [
       ...dropped.map(withdrawn),
