@@ -78,7 +78,7 @@ function CloneComplete({ found }: { readonly found: CloneFindings }) {
           title={found.path}
           className="rounded bg-success-muted px-1.5 py-0.5 font-mono text-sm [overflow-wrap:anywhere] text-success"
         >
-          session/{found.inWorkingFolder}
+          {found.inWorkingFolder === undefined ? found.path : `session/${found.inWorkingFolder}`}
         </code>
         <button
           type="button"

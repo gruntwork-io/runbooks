@@ -42,7 +42,6 @@
  *   is still a checkout there (`checkResumed`), with the git a local
  *   checkout's run starts.
  */
-import { relative } from "node:path"
 import { Effect, Option, Predicate, Redacted, Ref, Stream } from "effect"
 import {
   type Gone,
@@ -60,6 +59,7 @@ import {
   watchBounds,
 } from "@runbooks/core/domain/git/cloneBounds"
 import { buildCloneSteps, normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
+import { insideRoot } from "@runbooks/core/relative-path"
 import {
   SAFE_BARE_REPOSITORY_GIT_VERSION,
   gitSpawnEnv,
@@ -736,10 +736,11 @@ const clone = (
           const files = yield* trackedFiles(folder, env)
           const branch = yield* branchCheckedOut(folder, env)
           yield* Ref.set(settled, true)
+          const inWorkingFolder = insideRoot(input.roots.working, folder)
           const found: CloneFindings = {
             ...(files === undefined ? {} : { files }),
             path: folder,
-            inWorkingFolder: relative(input.roots.working, folder),
+            ...(inWorkingFolder === undefined ? {} : { inWorkingFolder }),
           }
           return Stream.fromIterable([
             log(`Clone complete${counted(files)}.`),

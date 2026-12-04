@@ -46,6 +46,20 @@ export const staysInside = (written: string): boolean => {
 }
 
 /**
+ * Where `path`, absolute, is inside `root`: the rest of it after `root` and
+ * a separator, or `""` for `root` itself. Undefined when `path` doesn't
+ * start with `root` so, as a path the engine resolved inside a root
+ * (`TaskInput.paths`) always does.
+ */
+export const insideRoot = (root: string, path: string): string | undefined => {
+  const trimmed = root.replace(/[/\\]+$/, "")
+  if (path === trimmed) return ""
+  if (!path.startsWith(trimmed)) return undefined
+  const rest = path.slice(trimmed.length)
+  return /^[/\\]/.test(rest) ? rest.replace(/^[/\\]+/, "") : undefined
+}
+
+/**
  * The pattern of a path neither absolute anywhere nor with a part that goes
  * up, for a form field's `regex` validation (compiled with no flags):
  * matches exactly when `!isAbsoluteAnywhere(p) && !hasUpPart(p)`.
