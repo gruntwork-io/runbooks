@@ -3723,7 +3723,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** The blocks running now, as a reload counts them. */
   const runningIds = (): ReadonlyArray<BlockId> =>
     inOnePass(() =>
-      // A block awaiting approval is not running: a reload withdraws its approval (`holds`).
+      // A block awaiting approval is not running: a reload withdraws its approval (`reloadedRecord`).
       slots.filter((slot) => statusOf(slot)?._tag === "Running").map((slot) => slot.id),
     )
 
