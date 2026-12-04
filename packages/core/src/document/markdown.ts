@@ -11,9 +11,14 @@ import remarkGfm from "remark-gfm"
 import remarkParse from "remark-parse"
 import { unified } from "unified"
 import { MarkdownPart, type TreeNode } from "./tree.ts"
-import { type MdxNode, nestedTooDeep } from "./mdx.ts"
+import { type MdxNode, refuseTooDeep, TooDeep } from "./mdx.ts"
 
-const processor = unified().use(remarkParse).use(remarkGfm)
+/**
+ * Frozen here, so its plugins attach as the module loads: left to the first
+ * parse, a parse that runs out of stack while they attach leaves the
+ * processor without a parser for every later call.
+ */
+const processor = unified().use(remarkParse).use(remarkGfm).use(refuseTooDeep).freeze()
 
 const decodePart = Schema.decodeUnknownOption(MarkdownPart)
 
@@ -30,9 +35,13 @@ interface Parsed {
  * the engine's encoding and the window's walk.
  */
 export function markdownTree(source: string): TreeNode | undefined {
-  const tree = processor.parse(source) as MdxNode
-  // Before any walk that recurses, as the runbook's parser checks its own.
-  if (nestedTooDeep(tree) !== undefined) return undefined
+  let tree: MdxNode
+  try {
+    tree = processor.parse(source) as MdxNode
+  } catch (error) {
+    if (error instanceof TooDeep) return undefined
+    throw error
+  }
   return { type: "root", children: (tree.children ?? []).flatMap(allowedParts) }
 }
 

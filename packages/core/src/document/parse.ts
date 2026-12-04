@@ -66,7 +66,6 @@ import {
   expressionValue,
   MAX_NESTING,
   type MdxNode,
-  nestedTooDeep,
   parseMdx,
   type PropValue,
   splitFrontMatter,
@@ -401,15 +400,14 @@ class Parse {
       return []
     }
 
-    // Before any walk that recurses: the refusals, the tree's conversion, and
-    // later the engine's encoding and the window's walk.
-    const tooDeep = nestedTooDeep(parsed.tree)
-    if (tooDeep !== undefined) {
+    // A tree too deep is refused before any walk that recurses: the
+    // refusals, the tree's conversion, the engine's encoding and the window's walk.
+    if ("tooDeep" in parsed) {
       this.stopped = this.invalid(
         this.error(
           "tooDeep",
           `Nested more than ${MAX_NESTING} levels deep. A runbook may nest its blocks, elements, quotes and lists, and the parts inside them, at most ${MAX_NESTING} levels deep.`,
-          spanOf(tooDeep),
+          spanOf(parsed.tooDeep),
           { expected: `at most ${MAX_NESTING} levels of nesting` },
         ),
       )
@@ -926,7 +924,7 @@ class Parse {
       )
     } else {
       const noun = block.runbookFileNoun === undefined ? {} : { noun: block.runbookFileNoun }
-      for (const file of block.runbookFiles(props.success)) {
+      for (const file of blockFiles(block, props.success)) {
         const prop = [...written].find(([, value]) => value.value === file)?.[0]
         const at = prop === undefined ? undefined : written.get(prop)
         this.named.push({
@@ -1577,6 +1575,19 @@ const isBlockElement = (node: MdxNode): boolean =>
   (node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement") &&
   typeof node.name === "string" &&
   isBlockTag(node.name)
+
+/**
+ * The files `block` names with these props: those `runbookFiles` names,
+ * then each of its scripts' files (`TaskBlock.scripts`) not among them, so
+ * a script file is read, hashed and watched as one of its files whether or
+ * not `runbookFiles` names it.
+ */
+function blockFiles(block: AnyBlock, props: unknown): ReadonlyArray<RunbookPath> {
+  const named = block.runbookFiles(props)
+  const scripts = block.class === "task" ? (block.scripts?.(props) ?? []) : []
+  const files = scripts.flatMap((source) => (source._tag === "File" ? [source.path] : []))
+  return [...new Set([...named, ...files])]
+}
 
 /**
  * The last fenced code block among `node`'s children, at any depth but not

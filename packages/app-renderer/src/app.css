@@ -139,6 +139,7 @@
   }
   .warnings,
   .unknown-parts,
+  .not-saved,
   .unwatched,
   .reload-held,
   .trust,

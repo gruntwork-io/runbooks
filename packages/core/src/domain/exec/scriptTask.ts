@@ -138,14 +138,10 @@ export const oneScript = Schema.makeFilter((p: ScriptProps) => {
   return undefined
 })
 
-/** The script file it names, which the engine reads and hashes when the runbook opens. */
-export const scriptFiles = (p: ScriptProps): ReadonlyArray<RunbookPath> =>
-  p.path === undefined ? [] : [p.path]
-
-/** What `scriptFiles` names are (`runbookFileNoun`): today's app said "Script file not found". */
+/** What its `path` names is (`runbookFileNoun`): today's app said "Script file not found". */
 export const SCRIPT_FILE_NOUN = "script file"
 
-/** Where its script is: `scripts`. */
+/** Where its script is (`scripts`): its `path`, a file the engine reads, hashes and watches as one of its files. */
 export const scriptSources = (p: ScriptProps): ReadonlyArray<ScriptSource<ScriptProps>> =>
   p.command !== undefined
     ? [{ _tag: "Prop", prop: "command" }]
