@@ -102,7 +102,7 @@ export const prerequisites = defineTask({
   runbookFiles: () => [],
   provides: ["run"],
   effects: ["process"],
-  icon: "package",
+  icon: "package-check",
   freshPath: true,
   outputs: (p: PrerequisitesProps) => toolOutputs(p.yaml),
   run: (p, input) => runCheck(p.yaml, input),

@@ -38,22 +38,6 @@ export const MachineEffect = Schema.Literals([
 export type MachineEffect = typeof MachineEffect.Type
 
 /**
- * The picture a task draws while it hasn't run (`TaskBlock.icon`): a
- * terminal, a question mark, a git branch, a pull request, a flag, a
- * package. A closed set: the window draws each, and one it has no picture
- * for fails its typecheck.
- */
-export const TaskIcon = Schema.Literals([
-  "terminal",
-  "question",
-  "branch",
-  "pull-request",
-  "flag",
-  "package",
-])
-export type TaskIcon = typeof TaskIcon.Type
-
-/**
  * A task's own words for its run, where "Run" doesn't say what it does:
  * Check's "Check". The frame draws `run` on its run button and `running` as
  * its status while a run goes, in place of its own "Run" and "Running".
@@ -1167,7 +1151,7 @@ export interface TaskBlock<
    * has. An alias has its block's. Absent: the task has no such column, as
    * a block that only writes files has none.
    */
-  readonly icon?: TaskIcon
+  readonly icon?: IconName
   readonly outputs: (p: P) => OutputDecls<K>
   /** As a form block's: read when the runbook opens, before trust. */
   readonly fields?: (p: P, files: RunbookTexts) => Effect.Effect<FormSpec, PropErrors>

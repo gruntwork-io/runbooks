@@ -232,16 +232,24 @@ export const ListItems = Schema.Union([
 export type ListItems = typeof ListItems.Type
 
 /**
- * An icon a window draws beside an option or a tab, by its name in
- * lucide's set. A window draws each one, so the set is closed.
+ * An icon a window draws, by its name in lucide's set, so one name draws
+ * one icon wherever it is named: a task's picture (`TaskBlock.icon`), a
+ * sign-in method's tab (`MethodLook.icon`) and an option's tab (`Tabs`).
+ * A window draws each one, so the set is closed.
  */
 export const IconName = Schema.Literals([
+  "circle-question-mark",
   "cloud",
   "external-link",
   "file-key",
+  "flag",
   "folder-git-2",
+  "git-branch",
+  "git-pull-request",
   "key-round",
+  "package-check",
   "smartphone",
+  "square-terminal",
   "terminal",
   "user",
 ])

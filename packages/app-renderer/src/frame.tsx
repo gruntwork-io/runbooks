@@ -106,18 +106,12 @@ import {
   CheckCircle,
   ChevronDown,
   ChevronRight,
-  CircleQuestionMark,
   Copy,
   Database,
-  Flag,
-  GitBranch,
-  GitPullRequest,
   KeyRound,
   Loader2,
   type LucideIcon,
-  PackageCheck,
   Square,
-  SquareTerminal,
   XCircle,
 } from "lucide-react"
 import {
@@ -144,6 +138,7 @@ import {
   type DocumentBlock,
   type ExistingFolder,
   fieldLabel,
+  type IconName,
   type Instruction,
   markedOneLine,
   type NextRun,
@@ -164,6 +159,7 @@ import {
   useShown,
 } from "./following.ts"
 import { FormView } from "./formView.tsx"
+import { ICONS } from "./icons.ts"
 import { LogView } from "./logs/logView.tsx"
 import { InlineMarkdown, linkTarget, Markdown } from "./markdown.tsx"
 import { filesOf, NextRunView } from "./nextRun.tsx"
@@ -179,7 +175,6 @@ type Capability = Extract<Blocker, { readonly _tag: "WaitingFor" }>["capability"
 type Failure = Extract<BlockStatus, { readonly _tag: "Failed" }>["error"]
 type TaskLabels = NonNullable<BlockView["labels"]>
 type TaskMessages = NonNullable<Configured["messages"]>
-type TaskIcon = NonNullable<DocumentBlock["icon"]>
 
 /**
  * The view map, by registry block. A view draws from the props the
@@ -635,7 +630,7 @@ function StatusIcon({
   status,
 }: {
   readonly kind: DocumentBlock["class"]
-  readonly icon: TaskIcon | undefined
+  readonly icon: IconName | undefined
   readonly status: BlockStatus | undefined
 }) {
   const icon = iconOf(kind, named, status)
@@ -647,7 +642,7 @@ function StatusIcon({
 
 function iconOf(
   kind: DocumentBlock["class"],
-  named: TaskIcon | undefined,
+  named: IconName | undefined,
   status: BlockStatus | undefined,
 ): LucideIcon | undefined {
   let idle: LucideIcon
@@ -657,7 +652,7 @@ function iconOf(
       return undefined
     case "task":
       if (named === undefined) return undefined
-      idle = pictureOf(named)
+      idle = ICONS[named]
       break
     case "credential":
       idle = KeyRound
@@ -683,28 +678,6 @@ function iconOf(
     default: {
       const unhandled: never = status
       throw new Error(`The frame has no icon for the status ${JSON.stringify(unhandled)}.`)
-    }
-  }
-}
-
-/** Each picture a task's block may name (`TaskBlock.icon`), as today's blocks draw it. */
-function pictureOf(icon: TaskIcon): LucideIcon {
-  switch (icon) {
-    case "terminal":
-      return SquareTerminal
-    case "question":
-      return CircleQuestionMark
-    case "branch":
-      return GitBranch
-    case "pull-request":
-      return GitPullRequest
-    case "flag":
-      return Flag
-    case "package":
-      return PackageCheck
-    default: {
-      const unhandled: never = icon
-      throw new Error(`The frame has no picture ${String(unhandled)}.`)
     }
   }
 }

@@ -27,13 +27,13 @@ import {
   MachineEffect,
   RunbookPath,
   ShowCondition,
-  TaskIcon,
   TaskLabels,
   TaskMessages,
 } from "@runbooks/blocks-core/contract"
 import {
   ElementTypes,
   FieldValue,
+  IconName,
   LengthRule,
   PlainRule,
   Section,
@@ -83,7 +83,7 @@ export { describeShowCondition } from "../document/showCondition.ts"
  */
 export { fieldLabel, requiredError } from "./label.ts"
 
-/** The icons a field's tabs name (`FieldView`'s `tabs`), which the window maps to its own. */
+/** The icons a task's picture, a sign-in method's tab and a field's tabs name, which the window maps to lucide's. */
 export type { IconName } from "@runbooks/blocks-core/form"
 
 /**
@@ -1749,7 +1749,7 @@ const placedBlock = {
    * misconfigured one's too, as what is wrong is its props, not its block.
    * Absent for every other block.
    */
-  icon: Schema.optionalKey(TaskIcon),
+  icon: Schema.optionalKey(IconName),
   /** Where the block is written in the runbook. */
   span: Span,
   /**
@@ -1777,7 +1777,7 @@ const placedProblem = (block: {
   readonly class: BlockClass
   readonly id?: BlockId
   readonly idAsWritten?: string
-  readonly icon?: TaskIcon
+  readonly icon?: IconName
   readonly page?: Page
 }) =>
   block.idAsWritten !== undefined && (block.id === undefined || block.idAsWritten === block.id)
@@ -1869,7 +1869,7 @@ export const DocumentBlock = Schema.Union([
         readonly class: BlockClass
         readonly id?: BlockId
         readonly idAsWritten?: string
-        readonly icon?: TaskIcon
+        readonly icon?: IconName
         readonly step: boolean
         readonly nestedIn?: number
         readonly props?: Schema.Json

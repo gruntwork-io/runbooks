@@ -755,7 +755,11 @@ describe("a block's frame, as the engine has the block", () => {
       const box = globalThis.document.createElement("div")
       box.innerHTML = page(
         followingViews(...(status === undefined ? [] : [view("setup", status, { class: kind })])),
-        placed({ id: "setup", class: kind, ...(kind === "task" ? { icon: "terminal" } : {}) }),
+        placed({
+          id: "setup",
+          class: kind,
+          ...(kind === "task" ? { icon: "square-terminal" } : {}),
+        }),
       )
       const frame = box.querySelector("section")
       const icon = frame?.querySelector(":scope > header > svg")
@@ -868,7 +872,7 @@ describe("a block's frame, as the engine has the block", () => {
       box.innerHTML = page(followingViews(view(block.id ?? "", status, fields)), block)
       return box.querySelector("section > .block-foot")
     }
-    const script = placed({ id: "greet", effects: ["process"], icon: "terminal" })
+    const script = placed({ id: "greet", effects: ["process"], icon: "square-terminal" })
     const ready = foot(script, { _tag: "Idle" })
     expect(ready?.parentElement?.lastElementChild).toBe(ready ?? null)
     expect(ready?.querySelector(".block-logs-bar button")?.textContent).toBe("View Logs")

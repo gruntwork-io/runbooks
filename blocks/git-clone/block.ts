@@ -411,7 +411,7 @@ export const gitClone = defineTask({
   runbookFiles: () => [],
   provides: ["run", "repository"],
   effects: ["process", "network", "repository"],
-  icon: "branch",
+  icon: "git-branch",
   outputs: () => OUTPUTS,
   fields: (p) => Effect.succeed(formOf(p)),
   paths: (_p, values) => ({ clone: folderOf(values) }),

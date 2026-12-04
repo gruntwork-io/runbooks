@@ -260,7 +260,7 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
   /** An alias of Tells, which has its messages. */
   Teller: { name: "Teller", since: "0.1.0", of: "Tells", locked: { shell: "sh" } },
   /** A task with a picture of its own, as Command's terminal. */
-  Pictured: defineTask({ ...TOY_REGISTRY.Run, name: "Pictured", icon: "terminal" }),
+  Pictured: defineTask({ ...TOY_REGISTRY.Run, name: "Pictured", icon: "square-terminal" }),
   /** An alias of Pictured, which has its picture. */
   PicturedAlias: { name: "PicturedAlias", since: "0.1.0", of: "Pictured", locked: { shell: "sh" } },
   /** A task whose run finishes the session, as Finish's does. */
@@ -1665,9 +1665,9 @@ describe("the session's document", () => {
         const { blocks } = yield* person.GetDocument({ session: (yield* opened(person)).session })
         expect(blocks.map((block) => [block.tag, block._tag, block.icon])).toEqual([
           ["Form", "Configured", undefined],
-          ["Pictured", "Configured", "terminal"],
-          ["PicturedAlias", "Configured", "terminal"],
-          ["Pictured", "Misconfigured", "terminal"],
+          ["Pictured", "Configured", "square-terminal"],
+          ["PicturedAlias", "Configured", "square-terminal"],
+          ["Pictured", "Misconfigured", "square-terminal"],
           ["Probe", "Configured", undefined],
         ])
       }),
