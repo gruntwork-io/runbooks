@@ -824,6 +824,9 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
 /** A block's record as a document just opened makes it: its form, if it has one, as it starts. */
 const NEW: Before = { _tag: "New" }
 
+/** Each field of a block's record, by its name (`storeSizes`). */
+const RECORD_FIELDS = Object.keys(reloadedRecord(NEW, undefined))
+
 const sameStatus = Schema.toEquivalence(BlockStatus)
 const sameShown = Schema.toEquivalence(ShownView)
 const decodeRunId = Schema.decodeSync(RunId)
@@ -2016,12 +2019,15 @@ export interface SessionWork {
   readonly read: () => void
   /**
    * Once each reload is taken: how many blocks the document has, and how
-   * many entries each store of per-block state holds, by its name. A test
-   * reads it to bound what a session holds across reloads, which no view
-   * shows.
+   * many entries each store of per-block state holds, by its name, as the
+   * reload started (`before`) and once it is taken (`stores`). A test reads
+   * it to bound what a session holds across reloads, which no view shows,
+   * and to see that each store it bounds held something for the reload to
+   * clear.
    */
   readonly reloaded: (held: {
     readonly blocks: number
+    readonly before: Readonly<Record<string, number>>
     readonly stores: Readonly<Record<string, number>>
   }) => void
 }
@@ -5300,13 +5306,30 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     }
   }
 
-  /** How many entries each store of per-block state holds (`SessionWork.reloaded`). */
-  const storeSizes = (): Readonly<Record<string, number>> => ({
-    records: records.size,
-    ...credentials.storeSizes(),
-    savedBlocks: saved.blocks.size,
-    startingOver: startingOver.size,
-  })
+  /**
+   * How many entries each store of per-block state holds
+   * (`SessionWork.reloaded`): the records, and how many of them hold each
+   * field (`records.<field>`; a field's renders once it has one); the
+   * credential blocks' stores; what is saved of each block; the blocks
+   * starting over; what the watcher last read at each path; and the
+   * removed blocks whose saved states wait to be deleted.
+   */
+  const storeSizes = (): Readonly<Record<string, number>> => {
+    const held: Record<string, number> = { records: records.size }
+    for (const field of RECORD_FIELDS) held[`records.${field}`] = 0
+    for (const blockRecord of records.values())
+      for (const [field, value] of Object.entries(blockRecord))
+        if (value !== undefined && !(value instanceof Map && value.size === 0))
+          held[`records.${field}`] = (held[`records.${field}`] ?? 0) + 1
+    return {
+      ...held,
+      ...credentials.storeSizes(),
+      savedBlocks: saved.blocks.size,
+      startingOver: startingOver.size,
+      disk: disk.size,
+      removedSaved: removedSaved.size,
+    }
+  }
 
   /**
    * Takes `next` as the session's document, as `DocumentChanged` says. The
@@ -5339,6 +5362,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           return { _tag: "Unchanged" } as const
         const [first, ...rest] = runningIds()
         if (first !== undefined) return { _tag: "Running", blocks: [first, ...rest] } as const
+        const sizesBefore = storeSizes()
 
         const read = yield* readBlocks(next.document, next.texts)
         const nextSlots = slotsOf(read.document)
@@ -5467,7 +5491,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         reloading = false
         // Starts each credential block that starts over and nothing blocks.
         yield* update(() => undefined)
-        tally.reloaded({ blocks: document.blocks.length, stores: storeSizes() })
+        tally.reloaded({
+          blocks: document.blocks.length,
+          before: sizesBefore,
+          stores: storeSizes(),
+        })
         return { _tag: "Reloaded" } as const
       }),
     )
