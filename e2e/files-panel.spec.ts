@@ -559,6 +559,14 @@ test("the divider between the runbook and the panel drags, keeps its place acros
   launch,
 }) => {
   let { app, page } = await open(launch)
+  // Hidden, the panel's show button stands beside the runbook's card, at
+  // its top, as today's did, not at the window's edge.
+  const card = await page.locator(".runbook").boundingBox()
+  const show = await page.getByRole("button", { name: "Show generated files" }).boundingBox()
+  if (!card || !show) throw new Error("The runbook's card or the show button isn't on screen")
+  expect(show.x - (card.x + card.width)).toBeGreaterThan(4)
+  expect(show.x - (card.x + card.width)).toBeLessThan(24)
+  expect(Math.abs(show.y - card.y)).toBeLessThan(2)
   await showFiles(page)
   const defaultX = await dividerX(page)
   // The divider takes the layout its stripe's 6px: the panel starts there.
