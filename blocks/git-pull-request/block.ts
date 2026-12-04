@@ -246,7 +246,6 @@ export const gitPullRequest = defineTask({
     const { title } = formNoun(p.provider)
     return { run: `Create ${title}`, running: `Creating ${title}...` }
   },
-  plugins: [],
   cosmetic: ["title"],
 })
 

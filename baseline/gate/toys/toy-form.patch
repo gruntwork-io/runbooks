@@ -9,10 +9,10 @@ index 23ef02835..fd117e3c7 100644
 +export { toyForm as ToyForm } from "./toy-form/block.ts"
 diff --git a/blocks/toy-form/block.ts b/blocks/toy-form/block.ts
 new file mode 100644
-index 000000000..6a43a6217
+index 000000000..27d37ca5c
 --- /dev/null
 +++ b/blocks/toy-form/block.ts
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,47 @@
 +/**
 + * ToyForm: the baseline gate's form block (baseline/gate/toyBlock.ts),
 + * added in this folder and its registry line, then taken out again, to
@@ -59,7 +59,6 @@ index 000000000..6a43a6217
 +      ],
 +      sections: [],
 +    }),
-+  plugins: [],
 +})
 diff --git a/blocks/toy-form/docs.mdx b/blocks/toy-form/docs.mdx
 new file mode 100644

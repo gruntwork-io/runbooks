@@ -256,7 +256,6 @@ function givenFor(block: Holding, p: unknown, files: ReadonlyMap<string, string>
         ...common,
         fields: Effect.runSyncExit(block.fields(p, files)),
         folders: block.folders?.(p),
-        step: block.step?.(p),
         viewValues: block.viewValues?.(p),
       }
     case "task":
@@ -267,7 +266,6 @@ function givenFor(block: Holding, p: unknown, files: ReadonlyMap<string, string>
         scripts: block.scripts?.(p),
         timeLimit: block.timeLimit?.(p),
         exclusive: block.exclusive?.(p),
-        step: block.step?.(p),
         preview: block.preview?.(p),
         labels: labelsOf(block, p, new Map()),
         instruction: block.instruction(p, { values: new Map(), outputs: new Map(), files }),

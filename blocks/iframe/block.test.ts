@@ -296,7 +296,6 @@ describe("Iframe", () => {
       region: { field: "region" },
       zone: { field: "zone" },
     })
-    expect(iframeForm.step).toBeUndefined()
     // The chooser takes `[]` to the page, and the form's schema holds to it too.
     expect(() =>
       Schema.decodeUnknownSync(iframeForm.props)({ src: "./assets/p.html", outputs: [] }),

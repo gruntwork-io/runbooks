@@ -34,8 +34,8 @@ import { ExpectedStatus } from "./contract.ts"
 
 /**
  * A block's kind, for a test: its class, unless it is external. A block that
- * declares the `push` effect, or uses a plugin at a level beyond `read`, is
- * external: a test cannot reach what it changes, so it never runs it.
+ * declares the `push` effect is external: a test cannot reach what it
+ * changes, so it never runs it.
  */
 export const StepKind = Schema.Literals(["display", "form", "task", "credential", "external"])
 export type StepKind = typeof StepKind.Type
@@ -43,13 +43,7 @@ export type StepKind = typeof StepKind.Type
 /** Why a block is external: what it declares that a test cannot undo. Undefined for one that is not. */
 export function externalBecause(block: AnyBlock): string | undefined {
   const effects: ReadonlyArray<MachineEffect> = block.effects
-  if (effects.includes("push")) return "declares push"
-  if (!("plugins" in block)) return undefined
-  for (const use of block.plugins) {
-    const level = use.levels.find((l) => l !== "read")
-    if (level !== undefined) return `uses the plugin ${use.plugin} to ${level}`
-  }
-  return undefined
+  return effects.includes("push") ? "declares push" : undefined
 }
 
 export const kindOf = (block: AnyBlock): StepKind =>

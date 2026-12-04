@@ -570,7 +570,6 @@ const mintKey = defineTask({
       ? Stream.make({ _tag: "Output", key: "GOOGLE_CREDENTIALS", value: KEY } as const)
       : endWithExitCode(p.exitCode),
   instruction: () => [],
-  plugins: [],
 })
 
 /** The names a run of it gets that a Google tool reads, the project it gets, and whether its key is the fake's. */
@@ -611,7 +610,6 @@ const probe = defineTask({
       },
     ] as const),
   instruction: () => [],
-  plugins: [],
 })
 
 /** Outputs as a view shows them: none here is sensitive. */

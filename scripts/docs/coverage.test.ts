@@ -25,7 +25,6 @@ const deploy = defineTask({
   outputs: () => ({}),
   run: () => Stream.empty,
   instruction: () => [],
-  plugins: [],
 })
 
 const ship = { name: "Ship", since: "0.1.0", of: "Deploy", locked: { script: "ship.sh" } }

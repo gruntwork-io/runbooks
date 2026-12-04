@@ -9,10 +9,10 @@ index 23ef02835..203d9327b 100644
 +export { toyFollow as ToyFollow } from "./toy-follow/block.ts"
 diff --git a/blocks/toy-follow/block.ts b/blocks/toy-follow/block.ts
 new file mode 100644
-index 000000000..9cced6466
+index 000000000..c8d37a729
 --- /dev/null
 +++ b/blocks/toy-follow/block.ts
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,47 @@
 +/**
 + * ToyFollow: the baseline gate's task that names another block
 + * (baseline/gate/toyBlock.ts), added in this folder and its registry line,
@@ -59,7 +59,6 @@ index 000000000..9cced6466
 +      markdown: `Once ${inlineCode(p.after)} is done, say ${inlineCode(p.greeting)}.`,
 +    },
 +  ],
-+  plugins: [],
 +})
 diff --git a/blocks/toy-follow/docs.mdx b/blocks/toy-follow/docs.mdx
 new file mode 100644
