@@ -10,13 +10,20 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { Effect, Schema, Stream } from "effect"
+import * as blocks from "@runbooks/blocks"
+import { BlockId, defineTask, type OutputDecls } from "@runbooks/blocks-core/contract"
+import type { Entry, Registry } from "@runbooks/blocks-core/registry"
+import { appVersion } from "@runbooks/cli/appVersion"
+import { parseTestFile } from "@runbooks/cli/testFile"
+import { parseRunbook } from "@runbooks/core/document/parse"
 import type { Verdict } from "./fixtures.ts"
 import {
   addToy,
   cliPassed,
   fixturesIn,
+  folderOf,
   linesOutside,
-  NO_TOY,
   passedIn,
   putToyIn,
   putToysIn,
@@ -25,10 +32,12 @@ import {
   registryLines,
   registryLinesOf,
   takeOutToy,
+  type Toy,
   toyAt,
+  toyBlockIn,
+  type ToyFixture,
   type ToyBlock,
   toyIn,
-  toyOf,
   TOYS_FOLDER,
   toysIn,
   uncovered,
@@ -112,13 +121,6 @@ describe("each toy block", () => {
   })
 })
 
-describe("the toy blocks", () => {
-  it("are of each block class the contract has, but those NO_TOY names with why, and one is a task that names another block and gives outputs", () => {
-    expect(uncovered(TOYS)).toEqual([])
-    expect(Object.values(NO_TOY).filter((why) => why.trim() === "")).toEqual([])
-  })
-})
-
 describe("what the toys leave unproven", () => {
   const toy = (overrides: Partial<ToyBlock>): ToyBlock => ({
     folder: "blocks/toy/",
@@ -126,102 +128,176 @@ describe("what the toys leave unproven", () => {
     class: "task",
     namesABlock: false,
     givesOutputs: true,
+    blocked: false,
     ...overrides,
   })
   const ofEachClass = [
     toy({ class: "display", givesOutputs: false }),
     toy({ class: "form" }),
     toy({ class: "credential" }),
-    toy({ namesABlock: true }),
+    toy({ namesABlock: true, blocked: true }),
   ]
+  const missing =
+    "a task that names another block and gives outputs, which a step of its fixture expects blocked"
 
-  it("is nothing when there is a toy of each class, and a task that names a block and gives outputs", () => {
-    expect(uncovered(ofEachClass, {})).toEqual([])
+  it("is nothing when there is a toy of each class, and a task that names a block, gives outputs and is expected blocked", () => {
+    expect(uncovered(ofEachClass)).toEqual([])
   })
 
-  it("names each class with no toy, and no class NO_TOY names", () => {
+  it("names each class with no toy: no class may go without one", () => {
     const tasks = ofEachClass.filter(({ class: of }) => of === "task")
-    expect(uncovered(tasks, {})).toEqual(["display", "form", "credential"])
-    expect(uncovered(tasks, { form: "why" })).toEqual(["display", "credential"])
+    expect(uncovered(tasks)).toEqual(["display", "form", "credential"])
   })
 
-  it("asks for a task that both names a block and gives outputs, not a block of another class that does", () => {
-    const missing = "a task that names another block and gives outputs"
+  it("asks for a task that names a block, gives outputs and is expected blocked, not one that lacks any of the three, nor a block of another class that has them", () => {
     const others = ofEachClass.filter(({ class: of }) => of !== "task")
-    expect(uncovered([...others, toy({ namesABlock: true, givesOutputs: false })], {})).toEqual([
-      missing,
+    for (const lacking of [
+      { namesABlock: false },
+      { givesOutputs: false },
+      { blocked: false },
+    ] satisfies ReadonlyArray<Partial<ToyBlock>>)
+      expect(uncovered([...others, toy({ namesABlock: true, blocked: true, ...lacking })])).toEqual(
+        [missing],
+      )
+    expect(
+      uncovered([...others, toy({}), toy({ class: "form", namesABlock: true, blocked: true })]),
+    ).toEqual([missing])
+  })
+})
+
+describe("a toy's block, read from the registry with the toys in", () => {
+  /**
+   * A stand-in for a toy: a task that waits for the block its `after`
+   * names, and gives the output `said` when `loud` is set.
+   */
+  const shout = defineTask({
+    name: "Shout",
+    since: "0.1.0",
+    class: "task",
+    props: Schema.Struct({ after: BlockId, loud: Schema.optionalKey(Schema.Boolean) }),
+    children: { kind: "none" },
+    references: { after: "run" },
+    runbookFiles: () => [],
+    provides: ["run"],
+    effects: [],
+    outputs: (p): OutputDecls<string> => (p.loud === true ? { said: { sensitive: false } } : {}),
+    run: () => Stream.empty,
+    instruction: () => [],
+  })
+  const registry: Registry = { ...blocks, Shout: shout }
+  const SHOUT: Toy = {
+    patch: "baseline/gate/toys/shout.patch",
+    folder: "blocks/shout/",
+    lines: [{ file: "blocks/index.ts", line: 'export { shout as Shout } from "./shout/block.ts"' }],
+  }
+
+  /** The fixture of `runbook` and `tests`, the test file's text, parsed with `with`. */
+  function fixtureOf(
+    runbook: string,
+    tests: string,
+    withRegistry: Registry = registry,
+  ): ToyFixture {
+    const parsed = parseRunbook(runbook, withRegistry, {
+      file: "runbook.mdx",
+      appVersion: appVersion(),
+    })
+    if (parsed._tag !== "Parsed")
+      throw new Error(`The fixture does not parse: ${parsed.errors[0].message}`)
+    const testFile = Effect.runSync(parseTestFile("runbook_test.yml", tests))
+    return { document: parsed.document, testFile }
+  }
+  const RUNBOOK = [
+    '<Command id="first" command="echo first" />',
+    "",
+    '<Shout id="second" after="first" loud />',
+    "",
+  ].join("\n")
+  const stepsOf = (steps: ReadonlyArray<string>) =>
+    ["tests:", "  - name: waits", "    steps:", ...steps.map((step) => `      - ${step}`), ""].join(
+      "\n",
+    )
+  const WAITS = stepsOf([
+    "block: second\n        expect: blocked",
+    "block: first\n        expect: success",
+    "block: second\n        expect: success",
+  ])
+
+  it("is the block its line in blocks/index.ts names, as the registry has it, with what its fixtures show: it names a block, gives outputs, and a step expects it blocked", () => {
+    expect(toyBlockIn(registry, SHOUT, [fixtureOf(RUNBOOK, WAITS)])).toEqual({
+      folder: "blocks/shout/",
+      tag: "Shout",
+      class: "task",
+      namesABlock: true,
+      givesOutputs: true,
+      blocked: true,
+    })
+  })
+
+  it("takes its class and what it names from the registry's block, not from its patch", () => {
+    const form = { ...shout, class: "form", references: {} } as unknown as Entry
+    const asForm: Registry = { ...blocks, Shout: form }
+    expect(toyBlockIn(asForm, SHOUT, [fixtureOf(RUNBOOK, WAITS)])).toMatchObject({
+      class: "form",
+      namesABlock: false,
+    })
+  })
+
+  it("gives no outputs when no block of it in its fixtures does, and is not blocked when no step expects one of them blocked", () => {
+    const quiet = RUNBOOK.replace(" loud ", " ")
+    const ran = stepsOf([
+      "block: first\n        expect: success",
+      "block: second\n        expect: success",
     ])
-    expect(uncovered([...others, toy({ namesABlock: false })], {})).toEqual([missing])
-    expect(uncovered([...others, toy({}), toy({ class: "form", namesABlock: true })], {})).toEqual([
-      missing,
-    ])
+    const firstBlocked = stepsOf(["block: first\n        expect: blocked"])
+    expect(toyBlockIn(registry, SHOUT, [fixtureOf(quiet, ran)])).toMatchObject({
+      givesOutputs: false,
+      blocked: false,
+    })
+    expect(toyBlockIn(registry, SHOUT, [fixtureOf(RUNBOOK, firstBlocked)])).toMatchObject({
+      blocked: false,
+    })
+    expect(
+      toyBlockIn(registry, SHOUT, [fixtureOf(quiet, ran), fixtureOf(RUNBOOK, WAITS)]),
+    ).toMatchObject({ givesOutputs: true, blocked: true })
+  })
+
+  it("says why, naming its folder, when its patch adds no line of its block to blocks/index.ts, or the registry has no block of that tag", () => {
+    const views = SHOUT.lines.map((line) => ({ ...line, file: "blocks/views.ts" }))
+    expect(toyBlockIn(registry, { ...SHOUT, lines: views }, [])).toBe(
+      "blocks/shout/: its patch adds 0 lines to blocks/index.ts that export its folder's block.ts; a toy adds 1",
+    )
+    expect(toyBlockIn(blocks, SHOUT, [])).toBe(
+      "blocks/shout/: the registry has no block Shout. Are the toys in the tree? `bun baseline/gate/toyBlock.ts run` puts them in first.",
+    )
   })
 })
 
 describe("a toy's patch, read", () => {
-  /** A patch that adds blocks/<folder>/block.ts with `body` for its lines. */
-  const patchOf = (folder: string, body: ReadonlyArray<string>): string =>
-    [
-      `diff --git a/blocks/${folder}/block.ts b/blocks/${folder}/block.ts`,
-      "new file mode 100644",
-      "--- /dev/null",
-      `+++ b/blocks/${folder}/block.ts`,
-      `@@ -0,0 +1,${body.length} @@`,
-      ...body.map((line) => `+${line}`),
-      "",
-    ].join("\n")
+  /** A patch that adds each of `files`, one line each. */
+  const patchOf = (files: ReadonlyArray<string>): string =>
+    files
+      .flatMap((file) => [
+        `diff --git a/${file} b/${file}`,
+        "new file mode 100644",
+        "--- /dev/null",
+        `+++ b/${file}`,
+        "@@ -0,0 +1 @@",
+        "+export {}",
+      ])
+      .join("\n")
 
-  it("is Toy, a task that names no block, for toy.patch", () => {
-    expect(toyOf(readFileSync(PATCH, "utf8"))).toEqual({
-      folder: "blocks/toy/",
-      tag: "Toy",
-      class: "task",
-      namesABlock: false,
-      givesOutputs: true,
-    })
-  })
-
-  it("reads a block's tag, class, references and outputs from their lines", () => {
-    const body = [
-      "const Props = Schema.Struct({",
-      "  field: Schema.NonEmptyString,",
-      "})",
-      "export const reader = defineForm({",
-      '  name: "Reader",',
-      '  class: "form",',
-      '  references: { from: "run" },',
-      "  outputs: (p) => ({ value: { field: p.field } }),",
-      "})",
-    ]
-    expect(toyOf(patchOf("reader", body))).toEqual({
-      folder: "blocks/reader/",
-      tag: "Reader",
-      class: "form",
-      namesABlock: true,
-      givesOutputs: true,
-    })
-    const display = body.filter((line) => !line.startsWith("  outputs:"))
-    expect(
-      toyOf(
-        patchOf(
-          "reader",
-          display.map((line) => line.replace('"form"', '"display"')),
-        ),
-      ),
-    ).toMatchObject({
-      class: "display",
-      givesOutputs: false,
-    })
-  })
-
-  it("refuses a patch with no block.ts, a block.ts without its class, or a class the contract lacks", () => {
-    expect(() => toyOf("")).toThrow("this one adds 0")
-    expect(() => toyOf(patchOf("bare", ['  name: "Bare",', "  references: {},"]))).toThrow(
-      "no line `  class: ...,`",
+  it("is the folder of the one blocks/<name>/block.ts it adds", () => {
+    expect(folderOf(readFileSync(PATCH, "utf8"))).toBe("blocks/toy/")
+    expect(folderOf(patchOf(["blocks/shout/docs.mdx", "blocks/shout/block.ts"]))).toBe(
+      "blocks/shout/",
     )
-    expect(() =>
-      toyOf(patchOf("odd", ['  name: "Odd",', '  class: "widget",', "  references: {},"])),
-    ).toThrow("not a block class")
+  })
+
+  it("refuses a patch that adds no block.ts, or more than one", () => {
+    expect(() => folderOf(patchOf(["blocks/shout/docs.mdx"]))).toThrow("this one adds 0")
+    expect(() => folderOf(patchOf(["blocks/a/block.ts", "blocks/b/block.ts"]))).toThrow(
+      "this one adds 2",
+    )
   })
 })
 
