@@ -728,6 +728,14 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("shows an agent a folder already there relative to the session's working folder, beside its path, in get_block's answer", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const answer = JSON.stringify(tools.find((tool) => tool.name === "get_block")?.outputSchema)
+      expect(answer).toContain('"inWorkingFolder"')
+    })
+  })
+
   it("shows an agent a level that takes a typed target, in get_block and act_on_block's description, and takes only an id it lists from it", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const { tools } = await mcp.listTools()

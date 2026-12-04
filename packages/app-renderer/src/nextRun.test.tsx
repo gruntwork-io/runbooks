@@ -620,7 +620,11 @@ describe("a Run of the next run its frame drew", () => {
               { _tag: "Done", outcome: "success" },
               {
                 actions: ["run", "cancel", "reset"],
-                existingFolder: { path: "/work/s/infra", origin: "person" },
+                existingFolder: {
+                  path: "/work/s/infra",
+                  inWorkingFolder: "infra",
+                  origin: "person",
+                },
               },
             ),
           ],

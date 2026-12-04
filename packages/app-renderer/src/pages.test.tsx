@@ -542,7 +542,12 @@ describe("a runbook's pages", () => {
     const question = (origin: "person" | "agent") =>
       new Map([
         ...IDLE,
-        ["second", viewOf("second", { existingFolder: { path: "/work/s/infra", origin } })],
+        [
+          "second",
+          viewOf("second", {
+            existingFolder: { path: "/work/s/infra", inWorkingFolder: "infra", origin },
+          }),
+        ],
       ])
     const back = () =>
       userEvent.setup().click(screen.getByRole("button", { name: "Previous part: One" }))

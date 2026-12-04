@@ -3005,11 +3005,20 @@ describe("a task's next run, which a window draws before Run", () => {
     // The question says who asked for the run that met the folder.
     const question = Schema.toCodecJson(ExistingFolder)
     for (const origin of ["person", "agent"] as const)
-      expect(Schema.decodeUnknownSync(question)({ path: "/work/s/infra", origin })).toEqual({
+      expect(
+        Schema.decodeUnknownSync(question)({
+          path: "/work/s/infra",
+          inWorkingFolder: "infra",
+          origin,
+        }),
+      ).toEqual({
         path: "/work/s/infra",
+        inWorkingFolder: "infra",
         origin,
       })
-    expect(() => Schema.decodeUnknownSync(question)({ path: "/work/s/infra" })).toThrow(/origin/)
+    expect(() =>
+      Schema.decodeUnknownSync(question)({ path: "/work/s/infra", inWorkingFolder: "infra" }),
+    ).toThrow(/origin/)
 
     const result = Schema.toCodecJson(RunResult)
     const asked: RunResult = { _tag: "ExistingFolder", path: "/work/s/infra" }
