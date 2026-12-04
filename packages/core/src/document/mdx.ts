@@ -8,7 +8,7 @@ import type { Node as EstreeNode, Program } from "estree"
 import remarkGfm from "remark-gfm"
 import remarkMdx from "remark-mdx"
 import remarkParse from "remark-parse"
-import { unified } from "unified"
+import { type Processor, unified } from "unified"
 import type { Position } from "./configError.ts"
 
 /** The fields of the MDX mdast nodes the parser reads (mdast, mdast-util-mdx-jsx, mdast-util-mdx-expression). */
@@ -49,18 +49,23 @@ export interface SyntaxProblem {
   readonly at: Position
 }
 
-/** The tree of `source`, or why it does not parse. */
+/**
+ * The tree of `source`; or its first part, in document order, more than
+ * `MAX_NESTING` levels deep; or why it does not parse.
+ */
 export function parseMdx(
   source: string,
-): { readonly tree: MdxNode } | { readonly problem: SyntaxProblem } {
+):
+  | { readonly tree: MdxNode }
+  | { readonly tooDeep: MdxNode }
+  | { readonly problem: SyntaxProblem } {
   try {
     return { tree: processor.parse(source) as MdxNode }
   } catch (error) {
+    if (error instanceof TooDeep) return { tooDeep: error.node }
     return { problem: syntaxProblem(error) }
   }
 }
-
-const processor = unified().use(remarkParse).use(remarkMdx).use(remarkGfm)
 
 /**
  * How many levels deep a runbook's tree may go below its root: each block,
@@ -73,12 +78,56 @@ const processor = unified().use(remarkParse).use(remarkMdx).use(remarkGfm)
  */
 export const MAX_NESTING = 100
 
+/** Thrown out of a parse by `refuseTooDeep`, with the first part of the tree too deep. */
+export class TooDeep extends Error {
+  readonly node: MdxNode
+
+  constructor(node: MdxNode) {
+    super(`Nested more than ${MAX_NESTING} levels deep.`)
+    this.node = node
+  }
+}
+
+/**
+ * A unified plugin: once the markdown parser has built the tree, it throws
+ * `TooDeep` from the parse if any part is more than `MAX_NESTING` levels
+ * deep. Its transform goes before every other plugin's, whatever order they
+ * are used in: remark-gfm's walks the tree with a stack frame and a copy of
+ * the path to it a level, so a tree tens of thousands deep takes gigabytes
+ * and then runs it out of stack. That transform can then put a level more
+ * around a URL the parser left as text, such as one written with a
+ * character reference.
+ */
+export function refuseTooDeep(this: Processor): void {
+  const extensions = (this.data().fromMarkdownExtensions ??= [])
+  extensions.unshift({
+    transforms: [
+      (tree) => {
+        const node = nestedTooDeep(tree as MdxNode)
+        if (node !== undefined) throw new TooDeep(node)
+      },
+    ],
+  })
+}
+
+/**
+ * Frozen here, so its plugins attach as the module loads: left to the first
+ * parse, a parse that runs out of stack while they attach leaves the
+ * processor without a parser for every later call.
+ */
+const processor = unified()
+  .use(remarkParse)
+  .use(remarkMdx)
+  .use(remarkGfm)
+  .use(refuseTooDeep)
+  .freeze()
+
 /**
  * The first part of `tree`, in document order, more than `MAX_NESTING`
  * levels below it, or undefined when none is. It keeps its own stack, so no
  * tree is too deep for it.
  */
-export function nestedTooDeep(tree: MdxNode): MdxNode | undefined {
+function nestedTooDeep(tree: MdxNode): MdxNode | undefined {
   const pending: Array<readonly [MdxNode, number]> = [[tree, 0]]
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
     const [node, depth] = next

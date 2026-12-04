@@ -17,6 +17,10 @@ import {
   testCredentialProviders,
 } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { makeTestFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
+import {
+  type MemorySessionDatabase,
+  memorySessionDatabase,
+} from "@runbooks/core/test-utils/TestSessionDatabase"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
@@ -225,7 +229,7 @@ const refusingProvider = (): ScriptedProvider => ({
   env: Effect.succeed({ values: [], expiresAt: Option.none() }),
 })
 
-const served = (settings: SettingsChange) =>
+const served = (settings: SettingsChange, database = memorySessionDatabase()) =>
   serveEngine({
     registry: REGISTRY,
     appVersion: "0.31.0",
@@ -237,7 +241,7 @@ const served = (settings: SettingsChange) =>
     Layer.provideMerge(makeTestBoilerplate()),
     Layer.provideMerge(makeTestGitClient()),
     Layer.provide(testCredentialProviders({ git: gitProvider, cloud: refusingProvider }, [])),
-    Layer.provide(testSessionStore()),
+    Layer.provide(testSessionStore({ database })),
     Layer.provide(
       makeTestFileSystem({
         [RUNBOOK]: RUNBOOK_TEXT,
@@ -263,12 +267,14 @@ interface Harness {
 
 /**
  * Runs `use` with an MCP client of the tools over an agent's engine client,
- * served beside a window unless `where` says otherwise, and a person's client.
+ * served beside a window unless `where` says otherwise, and a person's client,
+ * the sessions saved in `database`.
  */
 const withTools = (
   settings: SettingsChange,
   use: (harness: Harness) => Promise<void>,
   where: ToolsServed = "window",
+  database?: MemorySessionDatabase,
 ) =>
   Effect.runPromise(
     Effect.gen(function* () {
@@ -284,7 +290,7 @@ const withTools = (
       yield* Effect.tryPromise(() =>
         use({ mcp, person: (command) => Effect.runPromise(command(person)) }),
       )
-    }).pipe(Effect.scoped, Effect.provide(served(settings))),
+    }).pipe(Effect.scoped, Effect.provide(served(settings, database))),
   )
 
 /** Opens the runbook as the person and trusts it: what the CLI does with the runbooks it is given. */
@@ -647,6 +653,34 @@ describe("the MCP tools", () => {
         }),
       ])
     })
+  })
+
+  it("says, through each tool's schema, that the session is not being saved, and why: get_session's `notSaved` and read_events' NotSavedChanged", async () => {
+    const database = memorySessionDatabase()
+    await withTools(
+      AGENTS,
+      async ({ mcp, person }) => {
+        const session = await person(openTrusted)
+        database.failing.add("putEvent")
+        await person((client) =>
+          client.SetValues({ session, block: blockId("config"), values: { region: "eu-west-1" } }),
+        )
+        const view = await call(mcp, "get_session", { session })
+        expect(view.isError).toBe(false)
+        const notSaved = view.structured?.result.notSaved
+        expect(notSaved).toEqual({
+          message: expect.stringContaining("The session store could not putEvent: disk error"),
+        })
+        const read = await call(mcp, "read_events", { session, limit: 1000 })
+        expect(
+          read.structured?.result.events
+            .map((envelope: { event: { _tag: string } }) => envelope.event)
+            .filter((event: { _tag: string }) => event._tag === "NotSavedChanged"),
+        ).toEqual([{ _tag: "NotSavedChanged", notSaved }])
+      },
+      "window",
+      database,
+    )
   })
 
   it("shows an agent a level that takes a typed target, in get_block and act_on_block's description, and takes only an id it lists from it", async () => {
