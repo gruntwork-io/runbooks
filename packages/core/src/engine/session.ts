@@ -3116,7 +3116,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     return Object.fromEntries(values)
   }
 
-  /** Each form's fields as the session last logged them, by its block's id, which a reload keeps. */
+  /** Each form's fields as the session last logged them, by its block's id, until a reload drops the block. */
   const fieldsLogged = new Map<BlockId, ReadonlyArray<FieldView>>()
 
   /** Logs the block's form's fields, as a client is shown them. */
@@ -5246,7 +5246,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           // trusted or chose: after the watcher reloads, the hash saved stays
           // the one the person trusted, until they trust the session again.
           saved = { trust: false, blocks: new Map() }
-          for (const block of removed) removedSaved.add(block)
+          for (const block of removed) {
+            removedSaved.add(block)
+            fieldsLogged.delete(block)
+          }
           if (trust._tag === "Trusted")
             trust = { ...trust, chosen: trust.chosen && by === "person" }
           const stopped = credentials.reload(nextCredentialSlots, kept)
