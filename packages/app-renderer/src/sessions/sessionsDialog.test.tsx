@@ -9,6 +9,7 @@ import { installDom } from "../testDom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { Sessions } = await import("./sessionsDialog.tsx")
+const { findTextRanges } = await import("../find/matches.ts")
 const { makeSessionRequests } = await import("./requests.ts")
 const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
@@ -189,6 +190,8 @@ describe("the Sessions dialog", () => {
     ).toEqual(["brave-badgerOpenUsed just now", "quiet-otterFinishedUsed 3 hours ago"])
     expect(row("calm-cedar").textContent).toBe("calm-cedarUsed 2 hours ago")
     expect(row("swift-heron").textContent).toContain("Its runbook is gone, so it can't be opened.")
+    // Find in page leaves the dialog out, as the window's other dialogs.
+    expect(findTextRanges(document.body, "calm-cedar")).toEqual([])
     // The shown one, one an agent has open, and one with no runbook can't be opened from here.
     for (const name of ["brave-badger", "lucky-comet", "swift-heron"])
       expect(row(name)).toHaveProperty("disabled", true)
@@ -258,6 +261,12 @@ describe("the Sessions dialog", () => {
     expect(confirm.textContent).toContain(
       "A script is still running. Switching to calm-cedar stops it.",
     )
+    // Its two answers, and no Close beside them, as today's AlertDialog.
+    expect(
+      within(confirm)
+        .getAllByRole("button")
+        .map((each) => each.textContent),
+    ).toEqual(["Keep running", "Stop and switch"])
     await waitFor(() =>
       expect(document.activeElement).toBe(
         within(confirm).getByRole("button", { name: "Keep running" }),
