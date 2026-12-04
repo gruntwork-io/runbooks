@@ -623,6 +623,30 @@ describe("DirPicker", () => {
     ])
   })
 
+  it("marks each invisible character in the message for a folder that leads outside, as only a reader reads it", async () => {
+    const files = { "/rb/envs/prod/main.tf": "", "/rb/envs/aw\u202Eay/main.tf": "" }
+    // A folder listed as a folder whose real path leaves the root by the time it is walked.
+    const away = (fs: FileSystemShape): FileSystemShape => ({
+      ...fs,
+      isContainedInReal: (at, container) =>
+        at === "/rb/envs/aw\u202Eay" ? Effect.succeed(false) : fs.isContainedInReal(at, container),
+    })
+    const levels = await withSession(
+      '<DirPicker title="Pick the environment folder" id="target" rootDir="envs" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.set("target", "aw\u202Eay")
+          return (yield* s.listed("target", "aw\u202Eay")).levels
+        }),
+      files,
+      { through: away },
+    )
+    expect(levels).toEqual([
+      { _tag: "Listed", folders: ["aw\u202Eay", "prod"] },
+      { _tag: "Outside", message: "envs/aw[U+202E]ay leads outside /rb." },
+    ])
+  })
+
   it("bounds what it lists: the first folders of a level, the names' length, and how many levels", async () => {
     const levelsOf = (files: Readonly<Record<string, string>>, path = "") =>
       withSession(
