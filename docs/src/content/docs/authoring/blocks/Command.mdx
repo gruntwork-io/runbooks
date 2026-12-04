@@ -636,12 +636,13 @@ fi
 
 When a script plans infrastructure changes with Terragrunt or OpenTofu, it can have the block show what the plan will change. Write each plan as JSON to the directory in `$RUNBOOK_PLAN_DIR`, and the block shows a **View Plan** panel above its logs:
 
-- How many resources each unit adds, changes, destroys and replaces, and those numbers for the whole run
-- Each resource that changes, with destroys and replacements first
-- Each changed attribute, before and after. Click a resource to see them.
-- The units with no changes, on one line
+- The whole run's changes in its header, destroys first, such as **2 to destroy · 1 to replace · 3 to change**. A replace counts once here, where OpenTofu's own log counts it as one add and one destroy.
+- A row for each unit with its result and how many resources it creates, updates, replaces and destroys, with a bar on one scale for the whole stack. Units with no changes fold into one line, and a unit that failed, stopped early or was excluded says why.
+- Click a unit to open it under its row: its resources by action, destroys first, with many instances of one resource (`role_assignment` × 24) folded into one entry, and the outputs it changes. Pick a resource to see its change in OpenTofu's plan notation, with `# forces replacement` on what forces a replace and why a resource is destroyed.
+- For a unit that failed, Terragrunt's error. For a unit that stopped early, a link to the unit that failed first.
+- **Show in logs** shows only the unit's lines in **View Logs**. It's there when the logs tag the unit's lines with `[unit]`, as `run --all` does.
 
-![A Command block's View Plan panel: the plan for three units, with a destroy and a replacement first, and the attributes each update changes](../../../../assets/screenshots/blocks/command-view-plan.webp)
+![A Command block's View Plan panel: a stack of units with their results and changes, and one unit open on a resource that must be replaced](../../../../assets/screenshots/blocks/command-view-plan.webp)
 
 For `terragrunt run --all`, pass `--json-out-dir`. Terragrunt then writes a `tfplan.json` for each unit, in a directory named after the unit's path. Add `--report-file` to also show each unit's result, so a unit that failed before it planned shows too:
 
@@ -661,7 +662,7 @@ terragrunt plan -out=tfplan
 terragrunt show -json tfplan > "$RUNBOOK_PLAN_DIR/vpc.json"
 ```
 
-The panel shows the plans however the script exits, so a run where some units failed still shows what the others will change. A value the plan marks sensitive shows as `(sensitive value)`, as does any value that contains one.
+The panel shows the plans however the script exits, so a run where some units failed still shows what the others will change. A value the plan marks sensitive shows as `(sensitive value)`, as does any value that contains one. The panel keeps each value to 300 characters, and says so where it cut one. A replace shows as `±`, since the panel doesn't keep whether OpenTofu destroys or creates first.
 
 ## Viewing logs
 
