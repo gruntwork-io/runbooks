@@ -59,7 +59,7 @@ const progressText = ({ done, total }: Progress) =>
   `${done} of ${total} ${total === 1 ? "step" : "steps"} done`
 
 /**
- * The count, which the title bar shows from 1024px up. Once every step is
+ * The count, which the title bar shows from 1250px up. Once every step is
  * done it is only text; before, it is a button that scrolls to the next
  * step not done: each click to the one after the step the last went to,
  * and from the last back to the first, as today's runbook-issues bar goes

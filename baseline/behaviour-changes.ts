@@ -377,7 +377,7 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     after:
       "As narrow as 1024 pixels: the layouts for a narrower page show only when it is zoomed in",
     unpinned:
-      "No baseline fixture reads the window's size. The old find-in-page, long-paths and runbook-scrollbar specs size the window 900 wide for the layout below 1250px; their counterparts in e2e/ size it 1024 wide, which shows that layout too. e2e/title-bar.spec.ts asserts the least size, and the title bar's narrower layouts zoomed in.",
+      "No baseline fixture reads the window's size. The old find-in-page, long-paths and runbook-scrollbar specs size the window 900 wide for the layout below 1250px; their counterparts in e2e/ size it 1024 wide, which shows that layout too. e2e/title-bar.spec.ts asserts the least size, the title bar's layout below 1250px at it, and its layout below 768px zoomed in.",
   },
 }
 

@@ -679,7 +679,7 @@ describe("the step count and the progress bar", () => {
     const finished = screen.getByTestId("runbook-progress-count")
     expect(finished.hasAttribute("data-finished")).toBe(true)
     expect(finished.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
-    // From 1024px up (`.title-bar-steps`), after the session's folder button.
+    // From 1250px up (`.title-bar-steps`), after the session's folder button.
     expect(finished.parentElement?.className).toBe("title-bar-steps")
     expect(finished.parentElement?.previousElementSibling?.getAttribute("aria-label")).toBe(
       "Copy session directory",

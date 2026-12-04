@@ -593,8 +593,9 @@ function openWindow(devServer: URL | undefined): BrowserWindow {
   const appWindow = new BrowserWindow({
     width: 1280,
     height: 900,
-    // Nothing narrower is supported: the narrow layouts below 1024px
-    // (app-renderer/src/app.css) show only when the page is zoomed in.
+    // Nothing narrower is supported: the layouts for a page narrower than
+    // 1024px, such as the title bar's below 768px (app-renderer/src/app.css),
+    // show only when the page is zoomed in.
     minWidth: 1024,
     minHeight: 600,
     // Hidden until its page's first paint, in the theme's colors

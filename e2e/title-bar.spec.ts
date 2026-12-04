@@ -203,7 +203,7 @@ test.describe("the window's title bar", () => {
     await expect.poll(async () => (await windowOf(app)).background).toBe("#1F1F1F")
   })
 
-  test("counts the runbook's steps done, in a bar along its bottom edge and, from 1024px wide, in words", async ({
+  test("counts the runbook's steps done, in a bar along its bottom edge and, from 1250px wide, in words", async ({
     launch,
   }, testInfo: TestInfo) => {
     const folder = testInfo.outputPath("two-steps")
@@ -236,14 +236,35 @@ test.describe("the window's title bar", () => {
       bottom: header.y + header.height,
     })
 
-    // Narrower, as zoomed in at the least width, the count and the "Session" label go, and the bar stays.
+    // At the least width, below 1250px, the count and the "Session" label go, and the bar stays.
     await resizeMainWindow(app, 1024, 700)
-    await zoom(app, 1.25)
-    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBeLessThan(1024)
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1024)
     await expect(banner.getByTestId("runbook-name")).toBeVisible()
     await expect(count).toBeHidden()
     await expect(banner.getByText("Session", { exact: true })).toBeHidden()
     await expect(bar).toBeVisible()
+  })
+
+  // The theme's lg breakpoint (packages/ui/src/theme.css), today's.
+  test('shows the step count and the "Session" label from 1250px wide, and neither at 1249px', async ({
+    launch,
+  }) => {
+    const { app, page } = await launch({ args: [WALK] })
+    await expectCleanRunbook(page)
+    const banner = page.getByRole("banner")
+    const count = banner.getByTestId("runbook-progress-count")
+    const label = banner.getByText("Session", { exact: true })
+
+    await resizeMainWindow(app, 1250, 700)
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1250)
+    await expect(count).toBeVisible()
+    await expect(label).toBeVisible()
+
+    await resizeMainWindow(app, 1249, 700)
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1249)
+    await expect(count).toBeHidden()
+    await expect(label).toBeHidden()
+    await expect(banner.getByRole("progressbar", { name: "Runbook progress" })).toBeVisible()
   })
 
   test("goes from the count to the next step not done, showing the chapter that holds it, and from the last back to the first", async ({

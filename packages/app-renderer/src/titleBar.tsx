@@ -18,10 +18,11 @@
  *   controls that Windows and Linux draw at the right.
  *
  * A bar along its bottom edge fills in as the runbook's steps are done.
- * Below 768px wide only the session's part shows, and below 1024px its
- * "Session" label and the step count go too, so the runbook's name keeps
- * its room. The window is never narrower than 1024px (packages/app-main/
- * src/main.ts): a page narrower than that is one zoomed in.
+ * Below 768px wide only the session's part shows, and below 1250px (the
+ * theme's `--breakpoint-lg`) its "Session" label and the step count go
+ * too, so the runbook's name keeps its room. The window is never narrower
+ * than 1024px (packages/app-main/src/main.ts), so a page narrower than
+ * 768px is one zoomed in.
  */
 import { Cause, Effect } from "effect"
 import { Copy, FileText, FolderOpen } from "lucide-react"
