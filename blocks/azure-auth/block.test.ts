@@ -93,7 +93,7 @@ describe("AzureAuth's request", () => {
     expect(drawn(request(props({})).methodLooks)).toEqual({
       cli: [
         "terminal",
-        "Signs in with `az login`, which opens your browser. The sign-in stays with this block and doesn't change your own `az login`.",
+        "Signs in with az login, which opens your browser. The sign-in stays with this block and doesn't change your own az login.",
       ],
       device_code: [
         "smartphone",

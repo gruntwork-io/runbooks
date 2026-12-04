@@ -813,14 +813,17 @@
     @apply mr-2 inline size-4;
   }
   /* MethodGuide.tsx's MethodLead: what the chosen method does, above its fields. */
-  .auth-lead {
-    @apply text-sm text-muted-foreground;
+  .block .auth-lead {
+    @apply m-0 text-sm text-muted-foreground;
   }
   /* A field's line of help, as today's PatForm draws the instance URL's. */
-  .auth-field-help {
-    @apply mt-1 text-xs text-muted-foreground;
+  .block .auth-field-help {
+    @apply m-0 text-xs text-muted-foreground;
   }
   /* MethodGuide.tsx's SetupGuide: a question that opens its answer in a muted box. */
+  .auth-helps {
+    @apply grid gap-2;
+  }
   .auth-help {
     @apply text-sm;
   }
@@ -828,13 +831,20 @@
     @apply cursor-pointer text-info;
   }
   .auth-help > div {
-    @apply mt-2 space-y-2 rounded border border-border bg-muted p-3 text-muted-foreground;
+    @apply mt-2 rounded border border-border bg-muted p-3 text-muted-foreground;
   }
-  .auth-help ol {
-    @apply ml-4 list-decimal space-y-1;
+  /* The answer's paragraphs and lists a step apart, a list's items closer (the markdown's `li + li`). */
+  .block .auth-help > div :where(p, ol, ul) {
+    @apply m-0;
   }
-  .auth-help ul {
-    @apply ml-4 list-disc space-y-1;
+  .block .auth-help > div > * + * {
+    @apply mt-2;
+  }
+  .block .auth-help ol {
+    @apply list-decimal pl-4;
+  }
+  .block .auth-help ul {
+    @apply list-disc pl-4;
   }
   .auth-help a {
     @apply text-info hover:underline;

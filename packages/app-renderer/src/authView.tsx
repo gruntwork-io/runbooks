@@ -574,14 +574,18 @@ function MethodForm({
           <ProviderText text={method.unavailable.message} />
         </p>
       )}
-      {(method.look?.help ?? []).map(({ question, answer }) => (
-        <details key={question} className="auth-help">
-          <summary>{question}</summary>
-          <div>
-            <CodeMarkdown tree={answer} />
-          </div>
-        </details>
-      ))}
+      {method.look === undefined || method.look.help.length === 0 ? null : (
+        <div className="auth-helps">
+          {method.look.help.map(({ question, answer }) => (
+            <details key={question} className="auth-help">
+              <summary>{question}</summary>
+              <div>
+                <CodeMarkdown tree={answer} />
+              </div>
+            </details>
+          ))}
+        </div>
+      )}
     </form>
   )
 }
