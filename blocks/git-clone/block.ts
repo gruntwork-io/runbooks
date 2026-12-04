@@ -307,13 +307,15 @@ const formOf = (p: GitCloneProps): FormSpec => ({
       },
     ),
   ],
-  // Open when a prefilled setting is in it, as today's, so the runbook's values show.
+  // Open when a prefilled setting is in it, as today's, so the runbook's values show; its toggle
+  // folds it either way, as today's.
   sections: [
     {
       name: SETTINGS,
       collapsed: [p.prefilledRef, p.prefilledRepoPath, p.prefilledLocalPath].every(
         (start) => start === undefined || start === "",
       ),
+      foldable: true,
     },
   ],
 })

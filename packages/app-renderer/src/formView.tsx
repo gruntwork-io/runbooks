@@ -15,10 +15,11 @@
  * holds only what the person typed in it.
  *
  * Fields are drawn in runs of one section each, as the engine orders them
- * (`BlockView.sections`): a section that starts folded (`collapsed`) has a
- * heading that opens and closes it, today's small muted toggle with its
- * chevron (CollapsibleToggle.tsx, as GitClone's Additional Settings); one
- * that doesn't is a heading over a rule. A field the person can change back to
+ * (`BlockView.sections`): a section that starts folded (`collapsed`), or
+ * folds though it starts open (`foldable`), has a heading that opens and
+ * closes it, today's small muted toggle with its chevron
+ * (CollapsibleToggle.tsx, as GitClone's Additional Settings); any other is
+ * a heading over a rule. A field the person can change back to
  * its default has a Reset that sends the default. One that holds a template
  * (`FieldView.parts`), its linked default or, once the person leaves its
  * box, a value typed with `{{ }}` that renders, draws it as today's chips
@@ -393,7 +394,7 @@ export function FormView({
           <FormSection
             key={`${index}-${section}`}
             name={section}
-            folds={sections.find(({ name }) => name === section)?.collapsed === true}
+            shape={sections.find(({ name }) => name === section)}
             erred={inRun.some((field) => field.error !== undefined)}
           >
             {inRun.map(drawn)}
@@ -411,16 +412,18 @@ export function FormView({
  */
 function FormSection({
   name,
-  folds,
+  shape,
   erred,
   children,
 }: {
   readonly name: string
-  readonly folds: boolean
+  /** The section as the view lists it: whether it starts folded, and whether it folds though open. */
+  readonly shape: { readonly collapsed: boolean; readonly foldable?: true } | undefined
   readonly erred: boolean
   readonly children: ReactNode
 }) {
-  const [open, setOpen] = useState(!folds)
+  const folds = shape?.collapsed === true || shape?.foldable === true
+  const [open, setOpen] = useState(shape?.collapsed !== true)
   return (
     <div className="form-section">
       <h3 className={folds ? "form-section-name form-section-folds" : "form-section-name"}>
