@@ -80,7 +80,12 @@ import {
   extractVersion,
   parseVersion,
 } from "@runbooks/core/domain/prerequisites/version"
-import { shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
+import {
+  MAX_SHELL_WORD,
+  namedWord,
+  shellWord,
+  unsafeShellWord,
+} from "@runbooks/core/domain/exec/blockEnv"
 import { deleteCheckoutInside, parentOf } from "@runbooks/core/domain/files/deleteInside"
 import { errorMessage } from "@runbooks/core/errors/message"
 import { LIMITS } from "@runbooks/core/protocol"
@@ -123,10 +128,12 @@ const failed = (message: string) => new TaskFailed({ message })
  * `bound` allows, naming the bound, or the path too long to measure under,
  * and what the person can do instead: clone less, with Repo Path, when
  * `repoPath` is none; or put a checkout in `folder` themselves and choose
- * Use existing, which takes the folder as it is, unmeasured.
+ * Use existing, which takes the folder as it is, unmeasured. The folder is
+ * the author's text: each control or invisible character in it is named by
+ * its code point (`namedWord`).
  */
 const pastBound = (bound: CloneBound, folder: string, repoPath: string | undefined) => {
-  const useIt = `${folder} yourself, then run the block again and choose Use existing, which uses the folder as it is.`
+  const useIt = `${namedWord(folder, MAX_SHELL_WORD)} yourself, then run the block again and choose Use existing, which uses the folder as it is.`
   const instead =
     repoPath === undefined
       ? `To clone less, set Repo Path to the one folder you need. Or clone the repository into ${useIt}`
@@ -513,6 +520,9 @@ const removeUnlessSettled = (folder: string, working: string, settled: Ref.Ref<b
  * has released what it acquired by then, so its git has stopped. A folder
  * that can't be deleted is still there, in whole or in part, so the
  * message goes on to say so, where, and why, for the person to delete it.
+ * The folder is the author's text, and the system's reason names paths in
+ * it that the repository chose: each control or invisible character in
+ * either is named by its code point (`namedWord`).
  */
 const removedAfter = (error: TaskFailed, folder: string, working: string) =>
   deleteCheckoutInside(folder, working).pipe(
@@ -521,11 +531,11 @@ const removedAfter = (error: TaskFailed, folder: string, working: string) =>
         refused._tag === "PathTraversalError"
           ? `it now leads out of ${working} through a symbolic link, or the links on its way can't be followed`
           : refused._tag === "GitAsideError"
-            ? `its .git, which goes first, could not be moved aside: ${errorMessage(refused.cause)}`
-            : errorMessage(refused.cause)
+            ? `its .git, which goes first, could not be moved aside: ${namedWord(errorMessage(refused.cause), MAX_SHELL_WORD)}`
+            : namedWord(errorMessage(refused.cause), MAX_SHELL_WORD)
       return Effect.fail(
         new TaskFailed({
-          message: `${error.message} Runbooks could not remove ${folder}, so it is still there, in whole or in part: ${why}. Delete it yourself.`,
+          message: `${error.message} Runbooks could not remove ${namedWord(folder, MAX_SHELL_WORD)}, so it is still there, in whole or in part: ${why}. Delete it yourself.`,
           ...(error.exitCode === undefined ? {} : { exitCode: error.exitCode }),
         }),
       )

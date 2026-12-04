@@ -8,6 +8,7 @@
  * open is past them too: what is under it can't be measured (`tooLong`).
  */
 import { Effect, Option } from "effect"
+import { namedWord } from "../exec/blockEnv.ts"
 import { FileSystem, type FolderUse } from "../../services/FileSystem.ts"
 import { CLONE_MAX_BYTES, CLONE_MAX_FILES } from "../../services/GitClient.ts"
 
@@ -47,12 +48,13 @@ const SHOWN_PATH_CHARS = 120
 /**
  * `path`, too long to open, as a message names it: from `folder`, the
  * clone's, its first SHOWN_PATH_CHARS characters, which say where in the
- * repository it is, then `…` for the rest.
+ * repository it is, then `…` for the rest. The repository names its
+ * folders, so each control or invisible character is named by its code
+ * point (`namedWord`): a line break, a terminal's escape or a bidi override
+ * never reaches the screen.
  */
-export const tooLongText = (path: string, folder: string): string => {
-  const from = path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : path
-  return from.length > SHOWN_PATH_CHARS ? `${from.slice(0, SHOWN_PATH_CHARS)}…` : from
-}
+export const tooLongText = (path: string, folder: string): string =>
+  namedWord(path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : path, SHOWN_PATH_CHARS)
 
 /** The bound `folder` holds more than, measured once, or none. */
 export const passedBound = (
