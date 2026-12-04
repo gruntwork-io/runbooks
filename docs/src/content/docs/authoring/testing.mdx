@@ -275,7 +275,7 @@ To draw the same values again, pass that seed with `--fuzz-seed`, or set it in `
 A test only needs to set the variables it cares about. Every other variable of an `<Inputs>` or `<Template>` block gets the value the app's form starts it with, with the two exceptions below, so a field a user can leave untouched in the app can be left out of the test too:
 
 - Its `default`, if it has one.
-- Otherwise, the value its field shows before anyone touches it: `false` for a `bool` (an unchecked checkbox).
+- Otherwise, the value its field shows before anyone touches it: `false` for a `bool` (an unchecked checkbox), and for a `list` with an `x-schema` (a fixed row of fields), one element per schema key, `false` for a `bool` element and `""` for any other.
 - Any other variable without a default stays unset, as it does in the form, so set it in the test if a block uses it.
 
 The form is the app's: a value `prefilledVariables` gives, and a `default` built from other variables, such as `"{{ .ProjectName }}-state"`, start a field as they do in the app. A test's input with `{{ }}` in it renders as a value typed in the app does, and stays as written when it can't render. A test's inputs reach the blocks that read them without a Submit.

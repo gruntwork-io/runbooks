@@ -205,11 +205,19 @@ export const Options = Schema.Union([ListedOptions, OptionsSource])
 export type Options = typeof Options.Type
 
 /**
+ * The type of one element of an `x-schema`: a field's type, or `number`,
+ * which today's app draws as a number box that takes any number, as a
+ * `float`'s does, and labels "number".
+ */
+export const ElementType = Schema.Literals([...FieldType.literals, "number"])
+export type ElementType = typeof ElementType.Type
+
+/**
  * A boilerplate `x-schema`: each name to its type. A map's entry has a
  * field per name; a tuple has an element per position, named "0", "1"
  * and on.
  */
-export const ElementTypes = Schema.Record(Schema.String, FieldType)
+export const ElementTypes = Schema.Record(Schema.String, ElementType)
 export type ElementTypes = typeof ElementTypes.Type
 
 /**

@@ -192,7 +192,8 @@ describe("a field's view", () => {
     ).toEqual([
       ["enum", ["options", "optionLabels"]],
       ["list", ["items"]],
-      ["list", ["items"]],
+      // An untouched tuple holds its elements.
+      ["list", ["value", "items"]],
       ["map", ["schema", "schemaInstanceLabel"]],
       ["string", []],
     ])

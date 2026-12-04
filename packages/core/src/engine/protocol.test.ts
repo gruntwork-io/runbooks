@@ -1619,7 +1619,7 @@ describe("engine protocol", () => {
     expect(() =>
       Schema.decodeUnknownSync(json)({
         ...wire,
-        fields: [{ ...wire.fields[0], schema: { id: "number" } }],
+        fields: [{ ...wire.fields[0], schema: { id: "uuid" } }],
       }),
     ).toThrow(/at \["fields"\]\[0\]\["schema"\]\["id"\]/)
     // The window only walks a description: it never gets the text to parse.

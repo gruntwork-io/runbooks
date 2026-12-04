@@ -152,9 +152,19 @@ function fill(field: Field, value: FieldValue | undefined): Held<FieldValue> | u
   return value === undefined ? undefined : hold(field.sensitive, value)
 }
 
-/** What a field starts with: its default, else what its control shows untouched (an unticked box). */
+/**
+ * What a field starts with: its default, else what its control shows
+ * untouched, as today's form and `runbooks test` start it: an unticked
+ * box, or a tuple's elements, false for a bool and "" for any other, in
+ * position order (an object's whole-number keys come in that order).
+ */
 const startOf = (field: Field): FieldValue | undefined =>
-  field.default ?? (field.type === "bool" ? false : undefined)
+  field.default ??
+  (field.type === "bool"
+    ? false
+    : field.type === "list" && field.items?._tag === "Tuple"
+      ? Object.values(field.items.schema).map((type) => (type === "bool" ? false : ""))
+      : undefined)
 
 /** What a field starts with (`startOf`), held sensitive when the field is. */
 const startHeld = (field: Field): Held<FieldValue> | undefined => {
