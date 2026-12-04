@@ -47,6 +47,7 @@ import {
   withoutValues,
 } from "@runbooks/blocks-core/template"
 import { cutText } from "@runbooks/core/cut-text"
+import { markedInvisible, markedOneLine } from "@runbooks/core/document/invisible"
 import { joinedPath } from "@runbooks/core/domain/boilerplate/formSpec"
 import { gitFolderPart, gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
 import { fill, type FillSources, viewFillSources } from "@runbooks/core/document/fill"
@@ -202,7 +203,11 @@ const PreviewText = Schema.String.check(Schema.isMaxLength(MAX_PREVIEW_CHARS))
 /**
  * The file the block shows rendered (its view data), as the engine last
  * read it. `file` is its name, filled as the text a block shows is. A
- * sensitive value in either is `<redacted>`.
+ * sensitive value in either is `<redacted>`. Each invisible character in
+ * the text, the name and a failure's message is marked (`[U+202E]`), as
+ * a block's question is, for every client: none is drawn, so the file a
+ * person reads is the file Generate writes, characters a reader doesn't
+ * see among them. Only shown: Generate renders its own.
  */
 export const RenderedFile = Schema.Union([
   /**
@@ -224,18 +229,30 @@ export const RenderedFile = Schema.Union([
 export type RenderedFile = typeof RenderedFile.Type
 
 /**
- * `text` cut to `MAX_PREVIEW_CHARS`, never inside a character a surrogate
- * pair makes, with how many characters it left out of a whole text of
- * `length`. A renderer gives a text already cut to the bound, and its
- * whole length.
+ * `text` as the block shows it: each invisible character marked
+ * (`markedInvisible`), then cut to `MAX_PREVIEW_CHARS` with its marks,
+ * never inside a character a surrogate pair makes or inside a mark, with
+ * how many characters of a whole text of `length` it left out. A renderer
+ * gives a text already cut to the bound, and its whole length.
  */
-export function cutPreview(
+export function shownPreview(
   text: string,
   length: number = text.length,
 ): { readonly text: string; readonly cut?: number } {
-  if (length <= MAX_PREVIEW_CHARS) return { text }
-  const kept = cutText(text, MAX_PREVIEW_CHARS)
-  return { text: kept, cut: length - kept.length }
+  const fits = (start: string) => markedInvisible(start).length <= MAX_PREVIEW_CHARS
+  let kept = length <= MAX_PREVIEW_CHARS ? text : cutText(text, MAX_PREVIEW_CHARS)
+  if (!fits(kept)) {
+    // The longest start of the text whose marked text fits: a longer start never marks shorter.
+    let [low, high] = [0, kept.length]
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2)
+      if (fits(cutText(kept, mid))) low = mid
+      else high = mid - 1
+    }
+    kept = cutText(kept, low)
+  }
+  const shown = markedInvisible(kept)
+  return kept.length < length ? { text: shown, cut: length - kept.length } : { text: shown }
 }
 
 /**
@@ -244,14 +261,15 @@ export function cutPreview(
  * template over `MAX_PREVIEW_CHARS` is not rendered; the renderer cuts a
  * text over it and stops a render past `LIMITS.previewTimeLimitMillis`,
  * which shows as one that took too long. A failure is the renderer's
- * message, cut as a text is.
+ * message, marked and cut as a text is (`shownPreview`), and the name is
+ * marked as one line (`markedOneLine`).
  */
 export const renderFile = (
   p: DisplayProps | TaskProps,
   input: ViewInput,
 ): Effect.Effect<RenderedFile, never, BoilerplateRenderer> =>
   Effect.gen(function* () {
-    const file = fill(p.outputPath ?? DEFAULT_FILE, viewFillSources(input)).value
+    const file = markedOneLine(fill(p.outputPath ?? DEFAULT_FILE, viewFillSources(input)).value)
     const template = templateOf(p)
     if (template.length > MAX_PREVIEW_CHARS) return { _tag: "TooLarge", file } as const
     const renderer = yield* BoilerplateRenderer
@@ -264,13 +282,13 @@ export const renderFile = (
         Effect.map(({ text, length }): RenderedFile => ({
           _tag: "Rendered",
           file,
-          ...cutPreview(text, length),
+          ...shownPreview(text, length),
         })),
         Effect.catch((error) =>
           Effect.succeed<RenderedFile>(
             error.tookTooLong === true
               ? { _tag: "TookTooLong", file }
-              : { _tag: "Failed", file, message: cutPreview(error.message).text },
+              : { _tag: "Failed", file, message: shownPreview(error.message).text },
           ),
         ),
       )

@@ -24,6 +24,7 @@
  */
 import { type ReactNode, useId, useState } from "react"
 import type { ViewPropsOf } from "@runbooks/blocks-core/registry"
+import { markedOneLine } from "@runbooks/core/document/invisible"
 import { LIMITS, type ViewDataDecoded } from "@runbooks/core/protocol"
 import type { dirPicker, DirPickerFolders, FolderLevel } from "./block.ts"
 
@@ -247,8 +248,9 @@ function LevelView({
             >
               <option value="">{`Select ${label.toLowerCase()}...`}</option>
               {level.folders.map((name) => (
+                // Picked, it is the name as it is on disk; drawn, each character a reader doesn't see is marked.
                 <option key={name} value={name}>
-                  {name}
+                  {markedOneLine(name)}
                 </option>
               ))}
             </select>

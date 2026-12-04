@@ -31,7 +31,7 @@ import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import type { RenderBounds } from "@runbooks/core/services/WasmRuntime"
 import {
-  cutPreview,
+  shownPreview,
   DEFAULT_FILE,
   filePathProblem,
   MAX_PREVIEW_CHARS,
@@ -545,10 +545,11 @@ describe("TemplateInline's render of its file", () => {
   const rendered = async (
     template: string,
     render: BoilerplateRendererShape["renderPreview"],
+    outputPath = "f.txt",
   ): Promise<readonly [RenderedFile, ReadonlyArray<RenderBounds>]> => {
     const asked: RenderBounds[] = []
     const file = await Effect.runPromise(
-      renderFile({ template, outputPath: "f.txt" }, NO_INPUT).pipe(
+      renderFile({ template, outputPath }, NO_INPUT).pipe(
         Effect.provide(
           Layer.succeed(BoilerplateRenderer, {
             renderFile: () => Effect.die("no file"),
@@ -585,10 +586,10 @@ describe("TemplateInline's render of its file", () => {
   it("never cuts inside a character: an emoji, two UTF-16 units, that straddles the bound goes whole", () => {
     const straddles = "y".repeat(MAX_PREVIEW_CHARS - 1) + "\u{1F600}" + "z"
     const left = { text: "y".repeat(MAX_PREVIEW_CHARS - 1), cut: 3 }
-    expect(cutPreview(straddles)).toEqual(left)
+    expect(shownPreview(straddles)).toEqual(left)
     // As the renderer gives it: cut at the bound, inside the emoji, with the whole length.
-    expect(cutPreview(straddles.slice(0, MAX_PREVIEW_CHARS), straddles.length)).toEqual(left)
-    expect(cutPreview("short")).toEqual({ text: "short" })
+    expect(shownPreview(straddles.slice(0, MAX_PREVIEW_CHARS), straddles.length)).toEqual(left)
+    expect(shownPreview("short")).toEqual({ text: "short" })
   })
 
   it("asks the renderer to stop at `previewTimeLimitMillis` and cut at `MAX_PREVIEW_CHARS`, and shows one it stopped as one that took too long", async () => {
@@ -615,6 +616,30 @@ describe("TemplateInline's render of its file", () => {
       Effect.fail(new RenderError({ message: "e".repeat(MAX_PREVIEW_CHARS + 5) })),
     )
     expect(long).toEqual({ _tag: "Failed", file: "f.txt", message: "e".repeat(MAX_PREVIEW_CHARS) })
+  })
+
+  // Generate writes what the template gives. What a person or an agent reads of it shows each
+  // character a reader doesn't see, so the file shown is the file written.
+  it("marks each invisible character in the text, the file's name and a failure's message, and fits the marks in `MAX_PREVIEW_CHARS`", async () => {
+    const [file] = await rendered(
+      "t",
+      () => Effect.succeed({ text: "a\u202Eb\n\u200B\u200B", length: 6, millis: 1 }),
+      "re\u202Eadme\t.md",
+    )
+    expect(file).toEqual({
+      _tag: "Rendered",
+      file: "re[U+202E]adme[U+0009].md",
+      text: "a[U+202E]b\n[U+200B ×2]",
+    })
+    const [failed] = await rendered("t", () =>
+      Effect.fail(new RenderError({ message: "bad\u0007bell" })),
+    )
+    expect(failed).toEqual({ _tag: "Failed", file: "f.txt", message: "bad[U+0007]bell" })
+    // A mark that would pass the bound goes, with its character, which the cut counts.
+    expect(shownPreview(`${"x".repeat(MAX_PREVIEW_CHARS - 4)}\u200B`)).toEqual({
+      text: "x".repeat(MAX_PREVIEW_CHARS - 4),
+      cut: 1,
+    })
   })
 
   // The template it renders is its code fence's text and a line break.

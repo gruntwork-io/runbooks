@@ -598,11 +598,11 @@ describe("DirPicker", () => {
   })
 
   it("says a folder it could not read could not be read, and lists nothing below it", async () => {
-    const files = { "/rb/envs/prod/main.tf": "", "/rb/envs/locked/main.tf": "" }
+    const files = { "/rb/envs/prod/main.tf": "", "/rb/envs/lo\u202Ecked/main.tf": "" }
     const locked = (fs: FileSystemShape): FileSystemShape => ({
       ...fs,
       readdirWithTypes: (at) =>
-        at === "/rb/envs/locked"
+        at === "/rb/envs/lo\u202Ecked"
           ? Effect.fail(new FileReadError({ path: at, cause: "permission denied" }))
           : fs.readdirWithTypes(at),
     })
@@ -610,15 +610,16 @@ describe("DirPicker", () => {
       '<DirPicker title="Pick the environment folder" id="target" rootDir="envs" />',
       (s) =>
         Effect.gen(function* () {
-          yield* s.set("target", "locked")
-          return (yield* s.listed("target", "locked")).levels
+          yield* s.set("target", "lo\u202Ecked")
+          return (yield* s.listed("target", "lo\u202Ecked")).levels
         }),
       files,
       { through: locked },
     )
+    // The name as it is on disk, which a path names; the message, which only a reader reads, marked.
     expect(levels).toEqual([
-      { _tag: "Listed", folders: ["locked", "prod"] },
-      { _tag: "Unreadable", message: "envs/locked could not be read." },
+      { _tag: "Listed", folders: ["lo\u202Ecked", "prod"] },
+      { _tag: "Unreadable", message: "envs/lo[U+202E]cked could not be read." },
     ])
   })
 

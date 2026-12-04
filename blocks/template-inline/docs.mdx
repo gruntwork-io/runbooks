@@ -104,7 +104,7 @@ An [AI agent](/commands/mcp/) reads the file in `get_block`'s `viewData`, once t
 - `{ "_tag": "TookTooLong", "file": "README.md" }`.
 - `{ "_tag": "TooLarge", "file": "README.md" }`: a template over 262,144 characters.
 
-`file` is the `outputPath`, filled, or `template.txt` without one.
+`file` is the `outputPath`, filled, or `template.txt` without one. Each character a reader doesn't see, such as one that reverses the text after it, is marked in `text`, `message` and `file` by its code point, as `[U+202E]`, here and in the window, so the file you read is the file **Generate** writes. A mark counts toward the 262,144 characters shown.
 
 ## Generating the file
 

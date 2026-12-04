@@ -39,6 +39,7 @@ import {
 import type { FormSpec } from "@runbooks/blocks-core/form"
 import { joinedPath } from "@runbooks/core/domain/boilerplate/formSpec"
 import { RELATIVE_NO_UP_PATTERN, pathParts, staysInside } from "@runbooks/core/relative-path"
+import { markedOneLine } from "@runbooks/core/document/invisible"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 
 /** The field the person fills, and that `PATH` carries. */
@@ -164,13 +165,19 @@ const FolderLevel = Schema.Union([
      * Each folder's name, sorted by UTF-16 code unit as today's app sorts
      * them, none whose name starts with `.`, and no symbolic link. At most
      * `MAX_FOLDERS_PER_LEVEL`, the first in that order, and fewer when the
-     * names before reach `MAX_LISTED_CHARS`.
+     * names before reach `MAX_LISTED_CHARS`. Each as it is on disk, since a
+     * path, the person's or an agent's, names the folder by it: a view
+     * marks each invisible character in one it draws (`markedOneLine`).
      */
     folders: Schema.Array(Schema.String).check(Schema.isMaxLength(MAX_FOLDERS_PER_LEVEL)),
     /** Present when the folder held more than `folders` lists. */
     truncated: Schema.optionalKey(Schema.Literal(true)),
   }),
-  /** The folder could not be listed: it is not there, or not readable. */
+  /**
+   * The folder could not be listed: it is not there, or not readable. Each
+   * message is one line, its invisible characters marked (`markedOneLine`),
+   * as only a person or an agent reads it.
+   */
   Schema.TaggedStruct("Unreadable", { message: Schema.String }),
   /** The folder's real path leaves the root's folder, through a symbolic link: it is not listed. */
   Schema.TaggedStruct("Outside", { message: Schema.String }),
@@ -213,14 +220,14 @@ const levelOf = Effect.fnUntraced(function* (base: string, at: string, left: num
   const shown = at === base ? "." : at.startsWith(`${base}/`) ? at.slice(base.length + 1) : at
   if (!(yield* fs.isContainedInReal(at, base)))
     return {
-      level: { _tag: "Outside", message: `${shown} leads outside ${base}.` },
+      level: { _tag: "Outside", message: markedOneLine(`${shown} leads outside ${base}.`) },
       chars: 0,
       folders: [],
     } satisfies LevelRead
   const listed = yield* Effect.result(fs.readdirWithTypes(at))
   if (listed._tag === "Failure")
     return {
-      level: { _tag: "Unreadable", message: `${shown} could not be read.` },
+      level: { _tag: "Unreadable", message: markedOneLine(`${shown} could not be read.`) },
       chars: 0,
       folders: [],
     } satisfies LevelRead

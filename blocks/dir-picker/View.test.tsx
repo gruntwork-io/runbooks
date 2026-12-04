@@ -74,6 +74,10 @@ describe("DirPicker's view", () => {
     expect(markup).toContain(
       '<option value="dev">dev</option><option value="prod" selected="">prod</option>',
     )
+    // A name is picked as it is on disk, and drawn with each character a reader doesn't see marked.
+    expect(drawn({}, { path: "", levels: [listed("pro\u202Ed")] })).toContain(
+      '<option value="pro\u202Ed">pro[U+202E]d</option>',
+    )
     // No labels: each level is Level N.
     expect(dropdowns(drawn({}, PROD)).map(([label]) => label)).toEqual([
       "Level 1",
