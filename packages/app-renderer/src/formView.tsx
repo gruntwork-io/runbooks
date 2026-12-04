@@ -631,6 +631,7 @@ function Control(props: ControlProps) {
         <textarea
           id={id}
           value={textOf(value)}
+          placeholder={field.placeholder}
           rows={6}
           disabled={disabled}
           onChange={(event) => typed(event.target.value)}
@@ -641,6 +642,7 @@ function Control(props: ControlProps) {
           type="text"
           id={id}
           value={textOf(value)}
+          placeholder={field.placeholder}
           disabled={disabled}
           onChange={(event) => typed(event.target.value)}
           onBlur={() => setTyping(false)}

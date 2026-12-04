@@ -254,31 +254,36 @@ const formOf = (p: GitCloneProps): FormSpec => ({
       FIELD.gitUrl,
       "The repository to clone, such as `https://github.com/acme/infra` or `git@github.com:acme/infra.git`.",
       p.prefilledUrl,
-      { required: true, ...onlyFor("clone") },
+      { required: true, placeholder: "https://github.com/org/repo.git", ...onlyFor("clone") },
     ),
     textField(
       FIELD.ref,
       "The branch or tag to clone. Empty: the repository's default branch.",
       p.prefilledRef,
-      { section: SETTINGS, ...onlyFor("clone") },
+      { section: SETTINGS, placeholder: "Defaults to default branch", ...onlyFor("clone") },
     ),
     textField(
       FIELD.repoPath,
       "Check out only this folder of the repository, such as `modules/vpc` (sparse checkout). Empty: all of it.",
       p.prefilledRepoPath,
-      { section: SETTINGS, ...onlyFor("clone") },
+      { section: SETTINGS, placeholder: "e.g., modules/vpc", ...onlyFor("clone") },
     ),
     textField(
       FIELD.localPath,
       "Where the clone goes, in the session's working folder. Empty: a folder named for the repository.",
       p.prefilledLocalPath,
-      { section: SETTINGS, ...onlyFor("clone") },
+      { section: SETTINGS, placeholder: "Defaults to repo name", ...onlyFor("clone") },
     ),
     textField(
       FIELD.adoptCheckout,
       "A checkout of this repository anywhere on this machine, by its full path, such as `/Users/you/src/infra`: the clone copies its commits, with no network, and pushes where it pushes. Changes not committed there stay there. Empty: clone from Git URL.",
       undefined,
-      { section: SETTINGS, setBy: "person", ...onlyFor("clone") },
+      {
+        section: SETTINGS,
+        setBy: "person",
+        placeholder: "/path/to/your/repo",
+        ...onlyFor("clone"),
+      },
     ),
     textField(
       FIELD.localCheckout,
@@ -286,6 +291,7 @@ const formOf = (p: GitCloneProps): FormSpec => ({
       p.prefilledRepoDir,
       {
         required: true,
+        placeholder: "path/to/your/repo",
         validations: [
           {
             kind: "regex",
