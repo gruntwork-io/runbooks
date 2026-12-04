@@ -91,6 +91,7 @@ The block renders its template once you trust the runbook, and again each time a
 - A sensitive value, or a sensitive output, shows as `<redacted>` in the file and in its name. So a template that works on one, such as with `fromJson`, may fail here though Generate would write it.
 - A template that can't be rendered shows Boilerplate's error in place of the file.
 - A template over 262,144 characters isn't rendered, and a file over 262,144 characters is cut there, with a note that says how many characters it left out.
+- Runbooks keeps a block's data of up to 524,288 characters as JSON, which writes a quote, a backslash, a line break or a tab as two characters. So a file of 262,144 characters or fewer that holds many of them may still be too large to show: the block says so, and an agent's `viewData` is `{ "_tag": "TooLarge" }`.
 - A render that takes over 2 seconds is stopped, and the block says it took too long: check the template for a loop that doesn't end.
 
 The trust prompt lists the block: it may render the file its template shows.

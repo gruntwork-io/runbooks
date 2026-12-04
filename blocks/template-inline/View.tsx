@@ -147,7 +147,7 @@ function ShownFile({
       return (
         <Failure
           message="The rendered file is too large to show."
-          details={`Runbooks shows up to ${LIMITS.maxViewDataChars.toLocaleString("en-US")} characters of a block's data.`}
+          details={`Runbooks shows a block's data of up to ${LIMITS.maxViewDataChars.toLocaleString("en-US")} characters as JSON, which writes a quote, a backslash, a line break or a tab as two.`}
         />
       )
     case "Unencodable":

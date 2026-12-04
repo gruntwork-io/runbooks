@@ -236,8 +236,11 @@ export const LIMITS = {
   maxScriptChars: 1_048_576,
   /**
    * The characters of a block's view data as JSON (`ViewDataView`'s
-   * `Read`): twice a 256 KB text, as JSON's escapes of quotes and line
-   * breaks may double one. The engine keeps none over it (`TooLarge`).
+   * `Read`), as `JSON.stringify` writes it: the bound is on those, not on
+   * the text the data holds. JSON writes a quote, a backslash, a line
+   * break or a tab as two characters, and any other control character as
+   * six, so a block's 256 KB text fits only while its escapes and the rest
+   * of its data do too. The engine keeps none over it (`TooLarge`).
    */
   maxViewDataChars: 524_288,
   /**

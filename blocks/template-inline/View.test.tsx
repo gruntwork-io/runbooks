@@ -143,7 +143,7 @@ describe("TemplateInline's view", () => {
 
   it("says the engine kept no file: one too large to show, a render past the engine's time, or a fault in it", () => {
     expect(drawnWith({ _tag: "TooLarge" })).toContain(
-      `Error: The rendered file is too large to show.</div><div class="mb-3 text-sm whitespace-pre-wrap text-destructive">Runbooks shows up to ${LIMITS.maxViewDataChars.toLocaleString("en-US")} characters of a block&#x27;s data.`,
+      `Error: The rendered file is too large to show.</div><div class="mb-3 text-sm whitespace-pre-wrap text-destructive">Runbooks shows a block&#x27;s data of up to ${LIMITS.maxViewDataChars.toLocaleString("en-US")} characters as JSON, which writes a quote, a backslash, a line break or a tab as two.`,
     )
     expect(drawnWith({ _tag: "TookTooLong" })).toContain(
       `Runbooks stops a render that takes over ${LIMITS.viewDataTimeLimitMillis / 1000} seconds.`,
