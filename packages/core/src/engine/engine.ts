@@ -835,7 +835,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             network,
             rereadTrust,
             agents,
-            resume: Option.map(saved, (found) => resumeOf(document, registry, found)),
+            resume: Option.map(saved, (found) => resumeOf(document, found)),
             previousFinished: Option.map(previousFinished, (finished) => ({
               at: DateTime.makeUnsafe(finished.at),
               name: finished.name,

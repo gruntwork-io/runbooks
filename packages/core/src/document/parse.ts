@@ -22,7 +22,6 @@ import {
   type AnyBlock,
   type Registry,
   type Resolved,
-  resolveNode,
   resolveTag,
   shownPropsOf,
 } from "@runbooks/blocks-core/registry"
@@ -37,9 +36,11 @@ import {
 } from "./configError.ts"
 import {
   type BlockNode,
+  type BoundBlock,
   type DocumentHash,
   type Edge,
   type FrontMatter,
+  type NodeFields,
   type ParseResult,
   SharedProps,
 } from "./document.ts"
@@ -52,7 +53,13 @@ import {
   RUNBOOK_FILE_LIMITS,
   type RunbookFileLimit,
 } from "./files.ts"
-import { blockName, provides, referenceGraph, type WrittenReference } from "./graph.ts"
+import {
+  blockName,
+  type GraphBlock,
+  provides,
+  referenceGraph,
+  type WrittenReference,
+} from "./graph.ts"
 import { refusals } from "./literalOnly.ts"
 import {
   attributeValue,
@@ -191,18 +198,41 @@ function takes(block: AnyBlock, key: SharedKey): boolean {
       return true
     case "description":
     case "autoCollapse":
-      return block.class !== "display"
+      return classTakes(block).header
     case "dependsOn":
     case "showWhenBlock":
-      return block.class === "task"
+      return classTakes(block).run
     case "envFrom":
     case "env":
-      return block.class === "task" && block.effects.some((effect) => effect === "process")
+      return classTakes(block).run && block.effects.some((effect) => effect === "process")
   }
 }
 
-/** Whether `block` must have an `id`: every block but a display one, which nothing names. */
-const needsId = (block: AnyBlock): boolean => block.class !== "display"
+/**
+ * What a block takes by its class: a header (`description`,
+ * `autoCollapse`), which a display block, drawn as itself, has none of; a
+ * run's (`dependsOn`, `showWhenBlock`, and `envFrom` and `env` once it runs
+ * commands), which only a task has; and an `id`, which every block but a
+ * display one needs, as nothing names a display block.
+ */
+function classTakes(block: AnyBlock): {
+  readonly header: boolean
+  readonly run: boolean
+  readonly id: boolean
+} {
+  switch (block.class) {
+    case "display":
+      return { header: false, run: false, id: false }
+    case "form":
+    case "credential":
+      return { header: true, run: false, id: true }
+    case "task":
+      return { header: true, run: true, id: true }
+  }
+}
+
+/** Whether `block` must have an `id` (`classTakes`). */
+const needsId = (block: AnyBlock): boolean => classTakes(block).id
 
 /** The prop `block`'s YAML or fenced children fill, which is read only from them. */
 const childrenPropOf = (block: AnyBlock): string | undefined =>
@@ -304,13 +334,20 @@ interface Further {
   done: boolean
 }
 
+/**
+ * A block as the walk reads it, its registry block and props as the graph
+ * reads them (`GraphBlock`). `finish` gives it its files and its errors,
+ * and with them its node.
+ */
+type Walked = Omit<NodeFields, "files"> & GraphBlock
+
 class Parse {
   /** Every error, the runbook's and the blocks'. */
   private readonly errors: ConfigError[] = []
   /** Each block's errors, by its index. */
   private readonly blockErrors = new Map<number, ConfigError[]>()
   private readonly warnings: ConfigWarning[] = []
-  private readonly blocks: Array<BlockNode | undefined> = []
+  private readonly blocks: Array<Walked | undefined> = []
   /** Every reference a block makes, in file order, checked once every block is known. */
   private readonly references: WrittenReference[] = []
   /** Attribute and expression nodes the literal check refused, which have no value to read. */
@@ -488,11 +525,13 @@ class Parse {
         file: this.options.file,
         frontMatter: this.frontMatterRead,
         tree: this.tree,
-        blocks: blocks.map((node) => ({
-          ...node,
-          files: this.named.flatMap((named) => (named.index === node.index ? [named.path] : [])),
-          errors: [...(this.blockErrors.get(node.index) ?? [])].sort(order),
-        })),
+        blocks: blocks.map((walked) =>
+          nodeOf(
+            walked,
+            this.named.flatMap((named) => (named.index === walked.index ? [named.path] : [])),
+            [...(this.blockErrors.get(walked.index) ?? [])].sort(order),
+          ),
+        ),
         edges,
         hash: documentHash(this.source, hashes),
         warnings: [...this.warnings].sort(order),
@@ -509,12 +548,9 @@ class Parse {
    * earlier one's never reach a run. A task's exports are known only when
    * it has run, so the engine warns about those when a run starts.
    */
-  private envNameConflicts(blocks: ReadonlyArray<BlockNode>, edges: ReadonlyArray<Edge>): void {
+  private envNameConflicts(blocks: ReadonlyArray<Walked>, edges: ReadonlyArray<Edge>): void {
     const byIndex = new Map(blocks.map((node) => [node.index, node]))
-    const envNamesOf = (node: BlockNode) => {
-      const block = resolveNode(this.registry, node)?.block
-      return block?.class === "credential" ? block.envNames : []
-    }
+    const envNamesOf = ({ block }: Walked) => (block.class === "credential" ? block.envNames : [])
     for (const reader of blocks) {
       const sources = edges.flatMap((edge) => {
         const target = byIndex.get(edge.to)
@@ -947,17 +983,13 @@ class Parse {
     this.blocks[index] = {
       index,
       tag,
-      block: block.name,
-      class: block.class,
+      block,
       ...(id ? { id: id.id, idAsWritten: id.asWritten } : {}),
       props: Result.isSuccess(props) ? props.success : undefined,
       shared: decodedShared,
       inputs: [...inputs],
       ...(showWhen !== undefined ? { showWhen } : {}),
       span,
-      // `finish` gives each the paths it named once they are read.
-      files: [],
-      errors: [],
     }
     return [{ type: "block", index, children }]
   }
@@ -1295,7 +1327,7 @@ class Parse {
   }
 
   /** The first block in `nodes` that gives values, not looking inside other blocks. */
-  private firstForm(nodes: ReadonlyArray<TreeNode>): BlockNode | undefined {
+  private firstForm(nodes: ReadonlyArray<TreeNode>): Walked | undefined {
     for (const node of nodes) {
       if (node.type !== "block") {
         const found = this.firstForm(node.children ?? [])
@@ -1303,8 +1335,7 @@ class Parse {
         continue
       }
       const nested = typeof node["index"] === "number" ? this.blocks[node["index"]] : undefined
-      const resolved = nested === undefined ? undefined : resolveNode(this.registry, nested)
-      if (resolved !== undefined && provides(resolved.block, "values")) return nested
+      if (nested !== undefined && provides(nested.block, "values")) return nested
     }
     return undefined
   }
@@ -1471,7 +1502,7 @@ class Parse {
 
   /** An error for every block whose id another block before it already has. */
   private duplicateIds(): void {
-    const first = new Map<BlockId, BlockNode>()
+    const first = new Map<BlockId, Walked>()
     for (const node of this.blocks) {
       if (node?.id === undefined) continue
       const earlier = first.get(node.id)
@@ -1494,6 +1525,35 @@ class Parse {
         },
       )
     }
+  }
+}
+
+/**
+ * The node of a block the walk read, given its files and its errors: one
+ * with any error is misconfigured, and has no props.
+ */
+function nodeOf(
+  { block, props, ...fields }: Walked,
+  files: ReadonlyArray<RunbookPath>,
+  [first, ...rest]: ReadonlyArray<ConfigError>,
+): BlockNode {
+  const placed = { ...fields, ...bound(block), files }
+  return first === undefined
+    ? { ...placed, _tag: "Configured", props }
+    : { ...placed, _tag: "Misconfigured", errors: [first, ...rest] }
+}
+
+/** `block` with its class beside it (`BoundBlock`). */
+function bound(block: AnyBlock): BoundBlock {
+  switch (block.class) {
+    case "display":
+      return { class: block.class, block }
+    case "form":
+      return { class: block.class, block }
+    case "task":
+      return { class: block.class, block }
+    case "credential":
+      return { class: block.class, block }
   }
 }
 

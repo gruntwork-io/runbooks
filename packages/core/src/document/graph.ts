@@ -6,10 +6,20 @@
  * declare, or closes a cycle.
  */
 import type { BlockId, Capability } from "@runbooks/blocks-core/contract"
-import { type AnyBlock, blocksOf, type Registry, resolveNode } from "@runbooks/blocks-core/registry"
+import { type AnyBlock, blocksOf, type Registry } from "@runbooks/blocks-core/registry"
 import type { BlockErrorCode, Span } from "./configError.ts"
-import type { BlockNode, Edge, EdgeSource } from "./document.ts"
+import type { Edge, EdgeSource, NodeFields } from "./document.ts"
 import { nearest } from "./nearest.ts"
+
+/**
+ * A block as the graph checks references against it, before they decide
+ * whether it is configured: its registry block, and its props, undefined
+ * when they don't decode.
+ */
+export interface GraphBlock extends Pick<NodeFields, "index" | "tag" | "id" | "idAsWritten"> {
+  readonly block: AnyBlock
+  readonly props: unknown
+}
 
 /** One reference as the author wrote it, before the block it names is looked up. */
 export interface WrittenReference {
@@ -82,13 +92,13 @@ const DOES: Record<Capability, string> = {
  * at the first.
  */
 export function referenceGraph(
-  blocks: ReadonlyArray<BlockNode>,
+  blocks: ReadonlyArray<GraphBlock>,
   references: ReadonlyArray<WrittenReference>,
   registry: Registry,
   file: string,
   report: Report,
 ): Edge[] {
-  const byId = new Map<BlockId, BlockNode>()
+  const byId = new Map<BlockId, GraphBlock>()
   for (const node of blocks) {
     if (node.id !== undefined && !byId.has(node.id)) byId.set(node.id, node)
   }
@@ -123,8 +133,7 @@ export function referenceGraph(
       )
       continue
     }
-    const block = resolveNode(registry, target)?.block
-    if (block !== undefined && !fits(reference, from, target, block, registry, report)) continue
+    if (!fits(reference, from, target, registry, report)) continue
     if (reference.shown) continue
     const key = `${reference.from} ${target.index} ${JSON.stringify(reference.source)}`
     if (seen.has(key)) continue
@@ -143,7 +152,7 @@ export function referenceGraph(
 }
 
 /** "`dependsOn` on <Command id="deploy"> names "setup"", or the template it reads. */
-function what(reference: WrittenReference, from: BlockNode): string {
+function what(reference: WrittenReference, from: GraphBlock): string {
   const { source, prop, targetAsWritten, inFile } = reference
   const where =
     inFile !== undefined
@@ -158,11 +167,11 @@ function what(reference: WrittenReference, from: BlockNode): string {
 }
 
 /** `<Run id="deploy">`, or `<Run>` for a block without an id. */
-export function blockName(node: BlockNode): string {
+export function blockName(node: Pick<NodeFields, "tag" | "idAsWritten">): string {
   return node.idAsWritten === undefined ? `<${node.tag}>` : `<${node.tag} id="${node.idAsWritten}">`
 }
 
-function at(reference: WrittenReference, from: BlockNode) {
+function at(reference: WrittenReference, from: GraphBlock) {
   return {
     block: { tag: from.tag, ...(from.idAsWritten !== undefined ? { id: from.idAsWritten } : {}) },
     ...(reference.prop !== undefined ? { prop: reference.prop } : {}),
@@ -174,13 +183,13 @@ function at(reference: WrittenReference, from: BlockNode) {
 /** Whether `target` gives what `reference` needs: its capability, or the output key it reads. */
 function fits(
   reference: WrittenReference,
-  from: BlockNode,
-  target: BlockNode,
-  block: AnyBlock,
+  from: GraphBlock,
+  target: GraphBlock,
   registry: Registry,
   report: Report,
 ): boolean {
   const { source } = reference
+  const { block } = target
   if (source._tag === "Prop") {
     const { capability } = source
     const { scope } = reference
@@ -259,7 +268,7 @@ export function provides(block: AnyBlock, capability: Capability): boolean {
  * at the first of them in the file, naming the shortest loop through it.
  */
 function reportCycles(
-  blocks: ReadonlyArray<BlockNode>,
+  blocks: ReadonlyArray<GraphBlock>,
   edges: ReadonlyArray<Edge>,
   madeBy: ReadonlyArray<WrittenReference>,
   report: Report,

@@ -9,9 +9,8 @@ import {
   cosmeticPropsOf,
   isAlias,
   registryProblems,
-  resolveNode,
 } from "@runbooks/blocks-core/registry"
-import type { BlockNode } from "@runbooks/core/document/document"
+import type { ConfiguredNode } from "@runbooks/core/document/document"
 import type { TreeNode } from "@runbooks/core/document/tree"
 import { isSecretName } from "@runbooks/core/domain/vcs/redact"
 import { loadRunbook } from "@runbooks/core/document/load"
@@ -105,6 +104,12 @@ const filesUnder = (folder: string) =>
     statSync(path.join(folder, name)).isFile(),
   )
 
+/** Each folder under `folder`, by its path from it. */
+const foldersUnder = (folder: string) =>
+  readdirSync(folder, { recursive: true, encoding: "utf8" }).filter((name) =>
+    statSync(path.join(folder, name)).isDirectory(),
+  )
+
 const TESTDATA = filesUnder(import.meta.dir)
   .filter((name) => /^[^/]+\/testdata\/[^/]+\/runbook\.mdx$/.test(name))
   .sort()
@@ -112,7 +117,7 @@ const TESTDATA = filesUnder(import.meta.dir)
 /** A block in a runbook of a block's testdata: its node, its registry block and the files it names. */
 interface TestdataBlock {
   readonly runbook: string
-  readonly node: BlockNode & { readonly props: unknown }
+  readonly node: ConfiguredNode
   readonly block: AnyBlock
   readonly files: ReadonlyMap<string, string>
 }
@@ -132,20 +137,29 @@ async function testdataBlocks(): Promise<ReadonlyArray<TestdataBlock>> {
     )
     const loaded = await Effect.runPromise(
       loadRunbook(file, registry, { appVersion: "0.31.0" }).pipe(
-        Effect.provide(Layer.succeed(FileSystem, testFileSystem(texts, [folder]))),
+        // Its folders too, so a folder a block names, as a Template's templates, is there.
+        Effect.provide(
+          Layer.succeed(
+            FileSystem,
+            testFileSystem(texts, [
+              folder,
+              ...foldersUnder(folder).map((name) => path.join(folder, name)),
+            ]),
+          ),
+        ),
       ),
     )
     if (loaded._tag !== "Parsed") continue
     for (const node of loaded.document.blocks) {
-      const block = resolveNode(registry, node)?.block
-      if (block === undefined || node.props === undefined) continue
+      if (node._tag !== "Configured") continue
+      const { block } = node
       const files = new Map(
         block.runbookFiles(node.props).flatMap((named) => {
           const text = texts[path.join(folder, named)]
           return text === undefined ? [] : [[named, text] as const]
         }),
       )
-      found.push({ runbook, node: { ...node, props: node.props }, block, files })
+      found.push({ runbook, node, block, files })
     }
   }
   return found

@@ -35,7 +35,7 @@ import {
 import type { Rpc } from "effect/rpc"
 import { BlockId, type ShowCondition } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
-import { type Registry, resolveNode, type ServicesOf } from "@runbooks/blocks-core/registry"
+import type { Registry, ServicesOf } from "@runbooks/blocks-core/registry"
 import type { CredentialProviders } from "@runbooks/core/credential/provider"
 import type { BlockNode, RunbookDocument } from "@runbooks/core/document/document"
 import { blockName } from "@runbooks/core/document/graph"
@@ -390,7 +390,6 @@ function withInvalidInputs(ended: Ended, block: BlockId, invalid: InvalidInputs)
 interface Session {
   readonly client: CaseClient
   readonly session: SessionId
-  readonly registry: Registry
   readonly document: RunbookDocument
   /**
    * Each misconfigured block's errors, by its index, as the engine has
@@ -564,13 +563,9 @@ function credentialEnded({ view, why }: Settled, errors: ReadonlyArray<string>):
  * block declares it. A name it does not declare stays as written, so
  * SetValues refuses it.
  */
-function fieldOfOutput(
-  registry: Registry,
-  node: BlockNode | undefined,
-): (output: string) => string {
-  const block = node === undefined ? undefined : resolveNode(registry, node)?.block
+function fieldOfOutput(node: BlockNode | undefined): (output: string) => string {
   const declared =
-    block?.class === "form" && node?.props !== undefined ? block.outputs(node.props) : {}
+    node?._tag === "Configured" && node.class === "form" ? node.block.outputs(node.props) : {}
   const fields = new Map(Object.entries(declared).map(([output, { field }]) => [output, field]))
   return (output) => fields.get(output) ?? output
 }
@@ -675,7 +670,7 @@ const runBlock = (
       return shows ?? readiness(yield* s.client.GetBlock({ session: s.session, block }), errors)
     }
     if (step.set_outputs !== undefined) {
-      const fieldOf = fieldOfOutput(s.registry, node)
+      const fieldOf = fieldOfOutput(node)
       const given = Object.entries(step.set_outputs)
       const { rejected } = yield* s.client.SetValues({
         session: s.session,
@@ -796,11 +791,11 @@ const showing = (s: Session, node: BlockNode, block: BlockId, expect: ExpectedSt
     // The conditions that apply, outermost first: a misconfigured block's applies to nothing.
     const around = (enclosingConditions(s.document).get(node.index) ?? []).flatMap((index) => {
       const outer = s.document.blocks[index]
-      return outer?.showWhen === undefined || outer.errors.length > 0
+      return outer?.showWhen === undefined || outer._tag === "Misconfigured"
         ? []
         : [{ outer, condition: outer.showWhen }]
     })
-    const own = node.errors.length > 0 ? undefined : node.showWhen
+    const own = node._tag === "Misconfigured" ? undefined : node.showWhen
     const outputs = yield* s.client.GetOutputs({ session: s.session })
     const statuses = new Map<BlockId, BlockView["status"]>()
     for (const { _tag, block: named } of [
@@ -1640,7 +1635,6 @@ export const runCase = <R extends Registry, E, Q>(
     const s: Session = {
       client,
       session,
-      registry: options.registry,
       document: loaded.document,
       configErrors,
       generated,
