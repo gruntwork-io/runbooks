@@ -622,19 +622,18 @@ describe("the Sessions dialog", () => {
     }
   })
 
-  it("keeps the focus where the person moved it, out of the dialog, which closes", async () => {
-    const user = userEvent.setup()
+  it("closes when focus leaves it for the page behind its backdrop, and gives the focus back to what had it, as the window's other dialogs do", async () => {
     const { open } = await sessionsOf()
     const opener = document.body.appendChild(document.createElement("button"))
     const elsewhere = document.body.appendChild(document.createElement("input"))
     try {
       act(() => opener.focus())
       await open()
-      await user.click(elsewhere)
+      // As Shift+Tab from the dialog itself sends it: a click there lands on the backdrop.
+      act(() => elsewhere.focus())
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
-      // Nor does the dialog, once closed, take it back for its opener.
       await nothingFollows()
-      expect(document.activeElement).toBe(elsewhere)
+      expect(document.activeElement).toBe(opener)
     } finally {
       opener.remove()
       elsewhere.remove()
