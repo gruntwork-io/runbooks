@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import { BlockStatus } from "@runbooks/blocks-core/status"
+import type { CloneFindings } from "./findings.ts"
 import { GitCloneView } from "./View.tsx"
 
 // What GitClone's view draws from its status and what its run found. The view
@@ -12,26 +13,40 @@ const DONE = status({ _tag: "Done", outcome: "success" })
 const FOUND = { files: 13, path: "/work/s1/target-repo", inWorkingFolder: "target-repo" }
 const MARKDOWN = "<p>Clone the repository.</p>"
 
-/** The view's markup, each icon as `<svg/>`. */
-const drawn = (
-  shown: BlockStatus | undefined,
-  findings: Parameters<typeof GitCloneView>[0]["findings"],
-) =>
+const drawn = (shown: BlockStatus | undefined, findings: CloneFindings | undefined) =>
   renderToStaticMarkup(
-    <GitCloneView status={shown} findings={findings}>
+    <GitCloneView status={shown} {...(findings === undefined ? {} : { findings })}>
       <p>Clone the repository.</p>
     </GitCloneView>,
-  ).replace(/<svg[^]*?<\/svg>/g, "<svg/>")
+  )
+
+/** The text of each paragraph in `markup`, its tags left out. */
+const lines = (markup: string) =>
+  Array.from(markup.matchAll(/<p[^>]*>(.*?)<\/p>/g), ([, inner]) =>
+    (inner ?? "").replace(/<[^>]+>/g, ""),
+  )
 
 describe("GitClone's view", () => {
-  it("draws its markdown, then today's green summary once a clone is done: a check, Clone complete, how many files, and the local path in the working folder, the whole of it on hover", () => {
-    expect(drawn(DONE, FOUND)).toBe(
-      `${MARKDOWN}<div role="status" class="git-clone-done"><svg/><div><p class="git-clone-done-title">Clone complete</p><p>Downloaded 13 files</p><p>Local path: <code title="/work/s1/target-repo">session/target-repo</code></p></div></div>`,
+  it("draws its markdown, then today's green summary once a clone is done: a check, Clone complete, how many files, and the local path in the working folder, the whole of it on hover and copied by its button", () => {
+    const markup = drawn(DONE, FOUND)
+    expect(markup.startsWith(MARKDOWN)).toBe(true)
+    expect(markup).toContain(
+      '<div role="status" class="mb-3 space-y-2 rounded-md border border-success/30 bg-success-muted p-4">',
     )
+    expect(lines(markup)).toEqual([
+      "Clone the repository.",
+      "Clone complete",
+      "Downloaded 13 files",
+      "Local path:session/target-repo",
+    ])
+    expect(markup).toContain('title="/work/s1/target-repo"')
+    expect(markup).toContain('aria-label="Copy full path"')
+    // A check, a folder and the copy button's icon.
+    expect(markup.match(/<svg/g)).toHaveLength(3)
   })
 
   it("says one file as one, and leaves out a count git didn't give", () => {
-    expect(drawn(DONE, { ...FOUND, files: 1 })).toContain("<p>Downloaded 1 file</p>")
+    expect(lines(drawn(DONE, { ...FOUND, files: 1 }))).toContain("Downloaded 1 file")
     const { files: _, ...uncounted } = FOUND
     expect(drawn(DONE, uncounted)).not.toContain("Downloaded")
   })

@@ -63,6 +63,7 @@ import { gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
 import { CLONE_DEADLINE_MS } from "@runbooks/core/services/GitClient"
 import { shellPath, shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { FIELD, SOURCES, type Source, sourceOf, textOf } from "./fields.ts"
+import { CloneFindings } from "./findings.ts"
 import { checkResumed, OUTPUTS, runGitClone } from "./run.ts"
 
 /** The folded section a clone's optional settings are in, as today's form folds them. */
@@ -415,6 +416,8 @@ export const gitClone = defineTask({
   repository: "clone",
   makesRepository: (_p, values) => sourceOf(values) === "clone",
   run: (_p, input) => runGitClone(input),
+  // What a clone found, for the view's done summary: its files and its folder.
+  findings: CloneFindings,
   // The whole run, a sparse clone's steps and an adoption's clone included. A local checkout's
   // run asks git a few questions, each stopped at 30 seconds, so it ends long before.
   timeLimit: () => CLONE_DEADLINE_MS,

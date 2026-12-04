@@ -42,6 +42,7 @@
  *   is still a checkout there (`checkResumed`), with the git a local
  *   checkout's run starts.
  */
+import { relative } from "node:path"
 import { Effect, Option, Predicate, Redacted, Ref, Stream } from "effect"
 import {
   type Gone,
@@ -97,6 +98,7 @@ import {
   wholeLines,
 } from "@runbooks/core/services/ProcessSpawner"
 import { FIELD, sourceOf, textOf } from "./fields.ts"
+import type { CloneFindings } from "./findings.ts"
 
 /**
  * Its outputs, always given: `clone_path` the repository's folder,
@@ -112,7 +114,7 @@ export const OUTPUTS = {
 } as const
 
 type OutputKey = keyof typeof OUTPUTS
-type Event = TaskEvent<OutputKey>
+type Event = TaskEvent<OutputKey, CloneFindings>
 type GitEnv = Record<string, string | undefined>
 
 /** The GitLab host a `GITLAB_TOKEN` is for when `GITLAB_HOST` doesn't say. */
@@ -734,10 +736,16 @@ const clone = (
           const files = yield* trackedFiles(folder, env)
           const branch = yield* branchCheckedOut(folder, env)
           yield* Ref.set(settled, true)
+          const found: CloneFindings = {
+            ...(files === undefined ? {} : { files }),
+            path: folder,
+            inWorkingFolder: relative(input.roots.working, folder),
+          }
           return Stream.fromIterable([
             log(`Clone complete${counted(files)}.`),
             ...outputEvents({ clone_path: folder, ...ownerAndName(url), org_id: "", repo_id: "" }),
             ...branch,
+            { _tag: "Findings", findings: found } satisfies Event,
           ])
         }),
       )
