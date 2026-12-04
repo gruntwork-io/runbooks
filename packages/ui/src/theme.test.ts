@@ -46,20 +46,27 @@ function contrast(theme: ReadonlyMap<string, string>, text: string, surface: str
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
 }
 
+/**
+ * The tinted surfaces the window draws words on: a block's muted, and each
+ * status's. A sign-in block waits on warning-muted at half strength over
+ * the page, or whole while it runs: whole is the darker in light and the
+ * lighter in dark, so it bounds the half.
+ */
+const TINTED = [
+  "muted",
+  "warning-muted",
+  "destructive-muted",
+  "success-muted",
+  "info-muted",
+] as const
+
 /** Each text token on the surface the window draws it on, and where. */
 const PAIRS = [
   ["info-foreground", "info", "every sign-in block's sign-in and found-login buttons"],
-  ["help-foreground", "muted", "a sign-in method's help answer"],
   ["success-muted-foreground", "success-muted", "GitClone's Clone complete"],
-  // A sign-in block waits on warning-muted, at half strength over the page or whole while it runs: whole is the darker in light and the lighter in dark.
   ["warning-foreground", "warning-muted", "the chosen sign-in tab, on a sign-in block"],
-  ["tab-foreground", "warning-muted", "an unselected sign-in tab, on a sign-in block"],
-  // A block that shows errors of its own is drawn on destructive-muted (app.css).
-  [
-    "tab-foreground",
-    "destructive-muted",
-    "an unselected sign-in tab, on a sign-in block with errors",
-  ],
+  // A help answer, a sign-in's lead and an unselected tab, a field's description, "(optional)".
+  ...TINTED.map((surface) => ["muted-foreground", surface, "muted words"] as const),
 ] as const
 
 describe("the theme's text colours", () => {
