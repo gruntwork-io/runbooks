@@ -34,7 +34,14 @@ const LOG_CHANNEL_POLL_MS = 100
  * Only while `output` is being read: a caller that waits on `exitCode`
  * without reading, or stops reading, never leaves the child waiting.
  */
-const PENDING_LIMIT = 8 * 1024 * 1024
+export const PENDING_LIMIT = 8 * 1024 * 1024
+
+/**
+ * What a held line costs beyond its characters, counted as characters: its
+ * record, its slot and its string's header. Measured in Bun 1.4, an empty
+ * line's record and slot took 44 bytes, and a 10-character line's 87.
+ */
+export const RECORD_COST = 64
 
 /**
  * A child killed by a signal exits as a shell reports it: 128 plus the
@@ -44,7 +51,7 @@ const exitCodeOfSignal = (signal: NodeJS.Signals | null): number =>
   signal === null ? 1 : 128 + (constants.signals[signal] ?? 0)
 
 /** How long a killed child's process group has, after SIGTERM, to end before SIGKILL. */
-const STOP_GRACE_MS = 5000
+export const STOP_GRACE_MS = 5000
 
 /** How often, during its grace, a killed child's group is checked for processes left. */
 const STOPPED_GROUP_POLL_MS = 100
