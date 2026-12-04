@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event"
 import { RunbookProgressProbe, TestWrapper } from "@/test/test-utils"
 import Command from "../Command"
 import { sensitiveOutput, type OutputValues } from "@/lib/outputValues"
+import type { LogEntry } from "@/hooks/useApiExec"
+import type { PlanSummary } from "@/lib/planSummary"
 
 // ---------------------------------------------------------------------------
 // Mock useScriptExecution — controls all script-related state for Command
@@ -38,11 +40,12 @@ const defaultScriptExecution = {
   isRendering: false,
   renderError: null as { message: string; details?: string } | null,
   status: "pending" as string,
-  logs: [],
+  logs: [] as LogEntry[],
   execError: null as { message: string; details?: string } | null,
   execute: vi.fn(),
   cancel: vi.fn(),
   outputs: null as OutputValues | null,
+  plan: null as PlanSummary | null,
   hasScriptDrift: false,
   scriptFileChange: null as {
     registeredContent: string
@@ -633,6 +636,82 @@ describe("Command", () => {
     renderCommand()
     expect(screen.getByRole("button", { name: "Run" })).toBeVisible()
     expect(screen.queryByRole("button", { name: /^(Expand|Collapse) block$/ })).toBeNull()
+  })
+
+  // --- View Plan ---
+
+  describe("with a plan", () => {
+    const counts = { add: 0, change: 1, destroy: 0, replace: 0, import: 0, forget: 0, move: 0 }
+    const unit = (name: string) => ({
+      name,
+      planned: true,
+      counts,
+      resources: [
+        {
+          address: "terraform_data.role_definition",
+          action: "update" as const,
+          attributes: [{ path: "input.name", before: '"a"', after: '"b"' }],
+        },
+      ],
+      outputs: [],
+      result: "succeeded" as const,
+    })
+    const plan = {
+      totals: { ...counts, change: 2 },
+      units: [unit("subscriptions/dev"), unit("subscriptions/staging")],
+    }
+    const logs = [
+      "13:01:39.163 INFO   The following units will be run",
+      "13:01:39.222 STDOUT [subscriptions/dev] tofu: Plan: 0 to add, 1 to change, 0 to destroy.",
+      "13:01:39.223 STDOUT [subscriptions/staging] tofu: Plan: 0 to add, 1 to change, 0 to destroy.",
+    ].map((line) => ({ line, timestamp: "2026-01-01T00:00:00.000Z" }))
+
+    async function openUnit(user: ReturnType<typeof userEvent.setup>, name: string) {
+      const row = () => screen.queryByRole("button", { name: new RegExp(`^${name}: `) })
+      if (!row()) await user.click(screen.getByRole("button", { name: /View Plan/ }))
+      await user.click(row()!)
+      return screen.getByRole("region", { name })
+    }
+
+    it("shows a unit's lines in the logs from its Show in logs, and only those", async () => {
+      mockScriptExecution = { ...defaultScriptExecution, status: "success", logs, plan }
+      const user = userEvent.setup()
+      renderCommand()
+      const unitDetail = await openUnit(user, "subscriptions/dev")
+
+      await user.click(within(unitDetail).getByRole("button", { name: "Show in logs" }))
+
+      expect(screen.getByRole("button", { name: "View Logs" })).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      )
+      expect(screen.getByRole("textbox", { name: "Find in logs" })).toHaveValue(
+        "[subscriptions/dev]",
+      )
+      expect(screen.getByText("Showing 1 of 3 lines")).toBeInTheDocument()
+      expect(
+        screen.queryByText(
+          "13:01:39.223 STDOUT [subscriptions/staging] tofu: Plan: 0 to add, 1 to change, 0 to destroy.",
+        ),
+      ).not.toBeInTheDocument()
+    })
+
+    it.each([
+      ["success", "success"],
+      ["warn", "warn"],
+      ["fail", "fail"],
+    ])("tints the panels by a %s run", (status, tone) => {
+      mockScriptExecution = { ...defaultScriptExecution, status, logs, plan }
+      renderCommand()
+      const plans = screen.getByTestId("view-plan")
+      expect(plans.closest("[data-panel-tone]")).toHaveAttribute("data-panel-tone", tone)
+    })
+
+    it.each(["pending", "running"])("leaves the panels untinted while %s", (status) => {
+      mockScriptExecution = { ...defaultScriptExecution, status, logs }
+      const { container } = renderCommand()
+      expect(container.querySelector("[data-panel-tone]")).toBeNull()
+    })
   })
 
   // --- Template resolution ---
