@@ -1,6 +1,8 @@
+import { Fragment } from "react"
 import type { PlanResourceChange } from "@/lib/planSummary"
 import { cn } from "@/lib/utils"
 import { planLines, type TokenKind } from "./planNotation"
+import { wrapParts } from "./planView"
 
 const TOKEN_CLASS: Record<TokenKind, string> = {
   plain: "",
@@ -19,27 +21,55 @@ const TOKEN_CLASS: Record<TokenKind, string> = {
   replace: "font-bold text-panel-destructive",
 }
 
+/** The tokens whose long words may wrap at their separators: values, addresses and notes. */
+const WRAPS_INSIDE: ReadonlySet<TokenKind> = new Set(["string", "heading", "comment"])
+
+/**
+ * Text that wraps only at its spaces, and after a / . - _ or : in a long
+ * word. A browser would also wrap a short word at its hyphen, as in-place, so
+ * a word with one is kept whole.
+ */
+export function Breakable({ text }: { text: string }) {
+  return wrapParts(text).map((part, i) => (
+    // The parts are the text's own, in order, and never move.
+    <Fragment key={i}>
+      {i > 0 && <wbr />}
+      {part.split(/(\S*-\S*)/).map((piece, j) =>
+        j % 2 === 1 ? (
+          <span key={j} className="whitespace-nowrap">
+            {piece}
+          </span>
+        ) : (
+          piece
+        ),
+      )}
+    </Fragment>
+  ))
+}
+
 /**
  * A resource's change as OpenTofu's plan prints it, highlighted. A long line
- * wraps, and its next rows indent past the sign.
+ * wraps at a space or a long word's separator, and its next rows indent past
+ * the sign. A word that still doesn't fit scrolls the code sideways, since
+ * OpenTofu's own output never wraps.
  */
 export function PlanCode({ resource }: { resource: PlanResourceChange }) {
   return (
     <div
       aria-label="Change in OpenTofu plan notation"
       role="group"
-      className="px-3 pt-2.5 pb-3.5 font-mono text-xs leading-[19px]"
+      className="overflow-x-auto px-3 pt-2.5 pb-3.5 font-mono text-xs leading-[19px]"
     >
       {planLines(resource).map((line, i) => (
         <div
           // Lines have no identity of their own, and the list is rebuilt whole.
           key={i}
-          className="whitespace-pre-wrap [overflow-wrap:anywhere]"
+          className="whitespace-pre-wrap"
           style={{ paddingLeft: `${line.hang}ch`, textIndent: `-${line.hang}ch` }}
         >
           {line.tokens.map((token, j) => (
             <span key={j} className={cn(TOKEN_CLASS[token.kind])}>
-              {token.text}
+              {WRAPS_INSIDE.has(token.kind) ? <Breakable text={token.text} /> : token.text}
             </span>
           ))}
         </div>

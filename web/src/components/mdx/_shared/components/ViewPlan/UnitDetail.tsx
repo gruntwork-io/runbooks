@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import type { PlanResourceChange, PlanUnit } from "@/lib/planSummary"
 import { cn } from "@/lib/utils"
 import { ACTION_ICON, ACTION_TEXT, ActionPill } from "./ActionPill"
-import { PlanCode } from "./PlanCode"
+import { Breakable, PlanCode } from "./PlanCode"
 import {
   ACTION_WORD,
   countPhrases,
@@ -202,15 +202,14 @@ function ResourceList({
                   />
                   <span className="flex min-w-0 flex-col">
                     <span className="text-foreground [overflow-wrap:anywhere]">
-                      {first?.name}
+                      <Breakable text={first?.name ?? ""} />
                       <span className="font-sans text-panel-muted-foreground">
                         {" "}
                         × {item.members.length}
                       </span>
                     </span>
-                    <span className="text-[11.5px] text-panel-muted-foreground">
-                      {first?.prefix}
-                      {first?.type}
+                    <span className="text-[11.5px] text-panel-muted-foreground [overflow-wrap:anywhere]">
+                      <Breakable text={`${first?.prefix ?? ""}${first?.type ?? ""}`} />
                     </span>
                   </span>
                 </button>
@@ -264,18 +263,23 @@ function ResourceButton({
     >
       {inRun ? (
         <span className="text-xs [overflow-wrap:anywhere]">
-          <span className="text-panel-muted-foreground">{parts.name}</span>
-          <span className="text-foreground">{parts.key}</span>
+          <span className="text-panel-muted-foreground">
+            <Breakable text={parts.name} />
+          </span>
+          <span className="text-foreground">
+            <Breakable text={parts.key} />
+          </span>
         </span>
       ) : (
         <>
           <span className="text-xs text-foreground [overflow-wrap:anywhere]">
-            {parts.name}
-            <span className="text-panel-muted-foreground">{parts.key}</span>
+            <Breakable text={parts.name} />
+            <span className="text-panel-muted-foreground">
+              <Breakable text={parts.key} />
+            </span>
           </span>
           <span className="text-[11.5px] text-panel-muted-foreground [overflow-wrap:anywhere]">
-            {parts.prefix}
-            {parts.type}
+            <Breakable text={`${parts.prefix}${parts.type}`} />
           </span>
         </>
       )}
@@ -296,7 +300,9 @@ function Outputs({ unit }: { unit: PlanUnit }) {
           key={output.name}
           className="flex items-center gap-2 py-1.5 pr-3 pl-3.5 font-mono text-xs text-foreground"
         >
-          <span className="min-w-0 [overflow-wrap:anywhere]">{output.name}</span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            <Breakable text={output.name} />
+          </span>
           <ActionPill action={output.action}>{ACTION_WORD[output.action]}</ActionPill>
         </div>
       ))}
@@ -313,11 +319,15 @@ function ResourcePane({ resource }: { resource: PlanResourceChange }) {
         <ActionPill action={resource.action}>{ACTION_WORD[resource.action]}</ActionPill>
         <span className="min-w-0 flex-1 font-mono text-xs [overflow-wrap:anywhere]">
           <span className="text-panel-muted-foreground">
-            {parts.prefix}
-            {parts.type}.
+            <Breakable text={`${parts.prefix}${parts.type}.`} />
           </span>
-          <span className="font-semibold text-foreground">{parts.name}</span>
-          <span className="text-panel-muted-foreground">{parts.key}</span>
+          <wbr />
+          <span className="font-semibold text-foreground">
+            <Breakable text={parts.name} />
+          </span>
+          <span className="text-panel-muted-foreground">
+            <Breakable text={parts.key} />
+          </span>
         </span>
         <CopyIconButton
           value={resource.address}

@@ -169,6 +169,33 @@ export function splitAddress(address: string): AddressParts {
   return { prefix, type, name, key }
 }
 
+/** A word at least this long may wrap inside, where it can't fit on a line of its own. */
+const LONG_WORD = 24
+
+/**
+ * Text in parts, each ending where it may wrap: after a / . - _ or : in a
+ * long word. A path, address or ID then wraps at its separators, and no word
+ * is cut in the middle. A short word has none, so it moves to the next line
+ * whole.
+ */
+export function wrapParts(text: string): string[] {
+  const parts: string[] = []
+  let current = ""
+  for (const word of text.split(/(\s+)/)) {
+    // Not right after an opening quote or bracket: `"/subscriptions/` wraps after `subscriptions/`.
+    const pieces = word.length >= LONG_WORD ? word.split(/(?<=[^"[][/._:-])/) : [word]
+    pieces.forEach((piece, i) => {
+      if (i > 0) {
+        parts.push(current)
+        current = ""
+      }
+      current += piece
+    })
+  }
+  parts.push(current)
+  return parts
+}
+
 /** Compares strings with their numbers by value, so `[2]` comes before `[10]`. */
 export const naturalCompare = (a: string, b: string): number =>
   a.localeCompare(b, undefined, { numeric: true })
