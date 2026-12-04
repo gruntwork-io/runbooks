@@ -1,0 +1,37 @@
+import { describe, expect, it } from "bun:test"
+import { Effect } from "effect"
+import { makeRecordingSpawner, type SpawnResponse } from "../../test-utils/TestSpawner.ts"
+import { GIT_SSL_BACKEND_DEFAULT, probeGitSslBackend } from "./cli-status.ts"
+
+/** probeGitSslBackend's answer when its git answers with `response`. */
+const probedWith = (response: SpawnResponse | "ENOENT") => {
+  const spawner = makeRecordingSpawner(() => response)
+  return Effect.runPromise(probeGitSslBackend().pipe(Effect.provide(spawner.layer))).then(
+    (answer) => ({ answer, calls: spawner.calls }),
+  )
+}
+
+describe("probeGitSslBackend", () => {
+  it("reads http.sslBackend from git's config", async () => {
+    const { answer, calls } = await probedWith({
+      lines: [{ source: "stdout", line: "schannel" }],
+      exitCode: 0,
+    })
+    expect(answer).toBe("schannel")
+    expect(calls.map(({ command, args }) => [command, ...args])).toEqual([
+      ["git", "config", "--get", "http.sslBackend"],
+    ])
+  })
+
+  it("answers git's default when the key is unset (exit 1) or empty", async () => {
+    expect((await probedWith({ lines: [], exitCode: 1 })).answer).toBe(GIT_SSL_BACKEND_DEFAULT)
+    expect(
+      (await probedWith({ lines: [{ source: "stdout", line: "  " }], exitCode: 0 })).answer,
+    ).toBe(GIT_SSL_BACKEND_DEFAULT)
+  })
+
+  it("answers nothing when git fails otherwise or isn't there", async () => {
+    expect((await probedWith({ lines: [], exitCode: 128 })).answer).toBeUndefined()
+    expect((await probedWith("ENOENT")).answer).toBeUndefined()
+  })
+})
