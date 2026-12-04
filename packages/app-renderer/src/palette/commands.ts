@@ -46,6 +46,7 @@ import type { PageMoves } from "../pages.tsx"
 import type { SessionRequests } from "../sessions/requests.ts"
 import { sessionCommands } from "../sessions/windowCommands.ts"
 import { systemCommands } from "../system/commands.ts"
+import { type SessionTrust, trustCommands } from "../trustCommands.ts"
 import type { Section } from "./sections.ts"
 import { shortcutOf } from "./shortcut.ts"
 
@@ -156,13 +157,14 @@ export interface Navigation {
 /**
  * What the shown runbook's parts publish to the window's commands, each
  * while it is drawn and absent otherwise (`usePublished`): the runbook's
- * places (`navigation`), the session's logs (`logs`), and its generated
- * files (`files`).
+ * places (`navigation`), the session's logs (`logs`), its generated files
+ * (`files`), and its trust (`trust`).
  */
 export interface Published {
   readonly navigation: Navigation | undefined
   readonly logs: SessionLogs | undefined
   readonly files: GeneratedFilesShown | undefined
+  readonly trust: SessionTrust | undefined
 }
 
 /** What the window has now, for its commands. */
@@ -404,6 +406,7 @@ export const COMMAND_SOURCES: ReadonlyArray<CommandSource> = [
   appearanceCommands,
   helpCommands,
   sessionCommands,
+  trustCommands,
 ]
 
 /** Every command the window has now, from `sources`. */

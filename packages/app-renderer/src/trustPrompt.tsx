@@ -3,7 +3,12 @@
  * allows: each block that declares an effect, each effect in plain words.
  * Its button asks the engine to trust the session (`Following.trust`), and
  * it goes once the session's events say the session is trusted. Its
- * heading, first line and button are the old app's banner's.
+ * heading, first line and button are the old app's banner's. Below the
+ * button, where the old app had "Don't show me this again", a checkbox,
+ * unchecked each time the prompt shows, trusts the runbook until it
+ * changes: each session that opens on it as it is now is trusted at once.
+ * When the person chose that and the runbook changed since, the prompt
+ * says so and names each file that changed (`TrustState.changed`).
  *
  * It shows nothing:
  *
@@ -28,8 +33,8 @@
  */
 import { Effect } from "effect"
 import { AlertTriangle } from "lucide-react"
-import { useContext } from "react"
-import type { DocumentBlock, DocumentView } from "@runbooks/core/protocol"
+import { useContext, useState } from "react"
+import type { DocumentBlock, DocumentView, TrustChanges } from "@runbooks/core/protocol"
 import { viewDataDoesOf } from "./byClass.ts"
 import {
   FollowingContext,
@@ -96,7 +101,35 @@ function joined(phrases: ReadonlyArray<string>): string {
   return phrases.length < 2 ? last : `${phrases.slice(0, -1).join(", ")} and ${last}`
 }
 
+/** The files past those named: "and 1 more file", "and 2 more files". */
+const andMore = (count: number) => `and ${count} more ${count === 1 ? "file" : "files"}`
+
+/** What changed since the person chose to trust the runbook until it changed. */
+function ChangedSince({ changes }: { readonly changes: TrustChanges }) {
+  if (changes._tag === "Unnamed")
+    return (
+      <p className="trust-since">
+        You chose to trust this runbook until it changed, and it has. Runbooks can't say which of
+        its files changed.
+      </p>
+    )
+  return (
+    <>
+      <p className="trust-since">You chose to trust this runbook until it changed, and it has:</p>
+      <ul aria-label="What changed since you trusted it">
+        {changes.files.map(({ path, change }) => (
+          <li key={`${change} ${path}`}>
+            <code>{path}</code> {change}
+          </li>
+        ))}
+        {changes.more === 0 ? null : <li>{andMore(changes.more)}</li>}
+      </ul>
+    </>
+  )
+}
+
 export function TrustPrompt({ document }: { readonly document: DocumentView }) {
+  const [remember, setRemember] = useState(false)
   const trust = useTrust()
   const trusting = useTrusting()
   const changed = changeOver(trusting, document)
@@ -122,6 +155,9 @@ export function TrustPrompt({ document }: { readonly document: DocumentView }) {
             holds now.
           </p>
         )}
+        {changed !== undefined || trust.changed === undefined ? null : (
+          <ChangedSince changes={trust.changed} />
+        )}
         <p>
           Runbooks can execute arbitrary code directly in your environment. Until you trust this
           one, nothing in it runs.
@@ -144,9 +180,17 @@ export function TrustPrompt({ document }: { readonly document: DocumentView }) {
         )}
         <p>Trust it only if you trust its author and have reviewed its code.</p>
         {failed === undefined ? null : <p className="trust-failed">{failed}</p>}
-        <button type="button" onClick={() => Effect.runFork(following.trust())}>
+        <button type="button" onClick={() => Effect.runFork(following.trust(remember))}>
           I trust this runbook
         </button>
+        <label className="trust-remember">
+          <input
+            type="checkbox"
+            checked={remember}
+            onChange={(event) => setRemember(event.target.checked)}
+          />
+          <span>Trust this runbook until it changes</span>
+        </label>
       </div>
     </section>
   )

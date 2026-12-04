@@ -108,7 +108,8 @@ const BROKEN = {
 }
 
 interface Shown {
-  readonly trust?: { readonly trusted: boolean }
+  /** The session's trust as the engine sends it, but for its hash. */
+  readonly trust?: { readonly trusted: boolean; readonly changed?: unknown }
   readonly instructionMode?: boolean
   readonly ended?: string
   readonly trusting?: Trusting
@@ -121,7 +122,7 @@ interface Shown {
 const pageOf = (
   blocks: ReadonlyArray<Record<string, unknown>>,
   shown: Shown = {},
-  onTrust: () => Effect.Effect<void> = () => Effect.void,
+  onTrust: (remember: boolean) => Effect.Effect<void> = () => Effect.void,
 ) => {
   const { trust = { trusted: false }, instructionMode = false, ended, trusting = {} } = shown
   const live = makeLiveStore()
@@ -144,6 +145,7 @@ const pageOf = (
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
     trust: onTrust,
+    forgetTrust: () => Effect.void,
     reload: () => Effect.void,
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
@@ -195,6 +197,79 @@ describe("the trust prompt", () => {
     expect(asked).toBe(0)
     await user.click(screen.getByRole("button", { name: "I trust this runbook" }))
     expect(asked).toBe(1)
+  })
+
+  it("offers to trust the runbook until it changes, unchecked each time it shows: the button trusts it so only once checked", async () => {
+    const user = userEvent.setup()
+    const asked: boolean[] = []
+    const prompt = () =>
+      pageOf([COMMAND], {}, (remember) =>
+        Effect.sync(() => {
+          asked.push(remember)
+        }),
+      )
+    const { unmount } = render(prompt())
+    const box = screen.getByRole("checkbox", { name: "Trust this runbook until it changes" })
+    expect((box as HTMLInputElement).checked).toBe(false)
+    const button = screen.getByRole("button", { name: "I trust this runbook" })
+    await user.click(button)
+    await user.click(box)
+    await user.click(button)
+    await user.click(box)
+    await user.click(button)
+    unmount()
+    render(prompt())
+    expect(
+      (
+        screen.getByRole("checkbox", {
+          name: "Trust this runbook until it changes",
+        }) as HTMLInputElement
+      ).checked,
+    ).toBe(false)
+    expect(asked).toEqual([false, true, false])
+  })
+
+  it("names each file that changed since the person trusted the runbook until it changed, the runbook first, and counts the rest", () => {
+    const shown = page([COMMAND], {
+      trust: {
+        trusted: false,
+        changed: {
+          _tag: "Named",
+          files: [
+            { path: "runbook.mdx", change: "changed" },
+            { path: "scripts/deploy.sh", change: "changed" },
+            { path: "new.sh", change: "added" },
+            { path: "old.sh", change: "removed" },
+          ],
+          more: 2,
+        },
+      },
+    })
+    expect(shown).toContain("You chose to trust this runbook until it changed, and it has:")
+    const list =
+      /<ul aria-label="What changed since you trusted it">(.*?)<\/ul>/.exec(shown)?.[1] ?? ""
+    expect(
+      [...list.matchAll(/<li>(.*?)<\/li>/g)].map(([, item]) =>
+        (item ?? "").replaceAll(/<[^>]+>/g, ""),
+      ),
+    ).toEqual([
+      "runbook.mdx changed",
+      "scripts/deploy.sh changed",
+      "new.sh added",
+      "old.sh removed",
+      "and 2 more files",
+    ])
+    // Still the prompt it was: what trusting it allows, and its button.
+    expect(listedIn(shown)).toEqual([
+      "<Shell> setup (Set up) may run commands and scripts on this computer.",
+    ])
+  })
+
+  it("says the runbook changed since, when it can't name a file, and says nothing of it for a runbook never trusted so", () => {
+    expect(page([COMMAND], { trust: { trusted: false, changed: { _tag: "Unnamed" } } })).toContain(
+      "You chose to trust this runbook until it changed, and it has. Runbooks can&#x27;t say which of its files changed.",
+    )
+    expect(page([COMMAND])).not.toContain("You chose to trust this runbook")
   })
 
   it("lists each block that declares an effect, each effect in plain words, while the session is untrusted", () => {
