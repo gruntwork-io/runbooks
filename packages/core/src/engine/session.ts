@@ -113,6 +113,7 @@ import type { SessionDatabaseError } from "../errors/index.ts"
 import {
   type BlockNode,
   type ConfiguredNode,
+  type DocumentHash,
   type ParseResult,
   type RunbookDocument,
   withError,
@@ -194,6 +195,7 @@ import {
   ShownView,
   type ViewDataView,
   type TrustResult,
+  type TrustState,
   UnknownApproval,
   UnknownBlock,
   UnknownSequence,
@@ -250,6 +252,7 @@ import {
   withReserved,
 } from "./env.ts"
 import { filesOnDiskOf, sameFiles } from "./filesOnDisk.ts"
+import { trustChangesOf } from "./rememberedTrust.ts"
 import {
   draftNextRun,
   nextRunProblems,
@@ -425,10 +428,12 @@ export interface Runner {
 /**
  * Whether the person trusts the session. Only a trusted one can run a block.
  * A trusted one is `chosen` while a person trusted the document it holds
- * (`TrustSession`, or the trust a resumed session gets back), or chose it
- * with `ReloadFiles` over one they had: only such a document's hash is saved
- * as trusted. A watcher's reload clears it, as the person has not read the
- * runbook it took; the session stays trusted.
+ * (`TrustSession`, or the trust a resumed session gets back, or the trust a
+ * session gets when it opens on what the person trusted until it changed),
+ * or chose it with `ReloadFiles` over one they had: only such a document's
+ * hash is saved as trusted. A watcher's reload clears it, as the person has
+ * not read the runbook it took, and so does forgetting the runbook's
+ * trust; the session stays trusted.
  */
 type Trust =
   | { readonly _tag: "Untrusted" }
@@ -2062,6 +2067,21 @@ export interface Session {
   readonly documentView: () => DocumentView
   /** Trusts the session if `hash` is its document's, and takes `runner` to run its blocks with. */
   readonly trust: (hash: ContentHash, runner: Runner) => Effect.Effect<TrustResult>
+  /** The hashes of the document the session holds now: what a person trusts it until it changes for. */
+  readonly documentHash: () => DocumentHash
+  /**
+   * Takes `hashes` as what the person trusts the session's runbook until it
+   * changes for, or none once they forgot it, and says what that changes
+   * of its trust (`TrustChanged`): whether it is `remembered`, or what
+   * `changed` since. It trusts nothing: only opening on those hashes does.
+   */
+  readonly rememberedTrust: (hashes: Option.Option<DocumentHash>) => Effect.Effect<void>
+  /**
+   * Forgets the runbook's remembered trust (`rememberedTrust` with none),
+   * and that the person trusted the session: it stays trusted while it is
+   * open, and saves that it is not, so the next session asks.
+   */
+  readonly forgetTrust: Effect.Effect<void>
   /** Every event after `after`, then each new one. Ends with `SessionClosed`, or at once after it. */
   readonly events: (after: number | undefined) => Stream.Stream<EventEnvelope, UnknownSequence>
   /**
@@ -2273,6 +2293,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   readonly previousFinished: Option.Option<PreviousFinished>
   /** Where the session saves what it holds. */
   readonly saver: SessionSaver
+  /**
+   * The hashes of what the person trusted the runbook until it changed for,
+   * when it opens (`SessionStore.rememberedTrust`). The engine trusts it if
+   * they are its document's; else the session says what changed.
+   */
+  readonly remembered: Option.Option<DocumentHash>
   /** The sequence of the session's first event: where a resumed session's earlier one ended. */
   readonly firstSequence: number
   /** When the blocks that read a form get what is entered in it (`EngineOptions.formValues`). */
@@ -2554,6 +2580,30 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const changed = yield* PubSub.sliding<void>(1)
 
   let trust: Trust = { _tag: "Untrusted" }
+  /** What the person trusts the runbook until it changes for, if anything (`rememberedTrust`). */
+  let remembered = Option.getOrUndefined(options.remembered)
+  /**
+   * The session's trust as a client reads it: `remembered` while trusted
+   * for what the person trusts until it changes, and what `changed` since
+   * while untrusted on anything else.
+   */
+  const trustState = (): TrustState => {
+    const hash = document.hash.combined
+    if (trust._tag === "Trusted")
+      return remembered?.combined === hash
+        ? { trusted: true, hash, remembered: true }
+        : { trusted: true, hash }
+    return remembered === undefined || remembered.combined === hash
+      ? { trusted: false, hash }
+      : { trusted: false, hash, changed: trustChangesOf(document.file, remembered, document.hash) }
+  }
+  /** Says the session's trust (`TrustChanged`) if `change` changes it. */
+  const changeTrust = (emit: (event: EngineEvent) => void, change: () => void) => {
+    const before = JSON.stringify(trustState())
+    change()
+    const after = trustState()
+    if (JSON.stringify(after) !== before) emit({ _tag: "TrustChanged", trust: after })
+  }
   /**
    * Where the session is in its close: `closing` once the close starts, and
    * no command changes the session after it; `closed` once `SessionClosed`
@@ -5831,7 +5881,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           for (const named of disk.keys()) if (!heldFiles.has(named)) disk.delete(named)
           const hash = document.hash.combined
           emit({ _tag: "DocumentChanged", hash })
-          emit({ _tag: "TrustChanged", trust: { trusted: trust._tag === "Trusted", hash } })
+          emit({ _tag: "TrustChanged", trust: trustState() })
           for (const slot of formsChanged) {
             const form = formNowAt(slot.index)
             if (form !== undefined)
@@ -5946,7 +5996,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ...(document.frontMatter.title === undefined ? {} : { title: document.frontMatter.title }),
       // Read in the same step as the statuses: a change logs its events as it makes them.
       ...lastLogged(),
-      trust: { trusted: trust._tag === "Trusted", hash: document.hash.combined },
+      trust: trustState(),
       blocks: inOnePass(() => slots.map(summaryOf)),
       shown: Array.from(records.values())
         .flatMap(({ shownLogged }) => (shownLogged === undefined ? [] : [shownLogged]))
@@ -5970,13 +6020,39 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           // A session trusted through a watcher's reload is trusted for this hash by the person now.
           trust = { ...trust, chosen: true }
         } else {
-          trust = { _tag: "Trusted", runner, chosen: true }
-          emit({ _tag: "TrustChanged", trust: { trusted: true, hash: current } })
+          changeTrust(emit, () => {
+            trust = { _tag: "Trusted", runner, chosen: true }
+          })
         }
         return { _tag: "Trusted" }
       }).pipe(
         Effect.tap((result) => (result._tag === "Trusted" ? checkResumed(runner) : Effect.void)),
       ),
+
+    documentHash: () => document.hash,
+
+    rememberedTrust: (hashes) =>
+      update((emit) =>
+        changeTrust(emit, () => {
+          remembered = Option.getOrUndefined(hashes)
+        }),
+      ),
+
+    forgetTrust: Effect.andThen(
+      update((emit) =>
+        changeTrust(emit, () => {
+          remembered = undefined
+          if (trust._tag === "Trusted") trust = { ...trust, chosen: false }
+        }),
+      ),
+      // After any save of the trust under way: none starts again until the person trusts it.
+      saving.withPermit(
+        Effect.suspend(() => {
+          saved.trust = false
+          return saver.untrust.pipe(Effect.catch((error) => Effect.logWarning(problemOf(error))))
+        }),
+      ),
+    ),
 
     events: (after) =>
       Stream.unwrap(

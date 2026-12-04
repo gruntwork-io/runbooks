@@ -49,6 +49,7 @@ import {
   type EventEnvelope,
   type Events,
   Forbidden,
+  type ForgetTrust,
   type GetBlock,
   type GetGeneratedFiles,
   type ReviewGeneratedFiles,
@@ -85,6 +86,7 @@ import {
   SessionBusy,
   SessionId,
   type SetValues,
+  TrustNotForgotten,
   type TrustSession,
   UnknownSequence,
   UnknownSession,
@@ -125,6 +127,7 @@ import {
   type Session,
 } from "./session.ts"
 import {
+  problemOf,
   resumeOf,
   reviewedOf,
   savedReviewIn,
@@ -154,8 +157,14 @@ export interface EngineShape {
   readonly getSession: Command<typeof GetSession>
   /** The document the session holds, with the errors the engine found in it. */
   readonly getDocument: Command<typeof GetDocument>
-  /** Person only. */
+  /**
+   * Person only. With `remember`, once the session is trusted, remembers
+   * the runbook's hashes as trusted until it changes, and tells each of its
+   * open sessions.
+   */
   readonly trustSession: Command<typeof TrustSession, Caller>
+  /** Person only. Its open sessions stay trusted while they are open. */
+  readonly forgetTrust: Command<typeof ForgetTrust, Caller>
   /** Person only. */
   readonly renameSession: Command<typeof RenameSession, Caller>
   /** Person only. */
@@ -825,6 +834,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             onNone: () => 0,
             onSome: (found) => found.nextSequence,
           })
+          const remembered = yield* store.rememberedTrust(file)
           const saver = yield* store.keep({
             id,
             name,
@@ -862,6 +872,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               name: finished.name,
             })),
             saver,
+            remembered,
             firstSequence,
             formValues: options.formValues ?? "afterSubmit",
             envPrefixes: options.envPrefixes ?? new Map(),
@@ -914,7 +925,11 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             },
           })
           // Trust comes back only for the content it was given for: `trust` refuses another hash.
-          const trusted = Option.flatMap(saved, (found) => found.trusted)
+          // The person trusts the runbook as it is until it changes, whoever opens it.
+          const held = session.documentHash().combined
+          const trusted = Option.exists(remembered, (hashes) => hashes.combined === held)
+            ? Option.some(held)
+            : Option.flatMap(saved, (found) => found.trusted)
           if (Option.isSome(trusted)) yield* session.trust(trusted.value, runner)
           return { _tag: "Opened", session: session.view() } as const
         })
@@ -1120,11 +1135,44 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             return (yield* lookup(session)).documentView()
           }),
 
-          trustSession: Effect.fn("Engine.trustSession")(function* ({ session, hash }) {
+          trustSession: Effect.fn("Engine.trustSession")(function* ({
+            session,
+            hash,
+            remember = false,
+          }) {
             const { origin } = yield* Caller
             if (origin !== "person")
               return yield* new Forbidden({ command: "TrustSession", origin, reason: "personOnly" })
-            return yield* (yield* lookup(session)).trust(hash, runner)
+            const found = yield* lookup(session)
+            const trusted = yield* found.trust(hash, runner)
+            if (trusted._tag !== "Trusted" || !remember) return trusted
+            const hashes = found.documentHash()
+            // A reload since took what the person did not read: that stays theirs to trust.
+            if (hashes.combined !== hash) return trusted
+            const file = found.summary().path
+            // A refusal is logged, and leaves the session trusted, its trust not remembered.
+            if (yield* store.rememberTrust(file, hashes))
+              yield* Effect.forEach(
+                openEntries().filter((open) => open.session.summary().path === file),
+                (open) => open.session.rememberedTrust(Option.some(hashes)),
+                { discard: true },
+              )
+            return trusted
+          }),
+
+          forgetTrust: Effect.fn("Engine.forgetTrust")(function* ({ session }) {
+            yield* personOnly("ForgetTrust")
+            const file = (yield* lookup(session)).summary().path
+            yield* store
+              .forgetTrust(file)
+              .pipe(
+                Effect.mapError((error) => new TrustNotForgotten({ message: problemOf(error) })),
+              )
+            yield* Effect.forEach(
+              openEntries().filter((open) => open.session.summary().path === file),
+              (open) => open.session.forgetTrust,
+              { discard: true },
+            )
           }),
 
           renameSession: Effect.fn("Engine.renameSession")(function* ({ session, name }) {

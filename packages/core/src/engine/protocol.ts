@@ -3117,6 +3117,29 @@ export class TrustSession extends Rpc.make("TrustSession", {
 }) {}
 
 /**
+ * The engine's sessions database could not forget the runbook's trust:
+ * `message` says what it could not do, and why. Nothing was forgotten, and
+ * the next session that opens on the runbook as the person trusted it is
+ * trusted still.
+ */
+export class TrustNotForgotten extends Schema.TaggedError<TrustNotForgotten>()(
+  "TrustNotForgotten",
+  { message: Schema.String },
+) {}
+
+/**
+ * Person only. Forgets that the person trusts the open session's runbook
+ * until it changes (`TrustSession`'s `remember`), and the trust each of its
+ * saved sessions holds, so the next session that opens on it asks. Its open
+ * sessions stay trusted while they are open, no longer `remembered`.
+ * `TrustNotForgotten` when the database refuses, and nothing is forgotten.
+ */
+export class ForgetTrust extends Rpc.make("ForgetTrust", {
+  payload: session,
+  error: Schema.Union([UnknownSession, Forbidden, TrustNotForgotten]),
+}) {}
+
+/**
  * The engine's sessions database could not answer, so the engine can't say
  * which sessions are saved: `message` says what it could not do, and why.
  * The command opened, closed and deleted nothing.
@@ -4287,6 +4310,7 @@ export const EngineProtocol = RpcGroup.make(
   GetSession,
   GetDocument,
   TrustSession,
+  ForgetTrust,
   RenameSession,
   ListSavedSessions,
   ResumeSession,
@@ -4355,6 +4379,7 @@ export type EngineClient = RpcClient.RpcClient<EngineCommand, RpcClientError.Rpc
  */
 export const PERSON_ONLY = [
   "TrustSession",
+  "ForgetTrust",
   "RenameSession",
   "ListSavedSessions",
   "ResumeSession",

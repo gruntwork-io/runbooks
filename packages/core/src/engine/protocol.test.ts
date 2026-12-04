@@ -166,6 +166,7 @@ const Handlers = EngineProtocol.toLayer({
         return yield* new Forbidden({ command: "TrustSession", origin, reason: "personOnly" })
       return { _tag: "Trusted" as const }
     }),
+  ForgetTrust: unused,
   RenameSession: unused,
   ListSavedSessions: unused,
   LaunchRunbook: unused,
