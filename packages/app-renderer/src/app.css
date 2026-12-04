@@ -106,10 +106,6 @@
   .header-menu {
     @apply flex cursor-pointer items-center gap-1 transition-colors hover:text-foreground;
   }
-  /* What dims the page under the command palette, as today's overlay does (palette/palette.tsx). */
-  .palette-backdrop {
-    @apply fixed inset-0 z-50 bg-black/50;
-  }
   /* The command palette's keys, under its list (palette/palette.tsx). */
   .palette-keys {
     @apply flex items-center gap-4 border-t px-3 py-2 text-xs text-muted-foreground;

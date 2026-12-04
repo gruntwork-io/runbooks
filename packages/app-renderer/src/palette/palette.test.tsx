@@ -250,11 +250,9 @@ describe("the palette's dialog", () => {
       setTimeout(resolve, 10)
     })
     expect(globalThis.document.querySelectorAll("style").length).toBe(styles)
-    const backdrop = globalThis.document.querySelector(".palette-backdrop")
-    if (backdrop === null) throw new Error("the palette has no backdrop")
-    await user.click(backdrop)
+    await user.click(screen.getByTestId("palette-backdrop"))
     await waitFor(() => expect(palette()).toBeNull())
-    expect(globalThis.document.querySelector(".palette-backdrop")).toBeNull()
+    expect(screen.queryByTestId("palette-backdrop")).toBeNull()
   })
 
   it("gives the focus back to what had it on Escape and on a click on its backdrop, as today's does", async () => {
@@ -273,9 +271,7 @@ describe("the palette's dialog", () => {
 
     await user.keyboard("{Control>}k{/Control}")
     await focused()
-    const backdrop = globalThis.document.querySelector(".palette-backdrop")
-    if (backdrop === null) throw new Error("the palette has no backdrop")
-    await user.click(backdrop)
+    await user.click(screen.getByTestId("palette-backdrop"))
     await waitFor(() => expect(palette()).toBeNull())
     await waitFor(() => expect(globalThis.document.activeElement).toBe(menu))
   })

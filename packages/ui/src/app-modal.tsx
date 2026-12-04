@@ -1,6 +1,7 @@
 /**
  * A dialog over the whole window, the window's one kind: AI Agent Access,
- * a maximized log, and the sessions' dialogs.
+ * Open from URL, a maximized log, and the command palette (command.tsx's
+ * CommandDialog).
  *
  * It is modal to the person and says so to assistive technology
  * (`aria-modal`), but it is not modal to Radix: Radix's modal dialog locks
@@ -95,7 +96,10 @@ function AppModal({
           const focused = document.activeElement
           if (inDialog(focused) || (onThePage(focused) && !focusLeft.current)) return
           if (onFocusBack !== undefined) onFocusBack()
-          else if (opener.current instanceof HTMLElement) opener.current.focus()
+          // Without scrolling to it, as Radix's own return: a scroll the
+          // dialog asked for, as the palette's Jump to section, stands.
+          else if (opener.current instanceof HTMLElement)
+            opener.current.focus({ preventScroll: true })
         }}
       >
         {children}
