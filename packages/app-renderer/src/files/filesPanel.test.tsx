@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Exit, Schema, Scope } from "effect"
-import { BlockView, DocumentView, SessionId, Settings } from "@runbooks/core/protocol"
+import { BlockView, DocumentView, LIMITS, SessionId, Settings } from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { type FakeMain, fails, fakeMain } from "../fakeMain.ts"
 import { type Following, FollowingContext, followingOf } from "../following.ts"
@@ -604,6 +604,13 @@ describe("the Files panel's repository", () => {
     )
     expect(mainTf.getAttribute("aria-selected")).toBe("true")
     expect(screen.getByTestId("code-file-main.tf").textContent).toContain("3 lines")
+    // Coloured, as a generated file's card is.
+    expect(
+      Array.from(
+        screen.getByTestId("code-file-main.tf").querySelectorAll(".files-text .token.string"),
+        (token) => token.textContent,
+      ),
+    ).toEqual(['"us-east-1"'])
 
     const modules = screen.getByRole("treeitem", { name: "modules" })
     await userEvent.click(modules)
@@ -1535,6 +1542,111 @@ describe("the divider's saves", () => {
     await engine.changeElsewhere(laid.main, 450)
     expect(engine.holds()).toBe(450)
     expect(laid.shownWidth()).toBe("450px")
+  })
+})
+
+describe("a card's syntax colours", () => {
+  const HCL = [
+    "# The VPC module, pinned",
+    "terraform {",
+    '  source = "git::git@github.com:acme/modules.git//vpc?ref=v1.2.0"',
+    "}",
+    "",
+    "inputs = {",
+    '  name    = "main"',
+    "  num_azs = 3",
+    "  enabled = true",
+    "}",
+    "",
+  ].join("\n")
+  const YAML = "# The app's settings\nname: main\nport: 8080\ndebug: false\n"
+  /** The text of each token of `kind` in a file's card, in order. */
+  const tokens = (path: string, kind = "token") =>
+    Array.from(
+      screen.getByTestId(`code-file-${path}`).querySelectorAll(`.files-text .token.${kind}`),
+      (token) => token.textContent,
+    )
+
+  it("colours an HCL and a YAML file by its language, as today's, and keeps its text as it is", async () => {
+    await shown({
+      generated: {
+        folder: FOLDER,
+        files: [text("live/terragrunt.hcl", HCL), text("app.yml", YAML)],
+      },
+    })
+    await screen.findByTestId("code-file-live/terragrunt.hcl")
+    expect(tokens("live/terragrunt.hcl", "comment")).toEqual(["# The VPC module, pinned"])
+    expect(tokens("live/terragrunt.hcl", "string")).toEqual([
+      '"git::git@github.com:acme/modules.git//vpc?ref=v1.2.0"',
+      '"main"',
+    ])
+    expect(tokens("live/terragrunt.hcl", "number")).toEqual(["3"])
+    expect(tokens("live/terragrunt.hcl", "boolean")).toEqual(["true"])
+    expect(tokens("app.yml", "comment")).toEqual(["# The app's settings"])
+    expect(tokens("app.yml", "number")).toEqual(["8080"])
+    // The numbers stay the stylesheet's, and a copy gives the file.
+    const code = screen.getByTestId("code-file-live/terragrunt.hcl").querySelector("code")
+    expect(code?.dataset.numbers?.split("\n")).toHaveLength(10)
+    expect(code?.textContent).toBe(HCL)
+  })
+
+  it("colours each language runbooks generate, by the file's extension as today's reads it", async () => {
+    const coloured = {
+      "main.tf": 'variable "region" {}\n',
+      "prod.tfvars": 'region = "us-east-1"\n',
+      "state.tfstate": '{"version": 4}\n',
+      "data.json": '{"a": 1}\n',
+      "k8s/deploy.yaml": "replicas: 2\n",
+      "run.sh": 'echo "hi"\n',
+      "NOTES.MD": "# Notes\n",
+      "index.ts": "const a = 1\n",
+      "main.go": "func main() {}\n",
+      "app.py": "def f(): pass\n",
+    }
+    await shown({
+      generated: {
+        folder: FOLDER,
+        files: Object.entries(coloured).map(([path, body]) => text(path, body)),
+      },
+    })
+    await screen.findByTestId("code-file-main.tf")
+    for (const path of Object.keys(coloured))
+      expect([path, tokens(path).length > 0]).toEqual([path, true])
+  })
+
+  it("shows a file in no language it colours as plain text, as one text", async () => {
+    const plain = {
+      ".gitignore": "dist/\n",
+      "notes.txt": "a: 1\n",
+      Dockerfile: "FROM alpine\n",
+      "app.tsx": "const a = <b />\n",
+      "page.mdx": "# Page\n",
+      ".env": "A=1\n",
+    }
+    await shown({
+      generated: {
+        folder: FOLDER,
+        files: Object.entries(plain).map(([path, body]) => text(path, body)),
+      },
+    })
+    await screen.findByTestId("code-file-notes.txt")
+    for (const [path, body] of Object.entries(plain)) {
+      const shownText = screen.getByTestId(`code-file-${path}`).querySelector(".files-text")
+      expect([path, shownText?.childNodes.length, shownText?.textContent]).toEqual([path, 1, body])
+    }
+  })
+
+  it("shows the largest file the engine gives as plain text", async () => {
+    const big = HCL.repeat(Math.ceil(LIMITS.maxGeneratedFileBytes / HCL.length)).slice(
+      0,
+      LIMITS.maxGeneratedFileBytes,
+    )
+    await shown({ generated: { folder: FOLDER, files: [text("big.tf", big)] } })
+    await screen.findByTestId("code-file-big.tf")
+    expect(tokens("big.tf")).toEqual([])
+    expect(screen.getByTestId("code-file-big.tf").querySelector(".files-text")?.textContent).toBe(
+      big,
+    )
   })
 })
 
