@@ -157,10 +157,11 @@ export const LIMITS = {
    */
   maxFindingsChars: 65_536,
   /**
-   * The notices a block's view holds at once (`BlockView.notices`). The
-   * engine posts two kinds, a resumed run's gone and a run's PATH not
-   * read again, and clears both as the block's next run starts, so a
-   * block holds at most one of each. Past it, the oldest goes.
+   * The notices a block's view holds at once (`BlockView.notices`), the
+   * newest: past it, the oldest goes. The engine posts two kinds, a
+   * resumed run's gone, as the session is trusted, and a run's PATH not
+   * read again, as the run starts, after it clears the ones the block
+   * held: so a block holds one at a time.
    */
   maxNotices: 4,
   /**
