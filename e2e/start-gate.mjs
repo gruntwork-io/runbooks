@@ -1,5 +1,6 @@
 /**
- * Holds the app's start until the fixture reads main's output (fixtures.ts).
+ * Holds the app's start until the fixture reads main's output (fixtures.ts),
+ * and on macOS keeps a test's window from taking the person's focus.
  * Electron loads it into main with `-r`, after Playwright's loader and
  * before the app. Playwright lets `app.whenReady()` resolve before
  * `electron.launch` returns, and its own readers take main's stdout and
@@ -27,23 +28,18 @@ const started = new Promise((resolve) => {
 app.whenReady = () => started.then(ready)
 globalThis.runbooksE2eStart = start
 
-// On macOS a test's window never takes the person's focus: the app runs as
-// an accessory app (no Dock icon, never the active app), windows show
-// without activating, and focus calls do nothing. The window is created
-// hidden and shown at ready-to-show (main.ts), so every show passes through
-// here. Chromium would throttle a window that never comes to the front, so
-// its backgrounding is off. Other platforms run as they are; CI runs Linux.
+// On macOS a test's window never takes the person's focus. The window is
+// created hidden and shown at ready-to-show (main.ts), so every show passes
+// through here and shows it without activating the app. A second instance
+// focuses the window (main.ts), which does nothing here. The app runs as an
+// accessory app, so a test run puts no icon in the Dock. Other platforms run
+// as they are; CI runs Linux.
 if (process.platform === "darwin") {
   const accessory = () => app.setActivationPolicy("accessory")
   app.once("will-finish-launching", accessory)
   app.once("ready", accessory)
-  app.commandLine.appendSwitch("disable-backgrounding-occluded-windows")
-  app.commandLine.appendSwitch("disable-renderer-backgrounding")
-  app.commandLine.appendSwitch("disable-background-timer-throttling")
   BrowserWindow.prototype.show = function () {
     this.showInactive()
   }
   BrowserWindow.prototype.focus = () => {}
-  BrowserWindow.prototype.moveTop = () => {}
-  app.focus = () => {}
 }
