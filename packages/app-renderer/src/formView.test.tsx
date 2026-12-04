@@ -1219,7 +1219,8 @@ describe("FormView's labels", () => {
 
   it("marks each invisible character, tab and line break in an option, an entry, a map's entry name, a template's part, a section's name and a placeholder, wherever the form draws or names them", async () => {
     const user = userEvent.setup()
-    const written = "{{ .Project }}{{ .outputs.make_id.account }}{{ .Owner }}"
+    const written =
+      "{{ .Project }}{{ .outputs.make_id.account }}{{ .Owner }}{{ .outputs.deploy.url }}"
     const parts = Schema.decodeUnknownSync(Schema.Array(ValueLine))([
       {
         value: [
@@ -1246,6 +1247,29 @@ describe("FormView's labels", () => {
             written: "{{ .Owner }}",
             sensitive: false,
             state: { _tag: "Entered", value: { _tag: "Shown", value: "me" } },
+          },
+          {
+            _tag: "Part",
+            key: "outputs.deploy.url",
+            label: odd("deploy.url"),
+            written: "{{ .outputs.deploy.url }}",
+            sensitive: false,
+            state: { _tag: "Waiting", block: "deploy", key: "url" },
+          },
+        ],
+      },
+    ])
+    // A locked field's chip, which can't be pressed.
+    const zone = Schema.decodeUnknownSync(Schema.Array(ValueLine))([
+      {
+        value: [
+          {
+            _tag: "Part",
+            key: "inputs.Region",
+            label: odd("Region"),
+            written: "{{ .Region }}",
+            sensitive: false,
+            state: { _tag: "Ready", value: { _tag: "Shown", value: "us" } },
           },
         ],
       },
@@ -1282,9 +1306,18 @@ describe("FormView's labels", () => {
         field("note", "string", { section: odd("Where"), placeholder: odd("e.g.") }),
         field("notes", "string", { multiline: true, placeholder: odd("one per line") }),
         field("port", "int", { section: odd("Advanced") }),
+        field("zone", "string", {
+          default: "{{ .Region }}",
+          linkedDefault: true,
+          value: shown("{{ .Region }}"),
+          readOnly: "locked",
+          parts: zone,
+        }),
       ],
       // One section that folds, whose name is a button's.
       [{ name: odd("Advanced"), collapsed: false, foldable: true }],
+      // The block one part waits for has its frame on the page, so its chip is a link to it.
+      new Set(["deploy"]),
     ).page()
     const within = (name: string) => screen.getByTestId(`field-${name}`)
     const entries = (name: string) =>
@@ -1311,8 +1344,10 @@ describe("FormView's labels", () => {
       [[`${drawn("k")}: ${drawn("v")}`], [`Remove ${said("k")}`]],
       [[`${drawn("a")}: ${drawn("email")}: ${drawn("m")}`], [`Remove ${said("a")}`]],
     ])
-    // A template's parts: one that can't come to a value, one that waits for a block, one typed over.
+    // A template's parts: one that can't come to a value, one that waits for a block, one typed
+    // over, and one that waits for a block on the page; and a locked field's part.
     const chip = within("bucket")
+    const link = chip.querySelector('a[href="#runbook-block-deploy"]')
     expect([
       chip.querySelector('[data-state="failed"]')?.textContent,
       inside(chip).getByRole("button", {
@@ -1327,6 +1362,9 @@ describe("FormView's labels", () => {
         .getByRole("textbox", { name: `Value for ${said("Owner")}` })
         .getAttribute("placeholder"),
       inside(chip).getByRole("button", { name: `Reset ${said("Owner")}` }).title,
+      link?.getAttribute("title"),
+      link?.getAttribute("aria-label"),
+      within("zone").querySelector('[data-state="linked"]')?.getAttribute("title"),
     ]).toEqual([
       drawn("Project"),
       `${said("Project")}: It can't be worked out: the field's error says why. Click to enter a value.`,
@@ -1334,6 +1372,9 @@ describe("FormView's labels", () => {
       `Enter a value in place of ${said("make_id.account")}`,
       said("Owner"),
       `Use ${said("Owner")} again`,
+      `${said("deploy.url")}: Waiting for deploy to run. Click to go to it.`,
+      `${said("deploy.url")}: Waiting for deploy to run.`,
+      `${said("Region")}: The value of ${said("Region")}.`,
     ])
     // Sections' names, and placeholders: a box of several lines keeps its tab and line break.
     const several = "one per line[U+202E]a[U+200B]b\tc\nd"
