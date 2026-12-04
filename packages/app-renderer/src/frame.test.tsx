@@ -2156,9 +2156,62 @@ describe("a task's default view", () => {
         token: { _tag: "Hidden" },
       }),
     ).toContain(
-      '<dl class="block-outputs" aria-label="Outputs"><dt>region</dt><dd>us-east-1</dd><dt>banner</dt><dd>&lt;b&gt;bold&lt;/b&gt;</dd><dt>token</dt><dd class="block-output-hidden">Hidden: it is sensitive.</dd></dl>',
+      '<dl class="block-outputs" aria-label="Outputs"><dt>region</dt><dd>us-east-1</dd><dt>banner</dt><dd>&lt;b&gt;bold&lt;/b&gt;</dd><dt>token</dt><dd class="block-output-hidden" title="Sensitive value hidden"><span aria-hidden="true">••••••••</span><span class="sr-only">Sensitive value hidden</span></dd></dl>',
     )
     expect(shown({})).not.toContain("Outputs")
+  })
+
+  it("draws its outputs as today's View Outputs: a bar with their count that folds them, Copy JSON with a hidden one redacted, and a copy button for each value shown", async () => {
+    const done = view(
+      "setup",
+      { _tag: "Done", outcome: "success" },
+      {
+        outputs: {
+          region: { _tag: "Shown", value: "us-east-1" },
+          long: { _tag: "Shown", value: "x".repeat(120) },
+          token: { _tag: "Hidden" },
+        },
+      },
+    )
+    render(
+      <FollowingContext value={followingViews(done)}>
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [{ ...placed({ id: "setup" }), index: 0 }],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    const user = userEvent.setup()
+    const bar = screen.getByRole("button", { name: "View Outputs (3)" })
+    // Open from the start, as today's are once a run gave some.
+    expect(bar.getAttribute("aria-expanded")).toBe("true")
+    const outputs = document.querySelector<HTMLElement>('[aria-label="Outputs"]')
+    // A long value is cut to today's 100 characters, the whole of it on hover.
+    const long = screen.getByTitle("x".repeat(120))
+    expect(long.textContent).toBe(`${"x".repeat(100)}...`)
+    // A copy button for each value the window has: none for the hidden one.
+    expect(
+      screen.getAllByRole("button", { name: /^Copy value of / }).map((b) => b.ariaLabel),
+    ).toEqual(["Copy value of region", "Copy value of long"])
+    await user.click(screen.getByRole("button", { name: "Copy value of long" }))
+    expect(await window.navigator.clipboard.readText()).toBe("x".repeat(120))
+    // Copy JSON: every output, a hidden one redacted, as today's.
+    await user.click(screen.getByRole("button", { name: "Copy JSON" }))
+    expect(JSON.parse(await window.navigator.clipboard.readText())).toEqual({
+      region: "us-east-1",
+      long: "x".repeat(120),
+      token: "<redacted>",
+    })
+    // The bar folds them, and opens them again.
+    await user.click(bar)
+    expect(bar.getAttribute("aria-expanded")).toBe("false")
+    expect(outputs?.hidden).toBe(true)
+    await user.click(bar)
+    expect(outputs?.hidden).toBe(false)
   })
 
   it("draws a task's own view in place of its markdown, which it gets, with its props and status, and its run and log below", () => {
