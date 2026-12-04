@@ -935,10 +935,10 @@ interface HeldScriptFile {
  * Each file `node`'s block runs as a script (a `File` its `scripts`
  * gives), in its order, with its text as the session read it (`files`).
  * None for a misconfigured block, which never runs, or a block with none.
- * An inline script is in the block's props, so it is not one. A file
- * whose text the session does not hold, which only a block that breaks
- * its contract names, is left out of the document and of `GetScriptFiles`
- * alike.
+ * An inline script is in the block's props, so it is not one. The parser
+ * reads each as one of the block's files, so the session holds its text
+ * once the block is not misconfigured; one it does not hold is left out of
+ * the document and of `GetScriptFiles` alike.
  */
 function heldScriptFiles(
   node: BlockNode,

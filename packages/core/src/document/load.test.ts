@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { createHash } from "node:crypto"
-import { Effect, Schema } from "effect"
-import { RunbookPath } from "@runbooks/blocks-core/contract"
+import { Effect, Schema, Stream } from "effect"
+import { defineTask, RunbookPath } from "@runbooks/blocks-core/contract"
 import { FileNotFoundError } from "../errors/index.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
@@ -461,5 +461,104 @@ describe("a block whose files name further files", () => {
     if (again._tag === "Invalid") throw new Error("refused")
     expect(again.document.blocks[0]?.files.map(String)).toEqual(["main", "shared"])
     expect(again.document.hash).toEqual(first.document.hash)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// A block's files: what `runbookFiles` names, then its script files
+// ---------------------------------------------------------------------------
+
+const PathsProps = Schema.Struct({
+  path: Schema.optionalKey(RunbookPath),
+  script: Schema.optionalKey(RunbookPath),
+})
+type PathsProps = typeof PathsProps.Type
+
+/** A toy task named `name` whose `runbookFiles` are what `named` gives, and whose script files what `runs` gives. */
+const pathsToy = (
+  name: string,
+  named: (p: PathsProps) => ReadonlyArray<RunbookPath>,
+  runs: (p: PathsProps) => ReadonlyArray<RunbookPath>,
+) =>
+  defineTask({
+    name,
+    since: "0.1.0",
+    class: "task",
+    props: PathsProps,
+    children: { kind: "none" },
+    references: {},
+    runbookFiles: named,
+    scripts: (p) => runs(p).map((path) => ({ _tag: "File", path }) as const),
+    provides: ["run"],
+    effects: ["process"],
+    outputs: () => ({}),
+    run: () => Stream.empty,
+    instruction: () => [],
+    plugins: [],
+  })
+
+const pathOf = (p: PathsProps) => (p.path === undefined ? [] : [p.path])
+const scriptOf = (p: PathsProps) => (p.script === undefined ? [] : [p.script])
+
+const PATHS_REGISTRY = {
+  ...TOY_REGISTRY,
+  // Names its `path` both ways, as a block that runs a file its form also reads.
+  Both: pathsToy("Both", pathOf, pathOf),
+  NamedTwice: pathsToy(
+    "NamedTwice",
+    (p) => [...pathOf(p), ...pathOf(p)],
+    () => [],
+  ),
+  RunsTwice: pathsToy(
+    "RunsTwice",
+    () => [],
+    (p) => [...pathOf(p), ...pathOf(p)],
+  ),
+  // Names its `path` as a file and runs its `script`.
+  Apart: pathsToy("Apart", pathOf, scriptOf),
+}
+
+/** The one block of `runbook`, loaded from an in-memory folder that holds `files`: its files, and its errors' codes. */
+const onlyBlock = async (runbook: string, files: Record<string, string> = {}) => {
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem
+      yield* fs.mkdir("/rb")
+      return yield* loadRunbook(RUNBOOK, PATHS_REGISTRY, { appVersion: "0.31.0" })
+    }).pipe(Effect.provide(makeTestFileSystem({ [RUNBOOK]: runbook, ...files }))),
+  )
+  if (result._tag === "Invalid") throw new Error(result.errors.map((e) => e.message).join("\n"))
+  const [block] = result.document.blocks
+  return { files: block?.files.map(String), errors: block?.errors.map((e) => e.code) }
+}
+
+describe("a block's files", () => {
+  it("hold a path once that it names both in `runbookFiles` and as a script, and one that is missing is one error", async () => {
+    expect(await onlyBlock('<Both id="b" path="a.sh" />', { "/rb/a.sh": "echo a\n" })).toEqual({
+      files: ["a.sh"],
+      errors: [],
+    })
+    expect(await onlyBlock('<Both id="b" path="a.sh" />')).toEqual({
+      files: ["a.sh"],
+      errors: ["badFile"],
+    })
+  })
+
+  it("hold a path once that `runbookFiles` names twice", async () => {
+    expect(
+      await onlyBlock('<NamedTwice id="b" path="a.sh" />', { "/rb/a.sh": "echo a\n" }),
+    ).toEqual({ files: ["a.sh"], errors: [] })
+  })
+
+  it("hold a script file once that the block runs twice", async () => {
+    expect(await onlyBlock('<RunsTwice id="b" path="a.sh" />', { "/rb/a.sh": "echo a\n" })).toEqual(
+      { files: ["a.sh"], errors: [] },
+    )
+  })
+
+  it("hold each path as written: ./a.sh and a.sh are two", async () => {
+    expect(
+      await onlyBlock('<Apart id="b" path="./a.sh" script="a.sh" />', { "/rb/a.sh": "echo a\n" }),
+    ).toEqual({ files: ["./a.sh", "a.sh"], errors: [] })
   })
 })
