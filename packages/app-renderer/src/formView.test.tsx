@@ -1156,6 +1156,52 @@ describe("FormView's sections and resets", () => {
   })
 })
 
+describe("FormView's labels", () => {
+  /** A field's name, `word` then a U+202E, a U+200B, a tab and a line break. */
+  const odd = (word: string) => `${word}\u202Ea\u200Bb\tc\nd`
+  /** Its label as a name or a tooltip says it, each of those marked as the frame marks a field's name. */
+  const said = (word: string) => `${word}[U+202E]a[U+200B]b[U+0009]c[U+000A]d`
+
+  it("marks each invisible character, tab and line break in a field's label, wherever the form draws or names it", async () => {
+    const user = userEvent.setup()
+    lateEngine([
+      field(odd("region"), "string", {
+        default: "us-east-1",
+        description: described("Where it runs."),
+        descriptionAsTip: true,
+      }),
+      field(odd("source"), "enum", { options: ["clone"], tabs: { icons: {} } }),
+      field("kind", "enum", { options: ["clone"], tabs: { icons: {}, label: odd("Repo") } }),
+      field(odd("zones"), "list", { items: { _tag: "Choices", options: ["us-east-1a"] } }),
+    ]).page()
+    // The id as written: its tab and line break are not spaces.
+    const region = screen.getByTestId(`field-${odd("region")}`, { normalizer: (id) => id })
+    const label = region.querySelector("label")
+    const named = (role: string) => screen.getByRole(role).getAttribute("aria-label")
+    const tablists = screen.getAllByRole("tablist").map((tabs) => tabs.getAttribute("aria-label"))
+    // The label draws a mark for each, as the frame draws a field's name.
+    expect([label?.textContent, label?.querySelectorAll("mark").length]).toEqual([
+      "RegionU+202EaU+200BbU+0009cU+000Ad",
+      4,
+    ])
+    expect([
+      inside(region)
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label")),
+      tablists,
+    ]).toEqual([
+      [`More information about ${said("Region")}`, `Reset ${said("Region")} to its default`],
+      [said("Source"), said("Repo")],
+    ])
+    // The options' popover, their list and its search.
+    await user.click(screen.getByRole("combobox", { name: /^Zones/ }))
+    expect([named("dialog"), named("listbox")]).toEqual([said("Zones"), said("Zones")])
+    expect(screen.getByRole("combobox", { name: `Search ${said("Zones")}` })).toBe(
+      document.activeElement as HTMLElement,
+    )
+  })
+})
+
 describe("FormView's templates as today's chips", () => {
   /** A field that holds its linked default as written, as the engine sends it. */
   const linked = <T extends FieldView["type"]>(
