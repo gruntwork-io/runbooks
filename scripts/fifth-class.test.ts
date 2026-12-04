@@ -78,11 +78,14 @@ const FIFTH_CLASS: ReadonlyArray<readonly [string, string, string]> = [
 ]
 
 /**
- * The codes of the errors an edit in `FIFTH_CLASS` makes in its own file if
- * it is wrong: a syntax error (TS1xxx), or a name that does not resolve
- * (TS2304, TS2552). Errors cascade, so a wrong edit fails each choice too.
+ * The one error code the edits in `FIFTH_CLASS`, made right, leave in the
+ * files they edit: registry.ts's readers that take every class but display
+ * alike read `shown` or `cosmetic`, which the new class's block lacks
+ * (TS2339). Any other error there is a wrong edit: a syntax error, an
+ * unexported or misspelt name, a wrong type argument. Errors cascade, so a
+ * wrong edit fails each choice too, and only this check catches it.
  */
-const EDIT_FAULT = /^TS(?:1\d{3}|2304|2552)$/u
+const CHOICE_ERROR = "TS2339"
 
 interface CheckError {
   readonly file: string
@@ -223,7 +226,7 @@ describe("a fifth class", () => {
       const errors = typeErrors(dir)
       const edited = new Set(FIFTH_CLASS.map(([file]) => file))
       expect(
-        errors.filter(({ file, code }) => edited.has(file) && EDIT_FAULT.test(code)),
+        errors.filter(({ file, code }) => edited.has(file) && code !== CHOICE_ERROR),
         "the edits that add a fifth class do not typecheck as written",
       ).toEqual([])
       const quiet = CLIENTS.filter((client) => !errors.some(({ file }) => file.startsWith(client)))
