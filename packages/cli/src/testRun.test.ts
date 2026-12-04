@@ -1084,7 +1084,7 @@ describe("--verbose's log, when a block's lines miss its events", () => {
       new RegExp(
         count === undefined
           ? `^${block} \\| \\[Runbooks stopped waiting: lines of the log may be missing\\]$`
-          : `^${block} \\| \\[Runbooks stopped waiting: ${count} lines? of the log may be missing\\]$`,
+          : `^${block} \\| \\[Runbooks stopped waiting: ${count} ${count === 1 ? "line" : "lines"} of the log may be missing\\]$`,
         "u",
       ),
     )
@@ -1111,6 +1111,20 @@ describe("--verbose's log, when a block's lines miss its events", () => {
       closedAt: 8000,
       sessionClosed: true,
     })
+  })
+
+  it("says one line, not one lines, for a block it stopped waiting for with one line left", async () => {
+    const { printed } = await slowlyPrintedOf(
+      [
+        [0, logged("a", "r1", 0, linesFrom(0, 10))],
+        [1, logged("b", "r2", 0, ["b0"])],
+      ],
+      {
+        a: { run: "r1", start: 0, lines: linesFrom(0, 10) },
+        b: { run: "r2", start: 0, lines: ["b0"] },
+      },
+    )
+    expect(printed.at(-1)).toEqual([6500, stoppedFor("b", 1)])
   })
 
   it("stops waiting 5 seconds into the close for the events the session logs as it closes too", async () => {
