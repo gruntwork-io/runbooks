@@ -1,5 +1,6 @@
 import { describe, it, expect } from "bun:test"
-import { Effect, Layer, Result } from "effect"
+import { Effect, Fiber, Layer, Result } from "effect"
+import { TestClock } from "effect/testing"
 import path from "node:path"
 import { GITLINK_CONCURRENCY, gitSpawnEnvIn, MAX_GITLINK_DEPTH, MAX_GITLINKS } from "./env.ts"
 import { GitError } from "../../errors/index.ts"
@@ -694,6 +695,40 @@ describe("gitSpawnEnvIn", () => {
         failure: `Runbooks reads the config of at most ${MAX_GITLINKS} gitlinks in a work tree, nested ones included, and /repo holds more.`,
         asked: [],
       })
+    })
+
+    it("stops an index read that takes more than 5 seconds with a GitError, so no git runs without the guards", async () => {
+      // In a work tree, a git that lists the index's nothing and doesn't end for a minute.
+      const spawner = makeRecordingSpawner(
+        (_command, args) =>
+          args[1] === "--is-inside-work-tree"
+            ? { lines: [{ line: "true", source: "stdout" }], exitCode: 0 }
+            : { lines: [], exitCode: 0 },
+        { delayMs: (args) => (args[0] === "ls-files" ? 60_000 : 0) },
+      )
+      const timed = await Effect.runPromise(
+        Effect.gen(function* () {
+          const fiber = yield* Effect.forkChild(
+            Effect.result(
+              gitSpawnEnvIn("/repo", {}).pipe(Effect.provide(Layer.merge(spawner.layer, noFiles))),
+            ),
+          )
+          let seconds = 0
+          for (; seconds < 120 && fiber.pollUnsafe() === undefined; seconds += 1)
+            yield* TestClock.adjust("1 second")
+          return { result: yield* Fiber.join(fiber), seconds }
+        }).pipe(Effect.provide(TestClock.layer())),
+      )
+      expect(timed.seconds).toBe(5)
+      expect(timed.result).toEqual(
+        Result.fail(
+          new GitError({
+            command: "git ls-files",
+            stderr: "git ls-files did not finish within 5 seconds.",
+            exitCode: 1,
+          }),
+        ),
+      )
     })
 
     describe("from a git whose failure floods its standard error", () => {
