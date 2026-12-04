@@ -4,11 +4,12 @@
  * only after a clean success, so one that warned is not, as today's
  * Finish is not. The frame's step mark and Contents' count both read it.
  */
-import type { BlockView, DocumentBlock } from "@runbooks/core/protocol"
+import type { DocumentBlock } from "@runbooks/core/protocol"
+import type { BlockStatus } from "./byClass.ts"
 
-export function stepDone(block: DocumentBlock, status: BlockView["status"] | undefined): boolean {
+export function stepDone(block: DocumentBlock, status: BlockStatus | undefined): boolean {
   if (status?._tag !== "Done") return false
-  return (
-    block._tag !== "Configured" || block.finishesSession !== true || status.outcome === "success"
-  )
+  const finishes =
+    block._tag === "Configured" && block.class === "task" && block.finishesSession === true
+  return !finishes || status.outcome === "success"
 }

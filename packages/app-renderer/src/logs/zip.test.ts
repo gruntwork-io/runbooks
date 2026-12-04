@@ -18,7 +18,8 @@ const uninstall = installDom()
 afterAll(uninstall)
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
-const block = Schema.decodeSync(BlockView.fields.block)
+// A block's id, as every class's view (`BlockView`) has it: the window's tests import the protocol only.
+const block = Schema.decodeSync(BlockView.members[0].fields.block)
 
 /** Each block's run, as the engine holds it: its lines, or why `GetBlock` fails. */
 type Runs = Record<string, ReadonlyArray<string> | { readonly failure: unknown }>

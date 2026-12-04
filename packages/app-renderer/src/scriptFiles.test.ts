@@ -14,7 +14,8 @@ import type { ScriptFilesShown } from "./scriptFiles.ts"
 const SESSION = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
 const DRAWN = `sha256:${"1".repeat(64)}`
 const RELOADED = `sha256:${"2".repeat(64)}`
-const GREET = Schema.decodeSync(BlockView.fields.block)("greet")
+// A block's id, as every class's view (`BlockView`) has it: the window's tests import the protocol only.
+const GREET = Schema.decodeSync(BlockView.members[0].fields.block)("greet")
 
 const SETTINGS = Schema.decodeUnknownSync(Settings)({
   theme: "system",

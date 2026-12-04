@@ -11,6 +11,7 @@
  * heading (`Markdown`'s `sections`), for a jump to scroll to.
  */
 import type { DocumentView } from "@runbooks/core/protocol"
+import { pageOf } from "../byClass.ts"
 
 type TreeNode = DocumentView["tree"]
 
@@ -70,7 +71,7 @@ export function sectionsOf(document: Pick<DocumentView, "tree" | "blocks">): Sec
       const index = node["index"]
       const block = typeof index === "number" ? document.blocks[index] : undefined
       // The walk draws an unknown block's markdown as the runbook's.
-      if (block !== undefined && block.page === undefined) return
+      if (block !== undefined && pageOf(block) === undefined) return
       for (const child of node.children ?? []) visit(child, block?.index ?? page)
       return
     }

@@ -497,7 +497,7 @@ describe("the walk", () => {
         el("small", {}, el("sub", {}, el("h1", {}, at(0)))),
         el("pre", {}, el("code", {}, el("th", {}, at(1)))),
       ),
-      [block({ id: "task" }), block({ id: "note", index: 1, class: "display" })],
+      [block({ id: "task" }), block({ id: "note", index: 1, class: "display", step: false })],
     )
     expect(shown).toContain(`<section class="block" `)
     expect(shown.match(/<section class="block(-bare)?" [^>]*>/g)).toEqual([

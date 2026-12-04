@@ -28,7 +28,8 @@ const RUNBOOK = "/work/demo/runbook.mdx"
 const SESSION = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
 const HASH = `sha256:${"4".repeat(64)}`
 const DRAWN = `sha256:${"7".repeat(64)}`
-const blockId = Schema.decodeSync(BlockView.fields.block)
+// A block's id, as every class's view (`BlockView`) has it: the window's tests import the protocol only.
+const blockId = Schema.decodeSync(BlockView.members[0].fields.block)
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }
 
 const SETTINGS = {

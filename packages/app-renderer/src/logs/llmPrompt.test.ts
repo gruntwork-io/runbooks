@@ -8,7 +8,8 @@ import { llmPrompt } from "./llmPrompt.ts"
 // log the prompt holds: the rebuild has no log file to point at.
 
 const RUNBOOK = "/work/runbooks/setup/runbook.mdx"
-const decodeStatus = Schema.decodeUnknownSync(BlockView.fields.status)
+// A task's status, as its view (`BlockView`) has it: the window's tests import the protocol only.
+const decodeStatus = Schema.decodeUnknownSync(BlockView.members[2].fields.status)
 /** A block's status as the engine sends it; absent for none. */
 const status = (shown: unknown) => (shown === undefined ? undefined : decodeStatus(shown))
 

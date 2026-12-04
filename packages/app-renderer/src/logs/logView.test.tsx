@@ -61,8 +61,11 @@ const revealedLine = () => revealed.at(-1)?.textContent
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
 const RUNBOOK = "/work/runbooks/setup/runbook.mdx"
+// A block's id, as every class's view (`BlockView`) has it: the window's tests import the protocol only.
 // The id decodes normalized (blocks/core/contract.ts BlockId): apply_vpc.
-const BLOCK = Schema.decodeSync(BlockView.fields.block)("apply-vpc")
+const BLOCK = Schema.decodeSync(BlockView.members[0].fields.block)("apply-vpc")
+// A task's status, as its view (`BlockView`) has it.
+const decodeStatus = Schema.decodeUnknownSync(BlockView.members[2].fields.status)
 
 /** A failed apply: three NAT gateway lines. */
 const APPLY = [
@@ -178,9 +181,7 @@ const withLog = (
               <LogView
                 block={BLOCK}
                 page={ran ? publish() : undefined}
-                status={Schema.decodeUnknownSync(BlockView.fields.status)(
-                  isRunning ? { _tag: "Running" } : status,
-                )}
+                status={decodeStatus(isRunning ? { _tag: "Running" } : status)}
                 runbook={RUNBOOK}
               />
             </div>

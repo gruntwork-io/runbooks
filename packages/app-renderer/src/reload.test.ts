@@ -13,7 +13,9 @@ import type { Reloading } from "./reload.ts"
 
 const SESSION = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
 const DRAWN = `sha256:${"1".repeat(64)}`
-const GREET = Schema.decodeSync(BlockView.fields.block)("greet")
+// A block's id, as every class's view (`BlockView`) has it: the window's tests import the protocol only.
+const blockId = Schema.decodeSync(BlockView.members[0].fields.block)
+const GREET = blockId("greet")
 
 /** The hash of the files `greet` shows on disk, as the engine sends it. */
 const ON_DISK = Schema.decodeUnknownSync(FilesOnDisk)({
@@ -106,7 +108,7 @@ describe("the window asking the engine to reload a block's files", () => {
   })
 
   it("keeps what came of the last ask for each block", async () => {
-    const deploy = Schema.decodeSync(BlockView.fields.block)("deploy")
+    const deploy = blockId("deploy")
     const { last, drawn } = await reloading(reloadingWith({ _tag: "NotShown" }), [deploy])
     expect<unknown>(last).toEqual(
       new Map([

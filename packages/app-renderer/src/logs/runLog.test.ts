@@ -20,7 +20,8 @@ import {
 // publishes it.
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
-const SETUP = Schema.decodeSync(BlockView.fields.block)("setup")
+// A block's id, as every class's view (`BlockView`) has it: the window's tests import the protocol only.
+const SETUP = Schema.decodeSync(BlockView.members[0].fields.block)("setup")
 
 /** A block's run as the engine holds it: every line it wrote, and the first it keeps. */
 interface Run {

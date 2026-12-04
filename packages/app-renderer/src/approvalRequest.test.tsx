@@ -170,7 +170,11 @@ describe("an agent's request in its block's frame", () => {
   it("turns its buttons off while the engine is asked, and on again, saying why, when the ask failed, until another request replaces it", async () => {
     const user = userEvent.setup()
     const answering = Effect.runSync(Deferred.make<string | undefined>())
-    const { answered, live } = page(viewOf(RUN), { answer: () => Deferred.await(answering) })
+    // A credential block's, whose agent asks for one action, then another.
+    const { answered, live } = page(
+      viewOf({ approval: "a-1", action: "SignIn" }, { class: "credential" }),
+      { block: placed("credential"), answer: () => Deferred.await(answering) },
+    )
     await user.click(screen.getByRole("button", { name: "Approve" }))
     expect(screen.getByRole("button", { name: "Approve" })).toHaveProperty("disabled", true)
     expect(screen.getByRole("button", { name: "Deny" })).toHaveProperty("disabled", true)
@@ -186,7 +190,9 @@ describe("an agent's request in its block's frame", () => {
     // The agent asked again, for another action: what was said is of the one before.
     act(() =>
       live.set({
-        blocks: new Map([["deploy", viewOf({ approval: "a-2", action: "SignOut" })]]),
+        blocks: new Map([
+          ["deploy", viewOf({ approval: "a-2", action: "SignOut" }, { class: "credential" })],
+        ]),
       }),
     )
     expect(request()?.textContent).toContain("An AI agent asks to sign out of this login.")

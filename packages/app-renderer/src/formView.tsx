@@ -145,7 +145,8 @@ function settled(
   return next.size === drafts.size ? drafts : next
 }
 
-type Section = NonNullable<BlockView["sections"]>[number]
+/** A form's section, as a form block's view or a task's own form gives it. */
+type Section = NonNullable<Extract<BlockView, { readonly class: "form" }>["sections"]>[number]
 
 /** `fields` in runs of one section each, in the order given: a field in no section is in none. */
 function runsOf(

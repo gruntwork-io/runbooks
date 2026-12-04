@@ -23,7 +23,7 @@ const { FormView } = await import("./formView.tsx")
 afterEach(cleanup)
 
 type TreeNode = FieldView["description"]
-type Section = NonNullable<BlockView["sections"]>[number]
+type Section = NonNullable<Extract<BlockView, { readonly class: "form" }>["sections"]>[number]
 const NO_DESCRIPTION: TreeNode = { type: "root", children: [] }
 const described = (text: string): TreeNode => ({
   type: "root",

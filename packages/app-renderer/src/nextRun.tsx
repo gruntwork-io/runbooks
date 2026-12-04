@@ -35,18 +35,13 @@
  */
 import { AlertTriangle, Link2 } from "lucide-react"
 import { Fragment, type ReactNode, useId } from "react"
-import {
-  type BlockView,
-  codePointName,
-  type DocumentBlock,
-  type NextRun,
-} from "@runbooks/core/protocol"
+import { codePointName, type DocumentBlock, type NextRun } from "@runbooks/core/protocol"
 import { BlockLink } from "./blockLink.tsx"
+import type { BlockStatus } from "./byClass.ts"
 import { ScriptText } from "./scriptText.tsx"
 import { SourceView } from "./sourceView.tsx"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
-type BlockStatus = NonNullable<BlockView["status"]>
 type Script = NextRun["scripts"][number]
 type Variable = NextRun["env"][number]
 type Part = Variable["parts"][number]

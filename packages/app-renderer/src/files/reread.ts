@@ -6,8 +6,12 @@
  */
 import { Effect } from "effect"
 import type { BlockView } from "@runbooks/core/protocol"
+import type { BlockStatus } from "../byClass.ts"
 import type { LiveStore } from "../live.ts"
 import { makeStore, type Store } from "../store.ts"
+
+/** The files a task's latest run wrote, changed or removed. */
+type Files = NonNullable<Extract<BlockView, { readonly class: "task" }>["files"]>
 
 /**
  * What changes when a block may have written files: the files each block
@@ -15,13 +19,26 @@ import { makeStore, type Store } from "../store.ts"
  * changes the same paths again is read too. A log line changes neither.
  */
 export const writesKey = (blocks: ReadonlyMap<string, BlockView>): string =>
-  JSON.stringify(
-    Array.from(blocks.values(), (view) => [
-      view.block,
-      view.status?._tag ?? null,
-      view.files ?? null,
-    ]),
-  )
+  JSON.stringify(Array.from(blocks.values(), writesOf))
+
+/** `view`'s block, the kind of its status, and its last run's files: only a task runs, and a display block has no status. */
+function writesOf(
+  view: BlockView,
+): readonly [BlockView["block"], BlockStatus["_tag"] | null, Files | null] {
+  switch (view.class) {
+    case "display":
+      return [view.block, null, null]
+    case "form":
+    case "credential":
+      return [view.block, view.status._tag, null]
+    case "task":
+      return [view.block, view.status._tag, view.files ?? null]
+    default: {
+      const unhandled: never = view
+      throw new Error(`The Files panel has no reading of ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
 
 export type RereadStore<A> = Store<A> & {
   /** Reads now and after each change `live` shows, until the function it returns is called. */

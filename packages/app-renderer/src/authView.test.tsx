@@ -20,20 +20,21 @@ const { userEvent } = await import("@testing-library/user-event")
 const { AuthView } = await import("./authView.tsx")
 afterEach(cleanup)
 
-type State = NonNullable<BlockView["credential"]>
+type State = NonNullable<Extract<BlockView, { readonly class: "credential" }>["credential"]>
 
-/** A state as it crosses from the engine: decoded from JSON. */
+/** A state as it crosses from the engine: decoded from JSON, in a credential block's view. */
 const state = (json: Record<string, unknown>): State => {
-  const decoded = Schema.decodeUnknownSync(Schema.toCodecJson(BlockView))({
+  const view = Schema.decodeUnknownSync(Schema.toCodecJson(BlockView))({
     block: "aws",
     tag: "Example",
     class: "credential",
+    status: { _tag: "Idle" },
     actions: ["credential"],
     outputs: {},
     credential: json,
-  }).credential
-  if (decoded === undefined) throw new Error("no state")
-  return decoded
+  })
+  if (view.class !== "credential" || view.credential === undefined) throw new Error("no state")
+  return view.credential
 }
 
 const IDENTITY = {
