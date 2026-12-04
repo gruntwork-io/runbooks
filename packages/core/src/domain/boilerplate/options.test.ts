@@ -1,6 +1,7 @@
 import { describe, it, expect } from "bun:test"
 import {
-  optionFields,
+  listedOptions,
+  shownOptions,
   parseOptionsReference,
   parseOutputOptions,
   type OptionsReference,
@@ -99,23 +100,23 @@ describe("parseOutputOptions", () => {
   })
 })
 
-describe("optionFields", () => {
-  it("keeps plain strings as values only", () => {
-    const fields = optionFields([
+describe("shownOptions and listedOptions", () => {
+  it("keep plain strings as values only", () => {
+    const items = [
       { value: "dev", label: "dev" },
       { value: "prod", label: "prod" },
-    ])
-    expect(fields).toEqual({ options: ["dev", "prod"] })
+    ] as const
+    expect(shownOptions(items)).toEqual({ options: ["dev", "prod"] })
+    expect(listedOptions(items)).toEqual({ _tag: "Listed", values: ["dev", "prod"] })
   })
 
-  it("keeps the labels by value when any differs", () => {
-    const fields = optionFields([
+  it("keep the labels by value when any differs", () => {
+    const items = [
       { value: "eastus", label: "East US" },
       { value: "westus", label: "westus" },
-    ])
-    expect(fields).toEqual({
-      options: ["eastus", "westus"],
-      optionLabels: { eastus: "East US", westus: "westus" },
-    })
+    ] as const
+    const labels = { eastus: "East US", westus: "westus" }
+    expect(shownOptions(items)).toEqual({ options: ["eastus", "westus"], optionLabels: labels })
+    expect(listedOptions(items)).toEqual({ _tag: "Listed", values: ["eastus", "westus"], labels })
   })
 })

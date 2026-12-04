@@ -11,6 +11,8 @@
  * The boilerplate reader reads options written in the YAML with this module,
  * and the engine's form reads them from an output with it.
  */
+import { Array as Arr } from "effect"
+import type { ListedOptions } from "@runbooks/blocks-core/form"
 
 /** An option with the text it is shown as. */
 export interface OptionItem {
@@ -25,18 +27,6 @@ export interface OptionsReference {
   /** The block id as written. */
   blockId: string
   outputName: string
-}
-
-/**
- * The variable fields that hold its options: their values in `options` and,
- * when any option's label differs from its value, the labels by value in
- * `optionLabels`. `optionsFrom` names the output they come from instead;
- * `options` then holds them only once that output has been read.
- */
-export interface OptionFields {
-  options?: string[]
-  optionLabels?: Record<string, string>
-  optionsFrom?: OptionsReference
 }
 
 /**
@@ -92,17 +82,32 @@ export function optionItemsOf(
   return { items, invalid }
 }
 
-/** The option fields for a list of options: their values, and their labels when any differs. */
-export function optionFields(
-  items: readonly OptionItem[],
-): Pick<OptionFields, "options" | "optionLabels"> {
-  const fields: Pick<OptionFields, "options" | "optionLabels"> = {
-    options: items.map((item) => item.value),
+/** Options as a field's view shows them: their values, and their labels by value when any differs. */
+export interface ShownOptions {
+  readonly options: ReadonlyArray<string>
+  readonly optionLabels?: Readonly<Record<string, string>>
+}
+
+/** The labels of `items` by value, when any differs from its value: else none, each shown as its value. */
+const labelsOf = (items: ReadonlyArray<OptionItem>): Record<string, string> | undefined =>
+  items.some((item) => item.label !== item.value)
+    ? Object.fromEntries(items.map((item) => [item.value, item.label]))
+    : undefined
+
+/** How a field's view shows `items`. */
+export function shownOptions(items: ReadonlyArray<OptionItem>): ShownOptions {
+  const labels = labelsOf(items)
+  return { options: items.map((item) => item.value), ...(labels && { optionLabels: labels }) }
+}
+
+/** The options a field lists, `items` written in the YAML. */
+export function listedOptions(items: Arr.NonEmptyReadonlyArray<OptionItem>): ListedOptions {
+  const labels = labelsOf(items)
+  return {
+    _tag: "Listed",
+    values: Arr.map(items, (item) => item.value),
+    ...(labels && { labels }),
   }
-  if (items.some((item) => item.label !== item.value)) {
-    fields.optionLabels = Object.fromEntries(items.map((item) => [item.value, item.label]))
-  }
-  return fields
 }
 
 /** What an output reference reads: the options, or why the output can't be used as them. */

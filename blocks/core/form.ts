@@ -58,8 +58,12 @@ export type LengthRule = typeof LengthRule.Type
 /**
  * A value `pattern` matches, somewhere in it. The pattern is a `RegExp`, so
  * it compiles: block code writes a literal, which is checked as its file is
- * read, and the boilerplate reader compiles the text it reads. A client is
- * shown its source text (`ValidationView`).
+ * read, and the boilerplate reader compiles the text it reads with no
+ * flags, as today's app did. The validator matches with
+ * `String.prototype.search`, which keeps no `lastIndex`, so a `g` flag
+ * changes nothing; a `y` flag would anchor the match at the value's start,
+ * and nothing gives one. A client is shown its source text
+ * (`ValidationView`).
  */
 export const RegexRule = Schema.Struct({
   kind: Schema.Literal("regex"),

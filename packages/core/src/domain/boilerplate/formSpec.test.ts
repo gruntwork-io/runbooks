@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
 import { Result } from "effect"
-import { type Field, MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
+import { type Field, LengthRule, MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
 import { parseYaml, yamlData } from "../../document/yamlData.ts"
 import {
   boilerplateFileIn,
@@ -20,10 +20,9 @@ const data = (yaml: string): unknown => {
 
 const read = (yaml: string) => readBoilerplateForm(data(yaml))
 
-/** A field as the reader gives one with nothing but a name and a type set. */
-const plain = (name: string, type: Field["type"] = "string"): Field => ({
+/** What every field has, as the reader gives a field with nothing but a name set. */
+const common = (name: string) => ({
   name,
-  type,
   description: "",
   required: false,
   validations: [],
@@ -31,6 +30,16 @@ const plain = (name: string, type: Field["type"] = "string"): Field => ({
   locked: false,
   hidden: false,
 })
+
+/** A field as the reader gives one with nothing but a name and a type that needs nothing else set. */
+const plain = (name: string, type: Exclude<Field["type"], "enum"> = "string"): Field => ({
+  ...common(name),
+  type,
+})
+
+/** A length rule from `min` to `max`. */
+const length = (min: number, max: number, message?: string) =>
+  LengthRule.make({ kind: "length", min, max, ...(message === undefined ? {} : { message }) })
 
 describe("a boilerplate config's form", () => {
   it("reads each setting of a field", () => {
@@ -73,11 +82,15 @@ describe("a boilerplate config's form", () => {
     expect(problems).toEqual([])
     expect(spec.fields).toEqual([
       {
-        ...plain("Region", "enum"),
+        ...common("Region"),
+        type: "enum",
         description: "Where to **deploy**",
         default: "us-east-1",
-        options: ["us-east-1", "eu-west-1"],
-        optionLabels: { "us-east-1": "us-east-1", "eu-west-1": "Ireland" },
+        options: {
+          _tag: "Listed",
+          values: ["us-east-1", "eu-west-1"],
+          labels: { "us-east-1": "us-east-1", "eu-west-1": "Ireland" },
+        },
         sensitive: true,
         section: "Where",
         locked: true,
@@ -85,19 +98,25 @@ describe("a boilerplate config's form", () => {
         required: true,
         validations: [
           { kind: "required" },
-          { kind: "regex", message: "lowercase", args: ["^[a-z-0-9]+$"] },
-          { kind: "length", message: "short", args: [1, 20] },
-          { kind: "length", args: [2, 9] },
+          // Compiled with no flags, as today.
+          { kind: "regex", message: "lowercase", pattern: /^[a-z-0-9]+$/ },
+          length(1, 20, "short"),
+          length(2, 9),
         ],
       },
-      { ...plain("Tags", "list"), options: ["web", "db"] },
       {
-        ...plain("Accounts", "map"),
+        ...common("Tags"),
+        type: "list",
+        items: { _tag: "Choices", options: { _tag: "Listed", values: ["web", "db"] } },
+      },
+      {
+        ...common("Accounts"),
+        type: "map",
         // A type it doesn't know is text, as a field's is.
         schema: { email: "string", id: "int", weird: "string" },
         schemaInstanceLabel: "Account name",
       },
-      { ...plain("Mode", "enum"), options: ["custom", "other"] },
+      { ...common("Mode"), type: "enum", options: { _tag: "Listed", values: ["custom", "other"] } },
       plain("Count", "int"),
     ])
     expect(spec.sections).toEqual([{ name: "Where", collapsed: false }])
@@ -129,8 +148,9 @@ describe("a boilerplate config's form", () => {
       plain("Odd"),
       { ...plain("7", "bool"), description: "42" },
       {
-        ...plain("Size", "enum"),
-        options: ["1", "true", "small"],
+        ...common("Size"),
+        type: "enum",
+        options: { _tag: "Listed", values: ["1", "true", "small"] },
         validations: [
           { kind: "email" },
           { kind: "digit" },
@@ -186,9 +206,11 @@ describe("a boilerplate config's form", () => {
       ].join("\n"),
     )
     expect(problems).toEqual([])
-    expect(spec.fields.map((field) => [field.name, field.optionsFrom])).toEqual([
-      ["Region", { block: "list_regions", output: "regions" }],
-      ["Zones", { block: "zones", output: "names" }],
+    const regions = { _tag: "FromOutput", block: "list_regions", output: "regions" } as const
+    const zones = { _tag: "FromOutput", block: "zones", output: "names" } as const
+    expect(spec.fields).toEqual([
+      { ...common("Region"), type: "enum", options: regions },
+      { ...common("Zones"), type: "list", items: { _tag: "Choices", options: zones } },
     ])
   })
 
@@ -246,6 +268,7 @@ describe("a boilerplate config's form", () => {
         "    sensitive: maybe",
         "    x-show-when: Mode",
         "  - name: region",
+        "    type: map",
         "    description: [a, list]",
         "    x-section: { a: 1 }",
         "    x-schema: [email]",
@@ -374,7 +397,7 @@ describe("a boilerplate config's form", () => {
         "  - { name: hidden, x-hidden: 'true' }",
       ].join("\n"),
     )
-    const length =
+    const bounds =
       "needs two finite numbers, its least and greatest length, such as { type: length, min: 1, max: 20 }"
     expect(problems).toEqual([
       {
@@ -389,11 +412,11 @@ describe("a boilerplate config's form", () => {
       },
       {
         path: ["variables", 0, "validations", 2],
-        message: `the length validation of the field "name" ${length}`,
+        message: `the length validation of the field "name" ${bounds}`,
       },
       {
         path: ["variables", 0, "validations", 3],
-        message: `the length validation of the field "name" ${length}`,
+        message: `the length validation of the field "name" ${bounds}`,
       },
       {
         path: ["variables", 0, "validations", 4],
@@ -457,22 +480,22 @@ describe("a boilerplate config's form", () => {
       Result.fail([
         {
           line: 5,
-          column: 15,
+          column: 5,
           message: `${invalid} \`x-schema\` does nothing on the list "Tags", which chooses its items from its \`x-options\`: remove \`x-schema\`, or remove \`x-options\` to make the list a tuple.`,
         },
         {
           line: 6,
-          column: 30,
+          column: 5,
           message: `${invalid} \`x-schema-instance-label\` is only for a map field, and "Tags" has the type list: remove it.`,
         },
         {
           line: 8,
-          column: 15,
+          column: 5,
           message: `${invalid} \`x-schema\` is only for a list or map field, and "Name" has the type string: remove it.`,
         },
         {
           line: 12,
-          column: 30,
+          column: 5,
           message: `${invalid} \`x-schema-instance-label\` is only for a map field, and "Mode" has the type enum: remove it.`,
         },
       ]),
