@@ -14,7 +14,7 @@ import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { BlockView, EngineClient, RunResult, SessionId } from "@runbooks/core/protocol"
-import { FileReadError, FileWriteError } from "@runbooks/core/errors"
+import { FileReadError, FileWriteError, SpawnError } from "@runbooks/core/errors"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
 import {
   COLLECTED_OUTPUT_BOUNDS,
@@ -124,6 +124,8 @@ interface Checkout {
   readonly config?: ReadonlyArray<readonly [string, string, string]> | "unreadable"
   /** An index git can't list (`git ls-files`): its files are listed when not given. */
   readonly index?: "unreadable"
+  /** false for a folder git can't start in, as one the user may not enter. */
+  readonly enterable?: false
 }
 
 /** What the fake git is: the version it says, the remotes it reaches, the checkouts already there. */
@@ -234,7 +236,7 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         return answer(text === "" ? [] : text.split("\n"))
       }
       if (args[0] === "ls-files" && world.checkouts?.[fromWorking(cwd ?? "")]?.index !== undefined)
-        return answer([], 128, ["fatal: index file corrupt"])
+        return answer([], 128, ["error: bad signature 0x00000000", "fatal: index file corrupt"])
       // Asked when the index can't be listed: a checkout is a work tree.
       if (args[0] === "rev-parse" && args[1] === "--is-inside-work-tree")
         return world.checkouts?.[fromWorking(cwd ?? "")] === undefined
@@ -348,6 +350,12 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
       Effect.gen(function* () {
         if (command !== "git") return yield* Effect.die(new Error(`spawned ${command}, not git`))
         spawns.push({ args, env: options?.env ?? {}, cwd: options?.cwd })
+        const at = options?.cwd === undefined ? undefined : fromWorking(options.cwd)
+        if (at !== undefined && world.checkouts?.[at]?.enterable === false)
+          return yield* new SpawnError({
+            command,
+            cause: Object.assign(new Error(`spawn ${command} EACCES`), { code: "EACCES" }),
+          })
         const { stdout, stderr, exitCode, silent } = yield* respond(args, options?.cwd)
         const stopped = yield* Deferred.make<number>()
         const lines: OutputLine[] = [
@@ -2150,10 +2158,16 @@ describe("a local checkout", () => {
         { config: "unreadable" },
         "Runbooks can't run git in infra-live: git config --list failed there (exit 128): fatal: bad config line 1 in file .git/config.",
       ],
+      // git's last line on standard error, which says what failed.
       [
         "folder",
         { index: "unreadable" },
         "Runbooks can't run git in infra-live: git ls-files failed there (exit 128): fatal: index file corrupt.",
+      ],
+      [
+        "folder",
+        { enterable: false },
+        "Runbooks can't run git in infra-live: git could not start there.",
       ],
     ] as const) {
       const ended = await withSession(
