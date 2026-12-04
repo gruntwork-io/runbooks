@@ -615,6 +615,25 @@ interface Run {
   awaitsCheck: boolean
 }
 
+/**
+ * What a synchronous pass over the session's blocks has worked out so far
+ * (`inOnePass`). Nothing either reads changes within a pass.
+ */
+interface Pass {
+  /**
+   * The statuses decided. A block's status asks for the status of each
+   * block it waits for, so without them a ladder of blocks that each wait
+   * for the two before costs about 1.5 times more per block.
+   */
+  readonly statuses: Map<number, BlockStatus | undefined>
+  /**
+   * The runs running, in the runbook's order, once a block asked
+   * (`exclusiveOf`). Each task's status asks, so without it a pass reads
+   * every block's record once per task.
+   */
+  running: ReadonlyArray<Run> | undefined
+}
+
 /** The outputs a run leaves published: a done run's, or those a cancelled one kept. */
 const outputsOfRun = (run: Run | undefined): ReadonlyMap<string, Held<string>> | undefined => {
   const state = run?.state
@@ -2716,23 +2735,18 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   let readSoFar: ReadSoFar | undefined
 
-  /**
-   * The statuses decided so far in the current synchronous pass. A block's
-   * status asks for the status of each block it waits for, so without them a
-   * ladder of blocks that each wait for the two before costs about 1.5 times
-   * more per block. Nothing a status reads changes within a pass.
-   */
-  let passStatuses: Map<number, BlockStatus | undefined> | undefined
+  /** What the current synchronous pass has worked out so far. */
+  let currentPass: Pass | undefined
 
   /** Runs `work` in the current pass, or in a new one that ends with it. */
-  const inOnePass = <A>(work: (decided: Map<number, BlockStatus | undefined>) => A): A => {
-    if (passStatuses !== undefined) return work(passStatuses)
-    const decided = new Map<number, BlockStatus | undefined>()
-    passStatuses = decided
+  const inOnePass = <A>(work: (pass: Pass) => A): A => {
+    if (currentPass !== undefined) return work(currentPass)
+    const pass: Pass = { statuses: new Map(), running: undefined }
+    currentPass = pass
     try {
-      return work(decided)
+      return work(pass)
     } finally {
-      passStatuses = undefined
+      currentPass = undefined
     }
   }
 
@@ -2879,6 +2893,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     })
   }
 
+  /** The runs running, in the runbook's order: read once a pass. */
+  const runningNow = (): ReadonlyArray<Run> =>
+    inOnePass(
+      (pass) =>
+        (pass.running ??= Array.from(records.values())
+          .flatMap(({ run }) => (run?.state._tag === "Running" ? [run] : []))
+          .sort((a, b) => a.slot.index - b.slot.index)),
+    )
+
   /**
    * Each running task this task may not run beside, in the runbook's order:
    * one of the two runs alone and the other runs commands. None for a block
@@ -2888,22 +2911,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const exclusiveOf = (slot: Slot): ReadonlyArray<Blocker> => {
     if (Option.isNone(slot.runnable)) return []
     const self = slot.runnable.value
-    return Array.from(records.values())
-      .flatMap(({ run }) => (run?.state._tag === "Running" ? [run] : []))
-      .sort((a, b) => a.slot.index - b.slot.index)
-      .flatMap((run) => {
-        if (Option.isNone(run.slot.runnable)) return []
-        const running = run.slot.runnable.value
-        const runsAlone =
-          running.exclusive && self.runsCommands
-            ? ("running" as const)
-            : self.exclusive && running.runsCommands
-              ? ("waiting" as const)
-              : undefined
-        return runsAlone === undefined
-          ? []
-          : [{ _tag: "Exclusive" as const, block: run.slot.id, runsAlone }]
-      })
+    return runningNow().flatMap((run) => {
+      if (Option.isNone(run.slot.runnable)) return []
+      const running = run.slot.runnable.value
+      const runsAlone =
+        running.exclusive && self.runsCommands
+          ? ("running" as const)
+          : self.exclusive && running.runsCommands
+            ? ("waiting" as const)
+            : undefined
+      return runsAlone === undefined
+        ? []
+        : [{ _tag: "Exclusive" as const, block: run.slot.id, runsAlone }]
+    })
   }
 
   /**
@@ -3637,10 +3657,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * `runBlock` still refuses a block that has run while either holds.
    */
   const statusOf = (slot: Slot): BlockStatus | undefined =>
-    inOnePass((decided) => {
-      if (decided.has(slot.index)) return decided.get(slot.index)
+    inOnePass(({ statuses }) => {
+      if (statuses.has(slot.index)) return statuses.get(slot.index)
       const status = decideStatus(slot)
-      decided.set(slot.index, status)
+      statuses.set(slot.index, status)
       return status
     })
 
