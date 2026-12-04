@@ -425,7 +425,7 @@ describe("the common auth view", () => {
       expect(classes.split(" ")).toEqual(
         expect.arrayContaining(["bg-info", "text-info-foreground"]),
       )
-      // A hover that lightens the fill, as today's `/90`, reads at 4.05:1 in light.
+      // A hover that lightens the fill, as today's `/90`, reads at 4.14:1 in light.
       expect(classes).not.toMatch(/bg-warning|text-white|hover:bg-info\//)
     }
     const answer = /\.auth-help > div \{\s*@apply ([^;]+);/.exec(

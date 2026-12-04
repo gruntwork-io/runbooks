@@ -88,7 +88,9 @@
   ); /* 4.5:1 or more on each tinted surface (theme.test.ts): today's 0.556 reads at 4.22:1 on warning-muted */
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
+  --destructive: oklch(
+    0.556 0.245 27.325
+  ); /* Red. 4.5:1 or more on each tinted surface (theme.test.ts): today's 0.577 reads at 4.25:1 on warning-muted */
   --destructive-foreground: oklch(0.98 0 0); /* White text */
   --destructive-muted: oklch(0.971 0.013 17.38); /* Subtle red surface (bg-red-50) */
   --success: oklch(0.627 0.17 150); /* Green (text-green-600) */
@@ -100,7 +102,9 @@
   --warning: oklch(0.69 0.16 70); /* Amber (text-amber-600) */
   --warning-foreground: oklch(0.41 0.11 60); /* Dark amber text (text-amber-800) */
   --warning-muted: oklch(0.96 0.05 90); /* Subtle amber surface (bg-amber-50) */
-  --info: oklch(0.55 0.18 255); /* Blue (text-blue-600) */
+  --info: oklch(
+    0.544 0.18 255
+  ); /* Blue. 4.5:1 or more on each tinted surface (theme.test.ts): today's 0.55 reads at 4.39:1 on warning-muted */
   --info-foreground: oklch(0.985 0 0); /* White text */
   --info-muted: oklch(0.97 0.02 255); /* Subtle blue surface (bg-blue-50) */
   --bg-default: hsl(48deg, 33.3%, 97.1%); /* Warm cream app background */
