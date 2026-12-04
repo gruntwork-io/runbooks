@@ -30,7 +30,15 @@ import {
   TOKEN_FIELD,
 } from "@runbooks/core/domain/gitAuth/request"
 import type { BlockView, EngineClient, SessionId } from "@runbooks/core/protocol"
-import { gitAuth, gitCredential, gitHubAuth, gitLabAuth, instruction, request } from "./block.ts"
+import {
+  type GitAuthProps,
+  gitAuth,
+  gitCredential,
+  gitHubAuth,
+  gitLabAuth,
+  instruction,
+  request,
+} from "./block.ts"
 
 type CredentialView = NonNullable<BlockView["credential"]>
 
@@ -101,6 +109,66 @@ describe("GitAuth's request", () => {
       oauth,
       pat: ["key-round", "Enter a GitLab Personal Access Token."],
     })
+  })
+
+  it("gives the token today's GitLab placeholder and its two questions, by the provider and host the block pins", () => {
+    const pat = (written: Partial<GitAuthProps>) => request(props(written)).methodLooks?.["pat"]
+    const asked = (written: Partial<GitAuthProps>) => ({
+      token: pat(written)?.fields?.["token"],
+      questions: (pat(written)?.help ?? []).map(({ question }) => question),
+      oauth: (request(props(written)).methodLooks?.["oauth"]?.help ?? []).map(
+        ({ question }) => question,
+      ),
+    })
+    expect(asked({ provider: "gitlab", hideProviderSelect: true })).toEqual({
+      token: { placeholder: "Your GitLab access token (glpat-...)" },
+      questions: ["How do I create a token?", "How can I authenticate to GitLab automatically?"],
+      oauth: ["How can I authenticate to GitHub automatically?"],
+    })
+    const [create, auto] = pat({ provider: "gitlab", hideProviderSelect: true })?.help ?? []
+    expect(create?.answer).toContain(
+      "[gitlab.com/-/user_settings/personal_access_tokens](https://gitlab.com/-/user_settings/personal_access_tokens)",
+    )
+    expect(auto?.answer).toContain("Run `glab auth login` in your terminal.")
+    expect(auto?.answer).toContain("Set `GITLAB_TOKEN` to your GitLab access token.")
+    // A self-managed instance: its own token page, and glab and the environment pointed at it.
+    const [ownCreate, ownAuto] = pat({ instanceUrl: "https://gitlab.example.com" })?.help ?? []
+    expect(ownCreate?.answer).toContain(
+      "(https://gitlab.example.com/-/user_settings/personal_access_tokens)",
+    )
+    expect(ownAuto?.answer).toContain("Run `glab auth login --hostname gitlab.example.com`")
+    expect(ownAuto?.answer).toContain("and `GITLAB_HOST` to `gitlab.example.com`.")
+    // GitHub: a fine-grained token on github.com, a classic one on Enterprise Server.
+    expect(asked({ hideProviderSelect: true })).toEqual({
+      token: {
+        placeholder: "github_pat_... or ghp_...",
+        help: "Fine-grained tokens start with `github_pat_`, classic tokens with `ghp_`",
+      },
+      questions: ["How do I create a token?"],
+      oauth: ["How can I authenticate to GitHub automatically?"],
+    })
+    expect(pat({ hideProviderSelect: true })?.help?.[0]?.answer).toContain(
+      "(https://github.com/settings/personal-access-tokens/new)",
+    )
+    expect(pat({ host: "github.example.com" })?.help?.[0]?.answer).toContain(
+      "(https://github.example.com/settings/tokens/new)",
+    )
+    // Neither pinned: a question for each provider, the token's placeholder naming both.
+    expect(asked({})).toEqual({
+      token: {
+        placeholder: "Your GitHub or GitLab access token (github_pat_..., ghp_... or glpat-...)",
+      },
+      questions: [
+        "How do I create a GitHub token?",
+        "How do I create a GitLab token?",
+        "How can I authenticate to GitLab automatically?",
+      ],
+      oauth: ["How can I authenticate to GitHub automatically?"],
+    })
+    // Detection off: nothing to find automatically.
+    expect(
+      asked({ provider: "gitlab", hideProviderSelect: true, detectCredentials: false }).questions,
+    ).toEqual(["How do I create a token?"])
   })
 
   it("starts on GitLab, offering it first, and opens Personal Access Token, since GitLab has no OAuth sign-in", () => {
