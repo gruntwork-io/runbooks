@@ -494,6 +494,34 @@ describe("a boilerplate config's form", () => {
     ])
   })
 
+  // The one switch: set to "problems", what does nothing is an error, and no form is made.
+  it("reports a setting that does nothing as an error, worded as one, when such settings are problems", () => {
+    const yaml = "variables:\n  - name: Name\n    x-schema: { first: string }\n"
+    const removeIt =
+      '`x-schema` is only for a list or map field, and "Name" has the type string: remove it'
+    expect(readBoilerplateForm(data(yaml), "problems")).toMatchObject({
+      problems: [{ path: ["variables", 0, "x-schema"], message: removeIt }],
+      warnings: [],
+    })
+    expect(readBoilerplateFile("t/boilerplate.yml", yaml, "problems")).toEqual(
+      Result.fail([
+        {
+          line: 3,
+          column: 5,
+          message: `The YAML in t/boilerplate.yml isn't valid: ${removeIt}.`,
+        },
+      ]),
+    )
+    // As a warning, which is what it is, the form is made without it.
+    expect(Result.getOrThrow(readBoilerplateFile("t/boilerplate.yml", yaml)).warnings).toEqual([
+      {
+        line: 3,
+        column: 5,
+        message: `The YAML in t/boilerplate.yml has a setting that does nothing: ${removeIt}.`,
+      },
+    ])
+  })
+
   it("warns of an `x-schema` or `x-schema-instance-label` that does nothing where it is written, at its line, naming the type as written and saying which key to remove, and reads the form without it", () => {
     const yaml = [
       "variables:",
