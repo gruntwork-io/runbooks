@@ -971,6 +971,23 @@ describe("a stream", () => {
     })
   })
 
+  // One reader takes the plugin's standard output for every call, so a
+  // stream's reader that stops taking must not stop the others' answers.
+  it("whose reader stalls leaves another call on the session answered", async () => {
+    const answered = await run(
+      Effect.gen(function* () {
+        const session = yield* open()
+        // Takes the first of 100 ticks, and no other.
+        yield* Effect.forkScoped(
+          Stream.runForEach(session.stream(count, { n: 100 }), () => Effect.never),
+        )
+        yield* Effect.sleep(500)
+        return yield* session.call(echo, { word: "meanwhile" }).pipe(Effect.timeoutOption(3_000))
+      }),
+    )
+    expect(answered).toEqual(Option.some({ word: "meanwhile" }))
+  }, 20_000)
+
   it("closed before its result cancels the call: standard input closes and the plugin exits", async () => {
     const [first, after] = await run(
       Effect.gen(function* () {
