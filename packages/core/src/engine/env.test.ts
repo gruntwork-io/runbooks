@@ -10,7 +10,12 @@ import { Deferred, Effect, Layer, Option, Redacted, Result, Schema } from "effec
 import { BlockId, CredentialError, defineChooser } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { CredentialEnv, CredentialValue } from "../credential/provider.ts"
-import { revealed, type UseEnvSession, withEnvSession } from "../test-utils/envSessions.ts"
+import {
+  type EnvSession,
+  revealed,
+  type UseEnvSession,
+  withEnvSession,
+} from "../test-utils/envSessions.ts"
 import { FileWriteError } from "../errors/index.ts"
 import { hashOf } from "../domain/files/generated.ts"
 import { Engine } from "./engine.ts"
@@ -18,6 +23,7 @@ import { FileSystem } from "../services/FileSystem.ts"
 import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { makeRecordingSpawner, type RecordedSpawn } from "../test-utils/TestSpawner.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { asTask } from "../test-utils/views.ts"
 import {
   type BaseEnvironment,
   baseEnvironment,
@@ -40,6 +46,9 @@ const blockId = Schema.decodeSync(BlockId)
 // ---------------------------------------------------------------------------
 // Through the engine
 // ---------------------------------------------------------------------------
+
+/** The view of `block`, which the test made a task, as it is now. */
+const taskView = (rb: EnvSession, block: string) => Effect.map(rb.view(block), asTask)
 
 /** Each spawn a `Shell` block made, with the env it handed the spawner. */
 let spawns: RecordedSpawn[] = []
@@ -205,7 +214,7 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
         yield* Deferred.succeed(live.released, undefined)
         const ended = yield* rb.wait("f")
         expect(yield* rb.run("r")).toEqual(done)
-        const views = { fresh: yield* rb.view("f"), other: yield* rb.view("r") }
+        const views = { fresh: yield* taskView(rb, "f"), other: yield* taskView(rb, "r") }
         return {
           waiting,
           ended,
@@ -233,7 +242,7 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
       Effect.gen(function* () {
         yield* Deferred.succeed(live.released, undefined)
         expect(yield* rb.run("f")).toEqual(done)
-        return { input: rb.inputOf("f"), view: yield* rb.view("f"), events: yield* rb.close }
+        return { input: rb.inputOf("f"), view: yield* taskView(rb, "f"), events: yield* rb.close }
       }),
     )
     expect(Redacted.value(seen.input!.env["PATH"]!)).toBe("/usr/bin:/bin")
@@ -262,7 +271,7 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
       Effect.gen(function* () {
         yield* Deferred.succeed(live.released, undefined)
         expect(yield* rb.run("f")).toEqual(done)
-        return yield* rb.view("f")
+        return yield* taskView(rb, "f")
       }),
     )
     const message = `${why.message.slice(0, LIMITS.maxNoticeChars - 1)}…`
@@ -279,7 +288,7 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
       Effect.gen(function* () {
         yield* Deferred.succeed(live.released, undefined)
         expect(yield* rb.run("f")).toEqual(done)
-        return yield* rb.view("f")
+        return yield* taskView(rb, "f")
       }),
     )
     expect(seen.notices).toEqual([
@@ -296,9 +305,9 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
       Effect.gen(function* () {
         yield* Deferred.succeed(live.released, undefined)
         yield* rb.run("f")
-        const failed = yield* rb.view("f")
+        const failed = yield* taskView(rb, "f")
         yield* rb.run("f")
-        const read = yield* rb.view("f")
+        const read = yield* taskView(rb, "f")
         return { failed, read, events: yield* rb.close }
       }),
     )
@@ -313,7 +322,7 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
         yield* Deferred.succeed(failing.released, undefined)
         yield* rb.run("f")
         yield* rb.reset("f")
-        return { view: yield* rb.view("f"), events: yield* rb.close }
+        return { view: yield* taskView(rb, "f"), events: yield* rb.close }
       }),
     )
     expect(reset.view.notices).toBeUndefined()
@@ -869,9 +878,9 @@ describe("a run's generated files", () => {
         Effect.gen(function* () {
           expect(yield* rb.run("s")).toEqual(done)
           const generated = rb.inputOf("s")?.roots.generated ?? ""
-          const first = (yield* rb.view("s")).files
+          const first = (yield* taskView(rb, "s")).files
           expect(yield* rb.run("s")).toEqual(done)
-          const again = (yield* rb.view("s")).files
+          const again = (yield* taskView(rb, "s")).files
           const events = yield* rb.close
           return { generated, first, again, events }
         }),
@@ -952,7 +961,10 @@ describe("a run's generated files", () => {
       (rb) =>
         Effect.gen(function* () {
           expect((yield* rb.run("s"))?._tag).toBe("Failed")
-          return { generated: rb.inputOf("s")?.roots.generated ?? "", view: yield* rb.view("s") }
+          return {
+            generated: rb.inputOf("s")?.roots.generated ?? "",
+            view: yield* taskView(rb, "s"),
+          }
         }),
     )
     expect(result.view.files).toBeUndefined()
@@ -962,7 +974,7 @@ describe("a run's generated files", () => {
   it("are copied from a run that warned (exit 2), as its outputs are kept", async () => {
     const { result } = await withFiles(
       '<Script id="s" label="s" writesGenerated={["main.tf=resource"]} ends={[2]} />',
-      (rb) => Effect.andThen(rb.run("s"), rb.view("s")),
+      (rb) => Effect.andThen(rb.run("s"), taskView(rb, "s")),
     )
     expect(result.status).toEqual({ _tag: "Done", outcome: "warning", exitCode: 2 })
     expect(result.files?.map(({ change }) => change)).toEqual(["created"])
@@ -975,7 +987,7 @@ describe("a run's generated files", () => {
         Effect.gen(function* () {
           const status = yield* rb.run("s")
           const generated = rb.inputOf("s")?.roots.generated ?? ""
-          const view = yield* rb.view("s")
+          const view = yield* taskView(rb, "s")
           return { status, generated, view, events: yield* rb.close }
         }),
       "b.txt",
@@ -994,7 +1006,7 @@ describe("a run's generated files", () => {
   it("keeps the first paths at the limit, says so, and still takes a later change to one", async () => {
     const { result: view } = await withFiles(
       `<Script id="s" label="s" reports={${LIMITS.maxRunFiles + 1}} />`,
-      (rb) => Effect.andThen(rb.run("s"), rb.view("s")),
+      (rb) => Effect.andThen(rb.run("s"), taskView(rb, "s")),
     )
     expect(view.files).toHaveLength(LIMITS.maxRunFiles)
     expect(view.files?.[0]).toEqual({ path: "/reported/0", change: "modified" })
@@ -1008,7 +1020,7 @@ describe("a run's generated files", () => {
   it("says so when it copied more files than it lists", async () => {
     const { result: view } = await withFiles(
       `<Script id="s" label="s" leavesMany={${LIMITS.maxRunFiles + 1}} />`,
-      (rb) => Effect.andThen(rb.run("s"), rb.view("s")),
+      (rb) => Effect.andThen(rb.run("s"), taskView(rb, "s")),
     )
     expect(view.files).toHaveLength(LIMITS.maxRunFiles)
     expect(view.filesTruncated).toBe(true)
@@ -1017,7 +1029,7 @@ describe("a run's generated files", () => {
   it("does not say a list at the limit was cut when it was not", async () => {
     const { result: view } = await withFiles(
       `<Script id="s" label="s" reports={${LIMITS.maxRunFiles}} />`,
-      (rb) => Effect.andThen(rb.run("s"), rb.view("s")),
+      (rb) => Effect.andThen(rb.run("s"), taskView(rb, "s")),
     )
     expect(view.files).toHaveLength(LIMITS.maxRunFiles)
     expect(view.filesTruncated).toBeUndefined()

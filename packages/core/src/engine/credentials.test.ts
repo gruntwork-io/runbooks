@@ -48,6 +48,7 @@ import {
 import type { SystemTrustShape } from "../services/SystemTrust.ts"
 import { TargetsParams } from "../plugin/generated/credential.ts"
 import { type EnvSession, type UseEnvSession, withEnvSession } from "../test-utils/envSessions.ts"
+import { asCredential, asTask, statusOf } from "../test-utils/views.ts"
 import { stateDirOf } from "../credential/stateDir.ts"
 import {
   blockOfStateDir,
@@ -241,6 +242,9 @@ const movesOf = (block: string) =>
   log.flatMap(({ event }) =>
     event._tag === "CredentialChanged" && event.block === block ? [event.state._tag] : [],
   )
+
+/** The credential block `block` as it is now, which the test made one. */
+const credentialOf = (rb: EnvSession, block: string) => Effect.map(rb.view(block), asCredential)
 
 /**
  * A trusted session of `runbook` whose credential providers are `scripts`.
@@ -811,7 +815,7 @@ describe("detecting a credential", () => {
           })
           expect([callsOf("cloud"), callsOf("other")]).toEqual([[], []])
           // Its instruction gets its props filled where they fill, and as written where they do not.
-          const instruction = Effect.map(rb.view("cloud"), (view) =>
+          const instruction = Effect.map(credentialOf(rb, "cloud"), (view) =>
             view.instruction?.map((step) => (step.kind === "text" ? step.markdown : step.kind)),
           )
           expect(yield* instruction).toEqual([
@@ -1135,7 +1139,7 @@ describe("detecting a credential", () => {
       },
       (rb) =>
         Effect.gen(function* () {
-          const instruction = Effect.map(rb.view("cloud"), (view) =>
+          const instruction = Effect.map(credentialOf(rb, "cloud"), (view) =>
             view.instruction?.map((step) => (step.kind === "text" ? step.markdown : step.kind)),
           )
           yield* rb.until("cloud", "Ready")
@@ -1264,7 +1268,7 @@ describe("detecting a credential", () => {
           yield* rb.until("cloud", "Ready")
           expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
           yield* rb.set("config", { region: "us-east-1" })
-          const view = yield* rb.view("cloud")
+          const view = asCredential(yield* rb.view("cloud"))
           expect(
             view.instruction?.map((step) => (step.kind === "text" ? step.markdown : "")),
           ).toEqual(["Signs in to us-east-1."])
@@ -1370,7 +1374,7 @@ describe("confirming a found login", () => {
         Effect.gen(function* () {
           yield* rb.until("cloud", "Found")
           expect(yield* rb.act("cloud", { _tag: "Confirm" })).toEqual({ _tag: "Accepted" })
-          const confirming = yield* rb.view("cloud")
+          const confirming = asCredential(yield* rb.view("cloud"))
           expect(confirming.credential).toEqual({
             _tag: "Confirming",
             identity: who("111"),
@@ -1590,7 +1594,7 @@ describe("confirming a found login", () => {
           yield* rb.until("cloud", "Confirming")
           expect(yield* rb.act("cloud", { _tag: "Cancel" })).toEqual({ _tag: "Accepted" })
           expect(yield* rb.until("cloud", "Found")).toMatchObject({ identity: who("111") })
-          expect((yield* rb.view("cloud")).credential?._tag).toBe("Found")
+          expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("Found")
         }),
     )
     expect(checks).toBe(1)
@@ -1607,7 +1611,7 @@ describe("confirming a found login", () => {
           yield* rb.act("cloud", { _tag: "Confirm" })
           yield* rb.until("cloud", "Confirming")
           yield* TestClock.adjust(159_999)
-          expect((yield* rb.view("cloud")).credential?._tag).toBe("Confirming")
+          expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("Confirming")
           yield* TestClock.adjust(1)
           expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({
             lastError: { kind: "timedOut", message: "The credential provider did not answer." },
@@ -1696,7 +1700,7 @@ describe("walking a credential block's detection sources in order", () => {
       (rb) =>
         Effect.gen(function* () {
           expect(yield* rb.wait("cloud")).toEqual(WAITING_FOR_KEYS)
-          expect((yield* rb.view("cloud")).credential).toBeUndefined()
+          expect(asCredential(yield* rb.view("cloud")).credential).toBeUndefined()
           expect(askedOf("cloud")).toEqual(["env"])
           expect(yield* rb.run("keys")).toEqual(done)
           expect(yield* rb.until("cloud", "Found")).toMatchObject({
@@ -1873,7 +1877,7 @@ describe("walking a credential block's detection sources in order", () => {
       (rb) =>
         Effect.gen(function* () {
           state = yield* rb.until("cloud", "RequirementNotMet")
-          status = (yield* rb.view("cloud")).status
+          status = statusOf(yield* rb.view("cloud"))
         }),
       { processEnvironment: { CLOUD_TOKEN: TOKEN } },
     )
@@ -2664,7 +2668,7 @@ describe("signing in", () => {
             value: "org",
             offered: ["host"],
           })
-          expect((yield* rb.view("git")).credential?._tag).toBe("ChoosingTarget")
+          expect(asCredential(yield* rb.view("git")).credential?._tag).toBe("ChoosingTarget")
         }),
     )
     expect(callsOf("git")).toEqual(["open", "describe", "targets"])
@@ -2876,7 +2880,7 @@ describe("signing in", () => {
                 offered: ["github.com", "gitlab.com"],
                 message,
               })
-              expect((yield* rb.view("git")).credential).toEqual(choosing)
+              expect(asCredential(yield* rb.view("git")).credential).toEqual(choosing)
               // The sign-in it was choosing for goes on with the next choice.
               yield* rb.act("git", choose("gitlab.com"))
               yield* rb.until("git", "Ready")
@@ -2961,7 +2965,7 @@ describe("signing in", () => {
             const choosing = yield* rb.until("git", "ChoosingTarget")
             const acted = yield* Effect.exit(rb.act("git", choose("git.example.com")))
             expect(Exit.isFailure(acted) && Cause.hasDies(acted.cause)).toBe(true)
-            expect((yield* rb.view("git")).credential).toEqual(choosing)
+            expect(asCredential(yield* rb.view("git")).credential).toEqual(choosing)
           }),
       )
       expect(argsOf("git", "signIn")).toEqual([])
@@ -2985,7 +2989,7 @@ describe("signing in", () => {
                 offered: ["github.com", "gitlab.com"],
                 message: `The provider answered with ${answer.length} targets for it, not one.`,
               })
-              expect((yield* rb.view("git")).credential?._tag).toBe("ChoosingTarget")
+              expect(asCredential(yield* rb.view("git")).credential?._tag).toBe("ChoosingTarget")
             }),
         )
         expect(argsOf("git", "signIn")).toEqual([])
@@ -3060,7 +3064,7 @@ describe("signing in", () => {
               offered: ["github.com", "gitlab.com"],
               message: "The credential provider did not answer.",
             })
-            expect((yield* rb.view("git")).credential?._tag).toBe("ChoosingTarget")
+            expect(asCredential(yield* rb.view("git")).credential?._tag).toBe("ChoosingTarget")
           }),
         { testClock: true },
       )
@@ -3146,7 +3150,7 @@ describe("signing in", () => {
                 offered: [],
                 message: "What is typed for Role holds a broken character: type it again.",
               })
-              expect((yield* rb.view("cloud")).credential?._tag).toBe("Ready")
+              expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("Ready")
             }),
         )
         expect(callsOf("cloud").filter((method) => method === "targets")).toEqual([])
@@ -3183,7 +3187,7 @@ describe("signing in", () => {
               Effect.gen(function* () {
                 yield* rb.until("cloud", "Ready")
                 answered = yield* rb.act("cloud", role("Custom"))
-                expect((yield* rb.view("cloud")).credential?._tag).toBe("Ready")
+                expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("Ready")
               }),
             { secrets: [Redacted.make("fake-entry-SECRET-0042")] },
           )
@@ -3220,7 +3224,7 @@ describe("signing in", () => {
                 offered: [],
                 message: "The credential provider did not answer.",
               })
-              expect((yield* rb.view("cloud")).credential?._tag).toBe("Ready")
+              expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("Ready")
             }),
           { testClock: true },
         )
@@ -3294,7 +3298,7 @@ describe("signing in", () => {
                   offered,
                   message,
                 })
-                expect((yield* rb.view("cloud")).credential).toMatchObject({
+                expect(asCredential(yield* rb.view("cloud")).credential).toMatchObject({
                   _tag: "Ready",
                   identity: who("111"),
                 })
@@ -3369,7 +3373,7 @@ describe("signing in", () => {
                 const acted = yield* Effect.exit(rb.act("cloud", role("Nope")))
                 expect(Exit.isFailure(acted) && Cause.hasDies(acted.cause)).toBe(true)
                 yield* TestClock.adjust(55 * MINUTE - 1)
-                expect((yield* rb.view("cloud")).credential?._tag).toBe("Ready")
+                expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("Ready")
                 yield* TestClock.adjust(1)
                 yield* rb.until("cloud", "Expired")
               }),
@@ -3399,7 +3403,7 @@ describe("signing in", () => {
               yield* Deferred.await(asked)
               yield* Fiber.interrupt(acting)
               yield* TestClock.adjust(55 * MINUTE - 1)
-              expect((yield* rb.view("cloud")).credential?._tag).toBe("Ready")
+              expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("Ready")
               yield* TestClock.adjust(1)
               yield* rb.until("cloud", "Expired")
             }),
@@ -3463,7 +3467,7 @@ describe("signing in", () => {
               yield* rb.until("first", "Expired")
               yield* Deferred.succeed(answer, undefined)
               expect(yield* Fiber.join(acting)).toEqual({ _tag: "NotAllowed", state: "Blocked" })
-              expect((yield* rb.view("second")).credential).toBeUndefined()
+              expect(asCredential(yield* rb.view("second")).credential).toBeUndefined()
             }),
           { testClock: true },
         )
@@ -3507,7 +3511,7 @@ const selecting = (info: ProviderInfo, detected: Identity) =>
 describe("the sign-in methods a block offers (its request's `methods`)", () => {
   /** The methods a SignedOut block offers, by name, and the one it opens on. */
   const offeredBy = (rb: EnvSession, block = "cloud") =>
-    Effect.map(rb.view(block), (view) =>
+    Effect.map(credentialOf(rb, block), (view) =>
       view.credential?._tag === "SignedOut"
         ? {
             methods: view.credential.methods.map((method) => method.name),
@@ -3551,7 +3555,10 @@ describe("the sign-in methods a block offers (its request's `methods`)", () => {
         Effect.gen(function* () {
           yield* rb.until("offers", "SignedOut")
           yield* rb.until("leaves", "SignedOut")
-          return [(yield* rb.view("offers")).credential, (yield* rb.view("leaves")).credential]
+          return [
+            asCredential(yield* rb.view("offers")).credential,
+            asCredential(yield* rb.view("leaves")).credential,
+          ]
         }),
     )
     expect(views).toEqual([
@@ -3823,13 +3830,13 @@ describe("a level with no target", () => {
           expect(yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: null })).toEqual(
             { _tag: "NotOffered", field: "id", value: null, offered: ["Admin", "ReadOnly"] },
           )
-          expect((yield* rb.view("cloud")).credential?._tag).toBe("ChoosingTarget")
+          expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("ChoosingTarget")
           yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" })
           yield* rb.until("cloud", "Ready")
           expect(yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: null })).toEqual(
             { _tag: "NotOffered", field: "id", value: null, offered: [] },
           )
-          expect((yield* rb.view("cloud")).credential).toMatchObject({
+          expect(asCredential(yield* rb.view("cloud")).credential).toMatchObject({
             _tag: "Ready",
             identity: who("111", "ReadOnly"),
           })
@@ -4061,7 +4068,7 @@ describe("a login that cannot be used", () => {
         expect(yield* rb.until("git", "Unavailable")).toMatchObject({
           error: { kind: "providerFailed", message: "There is no credential provider named git." },
         })
-        expect((yield* rb.view("git")).credential?._tag).toBe("Unavailable")
+        expect(asCredential(yield* rb.view("git")).credential?._tag).toBe("Unavailable")
         expect((yield* rb.view("git")).actions).toEqual(["credential"])
       }),
     )
@@ -4866,11 +4873,20 @@ describe("a task that names the block for its git credential", () => {
       env,
     })
 
-  const revealedCredential = (label: string, rb: { inputOf: EnvSession["inputOf"] }) =>
-    Option.map(rb.inputOf(label)?.gitCredential ?? Option.none(), (ref) => ({
-      ...ref,
-      token: Redacted.value(ref.token),
-    }))
+  /**
+   * The git credential the run of the clone of `url` was given, its token
+   * revealed: undefined when its input has no `gitCredential` key, as a run
+   * whose block gave none has. A clone that did not run fails the test.
+   */
+  const revealedCredential = (url: string, rb: { inputOf: EnvSession["inputOf"] }) => {
+    const input = rb.inputOf(url)
+    if (input === undefined) throw new Error(`The clone of ${url} did not run.`)
+    if (!("gitCredential" in input)) return undefined
+    const { gitCredential } = input
+    if (gitCredential === undefined)
+      throw new Error(`The clone of ${url} was given a gitCredential key that holds none.`)
+    return { ...gitCredential, token: Redacted.value(gitCredential.token) }
+  }
 
   it("waits for the block until it is Ready, then gives the run the credential it maps from its provider's values", async () => {
     await withCloud(RUNBOOK_TEXT, { git: git(Effect.succeed(gitEnv("ghp-SECRET"))) }, (rb) =>
@@ -4883,14 +4899,12 @@ describe("a task that names the block for its git credential", () => {
         yield* rb.act("git", SSO)
         yield* rb.until("git", "Ready")
         expect(yield* rb.run("clone")).toEqual(done)
-        expect(revealedCredential(URL, rb)).toEqual(
-          Option.some({
-            block: blockId("git"),
-            provider: "github",
-            host: "github.com",
-            token: "ghp-SECRET",
-          }),
-        )
+        expect(revealedCredential(URL, rb)).toEqual({
+          block: blockId("git"),
+          provider: "github",
+          host: "github.com",
+          token: "ghp-SECRET",
+        })
       }),
     )
     // Once to become Ready, once more as the run starts.
@@ -4916,8 +4930,8 @@ describe("a task that names the block for its git credential", () => {
           yield* rb.until("git", "Ready")
           expect(yield* rb.run("clone")).toEqual(done)
           expect(yield* rb.run("anon")).toEqual(done)
-          expect(revealedCredential(URL, rb)).toEqual(Option.none())
-          expect(revealedCredential("https://example.com/anon.git", rb)).toEqual(Option.none())
+          expect(revealedCredential(URL, rb)).toBeUndefined()
+          expect(revealedCredential("https://example.com/anon.git", rb)).toBeUndefined()
         }),
     )
   })
@@ -4959,23 +4973,19 @@ describe("a task that names the block for its git credential", () => {
             yield* rb.until(id, "Ready")
           }
           for (const id of ["ca", "cb", "cn"]) expect(yield* rb.run(id)).toEqual(done)
-          expect(revealedCredential(A, rb)).toEqual(
-            Option.some({
-              block: blockId("gh"),
-              provider: "github",
-              host: "github.com",
-              token: "ghp-GH",
-            }),
-          )
-          expect(revealedCredential(B, rb)).toEqual(
-            Option.some({
-              block: blockId("gl"),
-              provider: "gitlab",
-              host: "gitlab.com",
-              token: "glpat-GL",
-            }),
-          )
-          expect(revealedCredential(N, rb)).toEqual(Option.none())
+          expect(revealedCredential(A, rb)).toEqual({
+            block: blockId("gh"),
+            provider: "github",
+            host: "github.com",
+            token: "ghp-GH",
+          })
+          expect(revealedCredential(B, rb)).toEqual({
+            block: blockId("gl"),
+            provider: "gitlab",
+            host: "gitlab.com",
+            token: "glpat-GL",
+          })
+          expect(revealedCredential(N, rb)).toBeUndefined()
         }),
     )
   })
@@ -5046,11 +5056,11 @@ describe("a task that names the block for its git credential", () => {
           yield* rb.until("git", "Ready")
           const asked = yield* asAgent(rb.submit("clone"))
           expect(asked._tag).toBe("AwaitingApproval")
-          expect((yield* rb.view("clone")).approval).toBeDefined()
+          expect(asTask(yield* rb.view("clone")).approval).toBeDefined()
           // The person picks another role: the run would get another login's token.
           yield* rb.act("git", { _tag: "ChooseTarget", level: "role", id: "ReadOnly" })
           yield* rb.until("git", "Ready")
-          expect((yield* rb.view("clone")).approval).toBeUndefined()
+          expect(asTask(yield* rb.view("clone")).approval).toBeUndefined()
         }),
       { settings: testSettingsStore({ agentAccess: true }) },
     )
@@ -5419,8 +5429,8 @@ describe("each block's own credential", () => {
           yield* engine.trustSession({ session, hash: trust.hash })
           const block = (id: string) => ({ session, block: blockId(id) })
           const settled = yield* engine.waitForBlock({ ...block("cloud"), timeoutMillis: 5000 })
-          expect(settled.block.credential?._tag).toBe("SignedOut")
-          expect((yield* engine.getBlock(block("deploy"))).status).toEqual(WAITING_FOR_CLOUD)
+          expect(asCredential(settled.block).credential?._tag).toBe("SignedOut")
+          expect(statusOf(yield* engine.getBlock(block("deploy")))).toEqual(WAITING_FOR_CLOUD)
           expect((yield* engine.getOutputs({ session })).cloud).toBeUndefined()
           expect(yield* rb.run("deploy")).toEqual(done)
           yield* engine.closeSession({ session })
@@ -5734,7 +5744,7 @@ describe("an agent's credential action awaiting approval", () => {
         Effect.gen(function* () {
           yield* rb.until("cloud", "Found")
           approval = awaiting(yield* asAgent(rb.act("cloud", { _tag: "Confirm" })))
-          const view = yield* rb.view("cloud")
+          const view = asCredential(yield* rb.view("cloud"))
           expect([view.credential?._tag, view.approval, view.actions]).toEqual([
             "Found",
             { approval, block: blockId("cloud"), action: "Confirm" },
@@ -5742,7 +5752,7 @@ describe("an agent's credential action awaiting approval", () => {
           ])
           yield* resolve(approval, true)
           yield* rb.until("cloud", "Ready")
-          expect((yield* rb.view("cloud")).approval).toBeUndefined()
+          expect(asCredential(yield* rb.view("cloud")).approval).toBeUndefined()
         }),
       AGENTS,
     )
@@ -5873,7 +5883,7 @@ describe("an agent's credential action awaiting approval", () => {
             offered: ["Admin", "ReadOnly"],
             message: ONLY_THE_PERSON_TYPES("Role"),
           })
-          expect((yield* rb.view("cloud")).credential).toMatchObject({
+          expect(asCredential(yield* rb.view("cloud")).credential).toMatchObject({
             _tag: "Ready",
             identity: who("111"),
           })
@@ -5908,7 +5918,7 @@ describe("an agent's credential action awaiting approval", () => {
             yield* asAgent(rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "Custom" })),
           )
           yield* resolve(approval, true)
-          expect((yield* rb.view("cloud")).credential).toMatchObject({
+          expect(asCredential(yield* rb.view("cloud")).credential).toMatchObject({
             _tag: "Ready",
             identity: who("111"),
           })
@@ -5945,9 +5955,11 @@ describe("an agent's credential action awaiting approval", () => {
           } as const
           asked.push(awaiting(yield* asAgent(rb.act("cloud", keys))))
           expect(asked[1]).not.toBe(asked[0])
-          expect((yield* rb.view("cloud")).approval).toMatchObject({ approval: asked[1] })
+          expect(asCredential(yield* rb.view("cloud")).approval).toMatchObject({
+            approval: asked[1],
+          })
           yield* resolve(asked[1]!, false)
-          expect((yield* rb.view("cloud")).credential?._tag).toBe("SignedOut")
+          expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("SignedOut")
           expect((yield* Effect.flip(resolve(asked[0]!, true)))._tag).toBe("UnknownApproval")
         }),
       AGENTS,
@@ -5973,7 +5985,7 @@ describe("an agent's credential action awaiting approval", () => {
           approval = awaiting(yield* asAgent(rb.act("cloud", sso)))
           expect(yield* rb.act("cloud", sso)).toEqual({ _tag: "Accepted" })
           yield* rb.until("cloud", "SigningIn")
-          expect((yield* rb.view("cloud")).approval).toBeUndefined()
+          expect(asCredential(yield* rb.view("cloud")).approval).toBeUndefined()
           expect((yield* Effect.flip(resolve(approval, true)))._tag).toBe("UnknownApproval")
         }),
       AGENTS,
@@ -5999,7 +6011,7 @@ describe("an agent's credential action awaiting approval", () => {
           // Another action in its place: the person is asked about the last.
           asked.push(awaiting(yield* asAgent(rb.act("cloud", { _tag: "SignOut" }))))
           yield* resolve(asked[2]!, false)
-          expect((yield* rb.view("cloud")).credential).toMatchObject({
+          expect(asCredential(yield* rb.view("cloud")).credential).toMatchObject({
             _tag: "Ready",
             identity: who("111", "Admin"),
           })
@@ -6071,11 +6083,11 @@ describe("an agent's credential action awaiting approval", () => {
             approval = asked.approval
             // The person's own work, under another role: the agent asked to run under ReadOnly.
             yield* rb.act("cloud", { _tag: "ChooseTarget", level: "role", id: "Admin" })
-            expect((yield* rb.view("cloud")).credential).toMatchObject({
+            expect(asCredential(yield* rb.view("cloud")).credential).toMatchObject({
               _tag: "Ready",
               identity: who("111", "Admin"),
             })
-            expect((yield* rb.view("deploy")).approval).toBeUndefined()
+            expect(asTask(yield* rb.view("deploy")).approval).toBeUndefined()
             expect((yield* Effect.flip(resolve(approval, true)))._tag).toBe("UnknownApproval")
           }),
         AGENTS,
@@ -6104,7 +6116,7 @@ describe("an agent's credential action awaiting approval", () => {
               reason: "agentAccessOff",
             }),
           )
-          expect((yield* rb.view("cloud")).credential?._tag).toBe("Ready")
+          expect(asCredential(yield* rb.view("cloud")).credential?._tag).toBe("Ready")
         }),
       { settings: testSettingsStore({ agentAccess: true, confirmAgentRuns: false }) },
     )

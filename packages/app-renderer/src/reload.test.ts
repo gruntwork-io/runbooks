@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Effect, Queue, Schema } from "effect"
-import { BlockView, DocumentView, FilesOnDisk, SessionId, Settings } from "@runbooks/core/protocol"
+import { BlockId, DocumentView, FilesOnDisk, SessionId, Settings } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { dies, type FakeMain, fails, fakeMain } from "./fakeMain.ts"
 import { followingOf } from "./following.ts"
@@ -13,7 +13,8 @@ import type { Reloading } from "./reload.ts"
 
 const SESSION = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
 const DRAWN = `sha256:${"1".repeat(64)}`
-const GREET = Schema.decodeSync(BlockView.fields.block)("greet")
+const blockId = Schema.decodeSync(BlockId)
+const GREET = blockId("greet")
 
 /** The hash of the files `greet` shows on disk, as the engine sends it. */
 const ON_DISK = Schema.decodeUnknownSync(FilesOnDisk)({
@@ -106,7 +107,7 @@ describe("the window asking the engine to reload a block's files", () => {
   })
 
   it("keeps what came of the last ask for each block", async () => {
-    const deploy = Schema.decodeSync(BlockView.fields.block)("deploy")
+    const deploy = blockId("deploy")
     const { last, drawn } = await reloading(reloadingWith({ _tag: "NotShown" }), [deploy])
     expect<unknown>(last).toEqual(
       new Map([

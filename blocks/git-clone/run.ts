@@ -86,6 +86,7 @@ import { LIMITS } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { GitClient, type GitEnvironment } from "@runbooks/core/services/GitClient"
 import { collectOutput, linesCut, wholeLines } from "@runbooks/core/services/ProcessSpawner"
+import type { GitCloneReferenced } from "./block.ts"
 import { FIELD, sourceOf, textOf } from "./fields.ts"
 import type { CloneFindings } from "./findings.ts"
 
@@ -371,6 +372,9 @@ const isCloneUrl = (url: string): boolean => {
 /** The keys of GitClone's question's choices (`gitClone.question`). */
 type CloneAnswer = "delete" | "use"
 
+/** What GitClone's run gets: its `clone` path, its question's answer and the git credential `gitAuthId` names. */
+type CloneInput = TaskInput<"clone", CloneAnswer, GitCloneReferenced>
+
 /**
  * The token the clone sends, and as whom, for an https `url`: the git
  * credential the block names, if it is for the URL's host; else a
@@ -378,11 +382,11 @@ type CloneAnswer = "delete" | "use"
  * `GITLAB_TOKEN` for `GITLAB_HOST` (gitlab.com when unset), from the run's
  * environment. The provider decides the user name, never the host.
  */
-const tokenFor = (url: string, input: TaskInput<"clone">) => {
+const tokenFor = (url: string, input: CloneInput) => {
   const remote = parseGitRemoteUrl(url)
   if (remote === undefined || remote.scpLike || remote.scheme !== "https") return undefined
   const host = remote.host
-  const named = Option.getOrUndefined(input.gitCredential)
+  const named = input.gitCredential
   if (named !== undefined && (named.provider === "github" || named.provider === "gitlab")) {
     const bound =
       named.provider === "github"
@@ -632,9 +636,7 @@ const removedAfter = (
     },
   )
 
-const clone = (
-  input: TaskInput<"clone", CloneAnswer>,
-): Stream.Stream<Event, TaskFailed, FileSystem | GitClient> =>
+const clone = (input: CloneInput): Stream.Stream<Event, TaskFailed, FileSystem | GitClient> =>
   Stream.unwrap(
     Effect.gen(function* () {
       const url = textOf(input.values, FIELD.gitUrl)
@@ -1335,6 +1337,6 @@ export const checkResumed = (
 
 /** A clone, or a local checkout, as the form's source says. */
 export const runGitClone = (
-  input: TaskInput<"clone", CloneAnswer>,
+  input: CloneInput,
 ): Stream.Stream<Event, TaskFailed, FileSystem | GitClient> =>
   sourceOf(input.values) === "local" ? checkout(input) : clone(input)

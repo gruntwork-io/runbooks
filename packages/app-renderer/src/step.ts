@@ -17,13 +17,14 @@
  * Contents' count per page (`pages.tsx`) and the title bar's count
  * (`progress.tsx`) read these.
  */
-import type { BlockView, DocumentBlock, ShownView } from "@runbooks/core/protocol"
+import type { BlockStatus, BlockView, DocumentBlock, ShownView } from "@runbooks/core/protocol"
+import { statusOf } from "./byClass.ts"
 
-export function stepDone(block: DocumentBlock, status: BlockView["status"] | undefined): boolean {
+export function stepDone(block: DocumentBlock, status: BlockStatus | undefined): boolean {
   if (status?._tag !== "Done") return false
-  return (
-    block._tag !== "Configured" || block.finishesSession !== true || status.outcome === "success"
-  )
+  const finishes =
+    block._tag === "Configured" && block.class === "task" && block.finishesSession === true
+  return !finishes || status.outcome === "success"
 }
 
 /** A progress step, with its block's id. */
@@ -68,7 +69,7 @@ export function progressOf(
 ): Progress {
   const counted = countedAmong(steps, shown, instructionMode)
   return {
-    done: counted.filter(({ id, block }) => stepDone(block, views.get(id)?.status)).length,
+    done: counted.filter(({ id, block }) => stepDone(block, statusOf(views.get(id)))).length,
     total: counted.length,
   }
 }
@@ -81,7 +82,7 @@ export const stepsLeft = (
   instructionMode: boolean,
 ): ReadonlyArray<Step> =>
   countedAmong(steps, shown, instructionMode).filter(
-    ({ id, block }) => !stepDone(block, views.get(id)?.status),
+    ({ id, block }) => !stepDone(block, statusOf(views.get(id))),
   )
 
 /**

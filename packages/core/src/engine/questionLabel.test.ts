@@ -14,6 +14,7 @@ import {
   type UseRootsSession,
   withRootsSession,
 } from "../test-utils/rootSessions.ts"
+import { asTask } from "../test-utils/views.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const LABEL_FILE = "/rb/label.txt"
@@ -76,8 +77,8 @@ describe("a question's label", () => {
           const asked = { _tag: "Asked" }
           expect(yield* rb.ask("x")).toMatchObject({ ...asked, subject: "/w1/a" })
           expect(yield* rb.ask("y")).toMatchObject({ ...asked, subject: "/w2/a" })
-          expect((yield* rb.view("x")).question?.subjectLabel).toBe("session/a")
-          expect((yield* rb.view("y")).question?.subjectLabel).toBe("session/a")
+          expect(asTask(yield* rb.view("x")).question?.subjectLabel).toBe("session/a")
+          expect(asTask(yield* rb.view("y")).question?.subjectLabel).toBe("session/a")
           // The label names no question: asked again, nothing started, the question stays.
           expect(yield* rb.ask("x", "go", "session/a")).toMatchObject({
             ...asked,
@@ -88,7 +89,7 @@ describe("a question's label", () => {
           expect(rb.seen.size).toBe(0)
           expect(yield* rb.cancel("x", "session/a")).toBe("notAsked")
           expect(yield* rb.cancel("x", "/w2/a")).toBe("notAsked")
-          expect((yield* rb.view("x")).question?.subject).toBe("/w1/a")
+          expect(asTask(yield* rb.view("x")).question?.subject).toBe("/w1/a")
           // Its own subject answers it, and withdraws the other's question as it should: its own.
           expect((yield* rb.ask("x", "go", "/w1/a"))._tag).toBe("Started")
           expect(yield* rb.cancel("y", "/w2/a")).toBe("cancelled")
@@ -111,7 +112,7 @@ describe("a question's label", () => {
         expect(yield* labels).toEqual(["session/a"])
         yield* fs.writeFile(LABEL_FILE, "session/b").pipe(Effect.orDie)
         yield* rb.ask("x")
-        expect((yield* rb.view("x")).question?.subjectLabel).toBe("session/b")
+        expect(asTask(yield* rb.view("x")).question?.subjectLabel).toBe("session/b")
         expect(yield* labels).toEqual(["session/a", "session/b"])
         // The subject is the same, so a reply that names it still holds.
         expect((yield* rb.ask("x", "go", "/w1/a"))._tag).toBe("Started")

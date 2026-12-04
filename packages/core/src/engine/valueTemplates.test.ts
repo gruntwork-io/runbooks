@@ -21,6 +21,7 @@ import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
 import { SettingsStore } from "./settings.ts"
 import {
+  type BlockView,
   Caller,
   type EventEnvelope,
   LIMITS,
@@ -30,6 +31,12 @@ import {
 
 const RUNBOOK = "/rb/runbook.mdx"
 const CONFIG = Schema.decodeSync(BlockId)("config")
+
+/** The fields of `view`, which the test made a form's or a task's with a form of its own. */
+const fieldsOf = (view: BlockView) => {
+  if (view.class === "form" || view.class === "task") return view.fields
+  throw new Error(`Expected ${view.block} to have fields, not to be a ${view.class} block.`)
+}
 
 /**
  * A form of a Name, "web" by default, a Count, a whole number, a Label
@@ -164,7 +171,7 @@ const configRendered = (session: SessionId) =>
   Effect.gen(function* () {
     const engine = yield* Engine
     for (let tries = 0; tries < 200; tries++) {
-      const { fields } = yield* engine.getBlock({ session, block: CONFIG })
+      const fields = fieldsOf(yield* engine.getBlock({ session, block: CONFIG }))
       const rendering = fields?.some((field) =>
         field.parts?.some(({ value }) =>
           value.some((part) => part._tag === "Part" && part.state._tag === "Rendering"),
@@ -215,7 +222,7 @@ describe("a value typed with a template only the renderer renders", () => {
         const answeredEarly = setting.pollUnsafe() !== undefined
         yield* let_
         const result = yield* Fiber.join(setting)
-        const { fields } = yield* engine.getBlock({ session, block: CONFIG })
+        const fields = fieldsOf(yield* engine.getBlock({ session, block: CONFIG }))
         return {
           answeredEarly,
           errors: result.errors,
@@ -266,7 +273,7 @@ describe("a function in a default", () => {
         const answeredEarly = running.pollUnsafe() !== undefined
         yield* let_
         const ran = yield* Fiber.join(running)
-        const { fields } = yield* engine.getBlock({ session, block: CONFIG })
+        const fields = fieldsOf(yield* engine.getBlock({ session, block: CONFIG }))
         return {
           answeredEarly,
           ran: ran._tag,
@@ -314,7 +321,7 @@ describe("a form's renders", () => {
           const started = performance.now()
           const set = yield* engine.setValues({ session, block: CONFIG, values: { Items: items } })
           const took = performance.now() - started
-          const { fields } = yield* engine.getBlock({ session, block: CONFIG })
+          const fields = fieldsOf(yield* engine.getBlock({ session, block: CONFIG }))
           return {
             rejected: set.rejected,
             took,
@@ -341,8 +348,8 @@ describe("a form's renders", () => {
           yield* let_
           const items = (tag: string) =>
             Array.from({ length: 5 }, (_, n) => `{{ add ${n} 1 }}${tag}`)
-          const resolved = Effect.map(engine.getBlock({ session, block: CONFIG }), ({ fields }) => {
-            const field = fields?.find(({ name }) => name === "Items")
+          const resolved = Effect.map(engine.getBlock({ session, block: CONFIG }), (view) => {
+            const field = fieldsOf(view)?.find(({ name }) => name === "Items")
             return {
               resolved: field?.resolvedValue,
               error: field?.error,
@@ -478,7 +485,7 @@ describe("a form's renders", () => {
           const session = yield* open
           yield* let_
           yield* engine.setValues({ session, block: CONFIG, values: { Name: "Api" } })
-          const { fields } = yield* engine.getBlock({ session, block: CONFIG })
+          const fields = fieldsOf(yield* engine.getBlock({ session, block: CONFIG }))
           return fields?.flatMap((field) => (field.name === "Name" ? [] : [field.resolvedValue]))
         }),
       { answer: cases, runbook },
@@ -632,7 +639,7 @@ const whileAgentRenders = (typing: Typing, runbook: string) => {
           yield* Fiber.join(agent)
           yield* Fiber.join(person)
           yield* release.close
-          const { fields } = yield* engine.getBlock({ session, block: typing.block })
+          const fields = fieldsOf(yield* engine.getBlock({ session, block: typing.block }))
           rounds.push({
             whileSlow,
             after: fields?.find((field) => field.name === typing.field)?.resolvedValue,
@@ -705,7 +712,7 @@ describe("a field's renders", () => {
               block: CONFIG,
               values: { Person: `{{ .Name | repeat ${round} }}-k` },
             })
-            const { fields } = yield* engine.getBlock({ session, block: CONFIG })
+            const fields = fieldsOf(yield* engine.getBlock({ session, block: CONFIG }))
             resolved.push(fields?.find((field) => field.name === "Person")?.resolvedValue)
           }
           return resolved
@@ -755,7 +762,7 @@ describe("a field's renders", () => {
           yield* release.open
           yield* Fiber.join(first)
           yield* Fiber.join(again)
-          const { fields } = yield* engine.getBlock({ session, block: CONFIG })
+          const fields = fieldsOf(yield* engine.getBlock({ session, block: CONFIG }))
           yield* engine.closeSession({ session })
           return {
             slowAsked: calls.flatMap(({ template }) => (slow.includes(template) ? [template] : [])),
@@ -860,7 +867,7 @@ describe("a field's renders", () => {
           yield* release.open
           yield* Fiber.join(first)
           yield* Fiber.join(again)
-          const { fields } = yield* engine.getBlock({ session, block: CONFIG })
+          const fields = fieldsOf(yield* engine.getBlock({ session, block: CONFIG }))
           yield* engine.closeSession({ session })
           const agent = fields?.find((field) => field.name === "Agent")
           return { resolved: agent?.resolvedValue, error: agent?.error }
@@ -897,7 +904,7 @@ describe("a field's renders", () => {
           yield* release.open
           yield* Fiber.join(held)
           yield* Fiber.join(next)
-          const { fields } = yield* engine.getBlock({ session, block: CONFIG })
+          const fields = fieldsOf(yield* engine.getBlock({ session, block: CONFIG }))
           yield* engine.closeSession({ session })
           return {
             reloaded,
@@ -937,7 +944,7 @@ describe("a field's renders", () => {
             block: CONFIG,
             values: { Typed: "{{ took 2500 1 }}-k" },
           })
-          const { fields } = yield* engine.getBlock({ session, block: CONFIG })
+          const fields = fieldsOf(yield* engine.getBlock({ session, block: CONFIG }))
           return fields?.map(({ name, error, resolvedValue }) => ({ name, error, resolvedValue }))
         }),
       { answer: slowUntil(Latch.makeUnsafe(true)), runbook },
@@ -970,10 +977,12 @@ describe("a field's renders", () => {
           const slow = (block: string) =>
             Effect.gen(function* () {
               for (let tries = 0; tries < 1_000; tries++) {
-                const { fields } = yield* engine.getBlock({
-                  session,
-                  block: Schema.decodeSync(BlockId)(block),
-                })
+                const fields = fieldsOf(
+                  yield* engine.getBlock({
+                    session,
+                    block: Schema.decodeSync(BlockId)(block),
+                  }),
+                )
                 const field = fields?.find(({ name }) => name === "Slow")
                 if (field?.error !== undefined || field?.resolvedValue !== undefined)
                   return { error: field.error, resolvedValue: field.resolvedValue }
@@ -1059,7 +1068,7 @@ describe("a call's wait for renders", () => {
             if (person.pollUnsafe() === undefined) answers.push("still waiting")
             else {
               const { errors, rendering } = yield* Fiber.join(person)
-              const { fields } = yield* engine.getBlock({ session, block })
+              const fields = fieldsOf(yield* engine.getBlock({ session, block }))
               const typed = fields?.find((field) => field.name === "Person")?.resolvedValue
               answers.push({ errors, rendering, typed })
             }

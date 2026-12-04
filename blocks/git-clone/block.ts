@@ -53,6 +53,7 @@ import {
   defineTask,
   inlineCode,
   type Instruction,
+  type ReferencedBy,
   type RootedPath,
   requiredTitle,
   type TaskValues,
@@ -215,6 +216,12 @@ const GitCloneProps = Schema.Struct({
   ),
 })
 export type GitCloneProps = typeof GitCloneProps.Type
+
+/** The prop that names another block: `gitAuthId`, the git credential the clone sends. */
+const references = { gitAuthId: "git-credential" } as const
+
+/** What GitClone's run gets of the block its props name, as `defineTask` gives it. */
+export type GitCloneReferenced = ReferencedBy<GitCloneProps, typeof references>
 
 const startingSource = (p: GitCloneProps): Source =>
   p.source ??
@@ -430,7 +437,7 @@ export const gitClone = defineTask({
   class: "task",
   props: GitCloneProps,
   children: { kind: "none" },
-  references: { gitAuthId: "git-credential" },
+  references,
   runbookFiles: () => [],
   provides: ["run"],
   effects: ["process", "network", "repository"],

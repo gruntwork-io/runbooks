@@ -135,6 +135,7 @@ import {
   views,
 } from "@runbooks/blocks/viewMap"
 import {
+  type BlockStatus,
   assetUrl,
   type BlockAction,
   type BlockView,
@@ -153,6 +154,7 @@ import { ApprovalRequest } from "./approvalRequest.tsx"
 import { AuthView } from "./authView.tsx"
 import { BlockIdBadge } from "./blockIdBadge.tsx"
 import { BlockLink, frameId } from "./blockLink.tsx"
+import { approvalOf, instructionOf, runNeedsInputOf, statusOf, viewDataDoesOf } from "./byClass.ts"
 import {
   FollowingContext,
   useBlockView,
@@ -172,12 +174,14 @@ import { ScriptText } from "./scriptText.tsx"
 import { SourceView } from "./sourceView.tsx"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
-type BlockStatus = NonNullable<BlockView["status"]>
+/** A block's view of class `C`, which holds only what that class has. */
+type ViewOf<C extends BlockView["class"]> = Extract<BlockView, { readonly class: C }>
 type Blocker = Extract<BlockStatus, { readonly _tag: "Blocked" }>["by"][number]
 type Capability = Extract<Blocker, { readonly _tag: "WaitingFor" }>["capability"]
 type Failure = Extract<BlockStatus, { readonly _tag: "Failed" }>["error"]
-type TaskLabels = NonNullable<BlockView["labels"]>
-type TaskMessages = NonNullable<Configured["messages"]>
+type TaskLabels = NonNullable<ViewOf<"task">["labels"]>
+type TaskMessages = NonNullable<Extract<Configured, { readonly class: "task" }>["messages"]>
+type ShowCondition = NonNullable<Extract<Configured, { readonly class: "task" }>["showWhen"]>
 
 /**
  * The view map, by registry block. A view draws from the props the
@@ -331,6 +335,22 @@ function foldsWhenDone(kind: DocumentBlock["class"]): boolean {
   }
 }
 
+/** When `block` shows: a display block's condition, from its props, or a task's. No other class has one. */
+function showWhenOf(block: Configured): ShowCondition | undefined {
+  switch (block.class) {
+    case "display":
+    case "task":
+      return block.showWhen
+    case "form":
+    case "credential":
+      return undefined
+    default: {
+      const unhandled: never = block
+      throw new Error(`The frame has no show condition of ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
+
 /**
  * Whether instruction mode sends `request`. It runs nothing, so only a
  * form's values go through: an instruction reads them.
@@ -371,7 +391,11 @@ export function BlockFrame({
   const shown = useShown(written.index)
   const block = filled(written, shown)
   const view = useBlockView(block.id)
-  const status = view?.status
+  const status = statusOf(view)
+  // What only a task's view holds: its notices, kept outputs and words for a run.
+  const task = view?.class === "task" ? view : undefined
+  // A form's fields, or a task's own.
+  const withForm = view?.class === "form" || view?.class === "task" ? view : undefined
   const following = useContext(FollowingContext)
   const instructionMode = useInstructionMode()
   const instructed = instructionMode && instructedIn(block.class)
@@ -408,7 +432,7 @@ export function BlockFrame({
     // Before then it goes to the engine after the values, which runs it or refuses it for the fields
     // that still hold it, so a press made while the last value is on its way is not lost.
     if (request._tag === "RunBlock") {
-      const held = view?.runNeedsInput === true && answeredView
+      const held = runNeedsInputOf(view) && answeredView
       setRevealed(held ? HELD : PRESSED)
       if (held) return
     } else if (request._tag === "ResetBlock") setRevealed(NONE_LEFT)
@@ -466,9 +490,8 @@ export function BlockFrame({
       ),
     )
   }
-  // A form's fields, or a task's own.
   const fields =
-    view?.fields === undefined ? null : (
+    withForm?.fields === undefined ? null : (
       <FormView
         shownErrors={revealed._tag === "Held" ? PRESSED : revealed}
         onLeave={(name) =>
@@ -478,9 +501,9 @@ export function BlockFrame({
               : { _tag: "Left", fields: new Set(before.fields).add(name) },
           )
         }
-        fields={view.fields}
-        sections={view.sections ?? []}
-        sequence={view.sequence}
+        fields={withForm.fields}
+        sections={withForm.sections ?? []}
+        sequence={withForm.sequence}
         enter={enter}
         runbook={runbook}
         session={session}
@@ -493,14 +516,20 @@ export function BlockFrame({
       <NextRunView block={written} nextRun={nextRun} status={status} onPage={onPage} />
     ) : null
   // An agent's run of the next run the engine shows: its request draws it, by Approve, in place of the body.
+  const approval = approvalOf(view)
   const approving =
-    view?.approval?.nextRunVersion !== undefined &&
-    view.approval.nextRunVersion === shown?.nextRun?.version
+    approval?.action === "run" &&
+    approval.nextRunVersion !== undefined &&
+    approval.nextRunVersion === shown?.nextRun?.version
   const nextRun = drawn === undefined || approving ? null : nextRunView(drawn)
-  const nested = block._tag === "Configured" && block.nestedIn !== undefined
+  // A task's own form, written in its markdown.
+  const nested = block._tag === "Configured" && block.class === "form" && "nestedIn" in block
   // The auth view says a credential block's state in its own words.
   const drawsState =
-    block._tag === "Configured" && block.class === "credential" && view?.credential !== undefined
+    block._tag === "Configured" &&
+    block.class === "credential" &&
+    view?.class === "credential" &&
+    view.credential !== undefined
   const bare = block._tag === "Configured" && drawsItself(block.class)
   const done = status?._tag === "Done"
   const folds =
@@ -514,11 +543,11 @@ export function BlockFrame({
   }
   const folded = folds && done && !opened
   // Nothing hides in instruction mode: each block says its condition instead.
-  const condition = instructionMode && block._tag === "Configured" ? block.showWhen : undefined
+  const condition = instructionMode && block._tag === "Configured" ? showWhenOf(block) : undefined
   // For a block that reads view data: its latest read's state, or None before the engine sends one,
   // as before trust. A display block's frame says no more of it, so a test waits on this.
   const viewDataState =
-    block._tag === "Configured" && block.viewDataDoes !== undefined
+    block._tag === "Configured" && viewDataDoesOf(block) !== undefined
       ? (shown?.viewData?._tag ?? "None")
       : undefined
   return (
@@ -537,7 +566,11 @@ export function BlockFrame({
       {nested || bare ? null : (
         <>
           <header className="block-header">
-            <StatusIcon kind={block.class} icon={block.icon} status={status} />
+            <StatusIcon
+              kind={block.class}
+              icon={block.class === "task" ? block.icon : undefined}
+              status={status}
+            />
             {block.title === undefined ? null : <span className="block-title">{block.title}</span>}
           </header>
           <div className="block-corner">
@@ -558,11 +591,11 @@ export function BlockFrame({
       {condition === undefined ? null : (
         <p className="block-condition">{`Only when ${describeShowCondition(condition)}:`}</p>
       )}
-      {view?.approval === undefined ? null : (
+      {view === undefined || approval === undefined ? null : (
         <ApprovalRequest
-          key={view.approval.approval}
+          key={approval.approval}
           block={view.block}
-          approval={view.approval}
+          approval={approval}
           nextRun={approving && shown?.nextRun !== undefined ? nextRunView(shown.nextRun) : null}
         />
       )}
@@ -574,7 +607,7 @@ export function BlockFrame({
           {view?.filesOnDisk === undefined ? null : (
             <ScriptChange block={view.block} onDisk={view.filesOnDisk} onPage={onPage} />
           )}
-          {view?.notices?.map((notice, index) => (
+          {task?.notices?.map((notice, index) => (
             <BlockNotice key={index} notice={notice} />
           ))}
           {block._tag === "Misconfigured" ? (
@@ -593,10 +626,10 @@ export function BlockFrame({
                   status={status}
                   blockersAtActions={block.class === "task"}
                   onPage={onPage}
-                  running={runWords(view).running}
+                  running={runWords(task).running}
                   message={messageOf(block, status, runbook, session)}
                   cancel={cancel}
-                  kept={view?.keptOutputs === true}
+                  kept={task?.keptOutputs === true}
                 />
               )}
               {said === undefined ? null : (
@@ -606,7 +639,7 @@ export function BlockFrame({
               )}
               {instructed ? (
                 <InstructionBody
-                  instruction={view?.instruction}
+                  instruction={instructionOf(view)}
                   fields={fields}
                   drawnAbove={
                     block.class === "task" && shown?.viewData !== undefined ? (
@@ -640,8 +673,8 @@ export function BlockFrame({
                     hidden={hidden}
                     fields={fields}
                     held={
-                      revealed._tag === "Held" && view?.runNeedsInput === true ? (
-                        <ErrorCount fields={view.fields ?? []} />
+                      revealed._tag === "Held" && runNeedsInputOf(view) ? (
+                        <ErrorCount fields={withForm?.fields ?? []} />
                       ) : null
                     }
                     nextRun={nextRun}
@@ -788,7 +821,9 @@ function messageOf(
   runbook: string,
   session: string,
 ): ReactNode | undefined {
-  const prop = block.messages === undefined ? undefined : messagePropFor(block.messages, status)
+  // Only a task names its messages.
+  const messages = block.class === "task" ? block.messages : undefined
+  const prop = messages === undefined ? undefined : messagePropFor(messages, status)
   const { props } = block
   if (prop === undefined || typeof props !== "object" || props === null) return undefined
   const text = new Map(Object.entries(props)).get(prop)
@@ -943,7 +978,11 @@ function alone(runsAlone: Extract<Blocker, { readonly _tag: "Exclusive" }>["runs
  * its run used the PATH from before. Each goes when the block runs again
  * or is reset.
  */
-function BlockNotice({ notice }: { readonly notice: NonNullable<BlockView["notices"]>[number] }) {
+function BlockNotice({
+  notice,
+}: {
+  readonly notice: NonNullable<ViewOf<"task">["notices"]>[number]
+}) {
   return (
     <>
       {/* So a notice posted mid-run, as a PATH not read again is, is announced. */}
@@ -1110,7 +1149,7 @@ function ValuesWaited({
   readonly block: BlockView["block"]
   readonly onPage: ReadonlySet<string>
 }) {
-  const status = useBlockView(block)?.status
+  const status = statusOf(useBlockView(block))
   const fields = status?._tag === "NeedsInput" ? status.fields : []
   const link = <BlockLink block={block} onPage={onPage} />
   if (fields.length === 0) return link
@@ -1170,23 +1209,28 @@ function Foot({
   /** The script files whose language and lines its next run says above its buttons. */
   readonly factsAbove: ReadonlySet<string>
 }) {
-  const { id, scriptFiles = [] } = block
-  const task = block.class === "task" && view !== undefined
+  const { id } = block
+  // Only a task runs script files, and has a log and outputs at its foot.
+  const scriptFiles = block.class === "task" ? (block.scriptFiles ?? []) : []
+  const task = block.class === "task" && view?.class === "task" ? view : undefined
   // A task that runs no process logs only what went wrong (Template's skipped links).
-  const log = task && (block.effects.includes("process") || (view.log?.total ?? 0) > 0)
-  if (!task && (id === undefined || scriptFiles.length === 0)) return null
+  const log =
+    block.class === "task" &&
+    task !== undefined &&
+    (block.effects.includes("process") || (task.log?.total ?? 0) > 0)
+  if (task === undefined && (id === undefined || scriptFiles.length === 0)) return null
   return (
     <div className="block-foot">
-      {log ? (
+      {log && task !== undefined ? (
         <LogView
-          block={view.block}
+          block={task.block}
           idAsWritten={block.idAsWritten}
-          page={view.log}
-          status={view.status}
+          page={task.log}
+          status={task.status}
           runbook={runbook}
         />
       ) : null}
-      {task ? <Outputs outputs={view.outputs} /> : null}
+      {task === undefined ? null : <Outputs outputs={task.outputs} />}
       {id === undefined
         ? null
         : scriptFiles.map((path) => (
@@ -1264,7 +1308,7 @@ function Body({
         <Own
           props={block.props}
           markdown={markdownOf(block, runbook, session)}
-          status={view?.status}
+          status={statusOf(view)}
           act={act}
           hidden={hidden}
           assetUrl={assetOf}
@@ -1278,6 +1322,9 @@ function Body({
         </Own>
       </div>
     )
+  // A form's view gets its fields, and a task's what its latest run found.
+  const form = view?.class === "form" ? view : undefined
+  const task = view?.class === "task" ? view : undefined
   // A form's or a task's own view takes the place of its markdown children,
   // which it gets to draw where it chooses, and its class's default draws
   // below it. One that writes none of the props it shows gets none
@@ -1289,7 +1336,7 @@ function Body({
       <Own
         props={block.props ?? {}}
         markdown={markdownOf(block, runbook, session)}
-        status={view?.status}
+        status={statusOf(view)}
         act={act}
         hidden={hidden}
         assetUrl={assetOf}
@@ -1298,35 +1345,35 @@ function Body({
         instructionMode={instructionMode}
         {...(values === undefined ? {} : { values })}
         {...(viewData === undefined ? {} : { viewData })}
-        {...(block.class !== "form" || view?.fields === undefined ? {} : { fields: view.fields })}
-        {...(view?.findings === undefined ? {} : { findings: view.findings })}
+        {...(form?.fields === undefined ? {} : { fields: form.fields })}
+        {...(task?.findings === undefined ? {} : { findings: task.findings })}
       >
         {children}
       </Own>
     )
   switch (block.class) {
     case "task": {
-      const ended = view?.status?._tag === "Done" || view?.status?._tag === "Failed"
+      const ended = task?.status._tag === "Done" || task?.status._tag === "Failed"
       return (
         <div className="block-body">
           {own}
           {fields}
           {nextRun}
           <TaskView
-            view={view}
+            view={task}
             blockers={
-              view?.status?._tag === "Blocked" ? (
-                <Blockers by={view.status.by} onPage={onPage} cancel={cancel} />
+              task?.status._tag === "Blocked" ? (
+                <Blockers by={task.status.by} onPage={onPage} cancel={cancel} />
               ) : null
             }
             row={
-              view?.fields === undefined
+              task?.fields === undefined
                 ? { _tag: "script", runsProcess: block.effects.includes("process"), ended }
                 : { _tag: "ownForm", ended }
             }
             act={act}
             tell={tell}
-            run={runLabel(view)}
+            run={runLabel(task)}
           />
           {held}
         </div>
@@ -1341,31 +1388,33 @@ function Body({
           {own}
           {fields}
           {/* A task's own form has no Submit: the task's run uses its values. */}
-          {instructionMode || view === undefined || block.nestedIn !== undefined ? null : (
+          {instructionMode || form === undefined || "nestedIn" in block ? null : (
             <>
-              <Actions buttons={buttonsFor(view, { _tag: "form" }, LABELS.form)} act={act} />
+              <Actions buttons={buttonsFor(form, { _tag: "form" }, LABELS.form)} act={act} />
               {held}
             </>
           )}
         </div>
       )
-    case "credential":
+    case "credential": {
+      const credential = view?.class === "credential" ? view : undefined
       return (
         <div className="block-body">
           {children}
           <AuthView
-            state={view?.credential}
+            state={credential?.credential}
             act={act}
             ask={answer}
             block={block.id}
             onPage={onPage}
           />
-          {view === undefined ? null : <Outputs outputs={view.outputs} />}
+          {credential === undefined ? null : <Outputs outputs={credential.outputs} />}
         </div>
       )
+    }
     default: {
-      const unhandled: never = block.class
-      throw new Error(`The frame has no body for the class ${String(unhandled)}.`)
+      const unhandled: never = block
+      throw new Error(`The frame has no body for ${JSON.stringify(unhandled)}.`)
     }
   }
 }
@@ -1416,7 +1465,7 @@ interface Action {
 const RUN_WORDS: TaskLabels = { run: "Run", running: "Running" }
 
 /** What a task's run is called: its block's own words for now (`BlockView.labels`), or Run and Running. */
-function runWords(view: BlockView | undefined): TaskLabels {
+function runWords(view: ViewOf<"task"> | undefined): TaskLabels {
   return view?.labels ?? RUN_WORDS
 }
 
@@ -1424,9 +1473,9 @@ function runWords(view: BlockView | undefined): TaskLabels {
  * What a task's run button says: its run word, or once a run has ended,
  * done or failed, its word for another (`TaskLabels.again`) if it has one.
  */
-function runLabel(view: BlockView | undefined): string {
+function runLabel(view: ViewOf<"task"> | undefined): string {
   const words = runWords(view)
-  const ended = view?.status?._tag === "Done" || view?.status?._tag === "Failed"
+  const ended = view?.status._tag === "Done" || view?.status._tag === "Failed"
   return ended ? (words.again ?? words.run) : words.run
 }
 
@@ -1507,7 +1556,8 @@ function buttonOf(action: BlockAction): "run" | "cancel" | "reset" | undefined {
  * (`runNeedsInput`): its press shows their errors.
  */
 export function buttonsFor(
-  { actions, runNeedsInput }: Pick<BlockView, "actions" | "runNeedsInput">,
+  // Only a form or a task has buttons a default view draws, and fields that may hold its run.
+  { actions, runNeedsInput }: Pick<ViewOf<"form" | "task">, "actions" | "runNeedsInput">,
   row: ActionRow,
   words: ButtonWords,
 ): ReadonlyArray<Action> {
@@ -1593,7 +1643,7 @@ function TaskView({
   tell,
   run,
 }: {
-  readonly view: BlockView | undefined
+  readonly view: ViewOf<"task"> | undefined
   /** What it waits for, drawn above its buttons, as today's (`Blockers`). */
   readonly blockers: ReactNode
   /** Which of today's action rows it draws (`ActionRow`). */
@@ -1769,7 +1819,11 @@ function copiedValue(output: OutputView): string {
  * latest done run's, also once a rerun after it was cancelled
  * (`BlockView.keptOutputs`).
  */
-function Outputs({ outputs }: { readonly outputs: BlockView["outputs"] }) {
+function Outputs({
+  outputs,
+}: {
+  readonly outputs: ViewOf<"form" | "task" | "credential">["outputs"]
+}) {
   const [open, setOpen] = useState(true)
   // What was copied last, while its button shows the check mark: an output's name, or all of them.
   const [copied, setCopied] = useState<{ readonly what: string | typeof ALL } | undefined>()
@@ -1975,7 +2029,7 @@ function InstructedView({
     <Own
       props={block.props ?? {}}
       markdown={markdownOf(block, runbook, session)}
-      status={view?.status}
+      status={statusOf(view)}
       act={act}
       hidden={hidden}
       assetUrl={(url) => assetUrl(url, session)}

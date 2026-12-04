@@ -1,6 +1,13 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { DateTime, Effect, Schema } from "effect"
-import { BlockView, LIMITS, LogPage, SessionId } from "@runbooks/core/protocol"
+import {
+  BlockId,
+  BlockStatus,
+  BlockView,
+  LIMITS,
+  LogPage,
+  SessionId,
+} from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { fails, fakeMain } from "../fakeMain.ts"
 import { makeLiveStore } from "../live.ts"
@@ -62,7 +69,8 @@ const revealedLine = () => revealed.at(-1)?.textContent
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
 const RUNBOOK = "/work/runbooks/setup/runbook.mdx"
 // The id decodes normalized (blocks/core/contract.ts BlockId): apply_vpc.
-const BLOCK = Schema.decodeSync(BlockView.fields.block)("apply-vpc")
+const BLOCK = Schema.decodeSync(BlockId)("apply-vpc")
+const decodeStatus = Schema.decodeUnknownSync(BlockStatus)
 
 /** A failed apply: three NAT gateway lines. */
 const APPLY = [
@@ -183,9 +191,7 @@ const withLog = (
               <LogView
                 block={BLOCK}
                 page={ran ? publish() : undefined}
-                status={Schema.decodeUnknownSync(BlockView.fields.status)(
-                  isRunning ? { _tag: "Running" } : status,
-                )}
+                status={decodeStatus(isRunning ? { _tag: "Running" } : status)}
                 runbook={RUNBOOK}
               />
             </div>
@@ -971,7 +977,7 @@ describe("a task's log's View Logs bar", () => {
       <LogView
         block={BLOCK}
         page={undefined}
-        status={Schema.decodeUnknownSync(BlockView.fields.status)({ _tag: "Idle" })}
+        status={Schema.decodeUnknownSync(BlockStatus)({ _tag: "Idle" })}
         runbook={RUNBOOK}
       />,
     )

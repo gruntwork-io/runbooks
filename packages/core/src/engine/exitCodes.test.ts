@@ -17,6 +17,7 @@ import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { type EnvSession, type UseEnvSession, withEnvSession } from "../test-utils/envSessions.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { makeTestSpawner } from "../test-utils/TestSpawner.ts"
+import { asTask } from "../test-utils/views.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
@@ -88,7 +89,7 @@ describe("the exit-code table, in a session", () => {
       Effect.gen(function* () {
         expect(yield* rb.run("w")).toEqual({ _tag: "Done", outcome: "warning", exitCode: 2 })
         // The window's status line says what exit code 2 means; the log holds no line about it.
-        expect((yield* rb.view("w")).log?.lines ?? []).toEqual([])
+        expect(asTask(yield* rb.view("w")).log?.lines ?? []).toEqual([])
         yield* expectKept(rb)
       }),
     )

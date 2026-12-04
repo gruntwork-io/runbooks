@@ -26,6 +26,7 @@ import {
   type LogPage,
   type SessionId,
 } from "@runbooks/core/protocol"
+import { logOf } from "../byClass.ts"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 import type { LiveStore } from "../live.ts"
 import { makeListeners } from "../store.ts"
@@ -181,7 +182,7 @@ export function makeRunLogStore(
       for (;;) {
         const before = shown.get(block)
         const held = before?._tag === "Read" ? before.page : undefined
-        const liveRun = live.get().blocks.get(block)?.log?.run
+        const liveRun = logOf(live.get().blocks.get(block))?.run
         const from =
           held !== undefined && (liveRun === undefined || liveRun === held.run) ? endOf(held) : 0
         const view = yield* engine.GetBlock({
@@ -190,7 +191,7 @@ export function makeRunLogStore(
           logOffset: from,
           logLimit: LIMITS.maxLogLimit,
         })
-        const next = joined(held, view.log, from)
+        const next = joined(held, logOf(view), from)
         if (next === "again") {
           set(block, READING)
           continue
@@ -239,7 +240,7 @@ export function makeRunLogStore(
   }
 
   const readIfBehind = (block: BlockId) => {
-    if (behind(shown.get(block), live.get().blocks.get(block)?.log)) read(block)
+    if (behind(shown.get(block), logOf(live.get().blocks.get(block)))) read(block)
   }
 
   const open = (block: BlockId) => {
@@ -284,7 +285,7 @@ export function makeRunLogStore(
         const check = () => {
           const now = shown.get(block)
           if (now === undefined || now._tag === "Reading") return
-          if (now._tag === "Read" && behind(now, live.get().blocks.get(block)?.log)) return
+          if (now._tag === "Read" && behind(now, logOf(live.get().blocks.get(block)))) return
           unlisten()
           close()
           resume(Effect.succeed(now))

@@ -6,6 +6,7 @@ import type { View, ViewRequest } from "@runbooks/blocks/viewMap"
 import { cn } from "@runbooks/ui/cn"
 import {
   ApprovalId,
+  BlockId,
   BlockView,
   DocumentBlock,
   DocumentView,
@@ -79,6 +80,7 @@ const OPENED_JSON = {
   warnings: [],
 }
 const OPENED = Schema.decodeUnknownSync(DocumentView)(OPENED_JSON)
+const blockId = Schema.decodeSync(BlockId)
 
 const placed = (fields: Record<string, unknown>): DocumentBlock =>
   Schema.decodeUnknownSync(DocumentBlock)({
@@ -3145,7 +3147,7 @@ describe("the window asking the engine for a block", () => {
           followingOf(engine, Schema.decodeSync(SessionId)(SESSION), {
             document: OPENED,
             settings: Schema.decodeUnknownSync(Settings)(SETTINGS),
-          }).act(Schema.decodeSync(BlockView.fields.block)("setup"), request),
+          }).act(blockId("setup"), request),
         ),
       ).pipe(Effect.timeout("2 seconds")),
     )
@@ -3342,7 +3344,7 @@ describe("the window asking the engine for a block", () => {
             followingOf(engine, Schema.decodeSync(SessionId)(SESSION), {
               document: OPENED,
               settings: Schema.decodeUnknownSync(Settings)(SETTINGS),
-            }).enter(Schema.decodeSync(BlockView.fields.block)("config"), { owner: "me" }),
+            }).enter(blockId("config"), { owner: "me" }),
           ),
         ).pipe(Effect.timeout("2 seconds")),
       )
@@ -3389,7 +3391,7 @@ describe("the window asking the engine for a block", () => {
             document: OPENED,
             settings: Schema.decodeUnknownSync(Settings)(SETTINGS),
           })
-          const block = Schema.decodeSync(BlockView.fields.block)("config")
+          const block = blockId("config")
           // A form's values (`enter`), and an answer to an agent's request, wait their turn with a view's requests.
           const asks = [
             following.act(block, { _tag: "SetValues", values: { region: "e" } }),
@@ -3423,11 +3425,7 @@ describe("the window asking the engine for a block", () => {
             followingOf(engine, Schema.decodeSync(SessionId)(SESSION), {
               document: OPENED,
               settings: Schema.decodeUnknownSync(Settings)(SETTINGS),
-            }).resolve(
-              Schema.decodeSync(BlockView.fields.block)("setup"),
-              Schema.decodeSync(ApprovalId)("a-1"),
-              approve,
-            ),
+            }).resolve(blockId("setup"), Schema.decodeSync(ApprovalId)("a-1"), approve),
           ),
         ).pipe(Effect.timeout("2 seconds")),
       )
@@ -3475,7 +3473,7 @@ describe("the window asking the engine for a block", () => {
           followingOf(engine, Schema.decodeSync(SessionId)(SESSION), {
             document: OPENED,
             settings: Schema.decodeUnknownSync(Settings)(SETTINGS),
-          }).act(Schema.decodeSync(BlockView.fields.block)("setup"), { _tag: "ResetBlock" }),
+          }).act(blockId("setup"), { _tag: "ResetBlock" }),
         ),
       ).pipe(Effect.timeout("2 seconds")),
     )
@@ -4383,7 +4381,11 @@ describe("instruction mode", () => {
           following.live.subscribe(() => Queue.offerUnsafe(changes, undefined))
           yield* Effect.acquireRelease(Effect.sync(following.start), (stop) => Effect.sync(stop))
           yield* Queue.take(changes)
-          const statusNow = () => following.live.get().blocks.get("deploy")?.status?._tag
+          // deploy is a task's view, which has a status.
+          const statusNow = () => {
+            const now = following.live.get().blocks.get("deploy")
+            return now?.class === "task" ? now.status._tag : undefined
+          }
           statuses.push(statusNow())
           main.end("WatchSettings", dies({ name: "Error", message: "the settings file vanished" }))
           // The watch's defect arrives before the run starts.

@@ -30,6 +30,7 @@ import { Effect } from "effect"
 import { AlertTriangle } from "lucide-react"
 import { useContext } from "react"
 import type { DocumentBlock, DocumentView } from "@runbooks/core/protocol"
+import { viewDataDoesOf } from "./byClass.ts"
 import {
   FollowingContext,
   useEnded,
@@ -77,18 +78,16 @@ function waitsForTrust(block: Configured): boolean {
     case "display":
       return block.viewDataDoes !== undefined
     default: {
-      const unhandled: never = block.class
-      throw new Error(`The trust prompt has no reading of the class ${String(unhandled)}.`)
+      const unhandled: never = block
+      throw new Error(`The trust prompt has no reading of ${JSON.stringify(unhandled)}.`)
     }
   }
 }
 
 /** What trusting the session lets `block` do, after "may": its effects', then its view data's read's. */
 function allowsOf(block: Configured): ReadonlyArray<string> {
-  return [
-    ...block.effects.map(allows),
-    ...(block.viewDataDoes === undefined ? [] : [block.viewDataDoes]),
-  ]
+  const does = viewDataDoesOf(block)
+  return [...block.effects.map(allows), ...(does === undefined ? [] : [does])]
 }
 
 /** `phrases` as one: "a", "a and b", "a, b and c". */

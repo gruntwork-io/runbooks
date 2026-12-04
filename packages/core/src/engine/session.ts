@@ -638,7 +638,7 @@ interface Pass {
    * block it waits for, so without them a ladder of blocks that each wait
    * for the two before costs about 1.5 times more per block.
    */
-  readonly statuses: Map<number, BlockStatus | undefined>
+  readonly statuses: Map<number, BlockStatus>
   /**
    * The runs running, in the runbook's order, once a block asked
    * (`exclusiveOf`). Each task's status asks, so without it a pass reads
@@ -897,12 +897,22 @@ const repoFiles = (at: RunRoots): { readonly REPO_FILES?: string } =>
   Option.match(at.repository, { onNone: () => ({}), onSome: (ref) => ({ REPO_FILES: ref.path }) })
 
 /**
+ * What any task's run may get of the blocks its reference props name
+ * (`ReferencedBy` in the block contract): each key only while the block
+ * gave it.
+ */
+interface Referenced {
+  readonly repository?: RepositoryRef
+  readonly gitCredential?: GitCredentialRef
+}
+
+/**
  * What a task reads when it runs: what it reads from the session (`reads`);
  * its environment; the session's roots and the repository it names, and
  * each path it names, resolved; the git credential its `git-credential`
- * prop names (`gitCredentialFor`); and the choice its RunBlock made of
- * its question's (`answer`). It starts in the repository, or else the
- * working folder.
+ * prop names (`gitCredentialFor`), while its block's values hold one; and
+ * the choice its RunBlock made of its question's (`answer`). It starts in
+ * the repository, or else the working folder.
  */
 const taskInput = (
   at: RunRoots,
@@ -911,14 +921,17 @@ const taskInput = (
   paths: Readonly<Record<string, string>>,
   gitCredential: Option.Option<GitCredentialRef>,
   answer: string | undefined,
-): TaskInput<string> => ({
+): TaskInput<string, string, Referenced> => ({
   ...reads,
   env,
   cwd: Option.match(at.repository, { onNone: () => at.roots.working, onSome: (ref) => ref.path }),
   roots: at.roots,
   paths,
-  repository: at.repository,
-  gitCredential,
+  ...Option.match(at.repository, { onNone: () => ({}), onSome: (repository) => ({ repository }) }),
+  ...Option.match(gitCredential, {
+    onNone: () => ({}),
+    onSome: (credential) => ({ gitCredential: credential }),
+  }),
   envSources,
   answer: Option.fromUndefinedOr(answer),
 })
@@ -1206,20 +1219,6 @@ const openError = (
     ...(suggestion === undefined ? {} : { suggestion }),
   })
 
-/** Whether `node` is a progress step. A task's own form is not: its task is. */
-function isStep(node: ConfiguredNode): boolean {
-  switch (node.class) {
-    case "display":
-      return false
-    case "credential":
-      return true
-    case "form":
-      return node.nestedIn === undefined
-    case "task":
-      return true
-  }
-}
-
 /** A file a task runs as a script, with the text the session holds of it. */
 interface HeldScriptFile {
   readonly path: RunbookPath
@@ -1393,7 +1392,6 @@ function documentViewOf(
         index: node.index,
         tag: node.tag,
         block: block.name,
-        class: node.class,
         ...(node.id === undefined ? {} : { id: node.id }),
         ...(node.idAsWritten === undefined || node.idAsWritten === node.id
           ? {}
@@ -1403,32 +1401,83 @@ function documentViewOf(
         ...(title === undefined ? {} : { title }),
         ...(description === undefined ? {} : { description }),
         ...(autoCollapse === undefined ? {} : { autoCollapse }),
-        ...(noun === undefined ? {} : { page: { noun } }),
       }
+      const page = noun === undefined ? {} : { page: { noun } }
       if (node._tag === "Misconfigured")
-        return { _tag: "Misconfigured", ...placed, errors: node.errors }
+        return node.class === "display"
+          ? { _tag: "Misconfigured", ...placed, class: "display", ...page, errors: node.errors }
+          : { _tag: "Misconfigured", ...placed, class: node.class, errors: node.errors }
       const sent = props.get(node.index)
-      const scriptFiles =
-        node.class === "task" ? heldScriptFiles(node, texts.get(node.index) ?? NO_FILES) : []
       const markdown = markdownOf(block, sent, node.props, markdownTree)
-      const does = viewDataDoesOf(block)
-      return {
-        _tag: "Configured",
-        ...placed,
-        step: isStep(node),
-        ...(node.nestedIn === undefined ? {} : { nestedIn: node.nestedIn }),
-        effects: block.effects,
-        ...(block.class === "task" && block.finishesSession === true
-          ? { finishesSession: true }
-          : {}),
-        ...(block.class === "task" && block.messages !== undefined
-          ? { messages: block.messages }
-          : {}),
-        ...(does === undefined ? {} : { viewDataDoes: does }),
+      const content = {
         ...(sent === undefined ? {} : { props: sent }),
         ...(markdown === undefined ? {} : { markdown }),
-        ...(scriptFiles.length === 0 ? {} : { scriptFiles: scriptFiles.map((held) => held.path) }),
-        ...(node.showWhen === undefined ? {} : { showWhen: node.showWhen }),
+      }
+      const does = viewDataDoesOf(block)
+      const reads = does === undefined ? {} : { viewDataDoes: does }
+      const shows = node.showWhen === undefined ? {} : { showWhen: node.showWhen }
+      switch (node.class) {
+        case "display":
+          return {
+            _tag: "Configured",
+            ...placed,
+            class: "display",
+            ...page,
+            step: false,
+            effects: [],
+            ...reads,
+            ...content,
+            ...shows,
+          }
+        case "form":
+          // A task's own form is no step: its task is.
+          return node.nestedIn === undefined
+            ? {
+                _tag: "Configured",
+                ...placed,
+                class: "form",
+                step: true,
+                effects: [],
+                ...reads,
+                ...content,
+              }
+            : {
+                _tag: "Configured",
+                ...placed,
+                class: "form",
+                step: false,
+                nestedIn: node.nestedIn,
+                effects: [],
+                ...reads,
+                ...content,
+              }
+        case "task": {
+          const scriptFiles = heldScriptFiles(node, texts.get(node.index) ?? NO_FILES)
+          return {
+            _tag: "Configured",
+            ...placed,
+            class: "task",
+            step: true,
+            effects: node.block.effects,
+            ...(node.block.finishesSession === true ? { finishesSession: true } : {}),
+            ...(node.block.messages === undefined ? {} : { messages: node.block.messages }),
+            ...reads,
+            ...content,
+            ...(scriptFiles.length === 0
+              ? {}
+              : { scriptFiles: scriptFiles.map((held) => held.path) }),
+            ...shows,
+          }
+        }
+        case "credential":
+          return {
+            _tag: "Configured",
+            ...placed,
+            class: "credential",
+            step: true,
+            effects: node.block.effects,
+            ...content,
+          }
       }
     }),
     warnings: document.warnings,
@@ -3773,24 +3822,24 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * `runBlock` still refuses a block that has run while either holds.
    */
   const statusOf = (slot: Slot): BlockStatus | undefined =>
+    slot.node.class === "display" ? undefined : lifecycleStatusOf(slot)
+
+  /**
+   * The status of a form, task or credential block, each of which has one
+   * (`BlockSummary.status`): a display block has none (`statusOf`).
+   */
+  const lifecycleStatusOf = (slot: Slot): BlockStatus =>
     inOnePass(({ statuses }) => {
-      if (statuses.has(slot.index)) return statuses.get(slot.index)
+      const decided = statuses.get(slot.index)
+      if (decided !== undefined) return decided
       const status = decideStatus(slot)
       statuses.set(slot.index, status)
       return status
     })
 
-  const decideStatus = (slot: Slot): BlockStatus | undefined => {
+  const decideStatus = (slot: Slot): BlockStatus => {
     tally.decided()
-    switch (slot.node.class) {
-      case "display":
-        return undefined
-      case "credential":
-        return credentialStatusOf(slot)
-      case "form":
-      case "task":
-        break
-    }
+    if (slot.node.class === "credential") return credentialStatusOf(slot)
     if (slot.node._tag === "Misconfigured") return { _tag: "Misconfigured" }
     // A task's own form has no Submit: it counts as submitted, as today's app has it.
     if (submitStateOf(slot.index) === "submitted" || slot.node.nestedIn !== undefined)
@@ -4699,6 +4748,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   const renewedApprovals = (): ReadonlyArray<EngineEvent> =>
     approvalsAsked().flatMap((held) =>
+      held.approval.action !== "run" ||
       held.approval.nextRunVersion === undefined ||
       records.get(held.slot.index)?.nextRun?.version === held.approval.nextRunVersion
         ? []
@@ -5118,6 +5168,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         if (fails !== undefined) return yield* fails
         yield* Effect.forkChild(flushEvery)
         const built = yield* runEnv(run, runnable, sources, reads, sensitive)
+        // A task waits for the repository block it names, so its run gets the repository it made.
+        const repositoryBlock = run.slot.waits.find(
+          ({ blocker }) => blocker.capability === "repository",
+        )?.blocker.block
+        if (repositoryBlock !== undefined && Option.isNone(at.repository))
+          return yield* new TaskFailed({
+            message: `The block ${repositoryBlock}, which this block names as its repository, made no repository, so nothing of this block's ran.`,
+          })
         const gitCredential = yield* gitCredentialFor(run.slot)
         const named = block.paths?.(props, reads.values) ?? {}
         const paths = yield* runner.resolve(at, named, block.repository)
@@ -5393,22 +5451,47 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     }
   }
 
+  /**
+   * The block's summary, by its class: a display block has no status; a
+   * task may wait on a run's approval or a question, a credential block on
+   * a sign-in's approval.
+   */
   const summaryOf = (slot: Slot): BlockSummary => {
-    const status = statusOf(slot)
     const title = records.get(slot.index)?.shownLogged?.title ?? slot.node.shared.title
-    const awaiting = approvalOf(slot.id)
-    const asking = askingOf(slot.id)
-    return {
-      block: slot.id,
-      tag: slot.node.tag,
-      class: slot.node.class,
-      ...(title === undefined ? {} : { title }),
-      ...(status === undefined ? {} : { status }),
-      ...(awaiting === undefined ? {} : { approval: awaiting.approval }),
-      ...(asking === undefined ? {} : { question: asking.question }),
+    const head = { block: slot.id, tag: slot.node.tag, ...(title === undefined ? {} : { title }) }
+    // A form's or a task's own fields may hold its run; a display or credential block has none.
+    const heldByFields = (status: BlockStatus) =>
+      runNeedsInput(slot, status) ? { runNeedsInput: true as const } : {}
+    const tail = (status: BlockStatus | undefined) => ({
       actions: actionsOf(slot, status),
-      ...(runNeedsInput(slot, status) ? { runNeedsInput: true } : {}),
-      ...(mayHide(slot.node) && hiddenAt(slot.index) ? { hidden: true } : {}),
+      ...(mayHide(slot.node) && hiddenAt(slot.index) ? { hidden: true as const } : {}),
+    })
+    if (slot.node.class === "display") return { ...head, class: "display", ...tail(undefined) }
+    const status = lifecycleStatusOf(slot)
+    const approval = approvalOf(slot.id)?.approval
+    switch (slot.node.class) {
+      case "form":
+        return { ...head, class: "form", status, ...heldByFields(status), ...tail(status) }
+      case "task": {
+        const asking = askingOf(slot.id)
+        return {
+          ...head,
+          class: "task",
+          status,
+          ...(approval?.action === "run" ? { approval } : {}),
+          ...(asking === undefined ? {} : { question: asking.question }),
+          ...heldByFields(status),
+          ...tail(status),
+        }
+      }
+      case "credential":
+        return {
+          ...head,
+          class: "credential",
+          status,
+          ...(approval === undefined || approval.action === "run" ? {} : { approval }),
+          ...tail(status),
+        }
     }
   }
 
@@ -5507,28 +5590,49 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const keptOutputs =
       keptAt(slot.index) !== undefined &&
       Option.exists(slot.runnable, ({ outputs: declared }) => Object.keys(declared).length > 0)
-    return {
-      ...summaryOf(slot),
-      ...lastLogged(),
-      ...(instruction === undefined ? {} : { instruction }),
-      ...(labels === undefined ? {} : { labels }),
-      ...(run === undefined ? {} : { log: logPage(run, logOffset, logLimit) }),
-      outputs: outputs === undefined ? {} : outputsView(outputs),
-      ...(keptOutputs ? { keptOutputs } : {}),
+    const summary = summaryOf(slot)
+    const every = { ...lastLogged(), ...(shown === undefined ? {} : { filesOnDisk: shown }) }
+    const read = viewData === undefined ? {} : { viewData: viewData.shown }
+    const published = { outputs: outputs === undefined ? {} : outputsView(outputs) }
+    const fields = {
       ...(form === undefined ? {} : { fields: fieldViews(form, formSourcesOf(slot.index)) }),
       ...(sections.length === 0 ? {} : { sections }),
-      ...(credential === undefined ? {} : { credential }),
-      ...(run === undefined || run.files.size === 0
-        ? {}
-        : { files: Array.from(run.files, ([file, change]) => ({ path: file, change })) }),
-      ...(run?.filesTruncated === true ? { filesTruncated: true as const } : {}),
-      // A run's findings are sent once it has ended (`BlockView.findings`).
-      ...(run === undefined || run.state._tag === "Running" || run.findings === undefined
-        ? {}
-        : { findings: run.findings }),
-      ...(shown === undefined ? {} : { filesOnDisk: shown }),
-      ...(viewData === undefined ? {} : { viewData: viewData.shown }),
-      ...(notices === undefined ? {} : { notices }),
+    }
+    const steps = instruction === undefined ? {} : { instruction }
+    switch (summary.class) {
+      case "display":
+        return { ...summary, ...every, ...read }
+      case "form":
+        return { ...summary, ...every, ...published, ...fields, ...read }
+      case "credential":
+        return {
+          ...summary,
+          ...every,
+          ...steps,
+          ...published,
+          ...(credential === undefined ? {} : { credential }),
+        }
+      case "task":
+        return {
+          ...summary,
+          ...every,
+          ...steps,
+          ...(labels === undefined ? {} : { labels }),
+          ...(run === undefined ? {} : { log: logPage(run, logOffset, logLimit) }),
+          ...published,
+          ...(keptOutputs ? { keptOutputs } : {}),
+          ...fields,
+          ...(run === undefined || run.files.size === 0
+            ? {}
+            : { files: Array.from(run.files, ([file, change]) => ({ path: file, change })) }),
+          ...(run?.filesTruncated === true ? { filesTruncated: true as const } : {}),
+          // A run's findings are sent once it has ended (`BlockView.findings`).
+          ...(run === undefined || run.state._tag === "Running" || run.findings === undefined
+            ? {}
+            : { findings: run.findings }),
+          ...read,
+          ...(notices === undefined ? {} : { notices }),
+        }
     }
   }
 

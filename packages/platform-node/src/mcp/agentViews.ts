@@ -87,16 +87,26 @@ const markedData = (data: unknown): unknown => {
   return data
 }
 
-/** `block` with each string of its view data marked, or `TooLarge` once marks take it past the bound. */
+/** `viewData` with each string of its data marked, or `TooLarge` once marks take it past the bound. */
+const viewDataForAgent = (viewData: ViewDataView): ViewDataView => {
+  if (viewData._tag !== "Read") return viewData
+  const data = markedData(viewData.data) as Schema.Json
+  return JSON.stringify(data).length <= LIMITS.maxViewDataChars
+    ? { _tag: "Read", data }
+    : { _tag: "TooLarge" }
+}
+
+/** `block` with its view data marked (`viewDataForAgent`). A credential block reads none. */
 const blockForAgent = (block: BlockView): BlockView => {
-  if (block.viewData?._tag !== "Read") return block
-  const data = markedData(block.viewData.data) as Schema.Json
-  return {
-    ...block,
-    viewData:
-      JSON.stringify(data).length <= LIMITS.maxViewDataChars
-        ? { _tag: "Read", data }
-        : { _tag: "TooLarge" },
+  switch (block.class) {
+    case "credential":
+      return block
+    case "display":
+    case "form":
+    case "task":
+      return block.viewData === undefined
+        ? block
+        : { ...block, viewData: viewDataForAgent(block.viewData) }
   }
 }
 

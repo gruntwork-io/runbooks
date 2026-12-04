@@ -1,9 +1,10 @@
 import { describe, expect, it } from "bun:test"
 import { DateTime, Effect, Fiber, Queue, Schema } from "effect"
 import {
-  Approval,
+  type BlockView,
   DocumentView,
   type Instruction,
+  RunApproval,
   SessionId,
   Settings,
 } from "@runbooks/core/protocol"
@@ -170,7 +171,34 @@ const following = (
   )
 }
 
-const statusOf = (live: Live, block: string) => live.blocks.get(block)?.status?._tag
+/** A block's view of class `C`, which holds only what that class has. */
+type ViewOf<C extends BlockView["class"]> = Extract<BlockView, { readonly class: C }>
+
+const isOf = <C extends BlockView["class"]>(kind: C, view: BlockView): view is ViewOf<C> =>
+  view.class === kind
+
+/**
+ * `block`'s view in `live`, which the test made a `kind` block, so what it
+ * reads is what that class has: a view of another class fails the test.
+ * None while the window has none.
+ */
+const viewIn = <C extends BlockView["class"]>(
+  live: Live,
+  block: string,
+  kind: C,
+): ViewOf<C> | undefined => {
+  const view = live.blocks.get(block)
+  if (view === undefined || isOf(kind, view)) return view
+  throw new Error(`Expected ${block} to be a ${kind} block, not a ${view.class} one.`)
+}
+
+/** The kind of `block`'s status in `live`, which the test made a block with one: a display block fails the test. */
+const statusOf = (live: Live, block: string) => {
+  const view = live.blocks.get(block)
+  if (view?.class === "display")
+    throw new Error(`Expected ${block} to have a status, not to be a display block.`)
+  return view?.status._tag
+}
 
 /** Each block the window asked the engine for (`GetBlock`), in turn. */
 const blocksRead = (main: FakeMain) =>
@@ -261,7 +289,7 @@ describe("the window following a session", () => {
     const message = "Runbooks could not watch /runbooks/deploy/runbook.mdx for changes."
     await following(main, (next) =>
       Effect.gen(function* () {
-        expect((yield* next).blocks.get("deploy")?.approval).toBeUndefined()
+        expect(viewIn(yield* next, "deploy", "task")?.approval).toBeUndefined()
         // What events 5 and 6 said, which main dropped: the session reloaded its
         // runbook, was renamed, held a reload back, stopped watching, showed a
         // block hidden, and an agent's request waits on deploy.
@@ -281,8 +309,8 @@ describe("the window following a session", () => {
           event({ _tag: "BlockStatusChanged", block: "other", status: { _tag: "Running" } }),
         ])
         const caught = yield* next
-        expect(caught.blocks.get("deploy")?.approval).toEqual(
-          Schema.decodeUnknownSync(Approval)(approval),
+        expect(viewIn(caught, "deploy", "task")?.approval).toEqual(
+          Schema.decodeUnknownSync(RunApproval)(approval),
         )
         expect(statusOf(caught, "other")).toBe("Running")
         expect<unknown>(caught.document?.hash).toBe(RELOADED)
@@ -529,7 +557,7 @@ describe("the window following a session", () => {
     const main = fakeMain(answering(engine))
     await following(main, (next) =>
       Effect.gen(function* () {
-        expect((yield* next).blocks.get("greet")?.log?.lines).toEqual(read(1))
+        expect(viewIn(yield* next, "greet", "task")?.log?.lines).toEqual(read(1))
         engine.greet = {
           ...engine.greet,
           log: { run: "run-1", offset: 0, total: 500, lines: lines(500) },
@@ -543,7 +571,7 @@ describe("the window following a session", () => {
             lines: lines(500).slice(1),
           }),
         ])
-        const log = (yield* next).blocks.get("greet")?.log
+        const log = viewIn(yield* next, "greet", "task")?.log
         expect(log?.offset).toBe(300)
         expect(log?.lines.at(-1)).toEqual(read(500).at(-1))
       }),
@@ -585,7 +613,10 @@ describe("the window following a session", () => {
   })
 
   it("re-reads a credential block whose state changed, and shows the state its view gives", async () => {
-    const engine: Engine = { aws: task("aws"), other: task("other") }
+    const engine: Engine = {
+      aws: task("aws", { class: "credential", actions: ["credential"] }),
+      other: task("other"),
+    }
     const main = fakeMain(answering(engine))
     const ready = {
       _tag: "Ready",
@@ -594,12 +625,12 @@ describe("the window following a session", () => {
     }
     await following(main, (next) =>
       Effect.gen(function* () {
-        expect((yield* next).blocks.get("aws")?.credential).toBeUndefined()
-        engine.aws = task("aws", { class: "credential", credential: ready })
+        expect(viewIn(yield* next, "aws", "credential")?.credential).toBeUndefined()
+        engine.aws = { ...engine.aws, credential: ready }
         // The event says only that it changed: the window reads the block for its state.
         main.stream("Events", [event({ _tag: "CredentialChanged", block: "aws", state: ready })])
         const changed = yield* next
-        expect(changed.blocks.get("aws")?.credential?._tag).toBe("Ready")
+        expect(viewIn(changed, "aws", "credential")?.credential?._tag).toBe("Ready")
         const reads = main.asked.filter(({ tag }) => tag === "GetBlock")
         expect(reads.map(({ payload }) => (payload as { block: string }).block)).toEqual([
           "aws",
@@ -616,17 +647,17 @@ describe("the window following a session", () => {
     const approval = { approval: "a-1", block: "deploy", action: "run" }
     await following(main, (next) =>
       Effect.gen(function* () {
-        expect((yield* next).blocks.get("deploy")?.approval).toBeUndefined()
+        expect(viewIn(yield* next, "deploy", "task")?.approval).toBeUndefined()
         engine.deploy = task("deploy", { approval, actions: ["run", "cancel"] })
         main.stream("Events", [event({ _tag: "ApprovalRequested", approval })])
-        expect((yield* next).blocks.get("deploy")?.approval).toEqual(
-          Schema.decodeUnknownSync(Approval)(approval),
+        expect(viewIn(yield* next, "deploy", "task")?.approval).toEqual(
+          Schema.decodeUnknownSync(RunApproval)(approval),
         )
         engine.deploy = task("deploy")
         main.stream("Events", [
           event({ _tag: "ApprovalResolved", approval: "a-1", approved: false }),
         ])
-        expect((yield* next).blocks.get("deploy")?.approval).toBeUndefined()
+        expect(viewIn(yield* next, "deploy", "task")?.approval).toBeUndefined()
         // An approval no block the window holds waits on reads nothing.
         main.stream("Events", [
           event({ _tag: "ApprovalResolved", approval: "a-2", approved: true }),
@@ -656,13 +687,13 @@ describe("the window following a session", () => {
     } as const
     await following(main, (next) =>
       Effect.gen(function* () {
-        expect((yield* next).blocks.get("clone")?.question).toBeUndefined()
+        expect(viewIn(yield* next, "clone", "task")?.question).toBeUndefined()
         engine.clone = task("clone", { question, actions: ["run", "cancel"] })
         main.stream("Events", [event({ _tag: "QuestionChanged", block: "clone", question })])
-        expect((yield* next).blocks.get("clone")?.question).toEqual(question)
+        expect(viewIn(yield* next, "clone", "task")?.question).toEqual(question)
         engine.clone = task("clone")
         main.stream("Events", [event({ _tag: "QuestionChanged", block: "clone" })])
-        expect((yield* next).blocks.get("clone")?.question).toBeUndefined()
+        expect(viewIn(yield* next, "clone", "task")?.question).toBeUndefined()
         const reads = main.asked.filter(({ tag }) => tag === "GetBlock")
         expect(reads.map(({ payload }) => (payload as { block: string }).block)).toEqual([
           "clone",
@@ -682,13 +713,13 @@ describe("the window following a session", () => {
     ] as const
     await following(main, (next) =>
       Effect.gen(function* () {
-        expect((yield* next).blocks.get("checks")?.notices).toBeUndefined()
+        expect(viewIn(yield* next, "checks", "task")?.notices).toBeUndefined()
         engine.checks = task("checks", { notices })
         main.stream("Events", [event({ _tag: "NoticesChanged", block: "checks" })])
-        expect((yield* next).blocks.get("checks")?.notices).toEqual(notices)
+        expect(viewIn(yield* next, "checks", "task")?.notices).toEqual(notices)
         engine.checks = task("checks")
         main.stream("Events", [event({ _tag: "NoticesChanged", block: "checks" })])
-        expect((yield* next).blocks.get("checks")?.notices).toBeUndefined()
+        expect(viewIn(yield* next, "checks", "task")?.notices).toBeUndefined()
         const reads = main.asked.filter(({ tag }) => tag === "GetBlock")
         expect(reads.map(({ payload }) => (payload as { block: string }).block)).toEqual([
           "checks",
@@ -810,10 +841,12 @@ describe("the window following a session", () => {
             engine.deploy = { ...engine.deploy, instruction: code("echo eu-west-1") }
             main.stream("Events", [event({ _tag: "FieldsChanged", block: "config", fields: [] })])
             const changed = yield* next
-            expect(changed.blocks.get("deploy")?.instruction).toEqual(code("echo eu-west-1"))
+            expect(viewIn(changed, "deploy", "task")?.instruction).toEqual(code("echo eu-west-1"))
             engine.deploy = { ...engine.deploy, instruction: code("echo ap-south-1") }
             main.stream("Events", [event({ _tag: "OutputsWithdrawn", block: "build" })])
-            expect((yield* next).blocks.get("deploy")?.instruction).toEqual(code("echo ap-south-1"))
+            expect(viewIn(yield* next, "deploy", "task")?.instruction).toEqual(
+              code("echo ap-south-1"),
+            )
             // The start's reads, then the value's, then the output's.
             expect(blocksRead(main)).toEqual([
               "deploy",
@@ -859,11 +892,13 @@ describe("the window following a session", () => {
             // Out of the mode, the window keeps deploy's instruction as it read it.
             engine.deploy = { ...engine.deploy, instruction: code("echo eu-west-1") }
             main.stream("Events", [event({ _tag: "FieldsChanged", block: "config", fields: [] })])
-            expect((yield* next).blocks.get("deploy")?.instruction).toEqual(code("echo us-east-1"))
+            expect(viewIn(yield* next, "deploy", "task")?.instruction).toEqual(
+              code("echo us-east-1"),
+            )
             settings.set(settingsWith(true))
             const on = yield* next
             expect(on.instructionMode).toBe(true)
-            expect(on.blocks.get("deploy")?.instruction).toEqual(code("echo eu-west-1"))
+            expect(viewIn(on, "deploy", "task")?.instruction).toEqual(code("echo eu-west-1"))
             expect(blocksRead(main)).toEqual(["deploy", "config", "build", "config", "deploy"])
           }),
         { settings },
@@ -1042,7 +1077,7 @@ describe("the window following a session", () => {
         expect<unknown>(after.document?.hash).toBe(RELOADED)
         expect<unknown>(after.document?.blocks.map((block) => block.id)).toEqual(["greet", "added"])
         expect([...after.blocks.keys()].sort()).toEqual(["added", "greet"])
-        expect(after.blocks.get("greet")?.instruction).toEqual([
+        expect(viewIn(after, "greet", "task")?.instruction).toEqual([
           { kind: "code", language: "bash", code: "echo hello" },
         ])
         expect<unknown>(after.trust).toEqual({ trusted: true, hash: RELOADED })

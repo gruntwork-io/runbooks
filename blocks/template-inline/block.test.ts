@@ -29,6 +29,7 @@ import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asTask, statusOf } from "@runbooks/core/test-utils/views"
 import type { RenderBounds } from "@runbooks/core/services/WasmRuntime"
 import {
   shownPreview,
@@ -190,9 +191,8 @@ const withSession = <A>(
         const run = (block: string) =>
           Effect.andThen(
             client.RunBlock(target(block)),
-            Effect.map(
-              client.WaitForBlock({ ...target(block), timeoutMillis: 10_000 }),
-              (ended) => ended.block.status,
+            Effect.map(client.WaitForBlock({ ...target(block), timeoutMillis: 10_000 }), (ended) =>
+              statusOf(ended.block),
             ),
           )
         const settled = (index: number) =>
@@ -295,7 +295,7 @@ describe("TemplateInline's contract", () => {
     ])
     expect(blocks[0]).toMatchObject({ _tag: "Configured", step: false, effects: [] })
     expect(blocks[3]).toMatchObject({ _tag: "Configured", step: true, effects: ["files"] })
-    expect(bare.labels).toEqual({ run: "Generate", running: "Generating" })
+    expect(asTask(bare).labels).toEqual({ run: "Generate", running: "Generating" })
   })
 
   it("refuses a generateFile that is neither true nor false, a template among them, at its line", async () => {
@@ -506,7 +506,7 @@ describe("TemplateInline's rendered file", () => {
     const [waiting, status, rendered] = await withSession(runbook, (s) =>
       Effect.gen(function* () {
         const before = yield* s.settled(1)
-        const blocked = (yield* s.view("gen")).status
+        const blocked = statusOf(yield* s.view("gen"))
         yield* s.enter("app", { Name: "edge" })
         for (let tries = 0; tries < 5000; tries++) {
           const got = yield* s.viewData(1)
@@ -527,7 +527,11 @@ describe("TemplateInline's rendered file", () => {
   it("names what its read does, for the trust prompt: it renders its file", async () => {
     const does = await withSession(PREVIEW, (s) =>
       Effect.succeed(
-        s.blocks.map((block) => (block._tag === "Configured" ? block.viewDataDoes : undefined)),
+        s.blocks.map((block) =>
+          block._tag === "Configured" && block.class !== "credential"
+            ? block.viewDataDoes
+            : undefined,
+        ),
       ),
     )
     expect(does).toEqual([undefined, "render the file its template shows"])
@@ -680,7 +684,7 @@ describe("TemplateInline's Generate", () => {
       }),
     )
     expect(status).toEqual({ _tag: "Done", outcome: "success" })
-    expect(view.files).toEqual([
+    expect(asTask(view).files).toEqual([
       { path: expect.stringMatching(/\/generated\/config\/edge\.yaml$/), change: "created" },
     ])
     expect(text).toBe("name: edge\npassword: s3cret\ntoken: t0ken\n")
@@ -713,7 +717,7 @@ describe("TemplateInline's Generate", () => {
       (s) =>
         Effect.gen(function* () {
           yield* s.run("gen")
-          return (yield* s.view("gen")).files
+          return asTask(yield* s.view("gen")).files
         }),
     )
     expect(written).toEqual([
@@ -727,7 +731,7 @@ describe("TemplateInline's Generate", () => {
         yield* s.run("gen")
         yield* s.run("gen")
         return [
-          (yield* s.view("gen")).files,
+          asTask(yield* s.view("gen")).files,
           yield* s.fs.readFile(`${generatedOf(s)}/${DEFAULT_FILE}`),
         ] as const
       }),
@@ -752,7 +756,7 @@ describe("TemplateInline's Generate", () => {
         yield* s.run("infra")
         yield* s.run("gen")
         return [
-          (yield* s.view("gen")).files,
+          asTask(yield* s.view("gen")).files,
           yield* s.fs.readFile(`/work/${s.session}/infra/deploy/app.yaml`),
         ] as const
       }),
@@ -1061,7 +1065,7 @@ describe("TemplateInline's Generate", () => {
           yield* s.settled(2)
           yield* s.enter("app", { Name: "core" })
           yield* s.settled(1)
-          return [yield* s.fs.exists(generatedOf(s)), (yield* s.view("gen")).status] as const
+          return [yield* s.fs.exists(generatedOf(s)), statusOf(yield* s.view("gen"))] as const
         }),
       { trust: false },
     )
@@ -1074,7 +1078,7 @@ describe("TemplateInline's instruction", () => {
   it("says where to save the file the frame draws above it, once the session renders it, and holds no value", async () => {
     const instruction = await withSession(
       [APP, inline('id="gen" inputsId="app" generateFile', "{{ .inputs.Password }}")].join("\n\n"),
-      (s) => Effect.map(s.view("gen"), (view) => view.instruction),
+      (s) => Effect.map(s.view("gen"), (view) => asTask(view).instruction),
     )
     expect(instruction).toEqual([
       expect.objectContaining({
@@ -1095,7 +1099,7 @@ describe("TemplateInline's instruction", () => {
         ),
         '<Clone id="infra" url="https://example.com/infra.git" />',
       ].join("\n\n"),
-      (s) => Effect.map(s.view("gen"), (view) => view.instruction),
+      (s) => Effect.map(s.view("gen"), (view) => asTask(view).instruction),
       { trust: false },
     )
     expect(instruction).toEqual([

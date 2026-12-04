@@ -615,7 +615,53 @@ describe("the MCP tools", () => {
     })
   })
 
-  it("says what a block's question and notices are where an agent reads them: get_block, get_session and read_events, wherever served", async () => {
+  it("holds in its `$defs`, once, each part a block's summary, view or place in the document repeats, and refers to it from each class that has it", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      // By how many classes carry it: a status the three with a lifecycle, fields, sections and whether only they hold a run a form and a task, actions, files on disk and a sequence all four.
+      const summary = { BlockStatus: 3, Actions: 4, RunNeedsInput: 2 }
+      const view = {
+        ...summary,
+        FieldView: 2,
+        Sections: 2,
+        FilesOnDisk: 4,
+        Sequence: 4,
+        ViewDataView: 3,
+        Instruction: 2,
+        Outputs: 3,
+      }
+      const held = {
+        get_block: view,
+        wait_for_block: view,
+        get_session: summary,
+        open_session: summary,
+        // Every variant of a document's block has a span and an index, five configured and three misconfigured, and a nested form its task's index too.
+        get_document: {
+          Span: 8,
+          Index: 9,
+          MarkdownTrees: 5,
+          ShowCondition: 2,
+          Effects: 2,
+          Page: 2,
+          ConfigErrors: 3,
+        },
+      }
+      for (const [name, ids] of Object.entries(held)) {
+        const schema = tools.find((tool) => tool.name === name)?.outputSchema
+        const text = JSON.stringify(schema)
+        const defs: Record<string, unknown> = Object.assign({}, schema?.["$defs"])
+        for (const [id, classes] of Object.entries(ids))
+          expect([name, id, id in defs, text.split(`"$ref":"#/$defs/${id}"`).length - 1]).toEqual([
+            name,
+            id,
+            true,
+            classes,
+          ])
+      }
+    })
+  })
+
+  it("says what a task's question and notices are where an agent reads them: get_block, get_session and read_events, wherever served", async () => {
     for (const where of ["window", "headless"] as const)
       await withTools(
         AGENTS,
@@ -623,13 +669,13 @@ describe("the MCP tools", () => {
           const { tools } = await mcp.listTools()
           const of = (name: string) => tools.find((tool) => tool.name === name)?.description ?? ""
           expect(of("get_block")).toContain(
-            "Present only while it holds: `question`, the question it asks before its run, which run_block answers and cancel_block withdraws; and `notices`, the warnings under its description, each a heading and a message, such as that its run used the PATH from before, until its next run starts or it is reset.",
+            "Present only while it holds: a task's `question`, the question it asks before its run, which run_block answers and cancel_block withdraws; and its `notices`, the warnings under its description, each a heading and a message, such as that its run used the PATH from before, until its next run starts or it is reset.",
           )
           expect(of("get_session")).toContain(
-            "A block's `question` is the question it asks before its run, which run_block answers and cancel_block withdraws; the warnings under its description, its `notices`, show in get_block.",
+            "A task's `question` is the question it asks before its run, which run_block answers and cancel_block withdraws; the warnings under its description, its `notices`, show in get_block.",
           )
           expect(of("read_events")).toContain(
-            "QuestionChanged gives a block's `question` as it is now, or none once it went, and NoticesChanged says its `notices` changed: get_block reads them.",
+            "QuestionChanged gives a task's `question` as it is now, or none once it went, and NoticesChanged says its `notices` changed: get_block reads them.",
           )
         },
         where,
@@ -967,15 +1013,27 @@ describe("the MCP tools", () => {
   it("tells an agent, through get_session's and get_block's schema, what runNeedsInput means: only the block's own fields hold its run, `run` is still not offered, and a run is refused NeedsInput", async () => {
     await withTools(AGENTS, async ({ mcp }) => {
       const { tools } = await mcp.listTools()
-      /** The `runNeedsInput` property of each object schema in `schema`, however deep. */
-      const found = (schema: unknown): ReadonlyArray<{ readonly description?: unknown }> => {
+      interface Described {
+        readonly description?: unknown
+        readonly $ref?: string
+      }
+      /** The `runNeedsInput` property of each object schema in `schema`, however deep, through its `$ref` in `defs`. */
+      const found = (
+        schema: unknown,
+        defs: Record<string, Described>,
+      ): ReadonlyArray<Described> => {
         if (typeof schema !== "object" || schema === null) return []
-        const own = (schema as { properties?: { runNeedsInput?: { description?: unknown } } })
-          .properties?.runNeedsInput
-        return [...(own === undefined ? [] : [own]), ...Object.values(schema).flatMap(found)]
+        const own = (schema as { properties?: { runNeedsInput?: Described } }).properties
+          ?.runNeedsInput
+        const resolved = own?.$ref === undefined ? own : defs[own.$ref.replace("#/$defs/", "")]
+        return [
+          ...(resolved === undefined ? [] : [resolved]),
+          ...Object.values(schema).flatMap((each) => found(each, defs)),
+        ]
       }
       for (const name of ["get_session", "get_block"]) {
-        const properties = found(tools.find((tool) => tool.name === name)?.outputSchema)
+        const schema = tools.find((tool) => tool.name === name)?.outputSchema
+        const properties = found(schema, Object.assign({}, schema?.["$defs"]))
         expect([name, properties.length > 0]).toEqual([name, true])
         for (const { description } of properties) {
           expect(description).toEqual(expect.stringContaining("own fields"))

@@ -11,7 +11,13 @@
  */
 import path from "node:path"
 import { Effect, type Layer, Option, Redacted, Schema, Stream } from "effect"
-import { BlockId, defineTask, Root, type TaskInput } from "@runbooks/blocks-core/contract"
+import {
+  BlockId,
+  defineTask,
+  type RepositoryRef,
+  Root,
+  type TaskInput,
+} from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { Registry } from "@runbooks/blocks-core/registry"
 import { Engine } from "../engine/engine.ts"
@@ -23,12 +29,17 @@ import { testCredentialProviders } from "./TestCredentialProviders.ts"
 import { testSettingsStore } from "./TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "./TestLayer.ts"
 import { testSessionStore } from "./TestSessionStore.ts"
+import { statusOf } from "./views.ts"
 import { TOY_REGISTRY, toyFormSpec } from "./toyRegistry.ts"
 
 const blockId = Schema.decodeSync(BlockId)
 
-/** The input of each block's latest run, by its label. */
-type Seen = Map<string, TaskInput<string>>
+/**
+ * The input of each block's latest run, by its label: with the repository
+ * it was given, for a `Touch` that names one.
+ */
+type Input = TaskInput<string> & { readonly repository?: RepositoryRef }
+type Seen = Map<string, Input>
 
 /** What the toy Clone asks of a folder already there, as GitClone does. */
 export const CLONE_QUESTION = {
@@ -44,7 +55,7 @@ export const CLONE_QUESTION = {
 export const ASKS_CHOICES = [{ key: "go", label: "Go", does: "It goes." }] as const
 
 const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
-  const note = (label: string) => (input: TaskInput<string>) =>
+  const note = (label: string) => (input: Input) =>
     Stream.fromEffectDrain(Effect.sync(() => seen.set(label, input)))
   return {
     ...TOY_REGISTRY,
@@ -170,13 +181,15 @@ const commandsFor = (engine: Engine["Service"], session: SessionId) => {
       engine.setValues({ ...target(block), values }),
     /** A block's view data, as its view has it now. */
     viewData: (block: string) =>
-      Effect.map(engine.getBlock(target(block)), (view) => view.viewData),
+      Effect.map(engine.getBlock(target(block)), (view) =>
+        view.class === "credential" ? undefined : view.viewData,
+      ),
     /** The block's status once its run ends. */
     run: (block: string) =>
       Effect.gen(function* () {
         yield* engine.runBlock(target(block))
         const done = yield* engine.waitForBlock({ ...target(block), timeoutMillis: 5000 })
-        return done.block.status
+        return statusOf(done.block)
       }),
     /**
      * What RunBlock answers, with `choice` as its answer to the block's

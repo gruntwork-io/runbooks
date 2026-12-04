@@ -24,6 +24,13 @@ import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-util
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import {
+  asForm,
+  asTask,
+  configured,
+  statusOf,
+  withLifecycle,
+} from "@runbooks/core/test-utils/views"
+import {
   dirPicker,
   DirPickerFolders,
   MAX_FOLDERS_PER_LEVEL,
@@ -129,15 +136,15 @@ const withSession = <A>(
               client.RunBlock(target(block)),
               Effect.map(
                 client.WaitForBlock({ ...target(block), timeoutMillis: 10_000 }),
-                (ended) => ended.block.status,
+                (ended) => statusOf(ended.block),
               ),
             ),
-          status: (block) => Effect.map(view(block), ({ status }) => status),
-          fields: (block) => Effect.map(view(block), ({ fields }) => fields ?? []),
-          outputs: (block) => Effect.map(view(block), ({ outputs }) => outputs),
+          status: (block) => Effect.map(view(block), statusOf),
+          fields: (block) => Effect.map(view(block), (shown) => asForm(shown).fields ?? []),
+          outputs: (block) => Effect.map(view(block), (shown) => withLifecycle(shown).outputs),
           shown: (block) =>
-            Effect.map(view(block), ({ instruction }) => {
-              const [part] = instruction ?? []
+            Effect.map(view(block), (shown) => {
+              const [part] = asTask(shown).instruction ?? []
               return part?.kind === "text" ? part.markdown : undefined
             }),
           filled: (index) =>
@@ -147,7 +154,7 @@ const withSession = <A>(
           listed: (block, path) =>
             Effect.gen(function* () {
               for (let tries = 0; tries < 5000; tries++) {
-                const { viewData } = yield* view(block)
+                const { viewData } = asForm(yield* view(block))
                 if (viewData?._tag === "Read") {
                   const data = decodeFolders(viewData.data)
                   if (data._tag === "Folders" && data.path === path) return data
@@ -157,7 +164,7 @@ const withSession = <A>(
               return yield* Effect.die(new Error(`${block}'s folders for ${path} never came.`))
             }),
           viewData: (block) =>
-            Effect.map(view(block), ({ viewData }) =>
+            Effect.map(Effect.map(view(block), asForm), ({ viewData }) =>
               viewData?._tag === "Read"
                 ? { ...viewData, data: decodeFolders(viewData.data) }
                 : viewData,
@@ -594,7 +601,7 @@ describe("DirPicker", () => {
     await withSession(PICKER, (s) =>
       Effect.sync(() => {
         const [picker] = s.blocks
-        expect(picker?._tag === "Configured" ? picker.viewDataDoes : undefined).toBe(
+        expect(configured("form", picker).viewDataDoes).toBe(
           "list the folders under its root folder",
         )
       }),

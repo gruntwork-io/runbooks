@@ -31,7 +31,7 @@ import { MAX_CHOICE_KEY_CHARS } from "./contract.ts"
 export type AnyBlock =
   | DisplayBlock<any, any, any>
   | FormBlock<any, any, any, any>
-  | TaskBlock<any, any, any, any, any, any, any, any>
+  | TaskBlock<any, any, any, any, any, any, any, any, any>
   | CredentialBlock<any>
 
 /** A chooser of blocks of any class (`Chooser`). */
@@ -68,7 +68,7 @@ export type ViewPropsOf<B> = B extends { readonly variants: ReadonlyArray<infer 
 /** What a block's runs find for its view (`TaskBlock.findings`): never for a block that finds nothing; any of a chooser's variants'. */
 export type FindingsOf<B> = B extends { readonly variants: ReadonlyArray<infer V> }
   ? FindingsOf<V>
-  : B extends TaskBlock<any, any, any, any, any, infer F, any, any>
+  : B extends TaskBlock<any, any, any, any, any, infer F, any, any, any>
     ? F
     : never
 
@@ -113,7 +113,7 @@ export type TagsOfClass<R extends Registry, C extends BlockClass> = {
  */
 export type ServicesOf<R extends Registry> = {
   [T in BlockTags<R>]: VariantsOf<R[T]> extends infer V
-    ? | (V extends TaskBlock<any, any, infer S, any, any, any, any, any> ? S : never)
+    ? | (V extends TaskBlock<any, any, infer S, any, any, any, any, any, any> ? S : never)
       | ServicesOfViewData<ViewDataDeclared<V>>
     : never
 }[BlockTags<R>]

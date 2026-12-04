@@ -24,6 +24,7 @@ import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { FileWriteError, RenderError } from "@runbooks/core/errors"
 import { template } from "./block.ts"
 
@@ -235,12 +236,12 @@ const withSession = <A>(
               client.RunBlock(target(block)),
               Effect.map(
                 client.WaitForBlock({ ...target(block), timeoutMillis: 10_000 }),
-                (ended) => ended.block.status,
+                (ended) => statusOf(ended.block),
               ),
             ),
           shown: (block) =>
-            Effect.map(view(block), ({ instruction }) => {
-              const [part] = instruction ?? []
+            Effect.map(view(block), (shown) => {
+              const [part] = asTask(shown).instruction ?? []
               return part?.kind === "text" ? part.markdown : undefined
             }),
         })
@@ -322,7 +323,7 @@ describe("Template's contract", () => {
       '<Template id="vpc" path="templates/vpc" />',
       (s) =>
         Effect.map(s.view("vpc"), (view) =>
-          (view.fields ?? []).map((field) => [field.name, field.value]),
+          (asTask(view).fields ?? []).map((field) => [field.name, field.value]),
         ),
       { files: VPC },
     )
@@ -336,7 +337,8 @@ describe("Template's contract", () => {
   it("takes its folder's boilerplate.yaml when it has no boilerplate.yml", async () => {
     const fields = await withSession(
       '<Template id="vpc" path="templates/vpc" />',
-      (s) => Effect.map(s.view("vpc"), (view) => (view.fields ?? []).map(({ name }) => name)),
+      (s) =>
+        Effect.map(s.view("vpc"), (view) => (asTask(view).fields ?? []).map(({ name }) => name)),
       { files: { "templates/vpc/boilerplate.yaml": VPC_CONFIG } },
     )
     expect(fields).toEqual(["VpcName", "CidrBlock", "Environment"])
@@ -354,7 +356,7 @@ describe("Template's contract", () => {
       step: true,
       effects: ["files"],
     })
-    expect(view.labels).toEqual({ run: "Generate", running: "Generating" })
+    expect(asTask(view).labels).toEqual({ run: "Generate", running: "Generating" })
   })
 
   it("refuses a folder with no config and a file in place of a folder at `path`, and each problem in a malformed config at its place there", async () => {
@@ -579,11 +581,7 @@ describe("Template's contract", () => {
     )
     const status = await withSession(
       runbook,
-      (s) =>
-        Effect.andThen(
-          s.set("vpc", { Account: "9999" }),
-          Effect.map(s.view("vpc"), (view) => view.status),
-        ),
+      (s) => Effect.andThen(s.set("vpc", { Account: "9999" }), Effect.map(s.view("vpc"), statusOf)),
       {
         files: {
           "templates/vpc/boilerplate.yml": [
@@ -609,11 +607,7 @@ describe("Template's contract", () => {
     ].join("\n\n")
     const [status, errors] = await withSession(
       runbook,
-      (s) =>
-        Effect.all([
-          Effect.map(s.view("vpc"), (view) => view.status),
-          Effect.succeed(errorsOf(s.blocks)),
-        ]),
+      (s) => Effect.all([Effect.map(s.view("vpc"), statusOf), Effect.succeed(errorsOf(s.blocks))]),
       {
         files: {
           ...VPC,
@@ -651,7 +645,7 @@ describe("Template's contract", () => {
       runbook,
       (s) =>
         Effect.all([s.view("vpc"), s.view("repo")]).pipe(
-          Effect.map((views) => views.map((v) => v.instruction)),
+          Effect.map((views) => views.map((v) => asTask(v).instruction)),
         ),
       { files: VPC },
     )
@@ -731,7 +725,7 @@ describe("Template's Generate", () => {
       { files: VPC },
     )
     expect(status).toEqual({ _tag: "Done", outcome: "success" })
-    expect(view.files).toEqual([
+    expect(asTask(view).files).toEqual([
       { path: expect.stringMatching(/\/generated\/main\.tf$/), change: "created" },
     ])
     expect(mainTf).toBe('name = "edge"\ncidr = "10.0.0.0/16"\n')
@@ -758,7 +752,7 @@ describe("Template's Generate", () => {
         Effect.gen(function* () {
           yield* s.run("vpc")
           yield* s.run("vpc")
-          return (yield* s.view("vpc")).files?.map(({ change }) => change)
+          return asTask(yield* s.view("vpc")).files?.map(({ change }) => change)
         }),
       { files: VPC },
     )
@@ -810,7 +804,7 @@ describe("Template's Generate", () => {
           yield* s.run("infra")
           yield* s.run("vpc")
           return [
-            (yield* s.view("vpc")).files,
+            asTask(yield* s.view("vpc")).files,
             yield* s.fs.readFile(`/work/${s.session}/infra/main.tf`),
           ] as const
         }),
@@ -875,7 +869,7 @@ describe("Template's Generate", () => {
           "The template could not be rendered: boilerplate exited with code 1: unknown variable Nme",
       },
     })
-    expect(view.files ?? []).toEqual([])
+    expect(asTask(view).files ?? []).toEqual([])
     expect(generated).toBe(false)
   })
 
@@ -992,10 +986,10 @@ describe("Template's Generate", () => {
     expect(Object.fromEntries(generated)).toEqual({
       "main.tf": 'name = "main"\ncidr = "10.0.0.0/16"\n',
     })
-    expect(view.files).toEqual([
+    expect(asTask(view).files).toEqual([
       { path: expect.stringMatching(/\/generated\/main\.tf$/), change: "created" },
     ])
-    expect(view.log?.lines).toContainEqual({
+    expect(asTask(view).log?.lines).toContainEqual({
       stream: "stderr",
       text: expect.stringMatching(/link\.tf.*symbolic link/),
       at: expect.anything(),

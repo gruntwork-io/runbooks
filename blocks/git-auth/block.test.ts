@@ -21,6 +21,7 @@ import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asCredential } from "@runbooks/core/test-utils/views"
 import {
   GITHUB_NAMES,
   GITLAB_NAMES,
@@ -40,7 +41,9 @@ import {
   request,
 } from "./block.ts"
 
-type CredentialView = NonNullable<BlockView["credential"]>
+/** A credential block's view, which GitAuth's is. */
+type GitAuthView = Extract<BlockView, { readonly class: "credential" }>
+type CredentialView = NonNullable<GitAuthView["credential"]>
 
 // GitAuth's request, outputs, git credential and instruction from its
 // props, and the props the parser refuses, with the two aliases. The block
@@ -1023,7 +1026,7 @@ describe("an agent at GitAuth's host level, through the engine and the git provi
             agent.ActOnCredential({ session, block, action: { _tag: "ChooseTarget", level, id } })
           const provider = yield* choose("provider", "gitlab")
           const host = yield* choose("host", "attacker.example")
-          const after = yield* person.GetBlock({ session, block })
+          const after = asCredential(yield* person.GetBlock({ session, block }))
           return { provider, host, after: after.credential }
         }),
     )
@@ -1245,14 +1248,13 @@ describe("GitAuth's provider from a value", () => {
           const { session } = open.session
           yield* person.TrustSession({ session, hash: open.session.trust.hash })
           const block = blockId("git")
+          const view = Effect.map(person.GetBlock({ session, block }), asCredential)
           /** The block once `done` holds of its view, as the engine moves it. */
-          const once = (
-            done: (view: { status?: unknown; credential?: { _tag: string } }) => boolean,
-          ) =>
+          const once = (done: (shown: GitAuthView) => boolean) =>
             Effect.gen(function* () {
               for (let tries = 0; tries < 200; tries++) {
-                const view = yield* person.GetBlock({ session, block })
-                if (done(view)) return view
+                const shown = yield* view
+                if (done(shown)) return shown
                 yield* person.WaitForBlock({ session, block, timeoutMillis: 20 })
               }
               throw new Error("the block never got there")
@@ -1267,19 +1269,17 @@ describe("GitAuth's provider from a value", () => {
               yield* person.RunBlock({ session, block: blockId("where") })
             })
           const provided = (provider: string) =>
-            once((view) => {
-              const outputs = (view as { outputs?: Record<string, { value?: string }> }).outputs
-              return outputs?.["GIT_PROVIDER"]?.value === provider
+            once((shown) => {
+              const output = shown.outputs["GIT_PROVIDER"]
+              return output?._tag === "Shown" && output.value === provider
             })
-          const waiting = yield* person.GetBlock({ session, block })
+          const waiting = yield* view
           yield* answer("github")
           const github = yield* provided("github")
           yield* answer("gitlab")
           const gitlab = yield* provided("gitlab")
           yield* answer("bitbucket")
-          const refused = yield* once(
-            (view) => (view.status as { _tag?: string } | undefined)?._tag === "Failed",
-          )
+          const refused = yield* once((shown) => shown.status._tag === "Failed")
           return { waiting, github, gitlab, refused }
         }),
       ).pipe(
@@ -1425,7 +1425,7 @@ const throughEngine = <A>(
           Effect.gen(function* () {
             const block = blockId(id)
             for (;;) {
-              const { credential } = yield* person.GetBlock({ session, block })
+              const { credential } = asCredential(yield* person.GetBlock({ session, block }))
               if (credential?._tag === tag) return credential
               yield* person.WaitForBlock({ session, block, timeoutMillis: 50 })
             }

@@ -338,6 +338,27 @@ describe("registryProblems", () => {
     expect(registryProblems({ Clone: clone, Shell: shell })).toEqual([])
   })
 
+  it("takes a task whose run gets the blocks its props name, a required one's as a value", () => {
+    // `AnyBlock` takes any props, so it takes a run of any input, whatever its block names.
+    const push = defineTask({
+      name: "Push",
+      since: "0.31.0",
+      class: "task",
+      props: Schema.Struct({ repository: BlockId, gitAuthId: Schema.optionalKey(BlockId) }),
+      children: none,
+      references: { repository: "repository", gitAuthId: "git-credential" },
+      runbookFiles: () => [],
+      provides: ["run"],
+      effects: ["network"],
+      outputs: () => ({ at: { sensitive: false } }),
+      run: (_p, input) =>
+        Stream.make({ _tag: "Output", key: "at", value: input.repository.path } as const),
+      instruction: () => [],
+    })
+    const registry = { Push: push, Shell: shell } satisfies Registry
+    expect(registryProblems(registry)).toEqual([])
+  })
+
   it("names a task whose question offers one choice twice, each choice once", () => {
     const keep = { key: "keep", label: "Keep", does: "It keeps what is there." } as const
     const wipe = { key: "wipe", label: "Wipe", personOnly: true, destructive: true } as const

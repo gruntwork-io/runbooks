@@ -4,6 +4,7 @@ import * as os from "node:os"
 import * as nodePath from "node:path"
 import { DateTime, Effect } from "effect"
 import { type UseEnvSession, withEnvSession } from "@runbooks/core/test-utils/envSessions"
+import { asTask } from "@runbooks/core/test-utils/views"
 import { ChildProcessSpawnerLive } from "../../layers/ChildProcessSpawner.ts"
 import { NodeFileSystemLive } from "../../layers/NodeFileSystem.ts"
 
@@ -202,7 +203,10 @@ describe("the generated files, on a real filesystem", () => {
     const { generated, view } = await withShells([shell("s", script)], {}, (rb) =>
       Effect.gen(function* () {
         expect(yield* rb.run("s")).toEqual(done)
-        return { generated: rb.inputOf("s")?.roots.generated ?? "", view: yield* rb.view("s") }
+        return {
+          generated: rb.inputOf("s")?.roots.generated ?? "",
+          view: asTask(yield* rb.view("s")),
+        }
       }),
     )
     expect(nodeFs.readFileSync(nodePath.join(generated, "main.tf"), "utf8")).toBe("main\n")
