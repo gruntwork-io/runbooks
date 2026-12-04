@@ -589,11 +589,11 @@ const runGit = (
 /**
  * The gitlinks of the index git finds in `folder` (LIST_INDEX, run with
  * gitSpawnEnv and QUOTED_PATHS), each a path from `folder`, as gitlinksIn
- * reads them: any size of index git
- * lists within CONFIG_READ_TIMEOUT_MS. On an Apple M4 Max with Git 2.54,
- * an index of 4 million files (436 MB listed) took 3.3 seconds, and one
- * of 1 million 1.2. A GitError when git exits non-zero, and as withGit
- * and gitlinksIn fail.
+ * reads them: any size of index git lists within CONFIG_READ_TIMEOUT_MS.
+ * On an Apple M4 Max with Git 2.54, an index of 4 million files (480 MB
+ * listed) took 1.60 to 1.69 seconds over 6 runs, git alone 0.85 to 0.89,
+ * and one of 1 million 0.46 to 0.47. A GitError when git exits non-zero,
+ * and as withGit and gitlinksIn fail.
  */
 const listGitlinks = (inherited: Readonly<Record<string, string | undefined>>, folder: string) =>
   withGit(
