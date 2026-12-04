@@ -2398,6 +2398,37 @@ describe("Engine values", () => {
     )
   })
 
+  // The toy form's fields are its block's own, not a boilerplate parse, as
+  // a block's hand-built form is: once loaded, the validator would skip
+  // the rule, and the field would take any value.
+  it("refuses at load a form whose regex validation's pattern doesn't compile, naming the field and the pattern", async () => {
+    await withEngine(
+      withFields('<Form id="config">', [
+        "- name: zip",
+        "  type: string",
+        "  validations:",
+        "    - kind: regex",
+        '      args: ["[0-9"]',
+      ]),
+      {},
+      Effect.gen(function* () {
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        const document = yield* (yield* Engine).getDocument({ session: view.session })
+        const config = document.blocks[0]
+        const errors = config?._tag === "Misconfigured" ? config.errors : []
+        expect(errors.map((e) => [e.code, e.location.block?.id, e.message])).toEqual([
+          [
+            "badProp",
+            "config",
+            `The regex validation of the field "zip" has a pattern, "[0-9", that isn't a valid regular expression.`,
+          ],
+        ])
+        expect((yield* rb.block("config")).status).toEqual({ _tag: "Misconfigured" })
+      }),
+    )
+  })
+
   it("marks a value reviewed once an agent sets or confirms it, and logs each change once", async () => {
     await withEngine(
       CONFIG,
