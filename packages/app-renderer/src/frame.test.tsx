@@ -825,31 +825,66 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown).toContain(
       '<a href="#runbook-block-build" class="block-link">build</a> to run successfully',
     )
+    // A form it waits on that says no field it needs: the form, linked.
+    expect(shown).toContain("Waiting for input values:")
     expect(shown).toContain(
-      '<a href="#runbook-block-config" class="block-link">config</a> to have its values',
+      '<li><a href="#runbook-block-config" class="block-link">config</a></li>',
     )
   })
 
-  it("names each input it waits for a value of, with a link to the form that holds it", () => {
+  it("says what a task waits for at its buttons, under its body, as today's", () => {
+    const box = globalThis.document.createElement("div")
+    box.innerHTML = page(
+      followingViews(
+        view(
+          "deploy",
+          { _tag: "Blocked", by: [{ _tag: "WaitingFor", block: "build", capability: "run" }] },
+          { actions: [] },
+        ),
+      ),
+      placed({ id: "deploy", effects: ["process"] }),
+      placed({ id: "build" }),
+    )
+    const waiting = box.querySelector("#runbook-block-deploy .block-blockers")
+    expect(waiting?.parentElement?.className).toBe("block-body")
+    expect(waiting?.nextElementSibling?.className).toBe("block-actions")
+  })
+
+  it("names the fields a task waits for by their labels, in the form that holds them, and says to fill them in, as today's", () => {
     const shown = page(
       followingViews(
         view("deploy", {
           _tag: "Blocked",
           by: [
+            { _tag: "WaitingFor", block: "project", capability: "values" },
             { _tag: "EmptyInput", block: "config", input: "id" },
             { _tag: "EmptyInput", block: "config", input: "tags.env" },
           ],
         }),
+        view(
+          "project",
+          { _tag: "NeedsInput", fields: ["project_name", "author"] },
+          { class: "form", actions: ["setValues"] },
+        ),
       ),
       placed({ id: "deploy" }),
+      placed({ id: "project", class: "form" }),
       placed({ id: "config", class: "form" }),
     )
-    expect(shown).toContain("Waiting for:")
+    const box = globalThis.document.createElement("div")
+    box.innerHTML = shown
+    const waiting = box.querySelector("#runbook-block-deploy .block-blockers")
+    expect(
+      Array.from(waiting?.querySelectorAll("p, li") ?? [], (line) => line.textContent),
+    ).toEqual([
+      "Waiting for input values:",
+      "Project Name, Author in project",
+      "id in config",
+      "tags.env in config",
+      "Fill them in to run this block.",
+    ])
     expect(shown).toContain(
-      '<a href="#runbook-block-config" class="block-link">config</a> to have a value for <code>id</code>',
-    )
-    expect(shown).toContain(
-      '<a href="#runbook-block-config" class="block-link">config</a> to have a value for <code>tags.env</code>',
+      '<code>Project Name</code>, <code>Author</code> in <a href="#runbook-block-project" class="block-link">project</a>',
     )
   })
 
