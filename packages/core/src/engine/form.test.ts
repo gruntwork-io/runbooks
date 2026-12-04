@@ -131,6 +131,33 @@ describe("a multiline field", () => {
   })
 })
 
+describe("an untouched tuple", () => {
+  // As today's form and `runbooks test` start one: what each element's box shows.
+  it('starts with one element per position, false for a bool and "" for any other, its default over them, and is required while it holds no more', () => {
+    const tuple = (name: string, rest: Omit<Partial<ToyField>, "type" | "items"> = {}) =>
+      field(name, {
+        type: "list",
+        items: { _tag: "Tuple", schema: { "1": "bool", "0": "string", "2": "int" } },
+        ...rest,
+      })
+    const views = fieldViews(
+      formOf(
+        toyFormSpec([
+          tuple("pair"),
+          tuple("given", { default: ["a", true, 1] }),
+          tuple("needed", { required: true }),
+        ]),
+      ),
+      NONE,
+    )
+    expect(views.map((view) => [view.name, view.value, view.error])).toEqual([
+      ["pair", { _tag: "Shown", value: ["", false, ""] }, undefined],
+      ["given", { _tag: "Shown", value: ["a", true, 1] }, undefined],
+      ["needed", { _tag: "Shown", value: ["", false, ""] }, "Needed is required"],
+    ])
+  })
+})
+
 describe("a field's view", () => {
   it("has what its type uses, a list's written options shown flat, and a regex rule's pattern as its text (fails if a rule's view keeps its RegExp)", () => {
     const form = formOf(

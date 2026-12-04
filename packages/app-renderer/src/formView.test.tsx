@@ -784,6 +784,22 @@ describe("FormView's lists and maps", () => {
     expect(engine.sent[0]).toEqual({ Endpoint: ["d", "", false] })
   })
 
+  it("draws an element typed `number` as a number box, as today's form does, in a map's entry and a tuple", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([
+      field("Accounts", "map", { schema: { count: "number" } }),
+      field("Pair", "list", { items: { _tag: "Tuple", schema: { "0": "number" } } }),
+    ])
+    engine.page()
+    await user.type(screen.getByRole("spinbutton", { name: "Enter a number" }), "1.5")
+    expect(engine.sent.at(-1)).toEqual({ Pair: [1.5] })
+    await user.click(screen.getByRole("button", { name: "Add" }))
+    await user.type(screen.getByRole("textbox", { name: /Entry name/ }), "prod")
+    await user.type(screen.getByRole("spinbutton", { name: "count (number)" }), "2.5")
+    await user.click(screen.getByRole("button", { name: "Save Entry" }))
+    expect(engine.sent.at(-1)).toEqual({ Accounts: { prod: { count: "2.5" } } })
+  })
+
   it("shows in a tuple's int element the whole number it sends", async () => {
     const engine = lateEngine([
       field("Endpoint", "list", { items: { _tag: "Tuple", schema: { "0": "int" } } }),
