@@ -16,6 +16,7 @@ const {
   fireEvent,
   render,
   screen,
+  waitFor,
   within: inside,
 } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
@@ -170,6 +171,26 @@ describe("FormView", () => {
     ]).page()
     expect(box("Git URL").placeholder).toBe("https://github.com/org/repo.git")
     expect(box("Ref").placeholder).toBe("")
+  })
+
+  it("shows a description as a tip behind an (i) beside the label, not under the field, and another under its field", async () => {
+    lateEngine([
+      field("ref", "string", {
+        description: described("The branch or tag to clone."),
+        descriptionAsTip: true,
+      }),
+      field("repoPath", "string", { description: described("One folder of it.") }),
+    ]).page()
+    const ref = screen.getByTestId("field-ref")
+    expect(ref.textContent).not.toContain("The branch or tag to clone.")
+    expect(box("Ref").value).toBe("")
+    const tip = inside(ref).getByRole("button", { name: "More information about Ref" })
+    act(() => tip.focus())
+    await waitFor(() =>
+      expect(screen.getByRole("tooltip").textContent).toContain("The branch or tag to clone."),
+    )
+    expect(screen.getByTestId("field-repoPath").textContent).toContain("One folder of it.")
+    expect(inside(screen.getByTestId("field-repoPath")).queryByRole("button")).toBeNull()
   })
 
   it("draws a multiline string as a box of several lines, and sends its line breaks", async () => {

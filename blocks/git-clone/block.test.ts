@@ -859,6 +859,25 @@ describe("GitClone's form", () => {
     ])
   })
 
+  it("shows each field's help behind an (i) beside its label, as today's settings do", async () => {
+    const tips = (source: string) =>
+      withSession(`<GitClone id="c" title="Clone" source="${source}" />`, (s) =>
+        s.client.GetBlock({ session: s.session, block: blockId("c") }),
+      ).then((view) => view.fields?.map((f) => [f.name, f.descriptionAsTip]))
+    expect(await tips("clone")).toEqual([
+      ["source", true],
+      ["gitUrl", true],
+      ["ref", true],
+      ["repoPath", true],
+      ["localPath", true],
+      ["adoptCheckout", true],
+    ])
+    expect(await tips("local")).toEqual([
+      ["source", true],
+      ["localCheckout", true],
+    ])
+  })
+
   it("starts on the local source with prefilledRepoDir, and asks only for the checkout", async () => {
     const view = await withSession(
       '<GitClone id="c" title="Use it" prefilledRepoDir="infra-live" />',
