@@ -27,7 +27,7 @@ For remote sources, Runbooks clones the repository that holds the runbook and op
 
 ## Trusting a runbook
 
-A runbook opens untrusted. Until the person running it clicks **I trust this runbook**, nothing in it runs: no script, no sign-in, no clone, no template. Its blocks say "Waiting for you to trust this runbook." Markdown and display blocks, such as an `<Admonition>`, show as usual, but for a [`<TemplateInline>`](/authoring/blocks/templateinline/) preview: its template is code, so it renders only after the click.
+A runbook opens untrusted. Until the person running it clicks **I trust this runbook**, nothing in it runs: no script, no sign-in, no clone, no template. Its blocks say "Waiting for you to trust this runbook." Markdown and display blocks, such as an `<Admonition>`, show as usual, but for a [`<TemplateInline>`](/authoring/blocks/templateinline/) preview: its template is code, so it renders only after the click. A [`<DirPicker>`](/authoring/blocks/dirpicker/) lists its folders only after it too, since listing reads this computer's disk.
 
 The prompt, "Make sure you trust this runbook", lists each block that declares what it may do:
 
@@ -40,6 +40,7 @@ The prompt, "Make sure you trust this runbook", lists each block that declares w
 | push changes to remote repositories | `<GitPullRequest>` |
 | open your web browser | The sign-in blocks |
 | render the file its template shows | `<TemplateInline>`, with or without `generateFile` |
+| list the folders under its root folder | `<DirPicker>` |
 
 Each line names the block's tag, its `id` and its `title`, such as "`<Command>` deploy (Deploy the app) may run commands and scripts on this computer." Give each block a `title` that says what it does: the prompt is where the reader decides.
 

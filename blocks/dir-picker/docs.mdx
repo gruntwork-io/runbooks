@@ -19,7 +19,7 @@ The block shows a dropdown of the folders in its root. When the user picks one, 
 
 The path must stay inside the root. The box refuses an absolute path, such as `/etc` or `C:\envs`, and a path with a `..` part, such as `../shared` or `envs\..\..\shared`, or a part Windows reads as `..`, such as `.. `, with a message, and the block waits for another path. This holds for a path an [AI agent](/commands/mcp/) sets too.
 
-The dropdowns list only folders: not files, not symbolic links, and not folders whose names start with `.`, such as `.git`. They are sorted by name, capital letters first. They show once the user trusts the runbook, since listing reads the user's disk.
+The dropdowns list only folders: not files, not symbolic links, and not folders whose names start with `.`, such as `.git`. They are sorted by name, capital letters first. They show once the user trusts the runbook, since listing reads the user's disk: the trust prompt says the block may list the folders under its root. Until then, the block says it lists folders once the runbook is trusted, and the user can type the path.
 
 ## Props
 
@@ -85,6 +85,13 @@ tests:
 
 A test with no `steps` whose `inputs` don't name the block leaves it as it is, and skips its step, as `runbooks test` left the block out before. A block that reads its `PATH` is blocked.
 
+## View data
+
+An [AI agent](/commands/mcp/) reads the folders the dropdowns list in `get_block`'s `viewData`, once the session is trusted. Once read, its `data` is one of:
+
+- `{ "_tag": "Folders", "path": "production", "levels": [...] }`: the path the box held when the block listed them, and one level for each dropdown, the root's first. A level is `{ "_tag": "Listed", "folders": ["production", "staging"] }`, with `"truncated": true` when the folder holds more than it lists; `{ "_tag": "Unreadable", "message": "..." }`; or `{ "_tag": "Outside", "message": "..." }` for a folder whose real path leaves the runbook's folder, or the repository.
+- `{ "_tag": "NoRepository" }`: the block `gitCloneId` names hasn't made its repository yet.
+
 ## What changed
 
 - The user submits the path. Before, each change to the path set `PATH` at once.
@@ -92,9 +99,10 @@ A test with no `steps` whose `inputs` don't name the block leaves it as it is, a
 - The path must stay inside the root: an absolute path, or one with a `..` part, is refused. Before, any path the user typed was given to the blocks that read `PATH`.
 - Setting both `rootDir` and `gitCloneId` is a configuration error. Before, `rootDir` was used.
 - `rootDir` is relative to the runbook's folder, and stays inside it. Before, an absolute path also worked when it was inside the session's directory or a cloned repository.
-- A folder whose real path leaves the root, through a symbolic link, isn't listed: its dropdown says so.
-- A dropdown lists at most 1,000 folders, and there are at most 32 dropdowns.
+- A folder whose real path leaves the runbook's folder, or the repository, through a symbolic link, isn't listed: its dropdown says so.
+- A dropdown lists at most 1,000 folders, and there are at most 32 dropdowns. The names in all the dropdowns come to at most 262,144 characters: past that, a dropdown says it lists only its first folders.
+- The dropdowns show once the user trusts the runbook, and the trust prompt lists the block. Before, they showed as the runbook opened.
 - The box is labelled **Path**, and `pathLabel` is a caption over it. The block needs a `title`. Before, it defaulted to "Select Directory".
 - A runbook test fills in the path from its `inputs`. Before, `runbooks test` couldn't run the block.
-- In [instruction mode](/intro/instruction-mode/), the block shows its dropdowns, as it does otherwise. Before, it showed an instruction to choose a folder.
+- In [instruction mode](/intro/instruction-mode/), the block shows its dropdowns in a session the user trusted before, as it does otherwise; instruction mode doesn't ask for trust, so in any other session it says to type the path. Before, it showed an instruction to choose a folder.
 - An [AI agent](/commands/mcp/) sets the path with `set_inputs`, as for any form. Before, the in-app agent also had the block's own `select_dir` and `set_path` actions.
