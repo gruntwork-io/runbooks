@@ -1,9 +1,9 @@
 /**
  * The words a block's view shows that the engine or the block wrote
- * (`blockWords.ts`): redacted, then marked, once. The engine posts a
- * notice one at a time, and clears a block's as its next run starts, so
- * no run of today's blocks reaches the limit: these post past it
- * directly.
+ * (`blockWords.ts`): read up to a bound, redacted, then marked, once, and
+ * cut to the limit. The engine posts a notice one at a time, and clears a
+ * block's as its next run starts, so no run of today's blocks reaches the
+ * limit: these post past it directly.
  */
 import { afterEach, describe, expect, it } from "bun:test"
 import type { Notice } from "@runbooks/blocks-core/contract"
@@ -43,6 +43,60 @@ describe("a block's question and notices, as every client gets them", () => {
     expect(noticesWith([], { heading: words, message: words })).toEqual([
       { heading: redacted, message: redacted },
     ])
+  })
+})
+
+describe("a block's question and notices past the limit", () => {
+  const MAX = LIMITS.maxNoticeChars
+  const cut = (text: string) => `${text}…`
+
+  it("cut a notice's heading, as its message, to the limit, each ending with an ellipsis", () => {
+    const long = "h".repeat(MAX + 10)
+    expect(noticesWith([], { heading: long, message: long })).toEqual([
+      { heading: cut("h".repeat(MAX - 1)), message: cut("h".repeat(MAX - 1)) },
+    ])
+  })
+
+  it("never cut a mark in two: one that doesn't fit before the ellipsis goes whole", () => {
+    const words = `${"a".repeat(MAX - 3)}\u202eb`
+    expect(noticesWith([], { heading: words, message: words })).toEqual([
+      { heading: cut("a".repeat(MAX - 3)), message: cut("a".repeat(MAX - 3)) },
+    ])
+    expect(LIMITS.maxQuestionChars).toBe(MAX)
+    expect(shownQuestion({ subject: "s", heading: words, message: words })).toEqual({
+      subject: "s",
+      heading: cut("a".repeat(MAX - 3)),
+      message: cut("a".repeat(MAX - 3)),
+    })
+  })
+
+  it("redact no more than twice the limit of a text, so a long one takes no longer: a run of `oauth2:` takes the redaction longest", () => {
+    // 448,000 characters, which the redaction takes seconds over, whole.
+    const long = "oauth2:".repeat(64_000)
+    expect(noticesWith([], { heading: long, message: long })).toEqual([
+      { heading: "…", message: "…" },
+    ])
+    expect(shownQuestion({ subject: "s", heading: long, message: long })).toEqual({
+      subject: "s",
+      heading: "…",
+      message: "…",
+    })
+    // A subject is never cut: one longer than the limit as written is refused by its length, unread.
+    expect(shownQuestion({ subject: long, heading: "h", message: "m" }).subject).toBe(long)
+  }, 1_000)
+
+  it("show no piece of a secret the bound cuts in two, however much the secrets before it shrink", () => {
+    const secret = `tok${"e".repeat(MAX + 1_000)}`
+    registerSecret(secret)
+    const words = `${secret} ${secret}`
+    expect(noticesWith([], { heading: words, message: words })).toEqual([
+      { heading: cut("[REDACTED] "), message: cut("[REDACTED] ") },
+    ])
+    expect(shownQuestion({ subject: "s", heading: words, message: words })).toEqual({
+      subject: "s",
+      heading: cut("[REDACTED] "),
+      message: cut("[REDACTED] "),
+    })
   })
 })
 

@@ -130,7 +130,7 @@ import {
   jsonHoldsReference,
 } from "../document/fill.ts"
 import { cutText } from "../cut-text.ts"
-import { cutTo, noticesWith, shownQuestion } from "./blockWords.ts"
+import { noticesWith, shownQuestion } from "./blockWords.ts"
 import { TEMPLATE_EXPR_RE } from "../domain/boilerplate/templateString.ts"
 import { markdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
@@ -943,9 +943,6 @@ const choiceView = (choice: Choice<string>): ChoiceView => {
     ? { key, label, personOnly: true, destructive: true }
     : { key, label, personOnly: true }
 }
-
-/** A question's heading or message, cut to `LIMITS.maxQuestionChars`. */
-const cutQuestionText = (text: string): string => cutTo(LIMITS.maxQuestionChars, text)
 
 /** Whether a window would show `a` and `b` alike: the choices are the block's, so the same. */
 const sameQuestion = (a: QuestionView, b: QuestionView): boolean =>
@@ -4573,8 +4570,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       }
       const shown: QuestionView = {
         subject: question.subject,
-        heading: cutQuestionText(question.heading),
-        message: cutQuestionText(question.message),
+        heading: question.heading,
+        message: question.message,
         choices: Arr.map(choices, choiceView),
         origin,
       }
