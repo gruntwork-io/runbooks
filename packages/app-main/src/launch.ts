@@ -344,6 +344,23 @@ export const openFromUrl = (
     ),
   )
 
+/**
+ * Has the runbook file or folder dropped onto the window (`dropped`, as
+ * the preload sends it on `DROPPED`, dropped.ts) open as File > Open
+ * Runbook… has one chosen open: it waits with the later launches, and
+ * opens in place of the runbook the window shows. Only an absolute path
+ * opens, as the OS gives a dropped file's; anything else the page could
+ * send, a remote source among it, is ignored.
+ */
+export function openDropped(
+  dropped: unknown,
+  later: Queue.Enqueue<Launch>,
+  log: (line: string) => void,
+): void {
+  if (typeof dropped !== "string" || !path.isAbsolute(dropped)) return
+  waitToOpen(later, { argument: dropped, startedIn: undefined, inPlace: true }, log)
+}
+
 /** What serves `OpenFromUrl` in main's engine: `openFromUrl`, with the services it clones with. */
 export const remoteRunbooksLayer = (
   options: OpenFromUrlOptions,

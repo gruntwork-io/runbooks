@@ -47,7 +47,9 @@
  * URL names is cloned into the clones folder in the user data folder
  * (`remoteRunbook.ts`), which main empties when the app starts and when it
  * quits. File > Open from URL… clones the one the window sends there too,
- * and opens it as File > Open Runbook… does (`remoteRunbooksLayer`).
+ * and opens it as File > Open Runbook… does (`remoteRunbooksLayer`). So
+ * does a runbook file or folder dropped onto the window, whose path the
+ * preload sends (`openDropped`).
  *
  * A second launch on the same user data folder quits at once. The first
  * focuses its window, and opens the runbook the second names, if any, from
@@ -106,11 +108,13 @@ import {
 } from "./embeds.ts"
 import { appEngine, FAKE_CREDENTIALS, fakeCredentialsOn } from "./engine.ts"
 import { agentPort, serveAgentAccess } from "./agentAccess.ts"
-import { makeIpcServerProtocol } from "./ipcServer.ts"
+import { DROPPED } from "./dropped.ts"
+import { isAppPage, makeIpcServerProtocol } from "./ipcServer.ts"
 import {
   launchOf,
   laterLaunch,
   makeLaterLaunches,
+  openDropped,
   remoteRunbooksLayer,
   serveLaunch,
   waitToOpen,
@@ -380,6 +384,10 @@ if (firstInstance)
       openEmbedSessions()
       const appWindow = openWindow(devServer)
       appWindow.on("focus", livePath.refresh)
+      appWindow.webContents.ipc.on(DROPPED, (event, dropped) => {
+        if (isAppPage(event, appWindow.webContents, page))
+          openDropped(dropped, laterLaunches, (line) => console.error(line))
+      })
       startUpdater({
         packaged: app.isPackaged,
         updater: () => electronUpdater.autoUpdater,

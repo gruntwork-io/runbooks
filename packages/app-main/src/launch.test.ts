@@ -17,6 +17,7 @@ import {
   launchOf,
   laterLaunch,
   makeLaterLaunches,
+  openDropped,
   openFromUrl,
   watchModeOf,
 } from "./launch.ts"
@@ -323,5 +324,36 @@ describe("openFromUrl", () => {
       message: '"runbooks/gone" was not found in git.example.com/org/repo',
     })
     expect(waiting).toEqual([])
+  })
+})
+
+describe("openDropped", () => {
+  /** The launches that wait to open after main hears each of `dropped`, and the lines it logged. */
+  const drop = (...dropped: ReadonlyArray<unknown>) =>
+    Effect.runSync(
+      Effect.gen(function* () {
+        const later = yield* makeLaterLaunches()
+        const lines: Array<string> = []
+        for (const one of dropped) openDropped(one, later, (line) => lines.push(line))
+        return { waiting: yield* Queue.clear(later), lines }
+      }),
+    )
+
+  it("has a dropped runbook's path open in place of the shown one, as File > Open Runbook… has one chosen open", () => {
+    const file = path.join(os.tmpdir(), "dropped", "runbook.mdx")
+    const folder = path.join(os.tmpdir(), "dropped")
+    expect(drop(file, folder)).toEqual({
+      waiting: [
+        { argument: file, startedIn: undefined, inPlace: true },
+        { argument: folder, startedIn: undefined, inPlace: true },
+      ],
+      lines: [],
+    })
+  })
+
+  it("opens nothing for what no drop gives: a relative path, a remote source, an empty path or no string", () => {
+    expect(
+      drop("dropped/runbook.mdx", "github.com/acme/runbooks//vpc", "", 1, undefined, ["/a"]),
+    ).toEqual({ waiting: [], lines: [] })
   })
 })
