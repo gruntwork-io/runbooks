@@ -768,6 +768,28 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("tells an agent, through get_session's and get_block's schema, what runNeedsInput means: only the block's own fields hold its run, `run` is still not offered, and a run is refused NeedsInput", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      /** The `runNeedsInput` property of each object schema in `schema`, however deep. */
+      const found = (schema: unknown): ReadonlyArray<{ readonly description?: unknown }> => {
+        if (typeof schema !== "object" || schema === null) return []
+        const own = (schema as { properties?: { runNeedsInput?: { description?: unknown } } })
+          .properties?.runNeedsInput
+        return [...(own === undefined ? [] : [own]), ...Object.values(schema).flatMap(found)]
+      }
+      for (const name of ["get_session", "get_block"]) {
+        const properties = found(tools.find((tool) => tool.name === name)?.outputSchema)
+        expect([name, properties.length > 0]).toEqual([name, true])
+        for (const { description } of properties) {
+          expect(description).toEqual(expect.stringContaining("own fields"))
+          expect(description).toEqual(expect.stringContaining("`actions` still lack `run`"))
+          expect(description).toEqual(expect.stringContaining("NeedsInput"))
+        }
+      }
+    })
+  })
+
   it("shows an agent a folder already there relative to the session's working folder, beside its path, in get_block's answer", async () => {
     await withTools(AGENTS, async ({ mcp }) => {
       const { tools } = await mcp.listTools()
