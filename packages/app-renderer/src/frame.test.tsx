@@ -1784,6 +1784,13 @@ const STOP = {
     "text-destructive hover:text-destructive hover:bg-destructive-muted disabled:text-muted-foreground disabled:hover:bg-transparent",
 }
 
+/** A quiet text button, a task's Reset once it has ended. */
+const QUIET = {
+  variant: "ghost",
+  size: "sm",
+  className: "text-muted-foreground hover:text-foreground",
+} as const
+
 /** Each button of a page's action rows: its words, whether it is off, and its look's classes. */
 const rowOf = (markup: string) => {
   const box = globalThis.document.createElement("div")
@@ -1826,6 +1833,39 @@ describe("a task's default view", () => {
     )
     expect(run?.look).toBe(cn(buttonVariants(OUTLINE)))
     expect(stop?.look).toBe(cn(buttonVariants(STOP), STOP.className))
+  })
+
+  it("draws Reset only once a task is done or failed, as a quiet text button, never while it runs", () => {
+    const shown = (status: Record<string, unknown>, actions: string[], fields = {}) =>
+      rowOf(
+        page(
+          followingViews(view("setup", status, { actions, ...fields })),
+          placed({ id: "setup", effects: ["process"] }),
+        ),
+      )
+    const failed = { _tag: "Failed", error: { _tag: "TaskFailed", message: "exit 1" } }
+    for (const ended of [{ _tag: "Done", outcome: "success" }, failed]) {
+      const reset = shown(ended, ["run", "reset"]).find(({ label }) => label === "Reset")
+      expect(reset?.look).toBe(cn(buttonVariants(QUIET), QUIET.className))
+      expect(reset?.off).toBe(false)
+    }
+    // The engine offers it while a run goes on; the window draws it only after.
+    expect(shown({ _tag: "Running" }, ["cancel", "reset"]).map(({ label }) => label)).toEqual([
+      "Run",
+      "Stop",
+    ])
+    // A task with a form of its own too, beside its Clone again.
+    const clone = shown({ _tag: "Done", outcome: "success" }, ["run", "reset", "setValues"], {
+      fields: [REGION],
+      labels: { run: "Clone", running: "Cloning", again: "Clone again" },
+    })
+    expect(clone.map(({ label }) => label)).toEqual(["Clone again", "Reset"])
+    expect(clone[1]?.look).toBe(cn(buttonVariants(QUIET), QUIET.className))
+    const cloning = shown({ _tag: "Running" }, ["cancel", "reset", "setValues"], {
+      fields: [REGION],
+      labels: { run: "Clone", running: "Cloning", again: "Clone again" },
+    })
+    expect(cloning.map(({ label }) => label)).toEqual(["Clone", "Cancel"])
   })
 
   it("draws a Stop for a task that runs no script only while its run can stop", () => {
