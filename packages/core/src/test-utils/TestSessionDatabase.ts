@@ -1,8 +1,8 @@
 /**
  * An in-memory `SessionDatabase` for tests. `sessionDatabaseContract.ts`
  * holds it to the same contract as the SQLite one. A test reads back every
- * row as saved, writes rows as another version would, and can make any
- * call fail, or wait, as the disk would.
+ * row as saved, writes rows as another version would, can make any call
+ * fail, or wait, as the disk would, and counts each call.
  */
 import { Deferred, Effect, Layer, Option } from "effect"
 import { SessionDatabaseError } from "../errors/index.ts"
@@ -26,6 +26,15 @@ export interface MemorySessionDatabase {
   readonly failing: Set<keyof SessionDatabaseShape>
   /** The calls that wait from now on, as a slow disk would, until the test lets them go. */
   readonly holding: Map<keyof SessionDatabaseShape, Hold>
+  /**
+   * Refuses the next save of a session row `matches` picks, once, as a disk
+   * error would. What it gives is done once it has.
+   */
+  readonly refuseSession: (matches: (row: SessionRow) => boolean) => Deferred.Deferred<void>
+  /** As `refuseSession`, for an event. */
+  readonly refuseEvent: (matches: (row: EventRow) => boolean) => Deferred.Deferred<void>
+  /** How many times `name` was called so far, refused or not. */
+  readonly calls: (name: keyof SessionDatabaseShape) => number
 }
 
 /** A held call: `reached` once one is waiting, and each waits until `release`. */
@@ -42,29 +51,53 @@ export const makeHold = (): Hold => ({
 const eventKey = (session: string, block: string, kind: string) =>
   JSON.stringify([session, block, kind])
 
+/** A save to refuse once: the first whose row `matches`, after which `refused` is done. */
+interface Refusal<Row> {
+  readonly matches: (row: Row) => boolean
+  readonly refused: Deferred.Deferred<void>
+}
+
+/** Takes from `refusals` the first that refuses `row`, if any. */
+const refusalOf = <Row>(refusals: Array<Refusal<Row>>, row: Row): Refusal<Row> | undefined => {
+  const at = refusals.findIndex(({ matches }) => matches(row))
+  return at === -1 ? undefined : refusals.splice(at, 1)[0]
+}
+
 export function memorySessionDatabase(): MemorySessionDatabase {
   // A Map keeps each key in the place it was first set, as SQLite keeps a replaced row's rowid.
   const sessions = new Map<string, SessionRow>()
   const events = new Map<string, EventRow>()
   const failing = new Set<keyof SessionDatabaseShape>()
   const holding = new Map<keyof SessionDatabaseShape, Hold>()
+  const sessionRefusals: Array<Refusal<SessionRow>> = []
+  const eventRefusals: Array<Refusal<EventRow>> = []
+  const counts = new Map<keyof SessionDatabaseShape, number>()
 
-  const call = <A>(name: keyof SessionDatabaseShape, run: () => A) =>
+  /** Runs `run` as the call `name`, unless it is failing, or `refusal` refuses it. */
+  const call = <A>(
+    name: keyof SessionDatabaseShape,
+    run: () => A,
+    refusal: () => { readonly refused: Deferred.Deferred<void> } | undefined = () => undefined,
+  ) =>
     Effect.suspend(() => {
+      counts.set(name, (counts.get(name) ?? 0) + 1)
       const hold = holding.get(name)
       const wait =
         hold === undefined
           ? Effect.void
           : Effect.andThen(Deferred.succeed(hold.reached, undefined), Deferred.await(hold.release))
+      const diskError = Effect.fail(
+        new SessionDatabaseError({ action: name, cause: new Error("disk error") }),
+      )
       return Effect.andThen(
         wait,
-        Effect.suspend(() =>
-          failing.has(name)
-            ? Effect.fail(
-                new SessionDatabaseError({ action: name, cause: new Error("disk error") }),
-              )
-            : Effect.sync(run),
-        ),
+        Effect.suspend(() => {
+          if (failing.has(name)) return diskError
+          const refused = refusal()
+          return refused === undefined
+            ? Effect.sync(run)
+            : Effect.andThen(Deferred.succeed(refused.refused, undefined), diskError)
+        }),
       )
     })
 
@@ -118,13 +151,17 @@ export function memorySessionDatabase(): MemorySessionDatabase {
       ),
     putSession: (row) =>
       Effect.flatMap(
-        call("putSession", () => {
-          const other = Array.from(sessions.values()).find(
-            (saved) => saved.name === row.name && saved.id !== row.id,
-          )
-          if (other === undefined) sessions.set(row.id, row)
-          return other
-        }),
+        call(
+          "putSession",
+          () => {
+            const other = Array.from(sessions.values()).find(
+              (saved) => saved.name === row.name && saved.id !== row.id,
+            )
+            if (other === undefined) sessions.set(row.id, row)
+            return other
+          },
+          () => refusalOf(sessionRefusals, row),
+        ),
         (other) =>
           other === undefined
             ? Effect.void
@@ -143,7 +180,11 @@ export function memorySessionDatabase(): MemorySessionDatabase {
       ),
     putEvent: (row) =>
       Effect.flatMap(
-        call("putEvent", () => put(row)),
+        call(
+          "putEvent",
+          () => put(row),
+          () => refusalOf(eventRefusals, row),
+        ),
         (saved) =>
           saved
             ? Effect.void
@@ -178,5 +219,16 @@ export function memorySessionDatabase(): MemorySessionDatabase {
     put,
     failing,
     holding,
+    refuseSession: (matches) => {
+      const refused = Deferred.makeUnsafe<void>()
+      sessionRefusals.push({ matches, refused })
+      return refused
+    },
+    refuseEvent: (matches) => {
+      const refused = Deferred.makeUnsafe<void>()
+      eventRefusals.push({ matches, refused })
+      return refused
+    },
+    calls: (name) => counts.get(name) ?? 0,
   }
 }

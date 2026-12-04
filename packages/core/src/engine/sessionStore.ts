@@ -19,10 +19,22 @@
  * - A session a run finished (`SessionSaver.finish`) is never resumed: the
  *   runbook's next open, while it is the most recently used, starts a new
  *   session, which is told when it finished (`LatestSession`).
- * - Nothing here fails a session: a save or read the database refuses is
- *   logged, and the session goes on as if nothing were saved.
+ * - Nothing here fails a session. A read the database refuses is logged,
+ *   and the session goes on as if nothing were saved. A save it refuses
+ *   fails the saver's call (`SessionSaver`), and the session saves that
+ *   state again on its next update.
  */
-import { Clock, Context, DateTime, Effect, Layer, Option, Redacted, Schema } from "effect"
+import {
+  Clock,
+  Context,
+  DateTime,
+  Effect,
+  Layer,
+  Option,
+  Redacted,
+  Schema,
+  Semaphore,
+} from "effect"
 import { type BlockId, TaskError } from "@runbooks/blocks-core/contract"
 import { FieldValue } from "@runbooks/blocks-core/form"
 import { type Registry, resolveNode } from "@runbooks/blocks-core/registry"
@@ -556,20 +568,33 @@ export function resumeOf(
 // The store
 // ---------------------------------------------------------------------------
 
-/** Where one session saves what it holds. No call fails: one the database refuses is logged. */
+/**
+ * Where one session saves what it holds. A call the database refuses fails
+ * with its `SessionDatabaseError` and saves nothing of it, so the caller
+ * knows to make it again.
+ */
 export interface SessionSaver {
-  /** Saves `saved` as the block's latest of its kind, with the hash of each file the block names. */
+  /**
+   * Saves the session's row if the database has not taken it yet: `put`
+   * and `review` need it, as a state needs its session's. Nothing once it
+   * has.
+   */
+  readonly saveRow: Effect.Effect<void, SessionDatabaseError>
+  /**
+   * Saves `saved` as the block's latest of its kind, with the hash of each
+   * file the block names. The session's row must be saved (`saveRow`).
+   */
   readonly put: (
     block: BlockId,
     saved: Saved,
     files: Readonly<Record<string, string>>,
-  ) => Effect.Effect<void>
+  ) => Effect.Effect<void, SessionDatabaseError>
   /** Deletes the block's saved state of `kind`. */
-  readonly drop: (block: BlockId, kind: SavedKind) => Effect.Effect<void>
+  readonly drop: (block: BlockId, kind: SavedKind) => Effect.Effect<void, SessionDatabaseError>
   /** Saves which generated files the person reviewed, the session's own, in place of the last. */
-  readonly review: (saved: SavedReview) => Effect.Effect<void>
+  readonly review: (saved: SavedReview) => Effect.Effect<void, SessionDatabaseError>
   /** Saves that the person trusted the session for `hash`. */
-  readonly trust: (hash: ContentHash) => Effect.Effect<void>
+  readonly trust: (hash: ContentHash) => Effect.Effect<void, SessionDatabaseError>
   /**
    * The session reloaded its runbook, whose content hash is now `hash`:
    * each state saved from now on records it.
@@ -577,16 +602,18 @@ export interface SessionSaver {
   readonly runbookChanged: (hash: ContentHash) => Effect.Effect<void>
   /**
    * Saves that a run finished the session at `at`, epoch milliseconds
-   * (`TaskBlock.finishesSession`): once, as a later call changes nothing.
+   * (`TaskBlock.finishesSession`): once saved, a later call changes nothing.
    */
-  readonly finish: (at: number) => Effect.Effect<void>
+  readonly finish: (at: number) => Effect.Effect<void, SessionDatabaseError>
   /** Marks the session used now, as it closes, and saves the sequence a later session of it starts from. */
-  readonly close: (nextSequence: number) => Effect.Effect<void>
+  readonly close: (nextSequence: number) => Effect.Effect<void, SessionDatabaseError>
   /**
    * Saves the session's new name. The caller checked that no other session
-   * has it (`namesTaken`); one the database refuses all the same is not saved.
+   * has it (`namesTaken`); one the database refuses all the same, as one
+   * another Runbooks took at that moment, fails, and the row keeps the name
+   * it saved, so its later saves still go in.
    */
-  readonly rename: (name: string) => Effect.Effect<void>
+  readonly rename: (name: string) => Effect.Effect<void, SessionDatabaseError>
 }
 
 export interface SessionStoreShape {
@@ -601,7 +628,8 @@ export interface SessionStoreShape {
   /**
    * Saves the session's row, used now, trusted for nothing until the session
    * saves that it is, and reserving `SEQUENCE_RESERVE` sequences from
-   * `firstSequence`; and gives what saves its blocks.
+   * `firstSequence`; and gives what saves its blocks. A row the database
+   * refuses is not saved: the saver's `saveRow` tries it again.
    */
   readonly keep: (session: {
     readonly id: SessionId
@@ -670,10 +698,11 @@ const sessionIdOf = (id: string): Option.Option<SessionId> =>
 const decodeContentHash = Schema.decodeUnknownOption(ContentHash)
 
 /** What the store could not do, and why, as a sentence. */
-const problemOf = (error: SessionDatabaseError): string =>
+export const problemOf = (error: SessionDatabaseError): string =>
   `The session store could not ${error.action}: ${error.cause instanceof Error ? error.cause.message : String(error.cause)}`
 
-const warn = (error: SessionDatabaseError) => Effect.logWarning(problemOf(error))
+/** Logs what the store could not do, and why, as a warning: where each refused save or read ends. */
+export const logStoreError = (error: SessionDatabaseError) => Effect.logWarning(problemOf(error))
 
 /**
  * The database's failure to answer `list`, `find` or `saved`, as the
@@ -755,7 +784,7 @@ const make = Effect.gen(function* () {
         at: row.value.finishedAt.value,
         name: row.value.name,
       } satisfies LatestSession
-    }).pipe(Effect.catch((error) => Effect.as(warn(error), NONE)))
+    }).pipe(Effect.catch((error) => Effect.as(logStoreError(error), NONE)))
 
   const keep: SessionStoreShape["keep"] = ({
     id,
@@ -768,6 +797,7 @@ const make = Effect.gen(function* () {
     launchedFrom = Option.none(),
   }) =>
     Effect.gen(function* () {
+      /** The row as the database last took it; until it takes one, the row to save first. */
       let row: SessionRow = {
         id,
         name,
@@ -779,17 +809,30 @@ const make = Effect.gen(function* () {
         finishedAt,
         launchedFrom,
       }
-      const saveRow = (next: SessionRow) =>
-        Effect.suspend(() => {
-          row = next
-          return db.putSession(row)
-        }).pipe(Effect.catch(warn))
-      yield* saveRow(row)
+      /** Whether the database holds the session's row, which each saved state needs. */
+      let rowSaved = false
+      const rowWrites = yield* Semaphore.make(1)
+      /**
+       * Saves the row `change` makes of the row saved, and takes it as the
+       * row once the database has. One at a time, so no change is made of a
+       * row another is replacing.
+       */
+      const changeRow = (change: (saved: SessionRow) => SessionRow) =>
+        rowWrites.withPermit(
+          Effect.suspend(() => {
+            const next = change(row)
+            return Effect.map(db.putSession(next), () => {
+              row = next
+              rowSaved = true
+            })
+          }),
+        )
+      // The session opens all the same. Its first save tries the row again, and says why it fails.
+      yield* Effect.ignore(changeRow((first) => first))
       let currentHash = runbookHash
 
       // A block's, or the session's own under `SESSION_STATES`.
-      const drop = (block: string, kind: SavedKind) =>
-        db.deleteEvent(id, block, kind).pipe(Effect.catch(warn))
+      const drop = (block: string, kind: SavedKind) => db.deleteEvent(id, block, kind)
 
       const put = (block: string, saved: Saved, files: Readonly<Record<string, string>>) =>
         Effect.gen(function* () {
@@ -812,56 +855,46 @@ const make = Effect.gen(function* () {
             }
             return yield* drop(block, saved.kind)
           }
-          yield* db
-            .putEvent({
-              session: id,
-              block,
-              kind: saved.kind,
-              version: SAVED_SESSION_VERSION,
-              at: yield* Clock.currentTimeMillis,
-              runbookHash: currentHash,
-              fileHashes: files,
-              payload: payload.value,
-            })
-            .pipe(Effect.catch(warn))
+          yield* db.putEvent({
+            session: id,
+            block,
+            kind: saved.kind,
+            version: SAVED_SESSION_VERSION,
+            at: yield* Clock.currentTimeMillis,
+            runbookHash: currentHash,
+            fileHashes: files,
+            payload: payload.value,
+          })
         })
 
       return {
+        saveRow: Effect.suspend(() => (rowSaved ? Effect.void : changeRow((unsaved) => unsaved))),
         put,
         drop,
         review: (saved) => put(SESSION_STATES, { kind: "review", payload: saved }, {}),
-        trust: (hash) => saveRow({ ...row, trusted: Option.some(hash) }),
+        trust: (hash) => changeRow((saved) => ({ ...saved, trusted: Option.some(hash) })),
         runbookChanged: (hash) =>
           Effect.sync(() => {
             currentHash = hash
           }),
         finish: (at) =>
           Effect.suspend(() =>
-            Option.isSome(row.finishedAt)
+            rowSaved && Option.isSome(row.finishedAt)
               ? Effect.void
-              : saveRow({ ...row, finishedAt: Option.some(at) }),
+              : changeRow((saved) => ({
+                  ...saved,
+                  finishedAt: Option.orElse(saved.finishedAt, () => Option.some(at)),
+                })),
           ),
         close: (nextSequence) =>
           Effect.flatMap(Clock.currentTimeMillis, (usedAt) =>
-            saveRow({ ...row, usedAt, nextSequence }),
+            changeRow((saved) => ({ ...saved, usedAt, nextSequence })),
           ),
-        // A name the database refuses, as one another Runbooks took at that
-        // moment, is this run's only: the row keeps the name it saved, so its
-        // later saves still go in.
-        rename: (next) =>
-          Effect.suspend(() => {
-            const renamed = { ...row, name: next }
-            return Effect.andThen(
-              db.putSession(renamed),
-              Effect.sync(() => {
-                row = renamed
-              }),
-            )
-          }).pipe(Effect.catch(warn)),
+        rename: (next) => changeRow((saved) => ({ ...saved, name: next })),
       } satisfies SessionSaver
     })
 
-  const forget = (id: string) => db.deleteSession(id).pipe(Effect.catch(warn))
+  const forget = (id: string) => db.deleteSession(id).pipe(Effect.catch(logStoreError))
 
   const expired = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis
@@ -876,10 +909,10 @@ const make = Effect.gen(function* () {
         onNone: () => Effect.as(forget(id), []),
       }),
     ).pipe(Effect.map((found) => found.flat()))
-  }).pipe(Effect.catch((error) => Effect.as(warn(error), [])))
+  }).pipe(Effect.catch((error) => Effect.as(logStoreError(error), [])))
 
   const namesTaken = (names: ReadonlyArray<string>) =>
-    db.namesTaken(names).pipe(Effect.catch((error) => Effect.as(warn(error), [])))
+    db.namesTaken(names).pipe(Effect.catch((error) => Effect.as(logStoreError(error), [])))
 
   const rowOf = (row: SessionRow): Option.Option<SavedRow> =>
     Option.map(sessionIdOf(row.id), (id) => ({
@@ -951,6 +984,7 @@ export const NoSavedSessions: Layer.Layer<SessionStore> = Layer.succeed(SessionS
   latest: () => Effect.succeed({ _tag: "None" }),
   keep: () =>
     Effect.succeed({
+      saveRow: Effect.void,
       put: () => Effect.void,
       drop: () => Effect.void,
       review: () => Effect.void,
