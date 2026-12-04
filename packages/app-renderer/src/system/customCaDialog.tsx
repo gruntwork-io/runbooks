@@ -13,34 +13,24 @@
  *   settings change.
  * - It shows what main trusts: the file as main read it when the setting
  *   changed, which a file changed or removed since doesn't change.
- * - It is the shared dialog (@runbooks/ui/dialog), not modal to Radix, as
- *   the AI Agent Access dialog is (agentAccess.tsx says why: the CSP). Radix
- *   moves focus into it as it opens, and Escape, its X, a click on the
+ * - It is the window's kind of dialog (`@runbooks/ui/app-modal`): focus
+ *   moves into it as it opens, Escape, its X, Done, a click on the
  *   backdrop (in the portal with it, out of any block frame's clip) or
- *   focus leaving it close it. So it says it is modal
- *   (`aria-modal`). As it closes, focus goes back to what had it as it
- *   opened, unless the person moved focus out of it: Radix gives a dialog
- *   that isn't modal's focus back only to a Radix trigger, and the menu,
- *   which opens this one, isn't one.
+ *   focus leaving it close it, and closed, it gives focus back as that
+ *   kind does.
  */
 import { Effect, Stream } from "effect"
 import { Loader2, ShieldAlert, ShieldCheck } from "lucide-react"
-import { useEffect, useRef, useState, useSyncExternalStore } from "react"
+import { useEffect, useState, useSyncExternalStore } from "react"
 import type {
   CaCertificateSummary,
   CustomCaView,
   EngineClient,
   Forbidden,
 } from "@runbooks/core/protocol"
+import { AppModal } from "@runbooks/ui/app-modal"
 import { Button } from "@runbooks/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogPortal,
-  DialogTitle,
-} from "@runbooks/ui/dialog"
+import { DialogDescription, DialogHeader, DialogTitle } from "@runbooks/ui/dialog"
 import type { RpcClientError } from "effect/rpc"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 import { FIND_IGNORE } from "../find/matches.ts"
@@ -154,27 +144,15 @@ export function CustomCaDialog({
 }) {
   const open = useSyncExternalStore(opener.subscribe, opener.isOpen)
   return (
-    <Dialog
-      modal={false}
+    <AppModal
       open={open}
-      onOpenChange={(next) => (next ? opener.open() : opener.close())}
+      onClose={opener.close}
+      backdrop="custom-ca-backdrop"
+      {...FIND_IGNORE}
+      className="grid-cols-[minmax(0,1fr)] space-y-0 text-foreground sm:max-w-xl"
     >
-      {open ? (
-        <>
-          {/* In the portal, as the dialog is: inline, a block frame's
-              clip-path would clip it, leaving the page undimmed and the
-              header under it clickable. */}
-          <DialogPortal>
-            <div
-              aria-hidden
-              data-testid="custom-ca-backdrop"
-              className="fixed inset-0 z-50 bg-black/50"
-            />
-          </DialogPortal>
-          <OpenDialog engine={engine} close={opener.close} />
-        </>
-      ) : null}
-    </Dialog>
+      <OpenDialog engine={engine} close={opener.close} />
+    </AppModal>
   )
 }
 
@@ -189,10 +167,6 @@ function OpenDialog({
   // When `view` arrived, which the certificates' expiry is shown against.
   const [now, setNow] = useState(0)
   const [problem, setProblem] = useState<string | undefined>(undefined)
-  // What had focus as the dialog opened (Radix moves it in after this
-  // render), and whether the person has since moved focus out of it.
-  const [returnTo] = useState(() => document.activeElement)
-  const focusLeft = useRef(false)
   useEffect(() => {
     const fiber = Effect.runFork(
       followCustomCa(
@@ -235,19 +209,7 @@ function OpenDialog({
   const set = view?.path !== undefined
 
   return (
-    <DialogContent
-      aria-modal="true"
-      {...FIND_IGNORE}
-      onFocusOutside={() => {
-        focusLeft.current = true
-      }}
-      onCloseAutoFocus={(event) => {
-        event.preventDefault()
-        if (!focusLeft.current && returnTo instanceof HTMLElement && returnTo.isConnected)
-          returnTo.focus()
-      }}
-      className="grid-cols-[minmax(0,1fr)] space-y-0 text-foreground sm:max-w-xl"
-    >
+    <>
       <DialogHeader className="min-w-0 pr-6">
         <DialogTitle>Custom CA Certificate</DialogTitle>
         <DialogDescription>
@@ -310,7 +272,7 @@ function OpenDialog({
           </Button>
         </div>
       </div>
-    </DialogContent>
+    </>
   )
 }
 

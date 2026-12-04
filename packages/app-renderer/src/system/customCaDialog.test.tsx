@@ -15,6 +15,7 @@ const { CustomCaDialog, customCaCommands, makeDialogOpener } = await import("./c
 const { makeWindowCommands } = await import("../palette/windowCommands.ts")
 const { COMMAND_SOURCES } = await import("../palette/commands.ts")
 const { App } = await import("../app.tsx")
+const { findTextRanges } = await import("../find/matches.ts")
 
 const scopes: Scope.Closeable[] = []
 afterEach(async () => {
@@ -98,6 +99,8 @@ describe("the Custom CA Certificate dialog", () => {
     expect(screen.getByText("Loading…")).toBeDefined()
     main.stream("WatchSettings", [settings(null)])
     await until(() => screen.queryByText("No custom CA certificate is set.") !== null)
+    // Find in page leaves the dialog out, as the window's other dialogs.
+    expect(findTextRanges(document.body, "No custom CA")).toEqual([])
     expect(screen.queryByRole("button", { name: "Remove" })).toBeNull()
     await user.click(screen.getByRole("button", { name: "Choose File…" }))
     await until(() => sent(main, "SendAppCommand").length === 1)
