@@ -506,14 +506,19 @@ describe("asking the release host again", () => {
     const requestMillis = 200
     const host = await releaseHost([stalled, stalled, stalled, stalled, served(AWS)])
     const limits = { ...TEST_LIMITS, requestMillis }
+    const started = performance.now()
     expect(await run(["fetch"], { releases: host.releases, limits })).toBe(EXIT.mismatch)
+    const took = performance.now() - started
     expect(stderr()).toContain(`${ASSET}: download from ${assetUrl(host.origin)} failed: `)
     expect(stderr()).toContain(", after 4 tries")
     // The reason's own full stop ("The operation timed out.") goes before the count.
     expect(stderr()).not.toContain("., after")
     expect(host.arrivals).toHaveLength(4)
-    const gaps = host.arrivals.slice(1).map((at, i) => at - (host.arrivals[i] ?? at))
-    for (const gap of gaps) expect(gap).toBeGreaterThanOrEqual(requestMillis - 1)
+    // Timed from here, not by the host: a try's arrival comes some time after it starts,
+    // and a late one would shorten the gap the host sees. TEST_LIMITS waits nothing
+    // between tries, so this is the four timeouts, each of which can fire up to a
+    // millisecond early.
+    expect(took).toBeGreaterThanOrEqual(4 * requestMillis - 4)
     // About 800 ms; a timeout far longer than requestMillis fails here, not by hanging.
   }, 3000)
 
