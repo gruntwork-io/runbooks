@@ -9,6 +9,7 @@
  */
 
 import { type Field, optionsOf } from "@runbooks/blocks-core/form"
+import { said } from "./said.ts"
 
 /** The values each variable a field depends on must have for it to show, by variable name. */
 type ShowWhen = Record<string, string[]>
@@ -48,7 +49,7 @@ export function parseShowWhen(raw: unknown): { showWhen?: ShowWhen; problem?: st
     const values = list.map(conditionValue)
     if (values.length === 0 || values.some((value) => value === undefined)) {
       return {
-        problem: `x-show-when gives ${name} a value that isn't a string, number or true/false, or a list of them`,
+        problem: `x-show-when gives ${said(name)} a value that isn't a string, number or true/false, or a list of them`,
       }
     }
     showWhen[name] = values as string[]
@@ -121,12 +122,12 @@ export function showWhenProblems(variables: ReadonlyArray<Field>): ShowWhenProbl
   for (const variable of variables) {
     for (const [name, accepted] of Object.entries(variable.showWhen ?? {})) {
       const other = byName.get(name)
-      const on = `the \`x-show-when\` of the field "${variable.name}"`
+      const on = `the \`x-show-when\` of the field "${said(variable.name)}"`
       if (!other) {
         problems.push({
           variable: variable.name,
           condition: name,
-          message: `${on} names "${name}", which is no field here`,
+          message: `${on} names "${said(name)}", which is no field here`,
         })
         continue
       }
@@ -137,7 +138,7 @@ export function showWhenProblems(variables: ReadonlyArray<Field>): ShowWhenProbl
           problems.push({
             variable: variable.name,
             condition: name,
-            message: `${on} gives "${name}" the value "${value}", which is not one of its options (${options.join(", ")})`,
+            message: `${on} gives "${said(name)}" the value "${said(value)}", which is not one of its options (${said(options.join(", "))})`,
           })
         }
       }

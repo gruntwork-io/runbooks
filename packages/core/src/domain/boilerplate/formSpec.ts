@@ -35,6 +35,7 @@ import {
 import { nearest } from "../../document/nearest.ts"
 import { nodeAt, parseYaml, yamlData } from "../../document/yamlData.ts"
 import { listedOptions, optionItemsOf, parseOptionsReference } from "./options.ts"
+import { said } from "./said.ts"
 import { parseShowWhen, showWhenProblems } from "./showWhen.ts"
 
 /** What is wrong in a boilerplate config, and where in its data. */
@@ -62,7 +63,10 @@ export interface ConfigRead {
  * earlier versions ignored it; or, as "problems", a configuration error.
  * This is the one place that says which.
  */
-const IGNORED_SETTING: keyof Pick<ConfigRead, "problems" | "warnings"> = "warnings"
+const IGNORED_SETTING: IgnoredAs = "warnings"
+
+/** Which of a read's lists a setting that does nothing goes to (`IGNORED_SETTING`). */
+type IgnoredAs = keyof Pick<ConfigRead, "problems" | "warnings">
 
 type Path = ReadonlyArray<PropertyKey>
 type Raw = { readonly [key: string]: unknown }
@@ -87,9 +91,9 @@ function typeOf(raw: unknown): FieldType {
   return FIELD_TYPES.has(lower) ? (lower as FieldType) : "string"
 }
 
-/** A field's type as its config writes it, for a message: its `type`'s text, or "string" with none. */
+/** A field's type as its config writes it, for a message (`said`): its `type`'s text, or "string" with none. */
 function typeAsWritten(raw: unknown): string {
-  return typeof raw === "string" && raw !== "" ? raw : "string"
+  return typeof raw === "string" && raw !== "" ? said(raw) : "string"
 }
 
 /** A setting that is text: a number or true/false is taken as its text; a list or map is a problem. */
@@ -119,10 +123,14 @@ function nameOf(raw: unknown): string | undefined {
  * The form a boilerplate config's data gives, and each problem in it. The
  * fields are in the form's order: by `order`, lowest first, the fields of
  * one order in the config's order. The sections are in the order of their
- * first field, each folded as `x-sections` says.
+ * first field, each folded as `x-sections` says. A setting that does
+ * nothing goes where `ignoredAs` says, which only a test sets.
  */
-export function readBoilerplateForm(data: unknown): ConfigRead {
-  const found: Record<keyof Pick<ConfigRead, "problems" | "warnings">, ConfigProblem[]> = {
+export function readBoilerplateForm(
+  data: unknown,
+  ignoredAs: IgnoredAs = IGNORED_SETTING,
+): ConfigRead {
+  const found: Record<IgnoredAs, ConfigProblem[]> = {
     problems: [],
     warnings: [],
   }
@@ -131,7 +139,7 @@ export function readBoilerplateForm(data: unknown): ConfigRead {
     (at, message) =>
       list.push({ path: at, message })
   const report = reportTo(found.problems)
-  const ignored = reportTo(found[IGNORED_SETTING])
+  const ignored = reportTo(found[ignoredAs])
   if (!isAbsent(data) && !isMap(data))
     report([], "a boilerplate config must be a map of its settings, such as `variables`")
   const listed = isMap(data) ? data["variables"] : undefined
@@ -149,7 +157,7 @@ export function readBoilerplateForm(data: unknown): ConfigRead {
     if (indexOf.has(name))
       report(
         ["variables", index, "name"],
-        `two fields are named "${name}": each field needs a name of its own`,
+        `two fields are named "${said(name)}": each field needs a name of its own`,
       )
     else indexOf.set(name, index)
     read.push(fieldOf(raw, name, ["variables", index], report, ignored))
@@ -187,41 +195,43 @@ function fieldOf(
   ignored: Report,
 ): { readonly field: Field; readonly order: number } {
   const of = (key: string) => [...at, key]
+  // Each message, and each helper below, which uses it only in messages, quotes the name.
+  const shown = said(name)
   const text = (key: string) =>
-    textOf(raw[key], of(key), `the \`${key}\` of the field "${name}"`, report)
+    textOf(raw[key], of(key), `the \`${key}\` of the field "${shown}"`, report)
   const flag = (key: string) =>
-    flagOf(raw[key], of(key), `\`${key}\` on the field "${name}"`, report)
+    flagOf(raw[key], of(key), `\`${key}\` on the field "${shown}"`, report)
   const type = typeOf(raw["type"])
-  const order = orderOf(raw["order"], of("order"), name, report)
+  const order = orderOf(raw["order"], of("order"), shown, report)
   const description = text("description")
-  const value = defaultOf(raw["default"], of("default"), name, report)
+  const value = defaultOf(raw["default"], of("default"), shown, report)
   // An enum's `options`; a list's `x-options`, which makes it a multi-select.
   const options =
     type === "enum"
-      ? optionsOf(raw["options"], of("options"), name, true, report)
+      ? optionsOf(raw["options"], of("options"), shown, true, report)
       : type === "list"
-        ? optionsOf(raw["x-options"], of("x-options"), name, false, report)
+        ? optionsOf(raw["x-options"], of("x-options"), shown, false, report)
         : undefined
-  optionsPlaced(raw, type, name, of, report)
+  optionsPlaced(raw, type, shown, of, report)
   const { validations, required } = validationsOf(
     raw["validations"],
     of("validations"),
-    name,
+    shown,
     report,
   )
   const sensitive = flag("sensitive")
   const schema =
     type === "list" || type === "map"
-      ? schemaOf(raw["x-schema"], of("x-schema"), name, report)
+      ? schemaOf(raw["x-schema"], of("x-schema"), shown, report)
       : undefined
   const label = type === "map" ? text("x-schema-instance-label") : undefined
-  schemaPlaced(raw, type, name, options !== undefined, of, ignored)
+  schemaPlaced(raw, type, shown, options !== undefined, of, ignored)
   const section = text("x-section")
   const locked = flag("x-locked")
   const hidden = flag("x-hidden")
   const showWhen = parseShowWhen(raw["x-show-when"])
   if (showWhen.problem !== undefined)
-    report(of("x-show-when"), `on the field "${name}", ${showWhen.problem}`)
+    report(of("x-show-when"), `on the field "${shown}", ${showWhen.problem}`)
   const common = {
     name,
     description: description ?? "",
@@ -275,7 +285,7 @@ function fieldOf(
 function optionsPlaced(
   raw: Raw,
   type: FieldType,
-  name: string,
+  shown: string,
   of: (key: string) => Path,
   report: Report,
 ): void {
@@ -284,17 +294,17 @@ function optionsPlaced(
     if (isAbsent(written) || (Array.isArray(written) && written.length === 0))
       report(
         of("options"),
-        `the enum field "${name}" needs \`options\`: a list of at least one, or a block's output that holds one`,
+        `the enum field "${shown}" needs \`options\`: a list of at least one, or a block's output that holds one`,
       )
   } else if (!isAbsent(raw["options"]))
     report(
       of("options"),
-      `\`options\` is only for an enum field, and "${name}" has the type ${type}${type === "list" ? ": a list's choices are its `x-options`" : ""}`,
+      `\`options\` is only for an enum field, and "${shown}" has the type ${type}${type === "list" ? ": a list's choices are its `x-options`" : ""}`,
     )
   if (type !== "list" && !isAbsent(raw["x-options"]))
     report(
       of("x-options"),
-      `\`x-options\` is only for a list field, and "${name}" has the type ${type}`,
+      `\`x-options\` is only for a list field, and "${shown}" has the type ${type}`,
     )
 }
 
@@ -308,7 +318,7 @@ function optionsPlaced(
 function schemaPlaced(
   raw: Raw,
   type: FieldType,
-  name: string,
+  shown: string,
   choices: boolean,
   of: (key: string) => Path,
   ignored: Report,
@@ -319,38 +329,38 @@ function schemaPlaced(
     if (type === "list" && choices)
       ignored(
         of("x-schema"),
-        `\`x-schema\` does nothing on the list "${name}", which chooses its items from its \`x-options\`: remove \`x-schema\`, or remove \`x-options\` to make the list a tuple`,
+        `\`x-schema\` does nothing on the list "${shown}", which chooses its items from its \`x-options\`: remove \`x-schema\`, or remove \`x-options\` to make the list a tuple`,
       )
     else if (type === "list" && isMap(schema) && Object.keys(schema).length === 0)
       ignored(
         of("x-schema"),
-        `\`x-schema\` on the list "${name}" names no element, so the list takes any items: remove it, or give each element's type, such as { '0': string, '1': int }`,
+        `\`x-schema\` on the list "${shown}" names no element, so the list takes any items: remove it, or give each element's type, such as { '0': string, '1': int }`,
       )
     else if (type !== "list" && type !== "map")
       ignored(
         of("x-schema"),
-        `\`x-schema\` is only for a list or map field, and "${name}" has the type ${written}: remove it`,
+        `\`x-schema\` is only for a list or map field, and "${shown}" has the type ${written}: remove it`,
       )
   }
   if (type !== "map" && !isAbsent(raw["x-schema-instance-label"]))
     ignored(
       of("x-schema-instance-label"),
-      `\`x-schema-instance-label\` is only for a map field, and "${name}" has the type ${written}: remove it`,
+      `\`x-schema-instance-label\` is only for a map field, and "${shown}" has the type ${written}: remove it`,
     )
 }
 
 /** Boilerplate's key for the order it asks for variables in. Without one, a field's order is 0. */
-function orderOf(raw: unknown, at: Path, name: string, report: Report): number {
+function orderOf(raw: unknown, at: Path, shown: string, report: Report): number {
   if (isAbsent(raw)) return 0
   if (typeof raw === "number" && Number.isInteger(raw)) return raw
-  report(at, `the \`order\` of the field "${name}" must be a whole number, such as 2`)
+  report(at, `the \`order\` of the field "${shown}" must be a whole number, such as 2`)
   return 0
 }
 
 function defaultOf(
   raw: unknown,
   at: Path,
-  name: string,
+  shown: string,
   report: Report,
 ): { readonly default?: FieldValue } {
   if (isAbsent(raw)) return {}
@@ -358,7 +368,7 @@ function defaultOf(
   if (Result.isSuccess(value)) return { default: value.success }
   report(
     at,
-    `the default of the field "${name}" must be text, a number, true or false, or a list or map of them, nested at most ${MAX_VALUE_DEPTH} levels deep`,
+    `the default of the field "${shown}" must be text, a number, true or false, or a list or map of them, nested at most ${MAX_VALUE_DEPTH} levels deep`,
   )
   return {}
 }
@@ -372,7 +382,7 @@ function defaultOf(
 function optionsOf(
   raw: unknown,
   at: Path,
-  name: string,
+  shown: string,
   scalars: boolean,
   report: Report,
 ): Options | undefined {
@@ -383,7 +393,7 @@ function optionsOf(
     for (const index of invalid)
       report(
         [...at, index],
-        `each of the \`${key}\` of the field "${name}" must be text, or a map with a \`value\` and a \`label\``,
+        `each of the \`${key}\` of the field "${shown}" must be text, or a map with a \`value\` and a \`label\``,
       )
     return Arr.isReadonlyArrayNonEmpty(items) ? listedOptions(items) : undefined
   }
@@ -392,7 +402,7 @@ function optionsOf(
     return { _tag: "FromOutput", block: reference.blockId, output: reference.outputName }
   report(
     at,
-    `the \`${key}\` of the field "${name}" must be a list, or a block's output that holds one, such as "{{ fromJson .outputs.<block_id>.<output_name> }}"`,
+    `the \`${key}\` of the field "${shown}" must be a list, or a block's output that holds one, such as "{{ fromJson .outputs.<block_id>.<output_name> }}"`,
   )
   return undefined
 }
@@ -409,12 +419,12 @@ function optionsOf(
 function validationsOf(
   raw: unknown,
   at: Path,
-  name: string,
+  shown: string,
   report: Report,
 ): { readonly validations: ReadonlyArray<Validation>; readonly required: boolean } {
   if (isAbsent(raw)) return { validations: [], required: false }
   if (!Array.isArray(raw)) {
-    report(at, `the \`validations\` of the field "${name}" must be a list`)
+    report(at, `the \`validations\` of the field "${shown}" must be a list`)
     return { validations: [], required: false }
   }
   const validations = raw.flatMap((entry: unknown, index): Validation[] => {
@@ -426,7 +436,7 @@ function validationsOf(
     if (written === undefined || type === "") {
       report(
         [...at, index],
-        `each validation of the field "${name}" must be a name, such as required, or a map with a \`type\``,
+        `each validation of the field "${shown}" must be a name, such as required, or a map with a \`type\``,
       )
       return []
     }
@@ -439,7 +449,7 @@ function validationsOf(
       ? written["args"]
       : [written["regex"], written["min"], written["max"]].filter((arg) => arg !== undefined)
     const refuse = (fix: string): Validation[] => {
-      report([...at, index], `the ${kind} validation of the field "${name}" ${fix}`)
+      report([...at, index], `the ${kind} validation of the field "${shown}" ${fix}`)
       return []
     }
     switch (kind) {
@@ -484,12 +494,12 @@ function validationsOf(
 }
 
 /** A map's or a tuple's entry schema: each key's type, a type it doesn't know being text. */
-function schemaOf(raw: unknown, at: Path, name: string, report: Report): ElementTypes | undefined {
+function schemaOf(raw: unknown, at: Path, shown: string, report: Report): ElementTypes | undefined {
   if (isAbsent(raw)) return undefined
   if (!isMap(raw)) {
     report(
       at,
-      `the \`x-schema\` of the field "${name}" must map each key to its type, such as { email: string }`,
+      `the \`x-schema\` of the field "${shown}" must map each key to its type, such as { email: string }`,
     )
     return undefined
   }
@@ -531,14 +541,14 @@ function foldedOf(
     if (!named.has(name))
       report(
         ["x-sections", index, "name"],
-        `\`x-sections\` names the section "${name}", which no field is in`,
+        `\`x-sections\` names the section "${said(name)}", which no field is in`,
       )
     folded.set(
       name,
       flagOf(
         entry["collapsed"],
         ["x-sections", index, "collapsed"],
-        `\`collapsed\` on the section "${name}"`,
+        `\`collapsed\` on the section "${said(name)}"`,
         report,
       ),
     )
@@ -576,7 +586,7 @@ export function prefilledProblems(
     return [
       {
         path: ["prefilledVariables", key],
-        message: `"${key}" is no field of the form${near === undefined ? "" : ` (did you mean "${near}"?)`}`,
+        message: `"${said(key)}" is no field of the form${near === undefined ? "" : ` (did you mean "${said(near)}"?)`}`,
       },
     ]
   })
@@ -641,11 +651,13 @@ export interface FileRead {
  * The form a boilerplate file gives and each setting it ignores, or every
  * problem in it, each at its place in the file and saying which file,
  * quoting no value or default: a sensitive field's default may be beside
- * the mistake.
+ * the mistake. A setting that does nothing goes where `ignoredAs` says,
+ * as in `readBoilerplateForm`.
  */
 export function readBoilerplateFile(
   file: string,
   text: string,
+  ignoredAs: IgnoredAs = IGNORED_SETTING,
 ): Result.Result<FileRead, Arr.NonEmptyReadonlyArray<FileProblem>> {
   const invalid = (why: string) => `The YAML in ${file} isn't valid: ${why}`
   const ignored = (setting: string) =>
@@ -664,10 +676,10 @@ export function readBoilerplateFile(
   const data = yamlData(doc)
   if (Result.isFailure(data))
     return Result.fail([at(data.failure.offset, invalid(data.failure.message))])
-  const read = readBoilerplateForm(data.success)
-  const placed = (found: ReadonlyArray<ConfigProblem>, said: (why: string) => string) =>
+  const read = readBoilerplateForm(data.success, ignoredAs)
+  const placed = (found: ReadonlyArray<ConfigProblem>, worded: (why: string) => string) =>
     found.map(({ path, message }) =>
-      at(nodeAt(doc.contents, path)?.range?.[0] ?? 0, said(`${message}.`)),
+      at(nodeAt(doc.contents, path)?.range?.[0] ?? 0, worded(`${message}.`)),
     )
   const unread = placed(read.problems, invalid)
   return Arr.isReadonlyArrayNonEmpty(unread)
