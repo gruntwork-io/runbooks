@@ -46,7 +46,15 @@
  * `put` adds one toy, to change it; `patch` writes its patch from the tree
  * as it is and takes it out.
  */
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { Schema } from "effect"
@@ -629,8 +637,12 @@ const hasLine = (root: string, { file, line }: RegistryLine): boolean =>
 
 /** The files under `folder` in the tree under `root`, each from the root: none if it is not there. */
 function filesUnder(root: string, folder: string): ReadonlyArray<string> {
-  const at = path.join(root, folder)
-  if (!existsSync(at)) return []
+  const at = path.join(root, bare(folder))
+  const stat = lstatSync(at, { throwIfNoEntry: false })
+  if (stat === undefined) return []
+  // A symlink or a file there is never the gate's: it counts as one file,
+  // and a symlink is not followed.
+  if (!stat.isDirectory()) return [path.relative(root, at)]
   return readdirSync(at, { recursive: true, withFileTypes: true })
     .filter((entry) => !entry.isDirectory())
     .map((entry) => path.relative(root, path.join(entry.parentPath, entry.name)))
@@ -680,6 +692,8 @@ export function toyIn(root: string, toy: Placed): boolean {
  * can read, quoting git.
  */
 export function addToy(root: string, toy: Placed): string | undefined {
+  const linked = linkedFolder(root, toy)
+  if (linked !== undefined) return linked
   const applied = gitIn(root, "apply", includeOf(toy), toy.patch)
   if (applied.exitCode !== 0) {
     const patch = path.relative(root, toy.patch)
@@ -712,7 +726,23 @@ const messageOf = (error: unknown): string =>
  * with no slash after it: on macOS, `rm -rf` given a symlink to a folder
  * with a slash after it deletes the folder it points at, outside the tree.
  */
-const removal = (toy: Placed): string => `rm -rf ${toy.folder.replace(/\/+$/u, "")}`
+const removal = (toy: Placed): string => `rm -rf ${bare(toy.folder)}`
+
+/**
+ * `folder` with no slash after it, so a call on the path acts on a
+ * symlink there and not on the folder it points at.
+ */
+const bare = (folder: string): string => folder.replace(/\/+$/u, "")
+
+/**
+ * Why the gate touches nothing through a symlink at `toy`'s folder under
+ * `root`, or undefined where none is there. The gate never puts one there,
+ * and what it did through one would act on the folder it points at.
+ */
+const linkedFolder = (root: string, toy: Placed): string | undefined =>
+  lstatSync(path.join(root, bare(toy.folder)), { throwIfNoEntry: false })?.isSymbolicLink() === true
+    ? `${toy.folder} is a symlink, which the gate never puts there, so it takes nothing in or out through it. \`${removal(toy)}\` removes the link alone.`
+    : undefined
 
 /** How to take `toy` out of a tree by hand: its folder, and each of its lines still in a registry file. */
 const byHand = (toy: Placed): string =>
@@ -744,11 +774,14 @@ export function takeOutToy(root: string, toy: Placed): string | undefined {
     }
     for (const { file, line } of toy.lines)
       rewrite(path.join(root, file), (text) => withoutLine(text, line))
-    const folder = path.join(root, toy.folder)
+    const linked = linkedFolder(root, toy)
+    if (linked !== undefined) return cannot(linked)
+    const folder = path.join(root, bare(toy.folder))
+    const there = () => lstatSync(folder, { throwIfNoEntry: false }) !== undefined
     // Folders with no file in them: what a take-out stopped part way leaves.
-    if (own !== undefined && existsSync(folder) && filesUnder(root, toy.folder).length === 0)
+    if (own !== undefined && there() && filesUnder(root, toy.folder).length === 0)
       rmSync(folder, { recursive: true })
-    if (existsSync(folder))
+    if (there())
       return cannot(
         own === undefined
           ? `${toy.folder} is still in the tree: a file in it changed, or was added, since it went in, so its patch no longer takes it out.`
@@ -795,15 +828,6 @@ function takeOutAll(root: string, toys: ReadonlyArray<Placed>): ReadonlyArray<Le
   })
 }
 
-/** Whether `toy` is in the tree under `root` (toyIn), or false where its files can't be read. */
-function leftByARun(root: string, toy: Placed): boolean {
-  try {
-    return toyIn(root, toy)
-  } catch {
-    return false
-  }
-}
-
 /** Why toys could not all go in, and those put in that could not be taken out again. */
 export interface Refused {
   readonly why: string
@@ -829,13 +853,20 @@ export function putToysIn(root: string, toys: ReadonlyArray<Placed>): Refused | 
     }
     if (refused !== undefined) {
       // A later toy an earlier run left in comes out too, or is named, so
-      // a run that stops here leaves no toy in the tree unsaid. One whose
-      // files can't be read is left to the next run, which takes it out
-      // first (putToyIn).
-      const later = takeOutAll(
-        root,
-        toys.slice(at + 1).filter((each) => leftByARun(root, each)),
-      )
+      // a run that stops here leaves no toy in the tree unsaid.
+      const later = toys.slice(at + 1).flatMap((each): ReadonlyArray<LeftIn> => {
+        try {
+          if (!toyIn(root, each)) return []
+        } catch (error) {
+          return [
+            {
+              folder: each.folder,
+              why: `Could not tell whether ${each.folder} is in the tree: ${messageOf(error)}\n${byHand(each)}`,
+            },
+          ]
+        }
+        return takeOutAll(root, [each])
+      })
       return {
         why: [refused, ...later.map((each) => each.why)].join("\n"),
         left: takeOutAll(root, [...toys.slice(0, at), ...(partly ? [toy] : [])]),
