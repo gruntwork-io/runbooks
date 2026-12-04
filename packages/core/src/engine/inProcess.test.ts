@@ -1628,6 +1628,26 @@ describe("the session's document", () => {
     )
   })
 
+  it("gives each block's id as the author wrote it beside the normalized one, a misconfigured block's too, and none to a block written without one", async () => {
+    const runbook = [
+      '<Note title="Heads up">\n\nRead this.\n\n</Note>',
+      '<Bash id="say-hi" command="echo hi" />',
+      '<Run id="broken-run" args="not-a-list" />',
+      '<Bash id="plain" command="echo hi" />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { blocks } = yield* person.GetDocument({ session: (yield* opened(person)).session })
+        expect(blocks.map((block) => [block._tag, block.id, block.idAsWritten])).toEqual([
+          ["Configured", undefined, undefined],
+          ["Configured", "say_hi", "say-hi"],
+          ["Misconfigured", "broken_run", "broken-run"],
+          ["Configured", "plain", "plain"],
+        ])
+      }),
+    )
+  })
+
   it("says which blocks are progress steps: no display block or misconfigured one, and every other", async () => {
     const runbook = [
       '<Note title="Heads up">\n\nRead this.\n\n</Note>',
