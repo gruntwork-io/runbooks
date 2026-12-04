@@ -203,7 +203,6 @@ const CORE_MAY_LOAD: Readonly<Record<string, string>> = {
     "the protocol's schemas and the engine's handlers: a transport takes its client from a platform layer",
   path: "path arithmetic on strings",
   "node:path": "path arithmetic on strings",
-  crypto: "hashing",
   "node:crypto": "hashing, and random bytes for ids",
   yaml: "parses and prints YAML text in memory",
   unified: "runs the Markdown parser's plugins over text in memory",

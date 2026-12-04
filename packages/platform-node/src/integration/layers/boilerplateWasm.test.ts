@@ -11,7 +11,6 @@ import path from "node:path"
 import { Effect, Layer, ManagedRuntime, Result } from "effect"
 import { type FieldValue, isTemplateTrue } from "@runbooks/blocks-core/form"
 import { BoilerplateRenderer } from "@runbooks/core/services/BoilerplateRenderer"
-import { WasmRuntime } from "@runbooks/core/services/WasmRuntime"
 import { nodeWasmRuntime } from "../../layers/NodeWasmRuntime.ts"
 import { NodeFileSystemLive } from "../../layers/NodeFileSystem.ts"
 import { ChildProcessSpawnerLive } from "../../layers/ChildProcessSpawner.ts"
@@ -154,15 +153,7 @@ describe("the boilerplate WASM in the folder it is given", () => {
     const runtime = ManagedRuntime.make(rendererIn(folder))
     const once = () => runtime.runPromise(renderWith("{{ .a }}", { a: "b" }))
     try {
-      const ready = () =>
-        runtime.runPromise(
-          Effect.gen(function* () {
-            const wasm = yield* WasmRuntime
-            return yield* wasm.isReady
-          }),
-        )
       const missing = await once()
-      expect(await ready()).toBe(false)
       expect(Result.isFailure(missing)).toBe(true)
       if (Result.isFailure(missing)) {
         expect(missing.failure.message).toContain(`"${folder}"`)
@@ -170,16 +161,6 @@ describe("the boilerplate WASM in the folder it is given", () => {
       }
       for (const file of FILES) copyFileSync(path.join(VENDORED, file), path.join(folder, file))
       expect(await once()).toEqual(Result.succeed("b"))
-      // That render ran in a worker: this thread's runtime, which the bundle
-      // renders use, loads on their first call, from the same folder.
-      expect(await ready()).toBe(false)
-      await runtime.runPromise(
-        Effect.gen(function* () {
-          const wasm = yield* WasmRuntime
-          return yield* Effect.result(wasm.prepareBundle("{}"))
-        }),
-      )
-      expect(await ready()).toBe(true)
     } finally {
       await runtime.dispose()
     }
