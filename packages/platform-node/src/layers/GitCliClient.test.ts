@@ -1403,6 +1403,39 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
     }
   })
 
+  it("names each control or invisible character in the path too long to open by its code point", async () => {
+    // The repository names its folders: a line break, a terminal's escape and a bidi override
+    // would reach the person's screen as they are.
+    try {
+      const result = await whileCloning(
+        (clone, cloning) =>
+          Effect.gen(function* () {
+            let made = path.join(tmp, "0")
+            fs.mkdirSync(made)
+            for (let level = 1; level <= 25; level++) {
+              const next = path.join(tmp, String(level))
+              fs.mkdirSync(next)
+              fs.renameSync(made, path.join(next, "d".repeat(200)))
+              made = next
+            }
+            fs.mkdirSync(dest)
+            fs.renameSync(made, path.join(dest, "evil\n\u202E\u001B[31mRED"))
+            cloning.finish(0)
+            return yield* Effect.result(Fiber.join(clone))
+          }),
+        "live",
+      )
+      const failure = Result.isFailure(result) ? result.failure : undefined
+      const stderr = failure instanceof GitError ? failure.stderr : ""
+      expect(stderr).toStartWith(
+        "Runbooks stopped the clone: it holds evil<U+000A><U+202E><U+001B>[31mRED/d",
+      )
+      expect(stderr).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+    } finally {
+      execFileSync("rm", ["-rf", tmp])
+    }
+  })
+
   it("quotes the first and last lines of a failure git reports on stdout only", async () => {
     const { headLines, tailLines } = ERROR_TEXT_BOUNDS
     const lines = Array.from({ length: 1_000 }, (_, i) => `out ${i}`)

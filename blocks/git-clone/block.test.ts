@@ -1917,6 +1917,65 @@ describe("a clone", () => {
     expect(left).toBe(false)
   })
 
+  // The repository names its folders, and the runbook's author the clone's: a line break, a
+  // terminal's escape or a bidi override in either would reach the person's screen as it is.
+  describe("names each control or invisible character in a path it echoes by its code point", () => {
+    const FOLDER = "in\u202Efra\u200B"
+    const SHOWN_FOLDER = "in<U+202E>fra<U+200B>"
+
+    it("in a path too long to open, and the clone's folder", async () => {
+      const deep = `evil\n\u202E\u001B[31mRED/${"d".repeat(200)}`
+      const [ended, working] = await withSession(
+        `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledLocalPath="${FOLDER}" />`,
+        (s) => Effect.all([s.run("c"), Effect.succeed(s.working)]),
+        REMOTE,
+        {
+          served: (fs) => ({
+            folderUse: (dir, bounds) =>
+              Effect.map(fs.folderUse(dir, bounds), (measured) => ({
+                ...measured,
+                tooLong: dir.endsWith(`/${FOLDER}`)
+                  ? Option.some(`${dir}/${deep}`)
+                  : measured.tooLong,
+              })),
+          }),
+        },
+      )
+      expect(messageOf(ended)).toStartWith("The clone holds evil<U+000A><U+202E><U+001B>[31mRED/d")
+      expect(messageOf(ended)).toContain(`the repository into ${working}/${SHOWN_FOLDER} yourself`)
+      expect(messageOf(ended)).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+    })
+
+    it("in the clone's folder it can't remove, and the reason", async () => {
+      const [ended, working] = await withSession(
+        `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledLocalPath="${FOLDER}" />`,
+        (s) => Effect.all([s.run("c"), Effect.succeed(s.working)]),
+        REMOTE,
+        {
+          served: (fs) => ({
+            folderUse: (dir, bounds) =>
+              dir.endsWith(`/${FOLDER}`)
+                ? Effect.succeed({ bytes: 0, entries: CLONE_MAX_FILES + 1, tooLong: Option.none() })
+                : fs.folderUse(dir, bounds),
+            rm: (at, options) =>
+              at.endsWith(`/${FOLDER}`)
+                ? Effect.fail(
+                    new FileWriteError({
+                      path: at,
+                      cause: new Error(`EACCES: permission denied, unlink '${at}/evil\n\u202E'`),
+                    }),
+                  )
+                : fs.rm(at, options),
+          }),
+        },
+      )
+      expect(messageOf(ended)).toContain(
+        `Runbooks could not remove ${working}/${SHOWN_FOLDER}, so it is still there, in whole or in part: EACCES: permission denied, unlink '${working}/${SHOWN_FOLDER}/evil<U+000A><U+202E>'.`,
+      )
+      expect(messageOf(ended)).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+    })
+  })
+
   it("says that a clone past a bound it can't remove is still there, and where", async () => {
     const many = Array.from({ length: CLONE_MAX_FILES }, (_, i) => `files/${i}`)
     const [ended, left, working] = await withSession(
