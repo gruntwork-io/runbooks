@@ -787,6 +787,31 @@ describe("an answer and the choices the block offers", () => {
   })
 })
 
+describe("a question's words, as the view shows them", () => {
+  it("mark each invisible character, tab and line break of its subject and heading, and a reply names the subject so marked: one naming the subject as the block wrote it is asked again", async () => {
+    const written = "ok\u202eevil"
+    const shown = "ok[U+202E]evil"
+    await withSession(
+      `<Asks id="asks" label="asks" subject="${written}" heading={"One\\ttwo"} message={"Line\\u200b one\\nline two"} />`,
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.ask("asks")).toEqual(asked(shown))
+          const question = (yield* rb.view("asks")).question
+          expect([question?.subject, question?.heading, question?.message]).toEqual([
+            shown,
+            "One[U+0009]two",
+            "Line[U+200B] one\nline two",
+          ])
+          expect(yield* rb.ask("asks", "go", written)).toEqual(asked(shown))
+          expect(rb.seen.size).toBe(0)
+          expect((yield* rb.ask("asks", "go", shown))._tag).toBe("Started")
+          expect((yield* rb.wait("asks")).block.status).toEqual(done)
+          expect(rb.seen.get("asks")?.answer).toEqual(Option.some("go"))
+        }),
+    )
+  })
+})
+
 describe("a question whose subject is past the limit", () => {
   const ASKS = (repeat: number, more = "") =>
     `<Asks id="asks" label="asks" subject="x" repeat={${repeat}}${more} />`

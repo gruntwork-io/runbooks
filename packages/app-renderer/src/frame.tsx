@@ -1354,7 +1354,7 @@ function BlockQuestion({
       <p>
         <code>{subject}</code>
       </p>
-      <p>{message}</p>
+      <p className="block-question-message">{message}</p>
       <div className="block-actions">
         {/* Each answer names the subject it was given for: the engine asks again if that changed. */}
         {choices.map((choice) => (

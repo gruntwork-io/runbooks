@@ -1,13 +1,50 @@
 /**
  * The words a block's view shows that the engine or the block wrote
- * (`blockWords.ts`). The engine posts a notice one at a time, and clears a
- * block's as its next run starts, so no run of today's blocks reaches the
- * limit: these post past it directly.
+ * (`blockWords.ts`): redacted, then marked, once. The engine posts a
+ * notice one at a time, and clears a block's as its next run starts, so
+ * no run of today's blocks reaches the limit: these post past it
+ * directly.
  */
-import { describe, expect, it } from "bun:test"
+import { afterEach, describe, expect, it } from "bun:test"
 import type { Notice } from "@runbooks/blocks-core/contract"
-import { noticesWith } from "./blockWords.ts"
+import { clearRegisteredSecrets, registerSecret } from "../domain/vcs/redact.ts"
+import { noticesWith, shownQuestion } from "./blockWords.ts"
 import { LIMITS } from "./protocol.ts"
+
+/** U+202E, which reverses what follows it; U+200B, which draws as nothing; a tab; a line break. */
+const TRICKS = "a\u202eb\u200bc\td\ne"
+const AS_LINE = "a[U+202E]b[U+200B]c[U+0009]d[U+000A]e"
+const AS_TEXT = "a[U+202E]b[U+200B]c\td\ne"
+
+afterEach(clearRegisteredSecrets)
+
+describe("a block's question and notices, as every client gets them", () => {
+  it("mark each invisible character: a subject or heading's tabs and line breaks too, as one line, a message's kept", () => {
+    expect(shownQuestion({ subject: TRICKS, heading: TRICKS, message: TRICKS })).toEqual({
+      subject: AS_LINE,
+      heading: AS_LINE,
+      message: AS_TEXT,
+    })
+    expect(noticesWith([], { heading: TRICKS, message: TRICKS })).toEqual([
+      { heading: AS_LINE, message: AS_TEXT },
+    ])
+  })
+
+  it("redact a secret before they mark it, so a secret with an invisible character, tab or line break in it shows in no piece", () => {
+    const secrets = ["tok\u200ben-value", "tok\ten-value", "tok\nen-value"]
+    for (const secret of secrets) registerSecret(secret)
+    const words = secrets.map((secret) => `at ${secret} here`).join(" ")
+    const redacted = "at [REDACTED] here at [REDACTED] here at [REDACTED] here"
+    expect(shownQuestion({ subject: words, heading: words, message: words })).toEqual({
+      subject: redacted,
+      heading: redacted,
+      message: redacted,
+    })
+    expect(noticesWith([], { heading: words, message: words })).toEqual([
+      { heading: redacted, message: redacted },
+    ])
+  })
+})
 
 const notice = (n: number): Notice => ({ heading: `Heading ${n}`, message: `Message ${n}.` })
 

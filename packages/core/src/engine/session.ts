@@ -128,7 +128,7 @@ import {
   jsonHoldsReference,
 } from "../document/fill.ts"
 import { cutText } from "../cut-text.ts"
-import { cutTo, noticesWith } from "./blockWords.ts"
+import { cutTo, noticesWith, shownQuestion } from "./blockWords.ts"
 import { TEMPLATE_EXPR_RE } from "../domain/boilerplate/templateString.ts"
 import { markdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
@@ -931,7 +931,10 @@ const pathNotReadNotice = ({ message }: PathNotRead): Notice => ({
   message,
 })
 
-/** The question a run meets (`TaskQuestion.ask`), with the choices its block offers. */
+/**
+ * The question a run meets (`TaskQuestion.ask`), as every client gets it
+ * (`shownQuestion`), with the choices its block offers.
+ */
 interface Met {
   readonly question: Question
   readonly choices: Arr.NonEmptyReadonlyArray<Choice<string>>
@@ -4604,7 +4607,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       )
       if (Option.isNone(resolved)) return Option.none<Met>()
       const asked = yield* runner.ask(block, props, { values, paths: resolved.value })
-      return Option.map(asked, (question): Met => ({ question, choices }))
+      // As every client gets it, so a reply names the subject a view shows.
+      return Option.map(asked, (question): Met => ({ question: shownQuestion(question), choices }))
     }).pipe(
       Effect.timeoutOption(QUESTION_TIMEOUT),
       Effect.map(Option.getOrElse(() => "unchecked" as const)),

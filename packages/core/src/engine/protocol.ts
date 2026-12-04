@@ -728,7 +728,10 @@ const NoticeText = Schema.String.check(Schema.isMaxLength(LIMITS.maxNoticeChars)
 /**
  * A warning under a block's description (`BlockView.notices`; `Notice` in
  * the block contract), its heading over its message, each of which the
- * engine cuts to `LIMITS.maxNoticeChars`.
+ * engine cuts to `LIMITS.maxNoticeChars`. The engine redacts each, then
+ * writes each invisible character as a mark, `[U+202E]`: the heading's
+ * tabs and line breaks too, as it is one line; the message keeps them. A
+ * client shows them as they are.
  */
 const NoticeView = Schema.Struct({ heading: NoticeText, message: NoticeText }).annotate({
   identifier: "NoticeView",
@@ -769,8 +772,12 @@ export type ChoiceView = typeof ChoiceView.Type
  * contract), in its words, as the block asks it
  * (`BlockSummary.question`): GitClone's, when the folder its clone makes
  * is already there. `subject` is what it is about, such as that folder's
- * absolute path: a reply names it. Each text is at most
- * `LIMITS.maxQuestionChars`, and a subject is never cut.
+ * absolute path: a reply names it as it is here. Each text is at most
+ * `LIMITS.maxQuestionChars`, and a subject is never cut. The engine
+ * redacts each, then writes each invisible character as a mark,
+ * `[U+202E]`: the subject's and the heading's tabs and line breaks too,
+ * as each is one line; the message keeps them. A client shows them as
+ * they are.
  */
 export const QuestionView = Schema.Struct({
   subject: QuestionText,

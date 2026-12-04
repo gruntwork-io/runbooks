@@ -681,15 +681,22 @@ export interface Question {
   /**
    * What it is about, such as a folder's absolute path. A reply names it
    * (the protocol's `Answer.subject`), and holds only while the block asks
-   * about it. At most the protocol's `LIMITS.maxQuestionChars`
-   * characters, and never cut: a longer one fails the run that met it,
-   * naming the limit, before anything of the block's runs, and no answer
-   * is taken for it.
+   * about it. The engine redacts it and marks each invisible character,
+   * tab and line break in it, and a reply names it so. At most the
+   * protocol's `LIMITS.maxQuestionChars` characters so marked, and never
+   * cut: a longer one fails the run that met it, naming the limit, before
+   * anything of the block's runs, and no answer is taken for it.
    */
   readonly subject: string
-  /** The engine cuts one longer than the protocol's `LIMITS.maxQuestionChars`. */
+  /**
+   * The engine cuts one longer than the protocol's
+   * `LIMITS.maxQuestionChars`, and redacts and marks it as `subject`.
+   */
   readonly heading: string
-  /** Plain text. The window shows `subject` above it. Cut as `heading` is. */
+  /**
+   * Plain text. The window shows `subject` above it. Cut as `heading` is,
+   * and marked as it is, but its tabs and line breaks kept.
+   */
   readonly message: string
 }
 
