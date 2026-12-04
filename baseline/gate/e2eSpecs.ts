@@ -772,29 +772,29 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/long-paths.spec.ts",
-        test: "stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways",
+        test: "stay inside their blocks in a 1024px window, identifiers in a table on one line, and the pane never scrolls sideways",
         asserts: "expect(frames).toBeGreaterThanOrEqual(BLOCKS)",
       },
       {
         file: "e2e/long-paths.spec.ts",
-        test: "stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways",
+        test: "stay inside their blocks in a 1024px window, identifiers in a table on one line, and the pane never scrolls sideways",
         asserts: "expect(overflows).toEqual([])",
       },
       {
         file: "e2e/long-paths.spec.ts",
-        test: "stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways",
+        test: "stay inside their blocks in a 1024px window, identifiers in a table on one line, and the pane never scrolls sideways",
         asserts:
           "expect(await code.evaluate((element) => element.getClientRects().length), id).toBe(1)",
       },
       {
         file: "e2e/long-paths.spec.ts",
-        test: "stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways",
+        test: "stay inside their blocks in a 1024px window, identifiers in a table on one line, and the pane never scrolls sideways",
         asserts: "expect(pane.scroll).toBe(pane.client)",
       },
       // The command box clear of the block id label (:295).
       {
         file: "e2e/long-paths.spec.ts",
-        test: "stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways",
+        test: "stay inside their blocks in a 1024px window, identifiers in a table on one line, and the pane never scrolls sideways",
         asserts: "expect(script.y, id).toBeGreaterThanOrEqual(label.y + label.height)",
       },
     ],

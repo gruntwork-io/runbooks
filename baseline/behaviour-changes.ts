@@ -1,5 +1,5 @@
 /**
- * The thirty-one behaviour changes the rebuild makes on purpose
+ * The thirty-two behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -48,6 +48,7 @@ export type BehaviourChange =
   | "producingSteps"
   | "runbookTitle"
   | "windowTitle"
+  | "leastWidth"
 
 interface Change {
   readonly before: string
@@ -370,6 +371,13 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "The window's title is the session's name and the app's: <session> - Gruntwork Runbooks",
     after:
       "The runbook's name, as the title bar shows it, goes between them: <session> - <runbook> - Gruntwork Runbooks",
+  },
+  leastWidth: {
+    before: "The window can be made as narrow as 800 pixels",
+    after:
+      "As narrow as 1024 pixels: the layouts for a narrower page show only when it is zoomed in",
+    unpinned:
+      "No baseline fixture reads the window's size. The old find-in-page, long-paths and runbook-scrollbar specs size the window 900 wide for the layout below 1250px; their counterparts in e2e/ size it 1024 wide, which shows that layout too. e2e/title-bar.spec.ts asserts the least size, and the title bar's narrower layouts zoomed in.",
   },
 }
 

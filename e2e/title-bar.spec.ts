@@ -56,8 +56,16 @@ const overlayOf = (page: Page) =>
 
 const menuOf = (page: Page) => page.getByRole("banner").getByRole("button", { name: "Menu" })
 
+/** Zooms the page in by `factor`, as View > Zoom In does: the window keeps its size, and the page's width shrinks. */
+const zoom = (app: Launched["app"], factor: number) =>
+  runInMain(
+    app,
+    ({ BrowserWindow }, by) => BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(by),
+    factor,
+  )
+
 test.describe("the window's title bar", () => {
-  test("is the page's header: no frame above it, today's least size, and the window's controls clear of the Menu", async ({
+  test("is the page's header: no frame above it, a least width of 1024, and the window's controls clear of the Menu", async ({
     launch,
   }) => {
     const { app, page } = await launch({ args: [WALK] })
@@ -65,7 +73,7 @@ test.describe("the window's title bar", () => {
     const shown = await windowOf(app)
     // A frame's title bar would put the page below the window's top.
     expect(shown.content.y).toBe(shown.bounds.y)
-    expect(shown.least).toEqual([800, 600])
+    expect(shown.least).toEqual([1024, 600])
     const header = await boxOf(page.getByRole("banner"))
     // As high as the controls Electron draws over it on Windows and Linux (TITLE_BAR_HEIGHT).
     expect({ y: header.y, height: header.height }).toEqual({ y: 0, height: 64 })
@@ -137,7 +145,7 @@ test.describe("the window's title bar", () => {
     expect((await regions()).menus).toEqual(["no-drag"])
   })
 
-  test("cuts a long runbook name short at 800px wide, between the logo and the Menu", async ({
+  test("cuts a long runbook name short at 1024px wide, the least, between the logo and the Menu", async ({
     launch,
   }, testInfo: TestInfo) => {
     const folder = testInfo.outputPath(
@@ -147,8 +155,8 @@ test.describe("the window's title bar", () => {
     fs.writeFileSync(path.join(folder, "runbook.mdx"), "# Long name\n")
     const { app, page } = await launch({ args: [folder] })
     await expectCleanRunbook(page)
-    await resizeMainWindow(app, 800, 600)
-    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(800)
+    await resizeMainWindow(app, 1024, 600)
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1024)
 
     const banner = page.getByRole("banner")
     const name = banner.getByTestId("runbook-name")
@@ -165,22 +173,18 @@ test.describe("the window's title bar", () => {
     await expect(name).toHaveAttribute("title", path.basename(folder))
   })
 
-  test("below 768px wide, as zoomed in at 800, shows only the session's part: no runbook name and no Menu", async ({
+  test("below 768px wide, as zoomed in at the least width, shows only the session's part: no runbook name and no Menu", async ({
     launch,
   }) => {
     const { app, page } = await launch({ args: [WALK] })
     await expectCleanRunbook(page)
-    await resizeMainWindow(app, 800, 600)
+    await resizeMainWindow(app, 1024, 600)
     const banner = page.getByRole("banner")
     await expect(menuOf(page)).toBeVisible()
     await expect(banner.getByTestId("runbook-name")).toBeVisible()
 
-    await runInMain(
-      app,
-      ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(1.25),
-      undefined,
-    )
-    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(640)
+    await zoom(app, 1.6)
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBeLessThan(768)
     await expect(menuOf(page)).toBeHidden()
     await expect(banner.getByTestId("runbook-name")).toBeHidden()
     await expect(banner.getByTestId("session-name")).toBeVisible()
@@ -232,9 +236,11 @@ test.describe("the window's title bar", () => {
       bottom: header.y + header.height,
     })
 
-    // Narrower, the count and the "Session" label go, and the bar stays.
-    await resizeMainWindow(app, 1000, 700)
-    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1000)
+    // Narrower, as zoomed in at the least width, the count and the "Session" label go, and the bar stays.
+    await resizeMainWindow(app, 1024, 700)
+    await zoom(app, 1.25)
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBeLessThan(1024)
+    await expect(banner.getByTestId("runbook-name")).toBeVisible()
     await expect(count).toBeHidden()
     await expect(banner.getByText("Session", { exact: true })).toBeHidden()
     await expect(bar).toBeVisible()

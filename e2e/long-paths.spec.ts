@@ -1,5 +1,5 @@
 /**
- * Long paths and URLs in a 900px window, end to end: each wraps inside its
+ * Long paths and URLs in a 1024px window, end to end: each wraps inside its
  * block instead of pushing it past its border, as the old
  * electron/e2e/long-paths.spec.ts checked (:229-277). A path or URL is one
  * long word, and a block that lets that word set its width overflows the
@@ -48,7 +48,7 @@ import { resizeMainWindow } from "./main-process.ts"
 import { expect, expectCleanRunbook, test, trust } from "./fixtures.ts"
 
 /**
- * Letters only, and wider than a block at 900px: hyphens, dots, spaces and,
+ * Letters only, and wider than a block at 1024px: hyphens, dots, spaces and,
  * in some line breakers, slashes are break opportunities, and a segment the
  * browser can't break on its own overflows its block unless the block wraps
  * inside a word.
@@ -66,7 +66,7 @@ const TABLE_IDENTIFIERS = [
   "third_really_long_terraform_variable_name_here",
 ]
 
-const WINDOW_WIDTH = 900
+const WINDOW_WIDTH = 1024
 
 const RUNBOOK = `# Long paths
 
@@ -175,7 +175,7 @@ function findOverflows(): { frames: number; overflows: Overflow[] } {
 }
 
 test.describe("long paths", () => {
-  test("stay inside their blocks in a 900px window, identifiers in a table on one line, and the pane never scrolls sideways", async ({
+  test("stay inside their blocks in a 1024px window, identifiers in a table on one line, and the pane never scrolls sideways", async ({
     launch,
   }, testInfo) => {
     const runbookDir = testInfo.outputPath("long-paths")

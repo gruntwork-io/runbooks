@@ -65,7 +65,7 @@ In Runbooks, most blocks show a small **ID** badge in their top-right corner. `<
 
 ## Progress
 
-The title bar shows how far through the runbook the user is: a bar along its bottom edge fills in, and a count next to the session name, such as "2 of 5 steps done", says how many steps are done. Until every step is done, clicking the count scrolls to the next step that isn't. Each click goes on to the one after the last it went to, and from the last back to the first. A step in a hidden [chapter](/authoring/blocks/chapter) shows its chapter first. A window narrower than 1024 pixels shows only the bar.
+The title bar shows how far through the runbook the user is: a bar along its bottom edge fills in, and a count next to the session name, such as "2 of 5 steps done", says how many steps are done. Until every step is done, clicking the count scrolls to the next step that isn't. Each click goes on to the one after the last it went to, and from the last back to the first. A step in a hidden [chapter](/authoring/blocks/chapter) shows its chapter first. A window zoomed in until the page is narrower than 1024 pixels shows only the bar.
 
 Each block the user acts on is a step. It is done once the block shows it's done, and stops being done if the block goes back:
 

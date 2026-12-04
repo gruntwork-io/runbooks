@@ -133,7 +133,8 @@ test.describe("Chapter in the window", () => {
     await expect(bar).toContainText("Chapter 1 of 3 · Set up")
 
     // The bar stays at the top of the runbook's pane as it scrolls.
-    await resizeMainWindow(app, 900, 420)
+    // The window's least size.
+    await resizeMainWindow(app, 1024, 600)
     const pane = page.locator(".app-main")
     await pane.evaluate((element) => {
       element.scrollTop = element.scrollHeight
