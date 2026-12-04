@@ -249,6 +249,43 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
     expect(said).toBeLessThan(ended)
   })
 
+  it("cuts the notice's message past its limit with an ellipsis, as a question's texts are cut", async () => {
+    const why = {
+      message: `Runbooks couldn't read PATH again: ${"x".repeat(LIMITS.maxNoticeChars)}`,
+    }
+    const live = entryPoint(Option.some(why))
+    const seen = await session(live, (rb) =>
+      Effect.gen(function* () {
+        yield* Deferred.succeed(live.released, undefined)
+        expect(yield* rb.run("f")).toEqual(done)
+        return yield* rb.view("f")
+      }),
+    )
+    const message = `${why.message.slice(0, LIMITS.maxNoticeChars - 1)}…`
+    expect(seen.notices).toEqual([{ heading: NOTICE.heading, message }])
+    expect(message).toHaveLength(LIMITS.maxNoticeChars)
+  })
+
+  it("marks each invisible character of the reason in the notice, keeping its line breaks, as every client gets it", async () => {
+    const why = {
+      message: "Runbooks couldn't read PATH again: zsh said \u202elivé\u200b.\nTry again.",
+    }
+    const live = entryPoint(Option.some(why))
+    const seen = await session(live, (rb) =>
+      Effect.gen(function* () {
+        yield* Deferred.succeed(live.released, undefined)
+        expect(yield* rb.run("f")).toEqual(done)
+        return yield* rb.view("f")
+      }),
+    )
+    expect(seen.notices).toEqual([
+      {
+        heading: NOTICE.heading,
+        message: "Runbooks couldn't read PATH again: zsh said [U+202E]livé[U+200B].\nTry again.",
+      },
+    ])
+  })
+
   it("says nothing of PATH once a later run's read ends well, and nothing after a reset", async () => {
     const live = entryPoint(Option.some(WHY), Option.none())
     const seen = await session(live, (rb) =>

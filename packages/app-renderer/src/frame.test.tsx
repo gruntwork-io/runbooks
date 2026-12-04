@@ -1196,7 +1196,7 @@ describe("a block's frame, as the engine has the block", () => {
       </FollowingContext>,
     )
     for (const notice of notices) {
-      const said = screen.getByRole("region", { name: notice.heading })
+      const said = screen.getByRole("status", { name: notice.heading })
       expect(said.className).toBe("block-notice")
       expect(said.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
       expect([...said.querySelectorAll("p")].map((line) => line.textContent)).toEqual([
@@ -1928,7 +1928,7 @@ describe("a task's default view", () => {
     return asked
   }
 
-  const region = () => screen.getByRole("region", { name: "The folder is already there" })
+  const region = () => screen.getByRole("status", { name: "The folder is already there" })
 
   /** The question's buttons, as the person reaches them. */
   const answers = () => {

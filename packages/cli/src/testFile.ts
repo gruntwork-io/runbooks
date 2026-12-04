@@ -534,11 +534,10 @@ function stepIssues(step: Step, at: ReadonlyArray<PropertyKey>, target: Target):
         path: [...at, "answer"],
         issue: `${what} asks no question, so it takes no answer`,
       })
-    // Worded as a choice the schema refuses, so the value written follows it.
     else if (!target.choices.includes(step.answer))
       issues.push({
         path: [...at, "answer"],
-        issue: `Expected ${target.choices.map((key) => `"${key}"`).join(" | ")}`,
+        issue: `${what} offers ${target.choices.map((key) => `"${key}"`).join(" | ")}, not ${JSON.stringify(step.answer)}`,
       })
   if (step.set_outputs !== undefined && rules.keys.includes("set_outputs")) {
     const declared = target.outputs
@@ -678,6 +677,9 @@ function located(
         return `${file}:${line}:${col}: ${where}${message}`
       if (keys.at(-2) === "inputs")
         return `${file}:${line}:${col}: ${where}an input is written <block id>.<field>, as config.region`
+      // A step's answer to a GitClone's folder already there was existing_folder.
+      if (key === "existing_folder")
+        return `${file}:${line}:${col}: ${where}there is no key existing_folder here: use answer:, as answer: delete or answer: use`
       const suggestion = nearest(key, KNOWN_KEYS)
       return `${file}:${line}:${col}: ${where}there is no key ${key} here.${suggestion === undefined ? "" : ` Did you mean ${suggestion}?`}`
     })

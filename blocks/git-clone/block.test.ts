@@ -1214,6 +1214,31 @@ describe("a clone", () => {
     expect(after.actions).toEqual(["run", "setValues", "confirmValues"])
   })
 
+  it("shows the folder it asks about with each invisible character marked, so a Local Path with U+202E can't reverse the path above Delete & Clone; a Delete & Clone naming it unmarked is asked again and deletes nothing", async () => {
+    const [asking, answers, kept] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledLocalPath={"ok\u202eevil"} />`,
+      (s) =>
+        Effect.gen(function* () {
+          const folder = `${s.working}/ok\u202eevil`
+          yield* s.fs.mkdir(folder, { recursive: true })
+          yield* s.fs.writeFile(`${folder}/old.txt`, "old")
+          const marked = `${s.working}/ok[U+202E]evil`
+          const asked = yield* s.ask("c")
+          const view = yield* s.view("c")
+          return [
+            { marked, asked, subject: view.question?.subject },
+            [yield* s.ask("c", "delete", folder), s.spawns.length],
+            yield* s.fs.readFile(`${folder}/old.txt`),
+          ] as const
+        }),
+      REMOTE,
+    )
+    expect(asking.asked).toEqual({ _tag: "Asked", subject: asking.marked })
+    expect(asking.subject).toBe(asking.marked)
+    expect(answers).toEqual([{ _tag: "Asked", subject: asking.marked }, 0])
+    expect(kept).toBe("old")
+  })
+
   it("never deletes on a late Delete & Clone: after a Cancel, a Reset, a change of Local Path or Git URL, or a first Delete & Clone that finished, it asks again", async () => {
     for (const late of ["cancel", "reset", "localPath", "gitUrl", "again"] as const) {
       const [answer, kept] = await withSession(

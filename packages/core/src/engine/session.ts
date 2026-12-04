@@ -130,6 +130,7 @@ import {
   jsonHoldsReference,
 } from "../document/fill.ts"
 import { cutText } from "../cut-text.ts"
+import { cutTo, noticesWith, shownQuestion } from "./blockWords.ts"
 import { TEMPLATE_EXPR_RE } from "../domain/boilerplate/templateString.ts"
 import { markdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
@@ -925,24 +926,26 @@ const pathNotReadNotice = ({ message }: PathNotRead): Notice => ({
   message,
 })
 
-/** The question a run meets (`TaskQuestion.ask`), with the choices its block offers. */
+/**
+ * The question a run meets (`TaskQuestion.ask`), as every client gets it
+ * (`shownQuestion`), with the choices its block offers.
+ */
 interface Met {
   readonly question: Question
   readonly choices: Arr.NonEmptyReadonlyArray<Choice<string>>
 }
 
-/** A choice as a window draws it (`ChoiceView`). */
+/** A choice as a window draws it (`ChoiceView`): only one the person alone gives is destructive. */
 const choiceView = (choice: Choice<string>): ChoiceView => {
   const { key, label } = choice
-  const destructive = choice.destructive === true ? { destructive: true as const } : {}
-  return choice.personOnly === true
-    ? { key, label, personOnly: true, ...destructive }
-    : { key, label, does: choice.does, ...destructive }
+  if (choice.personOnly !== true) return { key, label, does: choice.does }
+  return choice.destructive === true
+    ? { key, label, personOnly: true, destructive: true }
+    : { key, label, personOnly: true }
 }
 
-/** A question's heading or message, cut to `LIMITS.maxQuestionChars` with an ellipsis. */
-const cutQuestionText = (text: string): string =>
-  text.length <= LIMITS.maxQuestionChars ? text : `${cutText(text, LIMITS.maxQuestionChars - 1)}…`
+/** A question's heading or message, cut to `LIMITS.maxQuestionChars`. */
+const cutQuestionText = (text: string): string => cutTo(LIMITS.maxQuestionChars, text)
 
 /** Whether a window would show `a` and `b` alike: the choices are the block's, so the same. */
 const sameQuestion = (a: QuestionView, b: QuestionView): boolean =>
@@ -1847,6 +1850,11 @@ interface RunAsked {
   readonly upstream: ReadonlyArray<Upstream>
   /** The answer to the block's question the run was asked with (`RunBlock.answer`). */
   readonly answer: Answer | undefined
+  /**
+   * Why the run fails as it starts, running nothing of the block's: a
+   * question it met about a subject past the limit (`subjectTooLong`).
+   */
+  readonly fails?: TaskFailed
 }
 
 /** What an agent asked for that waits for the person (`Approval`), with what it was asked against. */
@@ -4307,12 +4315,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * Posts `notice` under the block, after the ones it holds: past
-   * `LIMITS.maxNotices`, the oldest goes.
+   * `LIMITS.maxNotices`, the oldest goes (`noticesWith`).
    */
   const postNotice = (slot: Slot, notice: Notice, emit: (event: EngineEvent) => void) => {
     const blockRecord = recordAt(slot.index)
-    const held = blockRecord.notices ?? []
-    blockRecord.notices = Arr.append(held.slice(held.length + 1 - LIMITS.maxNotices), notice)
+    blockRecord.notices = noticesWith(blockRecord.notices ?? [], notice)
     emit({ _tag: "NoticesChanged", block: slot.id })
   }
 
@@ -4510,8 +4517,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * paths resolved as the run resolves them. None when it doesn't, or
    * when the paths don't resolve: the run then fails as it would have,
    * before it does anything. `unchecked` when the block doesn't answer in
-   * `QUESTION_TIMEOUT`, as this holds the session's lock: a run started
-   * with no answer looks again.
+   * `QUESTION_TIMEOUT`, as this holds the session's lock, or its check
+   * dies, as a resumed run's check that dies says nothing (`checkRun`): a
+   * run started with no answer looks again.
    */
   const questionMet = (slot: Slot, runnable: Runnable, runner: Runner) =>
     Effect.gen(function* () {
@@ -4527,8 +4535,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         ),
       )
       if (Option.isNone(resolved)) return Option.none<Met>()
-      const asked = yield* runner.ask(block, props, { values, paths: resolved.value })
-      return Option.map(asked, (question): Met => ({ question, choices }))
+      const asked = yield* Effect.exit(runner.ask(block, props, { values, paths: resolved.value }))
+      if (Exit.isFailure(asked)) return "unchecked" as const
+      // As every client gets it, so a reply names the subject a view shows.
+      return Option.map(asked.value, (question): Met => ({
+        question: shownQuestion(question),
+        choices,
+      }))
     }).pipe(
       Effect.timeoutOption(QUESTION_TIMEOUT),
       Effect.map(Option.getOrElse(() => "unchecked" as const)),
@@ -5923,13 +5936,16 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               const looked = yield* questionMet(slot, runnable, trust.runner)
               const met = looked === "unchecked" ? Option.none<Met>() : looked
               // The block's fault: never asked, and no answer taken for it, so nothing of it runs.
-              if (Option.isSome(met) && met.value.question.subject.length > LIMITS.maxQuestionChars)
-                return yield* start(
-                  slot,
-                  runnable,
-                  undefined,
-                  subjectTooLong(met.value.question.subject.length),
-                )
+              // An agent's run still waits for the person's approval first, as any other does,
+              // which says nothing of an answer.
+              if (
+                Option.isSome(met) &&
+                met.value.question.subject.length > LIMITS.maxQuestionChars
+              ) {
+                const fails = subjectTooLong(met.value.question.subject.length)
+                if (asks) return yield* ask(slot, "run", { ...asked, answer: undefined, fails })
+                return yield* start(slot, runnable, undefined, fails)
+              }
               if (answer === undefined || !answers(slot, answer, met)) {
                 if (Option.isSome(met)) return yield* askQuestion(slot, met.value, origin, asked)
                 // A reply the block couldn't check: its question may hold still.
@@ -6123,7 +6139,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               // The approval held, so the block starts now as it would have then (`holds`).
               switch (asked._tag) {
                 case "run":
-                  yield* start(slot, asked.runnable, asked.answer?.choice)
+                  yield* start(slot, asked.runnable, asked.answer?.choice, asked.fails)
                   return
                 case "act":
                   if (trust._tag === "Untrusted")

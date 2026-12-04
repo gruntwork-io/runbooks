@@ -176,7 +176,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "get_session",
       title: "Show a session",
       description:
-        "A session: whether it is trusted, its `sequence` (the `after` for read_events), each block in order with its class, status, the approval it awaits, and the `actions` you may take on it now, and, once a run finished the session, which block's and when (`finished`). Present only while it holds: why the session is not being saved (`notSaved`), why it holds back a reload of its runbook (`reloadHeld`), and why it watches nothing (`unwatched`).",
+        "A session: whether it is trusted, its `sequence` (the `after` for read_events), each block in order with its class, status, the approval it awaits, and the `actions` you may take on it now, and, once a run finished the session, which block's and when (`finished`). Present only while it holds: why the session is not being saved (`notSaved`), why it holds back a reload of its runbook (`reloadHeld`), and why it watches nothing (`unwatched`). A block's `question` is the question it asks before its run, which run_block answers and cancel_block withdraws; the warnings under its description, its `notices`, show in get_block.",
       hints: READ,
     },
     GetDocument: {
@@ -190,7 +190,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "get_block",
       title: "Show a block",
       description:
-        "One block: its status, the approval it awaits, a page of its latest run's log (from `logOffset`, at most `logLimit` lines; `total` counts them), its outputs, a form's fields with their values, defaults, validations and whether you reviewed them, a credential block's state, and the files its run touched. Sensitive values are Hidden, except in the log: it is the script's output as printed, so it holds any secret the script printed. " +
+        "One block: its status, the approval it awaits, a page of its latest run's log (from `logOffset`, at most `logLimit` lines; `total` counts them), its outputs, a form's fields with their values, defaults, validations and whether you reviewed them, a credential block's state, and the files its run touched. Present only while it holds: `question`, the question it asks before its run, which run_block answers and cancel_block withdraws; and `notices`, the warnings under its description, each a heading and a message, such as that its run used the PATH from before, until its next run starts or it is reset. Sensitive values are Hidden, except in the log: it is the script's output as printed, so it holds any secret the script printed. " +
         "A block that reads data for its view, such as the folders a form lists to pick from or a file a block shows rendered, has `viewData` once the session is trusted: its latest read's state, and once `Read`, the read's `data`, JSON whose shape is the block's own, given under View data on its page: " +
         `${DOCS_URL}authoring/blocks/ and the block's tag in lower case, such as ${DOCS_URL}authoring/blocks/templateinline/.`,
       hints: READ,
@@ -262,7 +262,7 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "read_events",
       title: "Read a session's events",
       description:
-        "The session's events after `after` (get_session's `sequence`, or a page's `next`), at most `limit`. With none yet, waits up to `timeoutMillis` for the next. An event names its block by id, or, for a block that may have none, by its index in get_document's `blocks`. ApprovalResolved says whether what you asked for was approved; `approved: false` means it did not start, whether the person denied it or it was withdrawn. NotSavedChanged, ReloadHeldChanged and Unwatched say what get_session's `notSaved`, `reloadHeld` and `unwatched` are now. The output schema lists every event.",
+        "The session's events after `after` (get_session's `sequence`, or a page's `next`), at most `limit`. With none yet, waits up to `timeoutMillis` for the next. An event names its block by id, or, for a block that may have none, by its index in get_document's `blocks`. ApprovalResolved says whether what you asked for was approved; `approved: false` means it did not start, whether the person denied it or it was withdrawn. NotSavedChanged, ReloadHeldChanged and Unwatched say what get_session's `notSaved`, `reloadHeld` and `unwatched` are now. QuestionChanged gives a block's `question` as it is now, or none once it went, and NoticesChanged says its `notices` changed: get_block reads them. The output schema lists every event.",
       hints: READ,
     },
     GetSettings: {

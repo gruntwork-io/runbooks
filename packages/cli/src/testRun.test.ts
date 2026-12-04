@@ -27,12 +27,16 @@ import { type CaseClient, type Loaded, runCase, streamLogs } from "./testRun.ts"
 const FILE = "/rb/runbook.mdx"
 
 /** `mdx` and its `runbook_test.yml`, loaded as `runbooks test` loads them. */
-const loadedOf = (mdx: string, yaml: string) =>
+const loadedOf = (mdx: string, yaml: string, bound = true) =>
   Effect.gen(function* () {
     const parsed = parseRunbook(mdx, TOY_REGISTRY, { file: FILE, appVersion: "0.31.0" })
     if (parsed._tag !== "Parsed") return yield* Effect.die("the runbook did not parse")
     const targets = targetsOf(parsed.document)
-    const testFile = yield* parseTestFile("/rb/runbook_test.yml", yaml, boundTestFile(targets))
+    const testFile = yield* parseTestFile(
+      "/rb/runbook_test.yml",
+      yaml,
+      bound ? boundTestFile(targets) : undefined,
+    )
     const loaded: Loaded = { file: FILE, label: FILE, document: parsed.document, targets, testFile }
     return loaded
   })
@@ -51,9 +55,10 @@ const unsent = (command: string) => () => Effect.die(`${command} was sent`)
 /**
  * The report of a test case of one step, `block`, in a runbook of `<Run>`
  * blocks, over a client that shows the block as `shown` and answers its
- * run with `refusal`.
+ * run with `refusal`. With `answer`, the step gives it, in a test file
+ * read unbound to the runbook's blocks, as one whose block changed since.
  */
-const reportOf = (block: string, shown: unknown, refusal: unknown) => {
+const reportOf = (block: string, shown: unknown, refusal: unknown, answer?: string) => {
   const client: CaseClient = {
     GetBlock: () => Effect.succeed(Schema.decodeUnknownSync(BlockView)(shown)),
     RunBlock: () =>
@@ -67,7 +72,14 @@ const reportOf = (block: string, shown: unknown, refusal: unknown) => {
     // No block is misconfigured: the case reads the document for those only.
     GetDocument: () => Effect.succeed(NO_MISCONFIGURED),
   }
-  return caseReport(`<Run id="${block}" command="${block}" />`, block, client)
+  return caseReport(
+    `<Run id="${block}" command="${block}" />`,
+    block,
+    client,
+    undefined,
+    undefined,
+    answer,
+  )
 }
 
 const SESSION = Schema.decodeSync(SessionId)("1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed")
@@ -97,11 +109,13 @@ const caseReport = (
   client: CaseClient,
   clock?: Clock.Clock,
   stop?: Deferred.Deferred<void>,
+  answer?: string,
 ) => {
   const report = Effect.gen(function* () {
     const loaded = yield* loadedOf(
       mdx,
-      `version: 1\ntests:\n  - name: race\n    steps:\n      - block: ${block}\n`,
+      `version: 1\ntests:\n  - name: race\n    steps:\n      - block: ${block}\n${answer === undefined ? "" : `        answer: ${answer}\n`}`,
+      answer === undefined,
     )
     return yield* runCase(
       {
@@ -237,6 +251,58 @@ describe("a test case's step, as the engine answers", () => {
     )
     expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
       ["clone", "fail", "Expected success, got fail: The question the run asked is gone."],
+    ])
+  })
+
+  it("fails, saying so, if the engine couldn't tell in time whether the question still holds, which it checks of a reply only", async () => {
+    const report = await reportOf(
+      "clone",
+      {
+        block: "clone",
+        tag: "Clone",
+        class: "task",
+        status: { _tag: "Idle" },
+        actions: ["run"],
+        outputs: {},
+      },
+      { _tag: "QuestionUnchecked" },
+    )
+    expect(report.steps.map((step) => [step.block, step.actual, step.message])).toEqual([
+      [
+        "clone",
+        "fail",
+        "Expected success, got fail: Runbooks couldn't tell in time whether the block's question still holds.",
+      ],
+    ])
+  })
+
+  it("fails a step whose answer its block no longer takes, naming the answer and what the block offers, if anything", async () => {
+    const shown = {
+      block: "fix",
+      tag: "Run",
+      class: "task",
+      status: { _tag: "Idle" },
+      actions: ["run"],
+      outputs: {},
+    }
+    const messages = []
+    for (const offered of [[], ["use"]]) {
+      const report = await reportOf("fix", shown, { _tag: "NotOffered", offered }, "delete")
+      messages.push(report.steps.map((step) => [step.actual, step.message]))
+    }
+    expect(messages).toEqual([
+      [
+        [
+          "fail",
+          "Expected success, got fail: The block asks no question, so it takes no answer: delete.",
+        ],
+      ],
+      [
+        [
+          "fail",
+          "Expected success, got fail: The block doesn't offer answer: delete. It offers use.",
+        ],
+      ],
     ])
   })
 })

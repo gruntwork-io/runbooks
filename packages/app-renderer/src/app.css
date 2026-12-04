@@ -646,6 +646,10 @@
   .block-question code {
     @apply [overflow-wrap:anywhere];
   }
+  /* The engine keeps a message's tabs and line breaks, marking only what draws as nothing. */
+  .block-question-message {
+    @apply whitespace-pre-wrap;
+  }
 
   /* A block's "Script changed" notice (scriptChange.tsx): today's warning Admonition (ScriptChangeNotice.tsx). */
   .script-change {
@@ -890,7 +894,7 @@
     @apply m-0 text-sm font-medium text-warning-foreground;
   }
   .block .block-notice-message {
-    @apply m-0 mt-0.5 text-xs break-words text-warning-foreground;
+    @apply m-0 mt-0.5 text-xs break-words whitespace-pre-wrap text-warning-foreground;
   }
 
   .block .auth-warning {

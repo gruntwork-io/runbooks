@@ -857,7 +857,8 @@ function alone(runsAlone: Extract<Blocker, { readonly _tag: "Exclusive" }>["runs
  */
 function BlockNotice({ notice }: { readonly notice: NonNullable<BlockView["notices"]>[number] }) {
   return (
-    <section className="block-notice" aria-label={notice.heading}>
+    // A status, so a notice posted mid-run, as a PATH not read again is, is announced.
+    <section className="block-notice" role="status" aria-label={notice.heading}>
       <AlertTriangle aria-hidden="true" />
       <div>
         <p className="block-notice-heading">{notice.heading}</p>
@@ -1339,7 +1340,8 @@ function BlockQuestion({
     cancel()
   }
   return (
-    <section className="block-question" aria-label={heading}>
+    // A status, so a question asked as the person or an agent asks for the run is announced.
+    <section className="block-question" role="status" aria-label={heading}>
       <p>
         <strong>{heading}</strong>
       </p>
@@ -1352,20 +1354,23 @@ function BlockQuestion({
       <p>
         <code>{subject}</code>
       </p>
-      <p>{message}</p>
+      <p className="block-question-message">{message}</p>
       <div className="block-actions">
         {/* Each answer names the subject it was given for: the engine asks again if that changed. */}
-        {choices.map(({ key, label, destructive }) => (
+        {choices.map((choice) => (
           <Button
-            key={key}
+            key={choice.key}
             type="button"
-            variant={destructive === true ? "destructive" : "outline"}
+            // Only a choice the person alone gives is destructive.
+            variant={
+              "destructive" in choice && choice.destructive === true ? "destructive" : "outline"
+            }
             size="sm"
             disabled={off}
             onKeyDown={escape}
-            onClick={() => send({ _tag: "RunBlock", answer: { choice: key, subject } })}
+            onClick={() => send({ _tag: "RunBlock", answer: { choice: choice.key, subject } })}
           >
-            {label}
+            {choice.label}
           </Button>
         ))}
         <Button

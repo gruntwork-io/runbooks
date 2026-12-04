@@ -639,6 +639,9 @@ export interface InstructionView {
   readonly viewDrawn: boolean
 }
 
+/** The characters of a choice's `key`, at most (`registryProblems`): an answer names it. */
+export const MAX_CHOICE_KEY_CHARS = 64
+
 /**
  * One answer a task's question offers (`TaskQuestion.choices`): a button,
  * in the order given, `destructive` ones drawn red. `key` is what an
@@ -646,11 +649,13 @@ export interface InstructionView {
  * and what the run is told (`TaskInput.answer`). Each is one of two kinds:
  *
  * - `personOnly`: only a person gives it. An agent's answer that names it
- *   is Forbidden (`personOnlyChoice`), a reply or sent ahead.
+ *   is Forbidden (`personOnlyChoice`), a reply or sent ahead. Only this
+ *   kind may be `destructive`.
  * - Any other says what it does (`does`), in words that hold before any
  *   question is asked: the person approves an agent's run that names it,
  *   sent ahead or in reply, with these words (the protocol's
- *   `Approval.answer`).
+ *   `Approval.answer`). It is never `destructive`: a choice that destroys
+ *   something is the person's alone.
  */
 export type Choice<C extends string> =
   | {
@@ -665,7 +670,7 @@ export type Choice<C extends string> =
       readonly label: string
       readonly personOnly?: never
       readonly does: string
-      readonly destructive?: true
+      readonly destructive?: never
     }
 
 /**
@@ -676,15 +681,22 @@ export interface Question {
   /**
    * What it is about, such as a folder's absolute path. A reply names it
    * (the protocol's `Answer.subject`), and holds only while the block asks
-   * about it. At most the protocol's `LIMITS.maxQuestionChars`
-   * characters, and never cut: a longer one fails the run that met it,
-   * naming the limit, before anything of the block's runs, and no answer
-   * is taken for it.
+   * about it. The engine redacts it and marks each invisible character,
+   * tab and line break in it, and a reply names it so. At most the
+   * protocol's `LIMITS.maxQuestionChars` characters so marked, and never
+   * cut: a longer one fails the run that met it, naming the limit, before
+   * anything of the block's runs, and no answer is taken for it.
    */
   readonly subject: string
-  /** The engine cuts one longer than the protocol's `LIMITS.maxQuestionChars`. */
+  /**
+   * The engine cuts one longer than the protocol's
+   * `LIMITS.maxQuestionChars`, and redacts and marks it as `subject`.
+   */
   readonly heading: string
-  /** Plain text. The window shows `subject` above it. Cut as `heading` is. */
+  /**
+   * Plain text. The window shows `subject` above it. Cut as `heading` is,
+   * and marked as it is, but its tabs and line breaks kept.
+   */
   readonly message: string
 }
 

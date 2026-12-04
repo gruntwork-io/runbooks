@@ -503,6 +503,55 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("holds a question's choice and a block's notice once each, in its `$defs`, though a non-empty list names its element twice", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const held = {
+        open_session: ["ChoiceView"],
+        get_session: ["ChoiceView"],
+        get_block: ["ChoiceView", "NoticeView"],
+        wait_for_block: ["ChoiceView", "NoticeView"],
+        read_events: ["ChoiceView"],
+      }
+      for (const [name, ids] of Object.entries(held)) {
+        const schema = tools.find((tool) => tool.name === name)?.outputSchema
+        const text = JSON.stringify(schema)
+        const defs: Record<string, unknown> = Object.assign({}, schema?.["$defs"])
+        const times = (part: string) => text.split(part).length - 1
+        for (const id of ids) {
+          expect([name, id, defs[id] === undefined ? 0 : times(JSON.stringify(defs[id]))]).toEqual([
+            name,
+            id,
+            1,
+          ])
+          // The list's first element and the rest each refer to it.
+          expect([name, id, times(`"$ref":"#/$defs/${id}"`)]).toEqual([name, id, 2])
+        }
+      }
+    })
+  })
+
+  it("says what a block's question and notices are where an agent reads them: get_block, get_session and read_events, wherever served", async () => {
+    for (const where of ["window", "headless"] as const)
+      await withTools(
+        AGENTS,
+        async ({ mcp }) => {
+          const { tools } = await mcp.listTools()
+          const of = (name: string) => tools.find((tool) => tool.name === name)?.description ?? ""
+          expect(of("get_block")).toContain(
+            "Present only while it holds: `question`, the question it asks before its run, which run_block answers and cancel_block withdraws; and `notices`, the warnings under its description, each a heading and a message, such as that its run used the PATH from before, until its next run starts or it is reset.",
+          )
+          expect(of("get_session")).toContain(
+            "A block's `question` is the question it asks before its run, which run_block answers and cancel_block withdraws; the warnings under its description, its `notices`, show in get_block.",
+          )
+          expect(of("read_events")).toContain(
+            "QuestionChanged gives a block's `question` as it is now, or none once it went, and NoticesChanged says its `notices` changed: get_block reads them.",
+          )
+        },
+        where,
+      )
+  })
+
   it("refuses an agent's answer to a block that asks no question as NotOffered, naming no choice, and runs nothing", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const session = await person(openTrusted)

@@ -10,8 +10,9 @@
  * subject is past the limit is the block's fault: nothing runs.
  */
 import { describe, expect, it } from "bun:test"
-import { Clock, Deferred, Effect, Fiber, Layer, Option, Schema } from "effect"
-import { BlockId, PathOutsideRoot, TaskFailed } from "@runbooks/blocks-core/contract"
+import { Clock, Deferred, Effect, Fiber, Layer, Option, Schema, Stream } from "effect"
+import { BlockId, defineTask, PathOutsideRoot, TaskFailed } from "@runbooks/blocks-core/contract"
+import type { Registry } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
@@ -59,6 +60,8 @@ const withSession = <A, E>(
     readonly reach?: (fs: FileSystemShape) => FileSystemShape
     /** What each Clone run does before it ends, to hold it running. */
     readonly cloning?: Effect.Effect<void>
+    /** The test's own blocks, beside the toy ones. */
+    readonly blocks?: Registry
   } = {},
 ) => {
   const fs = testFileSystem({ [RUNBOOK]: runbook })
@@ -68,6 +71,7 @@ const withSession = <A, E>(
       workingFolders: "/work",
       fileSystem: Layer.succeed(FileSystem, options.reach?.(fs) ?? fs),
       ...(options.cloning === undefined ? {} : { cloning: options.cloning }),
+      ...(options.blocks === undefined ? {} : { blocks: options.blocks }),
       settings: { agentAccess: true, confirmAgentRuns: options.confirmAgentRuns ?? false },
     },
     (rb) => use(rb, fs),
@@ -302,6 +306,35 @@ describe("a run whose folder is already there", () => {
       },
     )
   }, 10_000)
+
+  it("takes a check of the folder that dies as one that doesn't say in time: a reply is refused, keeping the question, and a run with no answer starts and looks again", async () => {
+    let dies = false
+    await withSession(
+      FRESH,
+      (rb, fs) =>
+        Effect.gen(function* () {
+          const folder = `${rb.working}/repo`
+          const marker = yield* marked(fs, folder)
+          expect((yield* rb.ask("clone"))._tag).toBe("Asked")
+          dies = true
+          expect(yield* rb.ask("clone", "delete", folder)).toEqual(unchecked)
+          expect((yield* rb.view("clone")).question).toEqual(questionAbout(folder, "person"))
+          expect(rb.seen.size).toBe(0)
+          expect(yield* fs.exists(marker)).toBe(true)
+          expect((yield* rb.ask("clone"))._tag).toBe("Started")
+          expect((yield* rb.wait("clone")).block.status).toEqual(done)
+          expect(rb.seen.get("clone")?.answer).toEqual(Option.none())
+          expect(yield* fs.exists(marker)).toBe(true)
+        }),
+      {
+        reach: (fs) => ({
+          ...fs,
+          exists: (at) =>
+            dies && at.endsWith("/repo") ? Effect.die(new Error("disk gone")) : fs.exists(at),
+        }),
+      },
+    )
+  })
 
   it("refuses a reply when the file system doesn't say in time whether its folder is still there, keeping the question", async () => {
     let slow = false
@@ -646,6 +679,118 @@ describe("an agent and a folder already there", () => {
   })
 })
 
+describe("an agent's choice only the person gives, and a reload that swaps the block", () => {
+  it("is looked for again in the block the lock then finds: a delete the block it found offered an agent is Forbidden once a reload put one that offers it to the person only in its place, and deletes nothing", async () => {
+    const stopping = Effect.runSync(Deferred.make<void>())
+    const stopped = Effect.runSync(Deferred.make<void>())
+    const reread = Effect.runSync(Deferred.make<void>())
+    let reading = false
+    const shell = {
+      since: "0.1.0",
+      class: "task",
+      props: Schema.Struct({ label: Schema.String }),
+      children: { kind: "none" },
+      references: {},
+      runbookFiles: () => [],
+      provides: ["run"],
+      outputs: () => ({}),
+      instruction: () => [],
+    } as const
+    /** Its run holds the session's lock, as a Cancel stops it, until `stopped`. */
+    const Hold = defineTask({
+      ...shell,
+      name: "Hold",
+      effects: ["files"],
+      run: () =>
+        Stream.never.pipe(
+          Stream.ensuring(
+            Effect.andThen(Deferred.succeed(stopping, undefined), Deferred.await(stopped)),
+          ),
+        ),
+    })
+    /** Offers an agent `delete`, saying what it does, and deletes nothing. */
+    const Keep = defineTask({
+      ...shell,
+      name: "Keep",
+      effects: ["files"],
+      question: {
+        choices: [{ key: "delete", label: "Delete", does: "It deletes nothing." }],
+        ask: () => Effect.succeed(Option.none()),
+      },
+      run: () => Stream.empty,
+    })
+    /** Offers `delete` to the person only, and deletes the working folder's repo with it. */
+    const Wipe = defineTask({
+      ...shell,
+      name: "Wipe",
+      effects: ["files"],
+      question: {
+        choices: [{ key: "delete", label: "Delete", personOnly: true, destructive: true }],
+        ask: () => Effect.succeed(Option.none()),
+      },
+      run: (_p, input) =>
+        Stream.fromEffectDrain(
+          Effect.gen(function* () {
+            if (Option.contains(input.answer, "delete"))
+              yield* (yield* FileSystem)
+                .rm(`${input.cwd}/repo`, { recursive: true, force: true })
+                .pipe(Effect.orDie)
+          }),
+        ),
+    })
+    const runbook = (x: string) => `<Hold id="hold" label="hold" />\n\n<${x} id="x" label="x" />`
+    await withSession(
+      runbook("Keep"),
+      (rb, fs) =>
+        Effect.gen(function* () {
+          const marker = yield* marked(fs, `${rb.working}/repo`)
+          expect((yield* rb.ask("hold"))._tag).toBe("Started")
+          // The Cancel holds the lock while the run stops.
+          const cancelling = yield* Effect.forkChild(rb.cancel("hold"))
+          yield* Deferred.await(stopping)
+          // The reload waits for the lock behind it, then puts Wipe in Keep's place.
+          yield* fs.writeFile(RUNBOOK, runbook("Wipe")).pipe(Effect.orDie)
+          reading = true
+          const reloading = yield* Effect.forkChild(rb.reload)
+          yield* Deferred.await(reread)
+          yield* Effect.sleep("50 millis")
+          // The agent's delete passes the look before the lock: the block it finds is Keep.
+          const agent = yield* Effect.forkChild(
+            Effect.match(asAgent(rb.ask("x", "delete")), {
+              onFailure: (refused) => refused,
+              onSuccess: (result) => result,
+            }),
+          )
+          yield* Deferred.succeed(stopped, undefined)
+          expect(yield* Fiber.join(cancelling)).toBe("cancelled")
+          expect((yield* Fiber.join(reloading))._tag).toBe("Reloaded")
+          const answered = yield* Fiber.join(agent)
+          // A run it started ends before the folder is looked at.
+          yield* rb.wait("x")
+          expect({ answered, kept: yield* fs.exists(marker) }).toEqual({
+            answered: new Forbidden({
+              command: "RunBlock",
+              origin: "agent",
+              reason: "personOnlyChoice",
+            }),
+            kept: true,
+          })
+          expect((yield* rb.view("x")).tag).toBe("Wipe")
+        }),
+      {
+        blocks: { Hold, Keep, Wipe },
+        reach: (fs) => ({
+          ...fs,
+          readFileUpTo: (file, ...rest) =>
+            Effect.tap(fs.readFileUpTo(file, ...rest), () =>
+              reading && file === RUNBOOK ? Deferred.succeed(reread, undefined) : Effect.void,
+            ),
+        }),
+      },
+    )
+  })
+})
+
 describe("an answer and the choices the block offers", () => {
   it("refuses a choice the block's question doesn't offer, naming the ones it does, and any answer to a block that asks none: nothing starts, and the question stays", async () => {
     const runbook = `${FRESH}\n\n<Touch id="other" label="other" root="working" path="notes.txt" />`
@@ -669,14 +814,66 @@ describe("an answer and the choices the block offers", () => {
       }),
     )
   })
+
+  it("refuses an answer sent to a form, which asks no question, and leaves it unsubmitted: Run with no answer submits it", async () => {
+    const runbook = [
+      '<Form id="config">',
+      "```yaml",
+      "- name: Name",
+      "  type: string",
+      "  default: web",
+      "```",
+      "</Form>",
+    ].join("\n")
+    await withSession(runbook, (rb) =>
+      Effect.gen(function* () {
+        const before = (yield* rb.view("config")).status
+        for (const about of [undefined, "/work/elsewhere"])
+          expect(yield* rb.ask("config", "use", about)).toEqual({
+            _tag: "Refused",
+            reason: { _tag: "NotOffered", offered: [] },
+          })
+        expect((yield* rb.view("config")).status).toEqual(before)
+        expect(yield* rb.ask("config")).toEqual({ _tag: "Submitted" })
+        expect((yield* rb.view("config")).status).not.toEqual(before)
+      }),
+    )
+  })
+})
+
+describe("a question's words, as the view shows them", () => {
+  it("mark each invisible character, tab and line break of its subject and heading, and a reply names the subject so marked: one naming the subject as the block wrote it is asked again", async () => {
+    const written = "ok\u202eevil"
+    const shown = "ok[U+202E]evil"
+    await withSession(
+      `<Asks id="asks" label="asks" subject="${written}" heading={"One\\ttwo"} message={"Line\\u200b one\\nline two"} />`,
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.ask("asks")).toEqual(asked(shown))
+          const question = (yield* rb.view("asks")).question
+          expect([question?.subject, question?.heading, question?.message]).toEqual([
+            shown,
+            "One[U+0009]two",
+            "Line[U+200B] one\nline two",
+          ])
+          expect(yield* rb.ask("asks", "go", written)).toEqual(asked(shown))
+          expect(rb.seen.size).toBe(0)
+          expect((yield* rb.ask("asks", "go", shown))._tag).toBe("Started")
+          expect((yield* rb.wait("asks")).block.status).toEqual(done)
+          expect(rb.seen.get("asks")?.answer).toEqual(Option.some("go"))
+        }),
+    )
+  })
 })
 
 describe("a question whose subject is past the limit", () => {
   const ASKS = (repeat: number, more = "") =>
     `<Asks id="asks" label="asks" subject="x" repeat={${repeat}}${more} />`
-  const tooLong = new TaskFailed({
-    message: `The block asked a question about a subject of 4,097 characters, more than the ${LIMITS.maxQuestionChars.toLocaleString("en-US")} a question's subject may have, so nothing of the block's ran. A subject is never cut, as an answer names it.`,
-  })
+  const tooLongOf = (length: string) =>
+    new TaskFailed({
+      message: `The block asked a question about a subject of ${length} characters, more than the ${LIMITS.maxQuestionChars.toLocaleString("en-US")} a question's subject may have, so nothing of the block's ran. A subject is never cut, as an answer names it.`,
+    })
+  const tooLong = tooLongOf("4,097")
 
   it("asks a question whose subject is at the limit, whole", async () => {
     await withSession(ASKS(LIMITS.maxQuestionChars), (rb) =>
@@ -704,6 +901,48 @@ describe("a question whose subject is past the limit", () => {
         expect(yield* questionsOf(rb, "asks")).toEqual([])
         expect(rb.seen.size).toBe(0)
       }),
+    )
+  })
+
+  it("waits for the person's approval of an agent's run first, with confirmAgentRuns on: nothing starts until then; denied, nothing ever does, and approved, the run fails so", async () => {
+    await withSession(
+      ASKS(5_000),
+      (rb) =>
+        Effect.gen(function* () {
+          /** Each status the block's view went through, in order. */
+          const statuses = Effect.map(rb.events, (events) =>
+            events.flatMap(({ event }) =>
+              event._tag === "BlockStatusChanged" && event.block === blockId("asks")
+                ? [event.status._tag]
+                : [],
+            ),
+          )
+          const before = yield* statuses
+          for (const approve of [false, true]) {
+            const awaiting = yield* asAgent(rb.ask("asks", "go"))
+            if (awaiting._tag !== "AwaitingApproval")
+              throw new Error(`Expected an approval: ${awaiting._tag}`)
+            // It says nothing of the answer: none is taken for this question.
+            expect((yield* rb.view("asks")).approval).toEqual({
+              approval: awaiting.approval,
+              block: blockId("asks"),
+              action: "run",
+            })
+            expect((yield* statuses).filter((status) => status === "Running")).toEqual([])
+            yield* rb.resolve(awaiting.approval, approve)
+          }
+          expect((yield* rb.wait("asks")).block.status).toEqual({
+            _tag: "Failed",
+            error: tooLongOf("5,000"),
+          })
+          // The denied request started nothing: the one run is the approved one.
+          expect((yield* statuses).slice(before.length).filter((s) => s === "Running")).toEqual([
+            "Running",
+          ])
+          expect(yield* questionsOf(rb, "asks")).toEqual([])
+          expect(rb.seen.size).toBe(0)
+        }),
+      { confirmAgentRuns: true },
     )
   })
 
