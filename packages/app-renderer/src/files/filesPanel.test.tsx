@@ -277,6 +277,19 @@ describe("the Files panel", () => {
     expect(card("long.txt").querySelector("pre")?.textContent).toBe(lines(3_000))
   })
 
+  it("keeps every card open at 25 files", async () => {
+    const many = Array.from({ length: 25 }, (_, i) =>
+      text(`f${String(i).padStart(2, "0")}.txt`, "x\n"),
+    )
+    await shown({ generated: { folder: FOLDER, files: many } })
+    await screen.findByTestId("code-file-f24.txt")
+    expect(
+      many.filter(
+        ({ path }) => screen.getByTestId(`code-file-${path}`).querySelector("pre") === null,
+      ),
+    ).toHaveLength(0)
+  })
+
   it("starts each card folded past 25 files, as today's, and opens the one picked in the tree", async () => {
     const many = Array.from({ length: 26 }, (_, i) =>
       text(`f${String(i).padStart(2, "0")}.txt`, "x\n"),
