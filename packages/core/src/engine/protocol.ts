@@ -240,8 +240,8 @@ export const LIMITS = {
   /** The least time between the starts of two reads of one block's view data: four a second at most. */
   viewDataEveryMillis: 250,
   /**
-   * How long one render of a template that a block shows may take, a
-   * preview's or a field's value's: one that takes longer is stopped.
+   * How long one render of a template that a block shows may take, a file
+   * it shows rendered or a field's value: one that takes longer is stopped.
    */
   previewTimeLimitMillis: 2_000,
   /**
@@ -585,7 +585,7 @@ export const FieldView = Schema.Struct({
    * entered in its place. Absent for a sensitive field, and for a typed
    * value that renders nothing. At most `LIMITS.maxValues` parts in all,
    * as a value holds no more: each is read, and may be rendered, on its
-   * own. A field's renders have one preview's time between them
+   * own. A field's renders have one render's time between them
    * (`previewTimeLimitMillis`) until a value or an output moves; a part
    * whose render that time ran out for is `Failed`, and the field's
    * `error` says so.
@@ -964,14 +964,22 @@ export const ViewDataView = Schema.Union([
   /** Its latest read gave more than `LIMITS.maxViewDataChars` characters of JSON, which the engine did not keep. */
   Schema.TaggedStruct("TooLarge", {}),
   /**
-   * Its latest read gave what its block's schema cannot encode as JSON, a
-   * fault in the block, which the engine did not keep.
+   * Its latest read died, or gave what its block's schema cannot encode as
+   * JSON: a fault in the block, of which the engine kept nothing.
    */
   Schema.TaggedStruct("Unencodable", {}),
   /** Its latest read took over `LIMITS.viewDataTimeLimitMillis`, and was stopped. */
   Schema.TaggedStruct("TookTooLong", {}),
 ])
 export type ViewDataView = typeof ViewDataView.Type
+
+/**
+ * `ViewDataView` with what a read gave (`Read`) decoded with its block's
+ * schema, `V`: what a block's view gets (blocks/viewMap.ts).
+ */
+export type ViewDataDecoded<V> =
+  | Exclude<ViewDataView, { readonly _tag: "Read" }>
+  | { readonly _tag: "Read"; readonly data: V }
 
 /**
  * What a block of each class may carry beside what every block does: a
