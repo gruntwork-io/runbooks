@@ -79,7 +79,11 @@ export const UNIT_TESTS = [
   "baseline/baseline.test.ts",
 ] as const
 
-/** The most lines a block may add outside its folder: its line in each of the registry's two files, the view map's only if it has a view. */
+/**
+ * The most lines a block may add outside its folder: its line in
+ * blocks/index.ts, and one more in blocks/views.ts if it has a view, or in
+ * blocks/inProcess.ts if it has an in-process provider (`REGISTRY_FILES`).
+ */
 export const REGISTRY_LINES = 2
 
 /**

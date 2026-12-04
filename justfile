@@ -166,8 +166,9 @@ gate-fixtures *folders: fetch-boilerplate fetch-plugins
     mise x bun -- bun baseline/gate/fixtures.ts {{folders}}
 
 # Count the lines each of the baseline gate's toy blocks adds outside its
-# folder (baseline/gate/toyBlock.ts). Exits 1 if one's are more than the
-# registry's two.
+# folder (baseline/gate/toyBlock.ts). Exits 1 if one's are more than two:
+# its line in blocks/index.ts, and one in blocks/views.ts or
+# blocks/inProcess.ts.
 gate-toy-block-count:
     mise x bun -- bun baseline/gate/toyBlock.ts count
 

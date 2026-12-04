@@ -13,7 +13,7 @@ import path from "node:path"
 import { Effect, Schema, Stream } from "effect"
 import * as blocks from "@runbooks/blocks"
 import { BlockId, defineTask, type OutputDecls } from "@runbooks/blocks-core/contract"
-import type { Entry, Registry } from "@runbooks/blocks-core/registry"
+import type { Registry } from "@runbooks/blocks-core/registry"
 import { appVersion } from "@runbooks/cli/appVersion"
 import { parseTestFile } from "@runbooks/cli/testFile"
 import { parseRunbook } from "@runbooks/core/document/parse"
@@ -234,8 +234,8 @@ describe("a toy's block, read from the registry with the toys in", () => {
   })
 
   it("takes its class and what it names from the registry's block, not from its patch", () => {
-    const form = { ...shout, class: "form", references: {} } as unknown as Entry
-    const asForm: Registry = { ...blocks, Shout: form }
+    // Inputs, a form that names no block, under Shout's name.
+    const asForm: Registry = { ...blocks, Shout: blocks.Inputs }
     expect(toyBlockIn(asForm, SHOUT, [fixtureOf(RUNBOOK, WAITS)])).toMatchObject({
       class: "form",
       namesABlock: false,
@@ -336,7 +336,7 @@ describe("the toy block gate", () => {
     ])
   })
 
-  it("lets a block add a line to each of the registry's two files, or one, and no more", () => {
+  it("lets a block add two lines outside its folder, its line in blocks/index.ts and one more, and no more", () => {
     const index = { file: "blocks/index.ts", added: 1 }
     const views = { file: "blocks/views.ts", added: 1 }
     expect(registryLines([index, views])).toEqual({ total: 2, fits: true })
@@ -458,7 +458,7 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
   })
 
-  /** A folder with the registry's two files as this tree has them, each changed by `edit`. */
+  /** A folder with the registry's files (`REGISTRY_FILES`) as this tree has them, each changed by `edit`. */
   function copyWith(edit: (file: string, text: string) => string): string {
     const root = mkdtempSync(path.join(tmpdir(), "toy-registry-"))
     roots.push(root)

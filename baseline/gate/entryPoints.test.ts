@@ -163,7 +163,7 @@ describe("bun baseline/gate/toyBlock.ts count", () => {
   }
 
   it(
-    "exits 0 for a block that adds a line to one of the registry's two files, or to each",
+    "exits 0 for a block that adds its line to blocks/index.ts, or that and one to blocks/views.ts",
     async () => {
       const [one, two] = await Promise.all([
         counted({ toy: { "blocks/index.ts": 1 } }),
