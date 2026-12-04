@@ -163,6 +163,15 @@ describe("FormView", () => {
     expect(screen.getByTestId("field-ProjectName").textContent).toBe("Project Name")
   })
 
+  it("shows a text field's placeholder in its empty box, and none where the field has none", () => {
+    lateEngine([
+      field("gitUrl", "string", { placeholder: "https://github.com/org/repo.git" }),
+      field("ref", "string"),
+    ]).page()
+    expect(box("Git URL").placeholder).toBe("https://github.com/org/repo.git")
+    expect(box("Ref").placeholder).toBe("")
+  })
+
   it("draws a multiline string as a box of several lines, and sends its line breaks", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([

@@ -838,6 +838,27 @@ describe("GitClone's form", () => {
     expect(view.status).toEqual({ _tag: "Idle" })
   })
 
+  it("shows today's examples in its empty boxes", async () => {
+    const placeholders = (source: string) =>
+      withSession(`<GitClone id="c" title="Clone" source="${source}" />`, (s) =>
+        s.client.GetBlock({ session: s.session, block: blockId("c") }),
+      ).then((view) =>
+        view.fields?.map((f) => [f.name, f.type === "string" ? f.placeholder : undefined]),
+      )
+    expect(await placeholders("clone")).toEqual([
+      ["source", undefined],
+      ["gitUrl", "https://github.com/org/repo.git"],
+      ["ref", "Defaults to default branch"],
+      ["repoPath", "e.g., modules/vpc"],
+      ["localPath", "Defaults to repo name"],
+      ["adoptCheckout", "/path/to/your/repo"],
+    ])
+    expect(await placeholders("local")).toEqual([
+      ["source", undefined],
+      ["localCheckout", "path/to/your/repo"],
+    ])
+  })
+
   it("starts on the local source with prefilledRepoDir, and asks only for the checkout", async () => {
     const view = await withSession(
       '<GitClone id="c" title="Use it" prefilledRepoDir="infra-live" />',
