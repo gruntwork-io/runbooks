@@ -246,6 +246,7 @@ const formOf = (p: GitCloneProps): FormSpec => ({
         values: SOURCES,
         labels: { clone: "Clone from remote", local: "Use local checkout" },
       },
+      tabs: { icons: { clone: "cloud", local: "folder-git-2" } },
       required: true,
       validations: [],
       sensitive: false,

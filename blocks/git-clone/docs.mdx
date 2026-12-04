@@ -35,7 +35,7 @@ Nothing runs before the user trusts the runbook and clicks **Clone**: opening a 
 
 The block's form has these fields. The `prefilled*` props set their starting values, and the user can change each one before clicking **Clone**, as an [AI agent](/commands/mcp/) can with `set_inputs`. A `prefilled*` prop can read the values of the forms `inputsId` names, as `prefilledUrl="https://github.com/acme/{{ .inputs.repo }}"` does: the field starts from the value it comes to.
 
-- **Source**: **Clone from remote**, or **Use local checkout**. See [Using a local checkout](#using-a-local-checkout).
+- **Source**: two tabs, **Clone from remote** and **Use local checkout**. See [Using a local checkout](#using-a-local-checkout).
 - **Git URL**: the repository to clone. Required.
 - In **Additional Settings**, folded until the user opens it, or open from the start when `prefilledRef`, `prefilledRepoPath` or `prefilledLocalPath` gives a value:
   - **Ref**: the branch or tag to clone. Empty: the repository's default branch.

@@ -56,6 +56,7 @@ import {
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { holdsEnteredPart, holdsLinkedDefault, TemplateValue } from "./templateValue.tsx"
+import { ICONS } from "./icons.ts"
 import { Markdown } from "./markdown.tsx"
 
 /** A form value: what a field holds, and what `SetValues` takes. */
@@ -554,6 +555,14 @@ function FormField({
     description === null || field.descriptionAsTip !== true ? null : (
       <FieldTip label={fieldLabel(field.name)}>{description}</FieldTip>
     )
+  // Today's tabs stand alone: no label, Reset or help over them; the tab list is named for the field.
+  if (field.type === "enum" && field.tabs !== undefined && !field.sensitive)
+    return (
+      <div className="form-field" data-testid={`field-${field.name}`}>
+        <TabsControl id={id} field={field} tabs={field.tabs} value={value} onChange={onChange} />
+        {field.error === undefined ? null : <p className="form-error">{field.error}</p>}
+      </div>
+    )
   const box = field.type === "bool" && !field.sensitive
   return (
     <div className="form-field" data-testid={`field-${field.name}`}>
@@ -878,6 +887,44 @@ function EnumControl({ id, field, value, onChange }: ControlProps<ViewOf<"enum">
         </option>
       ))}
     </select>
+  )
+}
+
+/**
+ * An enum drawn as today's tabs (GitClone's SourceSelect.tsx): a row over a
+ * rule, a tab per option with its icon and label, the chosen one
+ * underlined. A click sends its option; a read-only field's tabs are off.
+ */
+function TabsControl({
+  id,
+  field,
+  tabs,
+  value,
+  onChange,
+}: Pick<ControlProps<ViewOf<"enum">>, "id" | "field" | "value" | "onChange"> & {
+  readonly tabs: NonNullable<ViewOf<"enum">["tabs"]>
+}) {
+  const current = textOf(value)
+  return (
+    <div id={id} role="tablist" aria-label={fieldLabel(field.name)} className="form-tabs">
+      {(field.options ?? []).map((option) => {
+        const icon = Object.hasOwn(tabs.icons, option) ? tabs.icons[option] : undefined
+        const Icon = icon === undefined ? undefined : ICONS[icon]
+        return (
+          <button
+            key={option}
+            type="button"
+            role="tab"
+            aria-selected={option === current}
+            disabled={isReadOnly(field)}
+            onClick={() => onChange(option)}
+          >
+            {Icon === undefined ? null : <Icon aria-hidden="true" />}
+            {field.optionLabels?.[option] ?? option}
+          </button>
+        )
+      })}
+    </div>
   )
 }
 
