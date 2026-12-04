@@ -166,7 +166,9 @@ test.describe("the sample runbooks in the window", () => {
 
     // The repo Command's own form: once it has an org, the Command can run, and the CI preview renders it.
     const repo = block(page, "create-infrastructure-live-root-repo")
-    await expect(repo.getByText("Waiting for:")).toBeVisible()
+    // It names the empty field by its label, at its buttons.
+    await expect(repo.locator(".block-blockers")).toContainText("Waiting for input values:")
+    await expect(repo.locator(".block-blockers")).toContainText("GitHub Org Name in")
     await expect(repo.getByRole("textbox", { name: "GitHub Repo Name" })).toHaveValue(
       "infrastructure-live-root",
     )

@@ -963,7 +963,8 @@ function Blockers({
           block,
           reason: (
             <>
-              <code>{input}</code> in <BlockLink block={block} onPage={onPage} />
+              {/* By its label, as a form's own empty fields are: a map's key stays after it. */}
+              <code>{fieldLabel(input)}</code> in <BlockLink block={block} onPage={onPage} />
             </>
           ),
         })
