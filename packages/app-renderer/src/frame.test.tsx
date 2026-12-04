@@ -529,6 +529,10 @@ describe("a block's frame, as the engine has the block", () => {
     [{ _tag: "Done", outcome: "success" }, "Done"],
     [{ _tag: "Done", outcome: "warning" }, "Done, with warnings"],
     [
+      { _tag: "Done", outcome: "warning", exitCode: 2 },
+      "Done, with warnings: exit code 2 keeps the outputs, and the blocks after it can run.",
+    ],
+    [
       {
         _tag: "Failed",
         error: { _tag: "TaskFailed", message: "The script exited with code 3.", exitCode: 3 },
