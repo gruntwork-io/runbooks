@@ -40,7 +40,7 @@ Nothing runs before the user trusts the runbook and clicks the button: opening a
 
 ## The repository
 
-`repository` names the block whose repository the request is opened from, such as a GitClone. It is required: a `<GitPullRequest>` without it is a configuration error. The block can't run until that block is done.
+`repository` names the block whose repository the request is opened from, such as a GitClone. It is required: a `<GitPullRequest>` without it is a configuration error. The block can't run until that block is done, and if that block is done but made no repository, the run fails before it commits anything.
 
 The request is opened on the host of the repository's `origin` remote, for the owner and repository its URL names, such as `acme/infrastructure-live` or, on GitLab, `group/sub/infra`. A repository with no `origin` fails the run. On GitHub, so does an `origin` that names no GitHub owner and repository, before anything is committed: an owner's name holds only letters, digits, `-` and `_`, and a repository's only letters, digits, `.`, `-` and `_`, and is neither `.` nor `..`.
 
@@ -160,7 +160,7 @@ Every `<GitPullRequest>` needs `repository`: one without it is a configuration e
 | --- | --- | --- | --- | --- | --- |
 | `id` | `string` | Yes |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
 | `title` | `string` | Yes |  | Yes | The block's heading, which it must have: one without it, or with a blank one, is a configuration error. It can read inputs and outputs, as `{{ .inputs.name }}`. |
-| `repository` | `string` | Yes |  | No | ID of the block whose repository the request is opened from, such as a GitClone. A block without it is a configuration error. The block can't run until that block is done. |
+| `repository` | `string` | Yes |  | No | ID of the block whose repository the request is opened from, such as a GitClone. A block without it is a configuration error. The block can't run until that block is done, and if that block is done but made no repository, the block fails before it commits anything. |
 | `provider` | `"github" \| "gitlab"` | No |  | No | Where the request is opened: `"github"`, a pull request, or `"gitlab"`, a merge request. Without it, the provider of the login `gitAuthId` names, else the one whose token the block has: with both tokens, or neither, the run fails. GitHubPullRequest and GitLabMergeRequest lock it: setting it on one is a configuration error. |
 | `gitAuthId` | `string` | No |  | No | ID of a git credential block, such as a GitAuth, whose login's token the push and the API call use, in place of a token from the block's variables. A login of another provider than the request's, or for another host than `origin`'s, fails the run. The block can't run until that block is done. |
 | `prefilledPullRequestTitle` | `string` | No |  | No | The form's starting PR Title (MR Title on GitLab). A `\n` in it starts a new line. |

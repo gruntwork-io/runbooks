@@ -300,7 +300,8 @@ describe("a clone's target", () => {
     )
   })
 
-  it("fails a task that names a done block that made no repository, saying which, before anything of the task runs", async () => {
+  it("fails a task whose optional prop names a done block that made no repository, saying which, before anything of the task runs", async () => {
+    // Optional, the prop may name no block; one it names must give a repository.
     const runbook = [
       '<Hollow id="hollow" />',
       '<Touch id="read" label="read" root="repository" path="README.md" repository="hollow" />',
@@ -323,6 +324,48 @@ describe("a clone's target", () => {
             }),
           })
           expect(rb.seen.has("read")).toBe(false)
+        }),
+    )
+  })
+
+  it("fails a task whose required prop names a done block that made no repository, as an optional one does", async () => {
+    const seen: string[] = []
+    // Its run's input has the repository whatever it names, so the engine fails the run before it.
+    const Pull = defineTask({
+      name: "Pull",
+      since: "0.1.0",
+      class: "task",
+      props: Schema.Struct({ repository: BlockId }),
+      children: { kind: "none" },
+      references: { repository: "repository" },
+      runbookFiles: () => [],
+      provides: ["run"],
+      effects: [],
+      outputs: () => ({}),
+      run: (_p, input) =>
+        Stream.fromEffectDrain(Effect.sync(() => seen.push(input.repository.path))),
+      instruction: () => [],
+    })
+    await withRootsSession(
+      {
+        file: RUNBOOK,
+        workingFolders: "/work",
+        fileSystem: makeTestFileSystem({
+          [RUNBOOK]: '<Hollow id="hollow" />\n\n<Pull id="pull" repository="hollow" />',
+        }),
+        blocks: { Hollow, Pull },
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.run("hollow")).toEqual(done)
+          expect(yield* rb.run("pull")).toEqual({
+            _tag: "Failed",
+            error: new TaskFailed({
+              message:
+                "The block hollow, which this block names as its repository, made no repository, so nothing of this block's ran.",
+            }),
+          })
+          expect(seen).toEqual([])
         }),
     )
   })

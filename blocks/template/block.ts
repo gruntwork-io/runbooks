@@ -75,7 +75,7 @@ const TemplateProps = Schema.Struct({
   repository: Schema.optionalKey(
     BlockId.annotate({
       description:
-        'ID of a block that gives a repository, such as a GitClone, for `target="worktree"` to write into. Write it with `target="worktree"`, and only then: either without the other is a configuration error. The block can\'t run until that block is done.',
+        'ID of a block that gives a repository, such as a GitClone, for `target="worktree"` to write into. Write it with `target="worktree"`, and only then: either without the other is a configuration error. The block can\'t run until that block is done, and if that block is done but made no repository, Generate fails and writes nothing.',
     }),
   ),
 }).check(

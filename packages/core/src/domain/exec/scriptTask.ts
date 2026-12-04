@@ -111,7 +111,7 @@ export const scriptProps = {
   repository: Schema.optionalKey(
     BlockId.annotate({
       description:
-        "ID of a block that gives a repository, such as a GitClone. The script starts in that repository, and `$REPO_FILES` holds its path. The block can't run until that block is done.",
+        "ID of a block that gives a repository, such as a GitClone. The script starts in that repository, and `$REPO_FILES` holds its path. The block can't run until that block is done, and if that block is done but made no repository, the block fails without running its script.",
     }),
   ),
 }

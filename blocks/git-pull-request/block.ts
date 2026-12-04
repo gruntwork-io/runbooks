@@ -65,7 +65,7 @@ export const GitPullRequestProps = Schema.Struct({
    */
   repository: BlockId.annotate({
     description:
-      "ID of the block whose repository the request is opened from, such as a GitClone. A block without it is a configuration error. The block can't run until that block is done.",
+      "ID of the block whose repository the request is opened from, such as a GitClone. A block without it is a configuration error. The block can't run until that block is done, and if that block is done but made no repository, the block fails before it commits anything.",
   }).pipe(
     Schema.annotateKey({
       messageMissingKey:
