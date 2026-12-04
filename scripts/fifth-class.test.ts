@@ -55,6 +55,9 @@ const CHOICES = [
   ["packages/core/src/engine/protocol.ts", "carriedBy"],
   // What a test step may ask of a block: its fields' inputs, a repository's folder.
   ["packages/cli/src/testFile.ts", "asksOf"],
+  // Which props a block only shows, and which of its props hold markdown.
+  ["blocks/core/registry.ts", "shownPropsOf"],
+  ["blocks/core/registry.ts", "markdownPropsOf"],
 ] as const
 
 /** The edits that add the class `fifth`, each to the file it is in. */
@@ -72,18 +75,19 @@ const FIFTH_CLASS: ReadonlyArray<readonly [string, string, string]> = [
   ["blocks/core/registry.ts", "  DisplayBlock,\n", "  DisplayBlock,\n  FifthBlock,\n"],
   [
     "blocks/core/registry.ts",
-    "  | CredentialBlock<any, any>\n",
-    "  | CredentialBlock<any, any>\n  | FifthBlock<any>\n",
+    "  | CredentialBlock<any>\n",
+    "  | CredentialBlock<any>\n  | FifthBlock<any>\n",
   ],
 ]
 
 /**
  * The one error code the edits in `FIFTH_CLASS`, made right, leave in the
- * files they edit: registry.ts's readers that take every class but display
- * alike read `shown` or `cosmetic`, which the new class's block lacks
- * (TS2339). Any other error there is a wrong edit: a syntax error, an
- * unexported or misspelt name, a wrong type argument. Errors cascade, so a
- * wrong edit fails each choice too, and only this check catches it.
+ * files they edit outside a choice (`CHOICES`): registry.ts's
+ * `cosmeticPropsOf`, which takes every class but display alike, reads
+ * `cosmetic`, which the new class's block lacks (TS2339). Any other error
+ * there is a wrong edit: a syntax error, an unexported or misspelt name, a
+ * wrong type argument. Errors cascade, so a wrong edit fails each choice
+ * too, and only this check catches it.
  */
 const CHOICE_ERROR = "TS2339"
 
@@ -224,9 +228,20 @@ describe("a fifth class", () => {
         writeFileSync(path.join(dir, file), text.replace(from, to))
       }
       const errors = typeErrors(dir)
+      const choices = CHOICES.map(([file, name]) => ({
+        file,
+        name,
+        ...linesOf(readFileSync(path.join(dir, file), "utf8"), name),
+      }))
+      const inChoice = (error: CheckError) =>
+        choices.some(
+          ({ file, from, to }) => error.file === file && error.line >= from && error.line <= to,
+        )
       const edited = new Set(FIFTH_CLASS.map(([file]) => file))
       expect(
-        errors.filter(({ file, code }) => edited.has(file) && code !== CHOICE_ERROR),
+        errors.filter(
+          (error) => edited.has(error.file) && error.code !== CHOICE_ERROR && !inChoice(error),
+        ),
         "the edits that add a fifth class do not typecheck as written",
       ).toEqual([])
       const quiet = CLIENTS.filter((client) => !errors.some(({ file }) => file.startsWith(client)))
@@ -239,12 +254,11 @@ describe("a fifth class", () => {
           )
           .join("\n"),
       ).toEqual([])
-      const unseen = CHOICES.flatMap(([file, name]) => {
-        const { from, to } = linesOf(readFileSync(path.join(dir, file), "utf8"), name)
-        return errors.some((error) => error.file === file && error.line >= from && error.line <= to)
+      const unseen = choices.flatMap(({ file, name, from, to }) =>
+        errors.some((error) => error.file === file && error.line >= from && error.line <= to)
           ? []
-          : [`${file}: ${name}`]
-      })
+          : [`${file}: ${name}`],
+      )
       expect(
         unseen,
         unseen
