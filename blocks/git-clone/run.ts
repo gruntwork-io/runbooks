@@ -128,21 +128,32 @@ const failed = (message: string) => new TaskFailed({ message })
  * `bound` allows, naming the bound, or the path too long to measure under,
  * and what the person can do instead: clone less, with Repo Path, when
  * `repoPath` is none; or put a checkout in `folder` themselves and choose
- * Use existing, which takes the folder as it is, unmeasured. The folder is
- * the author's text: each control or invisible character in it is named by
- * its code point (`namedWord`).
+ * Use existing, which takes the folder as it is, unmeasured. When the
+ * folder could not be removed (`left` says so, where, and why), deleting it
+ * comes first. The folder is the author's text: each control or invisible
+ * character in it is named by its code point (`namedWord`).
  */
-const pastBound = (bound: CloneBound, folder: string, repoPath: string | undefined) => {
-  const useIt = `${namedWord(folder, MAX_SHELL_WORD)} yourself, then run the block again and choose Use existing, which uses the folder as it is.`
-  const instead =
-    repoPath === undefined
-      ? `To clone less, set Repo Path to the one folder you need. Or clone the repository into ${useIt}`
-      : `Clone the repository into ${useIt}`
+const pastBound = (
+  bound: CloneBound,
+  folder: string,
+  repoPath: string | undefined,
+  left: string | undefined,
+) => {
   const passed =
     bound.kind === "tooLong"
       ? `The clone holds ${tooLongText(bound.path, folder)}, a path longer than this system opens, so Runbooks can't measure what is under it.`
       : `The clone passed ${boundText(bound.kind)}, the most Runbooks takes for one clone.`
-  return failed(`${passed} ${instead}`)
+  const useExisting = "run the block again and choose Use existing, which uses the folder as it is."
+  if (left !== undefined) {
+    const yours = `clone the repository into it yourself, ${useExisting}`
+    return failed(
+      `${passed} ${left} Delete it, then ${repoPath === undefined ? `set Repo Path to the one folder you need, to clone less; or ${yours}` : yours}`,
+    )
+  }
+  const yours = `the repository into ${namedWord(folder, MAX_SHELL_WORD)} yourself, then ${useExisting}`
+  return failed(
+    `${passed} ${repoPath === undefined ? `To clone less, set Repo Path to the one folder you need. Or clone ${yours}` : `Clone ${yours}`}`,
+  )
 }
 
 /**
@@ -515,32 +526,46 @@ const removeUnlessSettled = (folder: string, working: string, settled: Ref.Ref<b
   )
 
 /**
- * Fails with `error`, a clone's failure, once `folder`, the folder the run
- * made, is deleted as `deleteCheckout` deletes it. The stream that failed
- * has released what it acquired by then, so its git has stopped. A folder
- * that can't be deleted is still there, in whole or in part, so the
- * message goes on to say so, where, and why, for the person to delete it.
- * The folder is the author's text, and the system's reason names paths in
- * it that the repository chose: each control or invisible character in
- * either is named by its code point (`namedWord`).
+ * Fails with a clone's failure, the bound it passed (`pastBound`) or
+ * another, once `folder`, the folder the run made, is deleted as
+ * `deleteCheckout` deletes it. The stream that failed has released what it
+ * acquired by then, so its git has stopped. A folder that can't be deleted
+ * is still there, in whole or in part, so the message says so, where, and
+ * why, and to delete it, before what the person can do instead of a clone
+ * past a bound. The folder is the author's text, and the system's reason
+ * names paths in it that the repository chose: each control or invisible
+ * character in either is named by its code point (`namedWord`).
  */
-const removedAfter = (error: TaskFailed, folder: string, working: string) =>
-  deleteCheckoutInside(folder, working).pipe(
-    Effect.catch((refused) => {
-      const why =
-        refused._tag === "PathTraversalError"
-          ? `it now leads out of ${working} through a symbolic link, or the links on its way can't be followed`
-          : refused._tag === "GitAsideError"
-            ? `its .git, which goes first, could not be moved aside: ${namedWord(errorMessage(refused.cause), MAX_SHELL_WORD)}`
-            : namedWord(errorMessage(refused.cause), MAX_SHELL_WORD)
+const removedAfter = (
+  failure: TaskFailed | CloneBound,
+  folder: string,
+  working: string,
+  repoPath: string | undefined,
+) =>
+  Effect.flatMap(
+    Effect.match(deleteCheckoutInside(folder, working), {
+      onSuccess: () => undefined,
+      onFailure: (refused) => {
+        const why =
+          refused._tag === "PathTraversalError"
+            ? `it now leads out of ${working} through a symbolic link, or the links on its way can't be followed`
+            : refused._tag === "GitAsideError"
+              ? `its .git, which goes first, could not be moved aside: ${namedWord(errorMessage(refused.cause), MAX_SHELL_WORD)}`
+              : namedWord(errorMessage(refused.cause), MAX_SHELL_WORD)
+        return `Runbooks could not remove ${namedWord(folder, MAX_SHELL_WORD)}, so it is still there, in whole or in part: ${why}.`
+      },
+    }),
+    (left) => {
+      if (!(failure instanceof TaskFailed))
+        return Effect.fail(pastBound(failure, folder, repoPath, left))
+      if (left === undefined) return Effect.fail(failure)
       return Effect.fail(
         new TaskFailed({
-          message: `${error.message} Runbooks could not remove ${namedWord(folder, MAX_SHELL_WORD)}, so it is still there, in whole or in part: ${why}. Delete it yourself.`,
-          ...(error.exitCode === undefined ? {} : { exitCode: error.exitCode }),
+          message: `${failure.message} ${left} Delete it yourself.`,
+          ...(failure.exitCode === undefined ? {} : { exitCode: failure.exitCode }),
         }),
       )
-    }),
-    Effect.andThen(Effect.fail(error)),
+    },
   )
 
 const clone = (
@@ -677,22 +702,22 @@ const clone = (
                 unsecret,
               ),
             )
-      const past = (bound: CloneBound) => pastBound(bound, folder, repoPath.success)
       // A clone from Git URL: whichever ends first, git, or a measure of the folder past a bound,
-      // which stops git. An adopted checkout's clone isn't measured: the person picked the
-      // checkout and can see its size, where a remote's is unknown until git has written it.
+      // which stops git and fails with the bound, for removedAfter to word. An adopted checkout's
+      // clone isn't measured: the person picked the checkout and can see its size, where a
+      // remote's is unknown until git has written it.
       const watched =
         adopted === undefined
           ? Stream.interruptWhen(
               Stream.concat(cloned, pointed),
-              Effect.flatMap(watchBounds(folder), (bound) => Effect.fail(past(bound))),
+              Effect.flatMap(watchBounds(folder), Effect.fail),
             )
           : Stream.concat(cloned, pointed)
       const done = Stream.unwrap(
         Effect.gen(function* () {
           // A clone from Git URL that ends between two measures is measured once more.
           const passed = adopted === undefined ? yield* passedBound(folder) : Option.none()
-          if (Option.isSome(passed)) return yield* past(passed.value)
+          if (Option.isSome(passed)) return yield* Effect.fail(passed.value)
           if (!(yield* hasCommits(folder, env))) return yield* yield* noCommits(folder, env)
           if (adopted !== undefined) {
             const lacking = yield* unwritten(folder, env)
@@ -723,7 +748,7 @@ const clone = (
           Effect.uninterruptible(
             Effect.andThen(
               Ref.set(settled, true),
-              removedAfter(error, folder, input.roots.working),
+              removedAfter(error, folder, input.roots.working, repoPath.success),
             ),
           ),
         ),
