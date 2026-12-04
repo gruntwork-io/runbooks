@@ -410,6 +410,15 @@ interface BlockBase<P> {
    */
   readonly runbookFilesFrom?: (p: P, texts: RunbookTexts) => ReadonlyArray<RunbookPath>
   /**
+   * Each setting in its YAML, or in a file it names, that does nothing
+   * where it is written, so the block reads its props without it, as a
+   * boilerplate.yml's `x-schema` on a string. The parser warns of each
+   * (`ignoredSetting`), as of a prop the block doesn't take, once the
+   * props decode and the files they name are read, with their texts. Like
+   * `runbookFiles`, it must not throw. Absent: none.
+   */
+  readonly ignoredSettings?: (p: P, texts: RunbookTexts) => ReadonlyArray<IgnoredSetting>
+  /**
    * What the files it names are, in `runbookFiles` or as scripts, in the
    * words of the error that says one doesn't exist: "script file",
    * "template directory". Today's app said "Script file not found", and a
@@ -441,6 +450,27 @@ export class PropError extends Schema.TaggedError<PropError>()("PropError", {
    */
   at: Schema.optionalKey(Schema.Struct({ file: Schema.String, line: Place, column: Place })),
 }) {}
+
+/**
+ * A setting a block ignores (`BlockBase.ignoredSettings`), and where it is:
+ * - `InChildren`: in the YAML inside the block, at `path` in its data.
+ *   `message` is a clause, which the parser words as it does an error
+ *   there: "The YAML in <Inputs> has a setting that does nothing: ...".
+ * - `InFile`: in a file `prop` names, at its line and column there, as a
+ *   `PropError`'s `at`. `message` is whole, and names the file.
+ */
+export type IgnoredSetting =
+  | {
+      readonly _tag: "InChildren"
+      readonly path: ReadonlyArray<PropertyKey>
+      readonly message: string
+    }
+  | {
+      readonly _tag: "InFile"
+      readonly prop: string
+      readonly at: NonNullable<PropError["at"]>
+      readonly message: string
+    }
 
 /**
  * Why a form's fields cannot be read: every problem found, each its own
@@ -1504,6 +1534,7 @@ type GetsNoServices<F extends BlockFunction> = [AskedServices] extends [Services
 export const BEFORE_TRUST = {
   runbookFiles: true,
   runbookFilesFrom: true,
+  ignoredSettings: true,
   outputs: true,
   fields: true,
   paths: true,

@@ -163,7 +163,11 @@ describe("a boilerplate config's form", () => {
     ])
     // A config with no variables, as a template's may be, is a form with no fields.
     for (const config of ["", "dependencies: []", "variables:", "variables: []"])
-      expect(read(config)).toEqual({ spec: { fields: [], sections: [] }, problems: [] })
+      expect(read(config)).toEqual({
+        spec: { fields: [], sections: [] },
+        problems: [],
+        warnings: [],
+      })
   })
 
   it("finds a config that isn't a map, variables that aren't a list, and a variable with no name", () => {
@@ -674,7 +678,7 @@ describe("a boilerplate file", () => {
 
   it("gives its form, or each problem at its line and column, quoting none of the file", () => {
     expect(readBoilerplateFile("t/boilerplate.yml", "variables:\n  - name: a\n")).toEqual(
-      Result.succeed({ fields: [plain("a")], sections: [] }),
+      Result.succeed({ spec: { fields: [plain("a")], sections: [] }, warnings: [] }),
     )
     const secret = "fake-secret-91ab"
     expect(
