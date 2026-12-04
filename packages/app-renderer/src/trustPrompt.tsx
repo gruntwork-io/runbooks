@@ -104,27 +104,34 @@ function joined(phrases: ReadonlyArray<string>): string {
 /** The files past those named: "and 1 more file", "and 2 more files". */
 const andMore = (count: number) => `and ${count} more ${count === 1 ? "file" : "files"}`
 
-/** What changed since the person chose to trust the runbook until it changed. */
+/**
+ * What changed since the person chose to trust the runbook until it
+ * changed: a status, which a screen reader announces as the prompt shows.
+ * Each path is drawn as the engine names it, marked and cut
+ * (`TrustChange.path`); two cut alike are listed by their place.
+ */
 function ChangedSince({ changes }: { readonly changes: TrustChanges }) {
   if (changes._tag === "Unnamed")
     return (
-      <p className="trust-since">
-        You chose to trust this runbook until it changed, and it has. Runbooks can't say which of
-        its files changed.
-      </p>
+      <div className="trust-since" role="status">
+        <p>
+          You chose to trust this runbook until it changed, and it has. Runbooks can't say which of
+          its files changed.
+        </p>
+      </div>
     )
   return (
-    <>
-      <p className="trust-since">You chose to trust this runbook until it changed, and it has:</p>
+    <div className="trust-since" role="status">
+      <p>You chose to trust this runbook until it changed, and it has:</p>
       <ul aria-label="What changed since you trusted it">
-        {changes.files.map(({ path, change }) => (
-          <li key={`${change} ${path}`}>
+        {changes.files.map(({ path, change }, place) => (
+          <li key={place}>
             <code>{path}</code> {change}
           </li>
         ))}
         {changes.more === 0 ? null : <li>{andMore(changes.more)}</li>}
       </ul>
-    </>
+    </div>
   )
 }
 

@@ -1,8 +1,9 @@
 /**
- * Forget trust in this runbook: asks the engine to forget that the person
- * trusts the shown session's runbook until it changes (`ForgetTrust`). The
- * palette lists it under Runbook, and the window runs it, only while the
- * shown session's trust is that choice (`TrustState.remembered`). The
+ * Forget trust in this runbook and its saved sessions: asks the engine to
+ * forget that the person trusts the shown session's runbook until it
+ * changes, and the trust each saved session of it keeps (`ForgetTrust`).
+ * The palette lists it under Runbook, and the window runs it, only while
+ * the shown session's trust is that choice (`TrustState.remembered`). The
  * session stays trusted while it is open; the next one asks.
  */
 import { Effect } from "effect"
@@ -26,7 +27,7 @@ export const trustCommands: CommandSource = ({ trust }) => {
       _tag: "Action",
       id: "forgetTrust",
       group: "Runbook",
-      label: "Forget trust in this runbook",
+      label: "Forget trust in this runbook and its saved sessions",
       icon: ShieldOff,
       keywords: ["trust until it changes", "remembered", "ask again"],
       unlisted: !remembered,

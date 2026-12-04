@@ -41,7 +41,7 @@ function showing(trust: Record<string, unknown>) {
   return { commands, listed, forgets: () => forgets }
 }
 
-describe("Forget trust in this runbook", () => {
+describe("Forget trust in this runbook and its saved sessions", () => {
   it("says, in its label, that it forgets the trust the runbook's saved sessions keep too", () => {
     const { commands } = showing({ trusted: true, remembered: true })
     const forget = commands.commands(commands.now()).find(({ id }) => id === "forgetTrust")
