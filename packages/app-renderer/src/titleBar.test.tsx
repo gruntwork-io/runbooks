@@ -197,6 +197,22 @@ describe("the title bar", () => {
     )
   })
 
+  it("marks a run of one character once, with its count, in the tooltip and the window's title, as the name draws it", async () => {
+    // Two tabs, then three zero-width spaces.
+    await barOf(
+      renaming(),
+      { name: "brave-badger" },
+      { document: { ...documentOf(), title: "a\t\tb\u200B\u200B\u200Bc" } },
+    )
+    const name = screen.getByTestId("runbook-name")
+    expect(Array.from(name.querySelectorAll("mark"), (mark) => mark.textContent)).toEqual([
+      "U+0009 ×2",
+      "U+200B ×3",
+    ])
+    expect(name.getAttribute("title")?.split("\n")[0]).toBe("a[U+0009 ×2]b[U+200B ×3]c")
+    expect(document.title).toBe("brave-badger - a[U+0009 ×2]b[U+200B ×3]c - Gruntwork Runbooks")
+  })
+
   it("names the runbook by its front matter's title, with its folder and path in the tooltip, as the session's runbook changes", async () => {
     const titled = (title: string) => ({ ...documentOf(), title })
     const { store } = await barOf(renaming(), {}, { document: titled("Deploy the VPC") })
