@@ -165,9 +165,10 @@ const FolderLevel = Schema.Union([
      * Each folder's name, sorted by UTF-16 code unit as today's app sorts
      * them, none whose name starts with `.`, and no symbolic link. At most
      * `MAX_FOLDERS_PER_LEVEL`, the first in that order, and fewer when the
-     * names before reach `MAX_LISTED_CHARS`. Each as it is on disk, since a
-     * path, the person's or an agent's, names the folder by it: a view
-     * marks each invisible character in one it draws (`markedOneLine`).
+     * names before reach `MAX_LISTED_CHARS`. Each as it is on disk, since
+     * the person's path names the folder by it: a view marks each invisible
+     * character in one it draws (`markedOneLine`), and an agent's tools mark
+     * each in one they give, so an agent can't name such a folder.
      */
     folders: Schema.Array(Schema.String).check(Schema.isMaxLength(MAX_FOLDERS_PER_LEVEL)),
     /** Present when the folder held more than `folders` lists. */

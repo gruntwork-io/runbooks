@@ -92,7 +92,7 @@ An [AI agent](/commands/mcp/) reads the folders the dropdowns list in `get_block
 - `{ "_tag": "Folders", "path": "production", "levels": [...] }`: the path the box held when the block listed them, and one level for each dropdown, the root's first. A level is `{ "_tag": "Listed", "folders": ["production", "staging"] }`, with `"truncated": true` when the folder holds more than it lists; `{ "_tag": "Unreadable", "message": "..." }`; or `{ "_tag": "Outside", "message": "..." }` for a folder whose real path leaves the runbook's folder, or the repository.
 - `{ "_tag": "NoRepository" }`: the block `gitCloneId` names hasn't made its repository yet.
 
-Each folder name is as it is on disk, so a path built from it names that folder. The dropdowns mark each character in a name that a reader doesn't see, such as one that reverses the text after it, by its code point, as `[U+202E]`, and so does a level's `message`.
+The dropdowns mark each character in a name that a reader doesn't see, such as one that reverses the text after it, by its code point, as `[U+202E]`, and so do a level's `message` and `get_block`'s names. So an agent can't pick a folder whose name holds one: the marked name, in a path, doesn't name that folder. Type such a path yourself, or rename the folder.
 
 ## What changed
 

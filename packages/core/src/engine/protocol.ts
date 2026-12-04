@@ -1888,8 +1888,11 @@ export type DocumentView = typeof DocumentView.Type
 // Results: expected outcomes, as closed unions
 // ---------------------------------------------------------------------------
 
+/** The runbook opened in a session (`OpenResult`): the session as it is now. */
+export const Opened = Schema.TaggedStruct("Opened", { session: SessionView })
+
 export const OpenResult = Schema.Union([
-  Schema.TaggedStruct("Opened", { session: SessionView }),
+  Opened,
   /**
    * The runbook has an error that refuses it (`RunbookErrorCode`): it does
    * not parse, would run code, uses a block this version lacks, or needs
@@ -2483,6 +2486,13 @@ const StartError = Schema.Union([UnknownSession, UnknownBlock, WrongClass, Forbi
 // Events
 // ---------------------------------------------------------------------------
 
+/**
+ * What a block shows changed, as a value or an output its text reads
+ * did: `shown` replaces its block's `SessionView.shown`. It names the
+ * block by its place, since a display block may have no id.
+ */
+export const ShownChanged = Schema.TaggedStruct("ShownChanged", { shown: ShownView })
+
 export const EngineEvent = Schema.Union([
   /** The session's trust, or the hash it is for, changed. */
   Schema.TaggedStruct("TrustChanged", { trust: TrustState }),
@@ -2557,12 +2567,7 @@ export const EngineEvent = Schema.Union([
   }),
   Schema.TaggedStruct("OutputsWithdrawn", { block: BlockId }),
   Schema.TaggedStruct("FieldsChanged", { block: BlockId, fields: Schema.Array(FieldView) }),
-  /**
-   * What a block shows changed, as a value or an output its text reads
-   * did: `shown` replaces its block's `SessionView.shown`. It names the
-   * block by its place, since a display block may have no id.
-   */
-  Schema.TaggedStruct("ShownChanged", { shown: ShownView }),
+  ShownChanged,
   /** What a run just touched. The block's view keeps the run's list. */
   Schema.TaggedStruct("FilesChanged", { block: BlockId, files: Schema.Array(FileChange) }),
   /** The block's `filesOnDisk` changed, came or went: its view has it. */

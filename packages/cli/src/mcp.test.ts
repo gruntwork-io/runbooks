@@ -54,6 +54,12 @@ const OUT_OF_MEMORY_FIXTURE = path.resolve(
   "../../../blocks/inputs/testdata/out-of-memory",
 )
 
+/** DirPicker's testdata: `target` picks a folder in the runbook's folder, which holds `production` and `staging`. */
+const PICKER_FIXTURE = path.resolve(
+  import.meta.dirname,
+  "../../../blocks/dir-picker/testdata/root-dir",
+)
+
 /** GitAuth's testdata whose `github` looks only in the APP_ variables, so no CLI runs. */
 const GIT_FIXTURE = path.resolve(import.meta.dirname, "../../../blocks/git-auth/testdata/prefixed")
 
@@ -388,6 +394,106 @@ describe("runbooks mcp, GitAuth", () => {
     expect(requests).toEqual(["CONNECT api.github.com:443 HTTP/1.1"])
     expect(credential).toMatchObject({ _tag: "SignedOut", lastError: { kind: "network" } })
   }, 60_000)
+})
+
+describe("runbooks mcp, a block's view data", () => {
+  /**
+   * `check` with `call`, which answers a tool's call with its text, over
+   * `runbooks mcp` on DirPicker's testdata, its folder holding a folder of
+   * each of `names` too, once `target`'s view data is read.
+   */
+  const withPicker = async (
+    names: ReadonlyArray<string>,
+    check: (
+      call: (name: string, args: Record<string, unknown>) => Promise<{ result: any; text: string }>,
+      session: string,
+    ) => Promise<void>,
+  ) => {
+    const at = path.join(folder.path, "picker")
+    cpSync(PICKER_FIXTURE, at, { recursive: true })
+    for (const name of names) mkdirSync(path.join(at, name))
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [MAIN, "mcp", "picker"],
+      env: ENV(),
+      cwd: folder.path,
+      stderr: "pipe",
+    })
+    const mcp = new Client({ name: "test", version: "0.0.0" })
+    await mcp.connect(transport)
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const answer = await mcp.callTool({ name, arguments: args })
+      expect(answer.isError ?? false).toBe(false)
+      const [content] = answer.content as ReadonlyArray<{ readonly text: string }>
+      return {
+        result: (answer.structuredContent as { result: any }).result,
+        text: content?.text ?? "",
+      }
+    }
+    try {
+      const [listed] = (await call("list_sessions", {})).result
+      const session: string = listed.session
+      for (let tries = 0; tries < 500; tries++) {
+        const { viewData } = (await call("get_block", { session, block: "target" })).result
+        if (viewData?._tag !== "Reading" && viewData !== undefined) break
+        await Bun.sleep(20)
+      }
+      await check(call, session)
+    } finally {
+      await mcp.close()
+    }
+  }
+
+  it("gives get_block each folder name with each character a reader doesn't see marked, and get_session and read_events the read's state only", async () => {
+    await withPicker(["a\u202eb", "c\u200bd", "e\u{E0041}f"], async (call, session) => {
+      const { viewData } = (await call("get_block", { session, block: "target" })).result
+      expect(viewData).toEqual({
+        _tag: "Read",
+        data: {
+          _tag: "Folders",
+          path: "",
+          levels: [
+            {
+              _tag: "Listed",
+              folders: ["a[U+202E]b", "c[U+200B]d", "e[U+E0041]f", "production", "staging"],
+            },
+          ],
+        },
+      })
+      const shown = (await call("get_session", { session })).result.shown
+      expect(shown.map((each: { viewData?: unknown }) => each.viewData)).toEqual([
+        { _tag: "Read" },
+        undefined,
+      ])
+      const { events } = (await call("read_events", { session, limit: 1000 })).result
+      const read = events.flatMap(({ event }: { event: any }) =>
+        event._tag === "ShownChanged" && event.shown.viewData?._tag === "Read"
+          ? [event.shown.viewData]
+          : [],
+      )
+      expect(read.length).toBeGreaterThan(0)
+      for (const each of read) expect(each).toEqual({ _tag: "Read" })
+    })
+  }, 30_000)
+
+  it("keeps get_session and read_events small beside a DirPicker of 900 folders with 200-character names, which get_block gives", async () => {
+    const names = Array.from(
+      { length: 900 },
+      (_, i) => `${String(i).padStart(3, "0")}${"n".repeat(197)}`,
+    )
+    await withPicker(names, async (call, session) => {
+      const block = await call("get_block", { session, block: "target" })
+      expect(block.result.viewData.data.levels[0].folders).toEqual([
+        ...names,
+        "production",
+        "staging",
+      ])
+      expect(block.text.length).toBeGreaterThan(900 * 200)
+      // Each carried the whole listing: 180,126 characters for get_session.
+      expect((await call("get_session", { session })).text.length).toBeLessThan(2_000)
+      expect((await call("read_events", { session, limit: 1000 })).text.length).toBeLessThan(20_000)
+    })
+  }, 30_000)
 })
 
 describe("runbooks mcp --app", () => {
