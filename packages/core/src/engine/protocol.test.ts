@@ -3579,4 +3579,24 @@ describe("a session's trust, which a person may keep until its runbook changes",
     })
     expect(() => Schema.decodeUnknownSync(payload)({ session, hash, remember: "yes" })).toThrow()
   })
+
+  it("says a launch, and each session on its runbook, is remote only with `remote: true`", () => {
+    const launch = Schema.Struct(LaunchRunbook.payloadSchema.fields)
+    const path = "/clones/c1/repo/runbook.mdx"
+    expect(Schema.decodeUnknownSync(launch, STRICT)({ path })).toEqual({ path })
+    expect(Schema.decodeUnknownSync(launch, STRICT)({ path, remote: true })).toEqual({
+      path,
+      remote: true,
+    })
+    expect(() => Schema.decodeUnknownSync(launch)({ path, remote: false })).toThrow()
+    const summary = { session, name: "demo", path, blocks: 0, openedBy: "person" }
+    expect(Schema.decodeUnknownSync(SessionSummary, STRICT)(summary)).toEqual<unknown>(summary)
+    expect(
+      Schema.decodeUnknownSync(SessionSummary, STRICT)({ ...summary, remote: true }),
+    ).toEqual<unknown>({
+      ...summary,
+      remote: true,
+    })
+    expect(() => Schema.decodeUnknownSync(SessionSummary)({ ...summary, remote: false })).toThrow()
+  })
 })

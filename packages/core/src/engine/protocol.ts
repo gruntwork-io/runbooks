@@ -1849,6 +1849,13 @@ export const SessionSummary = Schema.Struct({
   blocks: Schema.Int,
   /** Who sent the `OpenSession` that opened it, as its transport says (`Caller`). */
   openedBy: Origin,
+  /**
+   * Its runbook is a remote source's clone (`LaunchRunbook`'s `remote`),
+   * which the next open of that source clones into another folder: its
+   * trust can't be kept until it changes, so the window doesn't offer to,
+   * and the engine keeps none (`TrustSession`'s `remember`).
+   */
+  remote: Schema.optionalKey(Schema.Literal(true)),
 })
 export type SessionSummary = typeof SessionSummary.Type
 
@@ -3121,7 +3128,9 @@ export class GetDocument extends Rpc.make("GetDocument", {
  * runbook until it changes: each session that opens on its path while it
  * holds `hash` is trusted at once (`TrustState`'s `remembered`). Without
  * it, only this session is trusted. A database that refuses to remember
- * leaves the session trusted, its trust not `remembered`.
+ * leaves the session trusted, its trust not `remembered`, and so does a
+ * session on a remote runbook (`SessionSummary`'s `remote`), as its next
+ * open is of another clone.
  */
 export class TrustSession extends Rpc.make("TrustSession", {
   payload: { ...session, hash: ContentHash, remember: Schema.optionalKey(Schema.Boolean) },
@@ -3247,10 +3256,16 @@ export class DeleteSavedSession extends Rpc.make("DeleteSavedSession", {
  *   runbook opens as `OpenSession` opens it, in another session.
  *   `NothingToResume` when there is none to resume.
  * - `launchedFrom` is at most `LIMITS.maxLaunchFolderLength` characters.
+ * - `remote`: `path` is in a clone main made of a remote source (File >
+ *   Open from URL…, or a launch that names a URL), in a folder of its own
+ *   that main removes as it starts and quits. Each session the engine
+ *   opens on that runbook while it runs is remote (`SessionSummary`'s
+ *   `remote`). Without `path`, it is ignored.
  */
 export class LaunchRunbook extends Rpc.make("LaunchRunbook", {
   payload: {
     path: Schema.optionalKey(AbsolutePath),
+    remote: Schema.optionalKey(Schema.Literal(true)),
     launchedFrom: Schema.optionalKey(
       AbsolutePath.check(Schema.isMaxLength(LIMITS.maxLaunchFolderLength)),
     ),
