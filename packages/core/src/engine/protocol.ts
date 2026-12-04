@@ -670,17 +670,21 @@ export const NEVER_WAITING_CREDENTIAL_ACTIONS = [
  * those changes or the block can no longer start, once `CancelBlock` or
  * `ResetBlock` withdraws it, once agent access is turned off, and once the
  * session closes. A session saves none, so none is resumed.
+ *
+ * A task's run's (`RunApproval`) may say what the person approves beyond
+ * the run; a credential action's (`CredentialApproval`) is the action
+ * alone.
  */
-export const Approval = Schema.Struct({
+export const RunApproval = Schema.Struct({
   approval: ApprovalId,
   block: BlockId,
-  action: Schema.Literals(["run", ...APPROVED_CREDENTIAL_ACTIONS]),
+  action: Schema.Literal("run"),
   /**
    * For a run of a task that has a next run (`ShownView.nextRun`): the
    * version it was asked against. A change to the next run changes its
    * version and withdraws the approval, as a change to what it was asked
    * against does, so the person approves only what a window draws at this
-   * version, and the agent asks again. Absent for any other approval.
+   * version, and the agent asks again. Absent for a task with none.
    */
   nextRunVersion: Schema.optionalKey(NextRunVersion),
   /**
@@ -688,22 +692,20 @@ export const Approval = Schema.Struct({
    * (`RunBlock.answer`), in reply or sent ahead: the choice, and what it
    * does in its block's words (`Choice.does` in the block contract), so
    * the person approves that. A choice only a person gives is `Forbidden`
-   * to an agent, so no approval names one. Absent for any other approval.
+   * to an agent, so no approval names one. Absent for a run that answers
+   * nothing.
    */
   answer: Schema.optionalKey(Schema.Struct({ choice: Schema.String, does: Schema.String })),
-}).check(
-  Schema.makeFilter(
-    (approval: {
-      readonly action: string
-      readonly nextRunVersion?: string
-      readonly answer?: object
-    }) =>
-      (approval.nextRunVersion !== undefined || approval.answer !== undefined) &&
-      approval.action !== "run"
-        ? "Expected a next run's version, or an answer to the block's question, on a run's approval only."
-        : undefined,
-  ),
-)
+})
+
+/** A credential block's action that waits for the person (`Approval`). */
+export const CredentialApproval = Schema.Struct({
+  approval: ApprovalId,
+  block: BlockId,
+  action: Schema.Literals(APPROVED_CREDENTIAL_ACTIONS),
+})
+
+export const Approval = Schema.Union([RunApproval, CredentialApproval])
 export type Approval = typeof Approval.Type
 
 /** What a client may ask of a block now. The engine refuses anything else. */

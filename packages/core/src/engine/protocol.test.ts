@@ -115,6 +115,10 @@ import {
 
 const session = Schema.decodeUnknownSync(SessionId)("s1")
 const blockId = Schema.decodeUnknownSync(BlockId)
+
+/** A decode that refuses a key its schema doesn't name, as the MCP server decodes a call's arguments. */
+const STRICT = { onExcessProperty: "error" } as const
+
 const greet = Schema.decodeUnknownSync(BlockId)("greet")
 const config = Schema.decodeUnknownSync(BlockId)("config")
 const hash = Schema.decodeUnknownSync(ContentHash)(`sha256:${"a".repeat(64)}`)
@@ -2979,8 +2983,12 @@ describe("a task's next run, which a window draws before Run", () => {
     const sent = JSON.parse(JSON.stringify(Schema.encodeSync(json)(asked)))
     expect(sent).toEqual({ approval: "a1", block: "greet", action: "run", nextRunVersion: drawn })
     expect(Schema.decodeUnknownSync(json)(sent)).toEqual(asked)
-    expect(() => Schema.decodeUnknownSync(json)({ ...sent, action: "SignIn" })).toThrow(
-      /a run's approval only/,
+    // A credential action's approval has no key for one, so a strict decode refuses it.
+    type ActionApproval = Exclude<Approval, { readonly action: "run" }>
+    expectTypeOf<ActionApproval>().not.toBeNever()
+    expectTypeOf<"nextRunVersion" | "answer">().not.toExtend<keyof ActionApproval>()
+    expect(() => Schema.decodeUnknownSync(json, STRICT)({ ...sent, action: "SignIn" })).toThrow(
+      /Expected no excess property\n  at \["nextRunVersion"\]/,
     )
   })
 })
@@ -3110,8 +3118,8 @@ describe("a task's question, which it asks before its run", () => {
     }
     const approved = JSON.parse(JSON.stringify(Schema.encodeSync(json)(use)))
     expect(Schema.decodeUnknownSync(json)(approved)).toEqual(use)
-    expect(() => Schema.decodeUnknownSync(json)({ ...approved, action: "SignIn" })).toThrow(
-      /a run's approval only/,
+    expect(() => Schema.decodeUnknownSync(json, STRICT)({ ...approved, action: "SignIn" })).toThrow(
+      /Expected no excess property\n  at \["answer"\]/,
     )
     expect(() =>
       Schema.decodeUnknownSync(json)({ ...approved, answer: { choice: "use" } }),
