@@ -1023,6 +1023,25 @@ Other choices, not among the 18:
 | 2026-12-03 | Workforce-pool sign-ins' token URL: "Also allow a list of regional STS hosts" (`sts.<region>.rep.googleapis.com`) | runbooks-plugins #95, in v0.3.3, which #1783 pins |
 | 2026-12-03 | AzureAuth's `cloud` prop (main #1757, Azure Government): "Port it before the sync" | runbooks-plugins #94; #1783 (764143c37) |
 | 2026-12-03 | Updating to the rebuilt app is one-way, and running it beside today's app isn't supported: "we wont be supporting multiple versions of runbooks at the same time- upgrading is a one way path. just read old files to push to our settings.json". The rebuilt app imports today's theme, custom CA and agent access into its own settings.json and never writes today's files; its sessions are under `v1/` because it can't read today's sessions database, not so that a user can go back | #1795 (merged) |
+| 2026-12-04 | A runbook test answers any block's question with one `answer:` key, the same for every block that asks, not a key per block | #1844 |
+| 2026-12-04 | A view-data channel now, which wasn't the suggestion: a block reads its own view data after trust, and DirPicker's folders and TemplateInline's preview move onto it from members of their own | #1845 |
+| 2026-12-04 | Trust is per content, "trust until it changes": stored by path plus content hash, so a changed file asks again. Not built yet: it changes session trust, so it waited for #1830 | Follow-ups owed |
+| 2026-12-04 | A misconfigured block keeps the rebuild's message in its own frame | #1834 |
+| 2026-12-04 | Code cards keep the rebuild's dark background, with today's line numbers | #1834 |
+| 2026-12-04 | `env` values stay chips | #1834 |
+| 2026-12-04 | An exit code 2 is explained in the status line, not the log: the block is done with warnings, keeps its outputs, and the blocks after it can run | #1834 |
+| 2026-12-04 | A field's "required" shows only after the person acts, leaving the field or pressing the block's button, as today's. It narrows 2026-11-28's "an engine error shows at once"; agents and the CLI still get every error at once | #1834 |
+| 2026-12-04 | One View Source: the collapsible at the card's foot | #1834 |
+| 2026-12-04 | Reset shows only on a done or failed block, as quiet text, never while it runs | #1834 |
+| 2026-12-04 | The window's title is "<session> - <runbook> - Gruntwork Runbooks" | #1834 |
+| 2026-12-04 | The window's least width is 1024 pixels, and below that the window is unsupported: "we wont support below 1024" | #1834 |
+| 2026-12-04 | A click on the step count jumps to the next step not done | #1834 |
+| 2026-12-04 | The header names the runbook by its front matter's `title` when it sets one, with the folder in its tooltip; the suggestion was the folder alone | #1834 |
+| 2026-12-04 | react-syntax-highlighter ^16.1.2, with its types, is added for the Files cards' syntax colours, as today's app uses it (PrismLight, fixed languages, a dark style): the new dependency is approved | a PR on #1843's branch; Follow-ups owed |
+| 2026-12-04 | Light mode's muted grey stays at #1843's darker oklch(0.5), so muted words read at 4.5:1 or more on every tinted surface | #1843 |
+| 2026-12-04 | DirPicker lists folders only after trust | #1845 |
+| 2026-12-04 | The UI #1834 doesn't port stays as rows in this index and in #1834's description, with no GitHub issues, which were the suggestion | Follow-ups owed; #1834 |
+| 2026-12-04 | #479 merges: main's docs say that labelled and output-sourced options need Runbooks 0.31 | main (38ee659e3) |
 
 Choices of my own (not among the 18). The 85 built by 2026-11-27 went to the human, each with a suggestion, what it means and its impact, and the human accepted every suggestion (above); a choice the human hasn't answered stays as built. The rows below are this index's list; the choices it lacked are at the end.
 
