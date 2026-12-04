@@ -875,7 +875,12 @@ export const BlockSummary = Schema.Struct({
    * its press shows the fields' errors and asks nothing, as today's
    * Generate does. A hidden task keeps it, and shows no button.
    */
-  runNeedsInput: Schema.optionalKey(Schema.Literal(true)),
+  runNeedsInput: Schema.optionalKey(
+    Schema.Literal(true).annotate({
+      description:
+        "Present while the block's own fields, empty or invalid, are all that hold its run, or a form's submit. Its `actions` still lack `run`, and run_block is refused with NeedsInput, naming the fields, until they are filled.",
+    }),
+  ),
   /**
    * Present while the block is hidden: its `ShownView.hidden`, by its id,
    * so an agent or the test CLI reading one block knows it without the

@@ -114,6 +114,8 @@ The tools are the same in the app, through `runbooks mcp --app`, and without the
 | `read_events` | The session's events after a sequence, a page at a time. With none yet, it waits for the next. `NotSavedChanged`, `ReloadHeldChanged` and `Unwatched` say what `get_session`'s `notSaved`, `reloadHeld` and `unwatched` are now. |
 | `get_settings` | The app's settings, among them `confirmAgentRuns` and `instructionMode`. |
 
+A block in `get_session` and `get_block` has `runNeedsInput: true` while its own fields, empty or invalid, are all that hold its run: its `actions` still lack `run`, and `run_block` is refused with `NeedsInput`, naming the fields.
+
 No tool shows a sensitive value: a form field marked `sensitive`, a sensitive output, or a secret typed into a sign-in block shows as `Hidden`. A block's log is the script's output as the script printed it, so it holds any secret the script printed.
 
 Each line of a block's log, in `get_block`, `wait_for_block` and `read_events`'s `LogLines` events, has `stream`, `stdout` or `stderr`, its `text`, and `at`, when Runbooks took the line from the run or wrote it of the run, as an ISO 8601 date and time in UTC, such as `2026-12-04T15:30:00.123Z`. Every line has `at`.
