@@ -618,6 +618,11 @@
   .issues-details > button {
     @apply cursor-pointer underline underline-offset-2 hover:opacity-80;
   }
+  /* Each log line's time, before it, as today's (logs/logBody.tsx). */
+  [data-log-line][data-time]::before {
+    @apply mr-2 text-gray-400;
+    content: attr(data-time);
+  }
   /* While the run goes on, under its last line, as today's (logs/logBody.tsx). */
   .log-running {
     @apply block animate-pulse font-mono text-xs text-gray-400;
