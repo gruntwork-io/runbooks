@@ -44,7 +44,7 @@
  * says "(optional)", as today's GoogleAuth and AwsAuth forms do.
  */
 import { DateTime, Effect, Redacted } from "effect"
-import { AlertTriangle } from "lucide-react"
+import { AlertTriangle, Eye, EyeOff } from "lucide-react"
 import {
   createElement,
   type FormEvent,
@@ -633,20 +633,15 @@ function Field({
     )
   if (field.secret)
     return (
-      <div className="form-field">
-        {label}
-        <input
-          id={id}
-          name={field.name}
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={look?.placeholder}
-          aria-describedby={helpId}
-          onChange={(event) => keep(event.currentTarget.value)}
-        />
-        {help}
-      </div>
+      <SecretField
+        id={id}
+        field={field}
+        label={label}
+        help={help}
+        helpId={helpId}
+        look={look}
+        keep={keep}
+      />
     )
   return (
     <div className="form-field">
@@ -678,6 +673,57 @@ function Field({
           ))}
         </select>
       )}
+      {help}
+    </div>
+  )
+}
+
+/**
+ * A secret field: a password box, and today's eye button beside it, which
+ * shows what was typed while the person asks and hides it again. The box
+ * keeps what was typed; the page keeps nothing of it (`MethodForm`).
+ */
+function SecretField({
+  id,
+  field,
+  label,
+  help,
+  helpId,
+  look,
+  keep,
+}: {
+  readonly id: string
+  readonly field: Method["fields"][number]
+  readonly label: ReactNode
+  readonly help: ReactNode
+  readonly helpId: string | undefined
+  readonly look: NonNullable<Method["look"]>["fields"][string] | undefined
+  readonly keep: (text: string) => void
+}) {
+  const [shown, setShown] = useState(false)
+  const Icon = shown ? EyeOff : Eye
+  return (
+    <div className="form-field">
+      {label}
+      <div className="auth-secret">
+        <input
+          id={id}
+          name={field.name}
+          type={shown ? "text" : "password"}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={look?.placeholder}
+          aria-describedby={helpId}
+          onChange={(event) => keep(event.currentTarget.value)}
+        />
+        <button
+          type="button"
+          aria-label={`${shown ? "Hide" : "Show"} ${field.label}`}
+          onClick={() => setShown(!shown)}
+        >
+          <Icon aria-hidden="true" />
+        </button>
+      </div>
       {help}
     </div>
   )

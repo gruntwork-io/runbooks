@@ -211,7 +211,8 @@ const looksOf = (p: GitAuthProps): { readonly [method: string]: MethodLook } => 
   return {
     [METHODS.oauth]: {
       icon: "external-link",
-      description: "Sign in with GitHub in your browser, with a code the block shows you.",
+      description:
+        "Click the button below to sign in with GitHub. You'll be redirected to authorize this app.",
       submit: "Sign in with GitHub",
       help: detects ? [autoQuestion("github", pinned === "github" ? host : undefined)] : [],
     },

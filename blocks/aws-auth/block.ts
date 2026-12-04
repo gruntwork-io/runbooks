@@ -101,7 +101,7 @@ const LOOKS = {
   sso: {
     icon: "external-link",
     description:
-      "Sign in with AWS IAM Identity Center (formerly AWS SSO) in your browser, then choose an account and a role here.",
+      "Click the button below to open AWS IAM Identity Center (formerly AWS SSO) in your browser. After authenticating, you'll be redirected back here.",
     submit: "Sign in with SSO",
     fields: { ssoStartUrl: { placeholder: "https://my-org.awsapps.com/start" }, ...REGION_LOOK },
   },

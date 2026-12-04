@@ -219,7 +219,7 @@ describe("the common auth view", () => {
     ).toEqual(["dev", "prod"])
     await userEvent.setup().click(screen.getByRole("tab", { name: "Static Credentials" }))
     expect(screen.getByLabelText("Default Region (optional)")).toHaveProperty("value", "eu-west-1")
-    expect(screen.getByLabelText(/Secret Access Key/)).toHaveProperty("type", "password")
+    expect(screen.getByLabelText(/^Secret Access Key/)).toHaveProperty("type", "password")
     await userEvent.setup().click(screen.getByRole("tab", { name: "AWS SSO" }))
     expect(screen.getByText("AWS SSO can't be used: No browser.")).toBeDefined()
     expect(screen.queryByRole("button", { name: "Authenticate" })).toBeNull()
@@ -229,7 +229,7 @@ describe("the common auth view", () => {
     const sent = drawn({ _tag: "SignedOut", methods: METHODS, defaultMethod: "credentials" })
     const user = userEvent.setup()
     await user.type(screen.getByLabelText(/Access Key ID/), "AKIAEXAMPLE")
-    await user.type(screen.getByLabelText(/Secret Access Key/), "typed-secret-9c2e")
+    await user.type(screen.getByLabelText(/^Secret Access Key/), "typed-secret-9c2e")
     await click("Authenticate")
     const [request] = sent
     if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
@@ -247,7 +247,7 @@ describe("the common auth view", () => {
       secretAccessKey: "typed-secret-9c2e",
       defaultRegion: "eu-west-1",
     })
-    expect(screen.getByLabelText(/Secret Access Key/)).toHaveProperty("value", "")
+    expect(screen.getByLabelText(/^Secret Access Key/)).toHaveProperty("value", "")
     expect(document.body.innerHTML).not.toContain("typed-secret-9c2e")
   })
 
@@ -258,7 +258,7 @@ describe("the common auth view", () => {
     expect(button()).toHaveProperty("disabled", true)
     await user.type(screen.getByLabelText(/Access Key ID/), "AKIAEXAMPLE")
     expect(button()).toHaveProperty("disabled", true)
-    await user.type(screen.getByLabelText(/Secret Access Key/), "typed-secret-9c2e")
+    await user.type(screen.getByLabelText(/^Secret Access Key/), "typed-secret-9c2e")
     expect(button()).toHaveProperty("disabled", false)
     await user.clear(screen.getByLabelText(/Access Key ID/))
     expect(button()).toHaveProperty("disabled", true)
@@ -392,7 +392,7 @@ describe("the common auth view", () => {
     lived({ _tag: "SignedOut", methods: [keys] })
     const key = screen.getByLabelText(/Access Key ID/)
     expect(key.getAttribute("placeholder")).toBe("AKIAIOSFODNN7EXAMPLE")
-    expect(screen.getByLabelText(/Secret Access Key/).getAttribute("placeholder")).toBe(
+    expect(screen.getByLabelText(/^Secret Access Key/).getAttribute("placeholder")).toBe(
       "wJalrEXAMPLEKEY",
     )
     expect(key.getAttribute("aria-describedby")).toBeNull()
@@ -437,7 +437,7 @@ describe("the common auth view", () => {
   it("shows a secret field's text while the person asks, with today's eye button beside it, which sends nothing", async () => {
     const user = userEvent.setup()
     const block = lived({ _tag: "SignedOut", methods: [CREDENTIALS] })
-    const secret = screen.getByLabelText(/Secret Access Key/) as HTMLInputElement
+    const secret = screen.getByLabelText(/^Secret Access Key/) as HTMLInputElement
     await user.type(secret, "typed-secret-9c2e")
     expect(secret.type).toBe("password")
     await user.click(screen.getByRole("button", { name: "Show Secret Access Key" }))
@@ -572,7 +572,7 @@ describe("the common auth view", () => {
     const sent = drawn({ _tag: "SignedOut", methods: METHODS, defaultMethod: "credentials" })
     const user = userEvent.setup()
     await user.type(screen.getByLabelText(/Access Key ID/), "AKIAEXAMPLE")
-    await user.type(screen.getByLabelText(/Secret Access Key/), "typed-secret-9c2e")
+    await user.type(screen.getByLabelText(/^Secret Access Key/), "typed-secret-9c2e")
     await user.clear(screen.getByLabelText("Default Region (optional)"))
     await click("Authenticate")
     const [request] = sent
@@ -1037,7 +1037,7 @@ describe("the common auth view, signed out again", () => {
     const block = lived(SIGNED_OUT)
     const user = userEvent.setup()
     await user.type(screen.getByLabelText(/Access Key ID/), "AKIAEXAMPLE")
-    await user.type(screen.getByLabelText(/Secret Access Key/), "typed-secret-9c2e")
+    await user.type(screen.getByLabelText(/^Secret Access Key/), "typed-secret-9c2e")
     await user.click(screen.getByRole("tab", { name: "AWS SSO" }))
     await user.clear(screen.getByLabelText(/SSO Start URL/))
     await user.type(screen.getByLabelText(/SSO Start URL/), TYPED)
@@ -1052,7 +1052,7 @@ describe("the common auth view, signed out again", () => {
     expect(screen.getByLabelText(/SSO Start URL/)).toHaveProperty("value", TYPED)
     await userEvent.setup().click(screen.getByRole("tab", { name: "Static Credentials" }))
     expect(screen.getByLabelText(/Access Key ID/)).toHaveProperty("value", "AKIAEXAMPLE")
-    expect(screen.getByLabelText(/Secret Access Key/)).toHaveProperty("value", "")
+    expect(screen.getByLabelText(/^Secret Access Key/)).toHaveProperty("value", "")
     expect(document.body.innerHTML).not.toContain("typed-secret-9c2e")
   }
 

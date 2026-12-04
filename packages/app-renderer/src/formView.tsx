@@ -990,7 +990,12 @@ function TabsControl({
 }) {
   const current = textOf(value)
   return (
-    <div id={id} role="tablist" aria-label={fieldLabel(field.name)} className="form-tabs">
+    <div
+      id={id}
+      role="tablist"
+      aria-label={tabs.label ?? fieldLabel(field.name)}
+      className="form-tabs"
+    >
       {(field.options ?? []).map((option) => {
         const icon = Object.hasOwn(tabs.icons, option) ? tabs.icons[option] : undefined
         const Icon = icon === undefined ? undefined : ICONS[icon]

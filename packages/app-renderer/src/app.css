@@ -1047,6 +1047,19 @@
   .block .auth-lead {
     @apply m-0 text-sm text-muted-foreground;
   }
+  /* A secret field's box, its eye button inside its right edge, as today's CredentialsForm and PatForm. */
+  .auth-secret {
+    @apply relative;
+  }
+  .auth-secret > input {
+    @apply w-full pr-10;
+  }
+  .auth-secret > button {
+    @apply absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground;
+  }
+  .auth-secret > button > svg {
+    @apply size-4;
+  }
   /* A field's line of help, as today's PatForm draws the instance URL's. */
   .block .auth-field-help {
     @apply m-0 text-xs text-muted-foreground;

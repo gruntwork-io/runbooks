@@ -257,11 +257,15 @@ export type IconName = typeof IconName.Type
 
 /**
  * An enum drawn as tabs, one per option, the chosen one underlined, as
- * GitClone's Source is: each option's icon, by value, where it has one.
- * Absent: a drop-down.
+ * GitClone's Source is: each option's icon, by value, where it has one,
+ * and the name a screen reader gives the tabs, the field's label where it
+ * has none. Absent: a drop-down.
  */
 export const Tabs = Schema.optionalKey(
-  Schema.Struct({ icons: Schema.Record(Schema.String, IconName) }),
+  Schema.Struct({
+    icons: Schema.Record(Schema.String, IconName),
+    label: Schema.optionalKey(Schema.NonEmptyString),
+  }),
 )
 
 /** What every field has, whatever its type. */
