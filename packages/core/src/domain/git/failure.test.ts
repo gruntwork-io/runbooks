@@ -71,6 +71,21 @@ const SAID: ReadonlyArray<readonly [source: string, stderr: string, kind: GitFai
     "unreachable",
   ],
   [
+    "curl's message for a proxy name that doesn't resolve (lib/strerror.c, CURLE_COULDNT_RESOLVE_PROXY), as git quotes it",
+    "fatal: unable to access 'https://github.com/o/r/': Could not resolve proxy: proxy.corp.invalid",
+    "unreachable",
+  ],
+  [
+    "curl's connect timeout (lib/connect.c), as git quotes it",
+    "fatal: unable to access 'https://github.com/o/r/': Connection timed out after 300000 milliseconds",
+    "unreachable",
+  ],
+  [
+    "curl's resolve timeout (lib/asyn-thread.c), as git quotes it",
+    "fatal: unable to access 'https://github.com/o/r/': Resolving timed out after 300000 milliseconds",
+    "unreachable",
+  ],
+  [
     "golang, a DNS failure for a repository named with 401",
     "fatal: unable to access 'https://github.com/acme/svc-4013.git/': Could not resolve host: github.com",
     "unreachable",
@@ -88,6 +103,11 @@ const SAID: ReadonlyArray<readonly [source: string, stderr: string, kind: GitFai
   [
     "git 2.54, ls-remote of a GitHub repository with no credentials",
     "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+    "authenticationRefused",
+  ],
+  [
+    "git 2.54, ls-remote http://u@127.0.0.1:<port>/o/r, answered 401",
+    "fatal: could not read Password for 'http://u@127.0.0.1:58932': terminal prompts disabled",
     "authenticationRefused",
   ],
   [
@@ -164,6 +184,11 @@ const SAID: ReadonlyArray<readonly [source: string, stderr: string, kind: GitFai
     "objectsMissing",
   ],
   [
+    "git's fetch-pack.c when index-pack fails, as remoteRunbook.test.ts feeds it",
+    "fatal: index-pack failed",
+    "objectsMissing",
+  ],
+  [
     "git before 2.34's parse-options, add --sparse",
     "error: unknown option `sparse'",
     "sparseUnsupported",
@@ -193,7 +218,7 @@ const ECHOED: ReadonlyArray<
   [
     "the folder of a checkout another user owns",
     (echoed) =>
-      `fatal: detected dubious ownership in repository at '/srv/${echoed}/w'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory '/srv/${echoed}/w'`,
+      `fatal: detected dubious ownership in repository at '/srv/${echoed}/w'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory /srv/${echoed}/w`,
     "dubiousOwnership",
   ],
   [
@@ -206,6 +231,17 @@ const ECHOED: ReadonlyArray<
     (echoed) =>
       `remote: no\nfatal: repository 'https://git.example.com/${echoed}/r.git/' not found`,
     "repositoryNotFound",
+  ],
+  [
+    "the URL of a host that answered 500 (git 2.54)",
+    (echoed) =>
+      `remote: no\nfatal: unable to access 'https://git.example.com/${echoed}/r/': The requested URL returned error: 500`,
+    "other",
+  ],
+  [
+    "a branch to switch to that isn't there, which ends git's line (git 2.54 switch)",
+    (echoed) => `fatal: invalid reference: ${echoed}`,
+    "other",
   ],
   [
     "a branch the remote doesn't have",

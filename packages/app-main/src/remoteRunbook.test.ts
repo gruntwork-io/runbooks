@@ -72,7 +72,7 @@ describe("the host in the command an auth hint names", () => {
       host: parsed.host,
       owner: parsed.owner ?? "",
       repo: parsed.repo ?? "",
-      stderr: "fatal: Authentication failed",
+      stderr: "fatal: Authentication failed for 'https://git.example.com/o/r.git/'",
       ...opts,
     }).hint
   }
@@ -180,7 +180,7 @@ describe("classifyCloneError (golang parity)", () => {
       host: "github.com",
       owner: "org",
       repo: "repo",
-      stderr: "fatal: Authentication failed",
+      stderr: "fatal: Authentication failed for 'https://git.example.com/o/r.git/'",
       hadToken: true,
     })
     expect(result.hint).toBe(
@@ -193,7 +193,7 @@ describe("classifyCloneError (golang parity)", () => {
       host: "gitlab.com",
       owner: "group",
       repo: "proj",
-      stderr: "fatal: Authentication failed",
+      stderr: "fatal: Authentication failed for 'https://git.example.com/o/r.git/'",
       hadToken: false,
     })
     expect(result.hint).toBe(
@@ -206,7 +206,7 @@ describe("classifyCloneError (golang parity)", () => {
       host: "gitlab.corp.example",
       owner: "group",
       repo: "proj",
-      stderr: "fatal: Authentication failed",
+      stderr: "fatal: Authentication failed for 'https://git.example.com/o/r.git/'",
       hadToken: false,
     })
     expect(result.hint).toBe(
@@ -219,7 +219,7 @@ describe("classifyCloneError (golang parity)", () => {
       host: "bitbucket.org",
       owner: "o",
       repo: "r",
-      stderr: "fatal: Authentication failed",
+      stderr: "fatal: Authentication failed for 'https://git.example.com/o/r.git/'",
       hadToken: false,
     })
     expect(result.hint).toBe(
@@ -313,7 +313,7 @@ describe("classifyCloneError (golang parity)", () => {
       owner: "o",
       repo: "r",
       stderr:
-        "fatal: unable to access 'https://github.com/o/r': Failed to connect to host: Connection refused",
+        "fatal: unable to access 'https://github.com/o/r': Failed to connect to github.com port 443: Connection refused",
       hadToken: false,
     })
     expect(result.kind).toBe("network")
@@ -378,7 +378,7 @@ describe("authHintForHost: GitHub enterprise hosts", () => {
 })
 
 describe("classifyCloneError: threads provider", () => {
-  const authFail = "fatal: Authentication failed"
+  const authFail = "fatal: Authentication failed for 'https://git.example.com/o/r.git/'"
 
   it("GHES with provider github, no token → GitHub enterprise hint", () => {
     const result = classifyCloneError({
@@ -526,7 +526,7 @@ describe("classifyCloneError: SSH and owner-less sources", () => {
       host: "git.corp.net",
       owner: "",
       repo: "infra",
-      stderr: "fatal: Authentication failed",
+      stderr: "fatal: Authentication failed for 'https://git.example.com/o/r.git/'",
       hadToken: false,
     })
     expect(result.hint).toBe(
