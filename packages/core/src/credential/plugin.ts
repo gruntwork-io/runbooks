@@ -46,6 +46,7 @@ import {
 } from "../plugin/transport.ts"
 import { errorMessage } from "../errors/message.ts"
 import { FileSystem } from "../services/FileSystem.ts"
+import { bugInRunbooks } from "../errors/bug.ts"
 import { quoteLines } from "../services/ProcessSpawner.ts"
 import {
   type Constraints,
@@ -527,7 +528,7 @@ export const openPluginProvider = (
     return {
       describe: Effect.flatMap(ensure, () =>
         described === undefined
-          ? Effect.die(new Error("a started session has described itself"))
+          ? bugInRunbooks("a started session had not described itself")
           : Effect.succeed(described),
       ),
 

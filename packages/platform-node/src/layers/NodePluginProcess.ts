@@ -77,6 +77,7 @@ import {
   type StreamItem,
   type StreamMethod,
 } from "@runbooks/core/plugin/transport"
+import { bugInRunbooks } from "@runbooks/core/errors/bug"
 
 /**
  * Notifications a stream holds before its reader takes them. When it is
@@ -294,7 +295,7 @@ const start = <K extends string, P, C>(
     const limitOf = (method: string): Effect.Effect<number> => {
       const limit = Object.hasOwn(limits, method) ? limits[method] : undefined
       return limit === undefined
-        ? Effect.die(new Error(`${method} is not a method of the ${protocol.kind} protocol`))
+        ? bugInRunbooks(`${method} is not a method of the ${protocol.kind} protocol`)
         : Effect.succeed(limit)
     }
     const exited = yield* Deferred.make<ChildExit>()
@@ -518,9 +519,7 @@ const start = <K extends string, P, C>(
       Schema.encodeUnknownEffect(method.params)(params).pipe(
         // The params are typed: one that fails its own schema is a bug here,
         // and the schema's message could quote a secret field.
-        Effect.catch(() =>
-          Effect.die(new Error(`the params of ${method.name} do not match their schema`)),
-        ),
+        Effect.catch(() => bugInRunbooks(`the params of ${method.name} do not match their schema`)),
       )
 
     /** A call whose result is decoded by `decode`. */
@@ -674,8 +673,8 @@ const start = <K extends string, P, C>(
     }
     const params = yield* encode(protocol.configure, configure(fields))
     if (!isConfigureParams(params))
-      return yield* Effect.die(
-        new Error(`the ${protocol.kind} protocol's configure params drop the owner's fields`),
+      return yield* bugInRunbooks(
+        `the ${protocol.kind} protocol's configure params drop the owner's fields`,
       )
     const configured = yield* request(
       protocol.configure.name,

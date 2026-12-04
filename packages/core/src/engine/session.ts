@@ -109,6 +109,7 @@ import { CredentialAction, statusOf as credentialStatus } from "../credential/li
 import type { CredentialState } from "../credential/lifecycle.ts"
 import type { CredentialEnv } from "../credential/provider.ts"
 import { ConfigError, ConfigWarning } from "../document/configError.ts"
+import { bugInRunbooks } from "../errors/bug.ts"
 import type { SessionDatabaseError } from "../errors/index.ts"
 import {
   type BlockNode,
@@ -5089,7 +5090,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       // checks that it still is when the run reads it.
       return state?._tag === "Done"
         ? Effect.succeed(taskSource(block, state.env))
-        : Effect.die(new Error(`The envFrom source ${block} was not done when a run started.`))
+        : bugInRunbooks(`the envFrom source ${block} was not done when a run started`)
     })
 
   /**
@@ -5314,7 +5315,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       // `notReady` refuses an untrusted session's block, so this holds the runner.
       if (trust._tag === "Untrusted")
-        return yield* Effect.die(new Error("A block was ready in an untrusted session."))
+        return yield* bugInRunbooks("a block was ready in an untrusted session")
       const { runner } = trust
       const previous = runAt(slot.index)
       const at: RunRoots = { roots, repository: repositoryFor(slot) }
@@ -5872,10 +5873,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     // this text parsed before. A file a block names stops that block alone (`badFile`).
     return next._tag === "Parsed"
       ? Effect.succeed(next)
-      : Effect.die(
-          new Error(
-            `This is a bug in Runbooks, not in the runbook: the runbook parsed, but not with the files the session holds or a block showed on disk (${next.errors[0].message}).`,
-          ),
+      : bugInRunbooks(
+          `the runbook parsed, but not with the files the session holds or a block showed on disk (${next.errors[0].message})`,
         )
   }
 
@@ -6382,7 +6381,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                   return
                 case "act":
                   if (trust._tag === "Untrusted")
-                    return yield* Effect.die(new Error("An approval held in an untrusted session."))
+                    return yield* bugInRunbooks("an approval held in an untrusted session")
                   // Only an agent's action waits for approval (`asksApproval`).
                   yield* credentials.act(
                     slot.index,

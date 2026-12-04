@@ -143,6 +143,7 @@ import { redactSecrets, secretValues } from "../domain/vcs/redact.ts"
 import { markedInvisible } from "../document/invisible.ts"
 import { markdownTree } from "../document/markdown.ts"
 import type { TreeNode } from "../document/tree.ts"
+import { bugInRunbooks } from "../errors/bug.ts"
 import { type Held, hold, redacted } from "./held.ts"
 import type { ActResult, EngineEvent, Origin } from "./protocol.ts"
 
@@ -1691,7 +1692,7 @@ export function makeCredentials(
       const choosing = credential.choosing
       yield* stop(credential)
       if (Option.isNone(choosing))
-        return yield* Effect.die(new Error("A block was choosing a target for nothing."))
+        return yield* bugInRunbooks("a block was choosing a target for nothing")
       const next = choosing.value
       switch (next._tag) {
         case "SignIn":
@@ -1701,9 +1702,7 @@ export function makeCredentials(
         case "Accept": {
           const { identity } = state
           if (identity === undefined)
-            return yield* Effect.die(
-              new Error("A block chose a target after sign-in with no identity."),
-            )
+            return yield* bugInRunbooks("a block chose a target after sign-in with no identity")
           yield* start(credential, () => accept(credential, opened, identity, next.source, chosen))
           return accepted
         }
@@ -1929,8 +1928,8 @@ export function makeCredentials(
         // `refusalOf` takes no other action in a block with no state. Every state but
         // Unavailable was reached with the provider open, and Unavailable takes CheckAgain alone.
         if (state === undefined || Option.isNone(opened))
-          return yield* Effect.die(
-            new Error(`${credential.slot.id} has no provider in ${state?._tag ?? "no state"}.`),
+          return yield* bugInRunbooks(
+            `${credential.slot.id} has no provider in ${state?._tag ?? "no state"}`,
           )
         const provider = opened.value
         switch (action._tag) {
@@ -1998,8 +1997,8 @@ export function makeCredentials(
             yield* signOut(credential, provider, undefined)
             return accepted
         }
-        return yield* Effect.die(
-          new Error(`${state._tag} took ${action._tag}, which TAKEN_IN does not list.`),
+        return yield* bugInRunbooks(
+          `${state._tag} took ${action._tag}, which TAKEN_IN does not list`,
         )
       }),
 
