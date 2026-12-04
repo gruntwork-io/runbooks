@@ -649,11 +649,13 @@ export const MAX_CHOICE_KEY_CHARS = 64
  * and what the run is told (`TaskInput.answer`). Each is one of two kinds:
  *
  * - `personOnly`: only a person gives it. An agent's answer that names it
- *   is Forbidden (`personOnlyChoice`), a reply or sent ahead.
+ *   is Forbidden (`personOnlyChoice`), a reply or sent ahead. Only this
+ *   kind may be `destructive`.
  * - Any other says what it does (`does`), in words that hold before any
  *   question is asked: the person approves an agent's run that names it,
  *   sent ahead or in reply, with these words (the protocol's
- *   `Approval.answer`).
+ *   `Approval.answer`). It is never `destructive`: a choice that destroys
+ *   something is the person's alone.
  */
 export type Choice<C extends string> =
   | {
@@ -668,7 +670,7 @@ export type Choice<C extends string> =
       readonly label: string
       readonly personOnly?: never
       readonly does: string
-      readonly destructive?: true
+      readonly destructive?: never
     }
 
 /**

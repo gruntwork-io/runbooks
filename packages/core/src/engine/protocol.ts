@@ -742,8 +742,9 @@ const ChoiceKey = Schema.String.check(
 /**
  * One answer a block's question offers (`Choice` in the block contract), in
  * its words: a button, drawn red when `destructive`. An answer names its
- * `key` (`Answer.choice`). Either only the person gives it, or it says what
- * it does, the words an agent's run that names it is approved with.
+ * `key` (`Answer.choice`). Either only the person gives it, and only such
+ * a choice may be destructive, or it says what it does, the words an
+ * agent's run that names it is approved with.
  */
 export const ChoiceView = Schema.Union([
   Schema.Struct({
@@ -756,9 +757,8 @@ export const ChoiceView = Schema.Union([
   Schema.Struct({
     key: ChoiceKey,
     label: Schema.String,
-    /** What it does, in its block's words, whatever the question is about. */
+    /** What it does, in its block's words, whatever the question is about. Never destructive. */
     does: Schema.String,
-    destructive: Schema.optionalKey(Schema.Literal(true)),
   }),
 ]).annotate({ identifier: "ChoiceView" })
 export type ChoiceView = typeof ChoiceView.Type

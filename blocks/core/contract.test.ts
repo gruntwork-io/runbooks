@@ -585,6 +585,19 @@ describe("what the compiler rejects", () => {
     expectTypeOf<TaskInput["answer"]>().toEqualTypeOf<Option.Option<string>>()
     expectTypeOf<"existingFolder">().not.toExtend<keyof TaskInput>()
     expectTypeOf<"makesRepository">().not.toExtend<keyof TaskBlock<object, never, never>>()
+    // Only a choice the person alone gives may be destructive: one an agent may give says what it does.
+    expectTypeOf({
+      key: "drop",
+      label: "Drop",
+      does: "It drops the folder.",
+      destructive: true,
+    } as const).not.toExtend<Choice<"drop">>()
+    expectTypeOf({
+      key: "drop",
+      label: "Drop",
+      personOnly: true,
+      destructive: true,
+    } as const).toExtend<Choice<"drop">>()
   })
 
   it("a question's check that asks for a service its block doesn't, or answers with anything but a question", () => {

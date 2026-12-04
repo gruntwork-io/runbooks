@@ -1357,17 +1357,20 @@ function BlockQuestion({
       <p>{message}</p>
       <div className="block-actions">
         {/* Each answer names the subject it was given for: the engine asks again if that changed. */}
-        {choices.map(({ key, label, destructive }) => (
+        {choices.map((choice) => (
           <Button
-            key={key}
+            key={choice.key}
             type="button"
-            variant={destructive === true ? "destructive" : "outline"}
+            // Only a choice the person alone gives is destructive.
+            variant={
+              "destructive" in choice && choice.destructive === true ? "destructive" : "outline"
+            }
             size="sm"
             disabled={off}
             onKeyDown={escape}
-            onClick={() => send({ _tag: "RunBlock", answer: { choice: key, subject } })}
+            onClick={() => send({ _tag: "RunBlock", answer: { choice: choice.key, subject } })}
           >
-            {label}
+            {choice.label}
           </Button>
         ))}
         <Button

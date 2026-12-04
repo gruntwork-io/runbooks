@@ -2983,6 +2983,15 @@ describe("a task's question, which it asks before its run", () => {
       { key: "keep", label: "Keep", personOnly: false },
     ])
       refused({ choices: [choice] }).toThrow(/at \["choices"\]\[0\]/)
+    // Only a choice the person alone gives is destructive: one an agent may give is drawn plain.
+    const drop = { key: "drop", label: "Drop", does: "It drops the folder." }
+    expect(
+      Schema.decodeUnknownSync(json)({
+        ...asked,
+        origin: "agent",
+        choices: [{ ...drop, destructive: true }],
+      }).choices,
+    ).toEqual([drop])
     const long = "x".repeat(LIMITS.maxQuestionChars + 1)
     for (const text of ["subject", "heading", "message"])
       refused({ [text]: long }).toThrow(new RegExp(`at \\["${text}"\\]`))

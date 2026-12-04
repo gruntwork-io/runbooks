@@ -936,13 +936,13 @@ interface Met {
   readonly choices: Arr.NonEmptyReadonlyArray<Choice<string>>
 }
 
-/** A choice as a window draws it (`ChoiceView`). */
+/** A choice as a window draws it (`ChoiceView`): only one the person alone gives is destructive. */
 const choiceView = (choice: Choice<string>): ChoiceView => {
   const { key, label } = choice
-  const destructive = choice.destructive === true ? { destructive: true as const } : {}
-  return choice.personOnly === true
-    ? { key, label, personOnly: true, ...destructive }
-    : { key, label, does: choice.does, ...destructive }
+  if (choice.personOnly !== true) return { key, label, does: choice.does }
+  return choice.destructive === true
+    ? { key, label, personOnly: true, destructive: true }
+    : { key, label, personOnly: true }
 }
 
 /** `text`, cut to `max` characters with an ellipsis. */
