@@ -116,7 +116,10 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
           )}
         >
           <span className="flex min-w-0 font-mono text-xs whitespace-pre">
-            <span className="min-w-0 truncate text-panel-muted-foreground">{crumb.parent}</span>
+            {/* Not truncate: its nowrap would drop the space before the leaf. */}
+            <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre text-panel-muted-foreground">
+              {crumb.parent}
+            </span>
             <span className="shrink-0 font-semibold text-foreground">{crumb.leaf}</span>
           </span>
           <span className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap text-foreground">
