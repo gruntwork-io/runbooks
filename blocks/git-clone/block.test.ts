@@ -817,7 +817,7 @@ describe("GitClone's instruction", () => {
 })
 
 describe("GitClone's form", () => {
-  it("asks for a clone's URL, with the prefilled values as defaults, and folds the rest", async () => {
+  it("asks for a clone's URL, with the prefilled values as defaults, the rest in Additional Settings", async () => {
     const view = await withSession(
       `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledRef="v1.2.0" prefilledRepoPath="modules/vpc" prefilledLocalPath="infra-live" />`,
       (s) => s.client.GetBlock({ session: s.session, block: blockId("c") }),
@@ -833,9 +833,68 @@ describe("GitClone's form", () => {
     expect(view.fields?.[0]).toMatchObject({
       options: ["clone", "local"],
       optionLabels: { clone: "Clone from remote", local: "Use local checkout" },
+      // Today's tabs, each with its icon (SourceSelect.tsx).
+      tabs: { icons: { clone: "cloud", local: "folder-git-2" } },
     })
-    expect(view.sections).toEqual([{ name: "Additional Settings", collapsed: true }])
+    expect(view.sections).toEqual([
+      { name: "Additional Settings", collapsed: false, foldable: true },
+    ])
     expect(view.status).toEqual({ _tag: "Idle" })
+  })
+
+  it("opens Additional Settings when a prefilled value is in it, as today's does, and folds it otherwise, its toggle there either way", async () => {
+    const sections = (props: string) =>
+      withSession(`<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" ${props}/>`, (s) =>
+        s.client.GetBlock({ session: s.session, block: blockId("c") }),
+      ).then((view) => view.sections)
+    const folded = (collapsed: boolean) => [
+      { name: "Additional Settings", collapsed, foldable: true as const },
+    ]
+    expect(await sections("")).toEqual(folded(true))
+    expect(await sections('prefilledRef=""')).toEqual(folded(true))
+    expect(await sections('prefilledRef="main"')).toEqual(folded(false))
+    expect(await sections('prefilledRepoPath="modules/vpc"')).toEqual(folded(false))
+    expect(await sections('prefilledLocalPath="infra-live"')).toEqual(folded(false))
+  })
+
+  it("shows today's examples in its empty boxes", async () => {
+    const placeholders = (source: string) =>
+      withSession(`<GitClone id="c" title="Clone" source="${source}" />`, (s) =>
+        s.client.GetBlock({ session: s.session, block: blockId("c") }),
+      ).then((view) =>
+        view.fields?.map((f) => [f.name, f.type === "string" ? f.placeholder : undefined]),
+      )
+    expect(await placeholders("clone")).toEqual([
+      ["source", undefined],
+      ["gitUrl", "https://github.com/org/repo.git"],
+      ["ref", "Defaults to default branch"],
+      ["repoPath", "e.g., modules/vpc"],
+      ["localPath", "Defaults to repo name"],
+      ["adoptCheckout", "/path/to/your/repo"],
+    ])
+    expect(await placeholders("local")).toEqual([
+      ["source", undefined],
+      ["localCheckout", "path/to/your/repo"],
+    ])
+  })
+
+  it("shows each field's help behind an (i) beside its label, as today's settings do", async () => {
+    const tips = (source: string) =>
+      withSession(`<GitClone id="c" title="Clone" source="${source}" />`, (s) =>
+        s.client.GetBlock({ session: s.session, block: blockId("c") }),
+      ).then((view) => view.fields?.map((f) => [f.name, f.descriptionAsTip]))
+    expect(await tips("clone")).toEqual([
+      ["source", true],
+      ["gitUrl", true],
+      ["ref", true],
+      ["repoPath", true],
+      ["localPath", true],
+      ["adoptCheckout", true],
+    ])
+    expect(await tips("local")).toEqual([
+      ["source", true],
+      ["localCheckout", true],
+    ])
   })
 
   it("starts on the local source with prefilledRepoDir, and asks only for the checkout", async () => {
@@ -1007,6 +1066,23 @@ describe("a clone", () => {
         repo_id: "",
       }),
     )
+  })
+
+  it("finds, for its done view, how many files the clone checked out, and its folder, in the working folder too", async () => {
+    const [found, working] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledLocalPath="repos/infra" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.run("c")
+          return [(yield* s.view("c")).findings, s.working] as const
+        }),
+      REMOTE,
+    )
+    expect(found).toEqual({
+      files: 2,
+      path: `${working}/repos/infra`,
+      inWorkingFolder: "repos/infra",
+    })
   })
 
   it("clones a repository named .git, or named nothing, into repo: never into the folder git keeps a repository in, or the working folder", async () => {
@@ -1187,7 +1263,7 @@ describe("a clone", () => {
     )
     expect(asked.answer).toEqual({ _tag: "ExistingFolder", path: asked.path })
     expect(question).toEqual({
-      existingFolder: { path: asked.path, origin: "person" },
+      existingFolder: { path: asked.path, inWorkingFolder: "infra", origin: "person" },
       status: { _tag: "Idle" },
       actions: ["run", "cancel", "setValues", "confirmValues"],
     })
@@ -1531,7 +1607,7 @@ describe("a clone", () => {
   })
 
   it("with Use existing uses a checkout of the same repository as it is: no clone, and a clone's outputs, from Git URL", async () => {
-    const [ended, kept, outputs, spawns, log, working] = await withSession(
+    const [ended, kept, outputs, spawns, log, working, found] = await withSession(
       `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledRef="v2" />`,
       (s) =>
         Effect.gen(function* () {
@@ -1546,6 +1622,7 @@ describe("a clone", () => {
             s.spawns.map((g) => g.args),
             (yield* s.view("c")).log?.lines.map((l) => l.text),
             s.working,
+            (yield* s.view("c")).findings,
           ] as const
         }),
       {
@@ -1564,6 +1641,8 @@ describe("a clone", () => {
     )
     expect(ended).toEqual({ _tag: "Done", outcome: "success" })
     expect(kept).toBe("old")
+    // Nothing cloned, so its done view says nothing of a clone.
+    expect(found).toBeUndefined()
     expect(outputs).toEqual(
       shown({
         clone_path: `${working}/infra`,

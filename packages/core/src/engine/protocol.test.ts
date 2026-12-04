@@ -1500,6 +1500,13 @@ describe("engine protocol", () => {
       true,
     )
     expect(strict({ ...oneLine, validations: [{ kind: "length", min: 1 }] })).toBe(false)
+    // A placeholder is a text box's, and tabs an enum's, each with icons from the set.
+    expect(strict({ ...wire, placeholder: "acme", descriptionAsTip: true })).toBe(true)
+    expect(strict({ ...oneLine, type: "enum", placeholder: "acme" })).toBe(false)
+    expect(strict({ ...oneLine, tabs: { icons: {} } })).toBe(false)
+    const tabs = (icon: string) => ({ ...oneLine, type: "enum", tabs: { icons: { a: icon } } })
+    expect(strict(tabs("cloud"))).toBe(true)
+    expect(strict(tabs("rocket"))).toBe(false)
   })
 
   it("tells an empty field from one holding an empty string", () => {
@@ -1609,6 +1616,7 @@ describe("engine protocol", () => {
       sections: [
         { name: "Accounts", collapsed: false },
         { name: "Advanced", collapsed: true },
+        { name: "Settings", collapsed: false, foldable: true },
       ],
     }
     const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(view)))
@@ -1616,6 +1624,13 @@ describe("engine protocol", () => {
     expect(() =>
       Schema.decodeUnknownSync(json)({ ...wire, sections: [{ name: "Advanced" }] }),
     ).toThrow(/at \["sections"\]\[0\]\["collapsed"\]/)
+    // A section folds or it doesn't: `foldable` is true or absent.
+    expect(() =>
+      Schema.decodeUnknownSync(json)({
+        ...wire,
+        sections: [{ name: "Settings", collapsed: false, foldable: false }],
+      }),
+    ).toThrow(/at \["sections"\]\[0\]\["foldable"\]/)
     expect(() =>
       Schema.decodeUnknownSync(json)({
         ...wire,
@@ -2998,11 +3013,20 @@ describe("a task's next run, which a window draws before Run", () => {
     // The question says who asked for the run that met the folder.
     const question = Schema.toCodecJson(ExistingFolder)
     for (const origin of ["person", "agent"] as const)
-      expect(Schema.decodeUnknownSync(question)({ path: "/work/s/infra", origin })).toEqual({
+      expect(
+        Schema.decodeUnknownSync(question)({
+          path: "/work/s/infra",
+          inWorkingFolder: "infra",
+          origin,
+        }),
+      ).toEqual({
         path: "/work/s/infra",
+        inWorkingFolder: "infra",
         origin,
       })
-    expect(() => Schema.decodeUnknownSync(question)({ path: "/work/s/infra" })).toThrow(/origin/)
+    expect(() =>
+      Schema.decodeUnknownSync(question)({ path: "/work/s/infra", inWorkingFolder: "infra" }),
+    ).toThrow(/origin/)
 
     const result = Schema.toCodecJson(RunResult)
     const asked: RunResult = { _tag: "ExistingFolder", path: "/work/s/infra" }

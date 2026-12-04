@@ -36,6 +36,7 @@ import {
   LengthRule,
   PlainRule,
   Section,
+  Tabs,
 } from "@runbooks/blocks-core/form"
 import { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import { CredentialAction, CredentialState } from "../credential/lifecycle.ts"
@@ -79,7 +80,10 @@ export { describeShowCondition } from "../document/showCondition.ts"
  * A field's label, from its name: the window draws it, and the engine's
  * messages about a field name it the same way.
  */
-export { fieldLabel } from "./label.ts"
+export { fieldLabel, requiredError } from "./label.ts"
+
+/** The icons a field's tabs name (`FieldView`'s `tabs`), which the window maps to its own. */
+export type { IconName } from "@runbooks/blocks-core/form"
 
 /**
  * Whether a name may be a session's (`RenameSession`): the window checks
@@ -522,6 +526,8 @@ const fieldViewFields = {
    * children when there is none.
    */
   description: TreeNode,
+  /** The window shows the description behind an (i) beside the label (`Field.descriptionAsTip`). */
+  descriptionAsTip: Schema.optionalKey(Schema.Literal(true)),
   required: Schema.Boolean,
   sensitive: Schema.Boolean,
   /** The section the window groups the field in. */
@@ -614,9 +620,17 @@ export const FieldView = Schema.Union([
     ...fieldViewFields,
     /** The window draws it as a box of several lines. */
     multiline: Schema.optionalKey(Schema.Literal(true)),
+    /** An example of what to type, shown in the empty box (`Field.placeholder`). */
+    placeholder: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({ type: Schema.Literals(["int", "float", "bool"]), ...fieldViewFields }),
-  Schema.Struct({ type: Schema.Literal("enum"), ...fieldViewFields, ...shownOptions }),
+  Schema.Struct({
+    type: Schema.Literal("enum"),
+    ...fieldViewFields,
+    ...shownOptions,
+    /** The window draws the options as tabs, each with its icon (`Field.tabs`). Absent: a drop-down. */
+    tabs: Tabs,
+  }),
   Schema.Struct({
     type: Schema.Literal("list"),
     ...fieldViewFields,
@@ -759,6 +773,12 @@ export type BlockAction = typeof BlockAction.Type
  */
 export const ExistingFolder = Schema.Struct({
   path: AbsolutePath,
+  /**
+   * The folder relative to the session's working folder, which a run's
+   * folder is always in: `infra-live`. A window shows it as today's did,
+   * `session/infra-live`, the whole `path` on hover.
+   */
+  inWorkingFolder: Schema.String,
   /**
    * Who asked for the run that met the folder. An agent's question is
    * also its approval: the person's answer starts the run the agent asked

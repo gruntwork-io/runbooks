@@ -35,9 +35,9 @@ Nothing runs before the user trusts the runbook and clicks **Clone**: opening a 
 
 The block's form has these fields. The `prefilled*` props set their starting values, and the user can change each one before clicking **Clone**, as an [AI agent](/commands/mcp/) can with `set_inputs`. A `prefilled*` prop can read the values of the forms `inputsId` names, as `prefilledUrl="https://github.com/acme/{{ .inputs.repo }}"` does: the field starts from the value it comes to.
 
-- **Source**: **Clone from remote**, or **Use local checkout**. See [Using a local checkout](#using-a-local-checkout).
+- **Source**: two tabs, **Clone from remote** and **Use local checkout**. See [Using a local checkout](#using-a-local-checkout).
 - **Git URL**: the repository to clone. Required.
-- In **Additional Settings**, folded until the user opens it:
+- In **Additional Settings**, folded until the user opens it, or open from the start when `prefilledRef`, `prefilledRepoPath` or `prefilledLocalPath` gives a value:
   - **Ref**: the branch or tag to clone. Empty: the repository's default branch.
   - **Repo Path**: one folder of the repository to check out, such as `modules/vpc`. Empty: all of it. See [Cloning one folder](#cloning-one-folder).
   - **Local Path**: where the clone goes, in the session's working folder, such as `infra-live`. Empty: a folder named for the repository.
@@ -53,7 +53,7 @@ The clone goes in a folder inside the session's working folder. With no Local Pa
 
 A Local Path that names the folder git keeps a repository in, such as `.git` or `infra/.git` in any case, fails the run too: a clone there would make the folder above it a repository whose config git runs commands from. On Windows that includes `git~1`, and `.git` with trailing dots or spaces. In `prefilledLocalPath` or `prefilledRepoDir`, such a path is a configuration error.
 
-If the folder is already there when the user clicks **Clone**, nothing runs, and the block asks what to do with it:
+If the folder is already there when the user clicks **Clone**, nothing runs, and the block says **Local path already exists**, naming the folder in the session's working folder, and asks what to do with it:
 
 - **Delete & Clone** deletes the folder, with everything in it, and clones in its place. It deletes before it clones, as before, so a clone that then fails, as for a network error, leaves no folder at all. The folder's `.git` goes first, whole, so a delete that stops part of the way, as at a file the user may not delete, never leaves a checkout: the run fails with the reason, part of the folder may be gone by then, and **Use existing** refuses what is left.
 - **Use existing** keeps the folder and uses it as the clone's result: the outputs are the ones a clone gives, from **Git URL**, and the blocks that name the block with `repository` start in it. The folder must be a checkout of the same repository: its top folder, with commits, and with a remote that names the repository **Git URL** names, on the same host, with the same owner and name, case, scheme, user, port and `.git` aside. The block reads the remote as the checkout's own config stores it. Nothing is fetched, and **Ref** and **Repo Path** aren't checked out: the checkout is used as it is. A folder that doesn't qualify fails the run, saying what the block found there, and stays as it is. Using it needs Git 2.38 or later, as a [local checkout](#using-a-local-checkout) does. The log names the branch the checkout has, and how many files in it changed or aren't tracked, as `git status` lists them: they stay as they are.
@@ -183,6 +183,8 @@ For a repository past a limit:
 - Or [adopt](#adopting-a-checkout) a checkout you have elsewhere on this machine: its clone isn't measured, but it is a second copy, in Runbooks' data.
 
 ## Outputs
+
+Once a clone is done, the block says **Clone complete** in green, with how many files it downloaded and its **Local path** in the session's working folder, which the button beside it copies in full. A local checkout or **Use existing** clones nothing, so the block shows no such summary for it. Below the log, **View Outputs** lists the outputs, with **Copy JSON**.
 
 The block always gives all of these, each empty when it doesn't apply, so a script can test one with `[ -n "$REPO_ID" ]`:
 

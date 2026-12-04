@@ -22,7 +22,7 @@ import {
 } from "./form.ts"
 import { hold } from "./held.ts"
 import { linkedValue } from "./linked.ts"
-import { LIMITS } from "./protocol.ts"
+import { LIMITS, requiredError } from "./protocol.ts"
 
 /**
  * The boilerplate renderer as these tests have it: text with actions
@@ -158,6 +158,51 @@ describe("an untouched tuple", () => {
   })
 })
 
+describe("a field's look", () => {
+  it("reaches the view the window gets: a string's placeholder, a description shown as a tip, an enum's tabs and their icons; a field without them has none", () => {
+    const plain = {
+      description: "",
+      required: false,
+      sensitive: false,
+      locked: false,
+      hidden: false,
+      validations: [],
+    } as const
+    const form = formOf({
+      fields: [
+        {
+          ...plain,
+          name: "url",
+          type: "string",
+          placeholder: "https://github.com/org/repo.git",
+          descriptionAsTip: true,
+        },
+        {
+          ...plain,
+          name: "source",
+          type: "enum",
+          options: listed("clone", "local"),
+          tabs: { icons: { clone: "cloud" } },
+        },
+        { ...plain, name: "ref", type: "string" },
+      ],
+      sections: [],
+    })
+    expect(
+      fieldViews(form, NONE).map((view) => [
+        view.name,
+        view.descriptionAsTip,
+        view.type === "string" ? view.placeholder : undefined,
+        view.type === "enum" ? view.tabs : undefined,
+      ]),
+    ).toEqual([
+      ["url", true, "https://github.com/org/repo.git", undefined],
+      ["source", undefined, undefined, { icons: { clone: "cloud" } }],
+      ["ref", undefined, undefined, undefined],
+    ])
+  })
+})
+
 describe("a field's view", () => {
   it("has what its type uses, a list's written options shown flat, and a regex rule's pattern as its text (fails if a rule's view keeps its RegExp)", () => {
     const form = formOf(
@@ -253,6 +298,11 @@ describe("a required field's message", () => {
     expect(fieldViews(form, NONE).map((view) => view.error)).toEqual([
       "MR Title is required",
       "AWS Account Name is required",
+    ])
+    // The window knows it by the protocol's `requiredError`, which it holds back until the person acts.
+    expect(fieldViews(form, NONE).map((view) => view.error === requiredError(view.name))).toEqual([
+      true,
+      true,
     ])
   })
 })

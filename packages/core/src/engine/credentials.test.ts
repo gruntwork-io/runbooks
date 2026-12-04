@@ -81,6 +81,7 @@ import {
 } from "./protocol.ts"
 import type { FormValues } from "./session.ts"
 import { SettingsStore } from "./settings.ts"
+import type { TreeNode } from "../document/tree.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
@@ -617,6 +618,20 @@ describe("detecting a credential", () => {
           "sso",
           "keys",
         ])
+      }),
+    )
+  })
+
+  // DetectionHint.tsx's "No existing credentials found. Sign in below."
+  it("says it found nothing once each source was looked in, and not for a block that looks nowhere", async () => {
+    await withCloud('<CloudLogin id="cloud" />', { cloud: cloud() }, (rb) =>
+      Effect.gen(function* () {
+        expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({ nothingFound: true })
+      }),
+    )
+    await withCloud('<CloudLogin id="cloud" detect={false} />', { cloud: cloud() }, (rb) =>
+      Effect.gen(function* () {
+        expect(yield* rb.until("cloud", "SignedOut")).not.toHaveProperty("nothingFound")
       }),
     )
   })
@@ -3526,6 +3541,54 @@ describe("the sign-in methods a block offers (its request's `methods`)", () => {
       }),
     ])
     expect(views[1]).not.toHaveProperty("defaultMethod")
+  })
+
+  it("draws each method with the block's look, its markdown parsed, for the fields the method has, and a method it gives none with no look", async () => {
+    const view = await withCloud(
+      runbookOf('<CloudLogin id="cloud" detect={false} looks />'),
+      { cloud: cloud() },
+      (rb) => rb.until("cloud", "SignedOut"),
+    )
+    const [sso, keys] = view._tag === "SignedOut" ? view.methods : []
+    expect(sso).not.toHaveProperty("look")
+    const text = (value: string): TreeNode => ({ type: "text", value })
+    const paragraph = (...children: ReadonlyArray<TreeNode>): TreeNode => ({
+      type: "root",
+      children: [{ type: "paragraph", children }],
+    })
+    expect(keys?.look).toEqual({
+      icon: "key-round",
+      description: paragraph(
+        text("Signs in with "),
+        {
+          type: "strong",
+          children: [text("access keys")],
+        },
+        text("."),
+      ),
+      submit: "Use keys",
+      help: [
+        {
+          question: "Where are my keys?",
+          answer: paragraph(
+            text("In the "),
+            { type: "link", url: "https://example.com", title: null, children: [text("console")] },
+            text("."),
+          ),
+        },
+      ],
+      fields: {
+        accessKey: {
+          placeholder: "AKIAEXAMPLE",
+          help: paragraph(
+            text("It starts with "),
+            { type: "inlineCode", value: "AKIA" },
+            text("."),
+          ),
+        },
+        secretKey: { placeholder: "wJalrEXAMPLEKEY" },
+      },
+    })
   })
 
   it("refuses a sign-in with a method it doesn't offer, the person's or an agent's, naming the ones it does, and asks its provider nothing", async () => {

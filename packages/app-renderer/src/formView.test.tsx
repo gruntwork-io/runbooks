@@ -16,6 +16,7 @@ const {
   fireEvent,
   render,
   screen,
+  waitFor,
   within: inside,
 } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
@@ -96,10 +97,11 @@ function lateEngine(
       else partsSent.push(parts)
       waiting.push(resume)
     })
-  function Page() {
+  function Page({ asked }: { readonly asked: boolean }) {
     const now = useSyncExternalStore(subscribe, () => view)
     return (
       <FormView
+        asked={asked}
         fields={now.fields}
         sections={sections}
         sequence={now.sequence}
@@ -119,7 +121,8 @@ function lateEngine(
     /** What was typed over parts, each `SetValues.parts` sent. */
     partsSent,
     waiting: () => waiting.length,
-    page: () => render(<Page />),
+    /** Draws the form; `asked`: the person pressed the block's run (Submit, Clone or Run). */
+    page: (asked = false) => render(<Page asked={asked} />),
     /** Answers the oldest `SetValues` not yet answered, with the event its values logged. */
     answer: () =>
       act(async () => {
@@ -161,6 +164,101 @@ describe("FormView", () => {
     expect(org.textContent).toContain("The org that holds the repos.")
     expect(org.textContent).toContain("GitHub Org Name is required.")
     expect(screen.getByTestId("field-ProjectName").textContent).toBe("Project Name")
+  })
+
+  it("marks a field's control invalid while the field has an error, for today's red border, and a valid one not", () => {
+    lateEngine([
+      field("repoOrg", "string", { error: "Repo Org is required" }),
+      field("notes", "string", { multiline: true, error: "Notes is required" }),
+      field("count", "int", { error: "Count is required" }),
+      field("size", "enum", { options: ["s", "m"], error: "Size is required" }),
+      field("token", "string", { sensitive: true, error: "Token is required" }),
+      field("repoName", "string"),
+    ]).page(true)
+    const invalid = (name: string) =>
+      screen
+        .getByTestId(`field-${name}`)
+        .querySelector("input, select, textarea")
+        ?.getAttribute("aria-invalid")
+    expect(
+      ["repoOrg", "notes", "count", "size", "token", "repoName"].map((name) => [
+        name,
+        invalid(name),
+      ]),
+    ).toEqual([
+      ["repoOrg", "true"],
+      ["notes", "true"],
+      ["count", "true"],
+      ["size", "true"],
+      ["token", "true"],
+      ["repoName", "false"],
+    ])
+  })
+
+  it("shows an empty required field's error once the person leaves it or presses the block's run, and any other error at once", async () => {
+    const user = userEvent.setup()
+    const fields = [
+      field("gitUrl", "string", { required: true, error: "Git URL is required" }),
+      field("ref", "string", { required: true, error: "Ref is required" }),
+      field("port", "int", { value: shown(0), error: "Must be between 1 and 10" }),
+    ]
+    const shownError = (name: string) =>
+      screen.getByTestId(`field-${name}`).querySelector(".form-error")?.textContent
+    const invalid = (name: string) =>
+      screen.getByTestId(`field-${name}`).querySelector("input")?.getAttribute("aria-invalid")
+    lateEngine(fields).page()
+    // A fresh form: no red for a field nobody has left, the asterisk says it's needed.
+    expect([shownError("gitUrl"), invalid("gitUrl"), shownError("ref")]).toEqual([
+      undefined,
+      "false",
+      undefined,
+    ])
+    // A value that fails its rule shows at once.
+    expect([shownError("port"), invalid("port")]).toEqual(["Must be between 1 and 10", "true"])
+    // Leaving the field shows it; the next field, only entered, still shows none.
+    await user.click(screen.getByRole("textbox", { name: /^Git URL/ }))
+    await user.tab()
+    expect([shownError("gitUrl"), invalid("gitUrl"), shownError("ref")]).toEqual([
+      "Git URL is required",
+      "true",
+      undefined,
+    ])
+    cleanup()
+    // Once the person pressed the block's run, every one shows.
+    lateEngine(fields).page(true)
+    expect([shownError("gitUrl"), shownError("ref")]).toEqual([
+      "Git URL is required",
+      "Ref is required",
+    ])
+  })
+
+  it("shows a text field's placeholder in its empty box, and none where the field has none", () => {
+    lateEngine([
+      field("gitUrl", "string", { placeholder: "https://github.com/org/repo.git" }),
+      field("ref", "string"),
+    ]).page()
+    expect(box("Git URL").placeholder).toBe("https://github.com/org/repo.git")
+    expect(box("Ref").placeholder).toBe("")
+  })
+
+  it("shows a description as a tip behind an (i) beside the label, not under the field, and another under its field", async () => {
+    lateEngine([
+      field("ref", "string", {
+        description: described("The branch or tag to clone."),
+        descriptionAsTip: true,
+      }),
+      field("repoPath", "string", { description: described("One folder of it.") }),
+    ]).page()
+    const ref = screen.getByTestId("field-ref")
+    expect(ref.textContent).not.toContain("The branch or tag to clone.")
+    expect(box("Ref").value).toBe("")
+    const tip = inside(ref).getByRole("button", { name: "More information about Ref" })
+    act(() => tip.focus())
+    await waitFor(() =>
+      expect(screen.getByRole("tooltip").textContent).toContain("The branch or tag to clone."),
+    )
+    expect(screen.getByTestId("field-repoPath").textContent).toContain("One folder of it.")
+    expect(inside(screen.getByTestId("field-repoPath")).queryByRole("button")).toBeNull()
   })
 
   it("draws a multiline string as a box of several lines, and sends its line breaks", async () => {
@@ -505,6 +603,46 @@ describe("FormView", () => {
     await user.selectOptions(size, "m")
     expect(engine.sent).toEqual([{ Size: "m" }])
     expect(size.value).toBe("m")
+  })
+
+  it("draws an enum as tabs when its view asks: a tab per option with its icon, the chosen one selected, no label or Reset over them, and sends the one clicked", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([
+      field("source", "enum", {
+        options: ["clone", "local"],
+        optionLabels: { clone: "Clone from remote", local: "Use local checkout" },
+        tabs: { icons: { clone: "cloud" } },
+        required: true,
+        default: "local",
+        value: shown("clone"),
+        description: described("Where the repository comes from."),
+        descriptionAsTip: true,
+      }),
+    ])
+    engine.page()
+    const tabs = screen.getByRole("tablist", { name: "Source" })
+    expect(
+      inside(tabs)
+        .getAllByRole("tab")
+        .map((tab) => [
+          tab.textContent,
+          tab.getAttribute("aria-selected"),
+          tab.querySelector("svg") !== null,
+        ]),
+    ).toEqual([
+      ["Clone from remote", "true", true],
+      ["Use local checkout", "false", false],
+    ])
+    expect(screen.queryByRole("combobox")).toBeNull()
+    const drawn = screen.getByTestId("field-source")
+    expect(drawn.querySelector("label")).toBeNull()
+    expect(inside(drawn).queryByRole("button")).toBeNull()
+    await user.click(inside(tabs).getByRole("tab", { name: "Use local checkout" }))
+    expect(engine.sent).toEqual([{ source: "local" }])
+    expect(inside(tabs).getByRole("tab", { name: "Use local checkout" })).toHaveProperty(
+      "ariaSelected",
+      "true",
+    )
   })
 })
 
@@ -891,6 +1029,21 @@ describe("FormView's sections and resets", () => {
     expect(screen.getAllByRole("heading")[1]?.textContent).toBe("Advanced")
     await user.click(advanced)
     expect(screen.queryByRole("spinbutton", { name: "Timeout" })).toBeNull()
+  })
+
+  it("draws a section that folds but starts open (`foldable`) as today's open toggle, which folds it", async () => {
+    const user = userEvent.setup()
+    lateEngine(
+      [field("Name", "string"), field("Ref", "string", { section: "Additional Settings" })],
+      [{ name: "Additional Settings", collapsed: false, foldable: true }],
+    ).page()
+    const settings = screen.getByRole("button", { name: "Additional Settings" })
+    expect(settings.getAttribute("aria-expanded")).toBe("true")
+    expect(settings.querySelector("svg")?.getAttribute("class")).toContain("lucide-chevron-down")
+    expect(screen.getByRole("textbox", { name: "Ref" })).toBeTruthy()
+    await user.click(settings)
+    expect(settings.getAttribute("aria-expanded")).toBe("false")
+    expect(screen.queryByRole("textbox", { name: "Ref" })).toBeNull()
   })
 
   it("offers a Reset that sends a field's default while the field holds another value", async () => {

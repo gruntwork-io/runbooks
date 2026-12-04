@@ -46,9 +46,14 @@ test.describe("GitClone in the window", () => {
     )
     await trust(page)
 
-    // The form: the source and the URL, then the folded settings.
-    await expect(clone.locator(".form-label")).toHaveText(["Source*", "Git URL*"])
-    await expect(clone.getByRole("combobox", { name: "Source" })).toHaveValue("clone")
+    // The form: the source as today's tabs, the URL, then the folded settings.
+    const source = clone.getByRole("tablist", { name: "Source" })
+    await expect(source.getByRole("tab")).toHaveText(["Clone from remote", "Use local checkout"])
+    await expect(source.getByRole("tab", { name: "Clone from remote" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    )
+    await expect(clone.locator(".form-label")).toHaveText(["Git URL*"])
     await expect(clone.getByRole("textbox", { name: "Git URL" })).toHaveValue(
       "https://git.example.com/acme/infra.git",
     )
@@ -64,11 +69,10 @@ test.describe("GitClone in the window", () => {
     await expect(origin).toHaveAttribute("data-outcome", "success")
 
     // The button says what the form's source picks, as the person switches it.
-    const source = clone.getByRole("combobox", { name: "Source" })
-    await source.selectOption("local")
+    await source.getByRole("tab", { name: "Use local checkout" }).click()
     await clone.getByRole("textbox", { name: "Local Checkout" }).fill("infra")
     await expect(clone.getByRole("button", { name: "Use This Repo", exact: true })).toBeVisible()
-    await source.selectOption("clone")
+    await source.getByRole("tab", { name: "Clone from remote" }).click()
     await expect(clone.getByRole("button", { name: "Use This Repo", exact: true })).toHaveCount(0)
 
     await clone.getByRole("button", { name: "Clone", exact: true }).click()
@@ -99,7 +103,6 @@ test.describe("GitClone in the window", () => {
     // The folded settings, opened.
     await clone.getByRole("button", { name: "Additional Settings" }).click()
     await expect(clone.locator(".form-label")).toHaveText([
-      "Source*",
       "Git URL*",
       "Ref",
       "Repo Path",
@@ -107,7 +110,11 @@ test.describe("GitClone in the window", () => {
       "Adopt Checkout",
     ])
 
-    await vpc.getByRole("button", { name: "Additional Settings" }).click()
+    // Its prefilled settings start open, as today's do.
+    await expect(vpc.getByRole("button", { name: "Additional Settings" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    )
     await expect(vpc.getByRole("textbox", { name: "Repo Path" })).toHaveValue("modules/vpc")
     await expect(vpc.getByRole("textbox", { name: "Local Path" })).toHaveValue("infra-vpc")
     await vpc.getByRole("button", { name: "Clone", exact: true }).click()
@@ -118,7 +125,7 @@ test.describe("GitClone in the window", () => {
     await expect(sparse).toHaveAttribute("data-outcome", "success")
 
     // The local source asks for the checkout only.
-    await expect(checkout.locator(".form-label")).toHaveText(["Source*", "Local Checkout*"])
+    await expect(checkout.locator(".form-label")).toHaveText(["Local Checkout*"])
     await expect(checkout.getByRole("textbox", { name: "Local Checkout" })).toHaveValue("infra")
     // Its button says so: today's Use This Repo.
     await expect(checkout.getByRole("button", { name: "Clone", exact: true })).toHaveCount(0)
@@ -172,8 +179,9 @@ test.describe("GitClone in the window", () => {
     // A second clone into the same folder: the block asks first, and runs nothing.
     await again.getByRole("button", { name: "Clone", exact: true }).click()
     const question = again.getByRole("region", { name: "A folder already there" })
-    await expect(question.locator("strong")).toHaveText("The folder is already there")
-    await expect(question.locator("code")).toHaveText(folder)
+    await expect(question.locator("strong")).toHaveText("Local path already exists")
+    await expect(question.locator("code")).toHaveText("session/infra")
+    await expect(question.locator("code")).toHaveAttribute("title", folder)
     await expect(question.getByRole("button")).toHaveText([
       "Delete & Clone",
       "Use existing",
@@ -310,7 +318,6 @@ test.describe("GitClone in the window", () => {
       // The field is the last of the folded settings, empty, and the person types the path.
       await adopt.getByRole("button", { name: "Additional Settings" }).click()
       await expect(adopt.locator(".form-label")).toHaveText([
-        "Source*",
         "Git URL*",
         "Ref",
         "Repo Path",

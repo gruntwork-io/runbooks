@@ -38,6 +38,7 @@
  * back, and its first save writes every block as it holds it, so what it
  * did not take back is not offered again.
  */
+import { relative } from "node:path"
 import type { Duration } from "effect"
 import {
   Array as Arr,
@@ -4241,7 +4242,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       const approval = approvals.get(slot.id)
       if (approval !== undefined) emit(withdrawn(approval))
       const held = askings.get(slot.id)
-      const existingFolder: ExistingFolder = { path, origin }
+      const existingFolder: ExistingFolder = {
+        path,
+        inWorkingFolder: relative(roots.working, path),
+        origin,
+      }
       askings.set(slot.id, { existingFolder, slot, asked })
       if (held?.existingFolder.path !== path || held.existingFolder.origin !== origin)
         emit({ _tag: "ExistingFolderChanged", block: slot.id, existingFolder })

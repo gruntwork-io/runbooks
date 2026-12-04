@@ -644,8 +644,49 @@
   }
 
   /* A run's outputs, as today's ViewOutputs.tsx's table: names, then values, on muted. */
+  /* A task's outputs (frame.tsx's Outputs), as today's View Outputs: a bordered box, a bar that folds them, then the table. */
+  .block-outputs-box {
+    @apply rounded-sm border border-border;
+  }
+  .block-outputs-bar {
+    @apply flex items-center justify-between px-3 py-2 transition-colors hover:bg-accent;
+  }
+  .block-outputs-bar > button:first-child {
+    @apply flex flex-1 cursor-pointer items-center gap-2 text-left text-sm text-foreground;
+  }
+  .block-outputs-bar > button:first-child > svg {
+    @apply size-4 text-muted-foreground;
+  }
+  .block-outputs-copy {
+    @apply inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none;
+  }
+  .block-outputs-copy > svg,
+  .block-output-copy > svg {
+    @apply size-3.5;
+  }
+  .block-outputs-copy > svg[data-copied],
+  .block-output-copy > svg[data-copied] {
+    @apply text-success;
+  }
+  .block .block-outputs-not-copied {
+    @apply m-0 border-t border-border px-3 py-2 text-xs text-destructive;
+  }
   .block .block-outputs {
-    @apply m-0 grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] rounded-sm border border-border bg-muted p-3 font-mono text-xs;
+    @apply m-0 grid max-h-96 grid-cols-[minmax(0,1fr)_minmax(0,2fr)] overflow-y-auto border-t border-border bg-muted p-3 font-mono text-xs;
+  }
+  .block .block-outputs[hidden] {
+    @apply hidden;
+  }
+  /* A value beside its copy button, as today's row: the value cut to three lines, about today's
+     100 characters, its title the whole of it. */
+  .block .block-outputs dd:has(> .block-output-copy) {
+    @apply flex items-start justify-between gap-2;
+  }
+  .block-output-copy {
+    @apply shrink-0 cursor-pointer p-1 text-muted-foreground hover:text-foreground;
+  }
+  .block-output-value {
+    @apply line-clamp-3 min-w-0;
   }
   .block .block-outputs dt,
   .block .block-outputs dd {
@@ -661,7 +702,7 @@
     @apply border-b-0;
   }
   .block-output-hidden {
-    @apply italic;
+    @apply cursor-help;
   }
 
   /* Instruction mode's steps (frame.tsx's InstructionBody): each command as today's code box. */
@@ -693,12 +734,25 @@
     @apply mb-0;
   }
 
-  /* A run's question about a folder already there (frame.tsx's ExistingFolderQuestion): a warning, as today's GitClone's. */
+  /* A run's question about a folder already there (frame.tsx's ExistingFolderQuestion), as today's
+     GitClone overwrite box: a warning icon, a title, its words, then the answers. */
   .block-existing-folder {
-    @apply mb-3 space-y-2 rounded-md border border-warning/30 bg-warning-muted p-3 text-sm text-warning-foreground;
+    @apply mb-3 flex items-start gap-2 rounded-md border border-warning/30 bg-warning-muted p-3 text-sm text-warning-foreground;
+  }
+  .block-existing-folder > svg {
+    @apply mt-0.5 size-4 shrink-0 text-warning;
+  }
+  .block-existing-folder > div {
+    @apply min-w-0 flex-1 space-y-1;
   }
   .block .block-existing-folder p {
     @apply m-0;
+  }
+  .block-existing-folder strong {
+    @apply text-sm font-medium;
+  }
+  .block-existing-folder .block-actions {
+    @apply mt-2;
   }
   /* A long path with no spaces breaks anywhere rather than widen the block. */
   .block-existing-folder code {
@@ -868,6 +922,50 @@
   .auth-tabs [aria-selected="true"] {
     @apply -mb-px border-b-2 border-warning text-warning hover:text-warning;
   }
+  .auth-tabs [role="tab"] svg {
+    @apply mr-2 inline size-4;
+  }
+  /* MethodGuide.tsx's MethodLead: what the chosen method does, above its fields. */
+  .block .auth-lead {
+    @apply m-0 text-sm text-muted-foreground;
+  }
+  /* A field's line of help, as today's PatForm draws the instance URL's. */
+  .block .auth-field-help {
+    @apply m-0 text-xs text-muted-foreground;
+  }
+  /* MethodGuide.tsx's SetupGuide: a question that opens its answer in a muted box. */
+  .auth-helps {
+    @apply grid gap-2;
+  }
+  .block .auth-help {
+    @apply m-0 text-sm;
+  }
+  .auth-help > summary {
+    @apply cursor-pointer text-info;
+  }
+  .auth-help > div {
+    @apply mt-2 rounded border border-border bg-muted p-3 text-muted-foreground;
+  }
+  /* The answer's paragraphs and lists a step apart, a list's items closer (the markdown's `li + li`). */
+  .block .auth-help > div :where(p, ol, ul) {
+    @apply m-0;
+  }
+  .block .auth-help > div > * + * {
+    @apply mt-2;
+  }
+  .block .auth-help ol {
+    @apply list-decimal pl-4;
+  }
+  .block .auth-help ul {
+    @apply list-disc pl-4;
+  }
+  .auth-help a {
+    @apply text-info hover:underline;
+  }
+  .auth-help code,
+  .auth-field-help code {
+    @apply rounded bg-accent px-1 text-foreground;
+  }
   /* Today's sign-in fields (CredentialsForm.tsx): smaller labels, a red mark, typed text in mono. */
   .auth-form {
     @apply gap-4;
@@ -1032,6 +1130,35 @@
   .form-label-row {
     @apply flex items-baseline gap-2;
   }
+  /* Today's source tabs (GitClone's SourceSelect.tsx): a row over a rule, the chosen tab underlined. */
+  .form-tabs {
+    @apply mb-2 flex gap-1 border-b border-border;
+  }
+  .form-tabs > button {
+    @apply flex cursor-pointer items-center gap-2 px-4 py-2 text-sm font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  .form-tabs > button[aria-selected="true"] {
+    @apply -mb-px border-b-2 border-primary text-foreground;
+  }
+  .form-tabs > button > svg {
+    @apply size-4;
+  }
+  /* Today's InfoTooltip: a small muted (i) beside the label, and a dark tooltip holding the field's help. */
+  .form-tip {
+    @apply inline-flex cursor-help items-center self-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring;
+  }
+  .form-tip > svg {
+    @apply size-3.5;
+  }
+  .form-tip-content {
+    @apply z-50 max-w-[280px] rounded-md bg-foreground px-4 py-3 text-sm text-background;
+  }
+  .form-tip-content p {
+    @apply m-0;
+  }
+  .form-tip-arrow {
+    @apply fill-foreground;
+  }
   /* Today's field reset: small, muted, with its arrow. */
   .form-reset {
     @apply inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring;
@@ -1047,7 +1174,7 @@
   }
   /* Today's inputs (FormControls.tsx's getInputClassName). */
   .form-field :where(input:not([type="checkbox"]), select, textarea) {
-    @apply rounded-md border border-input bg-card px-3 py-2 text-foreground outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring;
+    @apply rounded-md border border-input bg-card px-3 py-2 text-foreground outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring aria-invalid:border-destructive;
   }
   /* Today's number fields are narrow, and its picks as wide as their longest. */
   .form-field input[type="number"] {

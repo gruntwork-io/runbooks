@@ -94,10 +94,14 @@ test.describe("AwsAuth in the window", () => {
     const deploy = blockOf(page, "deploy")
     await expect(deploy.getByRole("button", { name: "Run" })).toHaveCount(0)
 
+    // Authenticate is off until the key and its secret are both typed.
+    const authenticate = keys.getByRole("button", { name: "Authenticate" })
+    await expect(authenticate).toBeDisabled()
     // A key the fake knows no login for: the alert says the engine's lastError.
     await keys.getByLabel(/^Access Key ID/).fill("AKIAFAKEEXAMPLE")
+    await expect(authenticate).toBeDisabled()
     await keys.getByLabel(/^Secret Access Key/).fill(WRONG_SECRET)
-    await keys.getByRole("button", { name: "Sign in" }).click()
+    await authenticate.click()
     await expect(keys.getByRole("alert")).toContainText(
       "Not signed in: The token is not one the fake knows.",
     )
@@ -107,7 +111,7 @@ test.describe("AwsAuth in the window", () => {
     await expect(keys.getByLabel(/^Secret Access Key/)).toHaveValue("")
 
     await keys.getByLabel(/^Secret Access Key/).fill(SECRET)
-    await keys.getByRole("button", { name: "Sign in" }).click()
+    await keys.getByRole("button", { name: "Authenticate" }).click()
     await expect(keys.getByText("Signed in.")).toBeVisible()
     await expect(cardOf(page, "keys")).toHaveText([
       "signed in as",
@@ -163,7 +167,7 @@ test.describe("AwsAuth in the window", () => {
     await expect(sso.getByRole("tab", { selected: true })).toHaveText("AWS SSO")
     await expect(sso.getByLabel(/^SSO Start URL/)).toHaveValue("https://fake.awsapps.example/start")
     await expect(sso.getByLabel("SSO Region")).toHaveValue("us-east-1")
-    await sso.getByRole("button", { name: "Sign in" }).click()
+    await sso.getByRole("button", { name: "Sign in with SSO" }).click()
 
     const accounts = sso.getByRole("group", { name: "Choose the AWS account" })
     await expect(accounts.getByRole("button")).toHaveText([
@@ -244,7 +248,7 @@ test.describe("AwsAuth in the window", () => {
     // The account it pins is the form's: the sign-in selects it, and the role, without asking.
     await aws.getByRole("tab", { name: "AWS SSO" }).click()
     await aws.getByLabel(/^SSO Start URL/).fill("https://fake.awsapps.example/start")
-    await aws.getByRole("button", { name: "Sign in" }).click()
+    await aws.getByRole("button", { name: "Sign in with SSO" }).click()
     await expect(aws.getByText("Signed in.")).toBeVisible()
     await expect(cardOf(page, "aws")).toHaveText([
       "signed in as",

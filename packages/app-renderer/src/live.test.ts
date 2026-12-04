@@ -641,7 +641,11 @@ describe("the window following a session", () => {
   it("re-reads a block that asks, or no longer asks, what to do with a folder already there", async () => {
     const engine: Engine = { clone: task("clone"), other: task("other") }
     const main = fakeMain(answering(engine))
-    const existingFolder = { path: "/work/s/infra", origin: "person" } as const
+    const existingFolder = {
+      path: "/work/s/infra",
+      inWorkingFolder: "infra",
+      origin: "person",
+    } as const
     await following(main, (next) =>
       Effect.gen(function* () {
         expect((yield* next).blocks.get("clone")?.existingFolder).toBeUndefined()

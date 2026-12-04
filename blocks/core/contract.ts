@@ -8,7 +8,7 @@
  */
 import type { Array as Arr, Effect, Option, Redacted, SchemaAST } from "effect"
 import { Predicate, Schema, SchemaGetter, Stream } from "effect"
-import type { FieldValue, FormSpec } from "./form.ts"
+import type { FieldValue, FormSpec, IconName } from "./form.ts"
 
 // ---------------------------------------------------------------------------
 // Closed sets
@@ -1330,6 +1330,32 @@ export interface CredentialRequest {
   readonly defaultMethod: Option.Option<string>
   /** Field defaults per sign-in method: sso: { startUrl, region }. */
   readonly methodDefaults: { readonly [method: string]: { readonly [field: string]: string } }
+  /**
+   * How the auth view draws each sign-in method, by method name: the
+   * block's words, which the provider's `describe` doesn't give. Never
+   * sent to the provider. Absent, or a method it doesn't name: the
+   * provider's labels alone.
+   */
+  readonly methodLooks?: { readonly [method: string]: MethodLook }
+}
+
+/**
+ * How the auth view draws one sign-in method, as today's sign-in blocks
+ * did. Markdown is the block's own, drawn as a runbook's is.
+ */
+export interface MethodLook {
+  /** Its tab's icon. */
+  readonly icon?: IconName
+  /** Markdown under the tabs, saying what the method does. */
+  readonly description?: string
+  /** The sign-in button's words. Absent: "Authenticate". */
+  readonly submit?: string
+  /** Disclosures under the button: the question each opens on, and its answer, in markdown. */
+  readonly help?: ReadonlyArray<{ readonly question: string; readonly answer: string }>
+  /** By the provider's field name: an example of what to type, and markdown under the field. */
+  readonly fields?: {
+    readonly [field: string]: { readonly placeholder?: string; readonly help?: string }
+  }
 }
 
 export type DetectSource =

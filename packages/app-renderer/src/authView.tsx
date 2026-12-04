@@ -35,12 +35,18 @@
  * signed-in card tinted green, warnings in amber, and
  * today's small outline Buttons for the rest (`@runbooks/ui/button`).
  * Signed out, Check again is today's blue text button above the tabs
- * (DetectionHint.tsx), and a field the method doesn't need says
- * "(optional)", as today's GoogleAuth and AwsAuth forms do.
+ * (DetectionHint.tsx), after "No existing credentials found. Sign in
+ * below." when detection found nothing, each tab has the icon its block
+ * gives it, the chosen one opens with the line saying what it does
+ * (MethodGuide.tsx's `MethodLead`), each field has its block's
+ * placeholder and line of help, the method's questions follow its button
+ * as disclosures (`SetupGuide`), and a field the method doesn't need
+ * says "(optional)", as today's GoogleAuth and AwsAuth forms do.
  */
 import { DateTime, Effect, Redacted } from "effect"
 import { AlertTriangle } from "lucide-react"
 import {
+  createElement,
   type FormEvent,
   Fragment,
   type KeyboardEvent,
@@ -53,7 +59,8 @@ import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import { type BlockView, MAX_TYPED_TARGET, providerWords, unmetName } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { BlockLink } from "./blockLink.tsx"
-import { linkTarget } from "./markdown.tsx"
+import { ICONS } from "./icons.ts"
+import { CodeMarkdown, linkTarget } from "./markdown.tsx"
 import { ScriptText } from "./scriptText.tsx"
 
 type State = NonNullable<BlockView["credential"]>
@@ -123,6 +130,9 @@ export function AuthView({
             </p>
           )}
           <div className="auth-check-again">
+            {state.nothingFound === true ? (
+              <span>No existing credentials found. Sign in below.</span>
+            ) : null}
             <button type="button" onClick={() => send({ _tag: "CheckAgain" })}>
               Check again
             </button>
@@ -399,7 +409,7 @@ function Targets({
 /** Today's AwsAuth primary button (CredentialsForm.tsx): amber. */
 const SIGN_IN = "bg-warning hover:bg-warning/90 text-white"
 
-/** One tab per sign-in method, and the chosen one's fields. */
+/** One tab per sign-in method, and the chosen one's form. */
 function SignIn({
   methods,
   first,
@@ -423,19 +433,6 @@ function SignIn({
     methods.find((offered) => offered.name === first) ??
     methods[0]
   if (method === undefined) return null
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    // Entries, not assignment: a provider may name a field `__proto__`.
-    const fields: Array<readonly [string, Redacted.Redacted<string>]> = []
-    for (const field of method.fields) {
-      const control = event.currentTarget.elements.namedItem(field.name)
-      if (control === null || !("value" in control)) continue
-      if (control.value !== "") fields.push([field.name, Redacted.make(control.value)])
-      // The page keeps no secret once it is sent.
-      if (field.secret) control.value = ""
-    }
-    send({ _tag: "SignIn", method: method.name, fields: Object.fromEntries(fields) })
-  }
   return (
     <>
       <div role="tablist" aria-label="Sign-in methods" className="auth-tabs">
@@ -448,58 +445,148 @@ function SignIn({
             aria-selected={offered.name === method.name}
             onClick={() => choose(offered.name)}
           >
+            {offered.look?.icon === undefined
+              ? null
+              : createElement(ICONS[offered.look.icon], { "aria-hidden": "true" })}
             {offered.label}
           </button>
         ))}
       </div>
-      <form
+      <MethodForm
         // A form per method, so a field another tab left is not sent with this one.
         key={method.name}
-        role="tabpanel"
-        aria-labelledby={`${id}-${method.name}`}
-        className="form auth-form"
-        onSubmit={submit}
-      >
-        {method.fields.map((field) => {
-          const fallback = Object.hasOwn(method.defaults, field.name)
-            ? method.defaults[field.name]
-            : undefined
-          return (
-            <Field
-              // A control takes its value once, so a new default draws a new one.
-              key={JSON.stringify([field.name, fallback ?? null])}
-              id={`${id}-${method.name}-${field.name}`}
-              field={field}
-              optional={
-                !field.required && !(method.oneOf ?? []).some((group) => group.includes(field.name))
-              }
-              value={
-                field.secret ? undefined : (typed.get(method.name)?.get(field.name) ?? fallback)
-              }
-              keep={(text) => keep(method.name, field.name, text)}
-            />
-          )
-        })}
-        {(method.oneOf ?? []).map((group) => (
-          <p
-            key={group.join()}
-            className="form-description"
-          >{`Give one of: ${group.map((name) => labelOf(method, name)).join(", ")}.`}</p>
-        ))}
-        {method.unavailable === undefined ? (
-          <div className="block-actions">
-            <Button type="submit" className={SIGN_IN}>
-              Sign in
-            </Button>
-          </div>
-        ) : (
-          <p className="form-error">
-            {`${method.label} can't be used: `}
-            <ProviderText text={method.unavailable.message} />
-          </p>
-        )}
-      </form>
+        id={id}
+        method={method}
+        typed={typed.get(method.name)}
+        keep={(field, text) => keep(method.name, field, text)}
+        send={send}
+      />
     </>
+  )
+}
+
+/**
+ * A method's fields and its button, which is off until each required
+ * field, and one field of each `oneOf` group, holds a value: one the
+ * person typed, or the block's default. Of a secret field it knows only
+ * whether it holds one, which it forgets once the sign-in is sent.
+ */
+function MethodForm({
+  id,
+  method,
+  typed,
+  keep,
+  send,
+}: {
+  readonly id: string
+  readonly method: Method
+  /** What the person typed or picked in the method's fields, by field. */
+  readonly typed: ReadonlyMap<string, string> | undefined
+  readonly keep: (field: string, text: string) => void
+  readonly send: (action: Action) => void
+}) {
+  const [secrets, setSecrets] = useState<ReadonlySet<string>>(() => new Set())
+  const shown = (field: Method["fields"][number]): string | undefined =>
+    field.secret
+      ? undefined
+      : (typed?.get(field.name) ??
+        (Object.hasOwn(method.defaults, field.name) ? method.defaults[field.name] : undefined))
+  const holds = (field: Method["fields"][number] | undefined): boolean =>
+    field !== undefined && (field.secret ? secrets.has(field.name) : (shown(field) ?? "") !== "")
+  const fieldNamed = (name: string) => method.fields.find((field) => field.name === name)
+  const ready =
+    method.fields.every((field) => !field.required || holds(field)) &&
+    (method.oneOf ?? []).every((group) => group.some((name) => holds(fieldNamed(name))))
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    // Entries, not assignment: a provider may name a field `__proto__`.
+    const fields: Array<readonly [string, Redacted.Redacted<string>]> = []
+    for (const field of method.fields) {
+      const control = event.currentTarget.elements.namedItem(field.name)
+      if (control === null || !("value" in control)) continue
+      if (control.value !== "") fields.push([field.name, Redacted.make(control.value)])
+      // The page keeps no secret once it is sent.
+      if (field.secret) control.value = ""
+    }
+    setSecrets(new Set())
+    send({ _tag: "SignIn", method: method.name, fields: Object.fromEntries(fields) })
+  }
+  const holdsSecret = (name: string, holding: boolean) =>
+    setSecrets((before) => {
+      if (before.has(name) === holding) return before
+      const next = new Set(before)
+      if (holding) next.add(name)
+      else next.delete(name)
+      return next
+    })
+  return (
+    <form
+      role="tabpanel"
+      aria-labelledby={`${id}-${method.name}`}
+      className="form auth-form"
+      onSubmit={submit}
+    >
+      {method.look?.description === undefined ? null : (
+        <p className="auth-lead">
+          <CodeMarkdown tree={method.look.description} inline />
+        </p>
+      )}
+      {method.fields.map((field) => {
+        const fallback = Object.hasOwn(method.defaults, field.name)
+          ? method.defaults[field.name]
+          : undefined
+        return (
+          <Field
+            // A control takes its value once, so a new default draws a new one.
+            key={JSON.stringify([field.name, fallback ?? null])}
+            id={`${id}-${method.name}-${field.name}`}
+            field={field}
+            optional={
+              !field.required && !(method.oneOf ?? []).some((group) => group.includes(field.name))
+            }
+            value={shown(field)}
+            look={
+              method.look !== undefined && Object.hasOwn(method.look.fields, field.name)
+                ? method.look.fields[field.name]
+                : undefined
+            }
+            keep={(text) =>
+              field.secret ? holdsSecret(field.name, text !== "") : keep(field.name, text)
+            }
+          />
+        )
+      })}
+      {(method.oneOf ?? []).map((group) => (
+        <p
+          key={group.join()}
+          className="form-description"
+        >{`Give one of: ${group.map((name) => labelOf(method, name)).join(", ")}.`}</p>
+      ))}
+      {method.unavailable === undefined ? (
+        <div className="block-actions">
+          <Button type="submit" className={SIGN_IN} disabled={!ready}>
+            {method.look?.submit ?? "Authenticate"}
+          </Button>
+        </div>
+      ) : (
+        <p className="form-error">
+          {`${method.label} can't be used: `}
+          <ProviderText text={method.unavailable.message} />
+        </p>
+      )}
+      {method.look === undefined || method.look.help.length === 0 ? null : (
+        <div className="auth-helps">
+          {method.look.help.map(({ question, answer }) => (
+            <details key={question} className="auth-help">
+              <summary>{question}</summary>
+              <div>
+                <CodeMarkdown tree={answer} />
+              </div>
+            </details>
+          ))}
+        </div>
+      )}
+    </form>
   )
 }
 
@@ -508,6 +595,7 @@ function Field({
   field,
   optional,
   value,
+  look,
   keep,
 }: {
   readonly id: string
@@ -515,7 +603,9 @@ function Field({
   /** Whether the method signs in without it: not required, and in no `oneOf` group. */
   readonly optional: boolean
   readonly value: string | undefined
-  /** Keeps what the person typed or picked. A secret field never calls it. */
+  /** Its placeholder and the line of help under it, as its block gives them. */
+  readonly look: NonNullable<Method["look"]>["fields"][string] | undefined
+  /** Keeps what the person typed or picked; of a secret field, the caller keeps only whether it holds a value. */
   readonly keep: (text: string) => void
 }) {
   const label = (
@@ -530,11 +620,28 @@ function Field({
       ) : null}
     </label>
   )
+  const helpId = look?.help === undefined ? undefined : `${id}-help`
+  const help =
+    look?.help === undefined ? null : (
+      <p id={helpId} className="auth-field-help">
+        <CodeMarkdown tree={look.help} inline />
+      </p>
+    )
   if (field.secret)
     return (
       <div className="form-field">
         {label}
-        <input id={id} name={field.name} type="password" autoComplete="off" spellCheck={false} />
+        <input
+          id={id}
+          name={field.name}
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={look?.placeholder}
+          aria-describedby={helpId}
+          onChange={(event) => keep(event.currentTarget.value)}
+        />
+        {help}
       </div>
     )
   return (
@@ -547,6 +654,8 @@ function Field({
           type="text"
           defaultValue={value}
           spellCheck={false}
+          placeholder={look?.placeholder}
+          aria-describedby={helpId}
           onChange={(event) => keep(event.currentTarget.value)}
         />
       ) : (
@@ -554,6 +663,7 @@ function Field({
           id={id}
           name={field.name}
           defaultValue={value ?? ""}
+          aria-describedby={helpId}
           onChange={(event) => keep(event.currentTarget.value)}
         >
           {field.required ? null : <option value="">None</option>}
@@ -564,6 +674,7 @@ function Field({
           ))}
         </select>
       )}
+      {help}
     </div>
   )
 }

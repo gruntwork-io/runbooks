@@ -99,7 +99,12 @@
 import { Effect } from "effect"
 import {
   AlertTriangle,
+  Check,
   CheckCircle,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Database,
   KeyRound,
   Loader2,
   type LucideIcon,
@@ -113,6 +118,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
   useContext,
+  useEffect,
   useState,
 } from "react"
 import {
@@ -358,6 +364,8 @@ export function BlockFrame({
   const instructed = instructionMode && instructedIn(block.class)
   const hidden = useHidden(runbook)
   const [said, setSaid] = useState<string>()
+  // The person pressed the block's run since it last reset, for the form's required errors.
+  const [asked, setAsked] = useState(false)
   // The next run the frame draws above Run, which instruction mode doesn't.
   const drawn = instructed ? undefined : shown?.nextRun
   // A run of what the person read: the engine refuses it once the block's next run is another (`NextRunChanged`).
@@ -373,6 +381,10 @@ export function BlockFrame({
           Effect.sync(() => setSaid(line)),
         )
   const act = (request: ViewRequest) => {
+    // A press of the block's run shows the form's required errors from then, as today's; a reset
+    // holds them back again.
+    if (request._tag === "RunBlock") setAsked(true)
+    else if (request._tag === "ResetBlock") setAsked(false)
     Effect.runFork(ask(request))
   }
   // As `ask`, ending with what the frame says of the answer: undefined when the engine took the
@@ -415,6 +427,7 @@ export function BlockFrame({
   const fields =
     view?.fields === undefined ? null : (
       <FormView
+        asked={asked}
         fields={view.fields}
         sections={view.sections ?? []}
         sequence={view.sequence}
@@ -1294,7 +1307,9 @@ function TaskView({
 /**
  * What the person does with the folder a task's run makes anew, which is
  * already there (`BlockView.existingFolder`), as today's GitClone asks
- * before it clones over a folder: Delete & Clone deletes it and runs, in
+ * before it clones over a folder: a warning icon, "Local path already
+ * exists", and the folder shortened to the session's working folder, the
+ * whole path on hover. Delete & Clone deletes it and runs, in
  * today's destructive red; Use existing runs with the folder as it is; and
  * Cancel withdraws the question, leaving the folder and the block as they
  * were. Each is the engine's, naming the folder: a run with
@@ -1310,7 +1325,7 @@ function TaskView({
  * follows, so from Cancel the destructive one is the furthest back.
  */
 function ExistingFolderQuestion({
-  folder: { path, origin },
+  folder: { path, inWorkingFolder, origin },
   run,
   tell,
 }: {
@@ -1338,84 +1353,222 @@ function ExistingFolderQuestion({
   }
   return (
     <section className="block-existing-folder" aria-label="A folder already there">
-      <p>
-        <strong>The folder is already there</strong>
-      </p>
-      {origin === "agent" ? (
+      <AlertTriangle aria-hidden="true" />
+      <div>
         <p>
-          An AI agent asks to run this block. Delete &amp; {run} or Use existing approves its run,
-          which runs on this machine with your credentials. Cancel denies it.
+          <strong>Local path already exists</strong>
         </p>
-      ) : null}
-      <p>
-        <code>{path}</code> is already there. Delete &amp; {run} deletes it, and any changes made to
-        its files are lost. Use existing keeps it as it is, as the run's result. Cancel leaves the
-        folder and the block as they are.
-      </p>
-      <div className="block-actions">
-        {/* Each answer names the folder it was given for: the engine asks again if that changed. */}
-        <Button
-          type="button"
-          variant="destructive"
-          size="sm"
-          disabled={off}
-          onKeyDown={escape}
-          onClick={() => send({ _tag: "RunBlock", existingFolder: { choice: "delete", path } })}
-        >
-          Delete &amp; {run}
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={off}
-          onKeyDown={escape}
-          onClick={() => send({ _tag: "RunBlock", existingFolder: { choice: "use", path } })}
-        >
-          Use existing
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={off}
-          autoFocus={origin === "person"}
-          onKeyDown={escape}
-          onClick={cancel}
-        >
-          Cancel
-        </Button>
+        {origin === "agent" ? (
+          <p>
+            An AI agent asks to run this block. Delete &amp; {run} or Use existing approves its run,
+            which runs on this machine with your credentials. Cancel denies it.
+          </p>
+        ) : null}
+        <p>
+          The local path (<code title={path}>session/{inWorkingFolder}</code>) is not empty. Delete
+          it and {run.toLowerCase()}? Any changes you've made to files in this directory will be
+          lost. Use existing keeps it as it is.
+        </p>
+        <div className="block-actions">
+          {/* Each answer names the folder it was given for: the engine asks again if that changed. */}
+          <Button
+            type="button"
+            variant="destructive"
+            size="sm"
+            disabled={off}
+            onKeyDown={escape}
+            onClick={() => send({ _tag: "RunBlock", existingFolder: { choice: "delete", path } })}
+          >
+            Delete &amp; {run}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={off}
+            onKeyDown={escape}
+            onClick={() => send({ _tag: "RunBlock", existingFolder: { choice: "use", path } })}
+          >
+            Use existing
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={off}
+            autoFocus={origin === "person"}
+            onKeyDown={escape}
+            onClick={cancel}
+          >
+            Cancel
+          </Button>
+        </div>
       </div>
     </section>
   )
 }
 
+/** Today's mask for a sensitive value: of a fixed length, so it doesn't tell the value's. */
+const SENSITIVE_MASK = "••••••••"
+
 /**
- * The outputs the block gives the blocks that read it, by name: each value
- * as text, or that it is hidden. A task's latest done run's, also once a
- * rerun after it was cancelled (`BlockView.keptOutputs`).
+ * Today's table cut a value at 100 characters, the whole of it on hover: a
+ * value longer than that has its whole on hover here too, and app.css cuts
+ * it to three lines, about as long, so its text stays whole for a find or a
+ * copy of the page.
+ */
+const SHOWN_CHARS = 100
+
+/** How long a copy button shows its check mark, as today's. */
+const COPIED_FOR_MS = 2000
+
+/** An output as Copy JSON gives it: a hidden one redacted, as today's. */
+function copiedValue(output: OutputView): string {
+  switch (output._tag) {
+    case "Shown":
+      return output.value
+    case "Hidden":
+      return "<redacted>"
+    default: {
+      const unhandled: never = output
+      throw new Error(`The frame has no words for the output ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
+
+/**
+ * The outputs the block gives the blocks that read it, by name, as today's
+ * View Outputs (ViewOutputs.tsx) draws them: a bar with their count that
+ * folds them, open from the start, as today's Command's are once a run
+ * gave some, and Copy JSON beside it. Each value is text, cut to three
+ * lines with a long one's whole on hover, with its own copy button, or
+ * a mask for a hidden one, whose value the window never gets. A task's
+ * latest done run's, also once a rerun after it was cancelled
+ * (`BlockView.keptOutputs`).
  */
 function Outputs({ outputs }: { readonly outputs: BlockView["outputs"] }) {
+  const [open, setOpen] = useState(true)
+  // What was copied last, while its button shows the check mark: an output's name, or all of them.
+  const [copied, setCopied] = useState<{ readonly what: string | typeof ALL } | undefined>()
+  const [notCopied, setNotCopied] = useState<string>()
+  useEffect(() => {
+    if (copied === undefined) return
+    const timer = setTimeout(() => setCopied(undefined), COPIED_FOR_MS)
+    return () => clearTimeout(timer)
+  }, [copied])
   const named = Object.entries(outputs)
   if (named.length === 0) return null
+  const copy = (what: string | typeof ALL, text: string) => {
+    // The window's navigator: in tests, jsdom's (testDom.ts), as Bun has one of its own.
+    window.navigator.clipboard.writeText(text).then(
+      () => {
+        setNotCopied(undefined)
+        setCopied({ what })
+      },
+      (error: unknown) =>
+        setNotCopied(
+          `The clipboard took nothing: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+    )
+  }
+  const redacted = named.some(([, output]) => output._tag === "Hidden")
+  const json = JSON.stringify(
+    Object.fromEntries(named.map(([name, output]) => [name, copiedValue(output)])),
+    null,
+    2,
+  )
+  const CopiedJson = copied?.what === ALL ? Check : Copy
   return (
-    <dl className="block-outputs" aria-label="Outputs">
-      {named.map(([name, output]) => (
-        <Fragment key={name}>
-          <dt>{name}</dt>
-          <OutputValue output={output} />
-        </Fragment>
-      ))}
-    </dl>
+    <div className="block-outputs-box">
+      <div className="block-outputs-bar">
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
+          <Database aria-hidden="true" />
+          View Outputs ({named.length})
+        </button>
+        <button
+          type="button"
+          className="block-outputs-copy"
+          title={
+            copied?.what === ALL
+              ? "Copied!"
+              : redacted
+                ? "Copy outputs as JSON (sensitive values redacted)"
+                : "Copy outputs as JSON"
+          }
+          onClick={() => copy(ALL, json)}
+        >
+          <CopiedJson aria-hidden="true" data-copied={copied?.what === ALL || undefined} />
+          Copy JSON
+        </button>
+      </div>
+      {notCopied === undefined ? null : (
+        <p className="block-outputs-not-copied" role="status">
+          {notCopied}
+        </p>
+      )}
+      <dl className="block-outputs" aria-label="Outputs" hidden={!open}>
+        {named.map(([name, output]) => (
+          <Fragment key={name}>
+            <dt>{name}</dt>
+            <OutputValue
+              name={name}
+              output={output}
+              copied={copied?.what === name}
+              onCopy={(value) => copy(name, value)}
+            />
+          </Fragment>
+        ))}
+      </dl>
+    </div>
   )
 }
 
-function OutputValue({ output }: { readonly output: OutputView }) {
+/** Copy JSON's mark in `copied`: not an output's name. */
+const ALL = Symbol("all outputs")
+
+function OutputValue({
+  name,
+  output,
+  copied,
+  onCopy,
+}: {
+  readonly name: string
+  readonly output: OutputView
+  readonly copied: boolean
+  readonly onCopy: (value: string) => void
+}) {
   switch (output._tag) {
-    case "Shown":
-      return <dd>{output.value}</dd>
+    case "Shown": {
+      const { value } = output
+      const Icon = copied ? Check : Copy
+      return (
+        <dd>
+          <span
+            className="block-output-value"
+            title={value.length > SHOWN_CHARS ? value : undefined}
+          >
+            {value}
+          </span>
+          <button
+            type="button"
+            className="block-output-copy"
+            aria-label={`Copy value of ${name}`}
+            title={copied ? "Copied!" : `Copy value of ${name}`}
+            onClick={() => onCopy(value)}
+          >
+            <Icon aria-hidden="true" data-copied={copied || undefined} />
+          </button>
+        </dd>
+      )
+    }
     case "Hidden":
-      return <dd className="block-output-hidden">Hidden: it is sensitive.</dd>
+      return (
+        <dd className="block-output-hidden" title="Sensitive value hidden">
+          <span aria-hidden="true">{SENSITIVE_MASK}</span>
+          <span className="sr-only">Sensitive value hidden</span>
+        </dd>
+      )
     default: {
       const unhandled: never = output
       throw new Error(`The frame has no words for the output ${JSON.stringify(unhandled)}.`)

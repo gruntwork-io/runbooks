@@ -1,0 +1,96 @@
+/**
+ * GitClone's view: its markdown, then, once a clone is done, today's green
+ * summary (CloneResult.tsx): a check and "Clone complete", a folder and
+ * how many files it downloaded, and the local path in the session's
+ * working folder, as `session/target-repo`, the whole path on hover, with
+ * a button that copies the whole path, as a terminal or an editor wants
+ * it. It draws the summary from what the clone found (`CloneFindings`),
+ * which a run that cloned nothing, a local checkout's or Use existing's,
+ * doesn't give, so those draw only the markdown. The frame's task view
+ * below draws the form, the buttons, the log and the outputs.
+ */
+import { Check, CheckCircle, Copy, FolderOpen } from "lucide-react"
+import { type ReactNode, useEffect, useState } from "react"
+import type { BlockStatus } from "@runbooks/blocks-core/status"
+import type { CloneFindings } from "./findings.ts"
+
+/** How long the copy button shows its check mark, as today's. */
+const COPIED_FOR_MS = 2000
+
+export function GitCloneView({
+  status,
+  findings,
+  children,
+}: {
+  readonly status: BlockStatus | undefined
+  /** What its latest clone found, once it has ended (`CloneFindings`). */
+  readonly findings?: CloneFindings
+  readonly children?: ReactNode
+}) {
+  const done = status?._tag === "Done" && status.outcome === "success"
+  return (
+    <>
+      {children}
+      {done && findings !== undefined ? <CloneComplete found={findings} /> : null}
+    </>
+  )
+}
+
+function CloneComplete({ found }: { readonly found: CloneFindings }) {
+  const [copied, setCopied] = useState(false)
+  const [notCopied, setNotCopied] = useState<string>()
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), COPIED_FOR_MS)
+    return () => clearTimeout(timer)
+  }, [copied])
+  const copy = () => {
+    window.navigator.clipboard.writeText(found.path).then(
+      () => {
+        setNotCopied(undefined)
+        setCopied(true)
+      },
+      (error: unknown) =>
+        setNotCopied(
+          `The clipboard took nothing: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+    )
+  }
+  const CopyIcon = copied ? Check : Copy
+  return (
+    <div
+      role="status"
+      className="mb-3 space-y-2 rounded-md border border-success/30 bg-success-muted p-4"
+    >
+      <p className="m-0 flex items-center gap-2 font-medium text-success">
+        <CheckCircle aria-hidden="true" className="size-5" />
+        Clone complete
+      </p>
+      {found.files === undefined ? null : (
+        <p className="m-0 flex items-center gap-2 text-success">
+          <FolderOpen aria-hidden="true" className="size-4" />
+          Downloaded {found.files} {found.files === 1 ? "file" : "files"}
+        </p>
+      )}
+      <p className="m-0 flex items-center gap-1.5">
+        <span className="shrink-0 text-sm font-medium text-success">Local path:</span>
+        <code
+          title={found.path}
+          className="rounded bg-success-muted px-1.5 py-0.5 font-mono text-sm [overflow-wrap:anywhere] text-success"
+        >
+          session/{found.inWorkingFolder}
+        </code>
+        <button
+          type="button"
+          aria-label="Copy full path"
+          title={copied ? "Copied!" : `Copy full path: ${found.path}`}
+          onClick={copy}
+          className="shrink-0 cursor-pointer rounded p-1 text-success hover:bg-success/10"
+        >
+          <CopyIcon aria-hidden="true" className="size-3.5" />
+        </button>
+      </p>
+      {notCopied === undefined ? null : <p className="m-0 text-xs text-destructive">{notCopied}</p>}
+    </div>
+  )
+}

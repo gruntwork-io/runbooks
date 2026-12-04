@@ -1852,7 +1852,8 @@ describe("a task's default view", () => {
         {
           actions: ["run", "cancel", "reset"],
           labels: { run: "Clone", running: "Cloning", again: "Clone again" },
-          existingFolder: { path, origin: by },
+          // The tests' working folder is /work/s.
+          existingFolder: { path, inWorkingFolder: path.replace("/work/s/", ""), origin: by },
         },
       )
     const live = makeLiveStore()
@@ -1904,13 +1905,16 @@ describe("a task's default view", () => {
     ] as const) {
       const asked = askingAbout("person")
       const question = screen.getByRole("region", { name: "A folder already there" })
-      expect(question.querySelector("strong")?.textContent).toBe("The folder is already there")
-      expect(question.querySelector("code")?.textContent).toBe("/work/s/infra")
-      // What each answer does, in the block's word for its run.
+      // Today's: a warning icon, its title, and the folder in the session's working folder.
+      expect(question.querySelector("svg")).not.toBeNull()
+      expect(question.querySelector("strong")?.textContent).toBe("Local path already exists")
+      expect(question.querySelector("code")?.textContent).toBe("session/infra")
+      expect(question.querySelector("code")?.getAttribute("title")).toBe("/work/s/infra")
+      // Today's words, in the block's word for its run, and what Use existing does.
       for (const part of [
-        "Delete & Clone deletes it, and any changes made to its files are lost.",
-        "Use existing keeps it as it is, as the run's result.",
-        "Cancel leaves the folder and the block as they are.",
+        "The local path (session/infra) is not empty.",
+        "Delete it and clone? Any changes you've made to files in this directory will be lost.",
+        "Use existing keeps it as it is.",
       ])
         expect(question.textContent).toContain(part)
       expect(question.textContent).not.toContain("AI agent")
@@ -1962,7 +1966,7 @@ describe("a task's default view", () => {
     expect(
       screen.getByRole("region", { name: "A folder already there" }).querySelector("code")
         ?.textContent,
-    ).toBe("/work/s/other")
+    ).toBe("session/other")
     expect(offs()).toEqual([false, false, false])
     expect([...asked]).toEqual([
       'clone {"_tag":"RunBlock","existingFolder":{"choice":"delete","path":"/work/s/infra"}}',
@@ -2022,9 +2026,9 @@ describe("a task's default view", () => {
     askingAbout("agent")
     const question = screen.getByRole("region", { name: "A folder already there" })
     expect(Array.from(question.querySelectorAll("p"), (p) => p.textContent)).toEqual([
-      "The folder is already there",
+      "Local path already exists",
       "An AI agent asks to run this block. Delete & Clone or Use existing approves its run, which runs on this machine with your credentials. Cancel denies it.",
-      "/work/s/infra is already there. Delete & Clone deletes it, and any changes made to its files are lost. Use existing keeps it as it is, as the run's result. Cancel leaves the folder and the block as they are.",
+      "The local path (session/infra) is not empty. Delete it and clone? Any changes you've made to files in this directory will be lost. Use existing keeps it as it is.",
     ])
   })
 
@@ -2145,16 +2149,101 @@ describe("a task's default view", () => {
         followingViews(view("setup", { _tag: "Done", outcome: "success" }, { outputs })),
         placed({ id: "setup" }),
       )
-    expect(
-      shown({
-        region: { _tag: "Shown", value: "us-east-1" },
-        banner: { _tag: "Shown", value: "<b>bold</b>" },
-        token: { _tag: "Hidden" },
-      }),
-    ).toContain(
-      '<dl class="block-outputs" aria-label="Outputs"><dt>region</dt><dd>us-east-1</dd><dt>banner</dt><dd>&lt;b&gt;bold&lt;/b&gt;</dd><dt>token</dt><dd class="block-output-hidden">Hidden: it is sensitive.</dd></dl>',
-    )
+    const markup = shown({
+      region: { _tag: "Shown", value: "us-east-1" },
+      banner: { _tag: "Shown", value: "<b>bold</b>" },
+      token: { _tag: "Hidden" },
+    })
+    // Each value as text, escaped, then its copy button; a hidden one masked.
+    for (const part of [
+      '<dl class="block-outputs" aria-label="Outputs"><dt>region</dt><dd><span class="block-output-value">us-east-1</span><button',
+      '<dt>banner</dt><dd><span class="block-output-value">&lt;b&gt;bold&lt;/b&gt;</span><button',
+      '<dt>token</dt><dd class="block-output-hidden" title="Sensitive value hidden"><span aria-hidden="true">••••••••</span><span class="sr-only">Sensitive value hidden</span></dd></dl>',
+    ])
+      expect(markup).toContain(part)
     expect(shown({})).not.toContain("Outputs")
+  })
+
+  it("shows a form's empty required field's error once the person presses its run, as today's Submit does", async () => {
+    const config = view(
+      "config",
+      { _tag: "Idle" },
+      {
+        class: "form",
+        actions: ["run", "setValues"],
+        fields: [{ ...REGION, error: "Region is required" }],
+      },
+    )
+    render(
+      <FollowingContext value={followingViews(config)}>
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [{ ...placed({ id: "config", class: "form" }), index: 0 }],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    const error = () => screen.getByTestId("field-region").querySelector(".form-error")?.textContent
+    expect(error()).toBeUndefined()
+    await userEvent.setup().click(screen.getByRole("button", { name: "Submit" }))
+    expect(error()).toBe("Region is required")
+  })
+
+  it("draws its outputs as today's View Outputs: a bar with their count that folds them, Copy JSON with a hidden one redacted, and a copy button for each value shown", async () => {
+    const done = view(
+      "setup",
+      { _tag: "Done", outcome: "success" },
+      {
+        outputs: {
+          region: { _tag: "Shown", value: "us-east-1" },
+          long: { _tag: "Shown", value: "x".repeat(120) },
+          token: { _tag: "Hidden" },
+        },
+      },
+    )
+    render(
+      <FollowingContext value={followingViews(done)}>
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [{ ...placed({ id: "setup" }), index: 0 }],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    const user = userEvent.setup()
+    const bar = screen.getByRole("button", { name: "View Outputs (3)" })
+    // Open from the start, as today's are once a run gave some.
+    expect(bar.getAttribute("aria-expanded")).toBe("true")
+    const outputs = document.querySelector<HTMLElement>('[aria-label="Outputs"]')
+    // A long value has the whole of it on hover; its text stays whole, which the stylesheet cuts.
+    const long = screen.getByTitle("x".repeat(120))
+    expect([long.className, long.textContent]).toEqual(["block-output-value", "x".repeat(120)])
+    expect(screen.getByText("us-east-1").title).toBe("")
+    // A copy button for each value the window has: none for the hidden one.
+    expect(
+      screen.getAllByRole("button", { name: /^Copy value of / }).map((b) => b.ariaLabel),
+    ).toEqual(["Copy value of region", "Copy value of long"])
+    await user.click(screen.getByRole("button", { name: "Copy value of long" }))
+    expect(await window.navigator.clipboard.readText()).toBe("x".repeat(120))
+    // Copy JSON: every output, a hidden one redacted, as today's.
+    await user.click(screen.getByRole("button", { name: "Copy JSON" }))
+    expect(JSON.parse(await window.navigator.clipboard.readText())).toEqual({
+      region: "us-east-1",
+      long: "x".repeat(120),
+      token: "<redacted>",
+    })
+    // The bar folds them, and opens them again.
+    await user.click(bar)
+    expect(bar.getAttribute("aria-expanded")).toBe("false")
+    expect(outputs?.hidden).toBe(true)
+    await user.click(bar)
+    expect(outputs?.hidden).toBe(false)
   })
 
   it("draws a task's own view in place of its markdown, which it gets, with its props and status, and its run and log below", () => {

@@ -92,12 +92,18 @@ describe("a run whose folder is already there", () => {
 
         expect(yield* rb.ask("clone")).toEqual({ _tag: "ExistingFolder", path: folder })
         const view = yield* rb.view("clone")
-        expect(view.existingFolder).toEqual({ path: folder, origin: "person" })
+        expect(view.existingFolder).toEqual({
+          path: folder,
+          inWorkingFolder: "repo",
+          origin: "person",
+        })
         expect(view.status).toEqual(done)
         expect(view.actions).toContain("cancel")
         expect(view.actions).toContain("run")
         expect(rb.seen.size).toBe(0)
-        expect(yield* questionsOf(rb)).toEqual([{ path: folder, origin: "person" }])
+        expect(yield* questionsOf(rb)).toEqual([
+          { path: folder, inWorkingFolder: "repo", origin: "person" },
+        ])
         // Asked again, the same: one question, logged once.
         expect(yield* rb.ask("clone")).toEqual({ _tag: "ExistingFolder", path: folder })
         expect(yield* questionsOf(rb)).toHaveLength(1)
@@ -120,7 +126,10 @@ describe("a run whose folder is already there", () => {
           expect(ended.block.actions).not.toContain("cancel")
           expect(rb.seen.get("clone")?.existingFolder).toEqual(Option.some(choice))
           expect(yield* fs.exists(marker)).toBe(choice === "use")
-          expect(yield* questionsOf(rb)).toEqual([{ path: folder, origin: "person" }, undefined])
+          expect(yield* questionsOf(rb)).toEqual([
+            { path: folder, inWorkingFolder: "repo", origin: "person" },
+            undefined,
+          ])
         }),
       )
   })
@@ -175,7 +184,10 @@ describe("a run whose folder is already there", () => {
         yield* fs.writeFile(RUNBOOK, other("renamed")).pipe(Effect.orDie)
         yield* rb.reload
         expect((yield* rb.view("clone")).existingFolder).toBeUndefined()
-        expect(yield* questionsOf(rb)).toEqual([{ path: folder, origin: "person" }, undefined])
+        expect(yield* questionsOf(rb)).toEqual([
+          { path: folder, inWorkingFolder: "repo", origin: "person" },
+          undefined,
+        ])
         // Asked again, the block asks again, and the answer to that question holds.
         expect(yield* rb.ask("clone")).toEqual({ _tag: "ExistingFolder", path: folder })
         expect((yield* rb.ask("clone", "use", folder))._tag).toBe("Started")
@@ -295,6 +307,7 @@ describe("a run whose folder is already there", () => {
           expect(yield* rb.ask("clone", "delete", folder)).toEqual(unchecked)
           expect((yield* rb.view("clone")).existingFolder).toEqual({
             path: folder,
+            inWorkingFolder: "repo",
             origin: "person",
           })
           expect(rb.seen.size).toBe(0)
@@ -324,7 +337,11 @@ describe("an answer about a folder the block doesn't ask about now", () => {
           _tag: "ExistingFolder",
           path: repoB,
         })
-        expect((yield* rb.view("clone")).existingFolder).toEqual({ path: repoB, origin: "person" })
+        expect((yield* rb.view("clone")).existingFolder).toEqual({
+          path: repoB,
+          inWorkingFolder: "repo-b",
+          origin: "person",
+        })
 
         yield* rb.set("clone", { localPath: "repo-c" })
         expect(yield* rb.ask("clone", "delete", repoB)).toEqual(gone)
@@ -385,7 +402,10 @@ describe("an answer about a folder the block doesn't ask about now", () => {
 
         expect(yield* rb.ask("clone", "use", folder)).toEqual(gone)
         expect((yield* rb.view("clone")).existingFolder).toBeUndefined()
-        expect(yield* questionsOf(rb)).toEqual([{ path: folder, origin: "person" }, undefined])
+        expect(yield* questionsOf(rb)).toEqual([
+          { path: folder, inWorkingFolder: "repo", origin: "person" },
+          undefined,
+        ])
         expect(rb.seen.size).toBe(0)
       }),
     )
@@ -401,11 +421,18 @@ describe("a Cancel on the question about a folder", () => {
         expect(yield* rb.cancel("clone", folder)).toBe("notAsked")
         expect((yield* rb.ask("clone"))._tag).toBe("ExistingFolder")
         expect(yield* rb.cancel("clone", `${rb.working}/other`)).toBe("notAsked")
-        expect((yield* rb.view("clone")).existingFolder).toEqual({ path: folder, origin: "person" })
+        expect((yield* rb.view("clone")).existingFolder).toEqual({
+          path: folder,
+          inWorkingFolder: "repo",
+          origin: "person",
+        })
 
         expect(yield* rb.cancel("clone", folder)).toBe("cancelled")
         expect((yield* rb.view("clone")).existingFolder).toBeUndefined()
-        expect(yield* questionsOf(rb)).toEqual([{ path: folder, origin: "person" }, undefined])
+        expect(yield* questionsOf(rb)).toEqual([
+          { path: folder, inWorkingFolder: "repo", origin: "person" },
+          undefined,
+        ])
         expect(rb.seen.size).toBe(0)
         expect(yield* fs.exists(marker)).toBe(true)
       }),
@@ -457,7 +484,11 @@ describe("an agent and a folder already there", () => {
             )
             const view = yield* rb.view("clone")
             expect(view.approval).toBeUndefined()
-            expect(view.existingFolder).toEqual({ path: folder, origin: "agent" })
+            expect(view.existingFolder).toEqual({
+              path: folder,
+              inWorkingFolder: "repo",
+              origin: "agent",
+            })
             expect(rb.seen.size).toBe(0)
             expect(yield* fs.exists(marker)).toBe(true)
           }),
@@ -472,7 +503,11 @@ describe("an agent and a folder already there", () => {
         yield* fs.mkdir(folder, { recursive: true }).pipe(Effect.orDie)
         yield* asAgent(rb.confirm("clone"))
         expect(yield* asAgent(rb.ask("clone"))).toEqual({ _tag: "ExistingFolder", path: folder })
-        expect((yield* rb.view("clone")).existingFolder).toEqual({ path: folder, origin: "agent" })
+        expect((yield* rb.view("clone")).existingFolder).toEqual({
+          path: folder,
+          inWorkingFolder: "repo",
+          origin: "agent",
+        })
 
         expect((yield* asAgent(rb.ask("clone", "use", folder)))._tag).toBe("Started")
         expect((yield* rb.wait("clone")).block.status).toEqual(done)
@@ -490,10 +525,14 @@ describe("an agent and a folder already there", () => {
         yield* asAgent(rb.confirm("clone"))
         expect((yield* rb.ask("clone"))._tag).toBe("ExistingFolder")
         expect((yield* asAgent(rb.ask("clone")))._tag).toBe("ExistingFolder")
-        expect((yield* rb.view("clone")).existingFolder).toEqual({ path: folder, origin: "agent" })
+        expect((yield* rb.view("clone")).existingFolder).toEqual({
+          path: folder,
+          inWorkingFolder: "repo",
+          origin: "agent",
+        })
         expect(yield* questionsOf(rb)).toEqual([
-          { path: folder, origin: "person" },
-          { path: folder, origin: "agent" },
+          { path: folder, inWorkingFolder: "repo", origin: "person" },
+          { path: folder, inWorkingFolder: "repo", origin: "agent" },
         ])
       }),
     )
@@ -509,7 +548,11 @@ describe("an agent and a folder already there", () => {
           yield* asAgent(rb.confirm("clone"))
           expect((yield* asAgent(rb.ask("clone")))._tag).toBe("ExistingFolder")
           const view = yield* rb.view("clone")
-          expect(view.existingFolder).toEqual({ path: folder, origin: "agent" })
+          expect(view.existingFolder).toEqual({
+            path: folder,
+            inWorkingFolder: "repo",
+            origin: "agent",
+          })
           expect(view.approval).toBeUndefined()
 
           expect((yield* rb.ask("clone", "delete", folder))._tag).toBe("Started")
@@ -539,6 +582,7 @@ describe("an agent and a folder already there", () => {
         expect(ended.block.existingFolder).toBeUndefined()
         expect((yield* rb.view("mine")).existingFolder).toEqual({
           path: `${rb.working}/mine`,
+          inWorkingFolder: "mine",
           origin: "person",
         })
         expect(rb.seen.size).toBe(0)
@@ -598,7 +642,11 @@ describe("an agent and a folder already there", () => {
           expect((yield* asAgent(rb.ask("clone")))._tag).toBe("ExistingFolder")
           const view = yield* rb.view("clone")
           expect(view.approval).toBeUndefined()
-          expect(view.existingFolder).toEqual({ path: `${rb.working}/repo`, origin: "agent" })
+          expect(view.existingFolder).toEqual({
+            path: `${rb.working}/repo`,
+            inWorkingFolder: "repo",
+            origin: "agent",
+          })
           const resolved = (yield* rb.events).flatMap(({ event }) =>
             event._tag === "ApprovalResolved" ? [event] : [],
           )
