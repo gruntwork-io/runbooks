@@ -38,6 +38,7 @@ import {
 } from "@runbooks/core/test-utils/TestLayer"
 import { makeRecordingSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asTask } from "@runbooks/core/test-utils/views"
 import {
   formOf,
   gitHubPullRequest,
@@ -263,7 +264,7 @@ describe("GitPullRequest's form in a session", () => {
           if (opened._tag !== "Opened") throw new Error(opened.errors.map((e) => e.message).join())
           const { session, trust } = opened.session
           yield* client.TrustSession({ session, hash: trust.hash })
-          const view = yield* client.GetBlock({ session, block: blockId("pr") })
+          const view = asTask(yield* client.GetBlock({ session, block: blockId("pr") }))
           return view.fields ?? []
         }).pipe(
           Effect.provide(
@@ -2060,7 +2061,7 @@ describe("Two GitPullRequest blocks on one page", () => {
   const FAILURE = "pr-platform's create broke, 9f2d"
 
   /** The text of each line of a block's latest run, as its view shows it. */
-  const linesOf = (view: BlockView) => view.log?.lines.map((line) => line.text) ?? []
+  const linesOf = (view: BlockView) => asTask(view).log?.lines.map((line) => line.text) ?? []
 
   it("each shows only its own log, status, request and outputs, the second started while the first runs", async () => {
     const seen = await onPage({ holds: new Set([PAGE["pr-infra"].branch]) }, (page) =>
@@ -2091,9 +2092,9 @@ describe("Two GitPullRequest blocks on one page", () => {
           events.push(...read.events)
         }
         return {
-          platform: platformEnded.block,
-          infraRunning,
-          infra: infraEnded.block,
+          platform: asTask(platformEnded.block),
+          infraRunning: asTask(infraRunning),
+          infra: asTask(infraEnded.block),
           outputs: yield* client.GetOutputs({ session: page.session }),
           events,
           opened: [...page.opened],
@@ -2195,7 +2196,7 @@ describe("Two GitPullRequest blocks on one page", () => {
           ...target("pr-infra"),
           timeoutMillis: 10_000,
         })).block
-        return { cancelled, rerun, opened: [...page.opened] }
+        return { cancelled: asTask(cancelled), rerun: asTask(rerun), opened: [...page.opened] }
       }),
     )
     const URL = "https://github.com/acme/infra/pull/2"
@@ -2258,7 +2259,12 @@ describe("Two GitPullRequest blocks on one page", () => {
             if (read.events.length === 0) break
             events.push(...read.events)
           }
-          return { platform, infraRunning, infra, events }
+          return {
+            platform: asTask(platform),
+            infraRunning: asTask(infraRunning),
+            infra: asTask(infra),
+            events,
+          }
         }),
     )
     const URL = "https://github.com/acme/infra/pull/1"

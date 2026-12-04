@@ -18,6 +18,7 @@ import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { check } from "./block.ts"
 
 // Check through the engine, as a client drives it: the real parser, engine,
@@ -59,9 +60,8 @@ const withSession = <A>(
         yield* client.TrustSession({ session, hash: trust.hash })
         const target = (block: string) => ({ session, block: blockId(block) })
         const wait = (block: string) =>
-          Effect.map(
-            client.WaitForBlock({ ...target(block), timeoutMillis: 10_000 }),
-            (ended) => ended.block.status,
+          Effect.map(client.WaitForBlock({ ...target(block), timeoutMillis: 10_000 }), (ended) =>
+            statusOf(ended.block),
           )
         const start = (block: string) =>
           Effect.flatMap(client.RunBlock(target(block)), (result) =>
@@ -74,7 +74,7 @@ const withSession = <A>(
           run: (block) => Effect.andThen(start(block), wait(block)),
           start,
           stop: (block) => Effect.andThen(client.CancelBlock(target(block)), wait(block)),
-          status: (block) => Effect.map(client.GetBlock(target(block)), (view) => view.status),
+          status: (block) => Effect.map(client.GetBlock(target(block)), (view) => statusOf(view)),
         })
       }).pipe(
         Effect.provide(
@@ -192,7 +192,7 @@ describe("a check", () => {
         }),
       () => ({ exit: "never" }),
     )
-    expect(block.labels).toEqual({ run: "Check", running: "Checking" })
+    expect(asTask(block).labels).toEqual({ run: "Check", running: "Checking" })
     expect(running).toEqual({ _tag: "Running" })
   })
 })

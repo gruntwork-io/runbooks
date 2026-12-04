@@ -25,6 +25,7 @@ import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asCredential, asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { type AzureAuthProps, azureAuth, instruction, request } from "./block.ts"
 import {
   AZURE_FAKE,
@@ -640,37 +641,44 @@ const trusted = <A>(
   )
 }
 
-/** The block's view once its credential is in state `tag`. */
+/** The sign-in block's view once its credential is in state `tag`. */
 const once = (s: Opened, block: string, tag: string) =>
   Effect.gen(function* () {
     for (;;) {
-      const view = yield* s.view(block)
+      const view = asCredential(yield* s.view(block))
       if (view.credential?._tag === tag) return view
       yield* s.client.WaitForBlock({ session: s.session, block: blockId(block), timeoutMillis: 50 })
     }
   })
 
 /**
- * The block's view once `done` holds of it, or as it is after 500 looks.
- * A look returns as soon as the block changes, or is not running.
+ * The block's view, of the class `as` takes, once `done` holds of it, or as
+ * it is after 500 looks. A look returns as soon as the block changes, or is
+ * not running.
  */
-const viewWhen = (s: Opened, block: string, done: (view: BlockView) => boolean) =>
+const viewWhen = <V extends BlockView>(
+  s: Opened,
+  block: string,
+  as: (view: BlockView) => V,
+  done: (view: V) => boolean,
+) =>
   Effect.gen(function* () {
     for (let tries = 1; ; tries++) {
-      const view = yield* s.view(block)
+      const view = as(yield* s.view(block))
       if (done(view) || tries === 500) return view
       yield* s.client.WaitForBlock({ session: s.session, block: blockId(block), timeoutMillis: 50 })
     }
   })
 
-/** The block's view once it is done or failed. */
+/** The task's view once it is done or failed. */
 const ran = (s: Opened, block: string) =>
   Effect.gen(function* () {
     yield* s.client.RunBlock({ session: s.session, block: blockId(block) })
     return yield* viewWhen(
       s,
       block,
-      (view) => view.status?._tag === "Done" || view.status?._tag === "Failed",
+      asTask,
+      (view) => view.status._tag === "Done" || view.status._tag === "Failed",
     )
   })
 
@@ -697,6 +705,7 @@ const choose = (s: Opened, block: string, level: string, id: string | null) =>
     const choosing = yield* viewWhen(
       s,
       block,
+      asCredential,
       (view) => view.credential?._tag === "ChoosingTarget" && view.credential.level.name === level,
     )
     yield* act(s, block, { _tag: "ChooseTarget", level, id })
@@ -836,6 +845,7 @@ describe("AzureAuth against the fake", () => {
           const wrong = yield* viewWhen(
             s,
             "azure",
+            asCredential,
             (view) => view.credential?._tag === "SignedOut" && "lastError" in view.credential,
           )
           yield* act(s, "azure", {
@@ -846,6 +856,7 @@ describe("AzureAuth against the fake", () => {
           const twoGiven = yield* viewWhen(
             s,
             "azure",
+            asCredential,
             (view) =>
               view.credential?._tag === "SignedOut" &&
               view.credential.lastError?.kind === "invalidParams",
@@ -1018,7 +1029,7 @@ describe("AzureAuth against the fake", () => {
           })
           yield* s.client.RunBlock({ session: s.session, block: blockId("create_sp") })
           const after = yield* once(s, "azure", "Found")
-          return { before, after }
+          return { before: asCredential(before), after }
         }),
     )
     expect(states.before.status).toEqual(WAITING_FOR_CREATE_SP)
@@ -1045,7 +1056,7 @@ describe("AzureAuth against the fake", () => {
           })
           const failed = yield* ran(s, "create_sp")
           const after = yield* once(s, "azure", "Found")
-          return { before, failed, after }
+          return { before: asCredential(before), failed, after }
         }),
     )
     expect(states.before.status).toEqual(WAITING_FOR_CREATE_SP)
@@ -1068,7 +1079,7 @@ describe("AzureAuth against the fake", () => {
           const { blocks } = yield* s.document()
           return {
             errors: blocks.flatMap((block) => (block._tag === "Misconfigured" ? block.errors : [])),
-            status: (yield* s.view("azure")).status,
+            status: statusOf(yield* s.view("azure")),
           }
         }),
     )
@@ -1103,10 +1114,12 @@ describe("AzureAuth against the fake", () => {
       `<Form id="where">\n\`\`\`yaml\n- name: Tenant\n  type: string\n  default: ${FABRIKAM}\n- name: Subscription\n  type: string\n  default: ${FABRIKAM_PROD}\n- name: Role\n  type: string\n  default: Reader\n\`\`\`\n</Form>`,
       '<AzureAuth id="azure" title="Sign in to {{ .inputs.Tenant }}" inputsId="where" detectCredentials={false} tenantId="{{ .inputs.Tenant }}" subscriptionId="{{ .inputs.Subscription }}" requiredRoles={[{ role: "{{ .inputs.Role }}" }]} />',
     ].join("\n\n")
-    const defaultsOf = (view: BlockView) =>
-      view.credential?._tag === "SignedOut"
-        ? view.credential.methods.map((method) => method.defaults["tenantId"])
+    const defaultsOf = (view: BlockView) => {
+      const { credential } = asCredential(view)
+      return credential?._tag === "SignedOut"
+        ? credential.methods.map((method) => method.defaults["tenantId"])
         : undefined
+    }
     const seen = await trusted(runbook, (s) =>
       Effect.gen(function* () {
         const before = defaultsOf(yield* once(s, "azure", "SignedOut"))
@@ -1118,7 +1131,7 @@ describe("AzureAuth against the fake", () => {
         const typed = defaultsOf(yield* s.view("azure"))
         yield* s.client.RunBlock(where)
         const after = defaultsOf(
-          yield* viewWhen(s, "azure", (view) => defaultsOf(view)?.[0] === CONTOSO),
+          yield* viewWhen(s, "azure", asCredential, (view) => defaultsOf(view)?.[0] === CONTOSO),
         )
         // Typed again, after a Submit, not yet submitted.
         yield* s.client.SetValues({ ...where, values: { Tenant: FABRIKAM } })
@@ -1166,7 +1179,12 @@ describe("AzureAuth against the fake", () => {
       runbook,
       (s) =>
         Effect.gen(function* () {
-          const refused = yield* viewWhen(s, "azure", (view) => view.status?._tag === "Failed")
+          const refused = yield* viewWhen(
+            s,
+            "azure",
+            asCredential,
+            (view) => view.status._tag === "Failed",
+          )
           const configuredBefore = s.calls().filter((call) => call.method === "configure").length
           const where = { session: s.session, block: blockId("where") }
           yield* s.client.SetValues({ ...where, values: { Cloud: "usgovernment" } })
@@ -1310,7 +1328,12 @@ describe("AzureAuth's title", () => {
           yield* choose(s, "azure", "subscription", MANAGEMENT)
           yield* once(s, "azure", "Ready")
           yield* ran(s, "probe")
-          const after = yield* viewWhen(s, "azure", (view) => view.credential?._tag !== "Ready")
+          const after = yield* viewWhen(
+            s,
+            "azure",
+            asCredential,
+            (view) => view.credential?._tag !== "Ready",
+          )
           return {
             signedOut,
             before,

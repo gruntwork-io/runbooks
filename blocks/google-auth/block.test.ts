@@ -22,6 +22,7 @@ import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asCredential, asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { type GoogleAuthProps, googleAuth, instruction, request } from "./block.ts"
 import { ADMIN_SCOPE, GOOGLE_FAKE } from "./fake.ts"
 
@@ -717,37 +718,44 @@ const trusted = <A>(
   )
 }
 
-/** The block's view once its credential is in state `tag`. */
+/** The sign-in block's view once its credential is in state `tag`. */
 const once = (s: Opened, block: string, tag: string) =>
   Effect.gen(function* () {
     for (;;) {
-      const view = yield* s.view(block)
+      const view = asCredential(yield* s.view(block))
       if (view.credential?._tag === tag) return view
       yield* s.client.WaitForBlock({ session: s.session, block: blockId(block), timeoutMillis: 50 })
     }
   })
 
 /**
- * The block's view once `done` holds of it, or as it is after 500 looks.
- * A look returns as soon as the block changes, or is not running.
+ * The block's view, of the class `as` takes, once `done` holds of it, or as
+ * it is after 500 looks. A look returns as soon as the block changes, or is
+ * not running.
  */
-const viewWhen = (s: Opened, block: string, done: (view: BlockView) => boolean) =>
+const viewWhen = <V extends BlockView>(
+  s: Opened,
+  block: string,
+  as: (view: BlockView) => V,
+  done: (view: V) => boolean,
+) =>
   Effect.gen(function* () {
     for (let tries = 1; ; tries++) {
-      const view = yield* s.view(block)
+      const view = as(yield* s.view(block))
       if (done(view) || tries === 500) return view
       yield* s.client.WaitForBlock({ session: s.session, block: blockId(block), timeoutMillis: 50 })
     }
   })
 
-/** The block's view once it is done or failed. */
+/** The task's view once it is done or failed. */
 const ran = (s: Opened, block: string) =>
   Effect.gen(function* () {
     yield* s.client.RunBlock({ session: s.session, block: blockId(block) })
     return yield* viewWhen(
       s,
       block,
-      (view) => view.status?._tag === "Done" || view.status?._tag === "Failed",
+      asTask,
+      (view) => view.status._tag === "Done" || view.status._tag === "Failed",
     )
   })
 
@@ -964,7 +972,7 @@ describe("GoogleAuth against the fake", () => {
           })
           yield* s.client.RunBlock({ session: s.session, block: blockId("mint_key") })
           const after = yield* once(s, "google", "Found")
-          return { before, after }
+          return { before: asCredential(before), after }
         }),
       { GOOGLE_CREDENTIALS: KEY },
     )
@@ -988,7 +996,7 @@ describe("GoogleAuth against the fake", () => {
           })
           const failed = yield* ran(s, "mint_key")
           const after = yield* once(s, "google", "Found")
-          return { before, failed, after }
+          return { before: asCredential(before), failed, after }
         }),
     )
     expect(states.before.status).toEqual(WAITING_FOR_MINT_KEY)
@@ -1011,7 +1019,7 @@ describe("GoogleAuth against the fake", () => {
           const { blocks } = yield* s.document()
           return {
             errors: blocks.flatMap((block) => (block._tag === "Misconfigured" ? block.errors : [])),
-            status: (yield* s.view("google")).status,
+            status: statusOf(yield* s.view("google")),
           }
         }),
     )
@@ -1046,10 +1054,12 @@ describe("GoogleAuth against the fake", () => {
       '<Form id="where">\n```yaml\n- name: Project\n  type: string\n  default: fake-project-prod\n- name: Region\n  type: string\n  default: europe-west1\n- name: Config\n  type: string\n  default: production\n```\n</Form>',
       '<GoogleAuth id="google" title="Sign in to {{ .inputs.Project }}" inputsId="where" detectCredentials={false} project="{{ .inputs.Project }}" defaultRegion="{{ .inputs.Region }}" gcloudConfiguration="{{ .inputs.Config }}" />',
     ].join("\n\n")
-    const defaultsOf = (view: BlockView) =>
-      view.credential?._tag === "SignedOut"
-        ? view.credential.methods.map((method) => method.defaults)
+    const defaultsOf = (view: BlockView) => {
+      const { credential } = asCredential(view)
+      return credential?._tag === "SignedOut"
+        ? credential.methods.map((method) => method.defaults)
         : undefined
+    }
     const seen = await trusted(runbook, (s) =>
       Effect.gen(function* () {
         const before = defaultsOf(yield* once(s, "google", "SignedOut"))
@@ -1064,6 +1074,7 @@ describe("GoogleAuth against the fake", () => {
           yield* viewWhen(
             s,
             "google",
+            asCredential,
             (view) => defaultsOf(view)?.[0]?.["project"] === "fake-project-dev",
           ),
         )
@@ -1192,8 +1203,10 @@ describe("GoogleAuth against the fake", () => {
 })
 
 /** The sign-in methods a SignedOut view offers. */
-const offeredMethods = (view: BlockView) =>
-  view.credential?._tag === "SignedOut" ? view.credential.methods : []
+const offeredMethods = (view: BlockView) => {
+  const { credential } = asCredential(view)
+  return credential?._tag === "SignedOut" ? credential.methods : []
+}
 
 describe("GoogleAuth's title", () => {
   it("heads the block filled, as a shared title does, and what it reads neither holds up a sign-in nor starts one over", async () => {
@@ -1209,7 +1222,12 @@ describe("GoogleAuth's title", () => {
           yield* signInWithKey(s, "google")
           yield* once(s, "google", "Ready")
           yield* ran(s, "probe")
-          const after = yield* viewWhen(s, "google", (view) => view.credential?._tag !== "Ready")
+          const after = yield* viewWhen(
+            s,
+            "google",
+            asCredential,
+            (view) => view.credential?._tag !== "Ready",
+          )
           return {
             signedOut,
             before,

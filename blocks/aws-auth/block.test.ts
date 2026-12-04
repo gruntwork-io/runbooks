@@ -21,6 +21,7 @@ import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-util
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { saveRunbook } from "@runbooks/core/test-utils/saveRunbook"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { asCredential, asTask, statusOf } from "@runbooks/core/test-utils/views"
 import { type AwsAuthProps, awsAuth, instruction, request } from "./block.ts"
 import { AWS_FAKE } from "./fake.ts"
 
@@ -325,24 +326,30 @@ const trusted = <A>(
   )
 }
 
-/** The block's view once its credential is in state `tag`. */
+/** The sign-in block's view once its credential is in state `tag`. */
 const once = (s: Opened, block: string, tag: string) =>
   Effect.gen(function* () {
     for (;;) {
-      const view = yield* s.view(block)
+      const view = asCredential(yield* s.view(block))
       if (view.credential?._tag === tag) return view
       yield* s.client.WaitForBlock({ session: s.session, block: blockId(block), timeoutMillis: 50 })
     }
   })
 
 /**
- * The block's view once `done` holds of it, or as it is after 500 looks.
- * A look returns as soon as the block changes, or is not running.
+ * The block's view, of the class `as` takes, once `done` holds of it, or as
+ * it is after 500 looks. A look returns as soon as the block changes, or is
+ * not running.
  */
-const viewWhen = (s: Opened, block: string, done: (view: BlockView) => boolean) =>
+const viewWhen = <V extends BlockView>(
+  s: Opened,
+  block: string,
+  as: (view: BlockView) => V,
+  done: (view: V) => boolean,
+) =>
   Effect.gen(function* () {
     for (let tries = 1; ; tries++) {
-      const view = yield* s.view(block)
+      const view = as(yield* s.view(block))
       if (done(view) || tries === 500) return view
       yield* s.client.WaitForBlock({ session: s.session, block: blockId(block), timeoutMillis: 50 })
     }
@@ -404,7 +411,7 @@ describe("AwsAuth against the fake", () => {
         Effect.gen(function* () {
           const found = yield* once(s, "aws", "Found")
           const prod = yield* once(s, "prod", "Ready")
-          const other = yield* s.view("other")
+          const other = asCredential(yield* s.view("other"))
           return { found, prod, other }
         }),
       { AWS_SECRET_ACCESS_KEY: SECRET, PROD_AWS_SECRET_ACCESS_KEY: SECRET },
@@ -465,7 +472,7 @@ describe("AwsAuth against the fake", () => {
           })
           yield* s.client.RunBlock({ session: s.session, block: blockId("assume_role") })
           const after = yield* once(s, "aws", "Found")
-          return { before, after }
+          return { before: asCredential(before), after }
         }),
       // The environment holds a login too, which the block's source comes before.
       { AWS_SECRET_ACCESS_KEY: SECRET },
@@ -508,13 +515,13 @@ describe("AwsAuth against the fake", () => {
           yield* s.client.RunBlock(source)
           const { block: failed } = yield* s.client.WaitForBlock(source)
           const after = yield* once(s, "aws", "Found")
-          return { before, signIn, failed, after }
+          return { before: asCredential(before), signIn, failed: asTask(failed), after }
         }),
       { AWS_SECRET_ACCESS_KEY: SECRET },
     )
     expect(states.before.status).toEqual(WAITING_FOR_ASSUME_ROLE)
     expect(states.signIn).toEqual({ _tag: "NotAllowed", state: "Blocked" })
-    expect(states.failed.status?._tag).toBe("Failed")
+    expect(states.failed.status._tag).toBe("Failed")
     expect(states.after.credential).toMatchObject({ _tag: "Found", source: "env" })
   })
 
@@ -533,7 +540,7 @@ describe("AwsAuth against the fake", () => {
             block: blockId("aws"),
             timeoutMillis: 5_000,
           })
-          return { aws, source: yield* s.view("assume_role") }
+          return { aws: asCredential(aws), source: asTask(yield* s.view("assume_role")) }
         }),
       { AWS_SECRET_ACCESS_KEY: SECRET },
     )
@@ -548,7 +555,7 @@ describe("AwsAuth against the fake", () => {
         })
         yield* s.client.RunBlock({ session: s.session, block: blockId("assume_role") })
         const after = yield* once(s, "aws", "Found")
-        return { before, after }
+        return { before: asCredential(before), after }
       }),
     )
     expect(fromBlock.before.status).toEqual(WAITING_FOR_ASSUME_ROLE)
@@ -570,7 +577,7 @@ describe("AwsAuth against the fake", () => {
           const { blocks } = yield* s.document()
           return {
             errors: blocks.flatMap((block) => (block._tag === "Misconfigured" ? block.errors : [])),
-            status: (yield* s.view("aws")).status,
+            status: statusOf(yield* s.view("aws")),
           }
         }),
     )
@@ -630,10 +637,12 @@ describe("AwsAuth against the fake", () => {
       '<Form id="account">\n```yaml\n- name: AccountId\n  type: string\n  default: "111111111111"\n- name: Region\n  type: string\n  default: eu-west-1\n```\n</Form>',
       '<AwsAuth title="Sign in to AWS" id="aws" inputsId="account" detectCredentials={false} ssoStartUrl="https://example.awsapps.com/start" ssoAccountId="{{ .inputs.AccountId }}" ssoRoleName="Admin" defaultRegion="{{ .inputs.Region }}" />',
     ].join("\n\n")
-    const regionOf = (view: BlockView) =>
-      view.credential?._tag === "SignedOut"
-        ? view.credential.methods.map((method) => method.defaults?.["defaultRegion"])
+    const regionOf = (view: BlockView) => {
+      const { credential } = asCredential(view)
+      return credential?._tag === "SignedOut"
+        ? credential.methods.map((method) => method.defaults?.["defaultRegion"])
         : undefined
+    }
     const seen = await trusted(runbook, (s) =>
       Effect.gen(function* () {
         const before = regionOf(yield* once(s, "aws", "SignedOut"))
@@ -645,7 +654,7 @@ describe("AwsAuth against the fake", () => {
         const typed = regionOf(yield* s.view("aws"))
         yield* s.client.RunBlock(account)
         const after = regionOf(
-          yield* viewWhen(s, "aws", (view) => regionOf(view)?.[0] === "us-west-2"),
+          yield* viewWhen(s, "aws", asCredential, (view) => regionOf(view)?.[0] === "us-west-2"),
         )
         // Typed again, after a Submit, not yet submitted.
         yield* s.client.SetValues({ ...account, values: { Region: "ap-south-1" } })
@@ -659,7 +668,12 @@ describe("AwsAuth against the fake", () => {
             fields: { ssoStartUrl: Redacted.make("https://example.awsapps.com/start") },
           },
         })
-        const ready = yield* viewWhen(s, "aws", (view) => view.credential?._tag === "Ready")
+        const ready = yield* viewWhen(
+          s,
+          "aws",
+          asCredential,
+          (view) => view.credential?._tag === "Ready",
+        )
         return { before, typed, after, edited, ready }
       }),
     )
@@ -793,7 +807,7 @@ describe("AwsAuth across a reload", () => {
           expect((yield* s.document()).blocks[0]).toMatchObject({
             title: "Sign in to the staging account",
           })
-          const kept = yield* s.view("aws")
+          const kept = asCredential(yield* s.view("aws"))
           expect([kept.status, kept.credential]).toEqual([ready.status, ready.credential])
 
           yield* s.save(written("Sign in to the staging account", "111111111111"))
@@ -801,10 +815,11 @@ describe("AwsAuth across a reload", () => {
           const pinnedAnew = yield* viewWhen(
             s,
             "aws",
+            asCredential,
             (view) => view.credential !== undefined && view.credential._tag !== "Detecting",
           )
           expect(pinnedAnew.credential?._tag).toBe("SignedOut")
-          expect(pinnedAnew.status?._tag).not.toBe("Done")
+          expect(pinnedAnew.status._tag).not.toBe("Done")
         }),
       {},
       "runbook",
@@ -824,7 +839,8 @@ describe("AwsAuth's title", () => {
           const before = yield* viewWhen(
             s,
             "aws",
-            (view) => view.credential?._tag === "SignedOut" || view.status?._tag === "Failed",
+            asCredential,
+            (view) => view.credential?._tag === "SignedOut" || view.status._tag === "Failed",
           )
           if (before.credential?._tag !== "SignedOut") return { before }
           yield* s.client.ActOnCredential({
@@ -841,7 +857,7 @@ describe("AwsAuth's title", () => {
           })
           yield* once(s, "aws", "Ready")
           yield* s.client.RunBlock({ session: s.session, block: blockId("probe") })
-          yield* viewWhen(s, "probe", (view) => view.status?._tag === "Done")
+          yield* viewWhen(s, "probe", asTask, (view) => view.status._tag === "Done")
           return { before, shown: (yield* s.client.GetSession({ session: s.session })).shown }
         }),
     )
