@@ -103,6 +103,29 @@ describe("AzureAuth's request", () => {
     })
   })
 
+  it("gives each tab's Tenant ID, and the service principal's fields, today's placeholders and help", () => {
+    const fieldsOf = (looks: ReturnType<typeof request>["methodLooks"]) =>
+      Object.fromEntries(Object.entries(looks ?? {}).map(([method, look]) => [method, look.fields]))
+    const tenant = {
+      tenantId: {
+        placeholder: "00000000-0000-0000-0000-000000000000 or contoso.onmicrosoft.com",
+        help: "Guest in another organization's tenant? Enter that tenant to sign in to it directly.",
+      },
+    }
+    expect(fieldsOf(request(props({})).methodLooks)).toEqual({
+      cli: tenant,
+      device_code: tenant,
+      service_principal: {
+        clientId: { placeholder: "00000000-0000-0000-0000-000000000000" },
+        ...tenant,
+        clientCertificatePath: {
+          placeholder: "/path/to/service-principal.pem",
+          help: "A PEM file with the private key and certificate, as `az login --certificate` takes.",
+        },
+      },
+    })
+  })
+
   it("maps each prop: sources in order, the tenant and subscription pins, the roles, the tab and each tab's tenant", () => {
     const asked = request(
       props({

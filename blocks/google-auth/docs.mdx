@@ -35,7 +35,7 @@ The block shows one tab per sign-in method the Google provider offers:
 
 Each tab's button, **Authenticate** on **Service Account Key**, **Sign in with Google** on **Google Sign-In** and **Continue** on **gcloud Config**, stays off until each field the tab needs holds a value.
 
-Each tab has an icon, and opens with a line saying what its method does.
+Each tab has an icon, and opens with a line saying what its method does. **Service Account Key**'s fields show an example of what each takes, and "How do I get a key?" under its button gives the steps to create one.
 
 The block opens on **Service Account Key**. `defaultTab` picks another.
 
@@ -413,6 +413,6 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 - **Service Account Key** takes a key file's path as text, with no file picker. **gcloud Config** takes a configuration's name, with no list of the machine's configurations.
 - **gcloud Config** doesn't show the account it will sign in as before you sign in. The block's card shows who signed in once it has.
 - With one method in `methods`, the block shows its one tab. It showed the method with no tabs.
-- The tabs don't show setup steps. They are in [Setting up each method](#setting-up-each-method) and [Creating an OAuth client](#creating-an-oauth-client).
+- Only **Service Account Key** shows its setup steps, under "How do I get a key?". The others' are in [Setting up each method](#setting-up-each-method) and [Creating an OAuth client](#creating-an-oauth-client).
 - A prefix that isn't upper-case letters, digits and `_`, ending with `_`, and `oauthClientId` without `oauthClientSecret`, are configuration errors when the runbook opens, not errors the block shows when it starts.
 - An `external_account` file is taken only from the machine's environment, never from a tab.

@@ -80,16 +80,32 @@ const LABELS = {
   profile: "Local Profile",
 } satisfies Record<(typeof METHODS)[number], string>
 
+/** Each tab's Default Region, with today's help. */
+const REGION_LOOK = {
+  defaultRegion: {
+    help: "This is the AWS region used by CLI commands that don't explicitly specify a region. This sets the `AWS_REGION` environment variable.",
+  },
+}
+
 /** How each method's tab is drawn, in today's words. */
 const LOOKS = {
-  credentials: { icon: "key-round" },
+  credentials: {
+    icon: "key-round",
+    fields: {
+      accessKeyId: { placeholder: "AKIAIOSFODNN7EXAMPLE" },
+      secretAccessKey: { placeholder: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" },
+      sessionToken: { placeholder: "For temporary credentials only" },
+      ...REGION_LOOK,
+    },
+  },
   sso: {
     icon: "external-link",
     description:
       "Sign in with AWS IAM Identity Center (formerly AWS SSO) in your browser, then choose an account and a role here.",
     submit: "Sign in with SSO",
+    fields: { ssoStartUrl: { placeholder: "https://my-org.awsapps.com/start" }, ...REGION_LOOK },
   },
-  profile: { icon: "user", submit: "Use Selected Profile" },
+  profile: { icon: "user", submit: "Use Selected Profile", fields: REGION_LOOK },
 } satisfies Record<(typeof METHODS)[number], MethodLook>
 
 /** What today's block uses when the author names no region. */

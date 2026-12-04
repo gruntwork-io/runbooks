@@ -139,10 +139,19 @@ const LABELS = {
   service_principal: "Service Principal",
 } satisfies Record<(typeof METHODS)[number], string>
 
+/** Each tab's Tenant ID, with today's placeholder and help. */
+const TENANT_LOOK = {
+  tenantId: {
+    placeholder: "00000000-0000-0000-0000-000000000000 or contoso.onmicrosoft.com",
+    help: "Guest in another organization's tenant? Enter that tenant to sign in to it directly.",
+  },
+}
+
 /** How each method's tab is drawn, in today's words. */
 const LOOKS = {
   cli: {
     icon: "terminal",
+    fields: TENANT_LOOK,
     description:
       "Signs in with `az login`, which opens your browser. The sign-in stays with this block and doesn't change your own `az login`.",
     submit: "Sign in with browser",
@@ -152,8 +161,20 @@ const LOOKS = {
     description:
       "For a remote or headless machine: open the sign-in page on any device and enter the code shown here.",
     submit: "Get a device code",
+    fields: TENANT_LOOK,
   },
-  service_principal: { icon: "key-round", submit: "Sign in" },
+  service_principal: {
+    icon: "key-round",
+    submit: "Sign in",
+    fields: {
+      clientId: { placeholder: "00000000-0000-0000-0000-000000000000" },
+      ...TENANT_LOOK,
+      clientCertificatePath: {
+        placeholder: "/path/to/service-principal.pem",
+        help: "A PEM file with the private key and certificate, as `az login --certificate` takes.",
+      },
+    },
+  },
 } satisfies Record<(typeof METHODS)[number], MethodLook>
 
 /** The detection sources that find a method's login, by source: the person's own `az` login is Azure CLI's. */

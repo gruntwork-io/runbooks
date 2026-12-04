@@ -78,6 +78,26 @@ describe("AwsAuth's request", () => {
     })
   })
 
+  it("gives each field today's placeholder, and each tab's Default Region today's help", () => {
+    const fieldsOf = (looks: ReturnType<typeof request>["methodLooks"]) =>
+      Object.fromEntries(Object.entries(looks ?? {}).map(([method, look]) => [method, look.fields]))
+    const region = {
+      defaultRegion: {
+        help: "This is the AWS region used by CLI commands that don't explicitly specify a region. This sets the `AWS_REGION` environment variable.",
+      },
+    }
+    expect(fieldsOf(request(props({})).methodLooks)).toEqual({
+      credentials: {
+        accessKeyId: { placeholder: "AKIAIOSFODNN7EXAMPLE" },
+        secretAccessKey: { placeholder: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" },
+        sessionToken: { placeholder: "For temporary credentials only" },
+        ...region,
+      },
+      sso: { ssoStartUrl: { placeholder: "https://my-org.awsapps.com/start" }, ...region },
+      profile: region,
+    })
+  })
+
   it("maps each prop: sources in order, pins, the region setting, the tab and the SSO fields", () => {
     const asked = request(
       props({

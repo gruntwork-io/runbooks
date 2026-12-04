@@ -38,7 +38,9 @@
  * (DetectionHint.tsx), after "No existing credentials found. Sign in
  * below." when detection found nothing, each tab has the icon its block
  * gives it, the chosen one opens with the line saying what it does
- * (MethodGuide.tsx's `MethodLead`), and a field the method doesn't need
+ * (MethodGuide.tsx's `MethodLead`), each field has its block's
+ * placeholder and line of help, the method's questions follow its button
+ * as disclosures (`SetupGuide`), and a field the method doesn't need
  * says "(optional)", as today's GoogleAuth and AwsAuth forms do.
  */
 import { DateTime, Effect, Redacted } from "effect"
@@ -543,6 +545,11 @@ function MethodForm({
               !field.required && !(method.oneOf ?? []).some((group) => group.includes(field.name))
             }
             value={shown(field)}
+            look={
+              method.look !== undefined && Object.hasOwn(method.look.fields, field.name)
+                ? method.look.fields[field.name]
+                : undefined
+            }
             keep={(text) =>
               field.secret ? holdsSecret(field.name, text !== "") : keep(field.name, text)
             }
@@ -567,6 +574,14 @@ function MethodForm({
           <ProviderText text={method.unavailable.message} />
         </p>
       )}
+      {(method.look?.help ?? []).map(({ question, answer }) => (
+        <details key={question} className="auth-help">
+          <summary>{question}</summary>
+          <div>
+            <CodeMarkdown tree={answer} />
+          </div>
+        </details>
+      ))}
     </form>
   )
 }
@@ -576,6 +591,7 @@ function Field({
   field,
   optional,
   value,
+  look,
   keep,
 }: {
   readonly id: string
@@ -583,6 +599,8 @@ function Field({
   /** Whether the method signs in without it: not required, and in no `oneOf` group. */
   readonly optional: boolean
   readonly value: string | undefined
+  /** Its placeholder and the line of help under it, as its block gives them. */
+  readonly look: NonNullable<Method["look"]>["fields"][string] | undefined
   /** Keeps what the person typed or picked; of a secret field, the caller keeps only whether it holds a value. */
   readonly keep: (text: string) => void
 }) {
@@ -598,6 +616,13 @@ function Field({
       ) : null}
     </label>
   )
+  const helpId = look?.help === undefined ? undefined : `${id}-help`
+  const help =
+    look?.help === undefined ? null : (
+      <p id={helpId} className="auth-field-help">
+        <CodeMarkdown tree={look.help} inline />
+      </p>
+    )
   if (field.secret)
     return (
       <div className="form-field">
@@ -608,8 +633,11 @@ function Field({
           type="password"
           autoComplete="off"
           spellCheck={false}
+          placeholder={look?.placeholder}
+          aria-describedby={helpId}
           onChange={(event) => keep(event.currentTarget.value)}
         />
+        {help}
       </div>
     )
   return (
@@ -622,6 +650,8 @@ function Field({
           type="text"
           defaultValue={value}
           spellCheck={false}
+          placeholder={look?.placeholder}
+          aria-describedby={helpId}
           onChange={(event) => keep(event.currentTarget.value)}
         />
       ) : (
@@ -629,6 +659,7 @@ function Field({
           id={id}
           name={field.name}
           defaultValue={value ?? ""}
+          aria-describedby={helpId}
           onChange={(event) => keep(event.currentTarget.value)}
         >
           {field.required ? null : <option value="">None</option>}
@@ -639,6 +670,7 @@ function Field({
           ))}
         </select>
       )}
+      {help}
     </div>
   )
 }

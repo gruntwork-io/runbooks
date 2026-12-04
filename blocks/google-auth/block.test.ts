@@ -78,6 +78,32 @@ describe("GoogleAuth's request", () => {
     })
   })
 
+  it("gives the key's fields today's placeholders and help, and asks today's \"How do I get a key?\"", () => {
+    const fieldsOf = (looks: ReturnType<typeof request>["methodLooks"]) =>
+      Object.fromEntries(Object.entries(looks ?? {}).map(([method, look]) => [method, look.fields]))
+    const looks = request(props({})).methodLooks
+    expect(fieldsOf(looks)).toEqual({
+      service_account: {
+        key: { placeholder: "Paste the key JSON, or enter its file below" },
+        keyFile: { placeholder: "/path/to/key.json" },
+        project: {
+          placeholder: "my-project-123456",
+          help: "Leave blank to use the key's own `project_id`.",
+        },
+      },
+      oauth: undefined,
+      gcloud: undefined,
+    })
+    const [guide, ...more] = looks?.["service_account"]?.help ?? []
+    expect([guide?.question, more]).toEqual(["How do I get a key?", []])
+    expect(guide?.answer).toContain(
+      "open [Service accounts](https://console.cloud.google.com/iam-admin/serviceaccounts)",
+    )
+    expect(guide?.answer).toEndWith(
+      "Organizations created on or after 3 May 2024 block new keys by default.",
+    )
+  })
+
   it("maps each prop: sources in order, the project pin, the scopes, the region and zone, the tab and each tab's fields", () => {
     const asked = request(
       props({

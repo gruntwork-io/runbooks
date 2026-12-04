@@ -816,6 +816,33 @@
   .auth-lead {
     @apply text-sm text-muted-foreground;
   }
+  /* A field's line of help, as today's PatForm draws the instance URL's. */
+  .auth-field-help {
+    @apply mt-1 text-xs text-muted-foreground;
+  }
+  /* MethodGuide.tsx's SetupGuide: a question that opens its answer in a muted box. */
+  .auth-help {
+    @apply text-sm;
+  }
+  .auth-help > summary {
+    @apply cursor-pointer text-info;
+  }
+  .auth-help > div {
+    @apply mt-2 space-y-2 rounded border border-border bg-muted p-3 text-muted-foreground;
+  }
+  .auth-help ol {
+    @apply ml-4 list-decimal space-y-1;
+  }
+  .auth-help ul {
+    @apply ml-4 list-disc space-y-1;
+  }
+  .auth-help a {
+    @apply text-info hover:underline;
+  }
+  .auth-help code,
+  .auth-field-help code {
+    @apply rounded bg-accent px-1 text-foreground;
+  }
   /* Today's sign-in fields (CredentialsForm.tsx): smaller labels, a red mark, typed text in mono. */
   .auth-form {
     @apply gap-4;
