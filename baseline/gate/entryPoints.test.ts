@@ -264,6 +264,80 @@ describe("bun baseline/gate/toyBlock.ts run", () => {
   )
 })
 
+describe("bun baseline/gate/toyBlock.ts put and patch", () => {
+  const GATE = "baseline/gate/toyBlock.ts"
+  const REGISTRY = ["blocks/index.ts", "blocks/views.ts", "blocks/inProcess.ts"]
+  const PATCHES = readdirSync(path.join(ROOT, "baseline/gate/toys")).map(
+    (name) => `baseline/gate/toys/${name}`,
+  )
+  /** git with no configuration but this test's, so no user's or machine's changes what it writes. */
+  const isolated = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }
+  const gitIn = (root: string, ...args: ReadonlyArray<string>) =>
+    Bun.spawnSync(["git", "-c", "user.name=toy", "-c", "user.email=toy@example.com", ...args], {
+      cwd: root,
+      env: isolated,
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+
+  /** A copy of what the gate reads of this tree, committed to a repository of its own. */
+  function committedTree(): string {
+    const root = treeFor(GATE, [...REGISTRY, ...PATCHES])
+    for (const args of [
+      ["init", "-q"],
+      ["add", "-A"],
+      ["commit", "-q", "--no-gpg-sign", "-m", "a"],
+    ])
+      expect(gitIn(root, ...args).exitCode).toBe(0)
+    return root
+  }
+
+  it(
+    "puts a toy in, and writes its patch from the tree as changed, then takes it out",
+    async () => {
+      const root = committedTree()
+      const PATCH = "baseline/gate/toys/toy-form.patch"
+      expect(await run(root, GATE, "put", "toy-form")).toMatchObject({ exit: 0 })
+      const docs = path.join(root, "blocks/toy-form/docs.mdx")
+      writeFileSync(docs, `${readFileSync(docs, "utf8")}\nA line added.\n`)
+      const ran = await run(root, GATE, "patch", "toy-form")
+      expect(ran).toMatchObject({ exit: 0 })
+      expect(readFileSync(path.join(root, PATCH), "utf8")).toContain("\n+A line added.\n")
+      expect(gitIn(root, "status", "--porcelain").stdout.toString()).toBe(` M ${PATCH}\n`)
+    },
+    TEST_WITHIN,
+  )
+
+  it(
+    "writes back a toy put in and not changed byte for byte, so a second patch changes nothing",
+    async () => {
+      const root = committedTree()
+      expect(await run(root, GATE, "put", "toy-display")).toMatchObject({ exit: 0 })
+      expect(await run(root, GATE, "patch", "toy-display")).toMatchObject({ exit: 0 })
+      expect(gitIn(root, "status", "--porcelain").stdout.toString()).toBe("")
+    },
+    TEST_WITHIN,
+  )
+
+  it(
+    "refuses to write a toy's patch while another toy's line is in the registry, naming it, and changes nothing",
+    async () => {
+      const root = committedTree()
+      expect(await run(root, GATE, "put", "toy-form")).toMatchObject({ exit: 0 })
+      expect(await run(root, GATE, "put", "toy-follow")).toMatchObject({ exit: 0 })
+      const ran = await run(root, GATE, "patch", "toy-form")
+      expect(ran).toMatchObject({ exit: 1 })
+      expect(ran.stderr).toContain(
+        'blocks/index.ts: export { toyFollow as ToyFollow } from "./toy-follow/block.ts"',
+      )
+      expect(
+        gitIn(root, "status", "--porcelain", "--untracked-files=normal").stdout.toString(),
+      ).toBe(" M blocks/index.ts\n?? blocks/toy-follow/\n?? blocks/toy-form/\n")
+    },
+    TEST_WITHIN,
+  )
+})
+
 describe("bun baseline/gate/fakes.ts", () => {
   const GATE = "baseline/gate/fakes.ts"
 

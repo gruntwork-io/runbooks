@@ -62,6 +62,12 @@ export const UNIT_TESTS = [
 export const REGISTRY_LINES = 2
 
 /**
+ * The registry's files a toy may add its lines to: the blocks', the views'
+ * and the in-process credential providers'.
+ */
+export const REGISTRY_FILES = ["blocks/index.ts", "blocks/views.ts", "blocks/inProcess.ts"] as const
+
+/**
  * A toy block, as its patch's block.ts declares it: its folder, its tag,
  * its class, whether its `references` lists a prop, so it names another
  * block, and whether its `outputs` gives any.
@@ -674,6 +680,13 @@ export function putToysIn(root: string, toys: ReadonlyArray<Placed>): string | u
   return undefined
 }
 
+/**
+ * What a run says when a step with the toys in fails: a toy may be out of
+ * date with the tree, and these remake its patch.
+ */
+const REMAKE =
+  "A toy that no longer passes may be out of date with the tree. `just gate-toy-block-put <name>` puts blocks/<name>/ in from its patch; once it passes, `just gate-toy-block-patch <name>` remakes the patch and takes the toy out."
+
 /** The exit code of a run a SIGINT stopped, as a shell gives a command it stops so. */
 const INTERRUPTED = 130
 
@@ -745,15 +758,102 @@ async function run(window: boolean): Promise<number> {
     console.error("Interrupted: the run stopped, and the toys were taken out as above.")
     return INTERRUPTED
   }
-  return results.every(([, ok]) => ok) ? 0 : 1
+  const failed = results.filter(([, ok]) => !ok)
+  if (failed.some(([name]) => name !== "taken out" && name !== "toys put in")) console.error(REMAKE)
+  return failed.length === 0 ? 0 : 1
+}
+
+/** The patch of the toy whose folder is blocks/`name`/. */
+const patchNamed = (name: string): string => path.join(TOYS_FOLDER, `${name}.patch`)
+
+/** Puts the toy blocks/`name`/ in the tree from its patch, to change it. */
+function putIn(name: string): number {
+  if (!existsSync(patchNamed(name))) {
+    console.error(`There is no toy ${name}: no ${path.relative(ROOT, patchNamed(name))}.`)
+    return 1
+  }
+  const toy = toyAt(patchNamed(name))
+  const refused = putToysIn(ROOT, [toy])
+  if (refused !== undefined) {
+    console.error(refused)
+    return 1
+  }
+  console.log(
+    `The toy block in ${toy.folder} is in the tree. Once it passes, \`just gate-toy-block-patch ${name}\` remakes its patch and takes it out.`,
+  )
+  return 0
+}
+
+/**
+ * Writes the patch of the toy blocks/`name`/ from the tree, then takes the
+ * toy out: its folder, which git does not track, and each line the
+ * registry's files have that git's index lacks. Each of those lines must
+ * name the folder, so the patch holds only the toy's own: one toy at a
+ * time, put in by `put` or by hand.
+ */
+function writePatch(name: string): number {
+  const folder = `blocks/${name}/`
+  const refuse = (why: string) => {
+    console.error(`Can't write ${name}.patch: ${why}`)
+    return 1
+  }
+  if (!existsSync(path.join(ROOT, folder, "block.ts")))
+    return refuse(`${folder}block.ts is not in the tree.`)
+  if (git("ls-files", "--", folder).stdout.toString() !== "")
+    return refuse(`git tracks files in ${folder}, and a toy's folder is only ever in its patch.`)
+  const added = git("add", "--intent-to-add", "--", folder)
+  if (added.exitCode !== 0) return refuse(added.stderr.toString().trim())
+  const diff = git(
+    "-c",
+    "color.ui=never",
+    "diff",
+    "--no-ext-diff",
+    "--no-renames",
+    "--full-index",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--",
+    folder,
+    ...REGISTRY_FILES,
+  )
+  git("reset", "-q", "--", folder)
+  if (diff.exitCode !== 0) return refuse(diff.stderr.toString().trim())
+  const text = diff.stdout.toString()
+  let lines: ReadonlyArray<RegistryLine>
+  try {
+    lines = registryLinesOf(text, folder)
+  } catch (error) {
+    return refuse(messageOf(error))
+  }
+  const others = lines.filter(({ line }) => !line.includes(`"./${name}/`))
+  if (others.length > 0)
+    return refuse(
+      `these lines in the registry's files are not ${folder}'s: take them out, or commit them, first.\n${others.map(({ file, line }) => `${file}: ${line}`).join("\n")}`,
+    )
+  writeFileSync(patchNamed(name), text)
+  console.log(`Wrote ${path.relative(ROOT, patchNamed(name))}.`)
+  const left = takeOutToy(ROOT, toyAt(patchNamed(name)))
+  if (left !== undefined) {
+    console.error(left)
+    return 1
+  }
+  console.log(`Took the toy block in ${folder} out of the tree.`)
+  return 0
 }
 
 if (import.meta.main) {
   const [command, ...flags] = process.argv.slice(2)
+  const [name] = flags
   if (command === "count") process.exitCode = count()
   else if (command === "run") process.exitCode = await run(!flags.includes("--no-window"))
+  else if (command === "put" && name !== undefined && flags.length === 1)
+    process.exitCode = putIn(name)
+  else if (command === "patch" && name !== undefined && flags.length === 1)
+    process.exitCode = writePatch(name)
   else {
-    console.error("Usage: bun baseline/gate/toyBlock.ts count | run [--no-window]")
+    console.error(
+      "Usage: bun baseline/gate/toyBlock.ts count | run [--no-window] | put <name> | patch <name>",
+    )
     process.exitCode = 2
   }
 }

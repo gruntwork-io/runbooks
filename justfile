@@ -178,6 +178,18 @@ gate-toy-block-count:
 gate-toy-block *flags: fetch-boilerplate
     mise x bun -- bun baseline/gate/toyBlock.ts run {{flags}}
 
+# Put one of the baseline gate's toy blocks, blocks/<name>/, in the tree from
+# its patch, to change it (baseline/gate/toyBlock.ts).
+gate-toy-block-put name:
+    mise x bun -- bun baseline/gate/toyBlock.ts put {{name}}
+
+# Write a toy block's patch, baseline/gate/toys/<name>.patch, from its folder
+# and its lines in the registry's files as the tree has them, then take it
+# out (baseline/gate/toyBlock.ts). One toy at a time: it refuses a registry
+# line that is not the toy's.
+gate-toy-block-patch name:
+    mise x bun -- bun baseline/gate/toyBlock.ts patch {{name}}
+
 # Check that each entry that runs blocks picks the real credential providers
 # and loads the fake ones only behind a guard, and that the app's main
 # process passes `app.isPackaged` to its test-only switches (the session key,

@@ -21,6 +21,7 @@ import {
   putToyIn,
   putToysIn,
   type RegistryLine,
+  REGISTRY_FILES,
   registryLines,
   registryLinesOf,
   takeOutToy,
@@ -42,7 +43,6 @@ const ROOT = path.resolve(import.meta.dir, "../..")
 const git = (...args: ReadonlyArray<string>) =>
   Bun.spawnSync(["git", ...args], { cwd: ROOT, stdout: "pipe", stderr: "pipe" })
 
-const REGISTRY_FILES: ReadonlyArray<string> = ["blocks/index.ts", "blocks/views.ts"]
 const TOYS = toysIn(TOYS_FOLDER)
 
 /** The task toy, Toy, which the cases that add and take out a toy put in a copy of the registry. */
@@ -53,23 +53,24 @@ describe("each toy block", () => {
   const each = TOYS.map((toy) => [path.basename(toy.patch), toy] as const)
 
   it.each(each)(
-    "%s, named for its folder, adds that folder to this tree, its line to blocks/index.ts and, with a view, to blocks/views.ts, each line one the tree lacks",
+    "%s, named for its folder, adds that folder to this tree, its line to blocks/index.ts, with a view its line to blocks/views.ts, and with an in-process provider its line to blocks/inProcess.ts, each line one the tree lacks",
     (name, toy) => {
-      // To remake a toy's patch: add its folder (`git apply
-      // --include='blocks/<name>/*' <patch>`) and its lines by hand, change
-      // it, `git add -N blocks/<name>`, write `git diff -- blocks/<name>
-      // blocks/index.ts blocks/views.ts` over the patch, `git reset
-      // blocks/<name>`, and take the toy out. One toy at a time, so its
-      // patch holds only its own lines.
+      // `just gate-toy-block-put <name>` puts a toy in to change it, and
+      // `just gate-toy-block-patch <name>` remakes its patch.
       expect(name).toBe(`${path.basename(toy.folder)}.patch`)
       const check = git("apply", "--check", `--include=${toy.folder}*`, toy.patch)
       expect({ exit: check.exitCode, stderr: check.stderr.toString() }).toEqual({
         exit: 0,
         stderr: "",
       })
-      const views = readFileSync(toy.patch, "utf8").includes(`\n+++ b/${toy.folder}View.tsx\n`)
-      expect(toy.lines.map(({ file }) => file)).toEqual(
-        REGISTRY_FILES.filter((file) => views || file === "blocks/index.ts"),
+      const text = readFileSync(toy.patch, "utf8")
+      const adds = (file: string) => text.includes(`\n+++ b/${toy.folder}${file}\n`)
+      expect(toy.lines.map(({ file }) => file).sort()).toEqual(
+        [
+          "blocks/index.ts",
+          ...(adds("View.tsx") ? ["blocks/views.ts"] : []),
+          ...(adds("inProcess.ts") ? ["blocks/inProcess.ts"] : []),
+        ].sort(),
       )
       const present = toy.lines.filter(({ file, line }) =>
         readFileSync(path.join(ROOT, file), "utf8").split("\n").includes(line),
@@ -398,18 +399,38 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
       .split(/\r?\n/u)
       .filter((each) => each === line).length
 
-  /** Another block's line for `file`: Shout's, whose tag sorts just before ShowWhen. */
-  const shout = (file: string) =>
-    file === "blocks/index.ts"
-      ? 'export { shout as Shout } from "./shout/block.ts"'
-      : 'export { ShoutView as Shout } from "./shout/View.tsx"'
+  /**
+   * Another block's line for each registry file, and the line it goes
+   * before in order: Shout's, whose tag sorts just before ShowWhen, and its
+   * in-process provider `echo`, which sorts before `git`.
+   */
+  const SHOUT: Readonly<Record<string, { readonly line: string; readonly before: RegExp }>> = {
+    "blocks/index.ts": {
+      line: 'export { shout as Shout } from "./shout/block.ts"',
+      before: /^(export \{ \w+ as ShowWhen \})/mu,
+    },
+    "blocks/views.ts": {
+      line: 'export { ShoutView as Shout } from "./shout/View.tsx"',
+      before: /^(export \{ \w+ as ShowWhen \})/mu,
+    },
+    "blocks/inProcess.ts": {
+      line: 'export { SHOUT_IN_PROCESS as echo } from "./shout/inProcess.ts"',
+      before: /^(export \{ \w+ as git \})/mu,
+    },
+  }
+  const shout = (file: string) => {
+    const found = SHOUT[file]
+    if (found === undefined) throw new Error(`No other block's line for ${file}`)
+    return found
+  }
 
   const trees: Record<string, (file: string, text: string) => string> = {
     "as it is": (_file, text) => text,
-    "with a block's line after TemplateInline's": (file, text) => `${text}${shout(file)}\n`,
-    "with a block's line in tag order, before ShowWhen's": (file, text) => {
-      const inserted = text.replace(/^(export \{ \w+ as ShowWhen \})/mu, `${shout(file)}\n$1`)
-      if (inserted === text) throw new Error(`${file} has no ShowWhen line to insert before`)
+    "with a block's line after the last": (file, text) => `${text}${shout(file).line}\n`,
+    "with a block's line in order, before ShowWhen's or git's": (file, text) => {
+      const { line, before } = shout(file)
+      const inserted = text.replace(before, `${line}\n$1`)
+      if (inserted === text) throw new Error(`${file} has no line ${before} to insert before`)
       return inserted
     },
     "with no final line ending": (_file, text) => text.replace(/\n$/u, ""),
