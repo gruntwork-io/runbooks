@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Queue, Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import { DocumentView, SessionSummary, Settings } from "@runbooks/core/protocol"
@@ -17,6 +17,9 @@ import { installDom } from "./testDom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { Runbook } = await import("./runbook.tsx")
+const { cleanup, render, screen } = await import("@testing-library/react")
+const { userEvent } = await import("@testing-library/user-event")
+afterEach(cleanup)
 
 // The runbook page over a document and session as the engine sends them.
 
@@ -124,6 +127,32 @@ describe("the runbook page", () => {
     expect(shown.indexOf('aria-label="Warnings"')).toBeLessThan(
       shown.indexOf('class="runbook-body"'),
     )
+  })
+
+  it("draws its warnings where the issues bar goes to them", async () => {
+    render(
+      <Runbook
+        session={session}
+        document={document({
+          warnings: [
+            {
+              _tag: "ConfigWarning",
+              code: "unknownProp",
+              message: "<Example> has no `colour` prop, so it is ignored.",
+              location: {
+                file: RUNBOOK,
+                span: { start: { line: 4, column: 2 }, end: { line: 4, column: 9 } },
+              },
+            },
+          ],
+        })}
+      />,
+    )
+    const list = screen.getByRole("list", { name: "Warnings" })
+    const scrolled: string[] = []
+    Reflect.set(list, "scrollIntoView", () => scrolled.push("warnings"))
+    await userEvent.setup().click(screen.getByRole("button", { name: "Show details" }))
+    expect(scrolled).toEqual(["warnings"])
   })
 
   it("shows each warning with its line", () => {

@@ -91,6 +91,22 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       ),
     run: (p, input) => scripts[p.command ?? ""]?.(input) ?? Stream.empty,
   })
+  /** A task with a form of its own, from its YAML children, that runs commands, so it takes `env`. */
+  const ask = defineTask({
+    name: "Ask",
+    since: "0.1.0",
+    class: "task",
+    props: Schema.Struct({ command: Schema.String, variables: Schema.Array(ToyField) }),
+    children: { kind: "yaml", prop: "variables" },
+    references: {},
+    runbookFiles: () => [],
+    provides: ["run"],
+    effects: ["process"],
+    outputs: (): OutputDecls<string> => ({}),
+    fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
+    run: (p, input) => scripts[p.command]?.(input) ?? Stream.empty,
+    instruction: () => [],
+  })
   return {
     ...TOY_REGISTRY,
     Run: scripted,
@@ -127,22 +143,12 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
         },
       ],
     }),
-    /** A task with a form of its own, from its YAML children, that runs commands, so it takes `env`. */
-    Ask: defineTask({
-      name: "Ask",
-      since: "0.1.0",
-      class: "task",
-      props: Schema.Struct({ command: Schema.String, variables: Schema.Array(ToyField) }),
-      children: { kind: "yaml", prop: "variables" },
-      references: {},
-      runbookFiles: () => [],
-      provides: ["run"],
-      effects: ["process"],
-      outputs: (): OutputDecls<string> => ({}),
-      fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
-      run: (p, input) => scripts[p.command]?.(input) ?? Stream.empty,
-      instruction: () => [],
-    }),
+    Ask: ask,
+    /**
+     * An `<Ask>` that stays done once a run passes (`TaskBlock.staysDone`),
+     * as `<Kept>` does: a task with fields of its own that stays done.
+     */
+    KeptAsk: defineTask({ ...ask, name: "KeptAsk", staysDone: () => true }),
     /**
      * A task that shows a list of steps, the markdown note of each by its
      * place (`ShownProps.nestedMarkdown`), as Prerequisites shows each
@@ -2698,6 +2704,46 @@ describe("Engine values", () => {
               : [],
           ),
         ).toEqual([["reset", "setValues", "confirmValues"]])
+      }),
+    )
+  })
+
+  it("says nothing of its own fields holding a done task that stays done: a reset is all it takes, as for a task with no fields", async () => {
+    const fields = ["- name: target", "  type: string", "  required: true"]
+    const runbook = [
+      withFields('<Ask id="ask" command="ok">', fields, "</Ask>"),
+      withFields('<KeptAsk id="kept" command="ok">', fields, "</KeptAsk>"),
+    ].join("\n\n")
+    await withEngine(
+      runbook,
+      { ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        for (const block of ["ask", "kept"]) {
+          expect([block, (yield* rb.block(block)).runNeedsInput]).toEqual([block, true])
+          yield* rb.set(block, { target: "prod" })
+          yield* rb.run(block)
+          yield* rb.wait(block)
+          // Done, its field emptied.
+          yield* rb.set(block, { target: "" })
+        }
+        const [ask, kept] = [yield* rb.block("ask"), yield* rb.block("kept")]
+        // A task that runs again: the field alone holds another run.
+        expect([ask.status, ask.runNeedsInput]).toEqual([
+          { _tag: "Done", outcome: "success" },
+          true,
+        ])
+        // One that stays done: its reset holds it, whatever its fields hold.
+        expect([kept.status, kept.actions, kept.runNeedsInput]).toEqual([
+          { _tag: "Done", outcome: "success" },
+          ["reset", "setValues", "confirmValues"],
+          undefined,
+        ])
+        expect(yield* rb.run("kept")).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "AlreadyDone" },
+        })
       }),
     )
   })

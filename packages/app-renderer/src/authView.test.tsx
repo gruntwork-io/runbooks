@@ -482,6 +482,11 @@ describe("the common auth view", () => {
     expect(button()).toHaveProperty("disabled", false)
   })
 
+  it("asks the browser to fill or keep nothing in a secret field, as in any field of its own", () => {
+    lived({ _tag: "SignedOut", methods: [CREDENTIALS] })
+    expect(screen.getByLabelText(/^Secret Access Key/).getAttribute("autocomplete")).toBe("off")
+  })
+
   it("hides a secret field again once it is sent, so the next secret typed doesn't show", async () => {
     const user = userEvent.setup()
     const block = lived({ _tag: "SignedOut", methods: [CREDENTIALS] })
