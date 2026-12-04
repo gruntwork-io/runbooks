@@ -1942,6 +1942,49 @@ describe("Engine exclusive runs", () => {
     )
   })
 
+  it("holds a task that runs alone in the step that starts one that runs commands", async () => {
+    const gate = makeGate()
+    const runbook = [
+      '<Run id="build" command="build" />',
+      '<Solo id="migrate" command="ok" />',
+      '<Quiet id="note" command="ok" />',
+    ].join("\n\n")
+    await withEngine(
+      runbook,
+      { build: gated(gate), ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        const recording = yield* rb.record
+        const before = (yield* rb.view).sequence ?? -1
+        expect((yield* rb.run("build"))._tag).toBe("Started")
+        yield* Deferred.await(gate.taken)
+        const view = yield* rb.view
+        yield* Deferred.succeed(gate.open, undefined)
+        yield* rb.wait("build")
+        yield* rb.close
+        const events = yield* Fiber.join(recording)
+        // The run's script logs nothing, so its start is the only step since.
+        const step = events.filter(
+          ({ sequence }) => sequence > before && sequence <= (view.sequence ?? -1),
+        )
+        expect(step.map(({ event }) => event)).toEqual([
+          { _tag: "BlockStatusChanged", block: blockId("build"), status: { _tag: "Running" } },
+          {
+            _tag: "BlockStatusChanged",
+            block: blockId("migrate"),
+            status: exclusive("build", "waiting"),
+          },
+        ])
+        expect(view.blocks.map(({ block, status, actions }) => [block, status, actions])).toEqual([
+          [blockId("build"), { _tag: "Running" }, ["cancel", "reset"]],
+          [blockId("migrate"), exclusive("build", "waiting"), []],
+          [blockId("note"), idle, ["run"]],
+        ])
+      }),
+    )
+  })
+
   // Each update decides every task's status, and each status asks which
   // running tasks its task may not run beside. No count of the session's work
   // (`SessionWork`) sees what that reads, so the clock bounds it: well above

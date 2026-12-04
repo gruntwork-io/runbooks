@@ -193,7 +193,7 @@ test.describe("launching the rebuilt app", () => {
     await expect
       .poll(output)
       .toContain(
-        "Runbooks could not open https://github.com/acme/missing/tree/main/walk: authentication failed for github.com/acme/missing (token may be invalid or expired): verify GITHUB_TOKEN, or re-run: gh auth login\n",
+        "Runbooks could not open https://github.com/acme/missing/tree/main/walk: authentication failed for github.com/acme/missing (token may be invalid or expired): verify GITHUB_TOKEN, check that the repository exists, or re-run: gh auth login\n",
       )
     expect(
       output()

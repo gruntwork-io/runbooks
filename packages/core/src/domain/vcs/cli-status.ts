@@ -7,6 +7,7 @@
  * (VcsCredentialsLive).
  */
 import { Effect } from "effect"
+import { GitClient } from "../../services/GitClient.ts"
 import { ProcessSpawner, collectOutput } from "../../services/ProcessSpawner.ts"
 
 export interface CliStatus {
@@ -73,19 +74,19 @@ export const GIT_SSL_BACKEND_DEFAULT = "default"
 /**
  * Read git's configured HTTPS backend (Windows): the Git-for-Windows
  * default is OpenSSL with its own CA bundle, which ignores the Windows
- * certificate store; only the opt-in `schannel` backend consults it. Cheap
- * read-only subprocess — we NEVER write git config without explicit consent.
+ * certificate store; only the opt-in `schannel` backend consults it. A cheap
+ * read (GitClient's `configValue`): Runbooks never writes git config
+ * without the user's consent.
  *
  * An UNSET key (`git config --get` exit 1 — portable/MSYS2 gits with no
  * configured backend) returns GIT_SSL_BACKEND_DEFAULT. Undefined means no
  * signal at all (git absent or the read itself failed).
  */
-export const probeGitSslBackend = (): Effect.Effect<string | undefined, never, ProcessSpawner> =>
+export const probeGitSslBackend = (): Effect.Effect<string | undefined, never, GitClient> =>
   Effect.gen(function* () {
-    const result = yield* runForOutput("git", ["config", "--get", "http.sslBackend"])
-    if (!result) return undefined
-    if (result.exitCode === 1) return GIT_SSL_BACKEND_DEFAULT
-    if (result.exitCode !== 0) return undefined
-    const value = result.output.trim()
+    const value = (yield* (yield* GitClient).configValue("http.sslBackend"))?.trim() ?? ""
     return value.length > 0 ? value : GIT_SSL_BACKEND_DEFAULT
-  })
+  }).pipe(
+    Effect.timeout(PROBE_TIMEOUT_MS),
+    Effect.orElseSucceed(() => undefined),
+  )
