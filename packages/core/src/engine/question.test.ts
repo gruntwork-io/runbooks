@@ -307,6 +307,35 @@ describe("a run whose folder is already there", () => {
     )
   }, 10_000)
 
+  it("takes a check of the folder that dies as one that doesn't say in time: a reply is refused, keeping the question, and a run with no answer starts and looks again", async () => {
+    let dies = false
+    await withSession(
+      FRESH,
+      (rb, fs) =>
+        Effect.gen(function* () {
+          const folder = `${rb.working}/repo`
+          const marker = yield* marked(fs, folder)
+          expect((yield* rb.ask("clone"))._tag).toBe("Asked")
+          dies = true
+          expect(yield* rb.ask("clone", "delete", folder)).toEqual(unchecked)
+          expect((yield* rb.view("clone")).question).toEqual(questionAbout(folder, "person"))
+          expect(rb.seen.size).toBe(0)
+          expect(yield* fs.exists(marker)).toBe(true)
+          expect((yield* rb.ask("clone"))._tag).toBe("Started")
+          expect((yield* rb.wait("clone")).block.status).toEqual(done)
+          expect(rb.seen.get("clone")?.answer).toEqual(Option.none())
+          expect(yield* fs.exists(marker)).toBe(true)
+        }),
+      {
+        reach: (fs) => ({
+          ...fs,
+          exists: (at) =>
+            dies && at.endsWith("/repo") ? Effect.die(new Error("disk gone")) : fs.exists(at),
+        }),
+      },
+    )
+  })
+
   it("refuses a reply when the file system doesn't say in time whether its folder is still there, keeping the question", async () => {
     let slow = false
     await withSession(
@@ -782,6 +811,31 @@ describe("an answer and the choices the block offers", () => {
         expect(yield* rb.ask("other", "use", folder)).toEqual(notOffered([]))
         expect(rb.seen.size).toBe(0)
         expect(yield* fs.exists(marker)).toBe(true)
+      }),
+    )
+  })
+
+  it("refuses an answer sent to a form, which asks no question, and leaves it unsubmitted: Run with no answer submits it", async () => {
+    const runbook = [
+      '<Form id="config">',
+      "```yaml",
+      "- name: Name",
+      "  type: string",
+      "  default: web",
+      "```",
+      "</Form>",
+    ].join("\n")
+    await withSession(runbook, (rb) =>
+      Effect.gen(function* () {
+        const before = (yield* rb.view("config")).status
+        for (const about of [undefined, "/work/elsewhere"])
+          expect(yield* rb.ask("config", "use", about)).toEqual({
+            _tag: "Refused",
+            reason: { _tag: "NotOffered", offered: [] },
+          })
+        expect((yield* rb.view("config")).status).toEqual(before)
+        expect(yield* rb.ask("config")).toEqual({ _tag: "Submitted" })
+        expect((yield* rb.view("config")).status).not.toEqual(before)
       }),
     )
   })

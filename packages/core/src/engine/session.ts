@@ -4589,8 +4589,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * paths resolved as the run resolves them. None when it doesn't, or
    * when the paths don't resolve: the run then fails as it would have,
    * before it does anything. `unchecked` when the block doesn't answer in
-   * `QUESTION_TIMEOUT`, as this holds the session's lock: a run started
-   * with no answer looks again.
+   * `QUESTION_TIMEOUT`, as this holds the session's lock, or its check
+   * dies, as a resumed run's check that dies says nothing (`checkRun`): a
+   * run started with no answer looks again.
    */
   const questionMet = (slot: Slot, runnable: Runnable, runner: Runner) =>
     Effect.gen(function* () {
@@ -4606,9 +4607,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         ),
       )
       if (Option.isNone(resolved)) return Option.none<Met>()
-      const asked = yield* runner.ask(block, props, { values, paths: resolved.value })
+      const asked = yield* Effect.exit(runner.ask(block, props, { values, paths: resolved.value }))
+      if (Exit.isFailure(asked)) return "unchecked" as const
       // As every client gets it, so a reply names the subject a view shows.
-      return Option.map(asked, (question): Met => ({ question: shownQuestion(question), choices }))
+      return Option.map(asked.value, (question): Met => ({
+        question: shownQuestion(question),
+        choices,
+      }))
     }).pipe(
       Effect.timeoutOption(QUESTION_TIMEOUT),
       Effect.map(Option.getOrElse(() => "unchecked" as const)),
