@@ -362,6 +362,12 @@ function deleteReason(reason: string | undefined, parts: AddressParts): string |
   }
 }
 
+/**
+ * Where a resource's attribute names start, past their signs. OpenTofu writes
+ * its comments in the block at this column too.
+ */
+const NAME_COLUMN = 8
+
 /** The resource's change in OpenTofu's plan notation, one entry per line. */
 export function planLines(resource: PlanResourceChange): PlanLine[] {
   const parts = splitAddress(resource.address)
@@ -393,22 +399,31 @@ export function planLines(resource: PlanResourceChange): PlanLine[] {
       { text: " {", kind: "punct" },
     ]),
   )
-  if (resource.action === "delete") out.push(comment(6, "# (attributes not shown for a destroy)"))
-  if (resource.action === "forget") out.push(comment(6, "# (attributes not shown for a forget)"))
+  if (resource.action === "delete" || resource.action === "forget") {
+    const word = resource.action === "delete" ? "destroy" : "forget"
+    out.push(comment(NAME_COLUMN, `# (attributes not shown for a ${word})`))
+  }
 
   const root = tree(resource.attributes)
   const keys = sortedKeys(root)
   const width = widthOf(keys)
   for (const key of keys) {
     const node = root.children.get(key)
-    if (node) emitNode(out, node, 6, key, width, resource.action === "create", false)
+    if (node) emitNode(out, node, NAME_COLUMN - 2, key, width, resource.action === "create", false)
   }
   if (resource.omittedAttributes) {
-    out.push(comment(6, `# (${resource.omittedAttributes} more changed attributes: see the log)`))
+    out.push(
+      comment(
+        NAME_COLUMN,
+        `# (${resource.omittedAttributes} more changed attributes: see the log)`,
+      ),
+    )
   }
   if (resource.unchangedAttributes) {
     const n = resource.unchangedAttributes
-    out.push(comment(6, `# (${n} unchanged ${n === 1 ? "attribute" : "attributes"} hidden)`))
+    out.push(
+      comment(NAME_COLUMN, `# (${n} unchanged ${n === 1 ? "attribute" : "attributes"} hidden)`),
+    )
   }
   out.push(line(4, NONE, [{ text: "}", kind: "punct" }]))
   return out
