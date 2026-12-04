@@ -7,6 +7,8 @@
  *   without its `data` (`ViewDataState`): each carries every block's, and
  *   one block's data may be hundreds of KB, which a session of several
  *   would carry past MCP's bound on a result. get_block gives it whole.
+ *   Their schemas alone say so: a tool encodes its result with its schema,
+ *   which keeps only the keys the schema has.
  * - get_block and wait_for_block give it with each string in its data
  *   marked (`markedInvisible`): a block's data holds what it read as it
  *   is, such as a folder's name on disk, and a window marks it where it
@@ -48,13 +50,11 @@ const AgentShownView = ShownView.mapFields(
   // The same check: what it checks, the markdown and the props, is the same.
   { unsafePreserveChecks: true },
 )
-type AgentShownView = typeof AgentShownView.Type
 
 const AgentSessionView = SessionView.mapFields((fields) => ({
   ...fields,
   shown: Schema.Array(AgentShownView),
 }))
-type AgentSessionView = typeof AgentSessionView.Type
 
 const AgentOpenResult = OpenResult.mapMembers((members) =>
   members.map((member) =>
@@ -77,17 +77,6 @@ const AgentEventPage = EventPage.mapFields((fields) => ({
     })),
   ).check(Schema.isMaxLength(LIMITS.maxEventPage)),
 }))
-
-/** `shown` with its view data's state only. */
-const shownForAgent = ({ viewData, ...shown }: ShownView): AgentShownView =>
-  viewData === undefined
-    ? shown
-    : { ...shown, viewData: viewData._tag === "Read" ? { _tag: "Read" } : viewData }
-
-const sessionForAgent = (session: SessionView): AgentSessionView => ({
-  ...session,
-  shown: session.shown.map(shownForAgent),
-})
 
 /** `data` with each string in it marked. Its keys are its block's schema's field names. */
 const markedData = (data: unknown): unknown => {
@@ -121,45 +110,34 @@ const blockForAgent = (block: BlockView): BlockView => {
   }
 }
 
-/** What a tool gives of its command's success: `project` of it, encoded with `schema` when the tool's differs. */
+/**
+ * What a tool gives of its command's success, where it differs: `project`
+ * of it, or the success itself, encoded with `schema`, or the command's.
+ */
 interface AgentResult {
   readonly schema?: Schema.Codec<unknown, unknown>
-  readonly project: (success: unknown) => unknown
+  readonly project?: (success: unknown) => unknown
 }
 
-const resultOf = <A>(
-  project: (success: A) => unknown,
-  schema?: Schema.Codec<unknown, unknown>,
-): AgentResult => ({
+/** A tool's result encoded with its own schema, which keeps only what that schema has. */
+const encodedAs = (schema: Schema.Top): AgentResult => ({
+  // Each schema is its command's success's, with fewer keys.
+  schema: schema as Schema.Codec<unknown, unknown>,
+})
+
+/** A tool's result as `project` gives it. */
+const projected = <A>(project: (success: A) => unknown): AgentResult => ({
   // Each tool's success is its command's, as EngineProtocol has it.
   project: project as (success: unknown) => unknown,
-  ...(schema === undefined ? {} : { schema }),
 })
 
 /** Each tool whose result differs from its command's success, as the module's comment says. */
 export const AGENT_RESULTS: Partial<Record<AgentCommand, AgentResult>> = {
-  OpenSession: resultOf(
-    (result: OpenResult) =>
-      result._tag === "Opened" ? { ...result, session: sessionForAgent(result.session) } : result,
-    AgentOpenResult as Schema.Codec<unknown, unknown>,
-  ),
-  GetSession: resultOf(sessionForAgent, AgentSessionView as Schema.Codec<unknown, unknown>),
-  ReadEvents: resultOf(
-    (page: EventPage) => ({
-      ...page,
-      events: page.events.map((envelope) =>
-        envelope.event._tag === "ShownChanged"
-          ? {
-              ...envelope,
-              event: { ...envelope.event, shown: shownForAgent(envelope.event.shown) },
-            }
-          : envelope,
-      ),
-    }),
-    AgentEventPage as Schema.Codec<unknown, unknown>,
-  ),
-  GetBlock: resultOf(blockForAgent),
-  WaitForBlock: resultOf((waited: { readonly block: BlockView; readonly timedOut: boolean }) => ({
+  OpenSession: encodedAs(AgentOpenResult),
+  GetSession: encodedAs(AgentSessionView),
+  ReadEvents: encodedAs(AgentEventPage),
+  GetBlock: projected(blockForAgent),
+  WaitForBlock: projected((waited: { readonly block: BlockView; readonly timedOut: boolean }) => ({
     ...waited,
     block: blockForAgent(waited.block),
   })),

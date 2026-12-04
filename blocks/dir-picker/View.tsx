@@ -226,7 +226,7 @@ export function DirPickerView({
  */
 const truncatedNote = (listed: number): string =>
   listed === 0
-    ? "None of its folders are listed, as the dropdowns above list as many names as Runbooks lists: type a path for one."
+    ? "None of its folders are listed: the folders above use up the names Runbooks lists. Type a path for one."
     : listed === 1
       ? "Only the first folder is listed: type a path for another."
       : `Only the first ${listed} folders are listed: type a path for another.`

@@ -4,6 +4,7 @@ import {
   codePointName,
   INVISIBLE_CHARACTER,
   invisibleCharactersIn,
+  MARK_PATTERN,
   markedInvisible,
   markedOneLine,
 } from "./invisible.ts"
@@ -86,6 +87,21 @@ describe("a text's invisible characters marked for a reader with no window", () 
     expect(markedOneLine("a\u202eb\tc\r\nd\t\te\u26a0\ufe0f")).toBe(
       "a[U+202E]b[U+0009]c[U+000D][U+000A]d[U+0009 ×2]e\u26a0\ufe0f",
     )
+  })
+
+  it("has a pattern, compiled with no flags, that finds each mark either writes, and no text in a name a reader sees", () => {
+    const marks = new RegExp(MARK_PATTERN, "g")
+    const marked = markedOneLine(`a\u202eb${"\u200b".repeat(1200)}c\td\u{e0041}e\x00`)
+    expect(marked.match(marks)).toEqual([
+      "[U+202E]",
+      "[U+200B ×1,200]",
+      "[U+0009]",
+      "[U+E0041]",
+      "[U+0000]",
+    ])
+    expect(markedInvisible("\u{e01ef}").match(marks)).toEqual(["[U+E01EF]"])
+    const unmarked = ["[U+202]", "[u+202e]", "[U+202e]", "U+202E", "[U+202E ×]", "[U+1234567]"]
+    expect(unmarked.filter((text) => new RegExp(MARK_PATTERN).test(text))).toEqual([])
   })
 
   it("names a code point as Unicode does, in four hex digits at least", () => {

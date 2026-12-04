@@ -3,6 +3,7 @@ import { Effect, Layer, Redacted, Schema, Stream } from "effect"
 import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ConfigError } from "@runbooks/core/document/configError"
+import { MARK_PATTERN, markedOneLine } from "@runbooks/core/document/invisible"
 import { FileReadError } from "@runbooks/core/errors"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
@@ -222,6 +223,9 @@ const textOf = (node: unknown): string => {
 }
 
 const PICKER = '<DirPicker title="Pick the environment folder" id="target" rootDir="." />'
+/** What the field says of a path that holds a mark. */
+const MARKED =
+  "Must not hold a mark such as [U+202E], which stands for a character no one sees in a folder's name: a name with one can't be typed. Pick that folder in the window."
 const READER = '<Show id="reader" text="{{ .outputs.target.PATH }}" />'
 
 describe("DirPicker", () => {
@@ -356,7 +360,10 @@ describe("DirPicker", () => {
         ])
         // The window is shown the pattern as written, `/` and all.
         expect((yield* s.fields("target")).map((field) => field.validations)).toEqual([
-          [{ kind: "regex", pattern: RELATIVE_NO_UP_PATTERN, message }],
+          [
+            { kind: "regex", pattern: RELATIVE_NO_UP_PATTERN, message },
+            { kind: "regex", pattern: `^(?![\\s\\S]*${MARK_PATTERN})`, message: MARKED },
+          ],
         ])
         // A refused path is never PATH, even on a Submit; one taken is, as written.
         yield* s.set("target", "../x")
@@ -368,6 +375,45 @@ describe("DirPicker", () => {
         yield* s.set("target", "a\\b")
         expect(yield* s.submit("target")).toEqual({ _tag: "Submitted" })
         expect(yield* s.outputs("target")).toEqual({ PATH: { _tag: "Shown", value: "a\\b" } })
+      }),
+    )
+  })
+
+  it("refuses a path that holds a mark an agent is given for a character no one sees, which no folder's name holds, and takes the name itself", async () => {
+    // As get_block gives an agent `prod\u202efdp.txt`, and other runs.
+    const names = ["prod\u202efdp.txt", "a\u200b\u200b\u200bb", "tab\there", "e\u{e0041}f"]
+    const marked = names.map(markedOneLine)
+    expect(marked).toEqual([
+      "prod[U+202E]fdp.txt",
+      "a[U+200B ×3]b",
+      "tab[U+0009]here",
+      "e[U+E0041]f",
+    ])
+    // Text like a mark that no mark writes.
+    const taken = ["[U+202e]", "[U+20]", "U+202E", "a[b]/c", ...names.map((name) => `envs/${name}`)]
+    await withSession([PICKER, READER].join("\n\n"), (s) =>
+      Effect.gen(function* () {
+        const results: Array<readonly [string, string | null, string | undefined]> = []
+        for (const path of [...marked, "envs/prod[U+202E]fdp.txt/x", ...taken]) {
+          const { errors } = yield* s.client.SetValues({
+            session: s.session,
+            block: blockId("target"),
+            values: { path },
+          })
+          results.push([path, errors["path"] ?? null, (yield* s.status("target"))?._tag])
+        }
+        expect(results).toEqual([
+          ...[...marked, "envs/prod[U+202E]fdp.txt/x"].map(
+            (path) => [path, MARKED, "NeedsInput"] as const,
+          ),
+          ...taken.map((path) => [path, null, "Idle"] as const),
+        ])
+        yield* s.set("target", "prod[U+202E]fdp.txt")
+        expect(yield* s.submit("target")).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "NeedsInput", fields: ["path"] },
+        })
+        expect(yield* s.outputs("target")).toEqual({})
       }),
     )
   })
@@ -741,6 +787,36 @@ describe("DirPicker", () => {
         truncated: true,
       },
     ])
+  })
+
+  it("lists below a root near the budget only what the root left, so the names of every level together stay within it", async () => {
+    // 128 names of 2,002 characters as JSON in the root, and 100 in its first folder.
+    const long = (index: number) => `${String(index).padStart(3, "0")}${"x".repeat(1_997)}`
+    const files = Object.fromEntries([
+      ...Array.from({ length: 128 }, (_, index) => [`/rb/envs/${long(index)}/main.tf`, ""]),
+      ...Array.from({ length: 100 }, (_, index) => [
+        `/rb/envs/${long(0)}/${long(index)}/main.tf`,
+        "",
+      ]),
+    ])
+    const levels = await withSession(
+      '<DirPicker title="Pick the environment folder" id="target" rootDir="envs" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.set("target", long(0))
+          return (yield* s.listed("target", long(0))).levels
+        }),
+      files,
+    )
+    // The root takes 256,256, which leaves 5,888: two names of the level below.
+    expect(MAX_LISTED_CHARS - 128 * 2_002).toBe(5_888)
+    expect(levels).toEqual([
+      { _tag: "Listed", folders: Array.from({ length: 128 }, (_, index) => long(index)) },
+      { _tag: "Listed", folders: [long(0), long(1)], truncated: true },
+    ])
+    const listed = levels.flatMap((level) => (level._tag === "Listed" ? level.folders : []))
+    const chars = listed.reduce((sum, name) => sum + JSON.stringify(name).length, 0)
+    expect(chars).toBeLessThanOrEqual(MAX_LISTED_CHARS)
   })
 
   it("counts a name as JSON writes it, so a level of names full of control characters lists its first, not a listing past the engine's bound", async () => {

@@ -884,7 +884,7 @@ describe("the MCP tools", () => {
     })
   })
 
-  it("marks each string of a block's view data in get_block, and gives TooLarge once marks take it past the bound, where a window gets it as read", async () => {
+  it("marks each string of a block's view data in get_block and wait_for_block, and gives TooLarge once marks take it past the bound, where a window gets it as read", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const session = await person((client) => openTrusted(client, GAUGES))
       const read = async (block: string) => {
@@ -901,6 +901,15 @@ describe("the MCP tools", () => {
         data: { value: 1, text: "a[U+202E]a[U+202E]" },
       })
       expect(await read("large")).toEqual({ _tag: "TooLarge" })
+      // wait_for_block gives the block as get_block does, marks and all.
+      const waited = await call(mcp, "wait_for_block", { session, block: "small" })
+      expect(waited.structured?.result.timedOut).toBe(false)
+      expect(waited.structured?.result.block.viewData).toEqual({
+        _tag: "Read",
+        data: { value: 1, text: "a[U+202E]a[U+202E]" },
+      })
+      expect(waited.text).not.toContain("\u202e")
+      expect(waited.text).not.toContain("\\u202e")
       const { shown } = await person((client) => client.GetSession({ session }))
       expect(shown.map(({ viewData }) => viewData)).toEqual([
         { _tag: "Read", data: { value: 1, text: "a\u202ea\u202e" } },
@@ -945,7 +954,7 @@ describe("the MCP tools", () => {
         expect([name, def.includes('"data"')]).toEqual([name, id === "ViewDataView"])
       }
       expect(toolOf("get_session")?.description).toContain(
-        "A block that reads data for its view has its `viewData` state here, a `Read` without its `data`: get_block gives the data.",
+        "A block that reads data for its view has its `viewData` state here: a `Read` without its `data`, which get_block gives, or why its latest read kept none, such as `TooLarge`, `SessionFull` or `ReadFailed`.",
       )
       expect(toolOf("open_session")?.description).toContain(
         "It gives the session as get_session does.",
@@ -954,7 +963,7 @@ describe("the MCP tools", () => {
         "ShownChanged gives a block's `viewData` state as get_session does, without a `Read`'s `data`.",
       )
       expect(toolOf("get_block")?.description).toContain(
-        "Each character a reader doesn't see in a string of `data`, such as U+202E, is written as its code point, `[U+202E]`, so a folder whose name holds one can't be named by it in a path. Data that marks take past 524,288 characters as JSON is `TooLarge`.",
+        "Each character a reader doesn't see in a string of `data`, such as U+202E, is written as its code point, `[U+202E]`, so a folder whose name holds one can't be named by it in a path. A read that kept no data says why, such as `TooLarge`, data that marks take past 524,288 characters as JSON; `SessionFull`, when the session's blocks already hold all the data it keeps; or `ReadFailed`, when the read failed.",
       )
     })
   })
