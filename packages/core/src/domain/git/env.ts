@@ -1,4 +1,4 @@
-import { Effect, Stream } from "effect"
+import { Effect, Result, Stream } from "effect"
 import type { Cause } from "effect"
 import { GitError, OutputTooLarge, type SpawnError } from "../../errors/index.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
@@ -10,7 +10,7 @@ import {
   collectOutput,
   drainOutput,
 } from "../../services/ProcessSpawner.ts"
-import { shellQuote } from "../exec/blockEnv.ts"
+import { namedWord, shellQuote } from "../exec/blockEnv.ts"
 import { withGitConfig } from "./url.ts"
 
 /**
@@ -355,11 +355,22 @@ const LIST_CONFIG = ["config", "--list", "--show-scope", "-z"]
 
 /**
  * Every entry of the index of the work tree git finds in a folder, `:/`
- * from its top, each path from the folder: `<mode> <object> <stage>\t<path>\0`.
- * Only the index is read: no filter or hook runs, and gitSpawnEnv turns off
- * the fsmonitor a repository's config could name.
+ * from its top, each path from the folder: `<mode> <object> <stage>\t<path>`,
+ * a line each, run with QUOTED_PATHS. Only the index is read: no filter or
+ * hook runs, and gitSpawnEnv turns off the fsmonitor a repository's config
+ * could name.
  */
-const LIST_INDEX = ["ls-files", "--stage", "-z", "--", ":/"]
+const LIST_INDEX = ["ls-files", "--stage", "--", ":/"]
+
+/**
+ * Has git print every byte of a path that isn't printable ASCII as an
+ * escape (gitlinkPath), whatever the repository's config says: it then
+ * prints only printable ASCII, which the spawner hands over exactly. `-z`
+ * prints a path's bytes as they are, and the spawner ends a line at a
+ * carriage return too and decodes UTF-8, so a path read back from it can
+ * be another path.
+ */
+const QUOTED_PATHS = [["core.quotePath", "true"]] as const
 
 /** An index entry that is a gitlink: a commit of another repository, as a submodule is. */
 const GITLINK = /^160000 [0-9a-f]+ \d\t/
@@ -367,14 +378,95 @@ const GITLINK = /^160000 [0-9a-f]+ \d\t/
 /** How a gitlink's entry starts, which no other entry's does. */
 const GITLINK_MODE = "160000 "
 
-/** A GitError for a bound gitSpawnEnvIn stops at. */
-const pastBound = (stderr: string) => new GitError({ command: "git ls-files", stderr, exitCode: 1 })
+/** A path git prints as it is with core.quotePath on: printable ASCII but `"` and `\`. */
+const UNQUOTED_PATH = /^[\x20\x21\x23-\x5b\x5d-\x7e]+$/
+
+/**
+ * What git prints for one of a path's bytes inside its quotes: three
+ * octal digits, an escape (ESCAPED_BYTES), or the byte itself.
+ */
+const QUOTED_BYTE = /\\([0-3][0-7]{2})|\\(.)|([\x20\x21\x23-\x5b\x5d-\x7e])/gs
+
+/** The bytes git's C-style escapes stand for (quote.c, cq_lookup). */
+const ESCAPED_BYTES: Readonly<Record<string, number>> = {
+  a: 0x07,
+  b: 0x08,
+  t: 0x09,
+  n: 0x0a,
+  v: 0x0b,
+  f: 0x0c,
+  r: 0x0d,
+  '"': 0x22,
+  "\\": 0x5c,
+}
+
+/** Keeps a byte order mark that starts a path, which is part of its name. */
+const UTF8_DECODER = new TextDecoder("utf-8", { ignoreBOM: true })
+const UTF8_ENCODER = new TextEncoder()
+
+/** Why gitlinkPath can't read a path git printed. */
+type Unreadable = "not UTF-8" | "unknown"
+
+/**
+ * The path git printed as `printed` with QUOTED_PATHS, as UTF-8 text: as
+ * it is (UNQUOTED_PATH), or the bytes of its quoted form (QUOTED_BYTE).
+ * Fails with "not UTF-8" where those bytes aren't UTF-8 text, which a
+ * string can't name, so the text they decode to would be another path's,
+ * and with "unknown" for any other form.
+ */
+const gitlinkPath = (printed: string): Result.Result<string, Unreadable> => {
+  if (UNQUOTED_PATH.test(printed)) return Result.succeed(printed)
+  if (printed.length < 3 || !printed.startsWith('"') || !printed.endsWith('"'))
+    return Result.fail("unknown")
+  const inside = printed.slice(1, -1)
+  const bytes: number[] = []
+  let read = 0
+  for (const [whole, octal, escape, byte] of inside.matchAll(QUOTED_BYTE)) {
+    read += whole.length
+    const value =
+      octal !== undefined
+        ? Number.parseInt(octal, 8)
+        : escape !== undefined
+          ? ESCAPED_BYTES[escape]
+          : byte?.charCodeAt(0)
+    if (value === undefined) return Result.fail("unknown")
+    bytes.push(value)
+  }
+  if (read !== inside.length) return Result.fail("unknown")
+  const text = UTF8_DECODER.decode(Uint8Array.from(bytes))
+  const back = UTF8_ENCODER.encode(text)
+  return back.length === bytes.length && back.every((b, i) => b === bytes[i])
+    ? Result.succeed(text)
+    : Result.fail("not UTF-8")
+}
+
+/** How much of a path a failure names: a checkout's or a gitlink's fits, a longer one is cut. */
+const NAMED_PATH_CHARS = 200
+
+/** A GitError for where gitSpawnEnvIn stops reading gitlinks: past a bound, or at a path it can't read. */
+const stoppedReading = (stderr: string) =>
+  new GitError({ command: "git ls-files", stderr, exitCode: 1 })
 
 /** The failure past MAX_GITLINKS gitlinks under the work tree, or in `folder` alone. */
 const pastMaxGitlinks = (folder: string) =>
-  pastBound(
+  stoppedReading(
     `Runbooks reads the config of at most ${MAX_GITLINKS} gitlinks in a work tree, nested ones included, and ${folder} holds more.`,
   )
+
+/**
+ * The failure where the index of `folder` lists a gitlink at `printed`,
+ * as git prints it, whose path gitlinkPath can't read (`why`): its folder
+ * can't be looked in for the commands its config names.
+ */
+const unreadableGitlink = (folder: string, printed: string, why: Unreadable) => {
+  const at = `${namedWord(printed, NAMED_PATH_CHARS)} (as git ls-files prints it)`
+  const where = namedWord(folder, NAMED_PATH_CHARS)
+  return stoppedReading(
+    why === "not UTF-8"
+      ? `The index of ${where} lists a submodule at ${at}, a path that isn't UTF-8 text. Runbooks can't look in its folder for commands the submodule's config names, so it runs no git there. Rename the submodule to a UTF-8 path, or use a checkout without it.`
+      : `The index of ${where} lists a submodule at ${at}, a form of path Runbooks doesn't know, so it can't look in its folder for commands the submodule's config names, and runs no git there.`,
+  )
+}
 
 /** Where gitlinksIn is in a listing: the entry it holds, whether it drops the rest of it, and the gitlinks it found. */
 interface IndexRead {
@@ -385,11 +477,12 @@ interface IndexRead {
 
 /**
  * `output`, git's listing of LIST_INDEX in `folder`, with its stdout cut to
- * the gitlinks' paths, a line each and each once (a conflict lists one at
- * each stage), as their entries end. Every other entry is dropped as it
- * comes, once its mode shows it is no gitlink, so an index of any size
- * costs one gitlink's entry at a time. Fails past MAX_GITLINKS gitlinks,
- * and with OutputTooLarge for a gitlink's entry longer than
+ * the gitlinks' paths (gitlinkPath), a line each and each once (a conflict
+ * lists one at each stage), as their entries end. Every other entry is
+ * dropped as it comes, once its mode shows it is no gitlink, so an index
+ * of any size costs one gitlink's entry at a time. Fails past MAX_GITLINKS
+ * gitlinks, where a gitlink's path can't be read (unreadableGitlink), and
+ * with OutputTooLarge for a gitlink's entry longer than
  * MAX_WHOLE_LINE_CHARS: no path is that long.
  */
 const gitlinksIn = <E, R>(
@@ -407,50 +500,46 @@ const gitlinksIn = <E, R>(
         OutputTooLarge | GitError
       > => {
         if (piece.source !== "stdout") return Effect.succeed([read, [piece]] as const)
-        // A line break the spawner took out is part of a path.
-        const parts = (piece.line + (piece.continues ? "" : "\n")).split("\0")
         let { entry, dropping, found } = read
-        const lines: OutputLine[] = []
-        for (const [i, part] of parts.entries()) {
-          if (!dropping) entry += part
-          const ended = i < parts.length - 1
-          if (!dropping && !GITLINK_MODE.startsWith(entry.slice(0, GITLINK_MODE.length))) {
-            entry = ""
-            dropping = true
-          }
-          if (!dropping && entry.length > MAX_WHOLE_LINE_CHARS)
-            return Effect.fail(
-              new OutputTooLarge({
-                message: `it listed a gitlink of more than ${MAX_WHOLE_LINE_CHARS.toLocaleString("en-US")} characters`,
-              }),
-            )
-          if (!ended) continue
-          const gitlink = dropping ? null : GITLINK.exec(entry)
-          if (gitlink !== null) {
-            const at = entry.slice(gitlink[0].length)
-            if (!found.has(at)) {
-              found = new Set(found).add(at)
-              if (found.size > MAX_GITLINKS) return Effect.fail(pastMaxGitlinks(folder))
-              lines.push({ line: at, source: "stdout" })
-            }
-          }
+        if (!dropping) entry += piece.line
+        if (!dropping && !GITLINK_MODE.startsWith(entry.slice(0, GITLINK_MODE.length))) {
           entry = ""
-          dropping = false
+          dropping = true
         }
-        return Effect.succeed([{ entry, dropping, found }, lines] as const)
+        if (!dropping && entry.length > MAX_WHOLE_LINE_CHARS)
+          return Effect.fail(
+            new OutputTooLarge({
+              message: `it listed a gitlink of more than ${MAX_WHOLE_LINE_CHARS.toLocaleString("en-US")} characters`,
+            }),
+          )
+        if (piece.continues) return Effect.succeed([{ entry, dropping, found }, []] as const)
+        const gitlink = dropping ? null : GITLINK.exec(entry)
+        const lines: OutputLine[] = []
+        if (gitlink !== null) {
+          const printed = entry.slice(gitlink[0].length)
+          const at = gitlinkPath(printed)
+          if (Result.isFailure(at))
+            return Effect.fail(unreadableGitlink(folder, printed, at.failure))
+          if (!found.has(at.success)) {
+            found = new Set(found).add(at.success)
+            if (found.size > MAX_GITLINKS) return Effect.fail(pastMaxGitlinks(folder))
+            lines.push({ line: at.success, source: "stdout" })
+          }
+        }
+        return Effect.succeed([{ entry: "", dropping: false, found }, lines] as const)
       },
     ),
   )
 
 /**
- * git with `args` in `cwd` (or the process's own cwd), run with
- * gitSpawnEnv and read by `read`. A SpawnError when git can't start there,
+ * git with `args` in `cwd` (or the process's own cwd), run with `env`
+ * and read by `read`. A SpawnError when git can't start there,
  * a GitError when `read` runs past its deadline or past a bound. `command`
  * names it in the error. git is stopped as the scope `read` runs in
  * closes.
  */
 const withGit = <A>(
-  inherited: Readonly<Record<string, string | undefined>>,
+  env: Record<string, string | undefined>,
   args: ReadonlyArray<string>,
   command: string,
   cwd: string | undefined,
@@ -458,7 +547,7 @@ const withGit = <A>(
 ): Effect.Effect<A, GitError | SpawnError, ProcessSpawner> =>
   Effect.gen(function* () {
     const spawner = yield* ProcessSpawner
-    return yield* read(yield* spawner.spawn("git", [...args], { cwd, env: gitSpawnEnv(inherited) }))
+    return yield* read(yield* spawner.spawn("git", [...args], { cwd, env }))
   }).pipe(
     Effect.scoped,
     Effect.catchTag("TimeoutError", () =>
@@ -483,7 +572,7 @@ const withGit = <A>(
 
 /**
  * The exit code and output of git with `args` in `cwd` (or the process's
- * own cwd), as withGit runs it: its stdout, within COLLECTED_OUTPUT_BOUNDS,
+ * own cwd), as withGit runs it with gitSpawnEnv: its stdout, within COLLECTED_OUTPUT_BOUNDS,
  * and its stderr as a failure quotes it (collectOutput). Fails as withGit
  * does, past CONFIG_READ_TIMEOUT_MS.
  */
@@ -493,7 +582,7 @@ const runGit = (
   command: string,
   cwd?: string,
 ) =>
-  withGit(inherited, args, command, cwd, (proc) =>
+  withGit(gitSpawnEnv(inherited), args, command, cwd, (proc) =>
     Effect.map(collectOutput(proc, CONFIG_READ_TIMEOUT_MS), ({ exitCode, stdout, stderr }) => ({
       exitCode,
       stdout: stdout.join("\n"),
@@ -502,22 +591,28 @@ const runGit = (
   )
 
 /**
- * The gitlinks of the index git finds in `folder` (LIST_INDEX), each a
- * path from `folder`, as gitlinksIn reads them: any size of index git
+ * The gitlinks of the index git finds in `folder` (LIST_INDEX, run with
+ * gitSpawnEnv and QUOTED_PATHS), each a path from `folder`, as gitlinksIn
+ * reads them: any size of index git
  * lists within CONFIG_READ_TIMEOUT_MS. On an Apple M4 Max with Git 2.54,
  * an index of 4 million files (436 MB listed) took 3.3 seconds, and one
  * of 1 million 1.2. A GitError when git exits non-zero, and as withGit
  * and gitlinksIn fail.
  */
 const listGitlinks = (inherited: Readonly<Record<string, string | undefined>>, folder: string) =>
-  withGit(inherited, LIST_INDEX, "git ls-files", folder, (proc) =>
-    Effect.gen(function* () {
-      const { stdout, stderr } = yield* drainOutput(gitlinksIn(proc.output, folder))
-      const exitCode = yield* proc.exitCode
-      return exitCode === 0
-        ? stdout
-        : yield* new GitError({ command: "git ls-files", stderr: stderr.join("\n"), exitCode })
-    }).pipe(Effect.timeout(CONFIG_READ_TIMEOUT_MS)),
+  withGit(
+    withGitConfig(gitSpawnEnv(inherited), QUOTED_PATHS),
+    LIST_INDEX,
+    "git ls-files",
+    folder,
+    (proc) =>
+      Effect.gen(function* () {
+        const { stdout, stderr } = yield* drainOutput(gitlinksIn(proc.output, folder))
+        const exitCode = yield* proc.exitCode
+        return exitCode === 0
+          ? stdout
+          : yield* new GitError({ command: "git ls-files", stderr: stderr.join("\n"), exitCode })
+      }).pipe(Effect.timeout(CONFIG_READ_TIMEOUT_MS)),
   )
 
 /** What git prints for `args`, as runGit runs it, or a GitError when it exits non-zero. */
@@ -598,7 +693,7 @@ const readGitlink = (
     if (!(yield* populated(inherited, parent, gitlink))) return undefined
     const folder = inFolder(parent, gitlink)
     if (depth > MAX_GITLINK_DEPTH)
-      return yield* pastBound(
+      return yield* stoppedReading(
         `Runbooks follows gitlinks at most ${MAX_GITLINK_DEPTH} deep, and ${folder} is deeper.`,
       )
     const config = yield* readConfig(inherited, folder)

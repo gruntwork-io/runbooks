@@ -302,15 +302,23 @@ describe("a checkout's own git config and hooks (real git)", () => {
 
   // git enters a populated gitlink whether or not
   // .gitmodules names it, so its own config is read as a submodule's is.
-  // Its path is the repository's to choose, line breaks and all.
+  // Its path is the repository's to choose, line breaks and all, and so is
+  // how its config has git print one.
   it.each([
-    ["a plain name", "stray"],
-    ["a line feed", "stray\nlf"],
-    ["a carriage return", "stray\rcr"],
-    ["a carriage return and a line feed", "stray\r\ncrlf"],
+    ["a plain name", "stray", {}],
+    ["a line feed", "stray\nlf", {}],
+    ["a carriage return", "stray\rcr", {}],
+    ["a carriage return and a line feed", "stray\r\ncrlf", {}],
+    ["UTF-8 that isn't ASCII", "stray-caf\u00e9", {}],
+    [
+      "UTF-8 that isn't ASCII, with the checkout's core.quotePath off",
+      "stray-caf\u00e9",
+      { quotePath: "false" },
+    ],
   ])(
     "runs no filter the config of a populated gitlink .gitmodules does not name names, at %s",
-    async (_at, at) => {
+    async (_at, at, { quotePath }: { quotePath?: string }) => {
+      if (quotePath !== undefined) plain(repo, ["config", "core.quotePath", quotePath])
       const stray = path.join(repo, at)
       strayGitlink(stray, "stray")
       plain(stray, ["config", "filter.stray.clean", marker("stray-filter", "cat")])
