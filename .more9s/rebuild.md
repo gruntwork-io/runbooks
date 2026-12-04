@@ -1159,8 +1159,6 @@ Choices of my own (not among the 18). The 85 built by 2026-11-27 went to the hum
 
 ## Waiting on the human
 
-- GitGuardian fails on #1023 (incident 42430260, "Generic Password": the fake values in blocks/template-inline/block.test.ts:502-507). Mark them test secrets in the dashboard.
-- GitGuardian incidents 27121678, 33923057 and 33923058, re-raised when the rebuild copied today's tests' fake secrets: mark them in the dashboard too.
 - Unruled: four of the changes Template's docs list (blocks/template/docs.mdx:111, :112, :114, :116), which no choice of the human's covers: `target="worktree"` names its repository; the block reads the outputs its files name, rather than every output on the page; a `boilerplate.yaml` works; earlier files stay, where earlier versions removed a file the next Generate didn't write (the Template stack, no PR yet, changes this to: Update shows the files it removes). They stay as built until the human rules; not yet asked.
 - Whether a red stack tip holds a merge below it (#1062's question): the human's answer of 2026-11-30 covered statuses only.
 - Instruction mode's `code` step draws a script's invisible and bidirectional characters raw (today's app too): a bidirectional or zero-width character in a prop (`oauthClientFile`) shows reordered in the pasted text (#1758). The reviewer's options: marks with `user-select: none`, so a copy carries none, which then differs from what Run runs; or mark them in the display and copy the real bytes, as the command preview does.
