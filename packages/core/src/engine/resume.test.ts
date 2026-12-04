@@ -460,6 +460,38 @@ describe("resuming a session", () => {
     )
   })
 
+  it("keeps a form's Submit across a reload that adds a second block of its id", async () => {
+    const formOf = (field: string) =>
+      ['<Form id="form">', "```yaml", `- name: ${field}`, "  type: string", "```", "</Form>"].join(
+        "\n",
+      )
+    const on = machine(`${formOf("region")}\n\n${DEPLOY}`)
+    await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.set("form", { region: "eu-west-1" })
+        yield* rb.run("form")
+        // A second block of the form's id: misconfigured, and not the block the id names.
+        on.files[RUNBOOK] = [formOf("region"), formOf("zone"), DEPLOY].join("\n\n")
+        expect(yield* engine.reloadRunbook(rb.view.session, "read")).toEqual({ _tag: "Reloaded" })
+        expect((yield* rb.block("form")).status).toEqual({ _tag: "Done", outcome: "success" })
+        yield* rb.close
+      }),
+    )
+    const resumed = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        return yield* rb.block("form")
+      }),
+    )
+    expect(resumed.status).toEqual({ _tag: "Done", outcome: "success" })
+  })
+
   it("saves no value a block's env gave its process, only the outputs it read", async () => {
     const on = machine(
       `${DEPLOY}\n\n<Run id="use" command="use" env={{ AUTH: "Bearer {{ .outputs.deploy.secretToken }}", URL: "{{ .outputs.deploy.url }}/x" }} />`,
