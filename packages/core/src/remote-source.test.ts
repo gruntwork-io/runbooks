@@ -1,16 +1,17 @@
 import { describe, it, expect } from "bun:test"
-import { Effect, Layer, Result } from "effect"
+import { Effect, Result } from "effect"
 import {
   isRemoteSource,
   parseRemoteSource,
   redactSourceCredentials,
-  REF_LIST_MAX_CHARS,
   resolveRef,
 } from "./remote-source.ts"
 import { GitError } from "./errors/index.ts"
 import type { OutputLine } from "./services/ProcessSpawner.ts"
 import { makeTestEnvironment } from "./test-utils/TestEnvironment.ts"
 import { makeRecordingSpawner, makeTestSpawner } from "./test-utils/TestSpawner.ts"
+import { gitClientOver } from "./test-utils/TestLayer.ts"
+import { REF_LIST_MAX_CHARS } from "./services/GitClient.ts"
 
 function parse(url: string) {
   return Effect.runSync(parseRemoteSource(url))
@@ -666,7 +667,7 @@ describe("resolveRef", () => {
     const environment = makeTestEnvironment({ PATH: "/test/bin", HOME: "/home/tester" })
     await Effect.runPromise(
       resolveRef("https://github.com/o/r.git", "main").pipe(
-        Effect.provide(Layer.merge(spawner.layer, environment)),
+        Effect.provide(gitClientOver(spawner.layer, { environment })),
       ),
     )
 
@@ -699,7 +700,7 @@ describe("resolveRef", () => {
 
     const result = await Effect.runPromise(
       resolveRef("https://github.com/o/r.git", "release/v1.2/foo/bar.md").pipe(
-        Effect.provide(Layer.merge(spawner, makeTestEnvironment())),
+        Effect.provide(gitClientOver(spawner)),
       ),
     )
 
@@ -719,7 +720,7 @@ describe("resolveRef", () => {
 
     const result = await Effect.runPromise(
       resolveRef("https://github.com/o/r.git", "unknown/dir/file.md").pipe(
-        Effect.provide(Layer.merge(spawner, makeTestEnvironment())),
+        Effect.provide(gitClientOver(spawner)),
       ),
     )
 
@@ -738,9 +739,7 @@ describe("resolveRef", () => {
     ])
 
     const result = await Effect.runPromise(
-      resolveRef("https://github.com/o/r.git", "main").pipe(
-        Effect.provide(Layer.merge(spawner, makeTestEnvironment())),
-      ),
+      resolveRef("https://github.com/o/r.git", "main").pipe(Effect.provide(gitClientOver(spawner))),
     )
 
     expect(result.ref).toBe("main")
@@ -759,7 +758,7 @@ describe("resolveRef", () => {
 
     const result = await Effect.runPromise(
       resolveRef("https://github.com/o/r.git", "v1.0.0/README.md").pipe(
-        Effect.provide(Layer.merge(spawner, makeTestEnvironment())),
+        Effect.provide(gitClientOver(spawner)),
       ),
     )
 
@@ -784,7 +783,7 @@ describe("resolveRef", () => {
       )
       const result = await Effect.runPromise(
         resolveRef(URL, "main/runbooks/x").pipe(
-          Effect.provide(Layer.merge(spawner.layer, makeTestEnvironment())),
+          Effect.provide(gitClientOver(spawner.layer)),
           Effect.result,
         ),
       )
@@ -812,6 +811,7 @@ describe("resolveRef", () => {
             command: "git ls-remote",
             stderr: `the remote lists more than ${REF_LIST_MAX_CHARS} characters of branches and tags, more than Runbooks reads`,
             exitCode: 1,
+            stoppedByRunbooks: true,
           }),
         ),
       )
@@ -832,7 +832,7 @@ describe("resolveRef", () => {
 
     const result = await Effect.runPromise(
       resolveRef(url, "feature/foo/runbooks/x").pipe(
-        Effect.provide(Layer.merge(spawner, makeTestEnvironment())),
+        Effect.provide(gitClientOver(spawner)),
         Effect.result,
       ),
     )

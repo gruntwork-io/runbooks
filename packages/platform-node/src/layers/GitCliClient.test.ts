@@ -16,7 +16,7 @@ import * as http from "node:http"
 import type { AddressInfo } from "node:net"
 import * as os from "node:os"
 import * as path from "node:path"
-import { Effect, Fiber, Option, Result, Layer } from "effect"
+import { Cause, Effect, Fiber, Option, Result, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import {
   CLONE_DEADLINE_MS,
@@ -29,18 +29,23 @@ import {
   type ControlledProcess,
   makeControlledSpawner,
 } from "@runbooks/core/test-utils/TestSpawner"
-import { ERROR_TEXT_BOUNDS, ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
+import {
+  COLLECTED_OUTPUT_BOUNDS,
+  ERROR_TEXT_BOUNDS,
+  ProcessSpawner,
+} from "@runbooks/core/services/ProcessSpawner"
 import type { SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
 import { GitError } from "@runbooks/core/errors"
 import {
   CHECK_IGNORE_DEADLINE_MS,
   DIFF_PATHS_CHARS,
-  GitCliClientLive,
   pathRuns,
-} from "./GitCliClient.ts"
+} from "@runbooks/core/domain/git/gitCliClient"
+import { GitCliClientLive } from "./GitCliClient.ts"
 import { ChildProcessSpawnerLive } from "./ChildProcessSpawner.ts"
 import { buildCloneSteps } from "@runbooks/core/domain/git/cloneSteps"
 import { CLONE_SIZE_POLL_MS } from "@runbooks/core/domain/git/cloneBounds"
+import { CONFIG_READ_TIMEOUT_MS } from "@runbooks/core/domain/git/env"
 import {
   STOP_WAIT_MS,
   stopsWithin,
@@ -609,6 +614,63 @@ describe("GitCliClientLive.hasLocalBranch (real repo)", () => {
     }
   })
 
+  it("configValue reads a key from the user's config, and nothing for a key that isn't set", async () => {
+    // sandboxGitConfig puts GIT_CONFIG_GLOBAL back after the test.
+    const global = path.join(root, "global.gitconfig")
+    fs.writeFileSync(global, "[runbooks]\n\tprobed = schannel\n")
+    process.env.GIT_CONFIG_GLOBAL = global
+    expect(await run((g) => g.configValue("runbooks.probed"))).toEqual(Result.succeed("schannel"))
+    expect(await run((g) => g.configValue("runbooks.unset"))).toEqual(Result.succeed(undefined))
+    // A config git can't read is git's failure, not an unset key.
+    fs.writeFileSync(global, "[runbooks\n")
+    const unread = await run((g) => g.configValue("runbooks.probed"))
+    expect(unread._tag).toBe("Failure")
+    if (unread._tag === "Failure") expect((unread.failure as GitError).exitCode).toBe(128)
+  })
+
+  it(`configValue stops a value of more than ${COLLECTED_OUTPUT_BOUNDS.chars} characters with a GitError`, async () => {
+    const global = path.join(root, "global.gitconfig")
+    fs.writeFileSync(
+      global,
+      `[runbooks]\n\tprobed = ${"x".repeat(COLLECTED_OUTPUT_BOUNDS.chars + 1)}\n`,
+    )
+    process.env.GIT_CONFIG_GLOBAL = global
+    expect(await run((g) => g.configValue("runbooks.probed"))).toEqual(
+      Result.fail(
+        new GitError({
+          command: "git config --get",
+          stderr: "Runbooks stopped git config --get: it printed more than 4,194,304 characters.",
+          exitCode: 1,
+          stoppedByRunbooks: true,
+        }),
+      ),
+    )
+  })
+
+  it("listRemoteRefs names a remote's branches and tags, and nothing else it holds", async () => {
+    const seed = path.join(root, "seed")
+    git(seed, "tag", "v1.0.0")
+    git(seed, "push", "origin", "v1.0.0", "main:release/v1.2", "main:refs/pull/7/head")
+    const listed = await run((g) => g.listRemoteRefs(`file://${path.join(root, "origin.git")}`))
+    expect(listed._tag).toBe("Success")
+    if (listed._tag === "Success")
+      expect([...listed.success].sort()).toEqual(["feature", "main", "release/v1.2", "v1.0.0"])
+    // One git reads the ssh command the user set, then one lists.
+    expect(spawned.map(({ args }) => args[0])).toEqual(["config", "ls-remote"])
+  })
+
+  it("listRemoteRefs fails with git's stderr for a remote that isn't there", async () => {
+    const listed = await run((g) => g.listRemoteRefs(`file://${path.join(root, "missing.git")}`))
+    expect(listed._tag).toBe("Failure")
+    if (listed._tag === "Failure") {
+      expect(listed.failure).toBeInstanceOf(GitError)
+      expect((listed.failure as GitError).stderr).toContain(
+        "does not appear to be a git repository",
+      )
+      expect((listed.failure as GitError).stoppedByRunbooks).toBeUndefined()
+    }
+  })
+
   it("runs git with the app's environment through gitSpawnEnvIn, as every command does", async () => {
     await run((g) => g.hasLocalBranch(work, "main"))
     const queries = spawned.filter(({ args }) => args[0] === "rev-parse")
@@ -721,6 +783,8 @@ describe("GitCliClientLive.stageAll in a sparse checkout (real repo)", () => {
       fs.mkdirSync(path.join(origin, "modules", dir), { recursive: true })
       fs.writeFileSync(path.join(origin, "modules", dir, "main.tf"), `# ${dir}\n`)
     }
+    // A link outside the cone, which a block may point elsewhere.
+    fs.symlinkSync("main.tf", path.join(origin, "modules", "eks", "current"))
     git(origin, "init")
     git(origin, "config", "uploadpack.allowFilter", "true")
     git(origin, "add", ".")
@@ -779,6 +843,74 @@ describe("GitCliClientLive.stageAll in a sparse checkout (real repo)", () => {
     // The file that is not on disk keeps its bit, so neither this `add` nor a
     // later one stages it as a deletion.
     expect(flags()).toBe("H modules/eks/main.tf\nS modules/rds/main.tf\n")
+  })
+
+  /** Has this git keep skip-worktree bits as git 2.34 and 2.35 do (see above). */
+  const keepSkipWorktreeBits = () => {
+    process.env.GIT_CONFIG_COUNT = "1"
+    process.env.GIT_CONFIG_KEY_0 = "sparse.expectFilesOutsideOfPatterns"
+    process.env.GIT_CONFIG_VALUE_0 = "true"
+  }
+
+  it("stages a link outside the cone that a block pointed elsewhere", async () => {
+    // The link is on disk, so its bit clears and `add` stages the new target;
+    // read as missing, it would keep its bit and the edit would be left out.
+    keepSkipWorktreeBits()
+    const current = path.join(work, "modules", "eks", "current")
+    fs.symlinkSync("v2.tf", current)
+    expect(gitOut(work, "ls-files", "-t", "--", "modules/eks/current")).toBe(
+      "S modules/eks/current\n",
+    )
+
+    await runStageAll(work)
+
+    expect(staged()).toEqual([...EVERY_CHANGE, "M\tmodules/eks/current"].sort())
+    expect(gitOut(work, "diff", "--cached", "--", "modules/eks/current")).toContain("+v2.tf")
+  })
+
+  it("leaves a file under a symlinked folder out of the cone, as git does", async () => {
+    // A block made modules/rds a link to a folder that has a main.tf, and the
+    // checkout ignores the link, so `add` leaves it be. git reads no path
+    // through a link: cleared, the bit would have `add` stage
+    // modules/rds/main.tf as deleted.
+    keepSkipWorktreeBits()
+    const elsewhere = path.join(root, "elsewhere")
+    fs.mkdirSync(elsewhere)
+    fs.writeFileSync(path.join(elsewhere, "main.tf"), "# elsewhere\n")
+    fs.symlinkSync(elsewhere, path.join(work, "modules", "rds"))
+    fs.appendFileSync(path.join(work, ".git", "info", "exclude"), "/modules/rds\n")
+
+    await runStageAll(work)
+
+    expect(gitOut(work, "ls-files", "-t", "--", "modules/rds/main.tf")).toBe(
+      "S modules/rds/main.tf\n",
+    )
+    expect(staged()).toEqual(EVERY_CHANGE)
+  })
+
+  it("stops when it can't tell whether a file outside the cone is there", async () => {
+    // A folder it may not search: its main.tf may be there or not, and
+    // either guess commits the wrong thing (the edit left out, or a deletion).
+    keepSkipWorktreeBits()
+    const rds = path.join(work, "modules", "rds")
+    fs.mkdirSync(rds)
+    fs.writeFileSync(path.join(rds, "main.tf"), "# rds, edited\n")
+    fs.chmodSync(rds, 0o000)
+    try {
+      const exit = await Effect.runPromise(
+        Effect.gen(function* () {
+          return yield* (yield* GitClient).stageAll(work)
+        }).pipe(Effect.provide(layer), Effect.exit),
+      )
+      expect(exit._tag).toBe("Failure")
+      if (exit._tag === "Failure") expect(Cause.hasDies(exit.cause)).toBe(true)
+    } finally {
+      fs.chmodSync(rds, 0o755)
+    }
+    expect(gitOut(work, "ls-files", "-t", "--", "modules/rds/main.tf")).toBe(
+      "S modules/rds/main.tf\n",
+    )
+    expect(staged()).toEqual([""])
   })
 
   it("names the git it needs when git has no `add --sparse` (before 2.34)", async () => {
@@ -1179,19 +1311,19 @@ describe("GitCliClientLive, interrupted (real git)", () => {
   }, 30_000)
 })
 
-describe("GitCliClientLive.checkIgnored's bounds", () => {
-  /** Waits, in real time, until `ready` holds. */
-  const waitFor = (ready: () => boolean) =>
-    Effect.promise(async () => {
-      const deadline = Date.now() + 10_000
-      while (!ready()) {
-        if (Date.now() > deadline) throw new Error("waited 10 seconds")
-        await new Promise((resolve) => {
-          setTimeout(resolve, 5)
-        })
-      }
-    })
+/** Waits, in real time, until `ready` holds. */
+const waitFor = (ready: () => boolean) =>
+  Effect.promise(async () => {
+    const deadline = Date.now() + 10_000
+    while (!ready()) {
+      if (Date.now() > deadline) throw new Error("waited 10 seconds")
+      await new Promise((resolve) => {
+        setTimeout(resolve, 5)
+      })
+    }
+  })
 
+describe("GitCliClientLive.checkIgnored's bounds", () => {
   /**
    * Starts an ignore check of `paths`, answers git's config read with no
    * entry and its index with no gitlink, and gives what `then` gives once
@@ -1256,6 +1388,7 @@ describe("GitCliClientLive.checkIgnored's bounds", () => {
           command: "git check-ignore",
           stderr: `Runbooks stopped git check-ignore: it was still running after ${CHECK_IGNORE_DEADLINE_MS / 1000} seconds`,
           exitCode: 1,
+          stoppedByRunbooks: true,
         }),
       ),
       killed: true,
@@ -1277,6 +1410,7 @@ describe("GitCliClientLive.checkIgnored's bounds", () => {
           command: "git check-ignore",
           stderr: "Runbooks stopped git check-ignore: it answered with more than it was asked",
           exitCode: 1,
+          stoppedByRunbooks: true,
         }),
       ),
     )
@@ -1293,6 +1427,55 @@ describe("GitCliClientLive.checkIgnored's bounds", () => {
       }),
     )
     expect(answered).toEqual(Result.succeed(new Set(["a"])))
+  })
+})
+
+describe("GitCliClientLive.configValue's deadline", () => {
+  it(`stops a config read still running at ${CONFIG_READ_TIMEOUT_MS / 1000} seconds, and not before, with a GitError`, async () => {
+    // git is a process the test ends, on the test's clock.
+    const spawner = makeControlledSpawner()
+    const outcome = await Effect.runPromise(
+      Effect.gen(function* () {
+        const read = yield* Effect.forkChild(
+          Effect.result((yield* GitClient).configValue("http.sslBackend")),
+        )
+        yield* waitFor(() => spawner.processes.length === 1)
+        const reading = spawner.processes[0]!
+        yield* TestClock.adjust(CONFIG_READ_TIMEOUT_MS - 1)
+        const before = read.pollUnsafe()
+        yield* TestClock.adjust(1)
+        // How the read ended within a second of real time.
+        yield* Effect.promise(async () => {
+          const deadline = Date.now() + 1_000
+          while (read.pollUnsafe() === undefined && Date.now() < deadline)
+            await new Promise<void>((resolve) => {
+              setTimeout(resolve, 10)
+            })
+        })
+        return {
+          args: reading.args,
+          before,
+          after: read.pollUnsafe() === undefined ? "still running" : yield* Fiber.join(read),
+          killed: reading.killed(),
+        }
+      }).pipe(
+        Effect.provide(GitCliClientLive.pipe(Layer.provide(spawner.layer))),
+        Effect.provide(TestClock.layer()),
+      ),
+    )
+    expect(outcome).toEqual({
+      args: ["config", "--get", "http.sslBackend"],
+      before: undefined,
+      after: Result.fail(
+        new GitError({
+          command: "git config --get",
+          stderr: "git config --get did not finish within 5 seconds.",
+          exitCode: 1,
+          stoppedByRunbooks: true,
+        }),
+      ),
+      killed: true,
+    })
   })
 })
 
@@ -1315,19 +1498,8 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
     command: "git clone",
     stderr: `Runbooks stopped the clone: it holds more than ${GIB} GiB`,
     exitCode: 1,
+    stoppedByRunbooks: true,
   })
-
-  /** Waits, in real time, until `ready` holds. */
-  const waitFor = (ready: () => boolean) =>
-    Effect.promise(async () => {
-      const deadline = Date.now() + 10_000
-      while (!ready()) {
-        if (Date.now() > deadline) throw new Error("waited 10 seconds")
-        await new Promise((resolve) => {
-          setTimeout(resolve, 5)
-        })
-      }
-    })
 
   /** Makes `dest/name` (or `name`, absolute) a sparse file of `bytes` bytes. */
   const fill = (name: string, bytes: number) => {
@@ -1387,6 +1559,7 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
         command: "git clone",
         stderr: `Runbooks stopped the clone: it was still running after ${CLONE_DEADLINE_MS / 60_000} minutes`,
         exitCode: 1,
+        stoppedByRunbooks: true,
       }),
       killed: true,
     })
@@ -1470,6 +1643,7 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
           command: "git clone",
           stderr: `Runbooks stopped the clone: it holds more than 100,000 files and folders`,
           exitCode: 1,
+          stoppedByRunbooks: true,
         }),
       ),
       killed: true,
