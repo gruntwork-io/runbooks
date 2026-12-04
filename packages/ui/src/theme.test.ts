@@ -67,6 +67,11 @@ const PAIRS = [
   ["warning-foreground", "warning-muted", "the chosen sign-in tab, on a sign-in block"],
   // A help answer, a sign-in's lead and an unselected tab, a field's description, "(optional)".
   ...TINTED.map((surface) => ["muted-foreground", surface, "muted words"] as const),
+  // Check again, an info note's words; a field's error, a failed block's words.
+  ...[...TINTED, "background", "card"].flatMap((surface) => [
+    ["info", surface, "info words"] as const,
+    ["destructive", surface, "error words"] as const,
+  ]),
 ] as const
 
 describe("the theme's text colours", () => {
