@@ -10,23 +10,27 @@
  *   of its file, its name, which is its folder's, and the session's name,
  *   which a click renames (`sessions/sessionName.tsx`), between a button
  *   that copies it and one that copies the session's folder
- *   (`sessions/copyButton.tsx`). The window's title is the session's name
- *   and the app's, so the OS's window list names it;
+ *   (`sessions/copyButton.tsx`), then how many of the runbook's steps are
+ *   done (`progress.tsx`). The window's title is the session's name and the
+ *   app's, so the OS's window list names it;
  * - the Header menu (`palette/headerMenu.tsx`), clear of the window's
  *   controls that Windows and Linux draw at the right.
  *
+ * A bar along its bottom edge fills in as the runbook's steps are done.
  * Below 768px wide only the session's part shows, and below 1024px its
- * "Session" label goes too, so the runbook's name keeps its room.
+ * "Session" label and the step count go too, so the runbook's name keeps
+ * its room.
  */
 import { Cause, Effect } from "effect"
 import { Copy, FileText, FolderOpen } from "lucide-react"
 import { type ReactNode, useEffect } from "react"
-import type { EngineClient, SessionId, SessionSummary } from "@runbooks/core/protocol"
+import type { DocumentView, EngineClient, SessionId, SessionSummary } from "@runbooks/core/protocol"
 import { failureLines } from "./defect.ts"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { Logo } from "./logo.tsx"
 import { HeaderMenu } from "./palette/headerMenu.tsx"
 import { onMac } from "./palette/shortcut.ts"
+import { ProgressBar, ProgressCount, useProgress } from "./progress.tsx"
 import type { WindowCommands } from "./palette/windowCommands.ts"
 import { CopyButton } from "./sessions/copyButton.tsx"
 import { useSessionName } from "./sessions/following.ts"
@@ -81,15 +85,19 @@ const folderOf = (engine: EngineClient, session: SessionId) =>
 export function RunbookTitle({
   engine,
   session,
+  document: opened,
   requests,
 }: {
   readonly engine: EngineClient
   /** The session as the window opened it, whose name shows until the window reads it. */
   readonly session: SessionSummary
+  /** The runbook as the window opened it, whose steps count until the window reads the session. */
+  readonly document: DocumentView
   /** The window's: what its menus ask of the sessions. */
   readonly requests: SessionRequests
 }) {
   const name = useSessionName() ?? session.name
+  const progress = useProgress(opened)
   useEffect(() => {
     const before = document.title
     document.title = `${name} - ${APP_TITLE}`
@@ -99,30 +107,38 @@ export function RunbookTitle({
   }, [name])
   const runbook = runbookName(session.path)
   return (
-    <div className="title-bar-center">
-      <div className="title-bar-runbook">
-        <CopyButton what="runbook path" icon={FileText} text={Effect.succeed(session.path)} />
-        {/* Out of the drag region, which gets no hover: a cut-off name shows whole in its tooltip. */}
-        <span className="title-bar-runbook-name" title={runbook} data-testid="runbook-name">
-          {runbook}
-        </span>
-        <span aria-hidden className="title-bar-divider" />
+    <>
+      <div className="title-bar-center">
+        <div className="title-bar-runbook">
+          <CopyButton what="runbook path" icon={FileText} text={Effect.succeed(session.path)} />
+          {/* Out of the drag region, which gets no hover: a cut-off name shows whole in its tooltip. */}
+          <span className="title-bar-runbook-name" title={runbook} data-testid="runbook-name">
+            {runbook}
+          </span>
+          <span aria-hidden className="title-bar-divider" />
+        </div>
+        {/* Says what the second name is: both are short slugs. */}
+        <span className="title-bar-session-label">Session</span>
+        <CopyButton what="session name" icon={Copy} text={Effect.succeed(name)} />
+        <SessionName
+          engine={engine}
+          session={session.session}
+          name={name}
+          onRenameRequest={requests.onRenameSession}
+        />
+        {/* Where its scripts start and its files are, for a remote runbook too. */}
+        <CopyButton
+          what="session directory"
+          icon={FolderOpen}
+          text={folderOf(engine, session.session)}
+        />
+        {progress.total === 0 ? null : (
+          <div className="title-bar-steps">
+            <ProgressCount progress={progress} />
+          </div>
+        )}
       </div>
-      {/* Says what the second name is: both are short slugs. */}
-      <span className="title-bar-session-label">Session</span>
-      <CopyButton what="session name" icon={Copy} text={Effect.succeed(name)} />
-      <SessionName
-        engine={engine}
-        session={session.session}
-        name={name}
-        onRenameRequest={requests.onRenameSession}
-      />
-      {/* Where its scripts start and its files are, for a remote runbook too. */}
-      <CopyButton
-        what="session directory"
-        icon={FolderOpen}
-        text={folderOf(engine, session.session)}
-      />
-    </div>
+      {progress.total === 0 ? null : <ProgressBar progress={progress} />}
+    </>
   )
 }

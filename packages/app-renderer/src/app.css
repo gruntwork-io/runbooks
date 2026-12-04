@@ -69,6 +69,25 @@
   .title-bar-session-label {
     @apply hidden shrink-0 text-xs font-normal lg:inline;
   }
+  /* How far through the runbook the session is (progress.tsx), as today's RunbookProgress.tsx. */
+  .title-bar-steps {
+    @apply ml-1.5 hidden items-center border-l border-border pl-3 lg:flex;
+  }
+  .progress-count {
+    @apply flex shrink-0 items-center gap-1 text-xs font-normal text-muted-foreground tabular-nums;
+  }
+  .progress-count[data-finished] {
+    @apply text-success;
+  }
+  .progress-count > svg {
+    @apply size-3.5;
+  }
+  .progress-bar {
+    @apply absolute inset-x-0 -bottom-px h-[3px];
+  }
+  .progress-bar > div {
+    @apply h-full bg-success transition-[width] duration-500 ease-out motion-reduce:transition-none;
+  }
   /*
    * The Header menu (palette/headerMenu.tsx), at the header's right: on
    * Windows and Linux clear of the window's controls, which Electron draws

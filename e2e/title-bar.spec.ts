@@ -4,13 +4,15 @@
  * header is its title bar (packages/app-renderer/src/titleBar.tsx). On
  * macOS the traffic lights sit inset in it; on Windows and Linux Electron
  * draws the window's controls over its right end, in the theme's colors.
+ * A count and a bar along its bottom edge say how many of the runbook's
+ * steps are done.
  *
  * Runs against the build in app-out/: `just app-build` builds it first.
  */
 import fs from "node:fs"
 import path from "node:path"
 import type { Locator, Page, TestInfo } from "@playwright/test"
-import { expect, expectCleanRunbook, type Launched, test } from "./fixtures.ts"
+import { expect, expectCleanRunbook, type Launched, test, trust } from "./fixtures.ts"
 import { readFromMain, resizeMainWindow, runInMain } from "./main-process.ts"
 
 const WALK = path.join(import.meta.dirname, "runbooks", "walk")
@@ -193,5 +195,46 @@ test.describe("the window's title bar", () => {
     await menuOf(page).click()
     await page.getByRole("menuitemradio", { name: "Dark" }).click()
     await expect.poll(async () => (await windowOf(app)).background).toBe("#1F1F1F")
+  })
+
+  test("counts the runbook's steps done, in a bar along its bottom edge and, from 1024px wide, in words", async ({
+    launch,
+  }, testInfo: TestInfo) => {
+    const folder = testInfo.outputPath("two-steps")
+    fs.mkdirSync(folder, { recursive: true })
+    fs.writeFileSync(
+      path.join(folder, "runbook.mdx"),
+      '# Two steps\n\n<Command id="first" command="true" />\n\n<Command id="second" command="true" />\n',
+    )
+    const { app, page } = await launch({ args: [folder] })
+    await expectCleanRunbook(page)
+    const banner = page.getByRole("banner")
+    const count = banner.getByTestId("runbook-progress-count")
+    const bar = banner.getByRole("progressbar", { name: "Runbook progress" })
+    await expect(count).toHaveText("0 of 2 steps done")
+    await expect(bar).toHaveAttribute("aria-valuenow", "0")
+
+    await trust(page)
+    await page
+      .locator("#runbook-block-first")
+      .getByRole("button", { name: "Run", exact: true })
+      .click()
+    await expect(count).toHaveText("1 of 2 steps done")
+    await expect(bar).toHaveAttribute("aria-valuenow", "1")
+    // Along the header's bottom edge, over its border, the width of the window.
+    const header = await boxOf(banner)
+    const drawn = await boxOf(bar)
+    expect({ x: drawn.x, width: drawn.width, bottom: drawn.y + drawn.height }).toEqual({
+      x: 0,
+      width: header.width,
+      bottom: header.y + header.height,
+    })
+
+    // Narrower, the count and the "Session" label go, and the bar stays.
+    await resizeMainWindow(app, 1000, 700)
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1000)
+    await expect(count).toBeHidden()
+    await expect(banner.getByText("Session", { exact: true })).toBeHidden()
+    await expect(bar).toBeVisible()
   })
 })

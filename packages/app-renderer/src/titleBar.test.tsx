@@ -1,6 +1,13 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Exit, Schema, Scope } from "effect"
-import { type EngineClient, SessionId, SessionSummary } from "@runbooks/core/protocol"
+import {
+  BlockView,
+  DocumentView,
+  type EngineClient,
+  SessionId,
+  SessionSummary,
+  type ShownView,
+} from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { fails, fakeMain, type FakeMain } from "./fakeMain.ts"
 import { type Following, FollowingContext } from "./following.ts"
@@ -48,11 +55,34 @@ const clientOf = async (main: FakeMain): Promise<EngineClient> => {
   return Effect.runPromise(Scope.provide(makeEngineClient(main.bridge), scope))
 }
 
+const SPAN = { start: { line: 3, column: 1 }, end: { line: 5, column: 3 } }
+
+/** A runbook of `blocks`, each at the top in its order, or as `children` place them. */
+const documentOf = (
+  blocks: ReadonlyArray<Record<string, unknown>> = [],
+  children: ReadonlyArray<Record<string, unknown>> = blocks.map((block) => ({
+    type: "block",
+    index: block["index"],
+    children: [],
+  })),
+) =>
+  Schema.decodeUnknownSync(DocumentView)({
+    hash: `sha256:${"0".repeat(64)}`,
+    tree: { type: "root", children },
+    blocks,
+    warnings: [],
+  })
+
 /**
  * The title bar over `main`, the window following a session of the runbook
- * at `path` it shows as `live`, with its own requests.
+ * at `path`, opened as `document`, that it shows as `live`, with its own
+ * requests.
  */
-const barOf = async (main: FakeMain, live: Partial<Live> = {}, path = summary.path) => {
+const barOf = async (
+  main: FakeMain,
+  live: Partial<Live> = {},
+  { path = summary.path, document = documentOf() }: { path?: string; document?: DocumentView } = {},
+) => {
   const store = makeLiveStore()
   store.set({ blocks: new Map(), ...live })
   const following: Following = {
@@ -82,7 +112,12 @@ const barOf = async (main: FakeMain, live: Partial<Live> = {}, path = summary.pa
   const shown = render(
     <FollowingContext value={following}>
       <TitleBar commands={commands}>
-        <RunbookTitle engine={engine} session={{ ...summary, path }} requests={requests} />
+        <RunbookTitle
+          engine={engine}
+          session={{ ...summary, path }}
+          document={document}
+          requests={requests}
+        />
       </TitleBar>
     </FollowingContext>,
   )
@@ -128,7 +163,7 @@ describe("the title bar", () => {
   })
 
   it("names the runbook by its folder, which a name cut short shows whole in its tooltip, on Windows too", async () => {
-    await barOf(renaming(), {}, "C:\\work\\deploy-the-vpc\\runbook.mdx")
+    await barOf(renaming(), {}, { path: "C:\\work\\deploy-the-vpc\\runbook.mdx" })
     const name = screen.getByTestId("runbook-name")
     expect(name.textContent).toBe("deploy-the-vpc")
     expect(name.getAttribute("title")).toBe("deploy-the-vpc")
@@ -370,5 +405,185 @@ describe("the copy buttons", () => {
     await barOf(folderMain())
     await user.click(button("Copy session name"))
     await says("Copy session name", "The session name was not copied: Write permission denied.")
+  })
+})
+
+describe("the step count and the progress bar", () => {
+  /** A block the engine placed at `index`, configured as `fields` say. */
+  const placed = (index: number, fields: Record<string, unknown>) => ({
+    _tag: "Configured",
+    index,
+    tag: "Example",
+    block: "Example",
+    span: SPAN,
+    effects: [],
+    ...fields,
+  })
+  const DONE = { _tag: "Done", outcome: "success" }
+  const WARNED = { _tag: "Done", outcome: "warning" }
+  const EXPIRED = {
+    _tag: "Failed",
+    error: { _tag: "CredentialError", kind: "expired", message: "The credential has expired." },
+  }
+
+  /**
+   * A runbook of each kind of block, as the engine says which are steps
+   * (`DocumentBlock.step`): a check, a finish, a form with its own Submit,
+   * a task holding a form of its own, a sign-in, a misconfigured block, a
+   * note, and a task last.
+   */
+  const RUNBOOK = documentOf(
+    [
+      placed(0, { class: "task", id: "check", step: true }),
+      placed(1, { class: "task", id: "finish", step: true, finishesSession: true }),
+      placed(2, { class: "form", id: "inputs", step: true }),
+      placed(3, { class: "task", id: "deploy", step: true }),
+      placed(4, { class: "form", id: "opts", step: false, nestedIn: 3 }),
+      placed(5, { class: "credential", id: "login", step: true }),
+      {
+        _tag: "Misconfigured",
+        index: 6,
+        tag: "Example",
+        block: "Example",
+        class: "task",
+        id: "broken",
+        span: SPAN,
+        errors: [
+          {
+            _tag: "ConfigError",
+            code: "badProp",
+            message: "<Example> needs the `command` prop.",
+            location: { file: summary.path, span: SPAN },
+          },
+        ],
+      },
+      placed(7, { class: "display", id: "note", step: false }),
+      placed(8, { class: "task", id: "later", step: true }),
+    ],
+    [0, 1, 2, [3, 4], 5, 6, 7, 8].map((each) =>
+      Array.isArray(each)
+        ? {
+            type: "block",
+            index: each[0],
+            children: [{ type: "block", index: each[1], children: [] }],
+          }
+        : { type: "block", index: each, children: [] },
+    ),
+  )
+
+  /** Each block's view as the engine sends it, Idle but those `statuses` name. */
+  const viewsOf = (statuses: Record<string, unknown> = {}): Live["blocks"] =>
+    new Map(
+      ["check", "finish", "inputs", "deploy", "opts", "login", "later"].map((block) => [
+        block,
+        Schema.decodeUnknownSync(BlockView)({
+          block,
+          tag: "Example",
+          class: block === "login" ? "credential" : "task",
+          status: statuses[block] ?? { _tag: "Idle" },
+          actions: [],
+          outputs: {},
+        }),
+      ]),
+    )
+
+  const count = () => screen.queryByTestId("runbook-progress-count")?.textContent
+  const bar = () => {
+    const shown = screen.queryByRole("progressbar", { name: "Runbook progress" })
+    return shown === null
+      ? undefined
+      : {
+          now: shown.getAttribute("aria-valuenow"),
+          max: shown.getAttribute("aria-valuemax"),
+          text: shown.getAttribute("aria-valuetext"),
+          width: shown.querySelector("div")?.style.width,
+        }
+  }
+
+  it("counts a task, a sign-in and a form with its own Submit, and no form a task holds, nor a note or a misconfigured block", async () => {
+    await barOf(renaming(), { blocks: viewsOf() }, { document: RUNBOOK })
+    expect(count()).toBe("0 of 6 steps done")
+    expect(bar()).toEqual({ now: "0", max: "6", text: "0 of 6 steps done", width: "0%" })
+  })
+
+  it("counts a check that warned as done, and a step that finishes the session only after a clean success", async () => {
+    const { store } = await barOf(
+      renaming(),
+      { blocks: viewsOf({ check: WARNED, finish: WARNED }) },
+      { document: RUNBOOK },
+    )
+    expect(count()).toBe("1 of 6 steps done")
+    act(() => store.set({ ...store.get(), blocks: viewsOf({ check: WARNED, finish: DONE }) }))
+    expect(count()).toBe("2 of 6 steps done")
+  })
+
+  it("counts a sign-in as done only while it is signed in, not once it is about to expire", async () => {
+    const { store } = await barOf(
+      renaming(),
+      { blocks: viewsOf({ login: DONE }) },
+      { document: RUNBOOK },
+    )
+    expect(count()).toBe("1 of 6 steps done")
+    // The engine says a sign-in in its last five minutes has Failed, as expired.
+    act(() => store.set({ ...store.get(), blocks: viewsOf({ login: EXPIRED }) }))
+    expect(count()).toBe("0 of 6 steps done")
+  })
+
+  it("counts a form with its own Submit once it is submitted, and a task with a form of its own once it ran", async () => {
+    await barOf(
+      renaming(),
+      { blocks: viewsOf({ inputs: DONE, deploy: DONE, opts: DONE }) },
+      { document: RUNBOOK },
+    )
+    expect(count()).toBe("2 of 6 steps done")
+  })
+
+  it("counts a step the engine hides in neither done nor total, until it shows, and in instruction mode, where nothing hides", async () => {
+    const hidden = new Map<number, ShownView>([[8, { index: 8, hidden: true }]])
+    const { store } = await barOf(
+      renaming(),
+      { blocks: viewsOf({ later: DONE }), shown: hidden },
+      { document: RUNBOOK },
+    )
+    expect(count()).toBe("0 of 5 steps done")
+    act(() => store.set({ ...store.get(), instructionMode: true }))
+    expect(count()).toBe("1 of 6 steps done")
+    act(() => store.set({ ...store.get(), instructionMode: false, shown: new Map() }))
+    expect(count()).toBe("1 of 6 steps done")
+  })
+
+  it("fills the bar in proportion, and once every step is done says so in green, with a check", async () => {
+    const one = documentOf([placed(0, { class: "task", id: "check", step: true })])
+    const { store } = await barOf(renaming(), { blocks: viewsOf() }, { document: one })
+    expect(count()).toBe("0 of 1 step done")
+    const counted = screen.getByTestId("runbook-progress-count")
+    expect([counted.hasAttribute("data-finished"), counted.querySelector("svg")]).toEqual([
+      false,
+      null,
+    ])
+    act(() => store.set({ ...store.get(), blocks: viewsOf({ check: DONE }) }))
+    expect(count()).toBe("1 of 1 step done")
+    expect(bar()).toEqual({ now: "1", max: "1", text: "1 of 1 step done", width: "100%" })
+    // The stylesheet colors it green (`.progress-count[data-finished]`).
+    expect(counted.hasAttribute("data-finished")).toBe(true)
+    expect(counted.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
+    // From 1024px up (`.title-bar-steps`), after the session's folder button.
+    expect(counted.parentElement?.className).toBe("title-bar-steps")
+    expect(counted.parentElement?.previousElementSibling?.getAttribute("aria-label")).toBe(
+      "Copy session directory",
+    )
+  })
+
+  it("counts the runbook as the session holds it once the window read it, and shows neither for one with no steps", async () => {
+    const { store } = await barOf(renaming(), { blocks: viewsOf() }, { document: RUNBOOK })
+    expect(count()).toBe("0 of 6 steps done")
+    act(() =>
+      store.set({
+        ...store.get(),
+        document: documentOf([placed(0, { class: "display", id: "note", step: false })]),
+      }),
+    )
+    expect(count()).toBeUndefined()
+    expect(bar()).toBeUndefined()
   })
 })

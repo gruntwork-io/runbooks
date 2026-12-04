@@ -252,7 +252,7 @@ function Followed({
     <FollowingContext value={following}>
       <RunLogContext value={runLogs}>
         <TitleBar commands={commands}>
-          <RunbookTitle engine={engine} session={session} requests={requests} />
+          <RunbookTitle engine={engine} session={session} document={document} requests={requests} />
         </TitleBar>
         <FilesSplit engine={engine} session={session.session}>
           <main className="app-main">

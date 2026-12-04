@@ -171,7 +171,12 @@ async function page(shown: DocumentView = DOCUMENT) {
   render(
     <FollowingContext value={following}>
       <TitleBar commands={commands}>
-        <RunbookTitle engine={engine} session={session} requests={makeSessionRequests()} />
+        <RunbookTitle
+          engine={engine}
+          session={session}
+          document={shown}
+          requests={makeSessionRequests()}
+        />
       </TitleBar>
       <ViewsContext value={{ Part: PartView, Hint: HintView }}>
         <Runbook session={session} document={shown} />
