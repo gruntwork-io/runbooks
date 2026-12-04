@@ -59,9 +59,11 @@ import {
 
 /**
  * The schema version of what this Runbooks saves. A later version adds to
- * the schemas and raises it; it reads what an older one saved as its own.
+ * the schemas and raises it; it reads what an older one saved as its own,
+ * but a run or a submit (`resumeOf`). 2: each line of a run's log has the
+ * time it was logged (`LogLine.at`).
  */
-export const SAVED_SESSION_VERSION = 1
+export const SAVED_SESSION_VERSION = 2
 /** The longest payload saved or read, in characters of JSON, as today's app allows. */
 export const MAX_SAVED_PAYLOAD_CHARS = 1_048_576
 /** A run's log is saved as its last lines, at most this many... */
@@ -490,6 +492,11 @@ export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume
   for (const event of saved.events) {
     const block = ids.get(event.block)
     if (block === undefined) continue
+    // Not taken back, so it needn't read: a run of version 1 has log lines without a time.
+    if (event.kind === "run" && event.version < SAVED_SESSION_VERSION) {
+      add(older, event.version, block)
+      continue
+    }
     const { content } = event
     if (content._tag === "Newer") {
       add(newer, event.version, block)
@@ -508,8 +515,7 @@ export function resumeOf(document: RunbookDocument, saved: SavedSession): Resume
         credentials.set(block, state.payload)
         break
       case "run":
-        if (event.version < SAVED_SESSION_VERSION) add(older, event.version, block)
-        else if (
+        if (
           event.runbookHash !== document.hash.runbook ||
           !sameRecord(event.fileHashes, files.get(block) ?? {})
         )

@@ -172,15 +172,15 @@ describe("saving a session", () => {
         fileHashes,
       })),
     ).toEqual([
-      { block: "form", kind: "values", version: 1, runbookHash: hashOf("a"), fileHashes: {} },
+      { block: "form", kind: "values", version: 2, runbookHash: hashOf("a"), fileHashes: {} },
       {
         block: "deploy",
         kind: "run",
-        version: 1,
+        version: 2,
         runbookHash: hashOf("a"),
         fileHashes: { "deploy.sh": hashOf("c") },
       },
-      { block: "cloud", kind: "credential", version: 1, runbookHash: hashOf("a"), fileHashes: {} },
+      { block: "cloud", kind: "credential", version: 2, runbookHash: hashOf("a"), fileHashes: {} },
     ])
     for (const secret of ["SECRET", "vpc", "deployed", "sso"])
       expect(inClear(database, secret)).toBe(false)
@@ -197,7 +197,7 @@ describe("saving a session", () => {
         ).map(([block, saved]): SavedEvent => ({
           block,
           kind: saved.kind,
-          version: 1,
+          version: 2,
           runbookHash: hashOf("a"),
           fileHashes: block === "deploy" ? { "deploy.sh": hashOf("c") } : {},
           content: { _tag: "Read", saved },
