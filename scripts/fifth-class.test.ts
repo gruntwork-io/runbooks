@@ -91,6 +91,45 @@ const FIFTH_CLASS: ReadonlyArray<readonly [string, string, string]> = [
  */
 const CHOICE_ERROR = "TS2339"
 
+/**
+ * The error a listed choice in a file the edits touch gives a fifth class:
+ * its switch names every class, so it has no return for the new one
+ * (TS2366). Any other error inside a choice is a wrong edit there.
+ */
+const MISSING_CASE_ERROR = "TS2366"
+
+/**
+ * Edits that, added to `FIFTH_CLASS`, break a listed choice in a file it
+ * edits: each must fail as a wrong edit, not pass as the choice's own
+ * error. Each is a name for the test, its file, the text, and what replaces it.
+ */
+const BROKEN_IN_A_CHOICE: ReadonlyArray<readonly [string, string, string, string]> = [
+  [
+    "an unknown name",
+    "blocks/core/registry.ts",
+    "      return block.shown?.markdown ?? []\n",
+    "      return block.shown?.markdown ?? unknownName\n",
+  ],
+  [
+    "a return of the wrong type",
+    "blocks/core/registry.ts",
+    "      return block.shown?.props ?? []\n",
+    "      return 5\n",
+  ],
+  [
+    "a cast to the wrong type",
+    "blocks/core/registry.ts",
+    "      return block.shown?.markdown ?? []\n",
+    "      return {} as number\n",
+  ],
+  [
+    "a misspelt type in its signature",
+    "blocks/core/registry.ts",
+    "export function shownPropsOf(block: AnyBlock)",
+    "export function shownPropsOf(block: AnyBlok)",
+  ],
+]
+
 interface CheckError {
   readonly file: string
   readonly line: number
@@ -213,63 +252,106 @@ describe("copyProjects", () => {
   })
 })
 
-describe("a fifth class", () => {
-  it("fails the typecheck in each client, at each choice that names every class", () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "fifth-class-"))
-    try {
-      copyProjects(ROOT, dir)
-      // The copy as it is typechecks, so each error below is the fifth class's.
-      expect(typeErrors(dir), "the copy fails the typecheck before a fifth class is added").toEqual(
-        [],
+/** What adding a fifth class to a copy of the packages, by `edits`, leaves: each list is empty when nothing failed. */
+interface FifthClassOutcome {
+  /** The errors in the copy before the edits. */
+  readonly before: ReadonlyArray<CheckError>
+  /** Each edit whose text isn't in its file exactly once. */
+  readonly unapplied: ReadonlyArray<string>
+  /** Each choice whose declaration the copy doesn't have. */
+  readonly unfound: ReadonlyArray<string>
+  /** The errors in the files the edits touch that a fifth class, added right, doesn't give. */
+  readonly wrongEdits: ReadonlyArray<CheckError>
+  /** Each client with no error. */
+  readonly quiet: ReadonlyArray<string>
+  /** Each choice with no error. */
+  readonly unseen: ReadonlyArray<string>
+}
+
+function addFifthClass(edits: ReadonlyArray<readonly [string, string, string]>): FifthClassOutcome {
+  const dir = mkdtempSync(path.join(tmpdir(), "fifth-class-"))
+  try {
+    copyProjects(ROOT, dir)
+    const before = typeErrors(dir)
+    const unapplied = edits.flatMap(([file, from, to]) => {
+      const text = readFileSync(path.join(dir, file), "utf8")
+      if (text.split(from).length !== 2) return [`${file} holds ${JSON.stringify(from)} once`]
+      writeFileSync(path.join(dir, file), text.replace(from, to))
+      return []
+    })
+    const errors = typeErrors(dir)
+    const choices = CHOICES.map(([file, name]) => ({
+      file,
+      name,
+      ...linesOf(readFileSync(path.join(dir, file), "utf8"), name),
+    }))
+    const inChoice = (error: CheckError) =>
+      choices.some(
+        ({ file, from, to }) => error.file === file && error.line >= from && error.line <= to,
       )
-      for (const [file, from, to] of FIFTH_CLASS) {
-        const text = readFileSync(path.join(dir, file), "utf8")
-        expect(text.split(from).length, `${file} holds ${JSON.stringify(from)} once`).toBe(2)
-        writeFileSync(path.join(dir, file), text.replace(from, to))
-      }
-      const errors = typeErrors(dir)
-      const choices = CHOICES.map(([file, name]) => ({
-        file,
-        name,
-        ...linesOf(readFileSync(path.join(dir, file), "utf8"), name),
-      }))
-      const inChoice = (error: CheckError) =>
-        choices.some(
-          ({ file, from, to }) => error.file === file && error.line >= from && error.line <= to,
-        )
-      const edited = new Set(FIFTH_CLASS.map(([file]) => file))
-      expect(
-        errors.filter(
-          (error) => edited.has(error.file) && error.code !== CHOICE_ERROR && !inChoice(error),
-        ),
-        "the edits that add a fifth class do not typecheck as written",
-      ).toEqual([])
-      const quiet = CLIENTS.filter((client) => !errors.some(({ file }) => file.startsWith(client)))
-      expect(
-        quiet,
-        quiet
-          .map(
-            (client) =>
-              `a fifth block class does not fail the typecheck anywhere in ${client}: switch on the block's class with every case listed where it picks what a block does`,
-          )
-          .join("\n"),
-      ).toEqual([])
-      const unseen = choices.flatMap(({ file, name, from, to }) =>
+    const edited = new Set(edits.map(([file]) => file))
+    return {
+      before,
+      unapplied,
+      unfound: choices.filter(({ to }) => to === -1).map(({ file, name }) => `${file}: ${name}`),
+      wrongEdits: errors.filter(
+        (error) =>
+          edited.has(error.file) &&
+          error.code !== CHOICE_ERROR &&
+          !(error.code === MISSING_CASE_ERROR && inChoice(error)),
+      ),
+      quiet: CLIENTS.filter((client) => !errors.some(({ file }) => file.startsWith(client))),
+      unseen: choices.flatMap(({ file, name, from, to }) =>
         errors.some((error) => error.file === file && error.line >= from && error.line <= to)
           ? []
           : [`${file}: ${name}`],
-      )
-      expect(
-        unseen,
-        unseen
-          .map(
-            (at) =>
-              `a fifth block class does not fail the typecheck at ${at}: switch on the block's class with every case listed`,
-          )
-          .join("\n"),
-      ).toEqual([])
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
+      ),
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+describe("a fifth class", () => {
+  it("fails the typecheck in each client, at each choice that names every class", () => {
+    const { before, unapplied, unfound, wrongEdits, quiet, unseen } = addFifthClass(FIFTH_CLASS)
+    // The copy as it is typechecks, so each error after the edits is the fifth class's.
+    expect(before, "the copy fails the typecheck before a fifth class is added").toEqual([])
+    expect(unapplied).toEqual([])
+    expect(
+      unfound,
+      unfound
+        .map((at) => `${at} is not declared there: CHOICES names each choice by its file and name`)
+        .join("\n"),
+    ).toEqual([])
+    expect(wrongEdits, "the edits that add a fifth class do not typecheck as written").toEqual([])
+    expect(
+      quiet,
+      quiet
+        .map(
+          (client) =>
+            `a fifth block class does not fail the typecheck anywhere in ${client}: switch on the block's class with every case listed where it picks what a block does`,
+        )
+        .join("\n"),
+    ).toEqual([])
+    expect(
+      unseen,
+      unseen
+        .map(
+          (at) =>
+            `a fifth block class does not fail the typecheck at ${at}: switch on the block's class with every case listed`,
+        )
+        .join("\n"),
+    ).toEqual([])
   }, 120_000)
+
+  it.each(BROKEN_IN_A_CHOICE)(
+    "reads %s in a choice as a wrong edit, not as the choice's missing case",
+    (_, file, from, to) => {
+      const { unapplied, wrongEdits } = addFifthClass([...FIFTH_CLASS, [file, from, to]])
+      expect(unapplied).toEqual([])
+      expect(wrongEdits).not.toEqual([])
+    },
+    120_000,
+  )
 })
