@@ -2587,6 +2587,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             },
           )
         for (const slot of slots) {
+          // Each row is the id's: only the block the id names saves it, not a later one of the same id.
+          if (blockIndices.get(slot.id) !== slot.index) continue
           const last = record.blocks.get(slot.index) ?? NOTHING_SAVED
           const mark = (part: Partial<SavedBlock>) => () => {
             record.blocks.set(slot.index, {
