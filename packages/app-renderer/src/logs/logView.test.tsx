@@ -267,6 +267,16 @@ describe("a task's log", () => {
       expect(screen.queryByText(/^Lines /)).toBeNull()
     }))
 
+  it("starts each line with the time the engine took it, as today's, which is no text of the log's", () =>
+    withLog(APPLY.slice(0, 2), async () => {
+      const time = new Date(DateTime.toEpochMillis(LOGGED_AT)).toLocaleTimeString()
+      await until(() => logBody().querySelectorAll("[data-log-line]").length === 2)
+      const lines = [...logBody().querySelectorAll<HTMLElement>("[data-log-line]")]
+      expect(lines.map((line) => line.dataset["time"])).toEqual([time, time])
+      // The stylesheet draws it: find in page, the log's search and a copy leave it out.
+      expect(logBody().textContent).toBe(`${APPLY[0]}\n${APPLY[1]}\n`)
+    }))
+
   it("follows the run as it writes, a line to an element", () =>
     withLog(
       APPLY.slice(0, 2),

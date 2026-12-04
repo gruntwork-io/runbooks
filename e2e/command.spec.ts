@@ -55,6 +55,10 @@ test.describe("Command in the window", () => {
     await expect(setup.getByLabel("Log output", { exact: true })).toHaveText(
       /^\[[\dTZ:-]+\] \[INFO\] +setting up\n$/,
     )
+    // Started with the time the engine took it, as today's: the stylesheet's, so no text of the log's.
+    await expect(
+      setup.getByLabel("Log output", { exact: true }).locator("[data-log-line]"),
+    ).toHaveAttribute("data-time", /^\d{1,2}:\d{2}:\d{2}/)
     await expect(setup.getByLabel("Outputs", { exact: true }).locator("dt")).toHaveText(["region"])
     await expect(setup.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
       "us-east-1",
