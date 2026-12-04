@@ -1004,7 +1004,7 @@
   }
   /* Today's inputs (FormControls.tsx's getInputClassName). */
   .form-field :where(input:not([type="checkbox"]), select, textarea) {
-    @apply rounded-md border border-input bg-card px-3 py-2 text-foreground outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring;
+    @apply rounded-md border border-input bg-card px-3 py-2 text-foreground outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring aria-invalid:border-destructive;
   }
   /* Today's number fields are narrow, and its picks as wide as their longest. */
   .form-field input[type="number"] {

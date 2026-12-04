@@ -189,7 +189,7 @@ describe("FormView", () => {
       ["count", "true"],
       ["size", "true"],
       ["token", "true"],
-      ["repoName", null],
+      ["repoName", "false"],
     ])
   })
 

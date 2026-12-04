@@ -639,6 +639,8 @@ function Control(props: ControlProps) {
   const [typing, setTyping] = useState(false)
   if (field.sensitive) return <SecretControl {...props} />
   const disabled = isReadOnly(field)
+  // Today's red border on a field in error (FormControls.tsx's getInputClassName), and its state for a screen reader.
+  const invalid = field.error !== undefined
   if (drawsChips(field, value, typing))
     return (
       <TemplateValue
@@ -675,6 +677,7 @@ function Control(props: ControlProps) {
           placeholder={field.placeholder}
           rows={6}
           disabled={disabled}
+          aria-invalid={invalid}
           onChange={(event) => typed(event.target.value)}
           onBlur={() => setTyping(false)}
         />
@@ -685,6 +688,7 @@ function Control(props: ControlProps) {
           value={textOf(value)}
           placeholder={field.placeholder}
           disabled={disabled}
+          aria-invalid={invalid}
           onChange={(event) => typed(event.target.value)}
           onBlur={() => setTyping(false)}
         />
@@ -698,6 +702,7 @@ function Control(props: ControlProps) {
           parse={parseFloat}
           step={field.type === "float" ? "any" : undefined}
           disabled={disabled}
+          invalid={invalid}
           onChange={onChange}
         />
       )
@@ -708,6 +713,7 @@ function Control(props: ControlProps) {
           id={id}
           checked={value === true}
           disabled={disabled}
+          aria-invalid={invalid}
           onChange={(event) => onChange(event.target.checked)}
         />
       )
@@ -764,6 +770,7 @@ function NumberBox({
   parse,
   step,
   disabled,
+  invalid,
   onChange,
 }: {
   readonly id: string
@@ -771,6 +778,8 @@ function NumberBox({
   readonly parse: (text: string) => number
   readonly step?: "any" | undefined
   readonly disabled: boolean
+  /** The field has an error (`aria-invalid`). */
+  readonly invalid: boolean
   readonly onChange: (value: number | "") => void
 }) {
   const [typed, setTyped] = useState<string>()
@@ -782,6 +791,7 @@ function NumberBox({
       value={shown}
       step={step}
       disabled={disabled}
+      aria-invalid={invalid}
       onChange={(event) => {
         setTyped(event.target.value)
         onChange(numberIn(event.target.value, parse))
@@ -812,6 +822,7 @@ function SecretControl({ id, field, onChange }: ControlProps) {
           placeholder={held ? "Hidden: it is sensitive." : undefined}
           autoComplete="off"
           disabled={isReadOnly(field)}
+          aria-invalid={field.error !== undefined}
           onChange={(event) => {
             const text = event.target.value
             setTyped(text)
@@ -848,6 +859,7 @@ function EnumControl({ id, field, value, onChange }: ControlProps<ViewOf<"enum">
       id={id}
       value={current}
       disabled={isReadOnly(field)}
+      aria-invalid={field.error !== undefined}
       onChange={(event) => onChange(event.target.value)}
     >
       {current === "" && (value === undefined || !options.includes("")) ? (
@@ -1256,6 +1268,7 @@ function TupleControl({
                 parse={type === "int" ? (text) => parseInt(text, 10) : parseFloat}
                 step={type === "float" ? "any" : undefined}
                 disabled={isReadOnly(field)}
+                invalid={field.error !== undefined}
                 onChange={(number) => set(index, number)}
               />
             ) : type === "bool" ? (
@@ -1263,6 +1276,7 @@ function TupleControl({
                 id={elementId}
                 value={String(item === true)}
                 disabled={isReadOnly(field)}
+                aria-invalid={field.error !== undefined}
                 onChange={(event) => set(index, event.target.value === "true")}
               >
                 <option value="true">true</option>
@@ -1274,6 +1288,7 @@ function TupleControl({
                 id={elementId}
                 value={textOf(item)}
                 disabled={isReadOnly(field)}
+                aria-invalid={field.error !== undefined}
                 onChange={(event) => set(index, event.target.value)}
               />
             )}
