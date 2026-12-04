@@ -685,7 +685,7 @@ describe("the walk", () => {
       block({ id: "setup", title: "Literal title", description: "No substitutions here" }),
     ])
     expect(shown).toContain("&lt;Example&gt;")
-    expect(shown).toContain('<span class="block-id">setup</span>')
+    expect(shown).toContain('aria-description="setup">ID</button>')
     expect(shown).toContain('<span class="block-title">Literal title</span>')
     expect(shown).toContain("No substitutions here")
     expect(shown).toContain('<div class="block-body"><p>Runs the setup.</p></div>')
@@ -759,7 +759,7 @@ describe("the walk", () => {
         ],
       }),
     ])
-    expect(shown).toContain('<span class="block-id">setup</span>')
+    expect(shown).toContain('aria-description="setup">ID</button>')
     expect(shown).toContain("Line 7: set `command`, the script itself, or `path`")
     expect(shown).toContain("scripts/setup.yml, line 2: the YAML does not parse")
     expect(shown).not.toContain("Runs the setup.")

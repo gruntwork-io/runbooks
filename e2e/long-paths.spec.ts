@@ -201,14 +201,16 @@ test.describe("long paths", () => {
     await trust(page)
     const blockOf = (id: string) => page.locator(`#runbook-block-${id}`)
 
-    // Each script box sits under its block's id label, clear of it.
+    // Each script box keeps clear of its block's id badge: below it, or beside it.
     for (const id of ["make_checkout", "cmd_described", "check_described"]) {
       const [label, script] = await Promise.all([
-        blockOf(id).locator(".block-id").boundingBox(),
+        blockOf(id).getByRole("button", { name: "Copy block ID" }).boundingBox(),
         blockOf(id).getByLabel("Script", { exact: true }).boundingBox(),
       ])
-      if (label === null || script === null) throw new Error(`${id}: no id label or script box`)
-      expect(script.y, id).toBeGreaterThanOrEqual(label.y + label.height)
+      if (label === null || script === null) throw new Error(`${id}: no id badge or script box`)
+      const below = script.y >= label.y + label.height
+      const beside = script.x + script.width <= label.x
+      expect(below || beside, id).toBe(true)
     }
 
     const make = blockOf("make_checkout")

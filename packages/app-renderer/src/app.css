@@ -337,37 +337,56 @@
   }
 
   /*
-   * The header: the title at the left, in today's muted bold, and at the
-   * right, where today's ID label sits, the step mark, the tag and the id.
+   * The header: the title, in today's muted bold, clear of the corner. At
+   * the card's top right, as today's (ScriptBlock.tsx, BoilerplateInputsForm.tsx),
+   * the id badge (blockIdBadge.tsx) and the fold button beside it.
    */
   .block-header {
-    @apply mb-2 flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1;
+    @apply mr-10 mb-2 flex min-h-6 items-center;
+  }
+  /*
+   * With no title it holds at most the icon, drawn in its column: it takes
+   * no room. A task's or a sign-in's first row is then a full-width box (a
+   * script, its variables), which keeps clear of the corner, as today's
+   * does (ScriptBlock.tsx's `clearIdLabel`); a form's first row is a
+   * field's short label.
+   */
+  .block-header:not(:has(> .block-title)) {
+    @apply mb-0 min-h-0;
+  }
+  .block:not([data-class="form"]):has(> .block-corner > .block-id):not(
+      :has(> .block-header > .block-title)
+    ) {
+    @apply pr-16;
   }
   .block-title {
-    @apply order-1 min-w-0 flex-1 font-bold text-muted-foreground;
+    @apply min-w-0 flex-1 font-bold text-muted-foreground;
   }
-  .block-step {
-    @apply order-2 ml-auto text-sm text-muted-foreground;
+  .block-corner {
+    @apply absolute top-3 right-3 z-20 flex items-center gap-1;
   }
-  .block-step[data-done="true"] {
+  .block[data-class="form"] > .block-corner {
+    @apply top-2;
+  }
+  /* Today's BlockIdLabel, its large size: opaque while open, as it opens over the header. */
+  .block-id {
+    @apply relative flex w-fit cursor-pointer items-center gap-1.5 rounded bg-accent/50 px-1.5 py-0.5 font-mono text-xs whitespace-nowrap text-muted-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50;
+  }
+  .block-id[data-open="true"] {
+    @apply bg-popover shadow-sm ring-1 ring-border;
+  }
+  .block-id > svg {
+    @apply size-3.5 shrink-0;
+  }
+  .block-id > .block-id-copied {
     @apply text-success;
   }
-  .block .block-tag,
-  .block-id {
-    @apply order-3 rounded bg-accent/50 px-1.5 py-0.5 font-mono text-xs whitespace-nowrap text-muted-foreground;
-  }
-  .block .block-tag {
-    @apply ml-auto;
-  }
-  .block-step ~ .block-tag {
-    @apply ml-0;
-  }
-  .block-id {
-    @apply order-4;
+  .block-id-text {
+    @apply max-w-96 min-w-0 truncate font-medium text-popover-foreground;
   }
   /* Today's fold button (AutoCollapse.tsx). */
   .block-fold {
-    @apply order-5 cursor-pointer rounded px-1 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50;
+    @apply cursor-pointer rounded px-1 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50;
   }
   .block[data-folded="true"] > .block-header {
     @apply mb-0;

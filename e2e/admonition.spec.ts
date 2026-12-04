@@ -63,7 +63,7 @@ test.describe("Admonition in the window", () => {
     await expect(noteOf(page, "a_warning")).toContainText("A warning")
     // The frame draws no header around a note: its view draws all of it.
     await expect(page.locator("#runbook-block-a_note .block-header")).toHaveCount(0)
-    await expect(page.locator("#runbook-block-a_note .block-tag")).toHaveCount(0)
+    await expect(page.locator("#runbook-block-a_note .block-corner")).toHaveCount(0)
 
     // Each type's box has its own background, from the view's Tailwind classes.
     const backgrounds = await Promise.all(

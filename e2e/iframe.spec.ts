@@ -61,9 +61,9 @@ test.describe("Iframe in the window", () => {
     await expect(docs.getByText(GATE)).toBeVisible()
     await expect(docs.getByRole("link", { name: "Open in browser" })).toBeVisible()
     await expect(docs.getByRole("button", { name: "Reload" })).toHaveCount(0)
-    // A display block: no header, status or tag of the frame's.
+    // A display block: no header, status or id badge of the frame's.
     await expect(docs.locator(".block-header")).toHaveCount(0)
-    await expect(docs.locator(".block-tag")).toHaveCount(0)
+    await expect(docs.locator(".block-corner")).toHaveCount(0)
 
     await expect(blockOf(page, "half").getByTestId("iframe-location")).toHaveText(
       "runbooks.gruntwork.io",

@@ -444,7 +444,7 @@ See [Inputs](/authoring/blocks/inputs/).
 
 ### ShowWhen
 
-- A misconfigured `<ShowWhen>` is that block's error, shown as any misconfigured block is: a red frame with its tag and ID, each error with its line, and its content inside. Earlier versions showed an "Invalid ShowWhen" box above its content, and failed every test of the runbook.
+- A misconfigured `<ShowWhen>` is that block's error, shown as any misconfigured block is: a red frame with its ID badge, each error with its line, and its content inside. Earlier versions showed an "Invalid ShowWhen" box above its content, and failed every test of the runbook.
 - An `output` that names an output its block doesn't declare is a configuration error, and so is one its block declares sensitive.
 - A block hidden by `showWhenBlock` or a `<ShowWhen>` can't be run by an agent either.
 - In a runbook test, only a block that runs, such as a Command, Check or Finish, is `hidden` inside a `<ShowWhen>` that hides it. A sign-in block or a `<DirPicker>` inside one runs as its step says.

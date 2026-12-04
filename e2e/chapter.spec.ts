@@ -67,10 +67,8 @@ test.describe("Chapter in the window", () => {
 
     // The frame draws nothing around a chapter: its view draws all of it.
     await expect(frameOf(page, "set_up").locator(":scope > .block-header")).toHaveCount(0)
-    await expect(frameOf(page, "set_up").locator(".block-tag").first()).toHaveText("<Inputs>")
-    // The blocks inside are the runbook's progress steps.
     await expect(
-      frameOf(page, "prepare").getByRole("img", { name: "Step: not done" }),
+      frameOf(page, "set_up").getByRole("region", { name: "<Inputs> block" }),
     ).toBeVisible()
 
     // A link to a block in a hidden chapter shows that chapter first: the
@@ -91,7 +89,7 @@ test.describe("Chapter in the window", () => {
     // The Submit renews prepare's next run: a Run of the one drawn before it is refused.
     await expect(frameOf(page, "app")).toHaveAttribute("data-status", "Done")
     await run(page, "prepare")
-    await expect(frameOf(page, "prepare").getByRole("img", { name: "Step: done" })).toBeVisible()
+    await expect(frameOf(page, "prepare")).toHaveAttribute("data-status", "Done")
     await expect(await contents(page)).toHaveText([
       /Set up\s*2\/2/,
       /Deploy hello-world\s*0\/1/,

@@ -47,7 +47,10 @@ test.describe("a runbook given on the command line", () => {
       "https://opentofu.org/docs/",
     )
     const block = page.getByRole("region", { name: "<Command> block" })
-    await expect(block.locator(".block-id")).toHaveText("setup")
+    await expect(block.getByRole("button", { name: "Copy block ID" })).toHaveAttribute(
+      "aria-description",
+      "setup",
+    )
     await expect(block.getByText("The setup step's own markdown.")).toBeVisible()
   })
 

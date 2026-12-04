@@ -100,13 +100,7 @@ const framed = (block: DocumentBlock, ...children: TreeNode[]) =>
   )
 
 describe("a block's frame", () => {
-  it("marks a progress step, and draws no mark on a block that is not one", () => {
-    expect(framed(placed({ id: "setup" }))).toContain('aria-label="Step: not done"')
-    expect(framed(placed({ class: "display", step: false }))).not.toContain("Step:")
-    expect(framed(placed({ id: "peek", step: false }))).not.toContain("Step:")
-  })
-
-  it("draws a misconfigured block with no step mark: it is never a step", () => {
+  it("draws a misconfigured block's errors, each with its line", () => {
     const shown = framed(
       placed({
         _tag: "Misconfigured",
@@ -122,7 +116,6 @@ describe("a block's frame", () => {
       }),
     )
     expect(shown).toContain("Line 3: set `command`")
-    expect(shown).not.toContain("Step:")
   })
 
   it("gives a block with an id an anchor that a link to it scrolls to", () => {
@@ -378,7 +371,10 @@ describe("a block's id", () => {
   const CHECK_GIT = placed({ id: "check_git", idAsWritten: "check-git", title: "Check Git" })
   const badge = () => screen.getByRole("button", { name: "Copy block ID" })
   /** Waits past the time a pointer must rest on the badge before it opens. */
-  const rest = () => new Promise((resolve) => setTimeout(resolve, 400))
+  const rest = () =>
+    new Promise<void>((resolve) => {
+      setTimeout(resolve, 400)
+    })
 
   it("shows a small ID at the block's top right, which names the id as written, and no step mark or tag", () => {
     shown(CHECK_GIT)
@@ -760,26 +756,6 @@ describe("a block's frame, as the engine has the block", () => {
       { status: "Idle", outcome: undefined, icon: ["key-round"] },
       { status: "Done", outcome: "warning", icon: ["alert-triangle"] },
     ])
-  })
-
-  it("marks a step done once its block is done, and not before", () => {
-    const done = followingViews(view("setup", { _tag: "Done", outcome: "success" }))
-    expect(page(done, placed({ id: "setup" }))).toContain('aria-label="Step: done"')
-    const failed = followingViews(
-      view("setup", { _tag: "Failed", error: { _tag: "TaskCancelled" } }),
-    )
-    expect(page(failed, placed({ id: "setup" }))).toContain('aria-label="Step: not done"')
-  })
-
-  it("marks a step whose run finishes the session done only after a clean success, as today's Finish", () => {
-    const finishing = placed({ id: "setup", finishesSession: true })
-    const ended = (outcome: "success" | "warning") =>
-      page(followingViews(view("setup", { _tag: "Done", outcome })), finishing)
-    expect(ended("success")).toContain('aria-label="Step: done"')
-    expect(ended("warning")).toContain('aria-label="Step: not done"')
-    // Any other task's warning is a done step.
-    const warned = followingViews(view("setup", { _tag: "Done", outcome: "warning" }))
-    expect(page(warned, placed({ id: "setup" }))).toContain('aria-label="Step: done"')
   })
 
   it("says it waits for trust, and links each block it waits for, which scrolls to it", () => {
@@ -1207,7 +1183,7 @@ describe("a block's frame, as the engine has the block", () => {
       )
       expect(shown).toContain('data-folded="true"')
       expect(shown).toContain('aria-expanded="false"')
-      expect(shown).toContain('<span class="block-id">setup</span>')
+      expect(shown).toContain('aria-description="setup">ID</button>')
       expect(shown).not.toContain("Sets it up.")
     }
   })
@@ -1710,7 +1686,9 @@ describe("a task's default view", () => {
     expect(running).toContain(button("Cancel", STOP))
     expect(running).toContain(button("Reset", OUTLINE))
     expect(running).not.toContain(">Run<")
-    expect(shown({ _tag: "Blocked", by: [{ _tag: "Untrusted" }] }, [])).not.toContain("<button")
+    expect(shown({ _tag: "Blocked", by: [{ _tag: "Untrusted" }] }, [])).not.toContain(
+      'class="block-actions"',
+    )
   })
 
   it("says a run in its block's own words, on its button and while it runs", () => {
@@ -1794,7 +1772,7 @@ describe("a task's default view", () => {
       placed({ id: "config", class: "form" }),
     )
     expect(waiting).toContain('<p class="block-status">Needs input: Region</p>')
-    expect(waiting).not.toContain("<button")
+    expect(waiting).not.toContain('class="block-actions"')
   })
 
   it("links a form's waiting chip to the frame of the block it waits for, which the page draws", () => {
@@ -2014,7 +1992,8 @@ describe("a task's default view", () => {
         expect(question.textContent).toContain(part)
       expect(question.textContent).not.toContain("AI agent")
       // Its buttons stand in for the block's own: no Clone again or Reset beside them.
-      expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([
+      const buttons = screen.getAllByRole("button").filter((b) => b.className !== "block-id")
+      expect(buttons.map((b) => b.textContent)).toEqual([
         "Delete & Clone",
         "Use existing",
         "Cancel",
@@ -2464,7 +2443,7 @@ describe("a block's show condition", () => {
     )
     expect(sections(shown).map((section) => section.hidden)).toEqual([false, false])
     expect(shown).toContain(
-      '<span class="block-title">Fix it</span></header><p class="block-condition">Only when check_plan fails:</p>',
+      'aria-description="fix">ID</button></div><p class="block-condition">Only when check_plan fails:</p>',
     )
     expect(shown).toContain(
       '<section class="block-bare" aria-label="&lt;Note&gt; block" data-folded="false" data-class="display" style="position:relative;z-index:1;clip-path:inset(0 calc(-1px * infinity) -4px);color:var(--fgColor-default);font-family:var(--fontStack-sansSerif);font-size:1rem;font-style:normal;font-weight:400;line-height:1.5;overflow-wrap:break-word;text-align:start;white-space:normal"><p class="block-condition">Only when git_auth.GIT_PROVIDER is &quot;gitlab&quot;:</p>',
@@ -2903,7 +2882,6 @@ describe("a block's frame, following the engine", () => {
     expect(running).toContain('<p class="block-status">Running</p>')
     expect(running).toContain(">Cancel</button>")
     expect(done).toContain('<p class="block-status">Done</p>')
-    expect(done).toContain('aria-label="Step: done"')
   })
 
   it("says the words a task's own field picks for its run once the engine says the field changed, reading the block again", async () => {
