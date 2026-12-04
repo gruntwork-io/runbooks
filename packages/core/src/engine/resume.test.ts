@@ -39,7 +39,7 @@ import type {
 import { FileWriteError } from "../errors/index.ts"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { Trash, TrashError } from "../services/Trash.ts"
-import { SessionDatabase, type SessionRow } from "../services/SessionDatabase.ts"
+import { type EventRow, SessionDatabase, type SessionRow } from "../services/SessionDatabase.ts"
 import {
   type ProviderCall,
   type ScriptedProvider,
@@ -81,6 +81,7 @@ import {
   MAX_SESSION_AGE_MILLIS,
   SAVED_SESSION_VERSION,
   SEQUENCE_RESERVE,
+  SessionStore,
 } from "./sessionStore.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
@@ -397,6 +398,20 @@ const UNTRUSTED = { _tag: "Blocked", by: [{ _tag: "Untrusted" }] } as const
 /** Whether `text` shows in any saved payload as it lies in the database. */
 const inClear = (database: MemorySessionDatabase, text: string) =>
   database.events().some((row) => new TextDecoder("latin1").decode(row.payload).includes(text))
+
+/** What `program` gives, and each warning it logged. */
+const warned = <A, E, R>(program: Effect.Effect<A, E, R>) =>
+  Effect.suspend(() => {
+    const warnings: string[] = []
+    const logger = Logger.make(({ logLevel, message }) => {
+      if (logLevel === "Warn")
+        warnings.push(Array.isArray(message) ? message.join(" ") : String(message))
+    })
+    return program.pipe(
+      Effect.map((result) => ({ result, warnings })),
+      Effect.provide(Logger.layer([logger])),
+    )
+  })
 
 describe("resuming a session", () => {
   it("finds the values, runs and trust a person left, with no secret in clear on disk", async () => {
@@ -1123,52 +1138,6 @@ describe("resuming a session", () => {
     ])
   })
 
-  it("saves on its next update a review the database refused once", async () => {
-    const on = machine(FORM_AND_DEPLOY)
-    const folder = await start(
-      on,
-      Effect.andThen(open, (rb) =>
-        Effect.flatMap(Engine, (engine) =>
-          Effect.map(engine.getGeneratedFiles({ session: rb.view.session }), (read) => read.folder),
-        ),
-      ),
-    )
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem
-        yield* fs.mkdir(folder, { recursive: true })
-        yield* fs.writeFile(`${folder}/main.tf`, "a\n")
-      }).pipe(Effect.provide(on.fileSystem)),
-    )
-    const generated = Effect.gen(function* () {
-      const rb = yield* open
-      const engine = yield* Engine
-      return { rb, engine, session: rb.view.session }
-    })
-    await start(
-      on,
-      Effect.gen(function* () {
-        const { rb, engine, session } = yield* generated
-        yield* engine.getGeneratedFiles({ session })
-        on.database.failing.add("putEvent")
-        yield* engine.reviewGeneratedFiles({
-          session,
-          files: [{ path: "main.tf", hash: hashOf("a\n") }],
-        })
-        on.database.failing.delete("putEvent")
-        // An update that changes no review.
-        yield* rb.set("form", { region: "eu-west-1" })
-      }),
-    )
-    const resumed = await start(
-      on,
-      Effect.flatMap(generated, ({ engine, session }) => engine.getGeneratedFiles({ session })),
-    )
-    expect(resumed.files.map(({ path, review }) => [path, review])).toEqual([
-      ["main.tf", undefined],
-    ])
-  })
-
   it("forgets a reviewed generated file once it is gone, so it is new again in a resumed session", async () => {
     const on = machine(DEPLOY)
     const generated = Effect.gen(function* () {
@@ -1672,38 +1641,6 @@ describe("resuming a session", () => {
     expect(events.at(-1)?.event._tag).toBe("SessionClosed")
     expect(events.filter(({ event }) => event._tag === "NotSavedChanged")).toEqual([])
   })
-
-  it("saves on its next update what the database refused once: the trust, and a run", async () => {
-    const on = machine(FORM_AND_DEPLOY)
-    const saved = await start(
-      on,
-      Effect.gen(function* () {
-        const rb = yield* open
-        on.database.failing.add("putSession")
-        on.database.failing.add("putEvent")
-        yield* rb.trust
-        yield* rb.run("deploy")
-        on.database.failing.delete("putSession")
-        on.database.failing.delete("putEvent")
-        // An update that changes neither the trust nor the run.
-        yield* rb.set("form", { region: "eu-west-1" })
-        // Before the close, which saves the row whatever came before.
-        return {
-          trusted: on.database.sessions().map(({ trusted }) => Option.isSome(trusted)),
-          runs: on.database
-            .events()
-            .filter(({ kind }) => kind === "run")
-            .map(({ block }) => block),
-        }
-      }),
-    )
-    expect(saved).toEqual({ trusted: [true], runs: ["deploy"] })
-    const deploy = await start(
-      on,
-      Effect.andThen(open, (rb) => rb.block("deploy")),
-    )
-    expect(deploy.status).toEqual({ _tag: "Done", outcome: "success" })
-  })
 })
 
 // ---------------------------------------------------------------------------
@@ -1869,21 +1806,6 @@ describe("a session's name", () => {
       Effect.map(open, (rb) => rb.view.name),
     )
     expect(again).toBe("prod-deploy")
-  })
-
-  it("is saved on the session's next update when the database refused it once", async () => {
-    const on = machine(FORM)
-    await start(
-      on,
-      Effect.gen(function* () {
-        const rb = yield* open
-        on.database.failing.add("putSession")
-        yield* rename(rb.view.session, "prod-deploy")
-        on.database.failing.delete("putSession")
-        yield* rb.set("form", { region: "eu-west-1" })
-      }),
-    )
-    expect(on.database.sessions().map(({ name }) => name)).toEqual(["prod-deploy"])
   })
 
   it("refuses a name a session may not have, one another open or saved session has, and an agent's rename", async () => {
@@ -2614,19 +2536,6 @@ describe("a launch", () => {
     ).pipe(Layer.provide(on.fileSystem)),
   })
   /** `program`, and every warning it logged. */
-  const warned = <A, E, R>(program: Effect.Effect<A, E, R>) =>
-    Effect.suspend(() => {
-      const warnings: string[] = []
-      const logger = Logger.make(({ logLevel, message }) => {
-        if (logLevel === "Warn")
-          warnings.push(Array.isArray(message) ? message.join(" ") : String(message))
-      })
-      return program.pipe(
-        Effect.map((result) => ({ result, warnings })),
-        Effect.provide(Logger.layer([logger])),
-      )
-    })
-
   it("with no runbook, resumes the session last used of those launched from its folder, of any runbook, or of all with none", async () => {
     const on = machine(FORM, { [OTHER_RUNBOOK]: FORM })
     const infra = await start(
@@ -3124,6 +3033,324 @@ describe("resuming a credential", () => {
     expect(view.credential).toBeUndefined()
     expect(view.status).toEqual(UNTRUSTED)
     expect(calls).toEqual([])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Saving
+// ---------------------------------------------------------------------------
+
+describe("saving a session", () => {
+  const NOTE = ['<Form id="note">', "```yaml", "- name: text", "  type: string", "```", "</Form>"]
+  /** A runbook with a block of each kind a session saves, and `note`, a form no part reads. */
+  const EVERY_PART = [FORM, NOTE.join("\n"), DEPLOY, '<Wrap id="done" />', PINNED].join("\n\n")
+
+  type Opened = Effect.Success<typeof open>
+  /** The JSON an event saved, as the test cipher lets a test read it. */
+  const plain = (row: EventRow) => Option.getOrThrow(testPlaintext(row.payload))
+  /** The JSON the database holds of the block's state of `kind`, the session's own for "": none for nothing. */
+  const savedText = (database: MemorySessionDatabase, block: string, kind: string) => {
+    const row = database.events().find((event) => event.block === block && event.kind === kind)
+    return row === undefined ? "" : plain(row)
+  }
+  const onlyRow = (database: MemorySessionDatabase) => database.sessions()[0]!
+
+  /** Makes generated files, and reviews `main.tf`. */
+  const review = (on: Machine, rb: Opened) =>
+    Effect.gen(function* () {
+      const engine = yield* Engine
+      const session = rb.view.session
+      const { folder } = yield* engine.getGeneratedFiles({ session })
+      yield* Effect.gen(function* () {
+        const fs = yield* FileSystem
+        yield* fs.mkdir(folder, { recursive: true })
+        yield* fs.writeFile(`${folder}/main.tf`, "a\n")
+      }).pipe(Effect.provide(on.fileSystem))
+      yield* engine.getGeneratedFiles({ session })
+      yield* engine.reviewGeneratedFiles({
+        session,
+        files: [{ path: "main.tf", hash: hashOf("a\n") }],
+      })
+    })
+
+  /**
+   * Each part a session saves: how to refuse its save once, the change
+   * that saves it, and whether the database holds it as changed.
+   */
+  const PARTS: ReadonlyArray<{
+    readonly part: string
+    readonly refuse: (database: MemorySessionDatabase) => Deferred.Deferred<void>
+    readonly change: (rb: Opened, on: Machine) => Effect.Effect<unknown, unknown, Engine | Caller>
+    readonly saved: (database: MemorySessionDatabase) => boolean
+  }> = [
+    {
+      part: "the trust",
+      refuse: (database) => database.refuseSession((row) => Option.isSome(row.trusted)),
+      change: (rb) => rb.trust,
+      saved: (database) => Option.isSome(onlyRow(database).trusted),
+    },
+    {
+      part: "that a run finished the session",
+      refuse: (database) => database.refuseSession((row) => Option.isSome(row.finishedAt)),
+      change: (rb) => Effect.andThen(rb.trust, rb.run("done")),
+      saved: (database) => Option.isSome(onlyRow(database).finishedAt),
+    },
+    {
+      part: "the name",
+      refuse: (database) => database.refuseSession((row) => row.name === "prod-deploy"),
+      change: (rb) =>
+        Effect.flatMap(Engine, (engine) =>
+          engine.renameSession({ session: rb.view.session, name: "prod-deploy" }),
+        ),
+      saved: (database) => onlyRow(database).name === "prod-deploy",
+    },
+    {
+      part: "the review",
+      refuse: (database) => database.refuseEvent((row) => row.kind === "review"),
+      change: (rb, on) => review(on, rb),
+      saved: (database) => savedText(database, "", "review").includes("main.tf"),
+    },
+    {
+      part: "a form's values",
+      refuse: (database) =>
+        database.refuseEvent((row) => row.block === "form" && row.kind === "values"),
+      change: (rb) => rb.set("form", { region: "eu-west-1" }),
+      saved: (database) => savedText(database, "form", "values").includes("eu-west-1"),
+    },
+    {
+      part: "a form's submit",
+      refuse: (database) =>
+        database.refuseEvent((row) => row.block === "form" && row.kind === "run"),
+      change: (rb) => Effect.andThen(rb.trust, rb.run("form")),
+      saved: (database) => savedText(database, "form", "run") !== "",
+    },
+    {
+      part: "a task's run",
+      refuse: (database) =>
+        database.refuseEvent(
+          (row) => row.block === "deploy" && row.kind === "run" && plain(row).includes('"Done"'),
+        ),
+      change: (rb) => Effect.andThen(rb.trust, rb.run("deploy")),
+      saved: (database) => savedText(database, "deploy", "run").includes('"Done"'),
+    },
+    {
+      part: "a login and the values it gave",
+      refuse: (database) =>
+        database.refuseEvent((row) => row.block === "cloud" && row.kind === "credential"),
+      change: (rb) => Effect.andThen(rb.trust, rb.until("cloud", "Ready")),
+      saved: (database) => savedText(database, "cloud", "credential") !== "",
+    },
+  ]
+
+  for (const { part, refuse, change, saved } of PARTS)
+    it(`saves ${part} on the session's next update when the database refused it once`, async () => {
+      const on = machine(EVERY_PART)
+      const held = await start(
+        on,
+        Effect.gen(function* () {
+          const rb = yield* open
+          const refused = refuse(on.database)
+          yield* change(rb, on)
+          yield* Deferred.await(refused)
+          // An update that changes no part but the note's values.
+          yield* rb.set("note", { text: "nudge" })
+          // Before the close, which saves again whatever came before.
+          return saved(on.database)
+        }),
+        { providers: { cloud: inEnvironment } },
+      )
+      expect(held).toBe(true)
+    })
+
+  it("tries a row the database refuses for good once a save, and saves nothing that needs it meanwhile", async () => {
+    const on = machine(EVERY_PART)
+    on.database.failing.add("putSession")
+    const tried = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const calls = () => ({
+          putSession: on.database.calls("putSession"),
+          putEvent: on.database.calls("putEvent"),
+        })
+        const before = calls()
+        // Three updates, each with each form's values still to save.
+        for (const text of ["a", "b", "c"]) yield* rb.set("note", { text })
+        const after = calls()
+        return {
+          putSession: after.putSession - before.putSession,
+          putEvent: after.putEvent - before.putEvent,
+        }
+      }),
+    )
+    expect(tried).toEqual({ putSession: 3, putEvent: 0 })
+  })
+
+  it("says it is not saved while the database refuses its row, which every other part needs", async () => {
+    const on = machine(EVERY_PART)
+    on.database.failing.add("putSession")
+    const notSaved = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const engine = yield* Engine
+        return (yield* engine.getSession({ session: rb.view.session })).notSaved
+      }),
+    )
+    expect(notSaved).toEqual({
+      message: expect.stringContaining("could not putSession: disk error"),
+    })
+  })
+
+  it("keeps saying it is not saved while a part still fails, though a part after it in the same save goes in", async () => {
+    const on = machine(EVERY_PART)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const engine = yield* Engine
+        on.database.failing.add("putSession")
+        yield* rb.trust
+        // One save: the trust, refused again, then the form's values, which go in.
+        yield* rb.set("form", { region: "eu-west-1" })
+        return {
+          notSaved: (yield* engine.getSession({ session: rb.view.session })).notSaved,
+          values: savedText(on.database, "form", "values").includes("eu-west-1"),
+        }
+      }),
+    )
+    expect(found).toEqual({
+      notSaved: { message: expect.stringContaining("could not putSession: disk error") },
+      values: true,
+    })
+  })
+
+  it("says so again when why it is not saved changes, and once a save succeeds", async () => {
+    const on = machine(EVERY_PART)
+    const changes = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const values = (row: EventRow) => row.block === "form" && row.kind === "values"
+        on.database.refuseEvent(values, "database is locked")
+        yield* rb.set("form", { region: "eu-west-1" })
+        // The form's values, saved again, are refused for another reason, then go in.
+        on.database.refuseEvent(values, "disk full")
+        yield* rb.set("note", { text: "a" })
+        yield* rb.set("note", { text: "b" })
+        const events = yield* rb.close
+        return events.flatMap(({ event }) =>
+          event._tag === "NotSavedChanged" ? [event.notSaved?.message] : [],
+        )
+      }),
+    )
+    expect(changes).toEqual([
+      expect.stringContaining("could not putEvent: database is locked"),
+      expect.stringContaining("could not putEvent: disk full"),
+      undefined,
+    ])
+  })
+
+  it("warns once of a row the database refuses for good, not on every save", async () => {
+    const on = machine(EVERY_PART)
+    on.database.failing.add("putSession")
+    const { warnings } = await start(
+      on,
+      warned(
+        Effect.gen(function* () {
+          const rb = yield* open
+          for (const text of ["a", "b", "c"]) yield* rb.set("note", { text })
+        }),
+      ),
+    )
+    expect(warnings).toEqual(["The session store could not putSession: disk error"])
+  })
+
+  /** The session another Runbooks keeps, as `takeName` says. */
+  const ELSEWHERE = decodeId("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70")
+  /** What another Runbooks does to the same database as `on`'s. */
+  const elsewhere = <A, E>(on: Machine, effect: Effect.Effect<A, E, SessionStore>) =>
+    Effect.provide(effect, testSessionStore({ database: on.database }))
+
+  /**
+   * Renames the session `name`, which another Runbooks's session takes
+   * after this one checked that no session has it, before its save.
+   */
+  const renameTaken = (on: Machine, rb: Opened, name: string) =>
+    Effect.gen(function* () {
+      const engine = yield* Engine
+      const renamed = makeHold()
+      on.database.holding.set("putSession", renamed)
+      const renaming = yield* Effect.forkChild(
+        engine.renameSession({ session: rb.view.session, name }),
+      )
+      yield* Deferred.await(renamed.reached)
+      on.database.holding.delete("putSession")
+      yield* elsewhere(
+        on,
+        Effect.flatMap(SessionStore, (store) =>
+          store.keep({
+            id: ELSEWHERE,
+            name,
+            runbook: "/rb/other.mdx",
+            runbookHash: rb.view.trust.hash,
+            createdAt: 0,
+            firstSequence: 0,
+          }),
+        ),
+      )
+      yield* Deferred.succeed(renamed.release, undefined)
+      yield* Fiber.join(renaming)
+    })
+
+  it("keeps saving a name another Runbooks took, warning once, until it is free", async () => {
+    const on = machine(EVERY_PART)
+    const { result, warnings } = await start(
+      on,
+      warned(
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* renameTaken(on, rb, "prod-deploy")
+          for (const text of ["a", "b", "c"]) yield* rb.set("note", { text })
+          const held = on.database.sessions().find(({ id }) => id === rb.view.session)?.name
+          // The other Runbooks gives the name up.
+          yield* elsewhere(
+            on,
+            Effect.flatMap(SessionStore, (store) => store.forget(ELSEWHERE)),
+          )
+          yield* rb.set("note", { text: "d" })
+          return {
+            held,
+            freed: on.database.sessions().find(({ id }) => id === rb.view.session)?.name,
+          }
+        }),
+      ),
+    )
+    expect(result).toEqual({ held: expect.not.stringMatching("prod-deploy"), freed: "prod-deploy" })
+    expect(warnings).toEqual([
+      `The session store could not putSession: Session ${ELSEWHERE} is called prod-deploy.`,
+    ])
+  })
+
+  it("says nothing of a name another Runbooks took: every other part is still saved", async () => {
+    const on = machine(EVERY_PART)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const engine = yield* Engine
+        yield* renameTaken(on, rb, "prod-deploy")
+        yield* rb.set("form", { region: "eu-west-1" })
+        const notSaved = (yield* engine.getSession({ session: rb.view.session })).notSaved
+        const events = yield* rb.close
+        return {
+          notSaved,
+          values: savedText(on.database, "form", "values").includes("eu-west-1"),
+          changes: events.filter(({ event }) => event._tag === "NotSavedChanged"),
+        }
+      }),
+    )
+    expect(found).toEqual({ notSaved: undefined, values: true, changes: [] })
   })
 })
 

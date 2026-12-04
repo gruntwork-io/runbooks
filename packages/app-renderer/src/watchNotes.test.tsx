@@ -174,9 +174,9 @@ describe("what the page says of the runbook on disk", () => {
     expect(page({ unwatched: { message: UNWATCHED } })).toContain('<p class="unwatched">')
   })
 
-  it("says the session is not saved, and why, until a save succeeds", () => {
+  it("says the session is not saved, and why, as a status a screen reader announces, until a save succeeds", () => {
     expect(page({ notSaved: { message: NOT_SAVED } })).toContain(
-      `<p class="not-saved">${NOT_SAVED}</p>`,
+      `<p role="status" class="not-saved">${NOT_SAVED}</p>`,
     )
     expect(page()).not.toContain("not-saved")
   })

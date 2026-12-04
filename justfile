@@ -165,14 +165,15 @@ gate-e2e-specs:
 gate-fixtures *folders: fetch-boilerplate fetch-plugins
     mise x bun -- bun baseline/gate/fixtures.ts {{folders}}
 
-# Count the lines the baseline gate's toy block adds outside its folder
-# (baseline/gate/toyBlock.ts). Exits 1 if they are more than the registry's two.
+# Count the lines each of the baseline gate's toy blocks adds outside its
+# folder (baseline/gate/toyBlock.ts). Exits 1 if one's are more than the
+# registry's two.
 gate-toy-block-count:
     mise x bun -- bun baseline/gate/toyBlock.ts count
 
-# Add the baseline gate's toy block to the tree, check it runs in the
+# Add the baseline gate's toy blocks to the tree, check they run in the
 # typecheck, lint, `runbooks test`, `runbooks mcp` and the window, then take
-# it out again (baseline/gate/toyBlock.ts). It launches the app: run it
+# them out again (baseline/gate/toyBlock.ts). It launches the app: run it
 # under xvfb, or with --no-window where e2e would take the screen.
 gate-toy-block *flags: fetch-boilerplate
     mise x bun -- bun baseline/gate/toyBlock.ts run {{flags}}

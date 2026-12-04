@@ -1240,7 +1240,7 @@ describe("a clone", () => {
     expect(kept).toBe(true)
   })
 
-  it("deletes nothing when a folder on the way leads out of the working folder after the run looked: the reviewer's swap at GitClone's own look", async () => {
+  it("deletes nothing when a folder on the way leads out of the working folder after the run looked: a swap at GitClone's own look", async () => {
     // GitClone looks (the engine looked first), finds nothing, and then `a` leads to outside/a,
     // whose infra holds precious.txt: here, the folder appears with it, and `a` leads out.
     let looks = 0
@@ -1873,7 +1873,7 @@ describe("the branch a GitClone checked out", () => {
     ).toEqual([Option.some("trunk"), Option.some("release/1.2"), Option.none()])
   })
 
-  // Review of #1716: `git branch --show-current` came in git 2.22, and a
+  // `git branch --show-current` came in git 2.22, and a
   // clone asks for no version. An older git can't say which branch it is
   // on, so a GitPullRequest's empty Base Branch asks for one.
   it("is none for a clone by a git older than 2.22, which has no --show-current", async () => {
@@ -2090,7 +2090,7 @@ describe("a local checkout", () => {
     }
   })
 
-  // API audit B7: a checkout folder Runbooks can't read was "no folder",
+  // A checkout folder Runbooks can't read was "no folder",
   // and one it couldn't resolve was compared unresolved.
   it("refuses a checkout it can't read, saying why, never as absent", async () => {
     const inWorking =
@@ -2560,7 +2560,7 @@ describe("adopting a checkout", () => {
     expect(message).not.toContain("x".repeat(250))
   })
 
-  it("deletes nothing, and clones nothing, when its folder appears while it reads the checkout: the reviewer's probe, another block's work stays", async () => {
+  it("deletes nothing, and clones nothing, when its folder appears while it reads the checkout: another block's work stays", async () => {
     // As a git that takes its time at the checkout's status, while another block makes the
     // folder the clone goes in and writes its work there.
     let working = ""

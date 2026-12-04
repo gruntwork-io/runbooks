@@ -199,7 +199,7 @@ describe("findLaunchRunbook", () => {
     )
   })
 
-  // API audit B7: any stat failure read as nothing there. A link to itself
+  // Any stat failure read as nothing there. A link to itself
   // can't be followed (ELOOP), for root too.
   it("can't read, saying why, a path that is there but can't be followed", async () => {
     symlinkSync("loop", path.join(folder, "loop"))

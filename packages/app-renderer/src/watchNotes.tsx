@@ -38,7 +38,11 @@ export function WatchNotes({
   if (ended !== undefined) return null
   return (
     <>
-      {notSaved === undefined ? null : <p className="not-saved">{notSaved.message}</p>}
+      {notSaved === undefined ? null : (
+        <p role="status" className="not-saved">
+          {notSaved.message}
+        </p>
+      )}
       {unwatched === undefined ? null : <p className="unwatched">{unwatched.message}</p>}
       {held === undefined ? null : (
         <section className="reload-held" aria-label="Reload held back">

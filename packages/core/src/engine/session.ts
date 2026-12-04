@@ -266,12 +266,14 @@ import {
   fileHashesOf,
   logStoreError,
   notSavedOf,
+  problemOf,
   type Resume,
   sameRecord,
   type Saved,
   savedFilesOf,
   savedLogOf,
   type SavedFiles,
+  type SavedKind,
   type SavedOutputs,
   type SavedReview,
   type SavedRun,
@@ -1310,6 +1312,9 @@ interface SavedBlock {
   readonly env: CredentialEnv | undefined
 }
 
+/** The kinds of state a block saves: what goes with a block a reload removed. */
+const SAVED_BLOCK_KINDS: ReadonlyArray<SavedKind> = ["values", "run", "credential"]
+
 const NOTHING_SAVED: SavedBlock = {
   form: undefined,
   submitted: undefined,
@@ -2277,6 +2282,16 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   let sessionName = options.name
   let savedName = sessionName
   const saving = yield* Semaphore.make(1)
+  /**
+   * What each refusal the last save met said: the next save warns only of
+   * one it did not, so a refusal that lasts is warned of once.
+   */
+  let refusalsWarned: ReadonlySet<string> = new Set()
+  /**
+   * Each block a reload removed whose saved states the database may still
+   * hold: each save deletes them, until the database has.
+   */
+  const removedSaved = new Set<BlockId>()
   let fileHashes = fileHashesOf(document, registry)
 
   /**
@@ -2317,12 +2332,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * Saves the trust, the finish, the name, the review, and each block's
-   * form, submit, run and credential, that changed since the last save.
-   * Each write marks what it saved once the database has it, so one the
-   * database refused is made again on the next update. Then the session
-   * says whether it is saved (`sayNotSaved`): not when a write failed, and
-   * again when every write succeeded. It runs to its end, so each write it
-   * starts ends.
+   * form, submit, run, and credential with the env it gave, that changed
+   * since the last save. First the session's row, if the database has not
+   * taken it: refused, nothing else is saved, and the next save tries it
+   * again. Each write marks what it saved once the database has it, so one
+   * the database refused is made again on the next update, and warned of
+   * once (`refusalsWarned`). Then the session says whether it is saved
+   * (`sayNotSaved`): not when the row or a write but the name's failed, and
+   * again when none did. It runs to its end, so each write it starts ends.
    */
   const persist: Effect.Effect<void> = Effect.uninterruptible(
     saving.withPermit(
@@ -2333,22 +2350,24 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           savedRunbook = document.hash.runbook
           runbookChanged = saver.runbookChanged(savedRunbook)
         }
-        const writes: Array<Effect.Effect<void>> = []
+        const problems = new Set<string>()
+        const warnOf = (error: SessionDatabaseError) =>
+          Effect.suspend(() => {
+            const problem = problemOf(error)
+            const told = refusalsWarned.has(problem) || problems.has(problem)
+            problems.add(problem)
+            return told ? Effect.void : Effect.logWarning(problem)
+          })
+        /** The last refusal that leaves part of the session unsaved: what `notSaved` says. */
         let lastRefusal: SessionDatabaseError | undefined
+        const noteRefusal = (error: SessionDatabaseError) =>
+          Effect.suspend(() => {
+            lastRefusal = error
+            return warnOf(error)
+          })
+        const writes: Array<Effect.Effect<void>> = []
         const write = (save: Effect.Effect<void, SessionDatabaseError>, done: () => void) =>
-          writes.push(
-            save.pipe(
-              Effect.andThen(Effect.sync(done)),
-              Effect.catch((error) =>
-                Effect.andThen(
-                  Effect.sync(() => {
-                    lastRefusal = error
-                  }),
-                  logStoreError(error),
-                ),
-              ),
-            ),
-          )
+          writes.push(save.pipe(Effect.andThen(Effect.sync(done)), Effect.catch(noteRefusal)))
         const record = saved
         if (trust._tag === "Trusted" && trust.chosen && !record.trust)
           write(saver.trust(document.hash.combined), () => {
@@ -2358,11 +2377,21 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           write(saver.finish(DateTime.toEpochMillis(finished.at)), () => {
             savedFinish = true
           })
+        // A name the database refuses, as one another Runbooks took, is tried
+        // again each save, and leaves the session saved: it keeps the name it
+        // saved, and every other part still goes in.
         if (sessionName !== savedName) {
           const name = sessionName
-          write(saver.rename(name), () => {
-            savedName = name
-          })
+          writes.push(
+            saver.rename(name).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  savedName = name
+                }),
+              ),
+              Effect.catch(warnOf),
+            ),
+          )
         }
         if (review !== undefined && review !== savedReview) {
           const reviewed = review
@@ -2370,6 +2399,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             savedReview = reviewed
           })
         }
+        // Before the blocks' own writes, so a block a later reload brought back keeps only its own.
+        for (const block of removedSaved)
+          write(
+            Effect.forEach(SAVED_BLOCK_KINDS, (kind) => saver.drop(block, kind), {
+              discard: true,
+            }),
+            () => {
+              removedSaved.delete(block)
+              // What a block brought back saved before this drop went, it saves again.
+              const back = slots.find((slot) => slot.id === block)
+              if (back !== undefined) record.blocks.delete(back.index)
+            },
+          )
         for (const slot of slots) {
           const last = record.blocks.get(slot.index) ?? NOTHING_SAVED
           const mark = (part: Partial<SavedBlock>) => () => {
@@ -2414,12 +2456,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             else write(loginWrite, marked)
           }
         }
-        if (writes.length === 0) return runbookChanged
-        return Effect.all([runbookChanged, ...writes], { discard: true }).pipe(
+        // The row once, then the rest: each other write needs it, or would try it again.
+        return runbookChanged.pipe(
+          Effect.andThen(saver.saveRow),
+          Effect.matchEffect({
+            onFailure: noteRefusal,
+            onSuccess: () => Effect.all(writes, { discard: true }),
+          }),
           Effect.andThen(
-            Effect.suspend(() =>
-              sayNotSaved(lastRefusal === undefined ? undefined : notSavedOf(lastRefusal)),
-            ),
+            Effect.suspend(() => {
+              refusalsWarned = problems
+              // A save with nothing to write says so too: what was refused may need no save now.
+              return sayNotSaved(lastRefusal === undefined ? undefined : notSavedOf(lastRefusal))
+            }),
           ),
         )
       }),
@@ -5189,6 +5238,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           // trusted or chose: after the watcher reloads, the hash saved stays
           // the one the person trusted, until they trust the session again.
           saved = { trust: false, blocks: new Map() }
+          for (const block of removed) removedSaved.add(block)
           if (trust._tag === "Trusted")
             trust = { ...trust, chosen: trust.chosen && by === "person" }
           const stopped = credentials.reload(nextCredentialSlots, kept)
@@ -5243,16 +5293,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         reloading = false
         // Starts each credential block that starts over and nothing blocks.
         yield* update(() => undefined)
-        yield* saving.withPermit(
-          Effect.forEach(
-            removed,
-            (block) =>
-              Effect.forEach(["values", "run", "credential"] as const, (kind) =>
-                saver.drop(block, kind).pipe(Effect.catch(logStoreError)),
-              ),
-            { discard: true },
-          ),
-        )
         return { _tag: "Reloaded" } as const
       }),
     )

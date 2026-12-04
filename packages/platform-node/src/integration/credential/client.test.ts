@@ -160,11 +160,10 @@ describe("a plugin-backed provider, as a process", () => {
     expect(result.afterwards).toBe("notSignedIn")
   })
 
-  // What the engine relies on to find a block's login again (runbooks-reviewer's
-  // review of rebuild/main, group 4): after the process is killed, a fresh
-  // process has no login, and detecting from the values `env` gave before
-  // signs it in again. The call after the kill runs on that fresh process,
-  // not on the dead one (review of rebuild/main at ea085423, finding 31).
+  // What the engine relies on to find a block's login again: after the
+  // process is killed, a fresh process has no login, and detecting from the
+  // values `env` gave before signs it in again. The call after the kill runs
+  // on that fresh process, not on the dead one.
   it("starts a fresh process for the call after its plugin was killed while idle, and finds its login again", async () => {
     const result = await withFake((provider) =>
       Effect.gen(function* () {

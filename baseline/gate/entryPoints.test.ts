@@ -130,9 +130,9 @@ describe("bun baseline/gate/e2eSpecs.ts", () => {
 describe("bun baseline/gate/toyBlock.ts count", () => {
   const GATE = "baseline/gate/toyBlock.ts"
 
-  /** A toy-block.patch that adds a file of each length at each path: one in the block's folder, and `outside`. */
-  const patchAdding = (outside: Readonly<Record<string, number>>): string =>
-    Object.entries({ "blocks/toy/block.ts": 5, ...outside })
+  /** A toy's patch that adds a file of each length at each path: one in its folder, `folder`, and `outside`. */
+  const patchAdding = (outside: Readonly<Record<string, number>>, folder = "blocks/toy/"): string =>
+    Object.entries({ [`${folder}block.ts`]: 5, ...outside })
       .flatMap(([file, lines]) => [
         `diff --git a/${file} b/${file}`,
         "new file mode 100644",
@@ -144,9 +144,18 @@ describe("bun baseline/gate/toyBlock.ts count", () => {
       .join("\n")
       .concat("\n")
 
-  const counted = (outside: Readonly<Record<string, number>>) => {
+  /** Runs the count in a tree whose toys are a patch of each of `toys`, by its folder's name. */
+  const counted = (toys: Readonly<Record<string, Readonly<Record<string, number>>>>) => {
     const root = treeFor(GATE)
-    write(root, { "baseline/gate/toy-block.patch": patchAdding(outside) })
+    write(
+      root,
+      Object.fromEntries(
+        Object.entries(toys).map(([name, outside]) => [
+          `baseline/gate/toys/${name}.patch`,
+          patchAdding(outside, `blocks/${name}/`),
+        ]),
+      ),
+    )
     return run(root, GATE, "count")
   }
 
@@ -154,8 +163,8 @@ describe("bun baseline/gate/toyBlock.ts count", () => {
     "exits 0 for a block that adds a line to one of the registry's two files, or to each",
     async () => {
       const [one, two] = await Promise.all([
-        counted({ "blocks/index.ts": 1 }),
-        counted({ "blocks/index.ts": 1, "blocks/views.ts": 1 }),
+        counted({ toy: { "blocks/index.ts": 1 } }),
+        counted({ toy: { "blocks/index.ts": 1, "blocks/views.ts": 1 } }),
       ])
       expect([one, two]).toMatchObject([{ exit: 0 }, { exit: 0 }])
       expect(two.lines).toContain("blocks/views.ts: 1 added")
@@ -166,11 +175,27 @@ describe("bun baseline/gate/toyBlock.ts count", () => {
   it(
     "exits 1 for a block that adds three lines outside its folder, naming each file it adds to",
     async () => {
-      const ran = await counted({ "blocks/index.ts": 1, "blocks/views.ts": 2 })
+      const ran = await counted({ toy: { "blocks/index.ts": 1, "blocks/views.ts": 2 } })
       expect(ran).toMatchObject({ exit: 1 })
       expect(ran.lines.filter((line) => line.endsWith(" added"))).toEqual([
         "blocks/index.ts: 1 added",
         "blocks/views.ts: 2 added",
+      ])
+    },
+    TEST_WITHIN,
+  )
+
+  it(
+    "counts each toy's own lines, and exits 1 when one adds three though another fits",
+    async () => {
+      const ran = await counted({
+        toy: { "blocks/index.ts": 1, "blocks/views.ts": 1 },
+        "toy-wide": { "blocks/index.ts": 1, "blocks/views.ts": 1, "docs/blocks.md": 1 },
+      })
+      expect(ran).toMatchObject({ exit: 1 })
+      expect(ran.lines.filter((line) => line.startsWith("The toy block in "))).toEqual([
+        "The toy block in blocks/toy-wide/ adds 3 lines outside it; a block may add at most 2.",
+        "The toy block in blocks/toy/ adds 2 lines outside it; a block may add at most 2.",
       ])
     },
     TEST_WITHIN,

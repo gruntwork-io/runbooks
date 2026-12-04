@@ -48,6 +48,7 @@ import {
   GetOutputs,
   LIMITS,
   ListSessions,
+  ReadEvents,
   RunBlock,
   SetValues,
   WaitForBlock,
@@ -60,7 +61,6 @@ import {
   AGENT_REFUSED,
   BLOCK_TESTDATA,
   LEFT_OUT,
-  NOT_OVER_MCP,
   notDrivenProblems,
   STEP_3_FIXTURES,
 } from "./step3.ts"
@@ -120,22 +120,13 @@ describe("step 3's fixtures", () => {
       })
   })
 
-  it("keep from MCP only fixtures runbooks test runs, each with why", () => {
-    for (const [folder, why] of Object.entries(NOT_OVER_MCP))
-      expect({ folder, run: RUNBOOKS.includes(folder), why: why.length > 0 }).toEqual({
-        folder,
-        run: true,
-        why: true,
-      })
-  })
-
-  // Review of #1768, finding 1: provider-from-input was missing here, and
+  // provider-from-input was missing here, and
   // only the e2e spec's own check, which runs in CI alone, saw it.
   it("name each fixture of a block the window's spec does not drive: opened by its spec, or with why not", () => {
     expect(notDrivenProblems()).toEqual([])
   })
 
-  // Review of #1768, round 2, finding 6: the spec's check and this one
+  // The spec's check and this one
   // were two copies, and differed; each rule, on a list that breaks it.
   it("say what is wrong with a list that breaks each rule", () => {
     const fixtures = ["a", "b", "c"].map(
@@ -230,7 +221,7 @@ describe("step 3's fixtures, through runbooks test", () => {
 })
 
 describe("step 3's fixtures, driven through runbooks mcp by an agent", () => {
-  for (const runbook of RUNBOOKS.filter((folder) => !Object.hasOwn(NOT_OVER_MCP, folder)))
+  for (const runbook of RUNBOOKS)
     it(`passes every test case of ${runbook}, but one an agent is refused, which fails as refused`, async () => {
       const { loaded, reports } = await Effect.runPromise(
         runOverMcp(path.join(ROOT, runbook)).pipe(Effect.provide(NodeFileSystemLive)),
@@ -357,6 +348,7 @@ const mcpClientOf = (mcp: Client): CaseClient => {
     GetBlock: toolOf(mcp, GetBlock),
     GetOutputs: toolOf(mcp, GetOutputs),
     ActOnCredential: toolOf(mcp, ActOnCredential),
+    ReadEvents: toolOf(mcp, ReadEvents),
   }
 }
 
