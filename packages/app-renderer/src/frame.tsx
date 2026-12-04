@@ -99,7 +99,12 @@
 import { Effect } from "effect"
 import {
   AlertTriangle,
+  Check,
   CheckCircle,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Database,
   KeyRound,
   Loader2,
   type LucideIcon,
@@ -113,6 +118,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
   useContext,
+  useEffect,
   useState,
 } from "react"
 import {
@@ -1395,32 +1401,161 @@ function ExistingFolderQuestion({
   )
 }
 
+/** Today's mask for a sensitive value: of a fixed length, so it doesn't tell the value's. */
+const SENSITIVE_MASK = "••••••••"
+
+/** How many characters of a value the table shows, as today's: the whole of it on hover. */
+const SHOWN_CHARS = 100
+
+/** How long a copy button shows its check mark, as today's. */
+const COPIED_FOR_MS = 2000
+
+/** An output as Copy JSON gives it: a hidden one redacted, as today's. */
+function copiedValue(output: OutputView): string {
+  switch (output._tag) {
+    case "Shown":
+      return output.value
+    case "Hidden":
+      return "<redacted>"
+    default: {
+      const unhandled: never = output
+      throw new Error(`The frame has no words for the output ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
+
 /**
- * The outputs the block gives the blocks that read it, by name: each value
- * as text, or that it is hidden. A task's latest done run's, also once a
- * rerun after it was cancelled (`BlockView.keptOutputs`).
+ * The outputs the block gives the blocks that read it, by name, as today's
+ * View Outputs (ViewOutputs.tsx) draws them: a bar with their count that
+ * folds them, open from the start, as today's Command's are once a run
+ * gave some, and Copy JSON beside it. Each value is text, cut to 100
+ * characters with the whole of it on hover, with its own copy button, or
+ * a mask for a hidden one, whose value the window never gets. A task's
+ * latest done run's, also once a rerun after it was cancelled
+ * (`BlockView.keptOutputs`).
  */
 function Outputs({ outputs }: { readonly outputs: BlockView["outputs"] }) {
+  const [open, setOpen] = useState(true)
+  // What was copied last, while its button shows the check mark: an output's name, or all of them.
+  const [copied, setCopied] = useState<{ readonly what: string | typeof ALL } | undefined>()
+  const [notCopied, setNotCopied] = useState<string>()
+  useEffect(() => {
+    if (copied === undefined) return
+    const timer = setTimeout(() => setCopied(undefined), COPIED_FOR_MS)
+    return () => clearTimeout(timer)
+  }, [copied])
   const named = Object.entries(outputs)
   if (named.length === 0) return null
+  const copy = (what: string | typeof ALL, text: string) => {
+    // The window's navigator: in tests, jsdom's (testDom.ts), as Bun has one of its own.
+    window.navigator.clipboard.writeText(text).then(
+      () => {
+        setNotCopied(undefined)
+        setCopied({ what })
+      },
+      (error: unknown) =>
+        setNotCopied(
+          `The clipboard took nothing: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+    )
+  }
+  const redacted = named.some(([, output]) => output._tag === "Hidden")
+  const json = JSON.stringify(
+    Object.fromEntries(named.map(([name, output]) => [name, copiedValue(output)])),
+    null,
+    2,
+  )
+  const CopiedJson = copied?.what === ALL ? Check : Copy
   return (
-    <dl className="block-outputs" aria-label="Outputs">
-      {named.map(([name, output]) => (
-        <Fragment key={name}>
-          <dt>{name}</dt>
-          <OutputValue output={output} />
-        </Fragment>
-      ))}
-    </dl>
+    <div className="block-outputs-box">
+      <div className="block-outputs-bar">
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
+          <Database aria-hidden="true" />
+          View Outputs ({named.length})
+        </button>
+        <button
+          type="button"
+          className="block-outputs-copy"
+          title={
+            copied?.what === ALL
+              ? "Copied!"
+              : redacted
+                ? "Copy outputs as JSON (sensitive values redacted)"
+                : "Copy outputs as JSON"
+          }
+          onClick={() => copy(ALL, json)}
+        >
+          <CopiedJson aria-hidden="true" data-copied={copied?.what === ALL || undefined} />
+          Copy JSON
+        </button>
+      </div>
+      {notCopied === undefined ? null : (
+        <p className="block-outputs-not-copied" role="status">
+          {notCopied}
+        </p>
+      )}
+      <dl className="block-outputs" aria-label="Outputs" hidden={!open}>
+        {named.map(([name, output]) => (
+          <Fragment key={name}>
+            <dt>{name}</dt>
+            <OutputValue
+              name={name}
+              output={output}
+              copied={copied?.what === name}
+              onCopy={(value) => copy(name, value)}
+            />
+          </Fragment>
+        ))}
+      </dl>
+    </div>
   )
 }
 
-function OutputValue({ output }: { readonly output: OutputView }) {
+/** Copy JSON's mark in `copied`: not an output's name. */
+const ALL = Symbol("all outputs")
+
+function OutputValue({
+  name,
+  output,
+  copied,
+  onCopy,
+}: {
+  readonly name: string
+  readonly output: OutputView
+  readonly copied: boolean
+  readonly onCopy: (value: string) => void
+}) {
   switch (output._tag) {
-    case "Shown":
-      return <dd>{output.value}</dd>
+    case "Shown": {
+      const { value } = output
+      const Icon = copied ? Check : Copy
+      return (
+        <dd>
+          {value.length > SHOWN_CHARS ? (
+            <span title={value}>{`${value.slice(0, SHOWN_CHARS)}...`}</span>
+          ) : (
+            value
+          )}
+          <button
+            type="button"
+            className="block-output-copy"
+            aria-label={`Copy value of ${name}`}
+            title={copied ? "Copied!" : `Copy value of ${name}`}
+            onClick={() => onCopy(value)}
+          >
+            <Icon aria-hidden="true" data-copied={copied || undefined} />
+          </button>
+        </dd>
+      )
+    }
     case "Hidden":
-      return <dd className="block-output-hidden">Hidden: it is sensitive.</dd>
+      return (
+        <dd className="block-output-hidden" title="Sensitive value hidden">
+          <span aria-hidden="true">{SENSITIVE_MASK}</span>
+          <span className="sr-only">Sensitive value hidden</span>
+        </dd>
+      )
     default: {
       const unhandled: never = output
       throw new Error(`The frame has no words for the output ${JSON.stringify(unhandled)}.`)

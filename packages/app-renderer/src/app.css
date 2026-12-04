@@ -586,8 +586,41 @@
   }
 
   /* A run's outputs, as today's ViewOutputs.tsx's table: names, then values, on muted. */
+  /* A task's outputs (frame.tsx's Outputs), as today's View Outputs: a bordered box, a bar that folds them, then the table. */
+  .block-outputs-box {
+    @apply rounded-sm border border-border;
+  }
+  .block-outputs-bar {
+    @apply flex items-center justify-between px-3 py-2 transition-colors hover:bg-accent;
+  }
+  .block-outputs-bar > button:first-child {
+    @apply flex flex-1 cursor-pointer items-center gap-2 text-left text-sm text-foreground;
+  }
+  .block-outputs-bar > button:first-child > svg {
+    @apply size-4 text-muted-foreground;
+  }
+  .block-outputs-copy {
+    @apply inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none;
+  }
+  .block-outputs-copy > svg,
+  .block-output-copy > svg {
+    @apply size-3.5;
+  }
+  .block-outputs-copy > svg[data-copied],
+  .block-output-copy > svg[data-copied] {
+    @apply text-success;
+  }
+  .block .block-outputs-not-copied {
+    @apply m-0 border-t border-border px-3 py-2 text-xs text-destructive;
+  }
   .block .block-outputs {
-    @apply m-0 grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] rounded-sm border border-border bg-muted p-3 font-mono text-xs;
+    @apply m-0 grid max-h-96 grid-cols-[minmax(0,1fr)_minmax(0,2fr)] overflow-y-auto border-t border-border bg-muted p-3 font-mono text-xs;
+  }
+  .block .block-outputs[hidden] {
+    @apply hidden;
+  }
+  .block-output-copy {
+    @apply float-right ml-2 cursor-pointer p-1 text-muted-foreground hover:text-foreground;
   }
   .block .block-outputs dt,
   .block .block-outputs dd {
@@ -603,7 +636,7 @@
     @apply border-b-0;
   }
   .block-output-hidden {
-    @apply italic;
+    @apply cursor-help;
   }
 
   /* Instruction mode's steps (frame.tsx's InstructionBody): each command as today's code box. */

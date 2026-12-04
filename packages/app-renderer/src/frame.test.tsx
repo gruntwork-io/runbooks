@@ -2149,15 +2149,18 @@ describe("a task's default view", () => {
         followingViews(view("setup", { _tag: "Done", outcome: "success" }, { outputs })),
         placed({ id: "setup" }),
       )
-    expect(
-      shown({
-        region: { _tag: "Shown", value: "us-east-1" },
-        banner: { _tag: "Shown", value: "<b>bold</b>" },
-        token: { _tag: "Hidden" },
-      }),
-    ).toContain(
-      '<dl class="block-outputs" aria-label="Outputs"><dt>region</dt><dd>us-east-1</dd><dt>banner</dt><dd>&lt;b&gt;bold&lt;/b&gt;</dd><dt>token</dt><dd class="block-output-hidden" title="Sensitive value hidden"><span aria-hidden="true">••••••••</span><span class="sr-only">Sensitive value hidden</span></dd></dl>',
-    )
+    const markup = shown({
+      region: { _tag: "Shown", value: "us-east-1" },
+      banner: { _tag: "Shown", value: "<b>bold</b>" },
+      token: { _tag: "Hidden" },
+    })
+    // Each value as text, escaped, then its copy button; a hidden one masked.
+    for (const part of [
+      '<dl class="block-outputs" aria-label="Outputs"><dt>region</dt><dd>us-east-1<button',
+      "<dt>banner</dt><dd>&lt;b&gt;bold&lt;/b&gt;<button",
+      '<dt>token</dt><dd class="block-output-hidden" title="Sensitive value hidden"><span aria-hidden="true">••••••••</span><span class="sr-only">Sensitive value hidden</span></dd></dl>',
+    ])
+      expect(markup).toContain(part)
     expect(shown({})).not.toContain("Outputs")
   })
 
