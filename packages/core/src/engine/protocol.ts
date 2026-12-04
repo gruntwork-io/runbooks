@@ -123,6 +123,9 @@ export { codePointName } from "../document/invisible.ts"
 /** Text with its invisible characters written as marks, for where no mark can be drawn: a tooltip too. */
 export { markedInvisible } from "../document/invisible.ts"
 
+/** One line of text, such as a path, with its invisible characters, tabs and line breaks written as marks: for a tooltip or a label. */
+export { markedOneLine } from "../document/invisible.ts"
+
 // ---------------------------------------------------------------------------
 // Identifiers and limits
 // ---------------------------------------------------------------------------

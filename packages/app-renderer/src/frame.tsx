@@ -145,6 +145,7 @@ import {
   type ExistingFolder,
   fieldLabel,
   type Instruction,
+  markedOneLine,
   type NextRun,
   type OutputView,
   type ShownView,
@@ -168,6 +169,7 @@ import { InlineMarkdown, linkTarget, Markdown } from "./markdown.tsx"
 import { filesOf, NextRunView } from "./nextRun.tsx"
 import { place } from "./place.ts"
 import { ScriptChange } from "./scriptChange.tsx"
+import { ScriptText } from "./scriptText.tsx"
 import { SourceView } from "./sourceView.tsx"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
@@ -184,6 +186,9 @@ type TaskIcon = NonNullable<DocumentBlock["icon"]>
  * document sends (`DocumentBlock.props`), as JSON. Tests give their own.
  */
 export const ViewsContext = createContext<JsonViews>(views)
+
+/** `text` as one line, its invisible characters, tabs and line breaks marked: what each view gets as `oneLine`. */
+const oneLine = (text: string) => <ScriptText text={text} oneLine />
 
 /**
  * The block as it shows now: its title and description, and a display
@@ -1200,6 +1205,7 @@ function Body({
           hidden={hidden}
           assetUrl={assetOf}
           blockers={blockersOf}
+          oneLine={oneLine}
           instructionMode={instructionMode}
           {...(values === undefined ? {} : { values })}
           {...(preview === undefined ? {} : { preview })}
@@ -1224,6 +1230,7 @@ function Body({
         hidden={hidden}
         assetUrl={assetOf}
         blockers={blockersOf}
+        oneLine={oneLine}
         instructionMode={instructionMode}
         {...(values === undefined ? {} : { values })}
         {...(preview === undefined ? {} : { preview })}
@@ -1581,8 +1588,11 @@ function ExistingFolderQuestion({
         ) : null}
         <p>
           The local path (
-          <code title={path}>
-            {inWorkingFolder === undefined ? path : `session/${inWorkingFolder}`}
+          <code title={markedOneLine(path)}>
+            <ScriptText
+              text={inWorkingFolder === undefined ? path : `session/${inWorkingFolder}`}
+              oneLine
+            />
           </code>
           ) is not empty. Delete it and {run.toLowerCase()}? Any changes you've made to files in
           this directory will be lost. Use existing keeps it as it is.
@@ -1874,6 +1884,7 @@ function InstructedPreview({
       hidden={hidden}
       assetUrl={(url) => assetUrl(url, session)}
       blockers={blockersOf}
+      oneLine={oneLine}
       // Drawn only in instruction mode, above the task's instruction.
       instructionMode
       preview={preview}

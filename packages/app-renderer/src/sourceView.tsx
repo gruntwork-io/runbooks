@@ -13,11 +13,17 @@
  * a file the block's next run runs (`nextRun.tsx`): today's metadata line
  * above the buttons says them from the next run (`ScriptFacts`), and the
  * open view doesn't again. Its text marks each invisible character, a next
- * run's file or not (`scriptText.tsx`).
+ * run's file or not (`scriptText.tsx`), and so does its path, in the bar,
+ * its label and the next run's facts, as one line.
  */
 import { ChevronDown, ChevronRight, FileText } from "lucide-react"
 import { useContext, useEffect, useState } from "react"
-import type { BlockView, NextRun, ScriptFile } from "@runbooks/core/protocol"
+import {
+  type BlockView,
+  markedOneLine,
+  type NextRun,
+  type ScriptFile,
+} from "@runbooks/core/protocol"
 import { FollowingContext, useScriptFiles } from "./following.ts"
 import type { ScriptFilesShown } from "./scriptFiles.ts"
 import { ScriptText } from "./scriptText.tsx"
@@ -49,7 +55,9 @@ export function ScriptFacts({
       <dd>{lines}</dd>
       <dt>Path:</dt>
       <dd>
-        <code>{path}</code>
+        <code>
+          <ScriptText text={path} oneLine />
+        </code>
       </dd>
     </dl>
   )
@@ -98,7 +106,7 @@ export function SourceCode({
   readonly factsAbove?: boolean
 }) {
   return (
-    <section className="source-view" aria-label={`Source of ${path}`}>
+    <section className="source-view" aria-label={`Source of ${markedOneLine(path)}`}>
       <div className="source-view-head">
         <button type="button" aria-expanded={open} onClick={onToggle}>
           {open ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
@@ -106,7 +114,10 @@ export function SourceCode({
           View Source Code
         </button>
         <span className="source-view-path">
-          Path: <code>{path}</code>
+          Path:{" "}
+          <code>
+            <ScriptText text={path} oneLine />
+          </code>
         </span>
       </div>
       {open ? <Source path={path} shown={shown} factsShown={factsAbove} /> : null}
