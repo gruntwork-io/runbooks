@@ -648,6 +648,26 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     expect(readFileSync(block, "utf8")).toBe(changed)
   })
 
+  it("says a patch git can't read does not apply, quoting git, and changes nothing", () => {
+    const root = copyWith((_file, text) => text)
+    const before = bytesOf(root)
+    const corrupt = path.join(root, "toy.patch")
+    const text = readFileSync(PATCH, "utf8")
+    // A new file's hunk that counts one line more than it holds.
+    const miscounted = text.replace(
+      /^@@ -0,0 \+1,(\d+) @@/mu,
+      (_hunk, lines: string) => `@@ -0,0 +1,${Number(lines) + 1} @@`,
+    )
+    expect(miscounted).not.toBe(text)
+    writeFileSync(corrupt, miscounted)
+    const refused = putToyIn(root, { ...TASK_TOY, patch: corrupt })
+    expect(refused).toStartWith("toy.patch does not apply")
+    expect(refused).toContain("error: corrupt patch at ")
+    expect(refused).not.toContain("is the gate's own")
+    expect(bytesOf(root)).toEqual(before)
+    expect(existsSync(path.join(root, FOLDER))).toBe(false)
+  })
+
   it("refuses the toy's folder with a file its patch does not add beside the toy's own, and keeps it", () => {
     const root = copyWith((_file, text) => text)
     Bun.spawnSync(["git", "apply", `--include=${FOLDER}*`, PATCH], { cwd: root })
