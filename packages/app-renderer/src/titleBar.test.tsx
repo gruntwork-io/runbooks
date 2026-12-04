@@ -323,6 +323,9 @@ describe("the session's name", () => {
     await barOf(renaming(), { name: "brave-badger" })
     await user.hover(nameButton())
     expect((await screen.findByRole("tooltip")).textContent).toBe("Rename session")
+    // Closed before the test ends, so no tooltip work is left for after the page is gone.
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull())
   })
 
   it("turns into a field on a click, lowercases what is typed, and refuses a name it can check without asking", async () => {
