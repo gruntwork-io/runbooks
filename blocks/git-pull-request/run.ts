@@ -36,6 +36,7 @@ import {
   TaskFailed,
   type TaskInput,
 } from "@runbooks/blocks-core/contract"
+import { gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { gitFolderPart, gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
 import { DEFAULT_GITHUB_HOST, tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
 import { githubRepoProblem } from "@runbooks/core/domain/git/github-name"
@@ -430,9 +431,6 @@ const notAdopted = (
   return `A ${lower} for ${branch} already exists, and the commits were pushed to ${branch}. ${why} (${TOKEN_VARIABLES[provider].name} said: ${reasonOf(error, secret)})`
 }
 
-/** git's refusal to make a branch that is there. */
-const BRANCH_EXISTS = /a branch named .* already exists/i
-
 /** The run, given a sink for its progress lines: the events it ends with. */
 const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: string) => void) =>
   Effect.gen(function* () {
@@ -586,7 +584,7 @@ const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: strin
         const reason = reasonOf(error, credential.token)
         return Effect.fail(
           failed(
-            BRANCH_EXISTS.test(reason)
+            error._tag === "GitError" && gitFailureOf(error).kind === "branchExists"
               ? `${reason} Set Replace Existing Branch to delete it first, or choose another Branch Name.`
               : reason,
           ),

@@ -120,6 +120,7 @@ describe("a ref lookup against a remote that never answers (real git)", () => {
         command: "git ls-remote",
         stderr: `the remote did not list its branches and tags within ${REF_LIST_DEADLINE_MS / 1000} seconds`,
         exitCode: 1,
+        stoppedByRunbooks: true,
       }),
     )
     expect(await stopsWithin([outcome.pid], STOP_WAIT_MS)).toBe(true)
@@ -223,6 +224,7 @@ describe("a push to a remote that never answers (real git)", () => {
         command: "git push",
         stderr: `Runbooks stopped the push: it was still running after ${PUSH_DEADLINE_MS / 60_000} minutes`,
         exitCode: 1,
+        stoppedByRunbooks: true,
       }),
     )
     expect(await stopsWithin([outcome.pid], STOP_WAIT_MS)).toBe(true)

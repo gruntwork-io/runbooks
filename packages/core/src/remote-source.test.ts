@@ -812,6 +812,7 @@ describe("resolveRef", () => {
             command: "git ls-remote",
             stderr: `the remote lists more than ${REF_LIST_MAX_CHARS} characters of branches and tags, more than Runbooks reads`,
             exitCode: 1,
+            stoppedByRunbooks: true,
           }),
         ),
       )

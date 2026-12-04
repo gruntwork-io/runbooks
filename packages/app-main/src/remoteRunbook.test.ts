@@ -20,50 +20,9 @@ import {
   authHintForHost,
   classifyCloneError,
   clonesFolder,
-  isAuthError,
   removeClones,
   resolveRemoteRunbook,
 } from "./remoteRunbook.ts"
-
-// ---------------------------------------------------------------------------
-// isAuthError: the golang parity table (beta-v0.9.0 cmd/remote_open_test.go
-// TestIsAuthError) plus this side's extra git patterns.
-// ---------------------------------------------------------------------------
-
-describe("isAuthError (golang parity)", () => {
-  it.each([
-    // golang table rows
-    "fatal: Authentication failed for 'https://...'",
-    "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
-    "fatal: repository 'https://github.com/...' not found (HTTP 404)",
-    "remote: Repository not found.",
-    "fatal: could not read from remote repository",
-    "The requested URL returned error: 403",
-    "AUTHENTICATION FAILED", // case insensitive
-    // extra patterns this side recognizes
-    "fatal: unable to access 'https://...': The requested URL returned error: 401",
-    "remote: Invalid credentials",
-    "fatal: Permission denied (publickey)",
-    "error: RPC failed; HTTP 403 curl 22 The requested URL returned error: 403",
-    "git@github.com: Permission denied (publickey,password).",
-  ])("classifies %s as auth", (stderr) => {
-    expect(isAuthError(stderr)).toBe(true)
-  })
-
-  it.each([
-    "", // empty string
-    "fatal: not a git repository", // normal git error
-    "fatal: unable to access: connection timed out", // timeout error
-    "fatal: unable to find a suitable file for index pack",
-    // 401/403 outside an HTTP status: --progress counters, temp path, repo name
-    "Cloning into '/tmp/runbooks-remote-ab403c/repo'...\nReceiving objects:  89% (403/452)\nfatal: early EOF",
-    "fatal: unable to access 'https://github.com/acme/svc-4013.git/': Could not resolve host: github.com",
-    // a filesystem permission error, not SSH's "Permission denied (<methods>)"
-    "fatal: could not create work tree dir '/tmp/x/repo': Permission denied",
-  ])("returns false for non-auth stderr: %s", (stderr) => {
-    expect(isAuthError(stderr)).toBe(false)
-  })
-})
 
 // ---------------------------------------------------------------------------
 // authHintForHost: golang parity (TestAuthHintForHost)

@@ -65,6 +65,7 @@ import {
   gitSpawnEnvIn,
   resolveSshCommand,
 } from "@runbooks/core/domain/git/env"
+import { type GitFailure, gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { DEFAULT_GITHUB_HOST, tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
 import { tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
 import { gitRemoteOwnerRepo, parseGitRemoteUrl } from "@runbooks/core/domain/git/remote-url"
@@ -203,7 +204,7 @@ const HINT_LINES = 20
  * A git command that streams what it prints to the log, and fails the run
  * if git exits other than 0, with git's last line on standard error,
  * `quoted` (no control or format character, cut), and what `hint` makes of
- * its last HINT_LINES lines: ssh's "Host key verification failed." comes
+ * why it failed, read from its last HINT_LINES lines (`gitFailureOf`): ssh's "Host key verification failed." comes
  * before git's own lines about access rights. Each line is `unsecret`ed
  * first: a host's `remote:` lines can echo the token the clone sent. Git is
  * stopped, with what it started, when the run is.
@@ -213,7 +214,7 @@ const gitStep = (
   env: GitEnv,
   what: string,
   unsecret: (text: string) => string,
-  hint: (stderr: string) => string = () => "",
+  hint: (failure: GitFailure) => string = () => "",
 ): Stream.Stream<Event, TaskFailed, ProcessSpawner> =>
   Stream.unwrap(
     Effect.gen(function* () {
@@ -251,7 +252,7 @@ const gitStep = (
           const said = last === "" ? "." : `: ${last}${/[.!?…]$/.test(last) ? "" : "."}`
           return Stream.fail(
             new TaskFailed({
-              message: `git could not ${what} (exit ${code})${said}${hint(seen.join("\n"))}`,
+              message: `git could not ${what} (exit ${code})${said}${hint(gitFailureOf({ stderr: seen.join("\n") }))}`,
               exitCode: code,
             }),
           )
@@ -423,8 +424,8 @@ const tokenFor = (url: string, input: TaskInput<"clone">) => {
  * clone with no sign of one; any failure to index the pack ends the same
  * way, so the hint says likely.
  */
-const lackingHint = (stderr: string) =>
-  /index-pack|early EOF|repository corruption/i.test(stderr)
+const lackingHint = (failure: GitFailure) =>
+  failure.kind === "objectsMissing"
     ? " The likely cause: the checkout lacks an object its commits name, as a partial clone does, or can't read one, which the log then names. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL."
     : ""
 
@@ -434,8 +435,8 @@ const lackingHint = (stderr: string) =>
  * whatever was typed, so the command quotes it (`shellWord`), and names
  * `<host>` for one that can't be pasted (`unsafeShellWord`).
  */
-const hostKeyHint = (url: string) => (stderr: string) => {
-  if (!/host key verification failed/i.test(stderr)) return ""
+const hostKeyHint = (url: string) => (failure: GitFailure) => {
+  if (failure.kind !== "hostKeyNotTrusted") return ""
   const remote = parseGitRemoteUrl(url)
   const host = remote?.hostname.replace(/^\[(.*)\]$/, "$1")
   // Digits only: parseGitRemoteUrl takes a port from the URL parser or as `\d{1,5}`.
@@ -1018,7 +1019,7 @@ const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
         if (error._tag === "SpawnError")
           return failed(`Runbooks can't run git in ${written}: git could not start there.`)
         // Runbooks' own sentence, its paths marked: git didn't fail.
-        if (error.stoppedByRunbooks)
+        if (gitFailureOf(error).kind === "stoppedByRunbooks")
           return failed(`Runbooks can't run git in ${written}: ${error.stderr}`)
         // The checkout's config and index, in git's words, are the checkout's text.
         const said = quoted(
@@ -1048,7 +1049,11 @@ const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
     )
     const top = asked?.exitCode === 0 ? asked.stdout.find((l) => l !== "") : undefined
     // git won't open a repository another user owns (safe.directory), nor does Runbooks.
-    if (top === undefined && asked?.stderr.some((l) => /dubious ownership/i.test(l)))
+    if (
+      top === undefined &&
+      asked !== undefined &&
+      gitFailureOf({ stderr: asked.stderr.join("\n") }).kind === "dubiousOwnership"
+    )
       return yield* failed(
         `${written} belongs to another user, and git won't run in it: it says "detected dubious ownership". Use a checkout you own.`,
       )

@@ -22,6 +22,7 @@ import path from "node:path"
 import { Effect } from "effect"
 import { shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { gitSpawnEnv, resolveSshCommand } from "@runbooks/core/domain/git/env"
+import { gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { isGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
 import { githubHostKind, isGitHubHost } from "@runbooks/core/domain/git/github-host"
 import { gitCredentialUsername, withGitHttpAuth } from "@runbooks/core/domain/git/url"
@@ -44,43 +45,6 @@ import { LAYOUT_FOLDER } from "./system/userData.ts"
 // ---------------------------------------------------------------------------
 // Why a clone failed, and what the user can do about it
 // ---------------------------------------------------------------------------
-
-/**
- * An HTTP 401/403 as git reports it: "The requested URL returned error: 403",
- * "error: RPC failed; HTTP 401 curl 22 ...". A bare "401"/"403" also matches
- * the --progress counters ("Receiving objects: 89% (403/452)"), the clone's
- * path and repo names.
- */
-const HTTP_AUTH_STATUS = /(?:returned error:\s*|\bhttp\s+)40[13]\b/
-
-/**
- * Whether git's stderr reads as an authentication failure. As the Go CLI's
- * (beta-v0.9.0 cmd/remote_open.go isAuthError), an HTTP 404 or "repository
- * not found" counts: a private repo is a 404 to a client without access.
- *
- * Unlike the Go CLI, a bare "401"/"403" and any "permission denied" do not:
- * the stderr holds the `--progress` counters and the `Cloning into '<path>'`
- * line, so 401/403 must appear as an HTTP status, and "permission denied"
- * only in SSH's `Permission denied (<methods>)` form; a filesystem error
- * ends in `: Permission denied`.
- */
-export function isAuthError(stderr: string): boolean {
-  if (!stderr) return false
-  const lower = stderr.toLowerCase()
-  return (
-    lower.includes("authentication failed") ||
-    lower.includes("could not read username") ||
-    lower.includes("could not read password") ||
-    lower.includes("http 404") ||
-    lower.includes("repository not found") ||
-    lower.includes("fatal: could not read") ||
-    HTTP_AUTH_STATUS.test(lower) ||
-    lower.includes("invalid credentials") ||
-    lower.includes("bad credentials") ||
-    lower.includes("permission denied (") ||
-    lower.includes("terminal prompts disabled")
-  )
-}
 
 /**
  * The environment variables that give `host` a token and the CLI login that
@@ -140,7 +104,8 @@ export interface ClassifiedCloneError {
 type Transport = "https" | "http" | "ssh"
 
 /**
- * What a failed clone or ref lookup tells the user. The auth hints are the
+ * What a failed clone or ref lookup tells the user, from why git failed
+ * (`gitFailureOf`, the reading every git caller shares). The auth hints are the
  * Go CLI's (beta-v0.9.0 cmd/remote_open.go classifyCloneError), but the
  * command ends the hint, in no quotes of its own: its host may be quoted
  * (`authHintForHost`), and a copy that took a quote around it with it
@@ -164,39 +129,7 @@ export function classifyCloneError(opts: {
   const ssh = transport === "ssh"
   // A plain git source can name a repo with no owner (`git.corp.net/infra.git`).
   const repoPath = [host, owner, repo].filter(Boolean).join("/")
-  const lower = stderr.toLowerCase()
-  if (ssh && lower.includes("host key verification failed")) {
-    return {
-      kind: "auth",
-      hint: `the SSH host key for ${host} is not trusted yet: connect to it once from a terminal to verify and save its key, or use an https:// URL`,
-    }
-  }
-  // Before the auth check: after any ssh failure, a DNS error or a refused
-  // connection included, git adds "fatal: Could not read from remote
-  // repository.", which isAuthError counts. A stall is gitSpawnEnv's bound.
-  const stalled = /transferred the last (\d+) seconds|timeout, server \S+ not responding/.exec(
-    lower,
-  )
-  if (stalled !== null) {
-    return {
-      kind: "network",
-      hint: `${host} ${stalled[1] === undefined ? "stopped answering" : `sent nothing for ${stalled[1]} seconds`}, so Runbooks gave up. Check your internet connection or proxy.`,
-    }
-  }
-  if (
-    lower.includes("could not resolve host") ||
-    lower.includes("connection refused") ||
-    lower.includes("connection timed out") ||
-    lower.includes("connect to host") ||
-    lower.includes("couldn't connect to server") ||
-    lower.includes("network is unreachable")
-  ) {
-    return {
-      kind: "network",
-      hint: `Could not reach ${host}. Check your internet connection.`,
-    }
-  }
-  if (isAuthError(stderr)) {
+  const refused = (): ClassifiedCloneError => {
     if (ssh) {
       return {
         kind: "auth",
@@ -225,10 +158,40 @@ export function classifyCloneError(opts: {
         : `authentication failed for ${repoPath} (token may be invalid or expired)`,
     }
   }
-  return {
-    kind: "unknown",
-    // git's stderr can echo a URL with a token in it.
-    hint: `failed to download runbook: ${redactSecrets(stderr) || "unknown error"}`,
+  const failure = gitFailureOf({ stderr })
+  switch (failure.kind) {
+    case "hostKeyNotTrusted":
+      // Over https or http, only a url.insteadOf rewrite reaches ssh, and the
+      // source's transport says nothing of it: git's access-rights line after
+      // ssh's reads as credentials refused.
+      return ssh
+        ? {
+            kind: "auth",
+            hint: `the SSH host key for ${host} is not trusted yet: connect to it once from a terminal to verify and save its key, or use an https:// URL`,
+          }
+        : refused()
+    case "stalled":
+      return {
+        kind: "network",
+        hint: `${host} ${failure.seconds === undefined ? "stopped answering" : `sent nothing for ${failure.seconds} seconds`}, so Runbooks gave up. Check your internet connection or proxy.`,
+      }
+    case "unreachable":
+      return { kind: "network", hint: `Could not reach ${host}. Check your internet connection.` }
+    // A private repository is a 404 to a client without access, as in the Go CLI.
+    case "authenticationRefused":
+    case "repositoryNotFound":
+      return refused()
+    case "stoppedByRunbooks":
+    case "dubiousOwnership":
+    case "branchExists":
+    case "objectsMissing":
+    case "sparseUnsupported":
+    case "other":
+      return {
+        kind: "unknown",
+        // git's stderr can echo a URL with a token in it.
+        hint: `failed to download runbook: ${redactSecrets(stderr) || "unknown error"}`,
+      }
   }
 }
 

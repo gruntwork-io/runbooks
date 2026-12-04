@@ -44,7 +44,7 @@ export type GitFailure =
   | { readonly kind: "other" }
 
 /** What gitFailureOf reads of a failed git: a `GitError` gives all of it. */
-export interface GitSaid {
+interface GitSaid {
   readonly stderr: string
   readonly stoppedByRunbooks?: true | undefined
 }

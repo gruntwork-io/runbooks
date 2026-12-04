@@ -26,6 +26,7 @@ import {
 import { GitError } from "@runbooks/core/errors"
 import { sameHttpOrigin, stripUrlCredentials, withGitHttpAuth } from "@runbooks/core/domain/git/url"
 import { gitSpawnEnvIn } from "@runbooks/core/domain/git/env"
+import { gitFailureOf } from "@runbooks/core/domain/git/failure"
 import {
   boundText,
   type CloneBound,
@@ -252,7 +253,12 @@ export const CHECK_IGNORE_DEADLINE_MS = 5_000
 
 /** The failure of a cloneSimple that Runbooks stopped, saying why. */
 const stoppedClone = (why: string) =>
-  new GitError({ command: "git clone", stderr: `Runbooks stopped the clone: ${why}`, exitCode: 1 })
+  new GitError({
+    command: "git clone",
+    stderr: `Runbooks stopped the clone: ${why}`,
+    exitCode: 1,
+    stoppedByRunbooks: true,
+  })
 
 /** The failure of a cloneSimple into `dest` whose folder holds more than `bound` allows. */
 const overBound = (bound: CloneBound, dest: string) =>
@@ -413,6 +419,7 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
                 command: "git push",
                 stderr: `Runbooks stopped the push: it was still running after ${PUSH_DEADLINE_MS / 60_000} minutes`,
                 exitCode: 1,
+                stoppedByRunbooks: true,
               }),
             ),
         }),
@@ -655,6 +662,7 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
             command: "git check-ignore",
             stderr: `Runbooks stopped git check-ignore: ${why}`,
             exitCode: 1,
+            stoppedByRunbooks: true,
           })
         // git prints only paths it was asked, each as asked, so an answer
         // longer than the question names one it wasn't asked: none of it is
@@ -714,7 +722,7 @@ function makeGitClient(spawner: ProcessSpawnerShape): GitClientShape {
           // needed rather than risk committing only part of what the blocks
           // wrote.
           Effect.mapError((e) =>
-            sparse && e._tag === "GitError" && /unknown option [`']sparse'/.test(e.stderr)
+            sparse && e._tag === "GitError" && gitFailureOf(e).kind === "sparseUnsupported"
               ? new GitError({
                   command: e.command,
                   stderr:

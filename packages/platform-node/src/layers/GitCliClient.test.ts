@@ -1256,6 +1256,7 @@ describe("GitCliClientLive.checkIgnored's bounds", () => {
           command: "git check-ignore",
           stderr: `Runbooks stopped git check-ignore: it was still running after ${CHECK_IGNORE_DEADLINE_MS / 1000} seconds`,
           exitCode: 1,
+          stoppedByRunbooks: true,
         }),
       ),
       killed: true,
@@ -1277,6 +1278,7 @@ describe("GitCliClientLive.checkIgnored's bounds", () => {
           command: "git check-ignore",
           stderr: "Runbooks stopped git check-ignore: it answered with more than it was asked",
           exitCode: 1,
+          stoppedByRunbooks: true,
         }),
       ),
     )
@@ -1315,6 +1317,7 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
     command: "git clone",
     stderr: `Runbooks stopped the clone: it holds more than ${GIB} GiB`,
     exitCode: 1,
+    stoppedByRunbooks: true,
   })
 
   /** Waits, in real time, until `ready` holds. */
@@ -1387,6 +1390,7 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
         command: "git clone",
         stderr: `Runbooks stopped the clone: it was still running after ${CLONE_DEADLINE_MS / 60_000} minutes`,
         exitCode: 1,
+        stoppedByRunbooks: true,
       }),
       killed: true,
     })
@@ -1470,6 +1474,7 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
           command: "git clone",
           stderr: `Runbooks stopped the clone: it holds more than 100,000 files and folders`,
           exitCode: 1,
+          stoppedByRunbooks: true,
         }),
       ),
       killed: true,

@@ -528,6 +528,7 @@ export const resolveRef = (
                   command: "git ls-remote",
                   stderr: `the remote lists more than ${REF_LIST_MAX_CHARS} characters of branches and tags, more than Runbooks reads`,
                   exitCode: 1,
+                  stoppedByRunbooks: true,
                 }),
               )
             : Effect.succeed(piece)
@@ -544,6 +545,7 @@ export const resolveRef = (
                 command: "git ls-remote",
                 stderr: `the remote did not list its branches and tags within ${REF_LIST_DEADLINE_MS / 1000} seconds`,
                 exitCode: 1,
+                stoppedByRunbooks: true,
               }),
             ),
         }),
