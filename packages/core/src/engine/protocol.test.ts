@@ -106,6 +106,7 @@ import {
   shownSession,
   UnknownSequence,
   UnknownSession,
+  type ViewDataView,
   WaitForBlock,
   WINDOW_COMMANDS,
   WindowCommandSent,
@@ -729,42 +730,69 @@ describe("engine protocol", () => {
     ).toEqual(changed)
   })
 
-  it("bounds a form's folders: a level's folders, and how many levels", () => {
-    const decode = Schema.decodeUnknownSync(Schema.toCodecJson(BlockView))
-    const picker = (folders: unknown) => ({
-      block: "pick",
-      tag: "Picker",
-      class: "form",
-      actions: [],
-      outputs: {},
-      folders,
-    })
-    const level = (count: number) =>
-      ({ _tag: "Listed", folders: Array.from({ length: count }, (_, i) => `f${i}`) }) as const
-    expect(LIMITS.maxFoldersPerLevel).toBe(1_000)
-    expect(LIMITS.maxFolderLevels).toBe(32)
-    expect(decode(picker({ path: "", levels: [level(1_000)] })).folders?.levels).toHaveLength(1)
-    expect(() => decode(picker({ path: "", levels: [level(1_001)] }))).toThrow(/at \["folders"\]/)
-    const levels = (count: number) => Array.from({ length: count }, () => level(1))
-    expect(decode(picker({ path: "a", levels: levels(32) })).folders?.levels).toHaveLength(32)
-    expect(() => decode(picker({ path: "a", levels: levels(33) }))).toThrow(/at \["folders"\]/)
-    // A listing has the root's level at least.
-    expect(() => decode(picker({ path: "", levels: [] }))).toThrow(/at \["folders"\]/)
-
-    // The event names the block, whose view has the folders.
-    const events = Schema.toCodecJson(EventEnvelope)
-    const pick = Schema.decodeUnknownSync(BlockId)("pick")
-    const envelope: EventEnvelope = {
-      session,
-      sequence: 7,
-      at,
-      event: { _tag: "FoldersChanged", block: pick },
+  it("carries what a block reads for its view, in what it shows and in its view, up to its limit as JSON", () => {
+    const shown = Schema.toCodecJson(ShownView)
+    const view = Schema.toCodecJson(BlockView)
+    const base = { block: "pick", tag: "Picker", class: "form", actions: [], outputs: {} }
+    const levels = { path: "prod", levels: [{ _tag: "Listed", folders: ["us-east-1"] }] }
+    const states: ReadonlyArray<ViewDataView> = [
+      { _tag: "Waiting", by: [{ _tag: "EmptyInput", block: config, input: "region" }] },
+      { _tag: "Reading" },
+      { _tag: "Read", data: levels },
+      { _tag: "TooLarge" },
+      { _tag: "Unencodable" },
+      { _tag: "TookTooLong" },
+    ]
+    for (const viewData of states) {
+      const wire = JSON.parse(JSON.stringify(Schema.encodeSync(shown)({ index: 3, viewData })))
+      expect(Schema.decodeUnknownSync(shown)(wire)).toEqual({ index: 3, viewData })
+      expect(Schema.decodeUnknownSync(view)({ ...base, viewData }).viewData).toEqual(viewData)
     }
+    // As JSON, `{"note":"x...x"}` is 11 characters and the note: the data at its limit is kept, one more is no view.
+    const note = (chars: number) => ({ note: "x".repeat(chars - 11) })
+    expect(LIMITS.maxViewDataChars).toBe(524_288)
+    expect(JSON.stringify(note(LIMITS.maxViewDataChars)).length).toBe(LIMITS.maxViewDataChars)
+    const read = (data: Schema.Json) => ({ _tag: "Read" as const, data })
     expect(
-      Schema.decodeUnknownSync(events)(
-        JSON.parse(JSON.stringify(Schema.encodeSync(events)(envelope))),
-      ),
-    ).toEqual(envelope)
+      Schema.decodeUnknownSync(view)({ ...base, viewData: read(note(LIMITS.maxViewDataChars)) })
+        .viewData,
+    ).toEqual(read(note(LIMITS.maxViewDataChars)))
+    expect(() =>
+      Schema.decodeUnknownSync(view)({
+        ...base,
+        viewData: read(note(LIMITS.maxViewDataChars + 1)),
+      }),
+    ).toThrow(/at \["viewData"\]/)
+    expect(() =>
+      Schema.decodeUnknownSync(shown)({
+        index: 3,
+        viewData: read(note(LIMITS.maxViewDataChars + 1)),
+      }),
+    ).toThrow(/at \["viewData"\]/)
+    // Waiting names what for; a credential block reads nothing for its view.
+    expect(() =>
+      Schema.decodeUnknownSync(view)({ ...base, viewData: { _tag: "Waiting", by: [] } }),
+    ).toThrow(/at \["viewData"\]/)
+    for (const kind of ["display", "task"])
+      expect(
+        Schema.decodeUnknownSync(view)({ ...base, class: kind, viewData: read({}) }).viewData,
+      ).toEqual(read({}))
+    expect(() =>
+      Schema.decodeUnknownSync(view)({ ...base, class: "credential", viewData: read({}) }),
+    ).toThrow(/Expected view data on a display, form or task block only/)
+  })
+
+  it("has no event of a form's folders: a block's view data changes with what it shows", () => {
+    const event = Schema.toCodecJson(EngineEvent)
+    expect(() =>
+      Schema.decodeUnknownSync(event)({ _tag: "FoldersChanged", block: "pick" }),
+    ).toThrow()
+    const changed: EngineEvent = {
+      _tag: "ShownChanged",
+      shown: { index: 3, viewData: { _tag: "Read", data: { path: "" } } },
+    }
+    const sent = JSON.parse(JSON.stringify(Schema.encodeSync(event)(changed)))
+    expect(Schema.decodeUnknownSync(event)(sent)).toEqual(changed)
   })
 
   it("counts every file and every line of a block's files on disk toward its limit, empty or not", () => {
@@ -1384,7 +1412,7 @@ describe("engine protocol", () => {
     )
   })
 
-  it("carries that a block previews a file through JSON, on a display or task block only", () => {
+  it("carries what a read of a block's view data may do through JSON, on a display, form or task block only", () => {
     const json = Schema.toCodecJson(DocumentBlock)
     const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }
     const shows = {
@@ -1396,21 +1424,24 @@ describe("engine protocol", () => {
       span,
       step: false,
       effects: [],
-      previews: true,
+      viewDataDoes: "render the file its template shows",
     }
-    for (const kind of [{}, { class: "task", id: "gen", step: true, effects: ["files"] }]) {
+    for (const kind of [
+      {},
+      { class: "form", id: "pick", step: true },
+      { class: "task", id: "gen", step: true, effects: ["files"] },
+    ]) {
       const block = { ...shows, ...kind }
       const wire = JSON.parse(
         JSON.stringify(Schema.encodeSync(json)(Schema.decodeUnknownSync(json)(block))),
       )
       expect(wire).toEqual(block)
     }
-    for (const kind of ["form", "credential"])
-      expect(() => Schema.decodeUnknownSync(json)({ ...shows, class: kind, id: "x" })).toThrow(
-        /Expected previews on a display or task block only/,
-      )
-    expect(() => Schema.decodeUnknownSync(json)({ ...shows, previews: false })).toThrow(
-      /at \["previews"\]/,
+    expect(() =>
+      Schema.decodeUnknownSync(json)({ ...shows, class: "credential", id: "x", step: true }),
+    ).toThrow(/Expected view data on a display, form or task block only/)
+    expect(() => Schema.decodeUnknownSync(json)({ ...shows, viewDataDoes: true })).toThrow(
+      /at \["viewDataDoes"\]/,
     )
   })
 

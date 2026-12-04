@@ -630,13 +630,13 @@ export interface TaskReads {
  */
 export interface InstructionView {
   /**
-   * Whether the window draws the block's preview (`ShownView.preview`)
-   * above the instruction, as the frame does in instruction mode. It is
-   * true exactly when the engine renders that preview: the session is
-   * trusted, and the block declares `preview` and has no configuration
-   * errors (which a block with an instruction never has).
+   * Whether the window draws the task's own view, with its view data
+   * (`ViewData`), above the instruction, as the frame does in instruction
+   * mode. It is true exactly when the engine reads that view data: the
+   * session is trusted, and the block declares `viewData` and has no
+   * configuration errors (which a block with an instruction never has).
    */
-  readonly previewed: boolean
+  readonly viewDrawn: boolean
 }
 
 /**
@@ -909,37 +909,87 @@ export const endWithExitCode = (exitCode: number): Stream.Stream<TaskEvent<never
 // written, so the tree has one shape with the value and without.
 
 // ---------------------------------------------------------------------------
-// Previews
+// View data
 // ---------------------------------------------------------------------------
 
 /**
- * A file a display or task block shows rendered before any run, as
- * TemplateInline shows the file it writes: `template`, a Go template as
- * boilerplate renders it, under the name `file`, each as its props give it.
- * The block only names them; the engine renders, and sends the result with
- * what the block shows:
- *
- * - only in a trusted session: a render runs the template's own code,
- *   though it writes no file, starts no process and runs no shell;
- * - with the values the block reads (`{{ .inputs }}`, from the forms it
- *   reads, in the order a run reads them) and the outputs `template`
- *   names, each as data, never as a template, a sensitive one as
- *   `<redacted>`;
- * - waiting, not rendered, while a field `file` or `template` reads is
- *   empty or an output either reads is not published;
- * - again when one of those changes, at most four times a second, and a
- *   newer render stops one still going;
- * - with `file` filled as the text a block shows is (Filling, above);
- * - within bounds: a template over 256 KB is not rendered, a text over
- *   256 KB is cut where it says so, and a render that takes over two
- *   seconds is stopped, as one that took too long.
- *
- * What a preview reads holds up nothing but the preview: a display block's
- * reads hold nothing, and a task's are its props' reads anyway.
+ * What a read of a block's view data gets (`ViewData.read`): what the block
+ * reads, each value as every client may see it, and where it may look. The
+ * read's result goes to every client, so it gets no secret.
  */
-export interface Preview {
-  readonly file: string
-  readonly template: string
+export interface ViewInput {
+  /**
+   * The values of the forms the block reads, by field name, as a run's
+   * (`TaskReads.values`): its `inputsId` forms' in order, then its own
+   * form's, a later one winning. A sensitive value is `<redacted>`, empty
+   * when empty, as the text a block shows is (Filling, above). A field
+   * that holds no value is left out.
+   */
+  readonly values: ReadonlyMap<string, FieldValue>
+  /**
+   * The outputs its `templates` read, by block then key, as each block
+   * last published them, a sensitive one `<redacted>`. Only those: a read
+   * whose templates read none gets none.
+   */
+  readonly outputs: ReadonlyMap<BlockId, ReadonlyMap<string, string>>
+  /** The session's folders, as a run's (`TaskInput.roots`). */
+  readonly roots: Roots
+  /**
+   * The repository a reference of the block's names with the `repository`
+   * capability, once that block made it: None before then, and for a
+   * block with no such reference.
+   */
+  readonly repository: Option.Option<RepositoryRef>
+}
+
+/**
+ * Data a display, form or task block reads for its view that only a read
+ * of the machine gives, not its props or values: the folders DirPicker's
+ * dropdowns pick from, or the file TemplateInline shows rendered. The
+ * engine reads it with `read` and sends the latest result with what the
+ * block shows (the protocol's `ShownView.viewData`, and for a block with
+ * an id `BlockView.viewData`):
+ *
+ * - only in a trusted session, with the block's services, as a task's run
+ *   gets them: a read may run code the runbook holds, as a template's,
+ *   though it writes nothing;
+ * - waiting, not read, while a field its `templates` read is empty, or a
+ *   block whose outputs they read is not done;
+ * - again when what it gets (`ViewInput`) or its props change, at most
+ *   four times a second (the protocol's `LIMITS.viewDataEveryMillis`). A
+ *   newer read stops one still going, and the engine takes a result only
+ *   from the read it started last: one from older values is dropped;
+ * - within bounds: a read that takes over `LIMITS.viewDataTimeLimitMillis`
+ *   is stopped, and the engine keeps no result over
+ *   `LIMITS.maxViewDataChars` characters as JSON, none `schema` cannot
+ *   encode, and none whose encoding is not JSON after all. A block bounds
+ *   its own work tighter where it can, as a listing's size or a render's
+ *   time, and says so in its data.
+ *
+ * A reset of the block drops its view data, and the engine reads it
+ * again. A reload keeps what the block's last read gave, by its id, until
+ * the read after it ends. What a read reads holds up nothing but the read.
+ * Every client is sent its result, as a run's findings are, so it holds no
+ * secret. Not saved: a resumed session reads it again.
+ */
+export interface ViewData<P, V, R> {
+  /** The schema of what `read` gives: JSON, which its view decodes. */
+  readonly schema: Schema.Codec<V, Schema.Json>
+  /**
+   * What a read may do, in the trust prompt's words after "may", such as
+   * "list the folders in its root folder": the prompt lists it beside the
+   * block's machine effects, as trusting the session lets the engine read.
+   */
+  readonly does: string
+  /**
+   * The texts whose `{{ }}` references a read reads, as written, such as
+   * a template it renders: it waits while one reads an empty field or an
+   * output not published, and gets those outputs (`ViewInput.outputs`).
+   * Its props' alone, so callable before trust. Absent: none.
+   */
+  readonly templates?: (p: P) => ReadonlyArray<string>
+  /** Reads it, with the block's services, in a trusted session only. */
+  readonly read: (p: P, input: ViewInput) => Effect.Effect<V, never, R>
 }
 
 // ---------------------------------------------------------------------------
@@ -952,33 +1002,33 @@ export interface Preview {
  * It has no status, so nothing it reads is waited for: a reference with no
  * value yet shows as written until it has one.
  */
-export type DisplayBlock<P> = DisplayBase<P> & DisplayPreview<P>
+export type DisplayBlock<P, V = never, R = never> = DisplayBase<P> & DisplayViewData<P, V, R>
 
 /**
- * A display block's preview and the props it keeps as written. One that
- * previews names those props, `[]` if none: a prop that holds the template
- * it renders, filled first, would be half rendered, so the choice is the
- * block's to make, not a default's. A prop kept as written is not one of
- * its `markdown`, which are drawn filled (`registryProblems`).
+ * A display block's view data and the props it keeps as written. One with
+ * view data names those props, `[]` if none: a prop that holds a template
+ * its read renders, filled first, would be half rendered, so the choice is
+ * the block's to make, not a default's. A prop kept as written is not one
+ * of its `markdown`, which are drawn filled (`registryProblems`).
  */
-type DisplayPreview<P> =
+type DisplayViewData<P, V, R> =
   | {
-      readonly preview?: never
+      readonly viewData?: never
       /** The props the engine sends its view as written, never filled, each a string prop. Absent: none. */
       readonly asWritten?: ReadonlyArray<StringPropOf<P>>
     }
   | {
-      /** The file it shows rendered (`Preview`). Its props' alone, so callable before trust. */
-      readonly preview: (p: P) => Preview
+      /** What it reads for its view (`ViewData`). */
+      readonly viewData: ViewData<P, V, R>
       /**
        * The props the engine sends its view as written, never filled, each a
-       * string prop: a template the block renders itself, which a fill would
-       * half render, before trust too.
+       * string prop: a template its read renders, which a fill would half
+       * render, before trust too.
        */
       readonly asWritten: ReadonlyArray<StringPropOf<P>>
     }
 
-/** All a display block declares but its preview (`DisplayBlock`). */
+/** All a display block declares but its view data (`DisplayBlock`). */
 interface DisplayBase<P> extends Omit<BlockBase<P>, "references"> {
   readonly class: "display"
   /**
@@ -1113,9 +1163,15 @@ type CosmeticProps<P> = ReadonlyArray<StringPropOf<P>>
  * elsewhere, such as an Iframe page's, still goes in a field: a client sets
  * it with `SetValues` on the page's behalf.
  */
-export interface FormBlock<P, S extends keyof P & string = never> extends BlockBase<P> {
+export interface FormBlock<
+  P,
+  S extends keyof P & string = never,
+  V = never,
+  R = never,
+> extends BlockBase<P> {
   readonly class: "form"
   readonly provides: readonly ["values"]
+  /** None: a read of its view data (`viewData`) is no machine effect, as it changes nothing. */
   readonly effects: readonly []
   readonly outputs: (p: P) => FormOutputDecls
   /**
@@ -1126,37 +1182,10 @@ export interface FormBlock<P, S extends keyof P & string = never> extends BlockB
   readonly fields: (p: P, files: RunbookTexts) => Effect.Effect<FormSpec, PropErrors>
   readonly shown?: ShownProps<P, S>
   readonly cosmetic?: CosmeticProps<P>
-  /**
-   * The folders its view picks one from (`FolderPicker`): its props' alone,
-   * so callable before trust, though the engine lists them only after.
-   */
-  readonly folders?: (p: P) => FolderPicker
+  /** What it reads for its view (`ViewData`), as the folders DirPicker's dropdowns pick from. Absent: none. */
+  readonly viewData?: ViewData<P, V, R>
   /** As a display block's: whether its view is sent the values of the forms its `inputsId` names. */
   readonly viewValues?: (p: P) => boolean
-}
-
-/**
- * The folders a form's view picks its path from, as DirPicker's dropdowns
- * do: the folders in `root`, then those in the folder its field's path
- * names in it, and so on down the path. The engine lists them into the
- * view (`BlockView.folders`), and the view sets the field.
- *
- * Listing is a read, so it is no `MachineEffect`: a form still declares
- * none, and the trust prompt lists nothing for it. The engine lists only in
- * a trusted session, as it runs a task only then, and only inside `root`'s
- * root folder: a level whose real path leaves it, through a symbolic link,
- * is refused, not listed. It lists no folder whose name starts with `.`,
- * bounds the folders it sends of each level and how many levels deep it
- * goes, and drops a listing for a path the field no longer holds. A
- * sensitive field's path is never listed, as its levels would tell it.
- */
-export interface FolderPicker {
-  /** The folder the levels start in. A `repository` root is the repository the form waits for. */
-  readonly root: RootedPath
-  /** The field whose value, a path relative to `root` with `/` between folders, the levels follow. */
-  readonly field: string
-  /** How many levels at most, `root`'s the first. Undefined: as deep as the engine lists. */
-  readonly depth: number | undefined
 }
 
 /** The capabilities a task may add to `run`. */
@@ -1165,11 +1194,12 @@ export type TaskCapability = Exclude<Capability, "run" | "git-credential">
 /**
  * Runs on a click and gives outputs, files, and a pass or fail. May carry a
  * form for its own parameters. `F` is what its runs find for its view
- * (`findings`), and `C` the choices its question offers (`question`): any
- * string for a task that asks none, whose runs are always told None. Not
- * never: the registry's `TaskBlock<any, ...>` (`AnyBlock`) takes a run of
- * an `Option<string>` answer but not one of `Option<never>`, as `any` is
- * no `never`.
+ * (`findings`), `C` the choices its question offers (`question`), and `V`
+ * what it reads for its view (`viewData`). `C` is any string for a task
+ * that asks none, whose runs are always told None. Not never: the
+ * registry's `TaskBlock<any, ...>` (`AnyBlock`) takes a run of an
+ * `Option<string>` answer but not one of `Option<never>`, as `any` is no
+ * `never`.
  */
 export interface TaskBlock<
   P,
@@ -1179,6 +1209,7 @@ export interface TaskBlock<
   S extends keyof P & string = never,
   F = never,
   C extends string = string,
+  V = never,
 > extends BlockBase<P> {
   readonly class: "task"
   readonly provides: readonly ["run", ...ReadonlyArray<TaskCapability>]
@@ -1343,8 +1374,11 @@ export interface TaskBlock<
   /** Which of the props it shows are its messages (`TaskMessages`). Absent: none, so the window says its own words. */
   readonly messages?: TaskMessagesOf<P, NoInfer<S>>
   readonly cosmetic?: CosmeticProps<P>
-  /** As a display block's: the file it shows rendered before a run (`Preview`). Absent: none. */
-  readonly preview?: (p: P) => Preview
+  /**
+   * As a display block's: what it reads for its view (`ViewData`), as the
+   * file TemplateInline shows rendered before a run. Absent: none.
+   */
+  readonly viewData?: ViewData<P, V, R>
 }
 
 /** The settings, pins and sources a credential block's props turn into. The provider answers it. */
@@ -1523,14 +1557,16 @@ interface AskedServices {
 }
 
 /**
- * A block of each class, asking for `AskedServices`, and naming paths; and
- * a task's question, whose `ask` is a block's function too.
+ * A block of each class, asking for `AskedServices`, and naming paths; a
+ * task's question, whose `ask` is a block's function too; and view data,
+ * whose `templates` and `read` are too.
  */
 type EachClass =
   | DisplayBlock<unknown>
   | FormBlock<unknown>
   | TaskBlock<unknown, string, AskedServices, string>
   | TaskQuestion<unknown, string, string, AskedServices>
+  | ViewData<unknown, unknown, AskedServices>
   | CredentialBlock<unknown>
 
 /** Whether `A` is a function. `never`, which extends every type, is not one. */
@@ -1590,10 +1626,10 @@ export const BEFORE_TRUST = {
   staysDone: true,
   checkResumed: false,
   ask: false,
-  folders: true,
+  templates: true,
+  read: false,
   viewValues: true,
   showWhen: true,
-  preview: true,
   instruction: true,
   request: true,
   gitCredential: true,
@@ -1617,10 +1653,12 @@ export const BEFORE_TRUST = {
  * a block's props, output keys and services from the literal, and checks the
  * literal against its class.
  */
-export const defineDisplay = <P>(block: DisplayBlock<P>): DisplayBlock<P> => block
-export const defineForm = <P, S extends keyof P & string = never>(
-  block: FormBlock<P, S>,
-): FormBlock<P, S> => block
+export const defineDisplay = <P, V = never, R = never>(
+  block: DisplayBlock<P, V, R>,
+): DisplayBlock<P, V, R> => block
+export const defineForm = <P, S extends keyof P & string = never, V = never, R = never>(
+  block: FormBlock<P, S, V, R>,
+): FormBlock<P, S, V, R> => block
 export const defineTask = <
   P,
   K extends string,
@@ -1629,9 +1667,10 @@ export const defineTask = <
   S extends keyof P & string = never,
   F = never,
   C extends string = string,
+  V = never,
 >(
-  block: TaskBlock<P, K, R, N, S, F, C>,
-): TaskBlock<P, K, R, N, S, F, C> => block
+  block: TaskBlock<P, K, R, N, S, F, C, V>,
+): TaskBlock<P, K, R, N, S, F, C, V> => block
 export const defineCredential = <P>(block: CredentialBlock<P>): CredentialBlock<P> => block
 
 /**

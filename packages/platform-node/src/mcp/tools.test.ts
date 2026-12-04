@@ -687,6 +687,30 @@ describe("the MCP tools", () => {
     )
   })
 
+  it("says, through each tool's schema, what a block reads for its view: get_block's `viewData`, and get_session's `shown`", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const schemaOf = (name: string) =>
+        JSON.stringify(tools.find((tool) => tool.name === name)?.outputSchema)
+      for (const name of ["get_block", "get_session"]) {
+        const schema = schemaOf(name)
+        expect(schema).toContain('"viewData"')
+        for (const state of [
+          "Waiting",
+          "Reading",
+          "Read",
+          "TooLarge",
+          "Unencodable",
+          "TookTooLong",
+        ])
+          expect(schema).toContain(`"${state}"`)
+        // A form's folders and a block's preview are view data now, with no key of their own.
+        expect(schema).not.toContain('"folders"')
+        expect(schema).not.toContain('"preview"')
+      }
+    })
+  })
+
   it("shows an agent a level that takes a typed target, in get_block and act_on_block's description, and takes only an id it lists from it", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const { tools } = await mcp.listTools()

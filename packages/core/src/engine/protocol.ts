@@ -226,20 +226,23 @@ export const LIMITS = {
    */
   maxScriptChars: 1_048_576,
   /**
-   * The levels a form's folders go (`BlockView.folders`), the root's the
-   * first, when its block sets no fewer: today's DirPicker walks a saved
-   * path this deep.
+   * The characters of a block's view data as JSON (`ViewDataView`'s
+   * `Read`): twice a 256 KB text, as JSON's escapes of quotes and line
+   * breaks may double one. The engine keeps none over it (`TooLarge`).
    */
-  maxFolderLevels: 32,
-  /** The folders one level sends, the first in its order: `FolderLevel.truncated` says it held more. */
-  maxFoldersPerLevel: 1_000,
+  maxViewDataChars: 524_288,
   /**
-   * The characters of a preview's template, and of its text (`PreviewView`):
-   * 256 KB, counted in characters as the protocol's other bounds are. A
-   * longer template is not rendered; a longer text is cut, saying so.
+   * How long one read of a block's view data may take, from its start to
+   * its result: one that takes longer is stopped (`TookTooLong`). A block
+   * bounds its own work tighter where it can.
    */
-  maxPreviewChars: 262_144,
-  /** How long one preview's render may take: one that takes longer is stopped. */
+  viewDataTimeLimitMillis: 10_000,
+  /** The least time between the starts of two reads of one block's view data: four a second at most. */
+  viewDataEveryMillis: 250,
+  /**
+   * How long one render of a template that a block shows may take, a
+   * preview's or a field's value's: one that takes longer is stopped.
+   */
   previewTimeLimitMillis: 2_000,
   /**
    * The most a SetValues or a RunBlock waits for the renders of the
@@ -249,8 +252,6 @@ export const LIMITS = {
    * meanwhile hold it no longer.
    */
   maxRenderWaitMillis: 4_000,
-  /** The least time between two renders of one block's preview: four a second at most. */
-  previewEveryMillis: 250,
   /**
    * The invisible characters a script of a task's next run lists
    * (`NextRunScript.invisible`): the first in the script. `invisibleCut`
@@ -926,53 +927,62 @@ export const FilesOnDisk = Schema.Struct({
 )
 export type FilesOnDisk = typeof FilesOnDisk.Type
 
-/**
- * One level of a form's folders (`FormBlock.folders` in the block
- * contract): the folders in the root, or in the folder the field's path
- * names below the level before.
- */
-export const FolderLevel = Schema.Union([
-  Schema.TaggedStruct("Listed", {
-    /**
-     * Each folder's name, sorted by UTF-16 code unit as today's app sorts
-     * them, none whose name starts with `.`, and no symbolic link. At most
-     * `LIMITS.maxFoldersPerLevel`, the first in that order.
-     */
-    folders: Schema.Array(Schema.String).check(Schema.isMaxLength(LIMITS.maxFoldersPerLevel)),
-    /** Present when the folder held more than `folders` lists. */
-    truncated: Schema.optionalKey(Schema.Literal(true)),
-  }),
-  /** The folder could not be listed: it is not there, or not readable. */
-  Schema.TaggedStruct("Unreadable", { message: Schema.String }),
-  /** The folder's real path leaves the root's folder, through a symbolic link: it is not listed. */
-  Schema.TaggedStruct("Outside", { message: Schema.String }),
-])
-export type FolderLevel = typeof FolderLevel.Type
+/** A block's view data's JSON: at most `LIMITS.maxViewDataChars` characters. */
+const ViewDataJson = Schema.Json.check(
+  Schema.makeFilter((data: Schema.Json) =>
+    JSON.stringify(data).length <= LIMITS.maxViewDataChars
+      ? undefined
+      : `Expected view data of at most ${LIMITS.maxViewDataChars} characters as JSON.`,
+  ),
+)
 
 /**
- * A form's folders, listed for the path its field held (`path`): the root's
- * level, then one for each folder the path names that the level before
- * lists, as far as the block's depth and `LIMITS.maxFolderLevels` allow. A
- * folder with no folders in it adds no level below the root, and a level
- * not `Listed` is the last. The engine lists them again each time the
- * field changes, and drops a listing for a path it no longer holds.
+ * What a display, form or task block reads for its view (`ViewData` in the
+ * block contract), as the engine has it now: only in a trusted session, for
+ * a block that declares it and has no configuration errors. A reset of the
+ * block drops it, and the engine reads it again; a reload keeps it, by the
+ * block's id, until the read after it ends. Not saved. Every client is sent
+ * it, so it holds no sensitive value. `ShownChanged` says when it changes.
  */
-export const FolderView = Schema.Struct({
-  path: Schema.String,
-  levels: Schema.NonEmptyArray(FolderLevel).check(Schema.isMaxLength(LIMITS.maxFolderLevels)),
-})
-export type FolderView = typeof FolderView.Type
+export const ViewDataView = Schema.Union([
+  /**
+   * A field its templates read is empty, or a block whose outputs they read
+   * is not done: it is read once none is.
+   */
+  Schema.TaggedStruct("Waiting", { by: Schema.NonEmptyArray(Blocker) }),
+  /**
+   * Its first read since the session was trusted, the block was reset, or
+   * it last waited, is under way. A later read keeps what the one before
+   * it gave until it ends.
+   */
+  Schema.TaggedStruct("Reading", {}),
+  /**
+   * What its latest read gave, encoded with its block's schema, which its
+   * view decodes: JSON of at most `LIMITS.maxViewDataChars` characters.
+   */
+  Schema.TaggedStruct("Read", { data: ViewDataJson }),
+  /** Its latest read gave more than `LIMITS.maxViewDataChars` characters of JSON, which the engine did not keep. */
+  Schema.TaggedStruct("TooLarge", {}),
+  /**
+   * Its latest read gave what its block's schema cannot encode as JSON, a
+   * fault in the block, which the engine did not keep.
+   */
+  Schema.TaggedStruct("Unencodable", {}),
+  /** Its latest read took over `LIMITS.viewDataTimeLimitMillis`, and was stopped. */
+  Schema.TaggedStruct("TookTooLong", {}),
+])
+export type ViewDataView = typeof ViewDataView.Type
 
 /**
  * What a block of each class may carry beside what every block does: a
  * page (`DocumentBlock.page`), a place in a task as its own form
- * (`nestedIn`), previews, `finishesSession`, `messages` and labels
- * (`BlockView.labels`). A block that carries more is refused.
+ * (`nestedIn`), view data (`viewDataDoes`), `finishesSession`, `messages`
+ * and labels (`BlockView.labels`). A block that carries more is refused.
  */
 function carriedBy(blockClass: BlockClass): {
   readonly page: boolean
   readonly nested: boolean
-  readonly previews: boolean
+  readonly viewData: boolean
   readonly finishesSession: boolean
   readonly messages: boolean
   readonly labels: boolean
@@ -980,18 +990,18 @@ function carriedBy(blockClass: BlockClass): {
   const none = {
     page: false,
     nested: false,
-    previews: false,
+    viewData: false,
     finishesSession: false,
     messages: false,
     labels: false,
   }
   switch (blockClass) {
     case "display":
-      return { ...none, page: true, previews: true }
+      return { ...none, page: true, viewData: true }
     case "form":
-      return { ...none, nested: true }
+      return { ...none, nested: true, viewData: true }
     case "task":
-      return { ...none, previews: true, finishesSession: true, messages: true, labels: true }
+      return { ...none, viewData: true, finishesSession: true, messages: true, labels: true }
     case "credential":
       return none
   }
@@ -1088,11 +1098,11 @@ export const BlockView = Schema.Struct({
    */
   filesOnDisk: Schema.optionalKey(FilesOnDisk),
   /**
-   * A form's folders to pick its path from (`FolderView`), once the
-   * session is trusted and its root is there: the repository it waits
-   * for, once that is done. Absent until the first listing comes.
+   * What the block reads for its view (`ViewDataView`), as
+   * `ShownView.viewData` has it: here for an agent, whose get_block shows
+   * it. Absent as there.
    */
-  folders: Schema.optionalKey(FolderView),
+  viewData: Schema.optionalKey(ViewDataView),
   /**
    * The warnings under the block's description, oldest first, at most
    * `LIMITS.maxNotices` (`Notice` in the block contract). The engine posts
@@ -1109,10 +1119,17 @@ export const BlockView = Schema.Struct({
     Schema.NonEmptyArray(Notice).check(Schema.isMaxLength(LIMITS.maxNotices)),
   ),
 }).check(
-  Schema.makeFilter((view: { readonly class: BlockClass; readonly labels?: TaskLabels }) =>
-    view.labels !== undefined && !carriedBy(view.class).labels
-      ? "Expected labels on a task only."
-      : undefined,
+  Schema.makeFilter(
+    (view: {
+      readonly class: BlockClass
+      readonly labels?: TaskLabels
+      readonly viewData?: ViewDataView
+    }) =>
+      view.labels !== undefined && !carriedBy(view.class).labels
+        ? "Expected labels on a task only."
+        : view.viewData !== undefined && !carriedBy(view.class).viewData
+          ? "Expected view data on a display, form or task block only."
+          : undefined,
   ),
 )
 export type BlockView = typeof BlockView.Type
@@ -1134,37 +1151,6 @@ export type BlockView = typeof BlockView.Type
  */
 export const MarkdownTrees = Schema.Record(Schema.String, TreeNode)
 export type MarkdownTrees = typeof MarkdownTrees.Type
-
-const PreviewText = Schema.String.check(Schema.isMaxLength(LIMITS.maxPreviewChars))
-
-/**
- * The file a display or task block shows rendered before a run (`preview`
- * in the block contract), as the engine last rendered it. `file` is its
- * name, filled as the text a block shows is. A sensitive value in either
- * is `<redacted>`.
- */
-export const PreviewView = Schema.Union([
-  /** A field it reads is empty, or a block whose outputs it reads is not done: it renders once none is. */
-  Schema.TaggedStruct("Waiting", { file: Schema.String, by: Schema.Array(Blocker) }),
-  /** Its first render since it last waited, or since the session was trusted, is under way. */
-  Schema.TaggedStruct("Rendering", { file: Schema.String }),
-  /**
-   * The text. One over `LIMITS.maxPreviewChars` is cut there, and `cut`
-   * says how many characters it left out.
-   */
-  Schema.TaggedStruct("Rendered", {
-    file: Schema.String,
-    text: PreviewText,
-    cut: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-  }),
-  /** The template could not be rendered: boilerplate's message, which holds no sensitive value. */
-  Schema.TaggedStruct("Failed", { file: Schema.String, message: PreviewText }),
-  /** The render took over `LIMITS.previewTimeLimitMillis`, and was stopped. */
-  Schema.TaggedStruct("TookTooLong", { file: Schema.String }),
-  /** The template is over `LIMITS.maxPreviewChars`, so it is not rendered. */
-  Schema.TaggedStruct("TooLarge", { file: Schema.String }),
-])
-export type PreviewView = typeof PreviewView.Type
 
 /**
  * Where an invisible character is in a text (`INVISIBLE_CHARACTER`, the
@@ -1410,8 +1396,8 @@ export type NextRun = typeof NextRun.Type
  * (`ShownProps` in the block contract), or one whose view is sent its
  * forms' values (`values`), or one that has a show condition or is
  * written inside a block that has one (`hidden`), or, in a trusted
- * session, one that previews a file (`preview`), or a task that runs a
- * script (`nextRun`). Any other block shows them as `DocumentBlock` has
+ * session, one whose view data the engine reads (`viewData`), or a task
+ * that runs a script (`nextRun`). Any other block shows them as `DocumentBlock` has
  * them, which never changes while the document doesn't.
  */
 export const ShownView = Schema.Struct({
@@ -1456,11 +1442,11 @@ export const ShownView = Schema.Struct({
    */
   hidden: Schema.optionalKey(Schema.Literal(true)),
   /**
-   * The file the block previews (`PreviewView`), for a block that declares
-   * `preview`, without configuration errors, in a trusted session: before
-   * trust a render could run the template's code, so there is none.
+   * What the block reads for its view (`ViewDataView`), for a block that
+   * declares it, without configuration errors, in a trusted session: before
+   * trust a read could run the runbook's code, so there is none.
    */
-  preview: Schema.optionalKey(PreviewView),
+  viewData: Schema.optionalKey(ViewDataView),
   /**
    * What the task's next run would run (`NextRun`), for a task whose props
    * give it a script, trusted or not. A sensitive value in its `env` is
@@ -1747,13 +1733,14 @@ export const DocumentBlock = Schema.Union([
      */
     messages: Schema.optionalKey(TaskMessages),
     /**
-     * For a display or task block that declares `preview`, for an alias its
-     * block's: it shows a file rendered (`ShownView.preview`), which the
-     * engine renders only in a trusted session. So the block waits for
-     * trust, a display one too, and the trust prompt asks for it. Absent
-     * for every other block.
+     * For a display, form or task block that declares view data, for an
+     * alias its block's: what a read of it may do, in the trust prompt's
+     * words after "may" (`ViewData.does` in the block contract). The engine
+     * reads it only in a trusted session (`ShownView.viewData`), so the
+     * block waits for trust, a display one too, and the trust prompt lists
+     * it. Absent for every other block.
      */
-    previews: Schema.optionalKey(Schema.Literal(true)),
+    viewDataDoes: Schema.optionalKey(Schema.String),
     /**
      * The block's own props, encoded with its own schema after alias locks:
      * what the author wrote. Sent whole for a display block, and for a task
@@ -1796,7 +1783,7 @@ export const DocumentBlock = Schema.Union([
         readonly markdown?: MarkdownTrees
         readonly finishesSession?: true
         readonly messages?: TaskMessages
-        readonly previews?: true
+        readonly viewDataDoes?: string
         readonly page?: Page
       }) =>
         block.nestedIn !== undefined && (!carriedBy(block.class).nested || block.step)
@@ -1807,8 +1794,8 @@ export const DocumentBlock = Schema.Union([
               ? "Expected finishesSession on a task only."
               : block.messages !== undefined && !carriedBy(block.class).messages
                 ? "Expected messages on a task only."
-                : block.previews !== undefined && !carriedBy(block.class).previews
-                  ? "Expected previews on a display or task block only."
+                : block.viewDataDoes !== undefined && !carriedBy(block.class).viewData
+                  ? "Expected view data on a display, form or task block only."
                   : pageOnDisplay(block),
     ),
   ),
@@ -2532,12 +2519,6 @@ export const EngineEvent = Schema.Union([
   Schema.TaggedStruct("FilesChanged", { block: BlockId, files: Schema.Array(FileChange) }),
   /** The block's `filesOnDisk` changed, came or went: its view has it. */
   Schema.TaggedStruct("FilesOnDiskChanged", { block: BlockId }),
-  /**
-   * A form's folders were listed again, or went, as its root did: its view
-   * has them (`BlockView.folders`). The event names the block only, as the
-   * log keeps its events by count, not size, and a listing can be large.
-   */
-  Schema.TaggedStruct("FoldersChanged", { block: BlockId }),
   /**
    * The block's notices changed (`BlockView.notices`): one was posted, or
    * they went. Its view has them. A reload that starts the block over
