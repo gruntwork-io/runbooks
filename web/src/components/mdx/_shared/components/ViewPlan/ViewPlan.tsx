@@ -1,5 +1,5 @@
 import { ChevronRight, FileDiff } from "lucide-react"
-import { useRef, useState } from "react"
+import { useId, useRef, useState } from "react"
 import type { LogEntry } from "@/hooks/useApiExec"
 import { shownText } from "@/lib/logs"
 import type { PlanCounts, PlanSummary, PlanUnit } from "@/lib/planSummary"
@@ -64,6 +64,7 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
   const [chosen, setChosen] = useState<string | null | undefined>(undefined)
   const [showQuiet, setShowQuiet] = useState(false)
   const rows = useRef(new Map<string, HTMLButtonElement>())
+  const detailIds = useId()
   if (!plan) return null
 
   const units = plan.units
@@ -72,6 +73,7 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
   const quiet = units.filter(isQuiet)
   const loud = units.filter((u) => !isQuiet(u))
   const scale = Math.max(1, ...units.map((u) => barTotal(u.counts)))
+  const hasBars = units.some((u) => barTotal(u.counts) > 0)
   const hasUnit = (name: string) => units.some((u) => u.name === name)
 
   /** Open a unit, showing it if it's folded away, and move to its row. */
@@ -98,6 +100,10 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
           ? "Nothing changes"
           : unplannedNote(unit)
     const crumb = unitCrumb(unit.name)
+    const label = [`${unit.name}: ${result.text}`, ...phrases.map((p) => p.text)].join(", ")
+    // A unit that didn't plan says why in place of its counts, so the label does too.
+    const didntPlan = !counted && result.kind !== "planned" && result.kind !== "unchanged"
+    const detailId = `${detailIds}-${units.indexOf(unit)}`
     return (
       <div key={unit.name} className="border-border not-first:border-t">
         <button
@@ -107,7 +113,8 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
             else rows.current.delete(unit.name)
           }}
           aria-expanded={isOpen}
-          aria-label={[`${unit.name}: ${result.text}`, ...phrases.map((p) => p.text)].join(", ")}
+          aria-controls={isOpen ? detailId : undefined}
+          aria-label={didntPlan ? `${label}. ${note}` : label}
           onClick={() => setChosen(isOpen ? null : unit.name)}
           className={cn(
             ROW_GRID,
@@ -148,7 +155,7 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
           )}
         </button>
         {isOpen && (
-          <div className="bg-panel-selected px-2 pb-2.5">
+          <div id={detailId} className="bg-panel-selected px-2 pb-2.5">
             <UnitDetail
               key={unit.name}
               unit={unit}
@@ -196,32 +203,53 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
 
       {open && (
         <div className="@container flex flex-col gap-3 rounded-b-sm border-t border-border bg-panel p-3">
-          {units.length > 1 && (
-            <div
-              role="group"
-              aria-label="Units by result"
-              className="flex flex-wrap items-center gap-x-1.5 gap-y-1"
-            >
-              {RESULT_CHIPS.map(({ kind, label }) => {
-                const ofKind = units.filter((u) => unitResult(u).kind === kind)
-                if (ofKind.length === 0) return null
-                return (
-                  <button
-                    key={kind}
-                    type="button"
-                    aria-expanded={kind === "unchanged" ? showQuiet : undefined}
-                    onClick={() =>
-                      kind === "unchanged" ? setShowQuiet(!showQuiet) : goToUnit(ofKind[0]!.name)
-                    }
-                    className="inline-flex h-[26px] cursor-pointer items-center gap-1.5 rounded-full border border-border px-2 text-xs text-foreground hover:bg-foreground/5"
-                  >
-                    <ResultIcon kind={kind} />
-                    {ofKind.length} {label}
-                  </button>
-                )
-              })}
-            </div>
-          )}
+          {/* The result chips, and the bars' legend where the bars show. */}
+          <div
+            className={cn(
+              "flex flex-wrap items-center gap-x-4 gap-y-2",
+              units.length === 1 && (hasBars ? "hidden @2xl:flex" : "hidden"),
+            )}
+          >
+            {units.length > 1 && (
+              <div
+                role="group"
+                aria-label="Units by result"
+                className="flex flex-wrap items-center gap-x-1.5 gap-y-1"
+              >
+                {RESULT_CHIPS.map(({ kind, label }) => {
+                  const ofKind = units.filter((u) => unitResult(u).kind === kind)
+                  if (ofKind.length === 0) return null
+                  return (
+                    <button
+                      key={kind}
+                      type="button"
+                      aria-expanded={kind === "unchanged" ? showQuiet : undefined}
+                      onClick={() =>
+                        kind === "unchanged" ? setShowQuiet(!showQuiet) : goToUnit(ofKind[0]!.name)
+                      }
+                      className="inline-flex h-[26px] cursor-pointer items-center gap-1.5 rounded-full border border-border px-2 text-xs text-foreground hover:bg-foreground/5"
+                    >
+                      <ResultIcon kind={kind} />
+                      {ofKind.length} {label}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+            {hasBars && (
+              <div
+                aria-hidden
+                className="ml-auto hidden flex-wrap gap-x-3.5 gap-y-1 px-0.5 text-xs text-foreground @2xl:flex"
+              >
+                {COUNT_COLUMNS.map(({ key, label }) => (
+                  <span key={key} className="inline-flex items-center gap-1.5">
+                    <i className={cn("inline-block h-2 w-3.5 rounded-[1px]", BAR_SEGMENT[key])} />
+                    {label}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
 
           <section aria-label="Units" className="overflow-hidden rounded-sm border border-border">
             <div
@@ -268,18 +296,6 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
             )}
             {showQuiet && quiet.map(unitRow)}
           </section>
-
-          <div
-            aria-hidden
-            className="hidden flex-wrap gap-x-3.5 gap-y-1 px-0.5 text-xs text-foreground @2xl:flex"
-          >
-            {COUNT_COLUMNS.map(({ key, label }) => (
-              <span key={key} className="inline-flex items-center gap-1.5">
-                <i className={cn("inline-block h-2 w-3.5 rounded-[1px]", BAR_SEGMENT[key])} />
-                {label}
-              </span>
-            ))}
-          </div>
         </div>
       )}
     </div>
