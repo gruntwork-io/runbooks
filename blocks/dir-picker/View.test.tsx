@@ -127,6 +127,28 @@ describe("DirPicker's view", () => {
     expect(drawn({}, PROD)).not.toContain("Only the first")
   })
 
+  it("says a level past what the read lists lists none of its folders, not its first 0, and its one first folder in the singular", () => {
+    const levelWith = (folders: ReadonlyArray<string>) =>
+      drawn(
+        { dirLabels: ["Environment", "Region"] },
+        {
+          path: "prod",
+          levels: [
+            { _tag: "Listed", folders: ["prod"] },
+            { _tag: "Listed", folders, truncated: true },
+          ],
+        },
+      )
+    const none = levelWith([])
+    expect(none).toContain(
+      "None of its folders are listed, as the dropdowns above list as many names as Runbooks lists: type a path for one.",
+    )
+    expect(none).not.toContain("Only the first")
+    expect(levelWith(["us-east-1"])).toContain(
+      "Only the first folder is listed: type a path for another.",
+    )
+  })
+
   it("captions the Path box with pathLabel and pathLabelDescription, the description's markdown where it has a tree", () => {
     const both = { pathLabel: "Target Path", pathLabelDescription: "Deploys **prod**" }
     expect(drawn(both, PROD)).toContain(

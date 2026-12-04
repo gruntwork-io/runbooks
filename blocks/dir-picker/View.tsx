@@ -213,6 +213,18 @@ export function DirPickerView({
   )
 }
 
+/**
+ * What a level that holds more than it lists says under its dropdown: how
+ * many it lists, or, for a level below names that took all the read lists,
+ * that it lists none.
+ */
+const truncatedNote = (listed: number): string =>
+  listed === 0
+    ? "None of its folders are listed, as the dropdowns above list as many names as Runbooks lists: type a path for one."
+    : listed === 1
+      ? "Only the first folder is listed: type a path for another."
+      : `Only the first ${listed} folders are listed: type a path for another.`
+
 /** One level: its dropdown, with a note when it holds more than it lists, or why it could not be listed. */
 function LevelView({
   id,
@@ -256,7 +268,7 @@ function LevelView({
             </select>
             {level.truncated === true ? (
               <p className="m-0 text-sm text-muted-foreground">
-                {`Only the first ${level.folders.length} folders are listed: type a path for another.`}
+                {truncatedNote(level.folders.length)}
               </p>
             ) : null}
           </div>
