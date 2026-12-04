@@ -16,22 +16,24 @@
  * `custom`, never checked. A config with no `variables` is a form with no
  * fields, as a template's may be.
  */
-import { Array as Arr, Result, Schema } from "effect"
+import { Array as Arr, Option, Result, Schema } from "effect"
 import type { RunbookTexts } from "@runbooks/blocks-core/contract"
 import {
+  type ElementTypes,
   type Field,
   FieldType,
   FieldValue,
   type FormSpec,
+  LengthRule,
   MAX_VALUE_DEPTH,
+  type Options,
   type Validation,
   ValidationKind,
 } from "@runbooks/blocks-core/form"
 import { nearest } from "../../document/nearest.ts"
 import { nodeAt, parseYaml, yamlData } from "../../document/yamlData.ts"
-import { optionFields, optionItemsOf, parseOptionsReference } from "./options.ts"
+import { listedOptions, optionItemsOf, parseOptionsReference } from "./options.ts"
 import { parseShowWhen, showWhenProblems } from "./showWhen.ts"
-import { type UnusableArguments, unusableArguments } from "./validators.ts"
 
 /** What is wrong in a boilerplate config, and where in its data. */
 export interface ConfigProblem {
@@ -168,7 +170,7 @@ function fieldOf(
       ? optionsOf(raw["options"], of("options"), name, true, report)
       : type === "list"
         ? optionsOf(raw["x-options"], of("x-options"), name, false, report)
-        : {}
+        : undefined
   optionsPlaced(raw, type, name, of, report)
   const { validations, required } = validationsOf(
     raw["validations"],
@@ -177,30 +179,60 @@ function fieldOf(
     report,
   )
   const sensitive = flag("sensitive")
-  const schema = schemaOf(raw["x-schema"], of("x-schema"), name, report)
-  const label = text("x-schema-instance-label")
+  const schema =
+    type === "list" || type === "map"
+      ? schemaOf(raw["x-schema"], of("x-schema"), name, report)
+      : undefined
+  const label = type === "map" ? text("x-schema-instance-label") : undefined
+  schemaPlaced(raw, type, name, options !== undefined, of, report)
   const section = text("x-section")
   const locked = flag("x-locked")
   const hidden = flag("x-hidden")
   const showWhen = parseShowWhen(raw["x-show-when"])
   if (showWhen.problem !== undefined)
     report(of("x-show-when"), `on the field "${name}", ${showWhen.problem}`)
-  const field: Field = {
+  const common = {
     name,
-    type,
     description: description ?? "",
     ...value,
     required,
-    ...options,
     validations,
     sensitive,
-    ...(schema === undefined ? {} : { schema }),
-    ...(label === undefined || label === "" ? {} : { schemaInstanceLabel: label }),
     ...(section === undefined || section === "" ? {} : { section }),
     locked,
     hidden,
     ...(showWhen.showWhen === undefined ? {} : { showWhen: showWhen.showWhen }),
   }
+  const field = ((): Field => {
+    switch (type) {
+      case "string":
+      case "int":
+      case "float":
+      case "bool":
+        return { ...common, type }
+      case "enum":
+        // With no options, a problem is reported and the form is not made:
+        // the field stands in as text.
+        return options === undefined ? { ...common, type: "string" } : { ...common, type, options }
+      case "list":
+        return {
+          ...common,
+          type,
+          ...(options !== undefined
+            ? { items: { _tag: "Choices", options } }
+            : schema !== undefined
+              ? { items: { _tag: "Tuple", schema } }
+              : {}),
+        }
+      case "map":
+        return {
+          ...common,
+          type,
+          ...(schema === undefined ? {} : { schema }),
+          ...(label === undefined || label === "" ? {} : { schemaInstanceLabel: label }),
+        }
+    }
+  })()
   return { field, order }
 }
 
@@ -235,6 +267,38 @@ function optionsPlaced(
     )
 }
 
+/**
+ * An `x-schema` and its label only where they do something: the schema on
+ * a map, or on a list with no choices, which it makes a tuple; the label on
+ * a map, naming its entries. Each problem says which key to remove.
+ */
+function schemaPlaced(
+  raw: Raw,
+  type: FieldType,
+  name: string,
+  choices: boolean,
+  of: (key: string) => Path,
+  report: Report,
+): void {
+  if (!isAbsent(raw["x-schema"])) {
+    if (type === "list" && choices)
+      report(
+        of("x-schema"),
+        `\`x-schema\` does nothing on the list "${name}", which chooses its items from its \`x-options\`: remove \`x-schema\`, or remove \`x-options\` to make the list a tuple`,
+      )
+    else if (type !== "list" && type !== "map")
+      report(
+        of("x-schema"),
+        `\`x-schema\` is only for a list or map field, and "${name}" has the type ${type}: remove it`,
+      )
+  }
+  if (type !== "map" && !isAbsent(raw["x-schema-instance-label"]))
+    report(
+      of("x-schema-instance-label"),
+      `\`x-schema-instance-label\` is only for a map field, and "${name}" has the type ${type}: remove it`,
+    )
+}
+
 /** Boilerplate's key for the order it asks for variables in. Without one, a field's order is 0. */
 function orderOf(raw: unknown, at: Path, name: string, report: Report): number {
   if (isAbsent(raw)) return 0
@@ -262,7 +326,8 @@ function defaultOf(
 /**
  * The options of an enum (`scalars`: a number or true/false is taken as its
  * text) or a list: written in the YAML, or a block's output that holds them.
- * A list of none leaves a list a list, not a multi-select.
+ * A list of none is no options: an enum's is a problem (`optionsPlaced`),
+ * and a list stays a list, not a multi-select.
  */
 function optionsOf(
   raw: unknown,
@@ -270,8 +335,8 @@ function optionsOf(
   name: string,
   scalars: boolean,
   report: Report,
-): Pick<Field, "options" | "optionLabels" | "optionsFrom"> {
-  if (isAbsent(raw)) return {}
+): Options | undefined {
+  if (isAbsent(raw)) return undefined
   const key = String(at.at(-1))
   if (Array.isArray(raw)) {
     const { items, invalid } = optionItemsOf(raw, scalars)
@@ -280,16 +345,16 @@ function optionsOf(
         [...at, index],
         `each of the \`${key}\` of the field "${name}" must be text, or a map with a \`value\` and a \`label\``,
       )
-    return items.length === 0 && !scalars ? {} : optionFields(items)
+    return Arr.isReadonlyArrayNonEmpty(items) ? listedOptions(items) : undefined
   }
   const reference = typeof raw === "string" ? parseOptionsReference(raw) : undefined
   if (reference !== undefined)
-    return { optionsFrom: { block: reference.blockId, output: reference.outputName } }
+    return { _tag: "FromOutput", block: reference.blockId, output: reference.outputName }
   report(
     at,
     `the \`${key}\` of the field "${name}" must be a list, or a block's output that holds one, such as "{{ fromJson .outputs.<block_id>.<output_name> }}"`,
   )
-  return {}
+  return undefined
 }
 
 /**
@@ -297,8 +362,9 @@ function optionsOf(
  * case, its message its `description` or `message`, its arguments its
  * `args`, or else its `regex`, `min` and `max`. A name it doesn't know, a
  * name with arguments (`length(1,5)`) among them, is `custom`: never checked.
- * Arguments the validator would skip or refuse every value with
- * (`unusableArguments`) are a problem.
+ * A length takes two finite numbers, its least and greatest, each a number
+ * or the text of one; a regex takes the text of a pattern, compiled with no
+ * flags. Arguments a rule can't be made from are a problem.
  */
 function validationsOf(
   raw: unknown,
@@ -328,49 +394,66 @@ function validationsOf(
     const message = [written["description"], written["message"]].find(
       (text): text is string => typeof text === "string" && text !== "",
     )
-    const args = Array.isArray(written["args"])
+    const withMessage = message === undefined ? {} : { message }
+    const args: ReadonlyArray<unknown> = Array.isArray(written["args"])
       ? written["args"]
       : [written["regex"], written["min"], written["max"]].filter((arg) => arg !== undefined)
-    const unusable = unusableArguments(kind, args)
-    if (unusable !== undefined) {
-      report(
-        [...at, index],
-        `the ${kind} validation of the field "${name}" ${argumentsFix(unusable)}`,
-      )
+    const refuse = (fix: string): Validation[] => {
+      report([...at, index], `the ${kind} validation of the field "${name}" ${fix}`)
       return []
     }
-    return [
-      {
-        kind,
-        ...(message === undefined ? {} : { message }),
-        ...(args.length === 0 ? {} : { args }),
-      },
-    ]
+    switch (kind) {
+      case "length": {
+        const [min, max] = args.slice(0, 2).map(Number)
+        if (
+          min === undefined ||
+          max === undefined ||
+          !Number.isFinite(min) ||
+          !Number.isFinite(max)
+        )
+          return refuse(
+            "needs two finite numbers, its least and greatest length, such as { type: length, min: 1, max: 20 }",
+          )
+        return Option.match(LengthRule.makeOption({ kind, min, max, ...withMessage }), {
+          onNone: () =>
+            refuse(`puts its least length, ${min}, above its greatest, ${max}, so no value fits`),
+          onSome: (rule) => [rule],
+        })
+      }
+      case "regex": {
+        if (args.length === 0)
+          return refuse("needs a pattern, such as { type: regex, regex: ^[a-z]+$ }")
+        const pattern = compiled(String(args[0]))
+        return pattern === undefined
+          ? refuse("has a pattern that isn't a valid regular expression")
+          : [{ kind, pattern, ...withMessage }]
+      }
+      case "required":
+      case "url":
+      case "email":
+      case "alpha":
+      case "digit":
+      case "alphanumeric":
+      case "countrycode2":
+      case "semver":
+      case "custom":
+        return [{ kind, ...withMessage }]
+    }
   })
   return { validations, required: validations.some(({ kind }) => kind === "required") }
 }
 
-/** What is wrong with a validation's arguments a form refuses, and what a runbook author writes instead. */
-function argumentsFix(unusable: UnusableArguments): string {
-  switch (unusable.reason) {
-    case "noBounds":
-      return "needs two finite numbers, its least and greatest length, such as { type: length, min: 1, max: 20 }"
-    case "minAboveMax":
-      return `puts its least length, ${unusable.min}, above its greatest, ${unusable.max}, so no value fits`
-    case "noPattern":
-      return "needs a pattern, such as { type: regex, regex: ^[a-z]+$ }"
-    case "badPattern":
-      return "has a pattern that isn't a valid regular expression"
+/** `text` compiled as a regular expression with no flags, or undefined when it doesn't compile. */
+function compiled(text: string): RegExp | undefined {
+  try {
+    return new RegExp(text)
+  } catch {
+    return undefined
   }
 }
 
 /** A map's or a tuple's entry schema: each key's type, a type it doesn't know being text. */
-function schemaOf(
-  raw: unknown,
-  at: Path,
-  name: string,
-  report: Report,
-): Field["schema"] | undefined {
+function schemaOf(raw: unknown, at: Path, name: string, report: Report): ElementTypes | undefined {
   if (isAbsent(raw)) return undefined
   if (!isMap(raw)) {
     report(

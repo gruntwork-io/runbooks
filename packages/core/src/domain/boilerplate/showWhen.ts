@@ -8,15 +8,26 @@
  * this module, and the boilerplate reader checks the conditions with it.
  */
 
+import type { Field } from "@runbooks/blocks-core/form"
+
 /** The values each variable a field depends on must have for it to show, by variable name. */
 type ShowWhen = Record<string, string[]>
 
-/** The parts of a boilerplate variable this module reads. */
+/** The parts of a field `showsOf` reads. */
 export interface ShowWhenVariable {
-  name: string
-  type: string
-  options?: readonly unknown[]
-  showWhen?: Readonly<Record<string, readonly string[]>>
+  readonly name: string
+  readonly showWhen?: Readonly<Record<string, readonly string[]>>
+}
+
+/** The values a field lists in its config, an enum's or a multi-select list's; none from an output. */
+const listedValues = (field: Field): ReadonlyArray<string> | undefined => {
+  const options =
+    field.type === "enum"
+      ? field.options
+      : field.type === "list" && field.items?._tag === "Choices"
+        ? field.items.options
+        : undefined
+  return options?._tag === "Listed" ? options.values : undefined
 }
 
 /** A condition's value as the field's value is compared with it. */
@@ -108,7 +119,7 @@ export interface ShowWhenProblem {
  * the variable's options, and conditions that depend on each other in a
  * cycle, which is on the first variable in it.
  */
-export function showWhenProblems(variables: readonly ShowWhenVariable[]): ShowWhenProblem[] {
+export function showWhenProblems(variables: ReadonlyArray<Field>): ShowWhenProblem[] {
   const byName = new Map(variables.map((variable) => [variable.name, variable]))
   const problems: ShowWhenProblem[] = []
 
@@ -124,8 +135,8 @@ export function showWhenProblems(variables: readonly ShowWhenVariable[]): ShowWh
         })
         continue
       }
-      const options = other.options?.map(String)
-      if (!options || options.length === 0) continue
+      const options = listedValues(other)
+      if (options === undefined) continue
       for (const value of accepted) {
         if (!options.includes(value)) {
           problems.push({
