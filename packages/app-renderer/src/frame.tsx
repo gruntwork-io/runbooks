@@ -1090,7 +1090,14 @@ function Body({
           {own}
           {fields}
           {nextRun}
-          <TaskView view={view} act={act} tell={tell} run={runLabel(view)} runbook={runbook} />
+          <TaskView
+            view={view}
+            idAsWritten={block.idAsWritten}
+            act={act}
+            tell={tell}
+            run={runLabel(view)}
+            runbook={runbook}
+          />
         </div>
       )
     // views.ts requires a view for every display block: this is one the document sent no props for.
@@ -1244,12 +1251,15 @@ function lookOf(request: ViewRequest, form: boolean): ButtonLook {
  */
 function TaskView({
   view,
+  idAsWritten,
   act,
   tell,
   run,
   runbook,
 }: {
   readonly view: BlockView | undefined
+  /** Its block's id as the author wrote it, which its maximized log's title names. */
+  readonly idAsWritten: string | undefined
   readonly act: (request: ViewRequest) => void
   /** As `act`, ending with what the frame said of the answer, for the question about a folder. */
   readonly tell: (request: ViewRequest) => Effect.Effect<string | undefined>
@@ -1272,7 +1282,13 @@ function TaskView({
         />
       )}
       {view === undefined ? null : (
-        <LogView block={view.block} page={view.log} status={view.status} runbook={runbook} />
+        <LogView
+          block={view.block}
+          idAsWritten={idAsWritten}
+          page={view.log}
+          status={view.status}
+          runbook={runbook}
+        />
       )}
       {view === undefined ? null : <Outputs outputs={view.outputs} />}
     </>

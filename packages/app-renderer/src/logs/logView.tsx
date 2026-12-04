@@ -142,11 +142,14 @@ function visibleLines(el: HTMLElement | null): LineSpan | null {
  */
 export function LogView({
   block,
+  idAsWritten,
   page,
   status,
   runbook,
 }: {
   readonly block: BlockView["block"]
+  /** The block's id as the author wrote it, which the maximized log's title names: absent, `block`. */
+  readonly idAsWritten?: string | undefined
   /** The latest run's page the window follows; none before a run. */
   readonly page: LogPage | undefined
   readonly status: BlockView["status"]
@@ -165,6 +168,7 @@ export function LogView({
   return page === undefined ? null : (
     <RunLog
       block={block}
+      named={idAsWritten ?? block}
       page={page}
       running={running}
       open={open}
@@ -177,6 +181,7 @@ export function LogView({
 /** A run's log, open or closed under its View Logs bar. */
 function RunLog({
   block,
+  named,
   page,
   running,
   open,
@@ -184,6 +189,8 @@ function RunLog({
   prompt,
 }: {
   readonly block: BlockView["block"]
+  /** The block's id as the author wrote it, which the maximized log's title names. */
+  readonly named: string
   readonly page: LogPage
   readonly running: boolean
   readonly open: boolean
@@ -507,7 +514,7 @@ function RunLog({
       {maximized ? (
         <Maximized
           dialogRef={dialogRef}
-          block={block}
+          block={named}
           onOpen={() => {
             if (find.open) {
               setFocusRequest((n) => n + 1)

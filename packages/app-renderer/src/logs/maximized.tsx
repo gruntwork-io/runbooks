@@ -8,7 +8,6 @@
  */
 import { Minimize2 } from "lucide-react"
 import type { ReactNode, RefObject } from "react"
-import type { BlockView } from "@runbooks/core/protocol"
 import { AppModal } from "@runbooks/ui/app-modal"
 import { DialogTitle } from "@runbooks/ui/dialog"
 import { FIND_IGNORE } from "../find/matches.ts"
@@ -34,7 +33,8 @@ export function Maximized({
   children,
 }: {
   readonly dialogRef: RefObject<HTMLDivElement | null>
-  readonly block: BlockView["block"]
+  /** The block's id as the author wrote it, which its title names. */
+  readonly block: string
   /**
    * Once it is on the page, to focus what it shows first: Radix's portal
    * puts it there a render after this component's.
