@@ -225,7 +225,7 @@ const textOf = (node: unknown): string => {
 const PICKER = '<DirPicker title="Pick the environment folder" id="target" rootDir="." />'
 /** What the field says of a path that holds a mark. */
 const MARKED =
-  "Must not hold a mark such as [U+202E], which stands for a character no one sees in a folder's name: a name with one can't be typed. Pick that folder in the window."
+  "Must not hold a mark such as [U+202E]. An agent is given one in place of a character no one sees in a folder's name, and can't type that name: pick that folder in the window. A folder whose own name holds such text can't be used: rename it."
 const READER = '<Show id="reader" text="{{ .outputs.target.PATH }}" />'
 
 describe("DirPicker", () => {

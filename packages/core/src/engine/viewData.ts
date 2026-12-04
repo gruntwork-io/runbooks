@@ -72,24 +72,45 @@ export function keptViewData(
 }
 
 /**
+ * What one bounded read gave (`boundedRead`): its view data, and, when it
+ * failed (`ReadFailed`), the defect's message as the block wrote it, for
+ * the session's log only: no view or event holds it.
+ */
+export interface BoundedRead {
+  readonly view: ViewDataView
+  readonly failure?: string
+}
+
+/** A defect's message: an Error's own, a string as it is, or what it is otherwise. */
+const messageOf = (defect: unknown): string =>
+  defect instanceof Error
+    ? defect.message
+    : typeof defect === "string"
+      ? defect
+      : `a ${typeof defect}, not an Error`
+
+/**
  * `read`, within the engine's bounds: stopped once it takes over
  * `LIMITS.viewDataTimeLimitMillis` (`TookTooLong`), and what it gave kept
  * as `keptViewData` keeps it. A read that dies, or throws, which the
  * engine's runner makes a defect (`readViewData`), keeps nothing either,
- * and says so (`ReadFailed`). A read that can't be interrupted runs to
- * its end, past the time limit: a block bounds its own work.
+ * and says so (`ReadFailed`), with the defect's message beside it. A read
+ * that can't be interrupted runs to its end, past the time limit: a block
+ * bounds its own work.
  */
 export const boundedRead = (
   read: Effect.Effect<unknown>,
   schema: ViewData<any, unknown, any>["schema"],
-): Effect.Effect<ViewDataView> =>
+): Effect.Effect<BoundedRead> =>
   read.pipe(
     Effect.timeoutOption(LIMITS.viewDataTimeLimitMillis),
     Effect.map(
       Option.match({
-        onNone: (): ViewDataView => ({ _tag: "TookTooLong" }),
-        onSome: (data) => keptViewData(schema, data),
+        onNone: (): BoundedRead => ({ view: { _tag: "TookTooLong" } }),
+        onSome: (data): BoundedRead => ({ view: keptViewData(schema, data) }),
       }),
     ),
-    Effect.catchDefect(() => Effect.succeed<ViewDataView>({ _tag: "ReadFailed" })),
+    Effect.catchDefect((defect) =>
+      Effect.succeed<BoundedRead>({ view: { _tag: "ReadFailed" }, failure: messageOf(defect) }),
+    ),
   )

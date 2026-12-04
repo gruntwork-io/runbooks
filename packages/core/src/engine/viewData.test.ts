@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Fiber, Latch, Layer, Option, Schema, Stream } from "effect"
+import { Effect, Fiber, Latch, Layer, Logger, Option, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import { RenderError } from "../errors/index.ts"
@@ -474,6 +474,61 @@ describe("a block's view data", () => {
     )
   })
 
+  it("logs why a read failed, redacted and on one line, once for each message, and gives it to no client", async () => {
+    const warnings: string[] = []
+    const logger = Logger.make(({ logLevel, message }) => {
+      if (logLevel === "Warn")
+        warnings.push(Array.isArray(message) ? message.join(" ") : String(message))
+    })
+    let says = "The render broke at https://oauth2:hunter2-token@example.com\nsee above"
+    const runbook = (text: string) =>
+      `<Render id="gen" file="a.txt">\n\`\`\`\n${text}\n\`\`\`\n</Render>`
+    await withViewData(
+      runbook("AAA"),
+      (calls) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const rb = yield* open
+          const record = yield* rb.record
+          yield* rb.trust
+          expect(yield* rb.viewDataOnce(0, (got) => got?._tag === "ReadFailed")).toEqual({
+            _tag: "ReadFailed",
+          })
+          yield* eventually(
+            Effect.sync(() => warnings.length),
+            (logged) => logged === 1,
+          )
+          // Read again, with other props, failing alike: nothing more is logged.
+          yield* rb.reload(runbook("BBB"))
+          yield* eventually(
+            Effect.sync(() => calls.length),
+            (asked) => asked === 2,
+          )
+          yield* Effect.sleep("20 millis")
+          // A read that fails otherwise is logged.
+          says = "The render broke again."
+          yield* rb.reload(runbook("CCC"))
+          yield* eventually(
+            Effect.sync(() => warnings.length),
+            (logged) => logged === 2,
+          )
+          expect(calls.length).toBe(3)
+          expect(warnings).toEqual([
+            'Render "gen" failed to read its view data: The render broke at https://[REDACTED]@example.com[U+000A]see above',
+            'Render "gen" failed to read its view data: The render broke again.',
+          ])
+          // No client is sent it: not in the block's view, the session's, nor any event.
+          const block = yield* engine.getBlock({ session: rb.session, block: blockId("gen") })
+          const session = yield* engine.getSession({ session: rb.session })
+          yield* rb.close
+          const events = Array.from(yield* Fiber.join(record))
+          for (const sent of [block, session, events])
+            expect(JSON.stringify(sent)).not.toContain("The render broke")
+        }).pipe(Effect.provide(Logger.layer([logger]))),
+      () => Effect.suspend(() => Effect.die(new Error(says))),
+    )
+  })
+
   it("is dropped by a reset of its block, and read again from nothing: a read under way when it came is never shown", async () => {
     const gate = Latch.makeUnsafe(true)
     await withViewData(
@@ -503,7 +558,8 @@ describe("a block's view data", () => {
 
   // The reset's read takes the first's place, which interrupts it: it runs on, as its render
   // can't be interrupted, past the newer read's start, and stops as the render ends, before the
-  // session would take what it gave. So the token's check behind that never decides here.
+  // session would take what it gave. So the token's check behind that never decides here: a read
+  // that ends while a reset saves, before the interruption, does (viewDataToken.test.ts).
   it("never shows what a read it asked for before a reset gives, though the read could not be stopped and its block asks for the same read again", async () => {
     const first = Latch.makeUnsafe(false)
     const second = Latch.makeUnsafe(false)
@@ -589,6 +645,82 @@ describe("a block's view data", () => {
             expect(states[index]).toBe("Read")
           }
         }),
+    )
+  })
+
+  /** A Gauge whose view data, `{"value":0,"text":"..."}`, is `chars` characters as JSON: 21 and its text. */
+  const gaugeOf = (id: string, value: number, chars: number) =>
+    `<Gauge id="${id}" value="${value}" size={${chars - 21}} />`
+  /** Each block's view data's state, as the session sends it. */
+  const statesOf = (session: SessionView["session"]) =>
+    Effect.gen(function* () {
+      const engine = yield* Engine
+      const got = yield* engine.getSession({ session })
+      return got.shown.map(({ viewData }) => viewData?._tag)
+    })
+  /** A Gauge's view data as its value and its text's length, or its state when it holds no data. */
+  const gaugeRead = (got: ViewDataView | undefined): unknown =>
+    got?._tag === "Read" &&
+    typeof got.data === "object" &&
+    got.data !== null &&
+    "text" in got.data &&
+    typeof got.data["text"] === "string"
+      ? { value: got.data["value"], length: got.data["text"].length }
+      : got?._tag
+  /** Whether a Gauge's view data is no longer `before` (`gaugeRead`): its read again ended. */
+  const isNot = (before: unknown) => (got: ViewDataView | undefined) =>
+    JSON.stringify(gaugeRead(got)) !== JSON.stringify(before)
+
+  // 15 blocks at `maxViewDataChars`, one 21 characters short of it, and one of 21 come to `maxSessionViewDataChars`.
+  it("holds view data of exactly `maxSessionViewDataChars` characters as JSON, and gives SessionFull to a read one character past it, in place of that block's own earlier data", async () => {
+    const full = LIMITS.maxViewDataChars
+    expect(15 * full + (full - 21) + 21).toBe(LIMITS.maxSessionViewDataChars)
+    const runbook = (last: number) =>
+      [
+        ...Array.from({ length: 15 }, (_, index) => gaugeOf(`g${index}`, index % 10, full)),
+        gaugeOf("small", 0, 21),
+        gaugeOf("last", 0, last),
+      ].join("\n\n")
+    await withViewData(runbook(full - 21), () =>
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        const states = yield* eventually(statesOf(rb.session), (tags) =>
+          tags.every((tag) => tag !== undefined && tag !== "Reading"),
+        )
+        expect(states).toEqual(Array.from({ length: 17 }, () => "Read"))
+        // One character more for the last block: its new read is not kept, and its old data goes.
+        yield* rb.reload(runbook(full - 20))
+        const last = yield* rb.viewDataOnce(16, isNot({ value: 0, length: full - 42 }))
+        expect(gaugeRead(last)).toBe("SessionFull")
+        expect(yield* statesOf(rb.session)).toEqual([
+          ...Array.from({ length: 16 }, () => "Read" as const),
+          "SessionFull" as const,
+        ])
+      }),
+    )
+  })
+
+  // A block that reads again still shows its earlier data until the read ends: that data is not the session's beside the new.
+  it("counts no block's own earlier data against its new read: a session at `maxSessionViewDataChars` keeps a block's read of the same size", async () => {
+    const full = LIMITS.maxViewDataChars
+    const runbook = (lastValue: number) =>
+      Array.from({ length: 16 }, (_, index) =>
+        gaugeOf(`g${index}`, index === 15 ? lastValue : index % 10, full),
+      ).join("\n\n")
+    await withViewData(runbook(5), () =>
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        const states = yield* eventually(statesOf(rb.session), (tags) =>
+          tags.every((tag) => tag !== undefined && tag !== "Reading"),
+        )
+        expect(states).toEqual(Array.from({ length: 16 }, () => "Read"))
+        yield* rb.reload(runbook(6))
+        const last = yield* rb.viewDataOnce(15, isNot({ value: 5, length: full - 21 }))
+        expect(gaugeRead(last)).toEqual({ value: 6, length: full - 21 })
+        expect(yield* statesOf(rb.session)).toEqual(Array.from({ length: 16 }, () => "Read"))
+      }),
     )
   })
 

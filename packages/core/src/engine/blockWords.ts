@@ -1,7 +1,8 @@
 /**
  * The words a block's view shows that the engine or the block wrote, as
  * every client gets them: a block's question (`BlockView.question`) and a
- * notice under its description (`BlockView.notices`).
+ * notice under its description (`BlockView.notices`); and why its read of
+ * its view data failed, which only the session's log gets.
  *
  * Each is redacted (`redactSecrets`), then each invisible character
  * marked, once, here: a window draws them as they are, and an agent, the
@@ -84,6 +85,14 @@ const shownNotice = ({ heading, message }: Notice): Notice => ({
   heading: shownWithin(LIMITS.maxNoticeChars, markedOneLine, heading),
   message: shownWithin(LIMITS.maxNoticeChars, markedInvisible, message),
 })
+
+/**
+ * Why a block's read of its view data failed, its defect's message, as the
+ * session's log gets it: one line, cut to `LIMITS.maxNoticeChars`, as a
+ * notice's heading is.
+ */
+export const shownReadFailure = (message: string): string =>
+  shownWithin(LIMITS.maxNoticeChars, markedOneLine, message)
 
 /**
  * `held`, a block's notices, oldest first, with `notice` after them, as

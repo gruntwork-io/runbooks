@@ -5,7 +5,7 @@
  * rewritten in the test file system, as an editor saving it would.
  */
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
+import { Deferred, Effect, Fiber, Layer, Logger, Option, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
   defineTask,
@@ -2197,6 +2197,8 @@ describe("a reload that starts every block over", () => {
       `<Note id="note${suffix}" confirmationText="Version ${version}">Read this.</Note>`,
       `<Render id="render${suffix}" file="out${version}.txt">\n\`\`\`\n{{ .outputs.task${suffix}.out }}\n\`\`\`\n</Render>`,
       `<Picker id="picker${suffix}" />`,
+      // Its read of its view data fails, which the session logs once.
+      `<Gauge id="gauge${suffix}" value="die" />`,
       `<CloudLogin id="cloud${suffix}" account="111" note="v${version}" region="{{ .inputs.region${version} }}" inputsId="form${suffix}" />`,
       `<Script id="script${suffix}" path="deploy.sh" />`,
       `<Run id="agent${suffix}" command="agent${version}" />`,
@@ -2263,6 +2265,8 @@ describe("a reload that starts every block over", () => {
               if (size > blocks) over[store] = `${size} entries for ${blocks} blocks`
           },
         }),
+        // The gauge's failed reads, which are what the test means them to be.
+        Effect.provide(Logger.layer([])),
       ),
       {
         scripts,

@@ -524,7 +524,7 @@ describe("runbooks mcp, a block's view data", () => {
         values: { path: "prod[U+202E]fdp.txt" },
       })
       expect(set.result.errors).toEqual({
-        path: "Must not hold a mark such as [U+202E], which stands for a character no one sees in a folder's name: a name with one can't be typed. Pick that folder in the window.",
+        path: "Must not hold a mark such as [U+202E]. An agent is given one in place of a character no one sees in a folder's name, and can't type that name: pick that folder in the window. A folder whose own name holds such text can't be used: rename it.",
       })
       expect(set.result.rejected).toEqual({})
       expect((await call("run_block", { session, block: "target" })).result).toEqual({

@@ -273,9 +273,11 @@ export const LIMITS = {
   maxViewDataChars: 524_288,
   /**
    * The characters of every block's view data in a session together, each
-   * `Read` as JSON as `maxViewDataChars` counts it: 8 MiB, sixteen blocks
-   * at their most. A read whose data would take the session past it is
-   * not kept (`SessionFull`), and no other block's is dropped for it.
+   * `Read` as JSON as `maxViewDataChars` counts it, in UTF-16 code units as
+   * a string's length counts them, not bytes: sixteen blocks at their most.
+   * A read whose data would take the session past it is not kept
+   * (`SessionFull`), and its block's earlier data goes; no other block's
+   * is dropped for it.
    */
   maxSessionViewDataChars: 8_388_608,
   /**
@@ -1214,9 +1216,12 @@ export const ViewDataView = Schema.Union([
   Schema.TaggedStruct("TooLarge", {}),
   /**
    * Its latest read gave data that would take the session's view data,
-   * every block's `Read` together, past `LIMITS.maxSessionViewDataChars`
-   * characters as JSON: the engine did not keep it, and dropped no other
-   * block's for it. Its next read is kept if it fits.
+   * every other block's `Read` and this, past
+   * `LIMITS.maxSessionViewDataChars` characters as JSON: the engine kept
+   * neither it nor the block's earlier data, and dropped no other block's
+   * for it. It stays until the block reads again: when its props or what
+   * it reads change, when it is reset, or in a new session. That read is
+   * kept if it fits.
    */
   Schema.TaggedStruct("SessionFull", {}),
   /**
@@ -1226,7 +1231,9 @@ export const ViewDataView = Schema.Union([
   Schema.TaggedStruct("Unencodable", {}),
   /**
    * Its latest read died or threw, before or after it made its effect: a
-   * fault in the block, of which the engine kept nothing.
+   * fault in the block, of which the engine kept nothing. The session's log
+   * says why, redacted, once for each message, for the block's author: no
+   * client is sent it.
    */
   Schema.TaggedStruct("ReadFailed", {}),
   /** Its latest read took over `LIMITS.viewDataTimeLimitMillis`, and was stopped. */

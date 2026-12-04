@@ -8,7 +8,7 @@
 import { afterEach, describe, expect, it } from "bun:test"
 import type { Notice } from "@runbooks/blocks-core/contract"
 import { clearRegisteredSecrets, registerSecret } from "../domain/vcs/redact.ts"
-import { noticesWith, shownQuestion } from "./blockWords.ts"
+import { noticesWith, shownQuestion, shownReadFailure } from "./blockWords.ts"
 import { LIMITS } from "./protocol.ts"
 
 /** U+202E, which reverses what follows it; U+200B, which draws as nothing; a tab; a line break. */
@@ -69,8 +69,11 @@ describe("a block's question and notices past the limit", () => {
       { heading: cut("a".repeat(MAX - 3)), message: cut("a".repeat(MAX - 3)) },
     ])
     expect(LIMITS.maxQuestionChars).toBe(MAX)
-    expect(shownQuestion({ subject: "s", heading: words, message: words })).toEqual({
+    expect(
+      shownQuestion({ subject: "s", subjectLabel: words, heading: words, message: words }),
+    ).toEqual({
       subject: "s",
+      subjectLabel: cut("a".repeat(MAX - 3)),
       heading: cut("a".repeat(MAX - 3)),
       message: cut("a".repeat(MAX - 3)),
     })
@@ -82,8 +85,12 @@ describe("a block's question and notices past the limit", () => {
     expect(noticesWith([], { heading: long, message: long })).toEqual([
       { heading: "…", message: "…" },
     ])
-    expect(shownQuestion({ subject: "s", heading: long, message: long })).toEqual({
+    // Cut before it is redacted: redacted whole, a run with no `@` is left as it is, and cut after, it would show.
+    expect(
+      shownQuestion({ subject: "s", subjectLabel: long, heading: long, message: long }),
+    ).toEqual({
       subject: "s",
+      subjectLabel: "…",
       heading: "…",
       message: "…",
     })
@@ -98,8 +105,11 @@ describe("a block's question and notices past the limit", () => {
     expect(noticesWith([], { heading: words, message: words })).toEqual([
       { heading: cut("[REDACTED] "), message: cut("[REDACTED] ") },
     ])
-    expect(shownQuestion({ subject: "s", heading: words, message: words })).toEqual({
+    expect(
+      shownQuestion({ subject: "s", subjectLabel: words, heading: words, message: words }),
+    ).toEqual({
       subject: "s",
+      subjectLabel: cut("[REDACTED] "),
       heading: cut("[REDACTED] "),
       message: cut("[REDACTED] "),
     })
@@ -125,5 +135,17 @@ describe("a block's notices", () => {
       ["Heading 2", "Heading 3", "Heading 4", "Heading 5"],
       ["Heading 3", "Heading 4", "Heading 5", "Heading 6"],
     ])
+  })
+})
+
+describe("why a block's read of its view data failed, as the log gets it", () => {
+  it("is one line, a secret redacted before it is marked, cut to a notice's limit", () => {
+    registerSecret("tok\ten-value")
+    expect(shownReadFailure("at tok\ten-value\nnext \u202e")).toBe(
+      "at [REDACTED][U+000A]next [U+202E]",
+    )
+    const long = shownReadFailure("broke ".repeat(LIMITS.maxNoticeChars))
+    expect(long.length).toBeLessThanOrEqual(LIMITS.maxNoticeChars)
+    expect(long.endsWith("…")).toBe(true)
   })
 })

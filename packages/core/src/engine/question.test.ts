@@ -1007,4 +1007,39 @@ describe("a question whose subject is past the limit", () => {
         }),
     )
   })
+
+  it("never cuts a mark in two in a subject's label, a heading or a message: one that doesn't fit before the ellipsis goes whole", async () => {
+    // Marked, U+202E is eight characters: `[U+202E]`, two past the limit here.
+    const long = `${"y".repeat(LIMITS.maxQuestionChars - 6)}\\u202e`
+    await withSession(
+      ASKS(1, ` subjectLabel={"${long}"} heading={"${long}"} message={"${long}"}`),
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.ask("asks")).toEqual(asked("x"))
+          const question = asTask(yield* rb.view("asks")).question
+          const cut = `${"y".repeat(LIMITS.maxQuestionChars - 6)}…`
+          expect(question?.subjectLabel).toBe(cut)
+          expect(question?.heading).toBe(cut)
+          expect(question?.message).toBe(cut)
+        }),
+    )
+  })
+
+  it("cuts a subject's label, a heading or a message far past the limit before it redacts it, so its time is bounded: the run the cut splits goes too", async () => {
+    // 14,000 characters with no `@`, which the redaction leaves as they are: cut after it, they would show.
+    const long = "oauth2:".repeat(2_000)
+    await withSession(
+      ASKS(1, ` subjectLabel="${long}" heading="${long}" message="${long}"`),
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.ask("asks")).toEqual(asked("x"))
+          const question = asTask(yield* rb.view("asks")).question
+          expect([question?.subjectLabel, question?.heading, question?.message]).toEqual([
+            "…",
+            "…",
+            "…",
+          ])
+        }),
+    )
+  })
 })
