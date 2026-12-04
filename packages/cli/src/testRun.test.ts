@@ -16,6 +16,7 @@ import {
   UnknownSession,
 } from "@runbooks/core/protocol"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
+import { statusOf } from "@runbooks/core/test-utils/views"
 import { NodeFileSystemLive } from "@runbooks/platform-node/layers/NodeFileSystem"
 import { boundTestFile, parseTestFile, targetsOf } from "./testFile.ts"
 import { type CaseClient, type Loaded, runCase, streamLogs } from "./testRun.ts"
@@ -385,7 +386,7 @@ describe("a sign-in step, as the engine answers", () => {
       WaitForBlock: ({ timeoutMillis }) =>
         Effect.sync(() => {
           const shown = view()
-          if (shown.status?._tag !== "Running") return { block: shown, timedOut: false }
+          if (statusOf(shown)._tag !== "Running") return { block: shown, timedOut: false }
           now += timeoutMillis ?? 0
           return { block: shown, timedOut: true }
         }),
