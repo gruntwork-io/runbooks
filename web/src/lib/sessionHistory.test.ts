@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import type { ExecState, LogEntry } from "@/hooks/useApiExec"
 import type { PlanSummary } from "@/lib/planSummary"
+import { summarizePlanDir } from "../../../src/domain/exec/planSummary"
 import {
   encodeOutputs,
   isSensitiveOutput,
@@ -39,6 +42,9 @@ function execState(overrides: Partial<ExecState> = {}): ExecState {
     ...overrides,
   }
 }
+
+/** The real plans and run report of a Terragrunt run --all plan. */
+const PLAN_FIXTURES = join(__dirname, "../../../testdata/test-fixtures/terragrunt-plans")
 
 /** A payload as the main process hands it back: through JSON. */
 const stored = (payload: unknown): unknown => JSON.parse(JSON.stringify(payload))
@@ -184,6 +190,85 @@ describe("a saved run", () => {
           ],
           outputs: [],
           result: "succeeded",
+        },
+      ],
+    }
+
+    expect(restoreRun(stored(runEnded(execState({ plan }))))?.plan).toEqual(plan)
+  })
+
+  it("keeps every field the summarizer writes for a real Terragrunt plan", () => {
+    // The saved schema strips a key it doesn't list, so a field added to the
+    // summary but not to the schema would vanish when a session is restored.
+    const plan = summarizePlanDir(
+      [
+        "report.json",
+        ...["dev", "prod", "staging"].map((s) => `subscriptions/${s}/tfplan.json`),
+      ].map((relativePath) => ({
+        relativePath,
+        content: { json: JSON.parse(readFileSync(join(PLAN_FIXTURES, relativePath), "utf8")) },
+      })),
+    )!
+    expect(JSON.stringify(plan)).toContain('"actionReason":"delete_because_count_index"')
+
+    expect(restoreRun(stored(runEnded(execState({ plan }))))?.plan).toEqual(plan)
+  })
+
+  it("keeps every optional field of a plan's summary", () => {
+    const counts = { add: 0, change: 1, destroy: 1, replace: 1, import: 1, forget: 0, move: 1 }
+    const plan: PlanSummary = {
+      totals: counts,
+      units: [
+        {
+          name: "live/app",
+          planned: true,
+          errored: true,
+          counts,
+          resources: [
+            {
+              address: "a.legacy[0]",
+              action: "delete",
+              actionReason: "delete_because_count_index",
+              attributes: [],
+            },
+            {
+              address: "a.identity",
+              action: "replace",
+              actionReason: "replace_because_cannot_update",
+              attributes: [
+                {
+                  path: "location",
+                  before: '"eastus"',
+                  after: '"westus2"',
+                  forcesReplacement: true,
+                },
+                { path: "id", before: '"1"', unknownAfter: true },
+                { path: "secret", sensitive: true },
+              ],
+              unchangedAttributes: 2,
+              omittedAttributes: 3,
+            },
+            {
+              address: "a.renamed",
+              action: "update",
+              previousAddress: "a.old",
+              importing: true,
+              attributes: [{ path: "name", before: '"a"', after: '"b"' }],
+            },
+          ],
+          omittedResources: 4,
+          outputs: [{ name: "id", action: "update" }],
+          result: "failed",
+          reason: "run error",
+          cause: "exit status 1",
+        },
+        {
+          name: "live/broken",
+          planned: false,
+          error: "The file isn't valid JSON.",
+          counts: { ...counts, change: 0, destroy: 0, replace: 0, import: 0, move: 0 },
+          resources: [],
+          outputs: [],
         },
       ],
     }
