@@ -10,11 +10,12 @@ import type { FieldValue } from "@runbooks/blocks-core/form"
 import { registryProblems } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { configErrors } from "@runbooks/core/document/document"
+import { MAX_GITLINKS } from "@runbooks/core/domain/git/env"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { BlockView, EngineClient, RunResult, SessionId } from "@runbooks/core/protocol"
-import { FileReadError, FileWriteError } from "@runbooks/core/errors"
+import { FileReadError, FileWriteError, SpawnError } from "@runbooks/core/errors"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
 import {
   CLONE_DEADLINE_MS,
@@ -128,6 +129,10 @@ interface Checkout {
   readonly config?: ReadonlyArray<readonly [string, string, string]> | "unreadable"
   /** An index git can't list (`git ls-files`): its files are listed when not given. */
   readonly index?: "unreadable"
+  /** false for a folder git can't start in, as one the user may not enter. */
+  readonly enterable?: false
+  /** The gitlinks its index lists, each path as `git ls-files` prints it. */
+  readonly gitlinks?: ReadonlyArray<string>
 }
 
 /** What the fake git is: the version it says, the remotes it reaches, the checkouts already there. */
@@ -238,7 +243,10 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         return answer(text === "" ? [] : text.split("\n"))
       }
       if (args[0] === "ls-files" && world.checkouts?.[fromWorking(cwd ?? "")]?.index !== undefined)
-        return answer([], 128, ["fatal: index file corrupt"])
+        return answer([], 128, ["error: bad signature 0x00000000", "fatal: index file corrupt"])
+      const gitlinks = world.checkouts?.[fromWorking(cwd ?? "")]?.gitlinks
+      if (args[0] === "ls-files" && gitlinks !== undefined)
+        return answer(gitlinks.map((at) => `160000 ${"a".repeat(40)} 0\t${at}`))
       // Asked when the index can't be listed: a checkout is a work tree.
       if (args[0] === "rev-parse" && args[1] === "--is-inside-work-tree")
         return world.checkouts?.[fromWorking(cwd ?? "")] === undefined
@@ -352,6 +360,12 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
       Effect.gen(function* () {
         if (command !== "git") return yield* Effect.die(new Error(`spawned ${command}, not git`))
         spawns.push({ args, env: options?.env ?? {}, cwd: options?.cwd })
+        const at = options?.cwd === undefined ? undefined : fromWorking(options.cwd)
+        if (at !== undefined && world.checkouts?.[at]?.enterable === false)
+          return yield* new SpawnError({
+            command,
+            cause: Object.assign(new Error(`spawn ${command} EACCES`), { code: "EACCES" }),
+          })
         const { stdout, stderr, exitCode, silent } = yield* respond(args, options?.cwd)
         const stopped = yield* Deferred.make<number>()
         const lines: OutputLine[] = [
@@ -2417,10 +2431,16 @@ describe("a local checkout", () => {
         { config: "unreadable" },
         "Runbooks can't run git in infra-live: git config --list failed there (exit 128): fatal: bad config line 1 in file .git/config.",
       ],
+      // git's last line on standard error, which says what failed.
       [
         "folder",
         { index: "unreadable" },
         "Runbooks can't run git in infra-live: git ls-files failed there (exit 128): fatal: index file corrupt.",
+      ],
+      [
+        "folder",
+        { enterable: false },
+        "Runbooks can't run git in infra-live: git could not start there.",
       ],
     ] as const) {
       const ended = await withSession(
@@ -2437,6 +2457,33 @@ describe("a local checkout", () => {
         _tag: "Failed",
         error: { message: expect.stringContaining(message) },
       })
+    }
+  })
+
+  // git didn't fail: Runbooks stopped reading what it listed.
+  it("says where Runbooks stops in a checkout's gitlinks, and not that git failed", async () => {
+    for (const [gitlinks, says] of [
+      [
+        Array.from({ length: MAX_GITLINKS + 1 }, (_, i) => `g${i}`),
+        [
+          `Runbooks can't run git in infra-live: Runbooks reads the config of at most ${MAX_GITLINKS} gitlinks in a work tree, nested ones included, and /work/`,
+        ],
+      ],
+      [
+        ['"vendor\\377"'],
+        [
+          "Runbooks can't run git in infra-live: The index of /work/",
+          `lists a submodule at "vendor\\377" (as git ls-files prints it), a path that isn't UTF-8 text.`,
+          "Rename the submodule to a UTF-8 path, or use a checkout without it.",
+        ],
+      ],
+    ] as const) {
+      const ended = await withSession(LOCAL, (s) => Effect.andThen(made(s), s.run("c")), {
+        checkouts: { "infra-live": { gitlinks } },
+      })
+      const message = ended?._tag === "Failed" ? messageOf(ended) : ""
+      for (const part of says) expect(message).toContain(part)
+      expect(message).not.toContain("failed there")
     }
   })
 

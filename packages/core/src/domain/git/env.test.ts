@@ -1,5 +1,6 @@
 import { describe, it, expect } from "bun:test"
-import { Effect, Layer, Result } from "effect"
+import { Effect, Fiber, Layer, Result } from "effect"
+import { TestClock } from "effect/testing"
 import path from "node:path"
 import { GITLINK_CONCURRENCY, gitSpawnEnvIn, MAX_GITLINK_DEPTH, MAX_GITLINKS } from "./env.ts"
 import { GitError } from "../../errors/index.ts"
@@ -172,7 +173,22 @@ describe("gitSpawnEnvIn", () => {
     )
     expect(spawner.calls.map(({ args }) => args)).toEqual([
       ["config", "--list", "--show-scope", "-z"],
-      ["ls-files", "--stage", "-z", "--", ":/"],
+      ["ls-files", "--stage", "--", ":/"],
+    ])
+  })
+
+  it("lists the index with core.quotePath on, whatever the repository's config says", async () => {
+    const spawner = makeRecordingSpawner(() => ({ lines: [], exitCode: 0 }))
+    await Effect.runPromise(
+      gitSpawnEnvIn("/repo", {}).pipe(Effect.provide(Layer.merge(spawner.layer, noFiles))),
+    )
+    const env = spawner.calls.find(({ args }) => args[0] === "ls-files")?.env ?? {}
+    const config = Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i) => [
+      env[`GIT_CONFIG_KEY_${i}`],
+      env[`GIT_CONFIG_VALUE_${i}`],
+    ])
+    expect(config.filter(([key]) => key?.toLowerCase() === "core.quotepath")).toEqual([
+      ["core.quotePath", "true"],
     ])
   })
 
@@ -196,17 +212,15 @@ describe("gitSpawnEnvIn", () => {
     }
     const out = (text: string) =>
       text.split("\n").map((line) => ({ line, source: "stdout" as const }))
-    /** `git ls-files --stage -z` output: `gitlinks`, each at `stages`, with a file between them. */
+    /** `git ls-files --stage` output: `gitlinks`, each at `stages`, with a file between them. */
     const index = (gitlinks: ReadonlyArray<string>, stages: ReadonlyArray<number> = [0]) =>
-      out(
-        gitlinks
-          .map(
-            (at) =>
-              stages.map((stage) => `160000 ${"a".repeat(40)} ${stage}\t${at}\x00`).join("") +
-              `100644 ${"b".repeat(40)} 0\tf\x00`,
-          )
-          .join(""),
-      )
+      gitlinks.flatMap((at) => [
+        ...stages.map((stage) => ({
+          line: `160000 ${"a".repeat(40)} ${stage}\t${at}`,
+          source: "stdout" as const,
+        })),
+        { line: `100644 ${"b".repeat(40)} 0\tf`, source: "stdout" as const },
+      ])
 
     /**
      * gitSpawnEnvIn in /repo over `folders`, by path, each git running for
@@ -379,9 +393,10 @@ describe("gitSpawnEnvIn", () => {
 
     it("fails with a GitError where git enters a gitlink whose config or index it can't read", async () => {
       for (const sub of [{ configExit: 128 }, { indexExit: 128 }]) {
-        expect(
-          (await envIn({ "/repo": { gitlinks: ["sub"] }, "/repo/sub": sub })).failure,
-        ).toMatchObject({ _tag: "GitError", exitCode: 128 })
+        const { failure } = await envIn({ "/repo": { gitlinks: ["sub"] }, "/repo/sub": sub })
+        expect(failure).toMatchObject({ _tag: "GitError", exitCode: 128 })
+        // git failed: Runbooks didn't stop it.
+        expect(failure).not.toHaveProperty("stoppedByRunbooks")
       }
     })
 
@@ -412,6 +427,7 @@ describe("gitSpawnEnvIn", () => {
       expect(past.failure).toMatchObject({
         _tag: "GitError",
         stderr: expect.stringContaining(`at most ${MAX_GITLINKS} gitlinks`),
+        stoppedByRunbooks: true,
       })
     })
 
@@ -471,6 +487,7 @@ describe("gitSpawnEnvIn", () => {
       expect((await envIn(chain(MAX_GITLINK_DEPTH + 1))).failure).toMatchObject({
         _tag: "GitError",
         stderr: expect.stringContaining(`at most ${MAX_GITLINK_DEPTH} deep`),
+        stoppedByRunbooks: true,
       })
     })
   })
@@ -525,15 +542,18 @@ describe("gitSpawnEnvIn", () => {
         Result.fail(
           new GitError({
             command: "git config --list",
-            stderr: "Runbooks stopped git config --list: it printed more than 4,194,304 characters",
+            stderr:
+              "Runbooks stopped git config --list: it printed more than 4,194,304 characters.",
             exitCode: 1,
+            stoppedByRunbooks: true,
           }),
         ),
       )
     })
 
-    /** An index entry that is a gitlink at `at`, as `-z` ends it. */
-    const gitlinkAt = (at: string) => `160000 ${"a".repeat(40)} 0\t${at}\x00`
+    /** An index entry that is a gitlink at `at`, as git prints it. */
+    const gitlinkAt = (at: string) => `160000 ${"a".repeat(40)} 0\t${at}`
+    const stdout = (line: string): OutputLine => ({ line, source: "stdout" })
     /**
      * gitSpawnEnvIn in /repo, a work tree, git listing each folder's index
      * as `indexes` gives it: its failure, a GitError's stderr or another's
@@ -566,36 +586,130 @@ describe("gitSpawnEnvIn", () => {
     }
 
     it("reads an index of any size to its last gitlink, in the work tree and in a gitlink", async () => {
-      // 100 MiB on one line, as `-z` lists them, an entry that is no gitlink, then a gitlink.
+      // An entry of 100 MiB on one line that is no gitlink, then a gitlink.
       // Its pieces are all one string: it costs the test no memory.
-      const listing = (gitlink: string) => oneLine(100 * 1024 ** 2, `\x00${gitlinkAt(gitlink)}`)
+      const listing = (gitlink: string) => [...oneLine(100 * 1024 ** 2), stdout(gitlinkAt(gitlink))]
       expect(await readIndexes({ "/repo": listing("sub"), "/repo/sub": listing("deep") })).toEqual({
         failure: undefined,
         asked: ["/repo/sub", "/repo/sub/deep"],
       })
     })
 
-    it(`reads an index of more than ${COLLECTED_OUTPUT_BOUNDS.lines} lines to its last gitlink, whose path holds a line break`, async () => {
-      // A path may hold line breaks, so `-z`'s listing comes in lines too.
-      const [entry, rest] = gitlinkAt("sub\nmodule").split("\n")
-      const lines: OutputLine[] = [
-        ...Array.from({ length: COLLECTED_OUTPUT_BOUNDS.lines }, () => ({
-          line: "f",
-          source: "stdout" as const,
-        })),
-        { line: `f\x00${entry}`, source: "stdout" },
-        { line: rest!, source: "stdout" },
+    it(`reads an index of more than ${COLLECTED_OUTPUT_BOUNDS.lines} lines to its last gitlink`, async () => {
+      const lines = [
+        ...Array.from({ length: COLLECTED_OUTPUT_BOUNDS.lines }, () =>
+          stdout(`100644 ${"b".repeat(40)} 0\tf`),
+        ),
+        stdout(gitlinkAt("sub")),
       ]
       expect(await readIndexes({ "/repo": lines })).toEqual({
         failure: undefined,
-        asked: ["/repo/sub\nmodule"],
+        asked: ["/repo/sub"],
       })
+    })
+
+    // git enters any entry whose mode's type bits (S_IFMT) are a gitlink's,
+    // whatever its other bits, and lists the mode as the index holds it: a
+    // crafted index can hold any. Only the type bits say what an entry is.
+    it.each(["160000", "160001", "160644", "167777", "360000", "1160000"])(
+      "reads an entry of mode %s as a gitlink, as git enters it",
+      async (mode) => {
+        expect(
+          await readIndexes({ "/repo": [stdout(`${mode} ${"a".repeat(40)} 0\tsub`)] }),
+        ).toEqual({
+          failure: undefined,
+          asked: ["/repo/sub"],
+        })
+      },
+    )
+
+    it.each(["100644", "100755", "120000", "040000", "16000", "170000"])(
+      "reads an entry of mode %s as no gitlink",
+      async (mode) => {
+        expect(
+          await readIndexes({ "/repo": [stdout(`${mode} ${"a".repeat(40)} 0\tsub`)] }),
+        ).toEqual({
+          failure: undefined,
+          asked: [],
+        })
+      },
+    )
+
+    // With core.quotePath on, git prints a path that is printable ASCII but
+    // `"` and `\` as it is, and quotes any other: C's escapes, and three
+    // octal digits for each other byte that isn't printable ASCII.
+    it.each([
+      ["a path as it is", "sub mod", "sub mod"],
+      ["a carriage return", '"sub\\rmod"', "sub\rmod"],
+      ["a line feed, a tab and the other escapes", '"\\a\\b\\t\\n\\v\\f"', "\x07\b\t\n\v\f"],
+      ["a quote and a backslash", '"a\\"b\\\\c"', 'a"b\\c'],
+      ["a control character in octal", '"a\\001b"', "a\x01b"],
+      ["UTF-8 in octal", '"caf\\303\\251"', "caf\u00e9"],
+      ["a byte order mark first", '"\\357\\273\\277bom"', "\ufeffbom"],
+    ])("reads a gitlink's path as git prints it: %s", async (_holds, printed, at) => {
+      expect(await readIndexes({ "/repo": [stdout(gitlinkAt(printed))] })).toEqual({
+        failure: undefined,
+        asked: [`/repo/${at}`],
+      })
+    })
+
+    // A string can't name a path that isn't UTF-8: the text its bytes
+    // decode to names another path, whose folder holds another config.
+    it.each([
+      ["a byte that isn't UTF-8", '"stray\\377name"'],
+      ["a cut UTF-8 sequence", '"caf\\303"'],
+      ["an encoded surrogate", '"\\355\\240\\200"'],
+      // Decodes to one U+FFFD, whose UTF-8 is as long as these bytes but
+      // not these bytes: only a byte-by-byte comparison tells them apart.
+      [
+        "a sequence cut before its last byte, as long as the character it decodes to",
+        '"\\360\\220\\200"',
+      ],
+    ])(
+      "fails with a GitError naming a gitlink whose path holds %s, as git prints it, and asks about none",
+      async (_holds, printed) => {
+        const { failure, asked } = await readIndexes({
+          "/repo": [stdout(gitlinkAt("sub")), stdout(gitlinkAt(printed))],
+        })
+        expect(asked).toEqual([])
+        expect(failure).toContain(`lists a submodule at ${printed} (as git ls-files prints it)`)
+        expect(failure).toContain("a path that isn't UTF-8 text")
+        expect(failure).toContain("Rename the submodule to a UTF-8 path")
+      },
+    )
+
+    it.each([
+      ["a raw byte that isn't ASCII", "caf\u00e9"],
+      ["a raw quote", 'a"b'],
+      ["an unclosed quote", '"sub'],
+      ["an escape git doesn't print", '"a\\qb"'],
+      ["an octal escape past a byte", '"a\\400b"'],
+      ["empty quotes", '""'],
+      // Read as far as it goes, it would be the path `sub`.
+      ["a backslash that ends it", '"sub\\"'],
+    ])(
+      "fails with a GitError for a gitlink's path in a form git doesn't print: %s",
+      async (_form, printed) => {
+        const { failure, asked } = await readIndexes({ "/repo": [stdout(gitlinkAt(printed))] })
+        expect(asked).toEqual([])
+        expect(failure).toContain("a form of path Runbooks doesn't know")
+      },
+    )
+
+    it("names the folder it listed with its control characters marked, and cuts a long path", async () => {
+      const { failure } = await readIndexes({
+        "/repo": [stdout(gitlinkAt('"sub\\033[31m"'))],
+        "/repo/sub\x1b[31m": [stdout(gitlinkAt(`"${"x".repeat(300)}\\377"`))],
+      })
+      expect(failure).toContain(
+        `The index of /repo/sub<U+001B>[31m lists a submodule at "${"x".repeat(199)}… (as git ls-files prints it)`,
+      )
     })
 
     it(`reads a gitlink's entry of ${MAX_WHOLE_LINE_CHARS} characters, and fails one of more: no path is that long`, async () => {
       /** An index whose one entry is a gitlink's of `length` characters, in pieces. */
       const longGitlink = (length: number) => {
-        const entry = gitlinkAt("s".repeat(length - gitlinkAt("").length + 1))
+        const entry = gitlinkAt("s".repeat(length - gitlinkAt("").length))
         return [
           { line: entry.slice(0, 40_000), source: "stdout" as const, continues: true as const },
           { line: entry.slice(40_000), source: "stdout" as const },
@@ -606,26 +720,56 @@ describe("gitSpawnEnvIn", () => {
       )
       expect(await readIndexes({ "/repo": longGitlink(MAX_WHOLE_LINE_CHARS + 1) })).toEqual({
         failure:
-          "Runbooks stopped git ls-files: it listed a gitlink of more than 65,536 characters",
+          "Runbooks stopped git ls-files: it listed a gitlink of more than 65,536 characters.",
         asked: [],
       })
     })
 
     it(`stops reading an index once it lists more than ${MAX_GITLINKS} gitlinks`, async () => {
       // Past them, an entry it would fail on if it read on.
-      const index: OutputLine[] = [
-        {
-          line: [
-            ...Array.from({ length: MAX_GITLINKS + 1 }, (_, i) => gitlinkAt(`s${i}`)),
-            gitlinkAt("s".repeat(MAX_WHOLE_LINE_CHARS)),
-          ].join(""),
-          source: "stdout",
-        },
+      const index = [
+        ...Array.from({ length: MAX_GITLINKS + 1 }, (_, i) => stdout(gitlinkAt(`s${i}`))),
+        stdout(gitlinkAt("s".repeat(MAX_WHOLE_LINE_CHARS))),
       ]
       expect(await readIndexes({ "/repo": index })).toEqual({
         failure: `Runbooks reads the config of at most ${MAX_GITLINKS} gitlinks in a work tree, nested ones included, and /repo holds more.`,
         asked: [],
       })
+    })
+
+    it("stops an index read that takes more than 5 seconds with a GitError, so no git runs without the guards", async () => {
+      // In a work tree, a git that lists the index's nothing and doesn't end for a minute.
+      const spawner = makeRecordingSpawner(
+        (_command, args) =>
+          args[1] === "--is-inside-work-tree"
+            ? { lines: [{ line: "true", source: "stdout" }], exitCode: 0 }
+            : { lines: [], exitCode: 0 },
+        { delayMs: (args) => (args[0] === "ls-files" ? 60_000 : 0) },
+      )
+      const timed = await Effect.runPromise(
+        Effect.gen(function* () {
+          const fiber = yield* Effect.forkChild(
+            Effect.result(
+              gitSpawnEnvIn("/repo", {}).pipe(Effect.provide(Layer.merge(spawner.layer, noFiles))),
+            ),
+          )
+          let seconds = 0
+          for (; seconds < 120 && fiber.pollUnsafe() === undefined; seconds += 1)
+            yield* TestClock.adjust("1 second")
+          return { result: yield* Fiber.join(fiber), seconds }
+        }).pipe(Effect.provide(TestClock.layer())),
+      )
+      expect(timed.seconds).toBe(5)
+      expect(timed.result).toEqual(
+        Result.fail(
+          new GitError({
+            command: "git ls-files",
+            stderr: "git ls-files did not finish within 5 seconds.",
+            exitCode: 1,
+            stoppedByRunbooks: true,
+          }),
+        ),
+      )
     })
 
     describe("from a git whose failure floods its standard error", () => {
