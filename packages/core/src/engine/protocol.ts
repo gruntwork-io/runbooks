@@ -126,6 +126,9 @@ export { markedOneLine } from "../document/invisible.ts"
 /** Text of several lines with its invisible characters written as marks, its tabs and line breaks kept: for a box of several lines' placeholder. */
 export { markedInvisible } from "../document/invisible.ts"
 
+/** The marks one text gets, written out or drawn, at most: past them the rest is cut, and the text says so. */
+export { MAX_MARKS } from "../document/invisible.ts"
+
 // ---------------------------------------------------------------------------
 // Identifiers and limits
 // ---------------------------------------------------------------------------
