@@ -1010,7 +1010,7 @@ export const ViewDataView = Schema.Union([
   Schema.TaggedStruct("Unencodable", {}),
   /** Its latest read took over `LIMITS.viewDataTimeLimitMillis`, and was stopped. */
   Schema.TaggedStruct("TookTooLong", {}),
-])
+]).annotate({ identifier: "ViewDataView" })
 export type ViewDataView = typeof ViewDataView.Type
 
 /**
