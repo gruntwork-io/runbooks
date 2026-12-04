@@ -179,7 +179,7 @@ describe("a block's frame", () => {
     )
     expect(shown).toContain('<section class="source-view" aria-label="Source of lib/util.sh">')
     expect(shown.match(/class="source-view"/g)).toHaveLength(2)
-    expect(shown.match(/aria-expanded="false">View Source Code/g)).toHaveLength(2)
+    expect(shown.match(/<\/svg>View Source Code<\/button>/g)).toHaveLength(2)
     // An inline script is in the block's props, and has no source view.
     const inline = framed(placed({ id: "greet", props: { command: "echo hi" } }))
     expect(inline).not.toContain("source-view")
@@ -832,7 +832,7 @@ describe("a block's frame, as the engine has the block", () => {
     )
   })
 
-  it("draws a task's log bar at its foot, under its icon column, before any run, as today's, and none for a task that runs no process, as today's Template", () => {
+  it("draws a task's log bar at its foot, under its icon column, before any run, as today's, and none for a task that runs no process, as today's Template, unless its run wrote lines", () => {
     const foot = (block: DocumentBlock, status: Record<string, unknown>, fields = {}) => {
       const box = globalThis.document.createElement("div")
       box.innerHTML = page(followingViews(view(block.id ?? "", status, fields)), block)
@@ -845,16 +845,14 @@ describe("a block's frame, as the engine has the block", () => {
     expect(ready?.querySelector(".block-logs-bar button")?.getAttribute("aria-expanded")).toBe(
       "false",
     )
-    const log = { run: "run-1", offset: 0, total: 1, lines: [{ stream: "stdout", text: "ok" }] }
-    const written = foot(
-      placed({ id: "render", effects: ["files"] }),
-      {
-        _tag: "Done",
-        outcome: "success",
-      },
-      { log },
-    )
-    expect(written?.querySelector(".block-logs") ?? null).toBeNull()
+    const done = { _tag: "Done", outcome: "success" }
+    const template = placed({ id: "render", effects: ["files"] })
+    const silent = { run: "run-1", offset: 0, total: 0, lines: [] }
+    expect(foot(template, done, { log: silent })?.querySelector(".block-logs") ?? null).toBeNull()
+    expect(foot(template, { _tag: "Idle" })?.querySelector(".block-logs") ?? null).toBeNull()
+    const skipped = { stream: "stderr", text: "Runbooks did not write a: a symbolic link." }
+    const warned = { run: "run-1", offset: 0, total: 1, lines: [skipped] }
+    expect(foot(template, done, { log: warned })?.querySelector(".block-logs")).not.toBeNull()
   })
 
   it("says what a task waits for at its buttons, under its body, as today's", () => {
@@ -2317,7 +2315,7 @@ describe("a task's default view", () => {
             },
           ),
         ),
-        placed({ id: "setup" }),
+        placed({ id: "setup", effects: ["process"] }),
       )
     // The log view (logs/logView.tsx) draws it: its own tests hold the rest.
     const drawn = (markup: string) => {
@@ -2341,14 +2339,17 @@ describe("a task's default view", () => {
         <Markdown
           document={{
             tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
-            blocks: [placed({ id: "setup" })],
+            blocks: [placed({ id: "setup", effects: ["process"] })],
           }}
           runbook={RUNBOOK}
           session={SESSION}
         />
       </FollowingContext>,
     )
-    expect(screen.queryByRole("button", { name: "View Logs" })).toBeNull()
+    // Before any run its bar is there, as today's, closed.
+    expect(screen.getByRole("button", { name: "View Logs" }).getAttribute("aria-expanded")).toBe(
+      "false",
+    )
     const log = { run: "run-1", offset: 0, total: 1, lines: [{ stream: "stdout", text: "ran" }] }
     inReact(() =>
       live.set({
@@ -2376,7 +2377,7 @@ describe("a task's default view", () => {
         <Markdown
           document={{
             tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
-            blocks: [placed({ id: "setup" })],
+            blocks: [placed({ id: "setup", effects: ["process"] })],
           }}
           runbook={RUNBOOK}
           session={SESSION}
@@ -2412,7 +2413,7 @@ describe("a task's default view", () => {
         <Markdown
           document={{
             tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
-            blocks: [placed({ id: "set_up", idAsWritten: "set-up" })],
+            blocks: [placed({ id: "set_up", idAsWritten: "set-up", effects: ["process"] })],
           }}
           runbook={RUNBOOK}
           session={SESSION}
@@ -2478,7 +2479,7 @@ describe("a task's default view", () => {
                   type: "root",
                   children: [{ type: "block", index: 0, children: [text("Its markdown.")] }],
                 },
-                blocks: [placed({ id: "setup", ...props })],
+                blocks: [placed({ id: "setup", effects: ["process"], ...props })],
               }}
               runbook={RUNBOOK}
               session={SESSION}

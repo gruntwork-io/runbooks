@@ -568,6 +568,25 @@
   .block .block-log {
     @apply m-0 max-h-64 overflow-auto rounded-sm border border-border bg-gray-900 p-3 font-mono text-xs whitespace-pre-wrap text-gray-100;
   }
+  /*
+   * The foot (frame.tsx's Foot), as today's ScriptBlock.tsx draws it: its
+   * bars span the card, under the icon column too, and the column's rule
+   * stops above them. The rule is the card's to its bottom padding, so the
+   * foot covers it with the card's own tint: its gap above is its padding,
+   * not a margin, which would leave the rule showing.
+   */
+  .block-foot {
+    @apply relative flex flex-col gap-2 bg-inherit pt-4;
+  }
+  .block-foot:empty {
+    @apply hidden;
+  }
+  .block:has(> .block-header > .block-icon) > .block-foot {
+    margin-left: calc(-3rem - 1px);
+  }
+  .block-foot > .source-view {
+    @apply mt-0;
+  }
   /* A run's log under its View Logs bar (logs/logView.tsx), as today's ViewLogs.tsx: one bordered box. */
   .block .block-logs {
     @apply rounded-sm border border-border;
@@ -760,8 +779,12 @@
   .source-view-head {
     @apply flex flex-wrap items-center gap-2 px-3 py-2 text-sm transition-colors hover:bg-accent;
   }
+  /* Today's bar (ViewSourceCode.tsx): the toggle spans it, a chevron and a file before its words, as View Logs. */
   .source-view-head button {
-    @apply cursor-pointer text-foreground;
+    @apply flex min-h-6 flex-1 cursor-pointer items-center gap-2 text-left text-foreground;
+  }
+  .source-view-head button > svg {
+    @apply size-4 shrink-0 text-muted-foreground;
   }
   .source-view-path,
   .source-view-note,

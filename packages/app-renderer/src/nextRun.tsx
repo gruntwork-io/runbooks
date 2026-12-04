@@ -43,7 +43,7 @@ import {
 } from "@runbooks/core/protocol"
 import { BlockLink } from "./blockLink.tsx"
 import { ScriptText } from "./scriptText.tsx"
-import { SourceView } from "./sourceView.tsx"
+import { ScriptFacts } from "./sourceView.tsx"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
 type BlockStatus = NonNullable<BlockView["status"]>
@@ -260,8 +260,9 @@ function propText(block: Configured, prop: string): string | undefined {
 
 /**
  * One script of the next run: an inline one's text, as today's draws it,
- * its code alone, or a file's source view, which says its path, language
- * and lines, since its text is out of sight.
+ * its code alone, or a file's language, lines and path, as today's
+ * metadata line does, since its text is out of sight. Its source view is
+ * at the block's foot (`sourceView.tsx`).
  */
 function ScriptView({ block, script }: { readonly block: Configured; readonly script: Script }) {
   const { source, language, lines } = script
@@ -282,10 +283,10 @@ function ScriptView({ block, script }: { readonly block: Configured; readonly sc
       )
     }
     case "File":
-      return block.id === undefined ? null : (
+      return (
         <div className="next-run-script">
           <InvisibleNote script={script} where="in its source" />
-          <SourceView block={block.id} path={source.path} facts={{ language, lines }} />
+          <ScriptFacts path={source.path} language={language} lines={lines} />
         </div>
       )
     default: {

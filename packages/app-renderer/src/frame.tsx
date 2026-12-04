@@ -587,7 +587,12 @@ export function BlockFrame({
                   >
                     {children}
                   </Body>
-                  <SourceViews block={block} shownAbove={filesOf(shown?.nextRun)} />
+                  <Foot
+                    block={block}
+                    view={view}
+                    runbook={runbook}
+                    factsAbove={filesOf(shown?.nextRun)}
+                  />
                 </>
               )}
             </>
@@ -1056,22 +1061,51 @@ function CancelWaited({
 }
 
 /**
- * A source view for each script file the block names, but those its next
- * run draws above its actions. Instruction mode shows the script in the
- * instruction, so the frame draws none there.
+ * The block's foot, as today's draws a script block's: full-width bars
+ * under its icon column. A task's log first, from before any run, then its
+ * outputs, then a source view for each script file it names. A task that
+ * runs no process has no log, as today's Template has none, unless its run
+ * wrote lines, which say what it left undone. Instruction
+ * mode shows the script in the instruction, so the frame draws no foot
+ * there.
  */
-function SourceViews({
+function Foot({
   block,
-  shownAbove,
+  view,
+  runbook,
+  factsAbove,
 }: {
   readonly block: Configured
-  readonly shownAbove: ReadonlySet<string>
+  readonly view: BlockView | undefined
+  /** The runbook file, which its log's prompt for an LLM names. */
+  readonly runbook: string
+  /** The script files whose language and lines its next run says above its buttons. */
+  readonly factsAbove: ReadonlySet<string>
 }) {
-  const { id, scriptFiles } = block
-  if (id === undefined || scriptFiles === undefined) return null
-  return scriptFiles
-    .filter((path) => !shownAbove.has(path))
-    .map((path) => <SourceView key={path} block={id} path={path} />)
+  const { id, scriptFiles = [] } = block
+  const task = block.class === "task" && view !== undefined
+  // A task that runs no process logs only what went wrong (Template's skipped links).
+  const log = task && (block.effects.includes("process") || (view.log?.total ?? 0) > 0)
+  if (!task && (id === undefined || scriptFiles.length === 0)) return null
+  return (
+    <div className="block-foot">
+      {log ? (
+        <LogView
+          block={view.block}
+          idAsWritten={block.idAsWritten}
+          page={view.log}
+          status={view.status}
+          runbook={runbook}
+        />
+      ) : null}
+      {task ? <Outputs outputs={view.outputs} /> : null}
+      {id === undefined
+        ? null
+        : scriptFiles.map((path) => (
+            <SourceView key={path} block={id} path={path} factsAbove={factsAbove.has(path)} />
+          ))}
+    </div>
+  )
 }
 
 /** The block's own view, or its class's default. Credential blocks get theirs with their first blocks. */
@@ -1197,11 +1231,9 @@ function Body({
                 ? { _tag: "script", runsProcess: block.effects.includes("process") }
                 : { _tag: "ownForm" }
             }
-            idAsWritten={block.idAsWritten}
             act={act}
             tell={tell}
             run={runLabel(view)}
-            runbook={runbook}
           />
         </div>
       )
@@ -1409,34 +1441,28 @@ interface ButtonLook {
 }
 
 /**
- * A task's default view: the actions it takes now, or the question its run
- * asks about a folder already there in their place, and its latest run's
- * log and outputs.
+ * A task's default view: what it waits for, and its buttons, or the
+ * question its run asks about a folder already there in their place. Its
+ * log and outputs are at the block's foot (`Foot`).
  */
 function TaskView({
   view,
   blockers,
   row,
-  idAsWritten,
   act,
   tell,
   run,
-  runbook,
 }: {
   readonly view: BlockView | undefined
   /** What it waits for, drawn above its buttons, as today's (`Blockers`). */
   readonly blockers: ReactNode
   /** Which of today's action rows it draws (`ActionRow`). */
   readonly row: ActionRow
-  /** Its block's id as the author wrote it, which its maximized log's title names. */
-  readonly idAsWritten: string | undefined
   readonly act: (request: ViewRequest) => void
   /** As `act`, ending with what the frame said of the answer, for the question about a folder. */
   readonly tell: (request: ViewRequest) => Effect.Effect<string | undefined>
   /** Its run button's label (`runLabel`). */
   readonly run: string
-  /** The runbook file, which its log's prompt for an LLM names. */
-  readonly runbook: string
 }) {
   return (
     <>
@@ -1453,16 +1479,6 @@ function TaskView({
           tell={tell}
         />
       )}
-      {view === undefined ? null : (
-        <LogView
-          block={view.block}
-          idAsWritten={idAsWritten}
-          page={view.log}
-          status={view.status}
-          runbook={runbook}
-        />
-      )}
-      {view === undefined ? null : <Outputs outputs={view.outputs} />}
     </>
   )
 }

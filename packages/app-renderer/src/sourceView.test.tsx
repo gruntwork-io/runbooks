@@ -27,10 +27,12 @@ const drawn = (open: boolean, shown: ScriptFilesShown | undefined, path = GREET_
   renderToStaticMarkup(<SourceCode path={path} open={open} shown={shown} onToggle={() => {}} />)
 
 describe("a block's source view", () => {
-  it("is closed at first: the file's path and the toggle, and none of its text", () => {
+  it("is closed at first: today's bar, its toggle and the file's path, and none of its text", () => {
     const shown = drawn(false, { _tag: "Read", files: READ.files })
     expect(shown).toContain('<section class="source-view" aria-label="Source of greet.sh">')
-    expect(shown).toContain('<button type="button" aria-expanded="false">View Source Code</button>')
+    expect(shown).toMatch(
+      /<button type="button" aria-expanded="false"><svg [^>]*class="lucide lucide-chevron-right[^"]*" aria-hidden="true">.*?<\/svg><svg [^>]*class="lucide lucide-file-text[^"]*" aria-hidden="true">.*?<\/svg>View Source Code<\/button>/,
+    )
     expect(shown).toContain('<span class="source-view-path">Path: <code>greet.sh</code></span>')
     expect(shown).not.toContain("echo")
     expect(shown).not.toContain("Language")
