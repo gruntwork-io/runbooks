@@ -1,0 +1,284 @@
+import { ChevronRight, FileDiff } from "lucide-react"
+import { useRef, useState } from "react"
+import type { LogEntry } from "@/hooks/useApiExec"
+import { shownText } from "@/lib/logs"
+import type { PlanCounts, PlanSummary, PlanUnit } from "@/lib/planSummary"
+import { cn } from "@/lib/utils"
+import { ActionPill, ResultIcon } from "./ActionPill"
+import {
+  COUNT_COLUMNS,
+  countPhrases,
+  type ColumnKey,
+  isQuiet,
+  REPLACE_HINT,
+  unitCrumb,
+  unitResult,
+  unplannedNote,
+  type ResultKind,
+} from "./planView"
+import { UnitDetail } from "./UnitDetail"
+
+interface ViewPlanProps {
+  /** What the plans the script wrote to $RUNBOOK_PLAN_DIR will change */
+  plan: PlanSummary | null
+  /** The run's log, to tell which units have lines in it */
+  logs: readonly LogEntry[]
+  /** Shows the log's lines for a unit: those with `[unit]` in them */
+  onShowInLogs?: (unit: string) => void
+}
+
+/** The overview's chips: how many units ended each way. */
+const RESULT_CHIPS: readonly { kind: ResultKind; label: string }[] = [
+  { kind: "planned", label: "with changes" },
+  { kind: "unchanged", label: "with no changes" },
+  { kind: "failed", label: "failed" },
+  { kind: "early", label: "stopped early" },
+  { kind: "excluded", label: "excluded" },
+]
+
+/** The overview's grid: unit, result, bar (when there's room), then four counts. */
+const ROW_GRID =
+  "grid grid-cols-[minmax(0,1fr)_6.5rem_repeat(4,2.75rem)] @2xl:grid-cols-[minmax(0,1fr)_7rem_7.5rem_repeat(4,3rem)] items-center gap-x-2 px-2.5"
+
+/** The bar's segment for each column: create is an outline, replace hatched, update and destroy solid. */
+const BAR_SEGMENT: Record<ColumnKey, string> = {
+  add: "shadow-[inset_0_0_0_1.5px_var(--color-panel-success)]",
+  change: "bg-warning",
+  replace:
+    "bg-[repeating-linear-gradient(135deg,var(--color-destructive)_0_2px,var(--color-destructive-muted)_2px_4px)] shadow-[inset_0_0_0_1px_var(--color-destructive)]",
+  destroy: "bg-destructive",
+}
+
+const barTotal = (counts: PlanCounts): number =>
+  COUNT_COLUMNS.reduce((sum, { key }) => sum + counts[key], 0)
+
+/**
+ * The block's plan as a stack overview: a row per unit with its result and
+ * what it changes, on one scale for the whole stack. A unit opens under its
+ * row, with its resources by action and each one's change in plan notation.
+ * Units with no changes fold into one line.
+ */
+export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
+  const [open, setOpen] = useState(true)
+  // The open unit: undefined until the reader picks one, null once they close it.
+  const [chosen, setChosen] = useState<string | null | undefined>(undefined)
+  const [showQuiet, setShowQuiet] = useState(false)
+  const rows = useRef(new Map<string, HTMLButtonElement>())
+  if (!plan) return null
+
+  const units = plan.units
+  // A plan of one unit opens on it.
+  const openUnit = chosen === undefined ? (units.length === 1 ? units[0]!.name : null) : chosen
+  const quiet = units.filter(isQuiet)
+  const loud = units.filter((u) => !isQuiet(u))
+  const scale = Math.max(1, ...units.map((u) => barTotal(u.counts)))
+  const hasUnit = (name: string) => units.some((u) => u.name === name)
+
+  /** Open a unit, showing it if it's folded away, and move to its row. */
+  const goToUnit = (name: string) => {
+    const unit = units.find((u) => u.name === name)
+    if (!unit) return
+    if (isQuiet(unit)) setShowQuiet(true)
+    setChosen(name)
+    rows.current.get(name)?.focus()
+  }
+
+  const inLogs = (name: string) => logs.some((entry) => shownText(entry.line).includes(`[${name}]`))
+
+  const unitRow = (unit: PlanUnit) => {
+    const result = unitResult(unit)
+    const isOpen = openUnit === unit.name
+    const phrases = countPhrases(unit.counts)
+    // Imports, moves and forgets have no column, so a unit with only those says them.
+    const counted = barTotal(unit.counts) > 0
+    const note =
+      result.kind === "planned"
+        ? phrases.map((p) => p.text).join(", ")
+        : result.kind === "unchanged"
+          ? "Nothing changes"
+          : unplannedNote(unit)
+    const crumb = unitCrumb(unit.name)
+    return (
+      <div key={unit.name} className="border-border not-first:border-t">
+        <button
+          type="button"
+          ref={(el) => {
+            if (el) rows.current.set(unit.name, el)
+            else rows.current.delete(unit.name)
+          }}
+          aria-expanded={isOpen}
+          aria-label={[`${unit.name}: ${result.text}`, ...phrases.map((p) => p.text)].join(", ")}
+          onClick={() => setChosen(isOpen ? null : unit.name)}
+          className={cn(
+            ROW_GRID,
+            "h-9 w-full cursor-pointer text-left text-[13px] hover:bg-foreground/5",
+            isOpen && "bg-panel-selected hover:bg-panel-selected",
+          )}
+        >
+          <span className="flex min-w-0 font-mono text-xs whitespace-pre">
+            <span className="min-w-0 truncate text-panel-muted-foreground">{crumb.parent}</span>
+            <span className="shrink-0 font-semibold text-foreground">{crumb.leaf}</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap text-foreground">
+            <ResultIcon kind={result.kind} />
+            {result.text}
+          </span>
+          {counted ? (
+            <>
+              <span className="hidden h-2.5 items-stretch gap-px overflow-hidden @2xl:flex">
+                {COUNT_COLUMNS.filter(({ key }) => unit.counts[key] > 0).map(({ key }) => (
+                  <span
+                    key={key}
+                    className={cn("shrink-0 rounded-[1px]", BAR_SEGMENT[key])}
+                    style={{ width: `max(3px, ${(unit.counts[key] / scale) * 100}%)` }}
+                  />
+                ))}
+              </span>
+              {COUNT_COLUMNS.map(({ key }) => (
+                <span key={key} className="text-right text-xs text-foreground tabular-nums">
+                  {unit.counts[key] || ""}
+                </span>
+              ))}
+            </>
+          ) : (
+            <span className="col-[3/-1] truncate text-xs text-foreground">{note}</span>
+          )}
+        </button>
+        {isOpen && (
+          <div className="bg-panel-selected px-2 pb-2.5">
+            <UnitDetail
+              key={unit.name}
+              unit={unit}
+              onShowInLogs={
+                onShowInLogs && inLogs(unit.name) ? () => onShowInLogs(unit.name) : undefined
+              }
+              onOpenUnit={goToUnit}
+              hasUnit={hasUnit}
+            />
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <div className="rounded-sm border border-border" data-testid="view-plan">
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        className="flex w-full cursor-pointer flex-wrap items-center gap-x-2.5 gap-y-2 px-3 py-2 text-left transition-colors hover:bg-accent"
+      >
+        <span className="flex items-center gap-2">
+          <ChevronRight
+            aria-hidden
+            className={cn("size-4 text-muted-foreground transition-transform", open && "rotate-90")}
+          />
+          <FileDiff aria-hidden className="size-4 text-muted-foreground" />
+          <span className="text-sm text-foreground">View Plan</span>
+        </span>
+        {countPhrases(plan.totals).map(({ action, text }) => (
+          <ActionPill
+            key={action}
+            action={action}
+            title={action === "replace" ? REPLACE_HINT : undefined}
+          >
+            {text}
+          </ActionPill>
+        ))}
+        <span className="text-xs text-muted-foreground">
+          · {units.length} {units.length === 1 ? "unit" : "units"}
+        </span>
+      </button>
+
+      {open && (
+        <div className="@container flex flex-col gap-3 rounded-b-sm border-t border-border bg-panel p-3">
+          {units.length > 1 && (
+            <div
+              role="group"
+              aria-label="Units by result"
+              className="flex flex-wrap items-center gap-x-1.5 gap-y-1"
+            >
+              {RESULT_CHIPS.map(({ kind, label }) => {
+                const ofKind = units.filter((u) => unitResult(u).kind === kind)
+                if (ofKind.length === 0) return null
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    aria-expanded={kind === "unchanged" ? showQuiet : undefined}
+                    onClick={() =>
+                      kind === "unchanged" ? setShowQuiet(!showQuiet) : goToUnit(ofKind[0]!.name)
+                    }
+                    className="inline-flex h-[26px] cursor-pointer items-center gap-1.5 rounded-full border border-border px-2 text-xs text-foreground hover:bg-foreground/5"
+                  >
+                    <ResultIcon kind={kind} />
+                    {ofKind.length} {label}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+
+          <section aria-label="Units" className="overflow-hidden rounded-sm border border-border">
+            <div
+              aria-hidden
+              className={cn(
+                ROW_GRID,
+                "h-[30px] border-b border-border text-xs text-panel-muted-foreground",
+              )}
+            >
+              <span>Unit</span>
+              <span>Result</span>
+              <span className="hidden @2xl:block">Changes</span>
+              {COUNT_COLUMNS.map(({ key, label }) => (
+                <span key={key} className="text-right">
+                  {label}
+                </span>
+              ))}
+            </div>
+            {loud.map(unitRow)}
+            {quiet.length > 0 && (
+              <div className="border-border not-first:border-t">
+                <button
+                  type="button"
+                  aria-expanded={showQuiet}
+                  onClick={() => setShowQuiet(!showQuiet)}
+                  className="flex w-full cursor-pointer items-center gap-2 px-2.5 py-2 text-left text-xs text-foreground hover:bg-foreground/5"
+                >
+                  <ChevronRight
+                    aria-hidden
+                    className={cn(
+                      "size-3.5 shrink-0 text-panel-muted-foreground transition-transform",
+                      showQuiet && "rotate-90",
+                    )}
+                  />
+                  <ResultIcon kind="unchanged" />
+                  <span className="whitespace-nowrap">
+                    {quiet.length === 1 ? "1 unit has" : `${quiet.length} units have`} no changes
+                  </span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-panel-muted-foreground">
+                    {quiet.map((u) => u.name).join(", ")}
+                  </span>
+                </button>
+              </div>
+            )}
+            {showQuiet && quiet.map(unitRow)}
+          </section>
+
+          <div
+            aria-hidden
+            className="hidden flex-wrap gap-x-3.5 gap-y-1 px-0.5 text-xs text-foreground @2xl:flex"
+          >
+            {COUNT_COLUMNS.map(({ key, label }) => (
+              <span key={key} className="inline-flex items-center gap-1.5">
+                <i className={cn("inline-block h-2 w-3.5 rounded-[1px]", BAR_SEGMENT[key])} />
+                {label}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

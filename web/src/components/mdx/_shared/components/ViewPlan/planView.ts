@@ -1,0 +1,237 @@
+/**
+ * What the View Plan panel shows of a plan summary: each unit's result, its
+ * counts in words, and its resources grouped by action.
+ */
+import {
+  hasChanges,
+  type PlanAction,
+  type PlanCounts,
+  type PlanResourceChange,
+  type PlanUnit,
+} from "@/lib/planSummary"
+
+/** The word for an action, as a pill or a group heading says it. */
+export const ACTION_WORD: Record<PlanAction, string> = {
+  create: "Create",
+  update: "Update",
+  replace: "Replace",
+  delete: "Destroy",
+  forget: "Forget",
+  import: "Import",
+  move: "Move",
+  read: "Read",
+}
+
+/** Most destructive first, as the plan summary sorts resources. */
+const ACTION_ORDER: readonly PlanAction[] = [
+  "delete",
+  "replace",
+  "forget",
+  "update",
+  "create",
+  "import",
+  "move",
+]
+
+type CountKey = keyof PlanCounts
+
+/** Each count's action and phrase, most destructive first. */
+const COUNT_PHRASES: readonly { key: CountKey; action: PlanAction; phrase: string }[] = [
+  { key: "destroy", action: "delete", phrase: "to destroy" },
+  { key: "replace", action: "replace", phrase: "to replace" },
+  { key: "forget", action: "forget", phrase: "to forget" },
+  { key: "change", action: "update", phrase: "to change" },
+  { key: "add", action: "create", phrase: "to create" },
+  { key: "import", action: "import", phrase: "to import" },
+  { key: "move", action: "move", phrase: "to move" },
+]
+
+/** Why the panel's replace count differs from the one OpenTofu's log prints. */
+export const REPLACE_HINT = "OpenTofu's own log counts each replace as 1 to add + 1 to destroy"
+
+/** The counts that aren't zero, in words: "2 to destroy", "1 to replace", .... */
+export function countPhrases(counts: PlanCounts): { action: PlanAction; text: string }[] {
+  return COUNT_PHRASES.filter(({ key }) => counts[key] > 0).map(({ key, action, phrase }) => ({
+    action,
+    text: `${counts[key]} ${phrase}`,
+  }))
+}
+
+/** The counts the overview has a column for. */
+export type ColumnKey = "add" | "change" | "replace" | "destroy"
+
+/** The overview's columns, with the action each counts. */
+export const COUNT_COLUMNS: readonly { key: ColumnKey; action: PlanAction; label: string }[] = [
+  { key: "add", action: "create", label: "Create" },
+  { key: "change", action: "update", label: "Update" },
+  { key: "replace", action: "replace", label: "Replace" },
+  { key: "destroy", action: "delete", label: "Destroy" },
+]
+
+export type ResultKind = "planned" | "unchanged" | "failed" | "early" | "excluded"
+
+/** How a unit's run went, in a word or two. */
+export function unitResult(unit: PlanUnit): { kind: ResultKind; text: string } {
+  if (unit.result === "failed" || unit.error || unit.errored)
+    return { kind: "failed", text: "Failed" }
+  if (unit.result === "early exit") return { kind: "early", text: "Stopped early" }
+  if (unit.result === "excluded") return { kind: "excluded", text: "Excluded" }
+  if (!unit.planned) return { kind: "failed", text: "No plan" }
+  if (!hasChanges(unit.counts)) return { kind: "unchanged", text: "No changes" }
+  return {
+    kind: "planned",
+    text: unit.reason === "retry succeeded" ? "Planned on retry" : "Planned",
+  }
+}
+
+/** Whether a unit planned and changes nothing, so the overview folds it away. */
+export const isQuiet = (unit: PlanUnit): boolean => unitResult(unit).kind === "unchanged"
+
+/** Why a unit that didn't plan didn't, in a line for its overview row. */
+export function unplannedNote(unit: PlanUnit): string {
+  if (unit.result === "early exit") {
+    return unit.cause ? `Skipped: ${unit.cause} failed first` : unit.reason || "Stopped early"
+  }
+  if (unit.result === "excluded") return `Left out by an ${unit.reason || "exclude"}, not planned`
+  if (unit.result === "failed") return `Plan failed: ${unit.reason || "error"}. Open it to see why.`
+  if (unit.errored) return "The plan errored partway. Open it to see what it got to."
+  return unit.error || "No plan was written"
+}
+
+/** A unit's path as a breadcrumb: everything up to the last part, and the last part. */
+export function unitCrumb(name: string): { parent: string; leaf: string } {
+  const slash = name.lastIndexOf("/")
+  if (slash < 0) return { parent: "", leaf: name }
+  return {
+    parent: `${name.slice(0, slash).split("/").join(" / ")} / `,
+    leaf: name.slice(slash + 1),
+  }
+}
+
+/** A resource address split up: `module.a.` `aws_iam_role` `admin` `["x"]`. */
+export interface AddressParts {
+  /** Any `module.<name>.` and `data.` before the type */
+  prefix: string
+  type: string
+  name: string
+  /** The instance key with its brackets, e.g. `[0]` or `["eastus"]` */
+  key: string
+}
+
+export function splitAddress(address: string): AddressParts {
+  const parts: string[] = []
+  let current = ""
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (const ch of address) {
+    if (inString) {
+      current += ch
+      if (escaped) escaped = false
+      else if (ch === "\\") escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') {
+      inString = true
+      current += ch
+      continue
+    }
+    if (ch === "[") depth++
+    if (ch === "]") depth--
+    if (ch === "." && depth === 0) {
+      parts.push(current)
+      current = ""
+      continue
+    }
+    current += ch
+  }
+  parts.push(current)
+
+  let i = 0
+  let prefix = ""
+  while (parts[i] === "module" && i + 1 < parts.length) {
+    prefix += `module.${parts[i + 1]}.`
+    i += 2
+  }
+  if (parts[i] === "data") {
+    prefix += "data."
+    i++
+  }
+  const type = parts[i] ?? ""
+  let name = parts.slice(i + 1).join(".")
+  let key = ""
+  const bracket = name.indexOf("[")
+  if (bracket >= 0) {
+    key = name.slice(bracket)
+    name = name.slice(0, bracket)
+  }
+  return { prefix, type, name, key }
+}
+
+/** Compares strings with their numbers by value, so `[2]` comes before `[10]`. */
+export const naturalCompare = (a: string, b: string): number =>
+  a.localeCompare(b, undefined, { numeric: true })
+
+/** Runs of one resource's instances at least this long fold into one item. */
+const FOLD_AT = 3
+
+export interface ResourceItem {
+  resource: PlanResourceChange
+  parts: AddressParts
+}
+
+/** An item of the resource list: one resource, or a folded run of one resource's instances. */
+export type ResourceListItem =
+  | ({ kind: "resource" } & ResourceItem)
+  | { kind: "run"; id: string; members: ResourceItem[] }
+
+export interface ResourceGroup {
+  action: PlanAction
+  items: ResourceListItem[]
+  count: number
+}
+
+/**
+ * A unit's resources by action, most destructive first. Within a group, a
+ * resource with FOLD_AT or more instances is one item holding them, in key
+ * order.
+ */
+export function resourceGroups(resources: readonly PlanResourceChange[]): ResourceGroup[] {
+  const groups: ResourceGroup[] = []
+  for (const action of ACTION_ORDER) {
+    const ofAction = resources.filter((r) => r.action === action)
+    if (ofAction.length === 0) continue
+    const families = new Map<string, ResourceItem[]>()
+    for (const resource of ofAction) {
+      const parts = splitAddress(resource.address)
+      const id = `${parts.prefix}${parts.type}.${parts.name}`
+      const family = families.get(id)
+      if (family) family.push({ resource, parts })
+      else families.set(id, [{ resource, parts }])
+    }
+    const items: ResourceListItem[] = []
+    for (const [id, members] of families) {
+      if (members.length >= FOLD_AT && members.every((m) => m.parts.key)) {
+        items.push({
+          kind: "run",
+          id: `${action}:${id}`,
+          members: [...members].sort((a, b) => naturalCompare(a.parts.key, b.parts.key)),
+        })
+      } else {
+        for (const member of members) items.push({ kind: "resource", ...member })
+      }
+    }
+    groups.push({ action, items, count: ofAction.length })
+  }
+  return groups
+}
+
+/** The resource a unit's detail opens on: the first in its list. */
+export function firstResource(resources: readonly PlanResourceChange[]): string | null {
+  const first = resourceGroups(resources)[0]?.items[0]
+  if (!first) return null
+  return first.kind === "resource"
+    ? first.resource.address
+    : (first.members[0]?.resource.address ?? null)
+}

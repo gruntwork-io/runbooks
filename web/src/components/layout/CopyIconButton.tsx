@@ -14,9 +14,9 @@ interface CopyIconButtonProps {
 }
 
 /**
- * An icon button in the title bar that copies `value`. Hovering it says what
- * it copies. A click copies it and says so in a tooltip for a moment, whether
- * or not the pointer is still on the button.
+ * An icon button that copies `value`, in the title bar or a block's panel.
+ * Hovering it says what it copies. A click copies it and says so in a tooltip
+ * for a moment, whether or not the pointer is still on the button.
  */
 export function CopyIconButton({ value, icon: Icon, label, copiedLabel }: CopyIconButtonProps) {
   const { didCopy, copy } = useCopyToClipboard()

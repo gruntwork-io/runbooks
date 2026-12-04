@@ -18,7 +18,7 @@ import {
 } from "@/components/mdx/_shared"
 import { AutoCollapse, CollapseButton, WhenFolded } from "./AutoCollapse"
 import { DuplicateIdError } from "./DuplicateIdError"
-import { ViewPlan } from "./ViewPlan"
+import { ViewPlan } from "./ViewPlan/ViewPlan"
 import { EnvVars } from "./EnvVars"
 import { ProgressStep } from "./ProgressStep"
 import { ScriptChangeNotice } from "./ScriptChangeNotice"
@@ -1019,8 +1019,14 @@ export function ScriptBlock({
         {/* Expandable sections inside the main box. Without a script there are
           no logs, outputs or source to show. */}
         {!scriptless && (
-          <div className="mt-4 space-y-2">
-            <ViewPlan plan={plan} />
+          <div
+            className="mt-4 space-y-2"
+            // Tints the panels' surfaces (bg-panel) by how the run ended.
+            data-panel-tone={
+              status === "success" || status === "fail" || status === "warn" ? status : undefined
+            }
+          >
+            <ViewPlan plan={plan} logs={logs} />
             <ViewLogs
               logs={logs}
               status={status}
