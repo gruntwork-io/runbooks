@@ -294,19 +294,23 @@ describe("runbook_test.yml", () => {
     for (const choice of ["delete", "use"])
       expect(decode(withSteps(`- block: fresh\n  answer: ${choice}`)).message).toBeUndefined()
     expect(decode(withSteps("- block: fresh\n  answer: keep")).message).toBe(
-      'runbook_test.yml:6:9: tests[0].steps[0].answer: Expected "delete" | "use", not "keep"',
+      'runbook_test.yml:6:9: tests[0].steps[0].answer: <Fresh> "fresh" offers "delete" | "use", not "keep"',
     )
     // The value of the step it is written in, not the first step's.
     expect(
       decode(withSteps("- block: fresh\n  answer: use\n- block: fresh\n  answer: remove")).message,
     ).toBe(
-      'runbook_test.yml:8:9: tests[0].steps[1].answer: Expected "delete" | "use", not "remove"',
+      'runbook_test.yml:8:9: tests[0].steps[1].answer: <Fresh> "fresh" offers "delete" | "use", not "remove"',
     )
     expect(decode(withSteps("- block: build-it\n  answer: use")).message).toBe(
       'runbook_test.yml:6:9: tests[0].steps[0].answer: <Run> "build-it" asks no question, so it takes no answer',
     )
     expect(decode(withSteps("- block: config\n  answer: use")).message).toContain(
       'A step for <Form> "config" cannot have answer',
+    )
+    // The key a clone's folder already there was answered with before: it names the one now.
+    expect(decode(withSteps("- block: fresh\n  existing_folder: use")).message).toBe(
+      "runbook_test.yml:6:9: tests[0].steps[0].existing_folder: there is no key existing_folder here: use answer:, as answer: delete or answer: use",
     )
   })
 
