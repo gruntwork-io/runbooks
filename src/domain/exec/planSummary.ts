@@ -52,10 +52,21 @@ export interface PlanResourceChange {
   readonly previousAddress?: string
   /** Whether the resource is also imported */
   readonly importing?: boolean
+  /**
+   * Why the plan takes this action, as the plan's `action_reason` gives it,
+   * e.g. `delete_because_count_index` or `replace_because_tainted`
+   */
+  readonly actionReason?: string
   /** The attributes that change. A delete lists none. */
   readonly attributes: readonly PlanAttributeChange[]
   /** How many changed attributes were left out past MAX_ATTRIBUTES */
   readonly omittedAttributes?: number
+  /**
+   * How many top-level attributes the change leaves as they were, for the
+   * plan's "(N unchanged attributes hidden)". Only a change with a value
+   * before and after has any: an update, a replace, an import or a move.
+   */
+  readonly unchangedAttributes?: number
 }
 
 export interface PlanCounts {
@@ -219,8 +230,25 @@ function maskAt(mask: unknown, path: readonly (string | number)[]): unknown {
   return node
 }
 
+/** A key that can follow a dot in a path, as an attribute or a plain map key can. */
+const PLAIN_KEY = /^[A-Za-z_][A-Za-z0-9_-]*$/
+
+/**
+ * `tags.Name`, `ingress[0].cidr_blocks[1]`. A map key that isn't a plain name
+ * is quoted, so a dot in it doesn't read as nesting: `tags["k8s.io/role"]`.
+ */
 const formatPath = (path: readonly (string | number)[]): string =>
-  path.map((key, i) => (typeof key === "number" ? `[${key}]` : i === 0 ? key : `.${key}`)).join("")
+  path
+    .map((key, i) =>
+      typeof key === "number"
+        ? `[${key}]`
+        : !PLAIN_KEY.test(key)
+          ? `[${JSON.stringify(key)}]`
+          : i === 0
+            ? key
+            : `.${key}`,
+    )
+    .join("")
 
 const formatValue = (value: Json): string => {
   const text = JSON.stringify(value)
@@ -332,6 +360,23 @@ function diffLeaves(
   })
 }
 
+/**
+ * How many top-level attributes are the same before and after: set on both
+ * sides, equal, and not only known after apply. OpenTofu's plan leaves these
+ * out and says how many it left out.
+ */
+function countUnchanged(before: unknown, after: unknown, afterUnknown: unknown): number {
+  if (!isObject(before) || !isObject(after)) return 0
+  let count = 0
+  for (const [key, value] of Object.entries(before)) {
+    const next = after[key]
+    if (value === null || value === undefined || next === null || next === undefined) continue
+    if (marked(afterUnknown, [key])) continue
+    if (JSON.stringify(value) === JSON.stringify(next)) count++
+  }
+  return count
+}
+
 const isContainer = (value: Json | undefined): boolean =>
   value !== null && value !== undefined && typeof value === "object"
 
@@ -424,16 +469,25 @@ function resourceChange(
   }
   // An attribute that forces the replacement comes first.
   attributes.sort((a, b) => Number(!!b.forcesReplacement) - Number(!!a.forcesReplacement))
+  const actionReason =
+    typeof rc["action_reason"] === "string" && rc["action_reason"] ? rc["action_reason"] : undefined
+  const unchangedAttributes = countUnchanged(
+    change["before"],
+    change["after"],
+    change["after_unknown"],
+  )
 
   return {
     address,
     action,
     ...(previousAddress ? { previousAddress } : {}),
     ...(importing && action !== "import" ? { importing: true } : {}),
+    ...(actionReason ? { actionReason } : {}),
     attributes: attributes.slice(0, MAX_ATTRIBUTES),
     ...(attributes.length > MAX_ATTRIBUTES
       ? { omittedAttributes: attributes.length - MAX_ATTRIBUTES }
       : {}),
+    ...(unchangedAttributes > 0 ? { unchangedAttributes } : {}),
   }
 }
 

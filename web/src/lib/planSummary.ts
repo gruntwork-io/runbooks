@@ -52,6 +52,7 @@ export const PlanSummarySchema: z.ZodType<Summary> = z.object({
           action: ActionSchema,
           previousAddress: z.string().exactOptional(),
           importing: z.boolean().exactOptional(),
+          actionReason: z.string().exactOptional(),
           attributes: z.array(
             z.object({
               path: z.string(),
@@ -63,6 +64,7 @@ export const PlanSummarySchema: z.ZodType<Summary> = z.object({
             }),
           ),
           omittedAttributes: z.number().exactOptional(),
+          unchangedAttributes: z.number().exactOptional(),
         }),
       ),
       omittedResources: z.number().exactOptional(),
