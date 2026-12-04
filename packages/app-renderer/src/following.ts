@@ -22,6 +22,7 @@ import type {
   CancelResult,
   DocumentView,
   EngineClient,
+  NotSaved,
   Refusal,
   ReloadHeld,
   RunResult,
@@ -220,6 +221,13 @@ export function useReloadHeld(): ReloadHeld | undefined {
 export function useUnwatched(): Unwatched | undefined {
   const { live } = useContext(FollowingContext)
   const select = () => live.get().unwatched
+  return useSyncExternalStore(live.subscribe, select, select)
+}
+
+/** Why the session is not saved, while it isn't. */
+export function useNotSaved(): NotSaved | undefined {
+  const { live } = useContext(FollowingContext)
+  const select = () => live.get().notSaved
   return useSyncExternalStore(live.subscribe, select, select)
 }
 

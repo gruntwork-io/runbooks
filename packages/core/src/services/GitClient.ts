@@ -115,7 +115,8 @@ export interface GitClientShape {
   /**
    * Clones `url` into `dest`, for a remote runbook. Fails with a GitError
    * when it runs past CLONE_DEADLINE_MS or `dest` holds more than
-   * CLONE_MAX_BYTES or CLONE_MAX_FILES, having stopped git; git's error text is the first and
+   * CLONE_MAX_BYTES or CLONE_MAX_FILES, or a path too long to measure under,
+   * having stopped git; git's error text is the first and
    * last lines ERROR_TEXT_BOUNDS keeps.
    */
   readonly cloneSimple: (

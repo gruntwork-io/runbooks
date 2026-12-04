@@ -13,7 +13,6 @@ import {
   oneScript,
   runScript,
   SCRIPT_FILE_NOUN,
-  scriptFiles,
   scriptInstruction,
   scriptLanguage,
   scriptProps,
@@ -60,7 +59,8 @@ export const check = defineTask({
   props: CheckProps,
   children: { kind: "markdown" },
   references: { repository: "repository" },
-  runbookFiles: scriptFiles,
+  // Nothing besides its script file, which the engine reads through `scripts`.
+  runbookFiles: () => [],
   runbookFileNoun: SCRIPT_FILE_NOUN,
   scripts: (p: CheckProps): ReadonlyArray<ScriptSource<CheckProps>> => scriptSources(p),
   scriptLanguage: (_p, script) => scriptLanguage(script),

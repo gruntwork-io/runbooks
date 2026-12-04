@@ -1249,6 +1249,36 @@ describe("Engine", () => {
     expect(status).toEqual({ _tag: "Done", outcome: "success" })
   })
 
+  it("leaves no run saved for a block reset while the save of its run's end waits", async () => {
+    const database = memorySessionDatabase()
+    const gate = makeGate()
+    const ending = makeHold()
+    const runs = await withEngine(
+      '<Run id="a" command="gated" />',
+      { gated: gated(gate) },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("a")
+        yield* Deferred.await(gate.taken)
+        // The run ends, and its end is saved on a slow disk.
+        database.holding.set("putEvent", ending)
+        yield* Deferred.succeed(gate.open, undefined)
+        yield* Deferred.await(ending.reached)
+        database.holding.delete("putEvent")
+        // Started at once, the reset goes as far as it can before that save ends.
+        const resetting = yield* Effect.forkChild(rb.reset("a"), { startImmediately: true })
+        yield* Deferred.succeed(ending.release, undefined)
+        yield* Fiber.join(resetting)
+        // Before the close, which saves again whatever came before.
+        return database.events().filter(({ kind }) => kind === "run")
+      }),
+      "person",
+      database,
+    )
+    expect(runs).toEqual([])
+  })
+
   it("keeps two sessions of one runbook apart", async () => {
     await withEngine(
       '<Run id="a" command="emit" outputs={["region"]} />',
@@ -2397,6 +2427,27 @@ describe("Engine values", () => {
       }),
     )
   })
+
+  it("opens a runbook whose markdown prop nests deeper than any walk could go, with that prop as text only", async () => {
+    // Past where a walk that takes a stack frame a level runs out of stack, in every runtime.
+    const deep = `${"> ".repeat(60_000)}x`
+    await withEngine(
+      `<Note title="${deep}" description="Plain" />`,
+      {},
+      Effect.gen(function* () {
+        const { blocks } = yield* (yield* commandsFor(yield* open)).document
+        const note = blocks[0]?._tag === "Configured" ? blocks[0] : undefined
+        expect(note?.props).toEqual({ title: deep, description: "Plain" })
+        expect(note?.markdown).toEqual({
+          description: {
+            type: "root",
+            children: [{ type: "paragraph", children: [{ type: "text", value: "Plain" }] }],
+          },
+        })
+      }),
+    )
+    // Parsing 60,000 quotes takes about 1.5 s here and over 5 s on a busy CI runner.
+  }, 30_000)
 
   // The toy form's fields are its block's own, not a boilerplate parse, as
   // a block's hand-built form is: once loaded, the validator would skip
