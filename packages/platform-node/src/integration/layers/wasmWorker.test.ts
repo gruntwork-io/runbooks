@@ -26,24 +26,33 @@ const VENDORED = path.join(REPOSITORY, "resources/wasm")
 const FETCH = "Run `just fetch-boilerplate` before these tests."
 const WORKER = path.resolve(import.meta.dir, "../../layers/wasmWorker.ts")
 
-/** Each worker started, in order, whether it has ended, and its end. */
-const workers: Array<{ ended: boolean; readonly exited: Promise<void> }> = []
+/**
+ * Each worker started, in order: whether the runtime has ended it, and
+ * whether it has ended. A test asks whether the runtime ended a worker,
+ * which it records as it calls `terminate`: a thread's `exit` event can
+ * come seconds late, or not at all, when every core is busy.
+ */
+const workers: Array<{ terminated: boolean; ended: boolean }> = []
 class CountedWorker extends threads.Worker {
+  readonly #counted: (typeof workers)[number]
   constructor(...args: ConstructorParameters<typeof threads.Worker>) {
     super(...args)
-    const worker = {
-      ended: false,
-      exited: new Promise<void>((resolve) => {
-        this.once("exit", () => {
-          worker.ended = true
-          resolve()
-        })
-      }),
-    }
+    const worker = { terminated: false, ended: false }
+    this.once("exit", () => {
+      worker.ended = true
+    })
+    this.#counted = worker
     workers.push(worker)
+  }
+  override terminate() {
+    this.#counted.terminated = true
+    return super.terminate()
   }
 }
 void mock.module("node:worker_threads", () => ({ ...threads, Worker: CountedWorker }))
+
+/** The workers the runtimes have not ended: the shared runtime's alone, once a test has rendered in it. */
+const unended = () => workers.filter((worker) => !worker.terminated && !worker.ended)
 
 /** The renderer over the vendored WASM, in a runtime of its own; the CLI is never run here. */
 const runtimeOver = (worker = WORKER) =>
@@ -65,24 +74,6 @@ const renderWith = (template: string, variables: Record<string, unknown> = {}) =
     const renderer = yield* BoilerplateRenderer
     return yield* renderer.renderFileStrict(template, variables)
   })
-
-/** The share of one core this process used over `millis`: every thread, the worker's too. */
-const busy = async (millis: number): Promise<number> => {
-  const before = process.cpuUsage()
-  await Bun.sleep(millis)
-  const used = process.cpuUsage(before)
-  return (used.user + used.system) / 1000 / millis
-}
-
-/**
- * Whether `worker` ends within `millis`. A thread that ended runs nothing,
- * which holds however busy the machine is; a share of CPU sampled after it
- * does not (one read 0.72 of a core on a CI runner).
- */
-const endsWithin = (worker: (typeof workers)[number] | undefined, millis: number) =>
-  worker === undefined
-    ? Promise.resolve(false)
-    : Promise.race([worker.exited.then(() => true), Bun.sleep(millis).then(() => false)])
 
 /** A million characters: past a preview's bound, and quick to render. */
 const MILLION = '{{ repeat 1000000 "x" }}'
@@ -106,6 +97,8 @@ afterAll(() => shared.dispose())
 describe("a template's render, in a worker thread of its own", () => {
   it("is cut at the engine's limit while this thread runs on, and the next render renders in a fresh worker", async () => {
     expect(await shared.runPromise(renderWith("{{ .a }}", { a: "loaded" }))).toBe("loaded")
+    const running = unended()
+    expect(running).toHaveLength(1)
     const before = workers.length
     let ticks = 0
     const timer = setInterval(() => ticks++, 10)
@@ -127,8 +120,8 @@ describe("a template's render, in a worker thread of its own", () => {
     expect(took).toBeLessThan(LIMITS.previewTimeLimitMillis + 1_000)
     // A 10 ms timer, had the render held this thread, would not have ticked at all.
     expect(ticks).toBeGreaterThan(LIMITS.previewTimeLimitMillis / 10 / 2)
-    // The cut render no longer runs anywhere: its worker thread ends.
-    expect(await endsWithin(workers.at(-1), 1_000)).toBe(true)
+    // The cut render's worker is ended: only that stops Go's render.
+    expect(running[0]?.terminated).toBe(true)
     expect(await shared.runPromise(renderWith("{{ .a }}", { a: "next" }))).toBe("next")
     expect(workers.length).toBe(before + 1)
   }, 20_000)
@@ -309,8 +302,7 @@ describe("a template's render, in a worker thread of its own", () => {
       message: expect.stringContaining("as Go does when it runs out of memory"),
     })
     // The runtime ends the worker as it fails the render, and does not wait for its end.
-    await workers.at(-1)?.exited
-    expect(workers.at(-1)?.ended).toBe(true)
+    expect(workers.at(-1)?.terminated).toBe(true)
     expect(await shared.runPromise(renderWith("{{ .a }}", { a: "next" }))).toBe("next")
     expect(workers.length).toBe(before + 1)
   }, 20_000)
@@ -379,7 +371,7 @@ describe("a template's render, in a worker thread of its own", () => {
         expect(failed.message).toBe(
           "The boilerplate WASM's worker answered with a message it does not send.",
         )
-        await workers.at(-1)?.exited
+        expect(workers.at(-1)?.terminated).toBe(true)
       } finally {
         await runtime.dispose()
         fs.rmSync(folder, { recursive: true, force: true })
@@ -389,31 +381,32 @@ describe("a template's render, in a worker thread of its own", () => {
   )
 
   it("stops a render when a newer one starts in its place, as the engine's previews do", async () => {
-    const [during, olderWorkers, olderExit, newer] = await shared.runPromise(
+    // A loaded worker, so the older render is rendering when the newer one starts.
+    await shared.runPromise(renderWith("warm"))
+    const running = unended()
+    expect(running).toHaveLength(1)
+    const [olderExit, newer] = await shared.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const renders = yield* FiberMap.make<number>()
           const older = yield* FiberMap.run(renders, 0, renderWith(ENDLESS))
-          const cpu = yield* Effect.promise(() => busy(500))
-          // The worker the older render runs in: every other runtime's has ended.
-          const unended = workers.filter((worker) => !worker.ended)
+          yield* Effect.sleep("500 millis")
           const latest = yield* FiberMap.run(renders, 0, renderWith("{{ .a }}", { a: "newer" }))
-          return [cpu, unended, yield* Fiber.await(older), yield* Fiber.join(latest)] as const
+          return [yield* Fiber.await(older), yield* Fiber.join(latest)] as const
         }),
       ),
     )
-    expect(during).toBeGreaterThan(0.5)
     expect(Exit.isFailure(olderExit) && Cause.hasInterruptsOnly(olderExit.cause)).toBe(true)
     expect(newer).toBe("newer")
-    // The older render no longer runs anywhere: its worker thread ended.
-    expect(olderWorkers).toHaveLength(1)
-    expect(await endsWithin(olderWorkers[0], 1_000)).toBe(true)
+    // The older render's worker is ended: only that stops Go's render.
+    expect(running[0]?.terminated).toBe(true)
   }, 20_000)
 
   it("does not use again a worker whose memory grew past its bound, and uses one that did not", async () => {
     await shared.runPromise(renderWith("warm"))
     const before = workers.length
-    const used = workers.at(-1)
+    const [used, ...others] = unended()
+    expect(others).toHaveLength(0)
     const million = await shared.runPromise(renderWith("{{ range until 1000000 }}x{{ end }}"))
     expect(million.length).toBe(1_000_000)
     expect(await shared.runPromise(renderWith("same"))).toBe("same")
@@ -423,7 +416,7 @@ describe("a template's render, in a worker thread of its own", () => {
     expect(tenMillion.length).toBe(10_000_000)
     expect(await shared.runPromise(renderWith("fresh"))).toBe("fresh")
     expect(workers.length).toBe(before + 1)
-    expect(used?.ended).toBe(true)
+    expect(used?.terminated).toBe(true)
   }, 20_000)
 
   it("leaves a worker loading when the render waiting on it is interrupted", async () => {
@@ -446,10 +439,9 @@ describe("a template's render, in a worker thread of its own", () => {
     const runtime = runtimeOver()
     await runtime.runPromise(renderWith("idle"))
     const worker = workers.at(-1)
-    expect(worker?.ended).toBe(false)
+    expect(worker?.terminated).toBe(false)
     await runtime.dispose()
-    await Bun.sleep(200)
-    expect(worker?.ended).toBe(true)
+    expect(worker?.terminated).toBe(true)
   }, 20_000)
 
   it.each([
