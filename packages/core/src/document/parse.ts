@@ -30,6 +30,7 @@ import {
   byPlace,
   ConfigError,
   ConfigWarning,
+  firstWarnings,
   refusesRunbook,
   type RunbookErrorCode,
   type Span,
@@ -535,7 +536,7 @@ class Parse {
         ),
         edges,
         hash: documentHash(this.source, hashes),
-        warnings: [...this.warnings].sort(order),
+        warnings: firstWarnings([...this.warnings].sort(order)),
       },
       texts,
       source: this.source,
@@ -668,7 +669,7 @@ class Parse {
     return {
       _tag: "Invalid",
       errors: errors.sort(byPlace(this.options.file)),
-      warnings: [...this.warnings].sort(byPlace(this.options.file)),
+      warnings: firstWarnings([...this.warnings].sort(byPlace(this.options.file))),
     }
   }
 
