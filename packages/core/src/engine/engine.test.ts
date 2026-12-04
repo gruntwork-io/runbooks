@@ -2641,6 +2641,67 @@ describe("Engine values", () => {
     )
   })
 
+  it("says while only a block's own fields hold its run, a done task's too, and logs when that changes though its status and actions stay", async () => {
+    const runbook = [
+      withFields('<Form id="config">', ["- name: name", "  type: string", "  required: true"]),
+      withFields(
+        '<Ask id="ask" command="ok" inputsId={["config"]}>',
+        ["- name: target", "  type: string", "  required: true"],
+        "</Ask>",
+      ),
+    ].join("\n\n")
+    await withEngine(
+      runbook,
+      { ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        const held = (block: string) => Effect.map(rb.block(block), (view) => view.runNeedsInput)
+        // config's own empty field is all that holds its Submit; ask waits for config as well.
+        expect(yield* held("config")).toBe(true)
+        expect((yield* rb.status("ask"))?._tag).toBe("Blocked")
+        expect(yield* held("ask")).toBeUndefined()
+
+        yield* rb.set("config", { name: "ada" })
+        expect(yield* held("config")).toBeUndefined()
+        expect(yield* rb.run("config")).toEqual({ _tag: "Submitted" })
+        expect(yield* rb.status("ask")).toEqual({ _tag: "NeedsInput", fields: ["target"] })
+        expect(yield* held("ask")).toBe(true)
+        yield* rb.set("ask", { target: "prod" })
+        expect(yield* held("ask")).toBeUndefined()
+        yield* rb.run("ask")
+        yield* rb.wait("ask")
+
+        // Done, its field emptied: its status stays the run's, and the field alone holds another run.
+        yield* rb.set("ask", { target: "" })
+        const done = yield* rb.block("ask")
+        expect([done.status, done.actions, done.runNeedsInput]).toEqual([
+          { _tag: "Done", outcome: "success" },
+          ["reset", "setValues", "confirmValues"],
+          true,
+        ])
+
+        // config emptied blocks it as well: its status and actions stay, so an event says the view moved.
+        const before = done.sequence
+        if (before === undefined) throw new Error("The session logged no event before the change.")
+        const recording = yield* rb.record
+        yield* rb.set("config", { name: "" })
+        expect(yield* held("ask")).toBeUndefined()
+        yield* rb.close
+        const events = yield* Fiber.join(recording)
+        expect(
+          events.flatMap(({ sequence, event }) =>
+            sequence > before &&
+            event._tag === "BlockActionsChanged" &&
+            event.block === blockId("ask")
+              ? [event.actions]
+              : [],
+          ),
+        ).toEqual([["reset", "setValues", "confirmValues"]])
+      }),
+    )
+  })
+
   it("gives a task the values of the forms it reads, in order, then its own", async () => {
     const { script, seen } = recorder()
     const runbook = [
