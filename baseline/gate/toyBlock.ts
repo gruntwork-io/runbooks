@@ -30,13 +30,15 @@
  * (baseline/step3Fixtures.test.ts); builds the app and drives them in the
  * window (e2e/step-3-fixtures.spec.ts). It then takes the folders and
  * those lines out again, so the tree is as it was, byte for byte, and
- * exits 1 if any step failed, or if a toy could not be taken out, naming
- * what is left. A SIGINT or a SIGTERM stops the step that runs, and the
- * run takes the toys out and exits 130 or 143, as a shell gives a command
- * the signal stops (`STOP_SIGNALS`). A run killed so that it can't take them out
- * leaves them in, or part of them; the next run takes out what is there
- * first. `--no-window` leaves out the build and the window, for a machine
- * where an e2e run would take the screen.
+ * exits 1 if any step failed. A SIGINT or a SIGTERM stops the step that
+ * runs, and the run takes the toys out and exits 130 or 143, as a shell
+ * gives a command the signal stops (`STOP_SIGNALS`). A run that can't
+ * take out a toy it put in exits 3 (`LEFT_IN`), whatever else happened,
+ * naming each toy still in, why, and how to take it out by hand. A run
+ * killed so that it can't take them out leaves them in, or part of them;
+ * the next run takes out what is there first. `--no-window` leaves out the
+ * build and the window, for a machine where an e2e run would take the
+ * screen.
  *
  * `put` adds one toy, to change it; `patch` writes its patch from the tree
  * as it is and takes it out.
@@ -698,6 +700,13 @@ function rewrite(at: string, change: (text: string) => string): void {
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
 
+/** How to take `toy` out of a tree by hand: its folder, and each of its lines still in a registry file. */
+const byHand = (toy: Placed): string =>
+  [
+    `To take it out by hand: \`rm -rf ${toy.folder}\`, and delete each of its lines still in the registry's files:`,
+    ...toy.lines.map(({ file, line }) => `  ${file}: ${line}`),
+  ].join("\n")
+
 /**
  * Takes `toy` out of the tree under `root`, as much of it as is there: the
  * files of its folder, if each is there as its patch adds it
@@ -707,10 +716,10 @@ const messageOf = (error: unknown): string =>
  * of. Says why the toy is not out, or undefined once it is: its folder is
  * still there, as a file in it changed or was added since it went in, or
  * git did not remove a file; a line is still there; or reading or writing
- * a file failed.
+ * a file failed, each with how to take it out by hand.
  */
 export function takeOutToy(root: string, toy: Placed): string | undefined {
-  const cannot = (why: string) => `Could not take out ${toy.folder}: ${why}`
+  const cannot = (why: string) => `Could not take out ${toy.folder}: ${why}\n${byHand(toy)}`
   try {
     const own = ownFilesIn(root, toy)
     let said = ""
@@ -758,14 +767,34 @@ export function putToyIn(root: string, toy: Placed): string | undefined {
   return addToy(root, toy)
 }
 
+/** A toy put in a tree that could not be taken out again, and why, with how to take it out by hand (`takeOutToy`). */
+export interface LeftIn {
+  readonly folder: string
+  readonly why: string
+}
+
+/** Takes each of `toys` out of the tree under `root`, the last first: those it could not take out. */
+function takeOutAll(root: string, toys: ReadonlyArray<Placed>): ReadonlyArray<LeftIn> {
+  return [...toys].reverse().flatMap((toy) => {
+    const why = takeOutToy(root, toy)
+    return why === undefined ? [] : [{ folder: toy.folder, why }]
+  })
+}
+
+/** Why toys could not all go in, and those put in that could not be taken out again. */
+export interface Refused {
+  readonly why: string
+  readonly left: ReadonlyArray<LeftIn>
+}
+
 /**
  * Puts each of `toys` in the tree under `root`, in order. If one can't go
  * in, or putting it in throws, as a registry file it can't write makes it,
  * takes out those it put in, the last first, with the one that threw, as
- * part of it may be in. Says why, naming each toy it could not take out
- * and why (`takeOutToy`), or undefined once all are in. It throws nothing.
+ * part of it may be in. Says why, with each toy it could not take out
+ * (`takeOutAll`), or undefined once all are in. It throws nothing.
  */
-export function putToysIn(root: string, toys: ReadonlyArray<Placed>): string | undefined {
+export function putToysIn(root: string, toys: ReadonlyArray<Placed>): Refused | undefined {
   for (const [at, toy] of toys.entries()) {
     let refused: string | undefined
     let partly = false
@@ -775,10 +804,11 @@ export function putToysIn(root: string, toys: ReadonlyArray<Placed>): string | u
       refused = `Could not put in ${toy.folder}: ${messageOf(error)}`
       partly = true
     }
-    if (refused !== undefined) {
-      const added = [...toys.slice(0, at), ...(partly ? [toy] : [])].reverse()
-      return [refused, ...added.flatMap((each) => takeOutToy(root, each) ?? [])].join("\n")
-    }
+    if (refused !== undefined)
+      return {
+        why: refused,
+        left: takeOutAll(root, [...toys.slice(0, at), ...(partly ? [toy] : [])]),
+      }
   }
   return undefined
 }
@@ -789,6 +819,12 @@ export function putToysIn(root: string, toys: ReadonlyArray<Placed>): string | u
  */
 const REMAKE =
   "A toy that no longer passes may be out of date with the tree. `just gate-toy-block-put <name>` puts blocks/<name>/ in from its patch; once it passes, `just gate-toy-block-patch <name>` remakes the patch and takes the toy out."
+
+/**
+ * The exit code of a run that leaves in the tree a toy it put in, whatever
+ * else happened: the tree is not as it was.
+ */
+const LEFT_IN = 3
 
 /**
  * The signals that stop a run, and the exit code of a run each stopped, as
@@ -888,6 +924,7 @@ async function run(window: boolean): Promise<number> {
   // The toys in the tree: none until all are, as putToysIn takes out those
   // it put in when one can't go in.
   let placed: ReadonlyArray<Toy> = []
+  const left: Array<LeftIn> = []
   let work: string | undefined
   try {
     const refused = putToysIn(ROOT, toys)
@@ -896,17 +933,25 @@ async function run(window: boolean): Promise<number> {
       work = mkdtempSync(path.join(tmpdir(), "baseline-toy-"))
       await steps(work)
     } else {
-      console.error(refused)
+      console.error(refused.why)
+      left.push(...refused.left)
       results.push({ name: "toys put in", kind: "toys", passed: false })
     }
   } finally {
-    const left = [...placed].reverse().flatMap((toy) => takeOutToy(ROOT, toy) ?? [])
-    for (const why of left) console.error(why)
+    const out = takeOutAll(ROOT, placed)
+    left.push(...out)
+    for (const { why } of left) console.error(why)
     if (placed.length > 0)
-      results.push({ name: "taken out", kind: "toys", passed: left.length === 0 })
+      results.push({ name: "taken out", kind: "toys", passed: out.length === 0 })
     if (work !== undefined) rmSync(work, { recursive: true, force: true })
     for (const { name, passed } of results) console.log(`${passed ? "PASS" : "FAIL"} ${name}`)
     for (const [name, handler] of handlers) process.off(name, handler)
+  }
+  if (left.length > 0) {
+    console.error(
+      `Still in the tree: ${left.map(({ folder }) => folder).join(", ")}. The run${stoppedBy === undefined ? "" : ` stopped on ${stoppedBy.name}, and`} could not take ${left.length === 1 ? "it" : "them"} out: above, each says why, and how to take it out by hand.`,
+    )
+    return LEFT_IN
   }
   if (stoppedBy !== undefined) {
     console.error(
@@ -931,7 +976,8 @@ function putIn(name: string): number {
   const toy = toyAt(patchNamed(name))
   const refused = putToysIn(ROOT, [toy])
   if (refused !== undefined) {
-    console.error(refused)
+    console.error(refused.why)
+    for (const { why } of refused.left) console.error(why)
     return 1
   }
   console.log(

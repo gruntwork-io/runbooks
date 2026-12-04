@@ -615,7 +615,10 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     mkdirSync(path.join(root, last.folder))
     writeFileSync(path.join(root, last.folder, "block.ts"), "export const mine = 1\n")
     const before = bytesOf(root)
-    expect(putToysIn(root, TOYS)).toContain(`${last.folder} is the gate's own`)
+    expect(putToysIn(root, TOYS)).toEqual({
+      why: expect.stringContaining(`${last.folder} is the gate's own`),
+      left: [],
+    })
     expect(bytesOf(root)).toEqual(before)
     expect(TOYS.filter((toy) => toy !== last && existsSync(path.join(root, toy.folder)))).toEqual(
       [],
@@ -708,7 +711,9 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     chmodSync(views, 0o444)
     const outcome = outcomeOf(root, [toyNamed("toy-display")])
     chmodSync(views, 0o644)
-    expect(outcome).toEqual({ refused: expect.stringContaining("blocks/views.ts") })
+    expect(outcome).toEqual({
+      refused: { why: expect.stringContaining("blocks/views.ts"), left: [] },
+    })
     expect(bytesOf(root)).toEqual(before)
     expect(existsSync(path.join(root, "blocks/toy-display"))).toBe(false)
   })
@@ -723,10 +728,15 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     const outcome = outcomeOf(root, [toyNamed("toy-follow"), toyNamed("toy-display")])
     chmodSync(views, 0o644)
     expect(outcome).toEqual({
-      refused: expect.stringContaining("Could not take out blocks/toy-display/"),
-    })
-    expect(outcome).not.toEqual({
-      refused: expect.stringContaining("Could not take out blocks/toy-follow/"),
+      refused: {
+        why: expect.stringContaining("blocks/views.ts"),
+        left: [
+          {
+            folder: "blocks/toy-display/",
+            why: expect.stringContaining("Could not take out blocks/toy-display/"),
+          },
+        ],
+      },
     })
     expect(bytesOf(root)).toEqual(before)
     expect(existsSync(path.join(root, "blocks/toy-follow"))).toBe(false)
