@@ -15,7 +15,7 @@
     "lint": "oxlint .",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check",
-    "knip": "knip",
+    "knip": "knip && knip --production --files --no-config-hints",
     "test": "bun scripts/no-nested-node-modules.ts && bun scripts/boilerplate/lock.ts fetch && bun test --path-ignore-patterns='docs/**' --path-ignore-patterns='node_modules/**' --path-ignore-patterns='**/e2e/**/*.spec.ts'"
   },
   "dependencies": {

@@ -25,7 +25,6 @@ export interface CommandRelay<C extends string> {
 }
 
 export type WindowCommandRelay = CommandRelay<WindowCommand>
-export type AppCommandRelay = CommandRelay<AppCommand>
 
 const personOnly = (command: EngineCommand["_tag"]) =>
   Effect.gen(function* () {

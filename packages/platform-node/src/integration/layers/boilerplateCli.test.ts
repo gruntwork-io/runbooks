@@ -36,11 +36,6 @@ const BINARY = path.resolve(
 const noWasm: WasmRuntimeShape = {
   renderTemplate: () => Effect.die("the cold render does not use WASM"),
   renderPreview: () => Effect.die("the cold render does not use WASM"),
-  renderFiles: () => Effect.die("the cold render does not use WASM"),
-  prepareBundle: () => Effect.die("the cold render does not use WASM"),
-  renderFilesWithHandle: () => Effect.die("the cold render does not use WASM"),
-  releaseBundle: () => Effect.void,
-  isReady: Effect.succeed(false),
 }
 
 /**
