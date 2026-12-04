@@ -856,7 +856,8 @@ function alone(runsAlone: Extract<Blocker, { readonly _tag: "Exclusive" }>["runs
  */
 function BlockNotice({ notice }: { readonly notice: NonNullable<BlockView["notices"]>[number] }) {
   return (
-    <section className="block-notice" aria-label={notice.heading}>
+    // A status, so a notice posted mid-run, as a PATH not read again is, is announced.
+    <section className="block-notice" role="status" aria-label={notice.heading}>
       <AlertTriangle aria-hidden="true" />
       <div>
         <p className="block-notice-heading">{notice.heading}</p>
@@ -1339,7 +1340,8 @@ function BlockQuestion({
     cancel()
   }
   return (
-    <section className="block-question" aria-label={heading}>
+    // A status, so a question asked as the person or an agent asks for the run is announced.
+    <section className="block-question" role="status" aria-label={heading}>
       <p>
         <strong>{heading}</strong>
       </p>
