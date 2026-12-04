@@ -64,7 +64,15 @@ describe("GitAuth's request", () => {
       methods: Option.none(),
       defaultMethod: Option.some("oauth"),
       methodDefaults: {},
+      methodLooks: expect.any(Object),
     })
+  })
+
+  it("names each method's button in today's words, Authenticate where it gives none", () => {
+    const looks = request(props({})).methodLooks ?? {}
+    expect(
+      Object.fromEntries(Object.entries(looks).map(([method, look]) => [method, look.submit])),
+    ).toEqual({ oauth: "Sign in with GitHub", pat: undefined })
   })
 
   it("starts on GitLab, offering it first, and opens Personal Access Token, since GitLab has no OAuth sign-in", () => {

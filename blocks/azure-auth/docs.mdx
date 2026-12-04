@@ -34,6 +34,8 @@ The block shows one tab per sign-in method the Azure provider offers:
 
 Each tab takes a **Tenant ID**, optional on **Azure CLI** and **Device Code**. Enter one to sign in to that tenant directly, such as a tenant where you're a guest. A `tenantId` prop fills it in.
 
+Each tab's button, **Sign in with browser** on **Azure CLI**, **Get a device code** on **Device Code** and **Sign in** on **Service Principal**, stays off until each field the tab needs holds a value: on **Service Principal**, the client ID, the tenant ID and one of the three.
+
 The block opens on **Azure CLI**. `defaultTab` picks another.
 
 <Aside type="note">

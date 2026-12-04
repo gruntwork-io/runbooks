@@ -251,7 +251,7 @@ test.describe("GitAuth in the window", () => {
     const field = off.getByRole("textbox", { name: /^Personal Access Token/ })
     await expect(field).toHaveAttribute("type", "password")
     await field.fill(TYPED)
-    await off.getByRole("button", { name: "Sign in" }).click()
+    await off.getByRole("button", { name: "Authenticate" }).click()
 
     // Then the provider, then the host: gitlab.com, GitLab's only host here,
     // and Other instance…, which the list offers below it.
@@ -362,7 +362,7 @@ test.describe("GitAuth in the window", () => {
       const git = blockOf(page, "git")
       await git.getByRole("tab", { name: "Personal Access Token" }).click()
       await git.getByRole("textbox", { name: /^Personal Access Token/ }).fill(TYPED)
-      await git.getByRole("button", { name: "Sign in" }).click()
+      await git.getByRole("button", { name: "Authenticate" }).click()
 
       // The hosts it knows, github.com first, then Other instance…, reached from the keyboard.
       const hosts = git.getByRole("group", { name: "Choose the Host" })
@@ -456,7 +456,7 @@ test.describe("GitAuth in the window", () => {
       const git = blockOf(page, "git")
       await git.getByRole("tab", { name: "Personal Access Token" }).click()
       await git.getByRole("textbox", { name: /^Personal Access Token/ }).fill(TYPED)
-      await git.getByRole("button", { name: "Sign in" }).click()
+      await git.getByRole("button", { name: "Authenticate" }).click()
       const hosts = git.getByRole("group", { name: "Choose the Host" })
       await hosts.getByRole("button", { name: "Other instance…" }).click()
       await hosts.getByRole("textbox", { name: "Host" }).fill(forge.host)
@@ -527,7 +527,7 @@ test.describe("GitAuth in the window", () => {
       await gitlab.getByRole("button", { name: "Sign in another way" }).click()
       await gitlab.getByRole("tab", { name: "Personal Access Token" }).click()
       await gitlab.getByRole("textbox", { name: /^Personal Access Token/ }).fill(TYPED)
-      await gitlab.getByRole("button", { name: "Sign in" }).click()
+      await gitlab.getByRole("button", { name: "Authenticate" }).click()
       await gitlab
         .getByRole("group", { name: "Choose the Provider" })
         .getByRole("button", { name: "GitLab (gitlab)" })

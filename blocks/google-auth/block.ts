@@ -55,6 +55,7 @@ import {
   type CredentialRequest,
   defineCredential,
   type DetectSource,
+  type MethodLook,
   type InstructionStep,
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
@@ -121,6 +122,13 @@ const LABELS = {
   oauth: "Google Sign-In",
   gcloud: "gcloud Config",
 } satisfies Record<(typeof METHODS)[number], string>
+
+/** How each method's tab is drawn, in today's words. */
+const LOOKS = {
+  service_account: {},
+  oauth: { submit: "Sign in with Google" },
+  gcloud: { submit: "Continue" },
+} satisfies Record<(typeof METHODS)[number], MethodLook>
 
 /** The detection sources that find a method's login, by source: gcloud's own login is gcloud Config's. */
 const TIES = { adc: "gcloud", gcloud: "gcloud" } as const
@@ -299,6 +307,7 @@ export const request = (p: GoogleAuthProps): CredentialRequest => {
       }),
       gcloud: filledIn({ configuration: p.gcloudConfiguration }),
     },
+    methodLooks: LOOKS,
   }
 }
 

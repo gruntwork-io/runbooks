@@ -194,7 +194,7 @@ test.describe("AzureAuth in the window", () => {
     await expect(cli.getByRole("tab", { selected: true })).toHaveText("Azure CLI")
     await expect(cli.getByLabel(/^Tenant ID/)).toHaveValue("")
     await expect(cli.locator("label", { hasText: "Tenant ID" })).toContainText("(optional)")
-    await cli.getByRole("button", { name: "Sign in" }).click()
+    await cli.getByRole("button", { name: "Sign in with browser" }).click()
 
     const tenants = cli.getByRole("group", { name: "Choose the Tenant" })
     await expect(tenants.getByRole("button")).toHaveText([
@@ -224,7 +224,7 @@ test.describe("AzureAuth in the window", () => {
     const device = blockOf(page, "device")
     await expect(device.getByRole("tab", { selected: true })).toHaveText("Device Code")
     await expect(device.getByLabel(/^Tenant ID/)).toHaveValue(FABRIKAM)
-    await device.getByRole("button", { name: "Sign in" }).click()
+    await device.getByRole("button", { name: "Get a device code" }).click()
     await device
       .getByRole("group", { name: "Choose the Subscription" })
       .getByRole("button", { name: named("Fake Fabrikam Production", FABRIKAM_PROD) })
@@ -312,7 +312,7 @@ test.describe("AzureAuth in the window", () => {
 
     // The tenant and subscription it pins are the form's: Azure CLI selects them without asking.
     await azure.getByRole("tab", { name: "Azure CLI" }).click()
-    await azure.getByRole("button", { name: "Sign in" }).click()
+    await azure.getByRole("button", { name: "Sign in with browser" }).click()
     await expect(azure.getByText("Signed in.")).toBeVisible()
     await expect(cardOf(page, "azure")).toHaveText([
       "signed in as",

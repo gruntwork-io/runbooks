@@ -42,6 +42,7 @@ import {
   type CredentialRequest,
   defineCredential,
   type DetectSource,
+  type MethodLook,
   requiredTitle,
   type InstructionStep,
 } from "@runbooks/blocks-core/contract"
@@ -78,6 +79,13 @@ const LABELS = {
   sso: "AWS SSO",
   profile: "Local Profile",
 } satisfies Record<(typeof METHODS)[number], string>
+
+/** How each method's tab is drawn, in today's words. */
+const LOOKS = {
+  credentials: {},
+  sso: { submit: "Sign in with SSO" },
+  profile: { submit: "Use Selected Profile" },
+} satisfies Record<(typeof METHODS)[number], MethodLook>
 
 /** What today's block uses when the author names no region. */
 const US_EAST_1 = "us-east-1"
@@ -178,6 +186,7 @@ export const request = (p: AwsAuthProps): CredentialRequest => {
       },
       profile: region,
     },
+    methodLooks: LOOKS,
   }
 }
 

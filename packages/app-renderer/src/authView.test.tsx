@@ -221,7 +221,7 @@ describe("the common auth view", () => {
     expect(screen.getByLabelText(/Secret Access Key/)).toHaveProperty("type", "password")
     await userEvent.setup().click(screen.getByRole("tab", { name: "AWS SSO" }))
     expect(screen.getByText("AWS SSO can't be used: No browser.")).toBeDefined()
-    expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Authenticate" })).toBeNull()
   })
 
   it("sends what the person typed, the secret as a Redacted, and keeps no secret in the page", async () => {
@@ -229,7 +229,7 @@ describe("the common auth view", () => {
     const user = userEvent.setup()
     await user.type(screen.getByLabelText(/Access Key ID/), "AKIAEXAMPLE")
     await user.type(screen.getByLabelText(/Secret Access Key/), "typed-secret-9c2e")
-    await click("Sign in")
+    await click("Authenticate")
     const [request] = sent
     if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
       throw new Error(`sent ${JSON.stringify(sent)}`)
@@ -375,7 +375,7 @@ describe("the common auth view", () => {
     const user = userEvent.setup()
     await user.type(screen.getByLabelText("Constructor (optional)"), "one")
     await user.type(screen.getByLabelText("Proto (optional)"), "two")
-    await click("Sign in")
+    await click("Authenticate")
     const [request] = sent
     if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
       throw new Error(`sent ${JSON.stringify(sent)}`)
@@ -412,7 +412,7 @@ describe("the common auth view", () => {
     await user.type(screen.getByLabelText(/Access Key ID/), "AKIAEXAMPLE")
     await user.type(screen.getByLabelText(/Secret Access Key/), "typed-secret-9c2e")
     await user.clear(screen.getByLabelText("Default Region (optional)"))
-    await click("Sign in")
+    await click("Authenticate")
     const [request] = sent
     if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
       throw new Error(`sent ${JSON.stringify(sent)}`)
@@ -879,7 +879,7 @@ describe("the common auth view, signed out again", () => {
     await user.click(screen.getByRole("tab", { name: "AWS SSO" }))
     await user.clear(screen.getByLabelText(/SSO Start URL/))
     await user.type(screen.getByLabelText(/SSO Start URL/), TYPED)
-    await click("Sign in")
+    await click("Authenticate")
     block.move({ _tag: "SigningIn", method: "sso", url: "https://device.example/", waiting: true })
     return block
   }

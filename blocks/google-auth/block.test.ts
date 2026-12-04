@@ -52,7 +52,15 @@ describe("GoogleAuth's request", () => {
       methods: Option.none(),
       defaultMethod: Option.some("service_account"),
       methodDefaults: { service_account: {}, oauth: {}, gcloud: {} },
+      methodLooks: expect.any(Object),
     })
+  })
+
+  it("names each method's button in today's words, Authenticate where it gives none", () => {
+    const looks = request(props({})).methodLooks ?? {}
+    expect(
+      Object.fromEntries(Object.entries(looks).map(([method, look]) => [method, look.submit])),
+    ).toEqual({ service_account: undefined, oauth: "Sign in with Google", gcloud: "Continue" })
   })
 
   it("maps each prop: sources in order, the project pin, the scopes, the region and zone, the tab and each tab's fields", () => {

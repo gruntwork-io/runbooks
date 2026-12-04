@@ -55,6 +55,7 @@ import {
   type CredentialRequest,
   defineCredential,
   type DetectSource,
+  type MethodLook,
   type InstructionStep,
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
@@ -137,6 +138,13 @@ const LABELS = {
   device_code: "Device Code",
   service_principal: "Service Principal",
 } satisfies Record<(typeof METHODS)[number], string>
+
+/** How each method's tab is drawn, in today's words. */
+const LOOKS = {
+  cli: { submit: "Sign in with browser" },
+  device_code: { submit: "Get a device code" },
+  service_principal: { submit: "Sign in" },
+} satisfies Record<(typeof METHODS)[number], MethodLook>
 
 /** The detection sources that find a method's login, by source: the person's own `az` login is Azure CLI's. */
 const TIES = { cli: "cli" } as const
@@ -288,6 +296,7 @@ export const request = (p: AzureAuthProps): CredentialRequest => {
     methods: requestMethods(p.methods),
     defaultMethod: Option.some(openingMethod(METHODS, DEFAULT_TAB, p)),
     methodDefaults: Object.fromEntries(METHODS.map((method) => [method, tenantField] as const)),
+    methodLooks: LOOKS,
   }
 }
 

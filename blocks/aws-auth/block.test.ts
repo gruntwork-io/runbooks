@@ -49,7 +49,15 @@ describe("AwsAuth's request", () => {
         sso: { ssoRegion: "us-east-1", defaultRegion: "us-east-1" },
         profile: { defaultRegion: "us-east-1" },
       },
+      methodLooks: expect.any(Object),
     })
+  })
+
+  it("names each method's button in today's words, Authenticate where it gives none", () => {
+    const looks = request(props({})).methodLooks ?? {}
+    expect(
+      Object.fromEntries(Object.entries(looks).map(([method, look]) => [method, look.submit])),
+    ).toEqual({ credentials: undefined, sso: "Sign in with SSO", profile: "Use Selected Profile" })
   })
 
   it("maps each prop: sources in order, pins, the region setting, the tab and the SSO fields", () => {

@@ -34,6 +34,8 @@ The block shows one tab per sign-in method the AWS provider offers:
 
 Each tab also has a **Default Region**, which `defaultRegion` fills in.
 
+Each tab's button, **Authenticate** on **Static Credentials**, **Sign in with SSO** on **AWS SSO** and **Use Selected Profile** on **Local Profile**, stays off until each field the tab needs holds a value.
+
 ### Choosing which methods to offer
 
 `methods` lists the tabs the block shows, in the order it shows them: `"credentials"` (Static Credentials), `"sso"` (AWS SSO) and `"profile"` (Local Profile). Without it, the block shows all three. Use it when you know a method won't work for your runbook.

@@ -55,6 +55,7 @@ import {
   type GitCredentialRef,
   inlineCode,
   type InstructionStep,
+  type MethodLook,
   type OutputDecls,
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
@@ -120,6 +121,12 @@ const Prefix = Schema.String.check(
 const LABELS = {
   [METHODS.oauth]: "Sign in with GitHub",
   [METHODS.pat]: "Personal Access Token",
+}
+
+/** How each method's tab is drawn, in today's words. */
+const LOOKS: { readonly [method: string]: MethodLook } = {
+  [METHODS.oauth]: { submit: "Sign in with GitHub" },
+  [METHODS.pat]: {},
 }
 
 /** Where to look for a login. */
@@ -628,6 +635,7 @@ export const request = (p: GitAuthProps): CredentialRequest => {
     methods: requestMethods(p.methods),
     defaultMethod: Option.some(startingMethod(p)),
     methodDefaults: {},
+    methodLooks: LOOKS,
   }
 }
 

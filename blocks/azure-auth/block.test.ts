@@ -67,6 +67,18 @@ describe("AzureAuth's request", () => {
       methods: Option.none(),
       defaultMethod: Option.some("cli"),
       methodDefaults: { cli: {}, device_code: {}, service_principal: {} },
+      methodLooks: expect.any(Object),
+    })
+  })
+
+  it("names each method's button in today's words, Authenticate where it gives none", () => {
+    const looks = request(props({})).methodLooks ?? {}
+    expect(
+      Object.fromEntries(Object.entries(looks).map(([method, look]) => [method, look.submit])),
+    ).toEqual({
+      cli: "Sign in with browser",
+      device_code: "Get a device code",
+      service_principal: "Sign in",
     })
   })
 
