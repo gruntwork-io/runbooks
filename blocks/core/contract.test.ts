@@ -382,7 +382,7 @@ describe("what the compiler rejects", () => {
       children: none,
       references: urlReferences,
       runbookFiles: () => [],
-      provides: ["run", "repository"],
+      provides: ["run"],
       effects: ["repository"],
       outputs: () => ({}),
       paths: () => ({ target: { root: "working", path: "repo" } }),
@@ -416,19 +416,23 @@ describe("what the compiler rejects", () => {
     expectTypeOf<Parameters<NonNullable<Task["paths"]>>[1]>().toEqualTypeOf<TaskValues>()
   })
 
-  it("a task that does not provide run, and a display block that provides anything", () => {
+  it("a task that does not provide run, or lists repository, and a display block that provides anything", () => {
     type TaskProvides = TaskBlock<object, never, never>["provides"]
     expectTypeOf<readonly ["values"]>().not.toExtend<TaskProvides>()
     expectTypeOf<readonly ["run", "values", "env"]>().toExtend<TaskProvides>()
+    // Naming the path it makes one in (`repository`) is what gives it repository.
+    expectTypeOf<readonly ["run", "repository"]>().not.toExtend<TaskProvides>()
     expectTypeOf<readonly ["values"]>().not.toExtend<
       ReturnType<typeof defineDisplay<object>>["provides"]
     >()
   })
 
-  it("a credential block that does not provide env", () => {
+  it("a credential block that does not provide env, or lists git-credential", () => {
     type Provides = CredentialBlock<object>["provides"]
     expectTypeOf<readonly ["git-credential"]>().not.toExtend<Provides>()
-    expectTypeOf<readonly ["env", "git-credential"]>().toExtend<Provides>()
+    expectTypeOf<readonly ["env"]>().toExtend<Provides>()
+    // Mapping its values to one (`gitCredential`) is what gives it git-credential.
+    expectTypeOf<readonly ["env", "git-credential"]>().not.toExtend<Provides>()
   })
 
   it("a credential block that does not name the variables its provider sets", () => {

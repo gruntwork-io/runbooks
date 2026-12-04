@@ -758,7 +758,7 @@ export const gitAuth = defineCredential({
     },
   },
   runbookFiles: () => [],
-  provides: ["env", "git-credential"],
+  provides: ["env"],
   effects: ["network", "browser"],
   scope: "git",
   provider: "git",

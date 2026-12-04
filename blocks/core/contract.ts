@@ -1188,8 +1188,12 @@ export interface FormBlock<
   readonly viewValues?: (p: P) => boolean
 }
 
-/** The capabilities a task may add to `run`. */
-export type TaskCapability = Exclude<Capability, "run" | "git-credential">
+/**
+ * The capabilities a task may add to `run`. It does not list `repository`:
+ * a task that names the path it makes one in (`TaskBlock.repository`)
+ * provides it (`providesOf` in registry.ts).
+ */
+export type TaskCapability = Exclude<Capability, "run" | "git-credential" | "repository">
 
 /**
  * Runs on a click and gives outputs, files, and a pass or fail. May carry a
@@ -1225,9 +1229,10 @@ export interface TaskBlock<
    */
   readonly paths?: (p: P, values: TaskValues) => { readonly [Name in N]: RootedPath }
   /**
-   * For a task that provides `repository`, the one of its `paths` it makes
-   * the repository in. That path must be a folder inside the working folder,
-   * not the working folder itself, since the task may delete what is there.
+   * The one of its `paths` it makes a repository in, which makes the task
+   * provide `repository` (`providesOf` in registry.ts). That path must be a
+   * folder inside the working folder, not the working folder itself, since
+   * the task may delete what is there.
    */
   readonly repository?: N
   /**
@@ -1514,7 +1519,12 @@ export class CredentialError extends Schema.TaggedError<CredentialError>()("Cred
  */
 export interface CredentialBlock<P> extends BlockBase<P> {
   readonly class: "credential"
-  readonly provides: readonly ["env", ...ReadonlyArray<"git-credential">]
+  /**
+   * It gives `env`. It does not list `git-credential`: a block that maps
+   * its values to one (`gitCredential`) provides it (`providesOf` in
+   * registry.ts).
+   */
+  readonly provides: readonly ["env"]
   /** What signing in may do: open a browser, reach the network, write its state directory. */
   readonly effects: ReadonlyArray<MachineEffect>
   /** The environment scope it fills: "aws". */
@@ -1539,8 +1549,10 @@ export interface CredentialBlock<P> extends BlockBase<P> {
   /**
    * The git credential a task that names this block in a `git-credential`
    * prop gets (`TaskInput.gitCredential`), from the values its provider
-   * gives a run's environment, by name. None when they hold none. The engine calls it as each such run starts, while the
-   * block is Ready. A block that provides `git-credential` declares it.
+   * gives a run's environment, by name. None when they hold none. The
+   * engine calls it as each such run starts, while the block is Ready.
+   * Declaring it makes the block provide `git-credential` (`providesOf` in
+   * registry.ts).
    */
   readonly gitCredential?: (
     values: ReadonlyMap<string, Redacted.Redacted<string>>,

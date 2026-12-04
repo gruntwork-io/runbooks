@@ -12,6 +12,7 @@ import { Schema } from "effect"
 import type {
   Alias,
   BlockClass,
+  Capability,
   Chooser,
   CredentialBlock,
   DisplayBlock,
@@ -211,6 +212,28 @@ export function markdownPropsOf(block: AnyBlock): ReadonlyArray<string> {
 export const findingsSchemaOf = (block: AnyBlock): Schema.Codec<unknown, unknown> | undefined =>
   block.class === "task" ? block.findings : undefined
 
+/**
+ * What `block` gives to blocks that name it: what it lists (`provides`),
+ * and what its members make it give. A task that names the path it makes a
+ * repository in (`TaskBlock.repository`) provides `repository`, and a
+ * credential block that maps its values to a git credential
+ * (`CredentialBlock.gitCredential`) provides `git-credential`, so neither
+ * can be listed without the member that serves it, or the reverse.
+ */
+export function providesOf(block: AnyBlock): ReadonlyArray<Capability> {
+  switch (block.class) {
+    case "display":
+    case "form":
+      return block.provides
+    case "task":
+      return block.repository === undefined ? block.provides : [...block.provides, "repository"]
+    case "credential":
+      return block.gitCredential === undefined
+        ? block.provides
+        : [...block.provides, "git-credential"]
+  }
+}
+
 /** What `block` reads for its view (`ViewData`): none for a credential block, or one that reads none. */
 export const viewDataOf = (block: AnyBlock): ViewData<any, unknown, any> | undefined =>
   block.class === "credential" ? undefined : block.viewData
@@ -241,22 +264,9 @@ function blockProblems(tag: string, block: AnyBlock): ReadonlyArray<string> {
     if (!/^[a-z]+(?: [a-z]+)*$/.test(block.page.noun))
       problems.push(`${tag}: a page's noun is lower-case words, as "chapter"`)
   } else if (block.class === "task") {
-    const provides = block.provides.includes("repository")
-    if (provides && block.repository === undefined)
-      problems.push(`${tag}: provides repository, so it names the path it makes it in`)
-    if (!provides && block.repository !== undefined)
-      problems.push(`${tag}: names a repository path, but does not provide repository`)
     const keys = (block.question?.choices ?? []).map((choice) => choice.key)
     for (const twice of new Set(keys.filter((key, i) => keys.indexOf(key) !== i)))
       problems.push(`${tag}: its question offers ${twice} more than once`)
-  } else if (block.class === "credential") {
-    const provides = block.provides.includes("git-credential")
-    if (provides && block.gitCredential === undefined)
-      problems.push(`${tag}: provides git-credential, so it maps its values to one (gitCredential)`)
-    if (!provides && block.gitCredential !== undefined)
-      problems.push(
-        `${tag}: maps its values to a git credential, but does not provide git-credential`,
-      )
   }
   switch (block.class) {
     case "form":

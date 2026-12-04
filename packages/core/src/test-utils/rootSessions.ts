@@ -81,7 +81,7 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
       children: { kind: "none" },
       references: {},
       runbookFiles: () => [],
-      provides: ["run", "repository"],
+      provides: ["run"],
       effects: ["repository", "network"],
       outputs: () => ({}),
       fields: (p) =>

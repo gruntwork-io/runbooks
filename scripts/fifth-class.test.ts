@@ -6,10 +6,12 @@
  * that class with only the members every block has in `AnyBlock`), and
  * typechecks the copy as `bun check` does the repository.
  *
- * It names only the choices that once fell to an implicit else, so a new
- * class would have taken one side unseen. A compare that only narrows a
- * block to reach a member of its class needs no case for a fifth: a block
- * of it has no such member, and the typecheck says so where one is read.
+ * It names the choices that once fell to an implicit else, so a new class
+ * would have taken one side unseen, and the others in the files its edits
+ * touch, where an error outside a named choice is a wrong edit. A compare
+ * that only narrows a block to reach a member of its class needs no case
+ * for a fifth: a block of it has no such member, and the typecheck says so
+ * where one is read.
  */
 import { describe, expect, it } from "bun:test"
 import {
@@ -47,7 +49,11 @@ const CLIENTS = [
   "packages/app-renderer/src/",
 ]
 
-/** Each choice by class that once had an implicit else, by its file and its declaration. */
+/**
+ * Each choice by class that once had an implicit else, by its file and its
+ * declaration, and each other in a file the edits touch, whose missing case
+ * would read as a wrong edit.
+ */
 const CHOICES = [
   // Which shared props a block takes, and whether it needs an id.
   ["packages/core/src/document/parse.ts", "classTakes"],
@@ -58,6 +64,8 @@ const CHOICES = [
   // Which props a block only shows, and which of its props hold markdown.
   ["blocks/core/registry.ts", "shownPropsOf"],
   ["blocks/core/registry.ts", "markdownPropsOf"],
+  // What a block gives the blocks that name it: what it lists, and what its members add.
+  ["blocks/core/registry.ts", "providesOf"],
 ] as const
 
 /** The edits that add the class `fifth`, each to the file it is in. */

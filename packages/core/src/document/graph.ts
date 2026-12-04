@@ -6,7 +6,7 @@
  * declare, or closes a cycle.
  */
 import type { BlockId, Capability } from "@runbooks/blocks-core/contract"
-import { type AnyBlock, blocksOf, type Registry } from "@runbooks/blocks-core/registry"
+import { type AnyBlock, blocksOf, providesOf, type Registry } from "@runbooks/blocks-core/registry"
 import type { BlockErrorCode, Span } from "./configError.ts"
 import type { Edge, EdgeSource, NodeFields } from "./document.ts"
 import { nearest } from "./nearest.ts"
@@ -258,9 +258,9 @@ function fills(block: AnyBlock, scope: string): boolean {
   return block.class === "credential" && block.scope === scope
 }
 
-/** Whether `block` gives `capability` to blocks that name it. */
+/** Whether `block` gives `capability` to blocks that name it (`providesOf`). */
 export function provides(block: AnyBlock, capability: Capability): boolean {
-  return block.provides.some((provided: Capability) => provided === capability)
+  return providesOf(block).includes(capability)
 }
 
 /**

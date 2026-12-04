@@ -435,7 +435,7 @@ const clone = defineTask({
   children: { kind: "none" },
   references: { gitAuthId: "git-credential" },
   runbookFiles: () => [],
-  provides: ["run", "repository"],
+  provides: ["run"],
   effects: ["network"],
   outputs: () => ({ path: { sensitive: false } }),
   paths: (p) => ({
@@ -470,7 +470,7 @@ const gitLogin = defineCredential({
   children: { kind: "none" },
   references: {},
   runbookFiles: () => [],
-  provides: ["env", "git-credential"],
+  provides: ["env"],
   effects: ["network"],
   scope: "git",
   provider: "git",

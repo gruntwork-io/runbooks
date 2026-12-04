@@ -15,6 +15,7 @@ import {
   blocksOf,
   type BlockTags,
   type PropsOf,
+  providesOf,
   type Registry,
   registryProblems,
   resolveTag,
@@ -321,23 +322,20 @@ describe("registryProblems", () => {
     ])
   })
 
-  it("names a task that provides a repository without naming its path, or the reverse", () => {
+  it("gives `repository` to a task that names the path it makes one in, and to no other", () => {
     const clone = {
       ...shell,
       name: "Clone",
-      provides: ["run", "repository"],
       paths: () => ({ target: { root: "working", path: "repo" } }),
       repository: "target",
     } satisfies TaskBlock<typeof ShellProps.Type, "at", Clock, "target">
-    const broken = {
-      Clone: clone,
-      Lost: { ...clone, name: "Lost", repository: undefined },
-      Stray: { ...clone, name: "Stray", provides: ["run"] },
-    } satisfies Registry
-    expect(registryProblems(broken)).toEqual([
-      "Lost: provides repository, so it names the path it makes it in",
-      "Stray: names a repository path, but does not provide repository",
-    ])
+    expect(providesOf(clone)).toEqual(["run", "repository"])
+    expect(providesOf({ ...clone, repository: undefined })).toEqual(["run"])
+    expect(providesOf(shell)).toEqual(["run"])
+    // A task lists only what it gives on its own: `repository` comes from the member.
+    expectTypeOf<readonly ["run", "repository"]>().not.toExtend<typeof shell.provides>()
+    // No agreement to check: a task can't list it without the member, or the reverse.
+    expect(registryProblems({ Clone: clone, Shell: shell })).toEqual([])
   })
 
   it("names a task whose question offers one choice twice, each choice once", () => {
@@ -357,7 +355,7 @@ describe("registryProblems", () => {
     ])
   })
 
-  it("names a credential block that provides a git credential without mapping its values to one, or the reverse", () => {
+  it("gives `git-credential` to a credential block that maps its values to one, and to no other", () => {
     const unmapped = defineCredential({
       name: "Login",
       since: "0.31.0",
@@ -366,7 +364,7 @@ describe("registryProblems", () => {
       children: none,
       references: {},
       runbookFiles: () => [],
-      provides: ["env", "git-credential"],
+      provides: ["env"],
       effects: ["network"],
       scope: "git",
       provider: "git",
@@ -392,15 +390,13 @@ describe("registryProblems", () => {
           token,
         })),
     }
-    const broken = {
-      Login: login,
-      Unmapped: { ...unmapped, name: "Unmapped" },
-      Stray: { ...login, name: "Stray", provides: ["env"] },
-    } satisfies Registry
-    expect(registryProblems(broken)).toEqual([
-      "Unmapped: provides git-credential, so it maps its values to one (gitCredential)",
-      "Stray: maps its values to a git credential, but does not provide git-credential",
-    ])
+    expect(providesOf(login)).toEqual(["env", "git-credential"])
+    expect(providesOf(unmapped)).toEqual(["env"])
+    // A credential block lists only `env`: `git-credential` comes from the member.
+    expectTypeOf<readonly ["env", "git-credential"]>().not.toExtend<typeof unmapped.provides>()
+    expect(registryProblems({ Login: login, Unmapped: { ...unmapped, name: "Unmapped" } })).toEqual(
+      [],
+    )
   })
 
   it("names a block that shows props from a schema that is no struct, which a view's are picked from", () => {
