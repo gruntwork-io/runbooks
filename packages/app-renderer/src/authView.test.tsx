@@ -1,4 +1,5 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { readFileSync } from "node:fs"
 import { Effect, Redacted, Schema } from "effect"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import { BlockView, MAX_TYPED_TARGET, MAX_UNMET_NAME } from "@runbooks/core/protocol"
@@ -409,6 +410,28 @@ describe("the common auth view", () => {
     expect(
       [...(disclosure?.querySelectorAll("ol > li") ?? [])].map((item) => item.textContent),
     ).toEqual(["Open the console.", "Create a key."])
+  })
+
+  it("draws every sign-in button and the found-login button in the info pair, and a help answer in its own text colour, each at 4.5:1 (theme.test.ts)", () => {
+    const signIns = [CREDENTIALS, SSO].map((method) => {
+      cleanup()
+      lived({ _tag: "SignedOut", methods: [method] })
+      return screen.getByRole("button", { name: "Authenticate" }).className
+    })
+    cleanup()
+    lived({ _tag: "Found", identity: IDENTITY, source: "env" })
+    const found = screen.getByRole("button", { name: "Use this login" }).className
+    for (const classes of [...signIns, found]) {
+      expect(classes.split(" ")).toEqual(
+        expect.arrayContaining(["bg-info", "text-info-foreground"]),
+      )
+      // A hover that lightens the fill, as today's `/90`, reads at 4.05:1 in light.
+      expect(classes).not.toMatch(/bg-warning|text-white|hover:bg-info\//)
+    }
+    const answer = /\.auth-help > div \{\s*@apply ([^;]+);/.exec(
+      readFileSync(new URL("./app.css", import.meta.url), "utf8"),
+    )?.[1]
+    expect(answer?.split(" ")).toEqual(expect.arrayContaining(["bg-muted", "text-help-foreground"]))
   })
 
   it("marks a field the method signs in without as optional, and no required field or field of a oneOf group", () => {
