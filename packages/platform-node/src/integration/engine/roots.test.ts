@@ -98,7 +98,7 @@ describe("the engine's roots, on the real filesystem", () => {
             expect((yield* rb.ask("clone", choice))._tag).toBe("Started")
             const ended = yield* rb.wait("clone")
             expect(ended.block.status).toEqual(outsideWorking(rb.working, "link"))
-            expect(ended.block.existingFolder).toBeUndefined()
+            expect(ended.block.question).toBeUndefined()
           }
           expect(rb.seen.size).toBe(0)
           expect(nodeFs.readFileSync(nodePath.join(outside, "secret.txt"), "utf8")).toBe("secret")
@@ -120,13 +120,10 @@ describe("the engine's roots, on the real filesystem", () => {
             nodeFs.mkdirSync(folder, { recursive: true })
             nodeFs.writeFileSync(marker(folder), "kept")
           }
-          expect(yield* rb.ask("clone")).toEqual({ _tag: "ExistingFolder", path: repo })
+          expect(yield* rb.ask("clone")).toEqual({ _tag: "Asked", subject: repo })
           // The folder changed after the question: its answer asks about the new one.
           yield* rb.set("clone", { localPath: "repo-b" })
-          expect(yield* rb.ask("clone", "delete", repo)).toEqual({
-            _tag: "ExistingFolder",
-            path: repoB,
-          })
+          expect(yield* rb.ask("clone", "delete", repo)).toEqual({ _tag: "Asked", subject: repoB })
           expect([marker(repo), marker(repoB)].map((at) => nodeFs.existsSync(at))).toEqual([
             true,
             true,
@@ -137,10 +134,7 @@ describe("the engine's roots, on the real filesystem", () => {
             _tag: "Done",
             outcome: "success",
           })
-          expect(yield* rb.ask("clone", "delete", repoB)).toEqual({
-            _tag: "ExistingFolder",
-            path: repoB,
-          })
+          expect(yield* rb.ask("clone", "delete", repoB)).toEqual({ _tag: "Asked", subject: repoB })
           expect(nodeFs.existsSync(marker(repoB))).toBe(true)
           // Answered, the delete deletes repo-b, and only repo-b.
           expect((yield* rb.ask("clone", "delete", repoB))._tag).toBe("Started")

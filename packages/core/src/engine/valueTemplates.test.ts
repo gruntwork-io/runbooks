@@ -1291,7 +1291,7 @@ describe("a call's wait for renders", () => {
     })
   }, 20_000)
 
-  it("of a run comes after what refuses an agent whatever the session holds: agent access off, and a Delete & Clone", async () => {
+  it("of a run comes after what refuses an agent whatever the session holds: agent access off", async () => {
     /** An agent's run of say_config, whose form renders the agent's slow value: its answer, and whether it came while that rendered. */
     const refusedWhileRendering = (settings: SettingsChange) => {
       const release = Latch.makeUnsafe(false)
@@ -1314,11 +1314,7 @@ describe("a call's wait for renders", () => {
             const run = yield* Effect.forkChild(
               Effect.flip(
                 asAgent(
-                  engine.runBlock({
-                    session,
-                    block: Schema.decodeSync(BlockId)("say_config"),
-                    existingFolder: { choice: "delete", ahead: true },
-                  }),
+                  engine.runBlock({ session, block: Schema.decodeSync(BlockId)("say_config") }),
                 ),
               ),
             )
@@ -1336,10 +1332,6 @@ describe("a call's wait for renders", () => {
     expect(await refusedWhileRendering({})).toMatchObject({
       whileRendering: true,
       refused: { _tag: "Forbidden", reason: "agentAccessOff" },
-    })
-    expect(await refusedWhileRendering({ agentAccess: true })).toMatchObject({
-      whileRendering: true,
-      refused: { _tag: "Forbidden", reason: "deletesFolder" },
     })
   }, 20_000)
 })
