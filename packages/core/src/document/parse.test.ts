@@ -820,13 +820,15 @@ describe("parseRunbook", () => {
           "</Form>",
         ].join("\n"),
       )
+      // A field's members are by its type, so a type none has is its item's
+      // problem, and a setting's of a type it has is that setting's.
       expect(found.map((e) => [e.code, e.location.span.start, e.location.prop])).toEqual([
-        ["badChildren", { line: 4, column: 3 }, "variables"],
+        ["badChildren", { line: 3, column: 3 }, "variables"],
         ["badChildren", { line: 7, column: 3 }, "variables"],
       ])
       for (const error of found)
         expect(error.message).toStartWith("The YAML in <Form> isn't valid: ")
-      expect(found[0]?.message).toEndWith("(at 0.type).")
+      expect(found[0]?.message).toEndWith("(at 0).")
       expect(found[1]?.message).toEndWith("(at 1.required).")
     })
 

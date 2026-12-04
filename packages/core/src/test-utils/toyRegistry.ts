@@ -201,14 +201,20 @@ const toyFields = {
   showWhen: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
 }
 
-/** A field as a toy form's YAML writes it: a `Field`, by its type, whose flags default to off. */
+/**
+ * A field as a toy form's YAML writes it: a `Field`, by its type, whose
+ * flags default to off. Each type is a member of its own, so a decode
+ * picks the member by `type` and reports only that member's problems.
+ */
 export const ToyField = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("string"),
     ...toyFields,
     multiline: Schema.optionalKey(Schema.Literal(true)),
   }),
-  Schema.Struct({ type: Schema.Literals(["int", "float", "bool"]), ...toyFields }),
+  Schema.Struct({ type: Schema.Literal("int"), ...toyFields }),
+  Schema.Struct({ type: Schema.Literal("float"), ...toyFields }),
+  Schema.Struct({ type: Schema.Literal("bool"), ...toyFields }),
   Schema.Struct({ type: Schema.Literal("enum"), ...toyFields, options: Options }),
   Schema.Struct({
     type: Schema.Literal("list"),
