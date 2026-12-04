@@ -69,8 +69,11 @@ describe("a block's question and notices past the limit", () => {
       { heading: cut("a".repeat(MAX - 3)), message: cut("a".repeat(MAX - 3)) },
     ])
     expect(LIMITS.maxQuestionChars).toBe(MAX)
-    expect(shownQuestion({ subject: "s", heading: words, message: words })).toEqual({
+    expect(
+      shownQuestion({ subject: "s", subjectLabel: words, heading: words, message: words }),
+    ).toEqual({
       subject: "s",
+      subjectLabel: cut("a".repeat(MAX - 3)),
       heading: cut("a".repeat(MAX - 3)),
       message: cut("a".repeat(MAX - 3)),
     })
@@ -82,8 +85,12 @@ describe("a block's question and notices past the limit", () => {
     expect(noticesWith([], { heading: long, message: long })).toEqual([
       { heading: "…", message: "…" },
     ])
-    expect(shownQuestion({ subject: "s", heading: long, message: long })).toEqual({
+    // Cut before it is redacted: redacted whole, a run with no `@` is left as it is, and cut after, it would show.
+    expect(
+      shownQuestion({ subject: "s", subjectLabel: long, heading: long, message: long }),
+    ).toEqual({
       subject: "s",
+      subjectLabel: "…",
       heading: "…",
       message: "…",
     })
@@ -98,8 +105,11 @@ describe("a block's question and notices past the limit", () => {
     expect(noticesWith([], { heading: words, message: words })).toEqual([
       { heading: cut("[REDACTED] "), message: cut("[REDACTED] ") },
     ])
-    expect(shownQuestion({ subject: "s", heading: words, message: words })).toEqual({
+    expect(
+      shownQuestion({ subject: "s", subjectLabel: words, heading: words, message: words }),
+    ).toEqual({
       subject: "s",
+      subjectLabel: cut("[REDACTED] "),
       heading: cut("[REDACTED] "),
       message: cut("[REDACTED] "),
     })
