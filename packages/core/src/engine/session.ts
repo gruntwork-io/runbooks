@@ -49,6 +49,7 @@ import {
   Equal,
   Exit,
   FiberMap,
+  Function,
   Option,
   PubSub,
   Redacted,
@@ -613,6 +614,25 @@ interface Run {
    * (`checkResumed`).
    */
   awaitsCheck: boolean
+}
+
+/**
+ * What a synchronous pass over the session's blocks has worked out so far
+ * (`inOnePass`). Nothing either reads changes within a pass.
+ */
+interface Pass {
+  /**
+   * The statuses decided. A block's status asks for the status of each
+   * block it waits for, so without them a ladder of blocks that each wait
+   * for the two before costs about 1.5 times more per block.
+   */
+  readonly statuses: Map<number, BlockStatus | undefined>
+  /**
+   * The runs running, in the runbook's order, once a block asked
+   * (`exclusiveOf`). Each task's status asks, so without it a pass reads
+   * every block's record once per task.
+   */
+  running: ReadonlyArray<Run> | undefined
 }
 
 /** The outputs a run leaves published: a done run's, or those a cancelled one kept. */
@@ -2413,12 +2433,24 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** The block's pending approval, if it has one. */
   const approvalOf = (block: BlockId): Pending | undefined => {
     const request = requestOf(block)
-    return request?._tag === "Approval" ? request.pending : undefined
+    switch (request?._tag) {
+      case "Approval":
+        return request.pending
+      case "Asking":
+      case undefined:
+        return undefined
+    }
   }
   /** The block's question about its existing folder, if it asks one. */
   const askingOf = (block: BlockId): Asking | undefined => {
     const request = requestOf(block)
-    return request?._tag === "Asking" ? request.asking : undefined
+    switch (request?._tag) {
+      case "Approval":
+      case undefined:
+        return undefined
+      case "Asking":
+        return request.asking
+    }
   }
   /**
    * Takes `held` from what waits for the person. It is what its block's
@@ -2716,23 +2748,18 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   let readSoFar: ReadSoFar | undefined
 
-  /**
-   * The statuses decided so far in the current synchronous pass. A block's
-   * status asks for the status of each block it waits for, so without them a
-   * ladder of blocks that each wait for the two before costs about 1.5 times
-   * more per block. Nothing a status reads changes within a pass.
-   */
-  let passStatuses: Map<number, BlockStatus | undefined> | undefined
+  /** What the current synchronous pass has worked out so far. */
+  let currentPass: Pass | undefined
 
   /** Runs `work` in the current pass, or in a new one that ends with it. */
-  const inOnePass = <A>(work: (decided: Map<number, BlockStatus | undefined>) => A): A => {
-    if (passStatuses !== undefined) return work(passStatuses)
-    const decided = new Map<number, BlockStatus | undefined>()
-    passStatuses = decided
+  const inOnePass = <A>(work: (pass: Pass) => A): A => {
+    if (currentPass !== undefined) return work(currentPass)
+    const pass: Pass = { statuses: new Map(), running: undefined }
+    currentPass = pass
     try {
-      return work(decided)
+      return work(pass)
     } finally {
-      passStatuses = undefined
+      currentPass = undefined
     }
   }
 
@@ -2879,6 +2906,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     })
   }
 
+  /** The runs running, in the runbook's order: read once a pass. */
+  const runningNow = (): ReadonlyArray<Run> =>
+    inOnePass(
+      (pass) =>
+        (pass.running ??= Array.from(records.values())
+          .flatMap(({ run }) => (run?.state._tag === "Running" ? [run] : []))
+          .sort((a, b) => a.slot.index - b.slot.index)),
+    )
+
   /**
    * Each running task this task may not run beside, in the runbook's order:
    * one of the two runs alone and the other runs commands. None for a block
@@ -2888,22 +2924,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const exclusiveOf = (slot: Slot): ReadonlyArray<Blocker> => {
     if (Option.isNone(slot.runnable)) return []
     const self = slot.runnable.value
-    return Array.from(records.values())
-      .flatMap(({ run }) => (run?.state._tag === "Running" ? [run] : []))
-      .sort((a, b) => a.slot.index - b.slot.index)
-      .flatMap((run) => {
-        if (Option.isNone(run.slot.runnable)) return []
-        const running = run.slot.runnable.value
-        const runsAlone =
-          running.exclusive && self.runsCommands
-            ? ("running" as const)
-            : self.exclusive && running.runsCommands
-              ? ("waiting" as const)
-              : undefined
-        return runsAlone === undefined
-          ? []
-          : [{ _tag: "Exclusive" as const, block: run.slot.id, runsAlone }]
-      })
+    return runningNow().flatMap((run) => {
+      if (Option.isNone(run.slot.runnable)) return []
+      const running = run.slot.runnable.value
+      const runsAlone =
+        running.exclusive && self.runsCommands
+          ? ("running" as const)
+          : self.exclusive && running.runsCommands
+            ? ("waiting" as const)
+            : undefined
+      return runsAlone === undefined
+        ? []
+        : [{ _tag: "Exclusive" as const, block: run.slot.id, runsAlone }]
+    })
   }
 
   /**
@@ -3637,10 +3670,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * `runBlock` still refuses a block that has run while either holds.
    */
   const statusOf = (slot: Slot): BlockStatus | undefined =>
-    inOnePass((decided) => {
-      if (decided.has(slot.index)) return decided.get(slot.index)
+    inOnePass(({ statuses }) => {
+      if (statuses.has(slot.index)) return statuses.get(slot.index)
       const status = decideStatus(slot)
-      decided.set(slot.index, status)
+      statuses.set(slot.index, status)
       return status
     })
 
@@ -4417,7 +4450,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   const askingChanges = (): ReadonlyArray<EngineEvent> => {
     const dropped = withdrawnByReload.flatMap(askingIn)
-    withdrawnByReload = withdrawnByReload.filter((request) => request._tag !== "Asking")
+    withdrawnByReload = withdrawnByReload.filter((request) => {
+      switch (request._tag) {
+        case "Approval":
+          return true
+        case "Asking":
+          return false
+      }
+    })
     return [
       ...dropped.map(unasked),
       ...askingsAsked().flatMap((held) => (runHolds(held.slot, held.asked) ? [] : [unasked(held)])),
@@ -4480,8 +4520,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       // One request waits for the person at a time: this one, in place of an approval.
       const blockRecord = recordAt(slot.index)
       const request = blockRecord.request
-      if (request?._tag === "Approval") emit(withdrawn(request.pending))
-      const held = request?._tag === "Asking" ? request : undefined
+      let held: Extract<PersonRequest, { readonly _tag: "Asking" }> | undefined
+      switch (request?._tag) {
+        case "Approval":
+          emit(withdrawn(request.pending))
+          break
+        case "Asking":
+          held = request
+          break
+        case undefined:
+          break
+        default:
+          Function.absurd(request)
+      }
       const existingFolder: ExistingFolder = { path, origin }
       blockRecord.request = {
         _tag: "Asking",
@@ -4519,7 +4570,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** `ApprovalResolved`, denied, for each approval that no longer holds: one a reload withdrew, or one `holds` says. */
   const approvalChanges = (): ReadonlyArray<EngineEvent> => {
     const dropped = withdrawnByReload.flatMap(approvalIn)
-    withdrawnByReload = withdrawnByReload.filter((request) => request._tag !== "Approval")
+    withdrawnByReload = withdrawnByReload.filter((request) => {
+      switch (request._tag) {
+        case "Approval":
+          return false
+        case "Asking":
+          return true
+      }
+    })
     return [
       ...dropped.map(withdrawn),
       ...approvalsAsked().flatMap((held) => (holds(held) ? [] : [withdrawn(held)])),
@@ -4569,17 +4627,27 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       update((emit) => {
         const blockRecord = recordAt(slot.index)
         const request = blockRecord.request
-        const held = request?._tag === "Approval" ? request.pending : undefined
-        const same =
-          held !== undefined &&
-          (held.asked._tag === "run"
-            ? asked._tag === "run" &&
-              asked.existingFolder?.choice === held.asked.existingFolder?.choice
-            : asked._tag === "act" && sameAction(held.asked.action, asked.action))
-        if (same) return held.approval.approval
-        if (held !== undefined) emit(withdrawn(held))
-        // One request waits for the person at a time: this one, in place of a question about a folder.
-        if (request?._tag === "Asking") emit(unasked(request.asking))
+        switch (request?._tag) {
+          case "Approval": {
+            const held = request.pending
+            const same =
+              held.asked._tag === "run"
+                ? asked._tag === "run" &&
+                  asked.existingFolder?.choice === held.asked.existingFolder?.choice
+                : asked._tag === "act" && sameAction(held.asked.action, asked.action)
+            if (same) return held.approval.approval
+            emit(withdrawn(held))
+            break
+          }
+          // One request waits for the person at a time: this one, in place of a question about a folder.
+          case "Asking":
+            emit(unasked(request.asking))
+            break
+          case undefined:
+            break
+          default:
+            Function.absurd(request)
+        }
         // A run's names the version of its block's next run it was asked against.
         const nextRunVersion =
           asked._tag === "run" ? records.get(slot.index)?.nextRun?.version : undefined
