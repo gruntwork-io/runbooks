@@ -513,13 +513,18 @@ const page = (following: Following, ...blocks: DocumentBlock[]) =>
   )
 
 describe("a block's frame, as the engine has the block", () => {
-  it.each([
-    [{ _tag: "Idle" }, "Ready"],
-    // Each field by its label, as the form shows it.
-    [
+  it("says nothing of its status while it is ready, or while a field it needs is empty, as today's: the field says that", () => {
+    for (const status of [
+      { _tag: "Idle" },
       { _tag: "NeedsInput", fields: ["aws_region", "apiToken"] },
-      "Needs input: AWS Region, API Token",
-    ],
+    ]) {
+      const shown = page(followingViews(view("setup", status)), placed({ id: "setup" }))
+      expect(shown).toContain(`data-status="${status._tag}"`)
+      expect(shown).not.toContain('class="block-status"')
+    }
+  })
+
+  it.each([
     [{ _tag: "Running" }, "Running"],
     [{ _tag: "Done", outcome: "success" }, "Done"],
     [{ _tag: "Done", outcome: "warning" }, "Done, with warnings"],
@@ -627,8 +632,8 @@ describe("a block's frame, as the engine has the block", () => {
         "Deployed",
         "Deployed, with a warning",
         "Not deployed: see the log",
-        "Ready",
-        "Needs input: Region",
+        undefined,
+        undefined,
         "Its configuration has errors, so it doesn&#x27;t run.",
       ])
     })
