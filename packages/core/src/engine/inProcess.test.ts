@@ -48,6 +48,7 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY, toyFormSpec } from "../test-utils/toyRegistry.ts"
+import { asCredential, asForm, asTask, statusOf } from "../test-utils/views.ts"
 import { Engine, type LiveEnvironment } from "./engine.ts"
 import { EngineHandlers } from "./handlers.ts"
 import { makeInProcessClient } from "./inProcess.ts"
@@ -760,9 +761,9 @@ describe("the in-process transport", () => {
         if (started._tag !== "Started") throw new Error(`not started: ${started._tag}`)
         const done = yield* person.WaitForBlock({ ...target, timeoutMillis: 5000 })
         expect(done.timedOut).toBe(false)
-        expect(done.block.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect(statusOf(done.block)).toEqual({ _tag: "Done", outcome: "success" })
 
-        const page = yield* person.GetBlock({ ...target, logOffset: 1, logLimit: 1 })
+        const page = asTask(yield* person.GetBlock({ ...target, logOffset: 1, logLimit: 1 }))
         expect(page.log).toEqual({
           run: started.run,
           offset: 1,
@@ -777,7 +778,7 @@ describe("the in-process transport", () => {
         expect(yield* person.GetOutputs({ session: view.session })).toEqual({ greet: shown })
 
         yield* person.ResetBlock(target)
-        expect((yield* person.GetBlock(target)).status).toEqual({ _tag: "Idle" })
+        expect(statusOf(yield* person.GetBlock(target))).toEqual({ _tag: "Idle" })
 
         yield* person.CloseSession({ session: view.session })
         const events = yield* recording
@@ -827,11 +828,13 @@ describe("the in-process transport", () => {
           yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
           yield* person.RunBlock(on("bad"))
           const failed = (yield* person.WaitForBlock({ ...on("bad"), timeoutMillis: 5000 })).block
-          expect(failed.status).toEqual({
+          expect(statusOf(failed)).toEqual({
             _tag: "Failed",
             error: new TaskFailed({ message: "exit 2", exitCode: 2 }),
           })
-          const git = (yield* person.WaitForBlock({ ...on("git"), timeoutMillis: 5000 })).block
+          const git = asCredential(
+            (yield* person.WaitForBlock({ ...on("git"), timeoutMillis: 5000 })).block,
+          )
           expect(git.credential).toMatchObject({ _tag: "Unavailable" })
           expect(git.credential?._tag === "Unavailable" && git.credential.error).toBeInstanceOf(
             CredentialError,
@@ -873,7 +876,7 @@ describe("the in-process transport", () => {
         )
         yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
         const signedOut = yield* person.WaitForBlock({ ...cloudBlock, timeoutMillis: 5000 })
-        expect(signedOut.block.credential?._tag).toBe("SignedOut")
+        expect(asCredential(signedOut.block).credential?._tag).toBe("SignedOut")
 
         const fields = { accessKey: Redacted.make("AKIA-ID"), secretKey: Redacted.make("hunter2") }
         expect(
@@ -883,7 +886,7 @@ describe("the in-process transport", () => {
           }),
         ).toEqual({ _tag: "Accepted" })
         const ready = yield* person.WaitForBlock({ ...cloudBlock, timeoutMillis: 5000 })
-        expect(ready.block.credential?._tag).toBe("Ready")
+        expect(asCredential(ready.block).credential?._tag).toBe("Ready")
         const outputs = yield* person.GetOutputs({ session: view.session })
         expect(outputs.cloud).toEqual({
           account: { _tag: "Shown", value: "111" },
@@ -1249,7 +1252,9 @@ describe("a task's words for its run", () => {
     ids: ReadonlyArray<string>,
   ) =>
     Effect.forEach(ids, (id) =>
-      Effect.map(person.GetBlock({ session, block: blockId(id) }), (block) => block.labels),
+      Effect.map(person.GetBlock({ session, block: blockId(id) }), (block) =>
+        "labels" in block ? block.labels : undefined,
+      ),
     )
 
   it("are in its view, an alias's its block's, and none for a block without or a misconfigured one", async () => {
@@ -1350,7 +1355,7 @@ describe("a task's words for its run", () => {
             { run: 'Ship (note="hi!")', running: "Shipping" },
           ])
           const ship = { session, block: blockId("ship") }
-          const [key] = (yield* person.GetBlock(ship)).fields ?? []
+          const [key] = asTask(yield* person.GetBlock(ship)).fields ?? []
           expect(key?.resolvedValue).toEqual({ _tag: "Hidden" })
           const seen = JSON.stringify([
             yield* person.GetBlock(ship),
@@ -1386,7 +1391,7 @@ describe("what a task's run found", () => {
   ) =>
     Effect.gen(function* () {
       for (let tries = 0; tries < 500; tries += 1) {
-        const view = yield* person.GetBlock(target)
+        const view = asTask(yield* person.GetBlock(target))
         if ((view.log?.total ?? 0) > 0) return view
         yield* Effect.sleep(Duration.millis(10))
       }
@@ -1402,12 +1407,12 @@ describe("what a task's run found", () => {
         const view = yield* opened(person)
         const on = (block: string) => ({ session: view.session, block: blockId(block) })
         yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
-        expect((yield* person.GetBlock(on("twice"))).findings).toBeUndefined()
+        expect(asTask(yield* person.GetBlock(on("twice"))).findings).toBeUndefined()
         yield* ranAll(person, view.session, ["twice", "fails"])
-        const twice = yield* person.GetBlock(on("twice"))
+        const twice = asTask(yield* person.GetBlock(on("twice")))
         expect(twice.status).toEqual({ _tag: "Done", outcome: "success" })
         expect(twice.findings).toEqual({ count: "2" })
-        const fails = yield* person.GetBlock(on("fails"))
+        const fails = asTask(yield* person.GetBlock(on("fails")))
         expect(fails.status).toEqual({
           _tag: "Failed",
           error: new TaskFailed({ message: "the check failed" }),
@@ -1420,8 +1425,9 @@ describe("what a task's run found", () => {
         expect(running.status).toEqual({ _tag: "Running" })
         expect(running.findings).toBeUndefined()
         expect(yield* person.CancelBlock(on("hangs"))).toBe("cancelled")
-        const cancelled = (yield* person.WaitForBlock({ ...on("hangs"), timeoutMillis: 5000 }))
-          .block
+        const cancelled = asTask(
+          (yield* person.WaitForBlock({ ...on("hangs"), timeoutMillis: 5000 })).block,
+        )
         expect(cancelled.status).toMatchObject({ _tag: "Failed" })
         expect(cancelled.findings).toEqual({ count: "4" })
 
@@ -1429,12 +1435,14 @@ describe("what a task's run found", () => {
         yield* person.RunBlock(on("hangs"))
         expect((yield* onceLogged(person, on("hangs"))).findings).toBeUndefined()
         const counts = () =>
-          Effect.map(ranAll(person, view.session, ["counts"]), ([ran]) => ran?.block.findings)
+          Effect.map(ranAll(person, view.session, ["counts"]), ([ran]) =>
+            ran === undefined ? undefined : asTask(ran.block).findings,
+          )
         expect(yield* counts()).toEqual({ count: "1" })
         expect(yield* counts()).toEqual({ count: "2" })
         expect(yield* counts()).toBeUndefined()
         yield* person.ResetBlock(on("twice"))
-        expect((yield* person.GetBlock(on("twice"))).findings).toBeUndefined()
+        expect(asTask(yield* person.GetBlock(on("twice"))).findings).toBeUndefined()
       }),
     )
   })
@@ -1462,26 +1470,26 @@ describe("what a task's run found", () => {
           "nan",
           "bigint",
         ])
-        const fits = yield* person.GetBlock(on("fits"))
+        const fits = asTask(yield* person.GetBlock(on("fits")))
         expect(JSON.stringify(fits.findings).length).toBe(LIMITS.maxFindingsChars)
         expect(fits.log?.total).toBe(0)
-        const logOf = (block: BlockView) =>
+        const logOf = (block: Extract<BlockView, { readonly class: "task" }>) =>
           (block.log?.lines ?? []).map(({ text }) => text).join("\n")
         for (const block of ["large", "thenLarge"]) {
-          const dropped = yield* person.GetBlock(on(block))
+          const dropped = asTask(yield* person.GetBlock(on(block)))
           expect(dropped.status).toEqual({ _tag: "Done", outcome: "success" })
           expect(dropped.findings).toBeUndefined()
           expect(logOf(dropped)).toContain(`over the limit of ${LIMITS.maxFindingsChars}`)
         }
-        const infinite = yield* person.GetBlock(on("infinite"))
+        const infinite = asTask(yield* person.GetBlock(on("infinite")))
         expect(infinite.findings).toBeUndefined()
         expect(logOf(infinite)).toContain("its block could not encode it")
-        const undeclared = yield* person.GetBlock(on("undeclared"))
+        const undeclared = asTask(yield* person.GetBlock(on("undeclared")))
         expect(undeclared.findings).toBeUndefined()
         expect(logOf(undeclared)).toContain("its block declares no findings")
         // An encoding that isn't JSON: JSON holds no NaN, and JSON.stringify throws on a bigint.
         for (const block of ["nan", "bigint"]) {
-          const notJson = yield* person.GetBlock(on(block))
+          const notJson = asTask(yield* person.GetBlock(on(block)))
           expect(notJson.status).toEqual({ _tag: "Done", outcome: "success" })
           expect(notJson.findings).toBeUndefined()
           expect(logOf(notJson)).toContain("its block could not encode it (Expected JSON value")
@@ -1511,7 +1519,7 @@ describe("the session's document", () => {
           { question: "Region?" },
         ])
         const where = { session, block: blockId("where") }
-        expect((yield* person.GetBlock(where)).fields?.map((f) => f.name)).toEqual(["region"])
+        expect(asForm(yield* person.GetBlock(where)).fields?.map((f) => f.name)).toEqual(["region"])
         yield* person.SetValues({ ...where, values: { region: "eu-west-1" } })
         yield* person.TrustSession({ session, hash: view.trust.hash })
         expect(yield* person.RunBlock(where)).toMatchObject({ _tag: "Submitted" })
@@ -1529,7 +1537,7 @@ describe("the session's document", () => {
         const view = yield* opened(person)
         const where = { session: view.session, block: blockId("where") }
         yield* person.TrustSession({ session: view.session, hash: view.trust.hash })
-        const field = (yield* agent.GetBlock(where)).fields?.find((f) => f.name === "region")
+        const field = asForm(yield* agent.GetBlock(where)).fields?.find((f) => f.name === "region")
         expect([field?.readOnly, field?.reviewed]).toEqual(["view", true])
 
         const set = yield* agent.SetValues({ ...where, values: { region: "us-east-1" } })
@@ -1698,7 +1706,7 @@ describe("the session's document", () => {
           blocks.map((block) => [
             block.tag,
             block._tag,
-            block._tag === "Configured" ? block.messages : undefined,
+            "messages" in block ? block.messages : undefined,
           ]),
         ).toEqual([
           ["Form", "Configured", undefined],
@@ -1726,7 +1734,7 @@ describe("the session's document", () => {
           blocks.map((block) => [
             block.tag,
             block._tag,
-            block._tag === "Configured" ? block.finishesSession : undefined,
+            "finishesSession" in block ? block.finishesSession : undefined,
           ]),
         ).toEqual([
           ["Form", "Configured", undefined],
@@ -1754,7 +1762,7 @@ describe("the session's document", () => {
           blocks.map((block) => [
             block.tag,
             block._tag,
-            block._tag === "Configured" ? block.viewDataDoes : undefined,
+            "viewDataDoes" in block ? block.viewDataDoes : undefined,
           ]),
         ).toEqual([
           ["Form", "Configured", undefined],
@@ -1859,7 +1867,7 @@ describe("the session's document", () => {
         expect((yield* person.GetOutputs({ session })).greet?.secret_token).toEqual({
           _tag: "Hidden",
         })
-        const fields = (yield* person.GetBlock({ session, block: blockId("config") })).fields
+        const fields = asForm(yield* person.GetBlock({ session, block: blockId("config") })).fields
         expect(fields?.map((f) => [f.name, f.value])).toEqual([
           ["token", { _tag: "Hidden" }],
           ["password", { _tag: "Hidden" }],
@@ -2456,10 +2464,10 @@ describe("a block's instruction", () => {
         const on = (block: string) =>
           person.GetBlock({ session: view.session, block: blockId(block) })
 
-        expect((yield* on("deploy")).instruction).toEqual([
+        expect(asTask(yield* on("deploy")).instruction).toEqual([
           { kind: "code", language: "bash", code: "tofu apply" },
         ])
-        expect((yield* on("cloud")).instruction).toEqual([
+        expect(asCredential(yield* on("cloud")).instruction).toEqual([
           { kind: "text", markdown: "Sign in to the account 111.", tree: expect.anything() },
           { kind: "link", label: "The cloud's console", url: "https://console.example.com/" },
         ])
@@ -2473,7 +2481,9 @@ describe("a block's instruction", () => {
     await withClients({ runbook: INSTRUCTED }, ({ person }) =>
       Effect.gen(function* () {
         const view = yield* opened(person)
-        const says = yield* person.GetBlock({ session: view.session, block: blockId("says") })
+        const says = asTask(
+          yield* person.GetBlock({ session: view.session, block: blockId("says") }),
+        )
         expect(says.instruction).toEqual([
           {
             kind: "text",
@@ -2501,7 +2511,7 @@ describe("a block's instruction", () => {
         const on = (block: string) =>
           person.GetBlock({ session: view.session, block: blockId(block) })
         const text = (value: string) => ({ type: "text", value })
-        expect((yield* on("marked")).instruction).toEqual([
+        expect(asTask(yield* on("marked")).instruction).toEqual([
           {
             kind: "text",
             markdown: "Run **this** with `tofu`.",
@@ -2522,7 +2532,7 @@ describe("a block's instruction", () => {
             },
           },
         ])
-        expect((yield* on("deep")).instruction).toEqual([{ kind: "text", markdown: deep }])
+        expect(asTask(yield* on("deep")).instruction).toEqual([{ kind: "text", markdown: deep }])
       }),
     )
   })

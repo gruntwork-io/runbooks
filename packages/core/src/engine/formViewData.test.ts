@@ -14,7 +14,13 @@ import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
-import { Caller, type EventEnvelope, type SessionView, type ViewDataView } from "./protocol.ts"
+import {
+  type BlockView,
+  Caller,
+  type EventEnvelope,
+  type SessionView,
+  type ViewDataView,
+} from "./protocol.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
@@ -112,13 +118,22 @@ const eventually = <A, B extends A, E, R>(
     return yield* Effect.die(new Error("It never came."))
   })
 
+/**
+ * The view data of `view`, which the test made a display block's, a form's
+ * or a task's: a credential block reads none.
+ */
+const viewDataOf = (view: BlockView) => {
+  if (view.class === "credential")
+    throw new Error(`Expected ${view.block} to read view data, not to be a credential block.`)
+  return view.viewData
+}
+
 const commandsFor = (view: SessionView) =>
   Effect.gen(function* () {
     const engine = yield* Engine
     const { session } = view
     const target = (block: string) => ({ session, block: blockId(block) })
-    const viewData = (block: string) =>
-      Effect.map(engine.getBlock(target(block)), (got) => got.viewData)
+    const viewData = (block: string) => Effect.map(engine.getBlock(target(block)), viewDataOf)
     return {
       session,
       trust: engine.trustSession({ session, hash: view.trust.hash }),

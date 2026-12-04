@@ -15,6 +15,7 @@ import { makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { asTask, statusOf } from "../test-utils/views.ts"
 import { Engine } from "./engine.ts"
 import {
   Caller,
@@ -169,7 +170,7 @@ const commandsFor = (view: SessionView) =>
         engine.setValues({ ...target(block), values }),
       submit: (block: string) => engine.runBlock(target(block)),
       run: (block: string) => engine.runBlock(target(block)),
-      status: (block: string) => Effect.map(engine.getBlock(target(block)), (got) => got.status),
+      status: (block: string) => Effect.map(engine.getBlock(target(block)), statusOf),
       viewData,
       /** The view data once it is one `done` holds of. */
       viewDataOnce: (index: number, done: (got: ViewDataView | undefined) => boolean) =>
@@ -311,7 +312,7 @@ describe("a block's view data", () => {
             ],
           })
           // A block after it, which reads nothing, is not held up by it.
-          expect((yield* rb.status("after"))?._tag).toBe("Idle")
+          expect((yield* rb.status("after"))._tag).toBe("Idle")
 
           // A reader gets a form's changes once it is submitted, as any block does.
           yield* rb.set("config", { name: "vpc" })
@@ -529,7 +530,7 @@ describe("a block's view data", () => {
           expect(yield* rb.viewDataOnce(1, isRendered("us-east-1"))).toEqual(
             rendered("main.tf", "us-east-1"),
           )
-          expect((yield* rb.status("gen"))?._tag).toBe("Idle")
+          expect((yield* rb.status("gen"))._tag).toBe("Idle")
         }),
     )
   })
@@ -543,7 +544,7 @@ describe("a block's view data", () => {
         const rb = yield* open
         const said = Effect.map(
           engine.getBlock({ session: rb.session, block: blockId("gen") }),
-          (got) => got.instruction?.[0],
+          (got) => asTask(got).instruction?.[0],
         )
         expect(yield* said).toMatchObject({ kind: "text", markdown: "Save this:" })
         const record = yield* rb.record
@@ -551,7 +552,7 @@ describe("a block's view data", () => {
         yield* rb.viewDataOnce(0, isRendered("b"))
         const reread = yield* said
         expect(
-          (yield* engine.getBlock({ session: rb.session, block: blockId("gen") })).viewData,
+          asTask(yield* engine.getBlock({ session: rb.session, block: blockId("gen") })).viewData,
         ).toEqual(rendered("b.txt", "b"))
         yield* rb.close
         const log: Iterable<EventEnvelope> = yield* Fiber.join(record)

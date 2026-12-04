@@ -5,8 +5,14 @@
  * real symbolic link run against the real filesystem in platform-node.
  */
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Layer, Option, Schema } from "effect"
-import { BlockId, PathOutsideRoot, type Root } from "@runbooks/blocks-core/contract"
+import { Deferred, Effect, Layer, Option, Schema, Stream } from "effect"
+import {
+  BlockId,
+  defineTask,
+  PathOutsideRoot,
+  type Root,
+  TaskFailed,
+} from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { type UseRootsSession, withRootsSession } from "../test-utils/rootSessions.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
@@ -16,6 +22,7 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { makeTestFileSystem, testFileSystem } from "../test-utils/TestFileSystem.ts"
 import { FileSystem } from "../services/FileSystem.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { statusOf } from "../test-utils/views.ts"
 import { Caller } from "./protocol.ts"
 import { Engine } from "./engine.ts"
 
@@ -34,6 +41,26 @@ const withSession = <A, E>(runbook: string, use: UseRootsSession<A, E>) =>
   )
 
 const done: BlockStatus = { _tag: "Done", outcome: "success" }
+
+/**
+ * A task that names the path it makes its repository in but no paths, so
+ * a done run of it makes no repository.
+ */
+const Hollow = defineTask({
+  name: "Hollow",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({}),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: [],
+  outputs: () => ({}),
+  repository: "target",
+  run: () => Stream.empty,
+  instruction: () => [],
+})
 
 /** A run that failed because `path`, which it named in `root`, left it. */
 const failedOn = (root: Root, path: string, message: string): BlockStatus => ({
@@ -236,14 +263,12 @@ describe("a clone's target", () => {
         const repository = `${rb.working}/infra`
         expect(rb.seen.get("read")?.cwd).toBe(repository)
         expect(rb.seen.get("read")?.paths).toEqual({ target: `${repository}/README.md` })
-        expect(rb.seen.get("read")?.repository).toEqual(
-          Option.some({
-            block: blockId("clone"),
-            path: repository,
-            remoteUrl: Option.none(),
-            branch: Option.none(),
-          }),
-        )
+        expect(rb.seen.get("read")?.repository).toEqual({
+          block: blockId("clone"),
+          path: repository,
+          remoteUrl: Option.none(),
+          branch: Option.none(),
+        })
         expect(yield* rb.run("escape")).toEqual(outside("repository", repository, "../secret"))
       }),
     )
@@ -264,18 +289,41 @@ describe("a clone's target", () => {
         expect(yield* rb.run("detached")).toEqual(done)
         expect(yield* rb.run("read")).toEqual(done)
         expect(yield* rb.run("plain")).toEqual(done)
-        expect(
-          Option.flatMap(rb.seen.get("read")?.repository ?? Option.none(), (r) => r.branch),
-        ).toEqual(Option.some("release/1.2"))
-        expect(rb.seen.get("plain")?.repository).toEqual(
-          Option.some({
-            block: blockId("detached"),
-            path: `${rb.working}/other`,
-            remoteUrl: Option.none(),
-            branch: Option.none(),
-          }),
-        )
+        expect(rb.seen.get("read")?.repository?.branch).toEqual(Option.some("release/1.2"))
+        expect(rb.seen.get("plain")?.repository).toEqual({
+          block: blockId("detached"),
+          path: `${rb.working}/other`,
+          remoteUrl: Option.none(),
+          branch: Option.none(),
+        })
       }),
+    )
+  })
+
+  it("fails a task that names a done block that made no repository, saying which, before anything of the task runs", async () => {
+    const runbook = [
+      '<Hollow id="hollow" />',
+      '<Touch id="read" label="read" root="repository" path="README.md" repository="hollow" />',
+    ].join("\n\n")
+    await withRootsSession(
+      {
+        file: RUNBOOK,
+        workingFolders: "/work",
+        fileSystem: makeTestFileSystem({ [RUNBOOK]: runbook }),
+        blocks: { Hollow },
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.run("hollow")).toEqual(done)
+          expect(yield* rb.run("read")).toEqual({
+            _tag: "Failed",
+            error: new TaskFailed({
+              message:
+                "The block hollow, which this block names as its repository, made no repository, so nothing of this block's ran.",
+            }),
+          })
+          expect(rb.seen.has("read")).toBe(false)
+        }),
     )
   })
 
@@ -376,7 +424,7 @@ describe("a clone's target", () => {
           yield* engine.runBlock(clone)
           // The run has resolved its repository's folder, and holds.
           yield* Deferred.await(started)
-          expect((yield* engine.getBlock(clone)).status?._tag).toBe("Running")
+          expect(statusOf(yield* engine.getBlock(clone))._tag).toBe("Running")
           expect(yield* engine.getRepositories({ session })).toEqual([])
           expect(yield* Effect.flip(engine.getRepositoryChanges(clone))).toMatchObject({
             _tag: "NoRepository",

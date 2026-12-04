@@ -31,6 +31,7 @@ import {
   BlockId,
   defineTask,
   endWithExitCode,
+  type GitCredentialRef,
   type RunEnv,
   type TaskEvent,
   type TaskInput,
@@ -135,8 +136,11 @@ const leave = (input: TaskInput<string>, files: ReadonlyArray<string>) =>
 const declared = (names: ReadonlyArray<string> | undefined) =>
   Object.fromEntries((names ?? []).map((key) => [key, { sensitive: key.startsWith("secret") }]))
 
+/** A run's input, with the git credential it was given, for a `Clone` that names one. */
+type Input = TaskInput<string> & { readonly gitCredential?: GitCredentialRef }
+
 interface Noted {
-  readonly inputs: Map<string, TaskInput<string>>
+  readonly inputs: Map<string, Input>
   /** The values each `Run`'s latest `paths` call was given. */
   readonly pathsValues: Map<string, TaskValues>
   readonly printed: Map<string, ReadonlyArray<string>>
@@ -309,7 +313,7 @@ export interface EnvSession {
   readonly envOf: (label: string) => Record<string, string>
   /** The variables the engine set for the block's latest run: where it writes its files, and `$REPO_FILES`. */
   readonly runFilesOf: (label: string) => Record<string, string>
-  readonly inputOf: (label: string) => TaskInput<string> | undefined
+  readonly inputOf: (label: string) => Input | undefined
   /** The values a `Run` block's latest `paths` call was given. */
   readonly pathsValuesOf: (label: string) => TaskValues | undefined
   /** How many times a `Script` block has written its files. */

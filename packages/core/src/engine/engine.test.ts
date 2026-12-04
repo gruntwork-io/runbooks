@@ -28,10 +28,12 @@ import {
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { TOY_REGISTRY, ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
+import { asForm, asTask, statusOf } from "../test-utils/views.ts"
 import { Engine } from "./engine.ts"
 import {
   type Approval,
   ApprovalId,
+  type BlockView,
   Caller,
   EventEnvelope,
   type FieldView,
@@ -265,6 +267,19 @@ const open = Effect.gen(function* () {
   return result.session
 })
 
+/** The fields of a block the test made a form or a task, which each may have. */
+const fieldsOf = (view: BlockView) => {
+  if (view.class === "form" || view.class === "task") return view.fields
+  throw new Error(`Expected ${view.block} to be a form or a task, not a ${view.class} block.`)
+}
+
+/** The summary of `block` in the session's `view`, which the test made hold it. */
+const summaryIn = (view: SessionView, block: string) => {
+  const found = view.blocks.find((summary) => summary.block === blockId(block))
+  if (found === undefined) throw new Error(`Expected ${block} in the session's blocks.`)
+  return found
+}
+
 /** The commands a test sends to one session, with block ids as plain strings. */
 const commandsFor = (view: SessionView) =>
   Effect.gen(function* () {
@@ -278,8 +293,13 @@ const commandsFor = (view: SessionView) =>
       reset: (block: string) => engine.resetBlock(target(block)),
       block: (block: string, page: { logOffset?: number; logLimit?: number } = {}) =>
         engine.getBlock({ ...target(block), ...page }),
-      status: (block: string) => Effect.map(engine.getBlock(target(block)), (b) => b.status),
-      fields: (block: string) => Effect.map(engine.getBlock(target(block)), (b) => b.fields),
+      /** The block's view, of a block the test made a task. */
+      task: (block: string, page: { logOffset?: number; logLimit?: number } = {}) =>
+        Effect.map(engine.getBlock({ ...target(block), ...page }), asTask),
+      /** The block's view, of a block the test made a form. */
+      form: (block: string) => Effect.map(engine.getBlock(target(block)), asForm),
+      status: (block: string) => Effect.map(engine.getBlock(target(block)), statusOf),
+      fields: (block: string) => Effect.map(engine.getBlock(target(block)), fieldsOf),
       set: (block: string, values: Readonly<Record<string, FieldValue>>) =>
         engine.setValues({ ...target(block), values }),
       confirm: (block: string) => engine.confirmValues(target(block)),
@@ -454,7 +474,7 @@ describe("Engine", () => {
         const session = yield* open
         const rb = yield* commandsFor(session)
         expect(session.trust.trusted).toBe(false)
-        expect(session.blocks[0]?.status).toEqual({ _tag: "Blocked", by: [untrusted] })
+        expect(statusOf(summaryIn(session, "a"))).toEqual({ _tag: "Blocked", by: [untrusted] })
         expect(session.blocks[0]?.actions).toEqual([])
         expect(yield* rb.run("a")).toEqual({
           _tag: "Refused",
@@ -621,12 +641,12 @@ describe("Engine", () => {
         yield* rb.run("a")
         yield* Deferred.await(gate.taken)
         expect(yield* rb.outputs).toEqual({})
-        expect((yield* rb.block("a")).outputs).toEqual({})
+        expect((yield* rb.task("a")).outputs).toEqual({})
 
         yield* Deferred.succeed(gate.open, undefined)
         yield* rb.wait("a")
         const outputs = yield* rb.outputs
-        const view = yield* rb.block("a")
+        const view = yield* rb.task("a")
         expect(outputs).toEqual({ a: shown })
         expect(view.outputs).toEqual(shown)
 
@@ -661,7 +681,7 @@ describe("Engine", () => {
         expect(yield* rb.outputs).toEqual({ a: { region: { _tag: "Shown", value: "us-east-1" } } })
 
         yield* rb.run("a")
-        expect(failedWith((yield* rb.wait("a")).block.status)).toBe("TaskFailed")
+        expect(failedWith(statusOf((yield* rb.wait("a")).block))).toBe("TaskFailed")
         expect(yield* rb.outputs).toEqual({})
 
         yield* rb.run("a")
@@ -776,7 +796,7 @@ describe("Engine", () => {
           ])
 
           expect(yield* rb.cancel("a")).toBe("cancelled")
-          const view = yield* rb.block("a")
+          const view = yield* rb.task("a")
           expect(failedWith(view.status)).toBe("TaskCancelled")
           expect(view.log?.run).toBe(second._tag === "Started" ? second.run : undefined)
           expect(view.log?.lines.map(({ text }) => text)).toEqual(["cancelled"])
@@ -840,7 +860,7 @@ describe("Engine", () => {
           ])
 
           yield* rb.run("a")
-          expect(failedWith((yield* rb.wait("a")).block.status)).toBe("TaskFailed")
+          expect(failedWith(statusOf((yield* rb.wait("a")).block))).toBe("TaskFailed")
           yield* rb.run("a")
           yield* Deferred.await(afterFailure.taken)
           yield* rb.cancel("a")
@@ -883,11 +903,11 @@ describe("Engine", () => {
           yield* rb.cancel("a")
           expect(failedWith(yield* rb.status("a"))).toBe("TaskCancelled")
           expect(yield* rb.outputs).toEqual(US_EAST)
-          expect((yield* rb.block("a")).keptOutputs).toBe(true)
+          expect((yield* rb.task("a")).keptOutputs).toBe(true)
           expect(yield* rb.status("c")).toEqual({ _tag: "Idle" })
 
           yield* rb.run("a")
-          const failed = (yield* rb.wait("a")).block
+          const failed = asTask((yield* rb.wait("a")).block)
           expect(failedWith(failed.status)).toBe("TaskFailed")
           expect(failed).not.toHaveProperty("keptOutputs")
           expect(yield* rb.outputs).toEqual({})
@@ -919,7 +939,7 @@ describe("Engine", () => {
           yield* rb.run("quiet")
           yield* Deferred.await(again.taken)
           yield* rb.cancel("quiet")
-          const view = yield* rb.block("quiet")
+          const view = yield* rb.task("quiet")
           expect(failedWith(view.status)).toBe("TaskCancelled")
           expect(view.outputs).toEqual({})
           expect(view).not.toHaveProperty("keptOutputs")
@@ -954,7 +974,7 @@ describe("Engine", () => {
         { writes, ok },
         Effect.gen(function* () {
           const rb = yield* commandsFor(yield* open)
-          const a = yield* rb.block("a")
+          const a = yield* rb.task("a")
           return {
             a: [failedWith(a.status), a.keptOutputs],
             b: yield* rb.status("b"),
@@ -1067,7 +1087,7 @@ describe("Engine", () => {
         expect(yield* rb.cancel("a")).toBe("cancelled")
         const settled = yield* rb.wait("a", 1000)
         expect(settled.timedOut).toBe(false)
-        expect(failedWith(settled.block.status)).toBe("TaskCancelled")
+        expect(failedWith(statusOf(settled.block))).toBe("TaskCancelled")
       }),
     )
   })
@@ -1247,7 +1267,7 @@ describe("Engine", () => {
         database.holding.delete("putEvent")
         yield* Deferred.succeed(saving.release, undefined)
         yield* Fiber.join(cancelling)
-        return (yield* rb.wait("a", 1000)).block.status
+        return statusOf((yield* rb.wait("a", 1000)).block)
       }),
       "person",
       database,
@@ -1302,7 +1322,7 @@ describe("Engine", () => {
         expect(yield* two.outputs).toEqual({})
         const second = yield* two.view
         expect(second.trust.trusted).toBe(false)
-        expect(second.blocks[0]?.status).toEqual({ _tag: "Blocked", by: [untrusted] })
+        expect(statusOf(summaryIn(second, "a"))).toEqual({ _tag: "Blocked", by: [untrusted] })
         const listed = (yield* engine.listSessions).map((s) => s.session)
         expect(new Set(listed).size).toBe(2)
 
@@ -1346,14 +1366,17 @@ describe("Engine", () => {
       Effect.gen(function* () {
         const session = yield* open
         const rb = yield* commandsFor(session)
-        expect(session.blocks.map((b) => b.status?._tag)).toEqual(["Misconfigured", "Blocked"])
+        expect(session.blocks.map((b) => statusOf(b)._tag)).toEqual(["Misconfigured", "Blocked"])
         yield* rb.trust
         expect(yield* rb.run("bad")).toEqual({
           _tag: "Refused",
           reason: { _tag: "Misconfigured" },
         })
         yield* rb.run("good")
-        expect((yield* rb.wait("good")).block.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect(statusOf((yield* rb.wait("good")).block)).toEqual({
+          _tag: "Done",
+          outcome: "success",
+        })
         expect(yield* rb.status("bad")).toEqual({ _tag: "Misconfigured" })
         return session.session
       }),
@@ -1379,9 +1402,9 @@ describe("Engine", () => {
         const recording = yield* rb.record
         yield* rb.trust
         const started = yield* rb.run("a")
-        expect((yield* rb.wait("a")).block.status).toEqual({ _tag: "Done", outcome: "warning" })
+        expect(statusOf((yield* rb.wait("a")).block)).toEqual({ _tag: "Done", outcome: "warning" })
 
-        const view = yield* rb.block("a")
+        const view = yield* rb.task("a")
         const lines = view.log?.lines ?? []
         expect(view.outputs).toEqual({})
         expect(lines.map((l) => l.text).slice(0, 2)).toEqual(["one", "two"])
@@ -1389,7 +1412,7 @@ describe("Engine", () => {
         expect(lines[3]?.text).toContain('"toString"')
         expect(lines[4]).toEqual({ stream: "stderr", text: "careful" })
         if (started._tag !== "Started") throw new Error(`not started: ${started._tag}`)
-        expect((yield* rb.block("a", { logOffset: 1, logLimit: 1 })).log).toEqual({
+        expect((yield* rb.task("a", { logOffset: 1, logLimit: 1 })).log).toEqual({
           run: started.run,
           offset: 1,
           total: 5,
@@ -1431,7 +1454,7 @@ describe("Engine", () => {
         yield* rb.trust
         yield* rb.run("a")
         yield* rb.wait("a")
-        const lines = (yield* rb.block("a")).log?.lines ?? []
+        const lines = (yield* rb.task("a")).log?.lines ?? []
         expect(lines.map((line) => line.stream)).toEqual([
           "stdout",
           "stdout",
@@ -1618,13 +1641,13 @@ describe("Engine", () => {
         yield* rb.run("a")
         const early = yield* rb.wait("a", 20)
         expect(early.timedOut).toBe(true)
-        expect(early.block.status).toEqual({ _tag: "Running" })
+        expect(statusOf(early.block)).toEqual({ _tag: "Running" })
         expect(early.block.actions).toEqual(["cancel", "reset"])
 
         yield* Deferred.succeed(gate.open, undefined)
         const late = yield* rb.wait("a")
         expect(late.timedOut).toBe(false)
-        expect(late.block.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect(statusOf(late.block)).toEqual({ _tag: "Done", outcome: "success" })
         expect(late.block.actions).toEqual(["run", "reset"])
       }),
     )
@@ -1933,7 +1956,7 @@ describe("Engine exclusive runs", () => {
             status: exclusive("migrate", "running"),
           },
         ])
-        expect(view.blocks.map(({ block, status, actions }) => [block, status, actions])).toEqual([
+        expect(view.blocks.map((b) => [b.block, statusOf(b), b.actions])).toEqual([
           [blockId("migrate"), { _tag: "Running" }, ["cancel", "reset"]],
           [blockId("build"), exclusive("migrate", "running"), []],
           [blockId("note"), idle, ["run"]],
@@ -1976,7 +1999,7 @@ describe("Engine exclusive runs", () => {
             status: exclusive("build", "waiting"),
           },
         ])
-        expect(view.blocks.map(({ block, status, actions }) => [block, status, actions])).toEqual([
+        expect(view.blocks.map((b) => [b.block, statusOf(b), b.actions])).toEqual([
           [blockId("build"), { _tag: "Running" }, ["cancel", "reset"]],
           [blockId("migrate"), exclusive("build", "waiting"), []],
           [blockId("note"), idle, ["run"]],
@@ -2009,7 +2032,7 @@ describe("Engine exclusive runs", () => {
         }
         const statuses = Effect.map(
           rb.view,
-          ({ blocks }) => new Set(blocks.map(({ status }) => status?._tag)),
+          ({ blocks }) => new Set(blocks.map((b) => statusOf(b)._tag)),
         )
         expect(yield* statuses).toEqual(new Set(["Done", "Idle"]))
         const started = performance.now()
@@ -2037,7 +2060,7 @@ describe("Engine values", () => {
         const rb = yield* commandsFor(yield* open)
         const recording = yield* rb.record
         yield* rb.trust
-        const view = yield* rb.block("config")
+        const view = yield* rb.form("config")
         expect(view.status).toEqual({ _tag: "Idle" })
         expect(view.actions).toEqual(["run", "setValues", "confirmValues"])
         expect(view.fields?.map((f) => [f.name, f.value, f.default, f.reviewed])).toEqual([
@@ -2114,7 +2137,7 @@ describe("Engine values", () => {
       {},
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
-        const view = yield* rb.block("config")
+        const view = yield* rb.form("config")
         expect(view.fields?.map((f) => [f.name, f.section])).toEqual([
           ["name", undefined],
           ["memory", "Advanced"],
@@ -2556,7 +2579,7 @@ describe("Engine values", () => {
             `The description of the field "region" is nested more than ${MAX_NESTING} levels deep. A description may nest its quotes and lists, and the parts inside them, at most ${MAX_NESTING} levels deep.`,
           ],
         ])
-        const block = yield* rb.block("config")
+        const block = yield* rb.form("config")
         expect(block.status).toEqual({ _tag: "Misconfigured" })
         expect(block).not.toHaveProperty("fields")
       }),
@@ -2609,7 +2632,7 @@ describe("Engine values", () => {
             `The YAML in <Form> isn't valid: the pattern "[0-9" isn't a valid regular expression (at 0.validations.0.pattern).`,
           ],
         ])
-        expect((yield* rb.block("config")).status).toEqual({ _tag: "Misconfigured" })
+        expect(yield* rb.status("config")).toEqual({ _tag: "Misconfigured" })
       }),
     )
   })
@@ -2723,7 +2746,7 @@ describe("Engine values", () => {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
         const needsInput = { _tag: "NeedsInput", fields: ["target"] } as const
-        const view = yield* rb.block("ask")
+        const view = yield* rb.task("ask")
         expect(view.status).toEqual(needsInput)
         expect(view.actions).toEqual(["setValues", "confirmValues"])
         expect(yield* rb.run("ask")).toEqual({ _tag: "Refused", reason: needsInput })
@@ -2821,7 +2844,7 @@ describe("Engine values", () => {
 
         yield* rb.set("config", { region: "eu-west-1" })
         yield* rb.run("config")
-        const after = yield* rb.block("deploy")
+        const after = yield* rb.task("deploy")
         expect(after.status).toEqual(done)
         expect(after.actions).toEqual(["run", "reset"])
         expect(after.outputs).toEqual({ region: shown("us-east-1") })
@@ -2832,7 +2855,7 @@ describe("Engine values", () => {
         expect((yield* rb.outputs).deploy).toEqual({ region: shown("eu-west-1") })
 
         yield* rb.set("config", { count: "many" })
-        const invalid = yield* rb.block("deploy")
+        const invalid = yield* rb.task("deploy")
         expect(invalid.status).toEqual(done)
         expect(invalid.actions).toEqual(["reset"])
         expect(yield* rb.run("deploy")).toEqual({
@@ -2972,7 +2995,7 @@ describe("Engine values", () => {
         })
         yield* asAgent(rb.confirm("config"))
         expect((yield* asAgent(rb.run("deploy")))._tag).toBe("Started")
-        expect((yield* rb.wait("deploy")).block.status).toEqual({
+        expect(statusOf((yield* rb.wait("deploy")).block)).toEqual({
           _tag: "Done",
           outcome: "success",
         })
@@ -3111,7 +3134,7 @@ describe("Engine values", () => {
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
-        const view = yield* rb.block("broken")
+        const view = yield* rb.form("broken")
         expect(view.status).toEqual({ _tag: "Misconfigured" })
         expect(view.actions).toEqual([])
         expect(view).not.toHaveProperty("fields")
@@ -3178,7 +3201,7 @@ describe("Engine values", () => {
         expect(yield* rb.status("ship")).toEqual(waitingForConfig)
         expect(yield* rb.run("config")).toEqual({ _tag: "Submitted" })
         expect(yield* rb.status("read")).toEqual({ _tag: "Idle" })
-        const submitted = yield* rb.block("config")
+        const submitted = yield* rb.form("config")
         expect(submitted.status).toEqual(done)
         expect(submitted.actions).toEqual(["run", "reset", "setValues", "confirmValues"])
         expect(submitted.outputs).toEqual({ region: shown("us-east-1"), name: shown("ada") })
@@ -3199,7 +3222,7 @@ describe("Engine values", () => {
 
         // A reset undoes the submit, and keeps the values.
         yield* rb.reset("config")
-        const reset = yield* rb.block("config")
+        const reset = yield* rb.form("config")
         expect([reset.status, reset.outputs]).toEqual([{ _tag: "Idle" }, {}])
         expect(reset.fields?.map((f) => f.value)).toEqual([shown("eu-west-1"), shown("bob")])
         expect(yield* rb.status("ship")).toEqual(waitingForConfig)
@@ -3313,7 +3336,7 @@ describe("Engine values", () => {
         yield* rb.wait("deploy")
         const empty = { port: "", zone: "", note: "", suffix: "", tags: [], labels: {} }
         expect(seen).toEqual([{ ...empty, enabled: false }])
-        expect((yield* rb.block("config")).outputs).toEqual({
+        expect((yield* rb.form("config")).outputs).toEqual({
           port: shown(""),
           zone: shown(""),
           note: shown(""),
@@ -3893,7 +3916,7 @@ describe("Engine values", () => {
           expect(errors[0]?.message).toContain('"PATH"')
           expect(errors[0]?.message).toContain('"pth"')
 
-          const block = yield* rb.block("lost")
+          const block = yield* rb.form("lost")
           expect([block.status, block.actions, block.outputs]).toEqual([
             { _tag: "Misconfigured" },
             [],
@@ -3973,18 +3996,18 @@ describe("an agent's run awaiting approval", () => {
 
         const approval = awaiting(yield* asAgent(rb.run("deploy")))
         const asked: Approval = { approval, block: blockId("deploy"), action: "run" }
-        const waiting = yield* rb.block("deploy")
+        const waiting = yield* rb.task("deploy")
         expect([waiting.status, waiting.approval, waiting.actions]).toEqual([
           { _tag: "Idle" },
           asked,
           ["run", "cancel"],
         ])
-        expect((yield* rb.view).blocks.find((b) => b.block === "deploy")?.approval).toEqual(asked)
+        expect(asTask(summaryIn(yield* rb.view, "deploy")).approval).toEqual(asked)
         expect(seen).toEqual([])
 
         yield* resolve(approval, true)
         const ran = yield* rb.wait("deploy")
-        expect(ran.block.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect(statusOf(ran.block)).toEqual({ _tag: "Done", outcome: "success" })
         expect(ran.block).not.toHaveProperty("approval")
         expect(seen.map((values) => values.region)).toEqual(["eu-west-1"])
         yield* rb.close
@@ -4011,7 +4034,7 @@ describe("an agent's run awaiting approval", () => {
         yield* rb.trust
         const approval = awaiting(yield* asAgent(rb.run("other")))
         yield* resolve(approval, false)
-        const denied = yield* rb.block("other")
+        const denied = yield* rb.task("other")
         expect([denied.status, denied.log, denied.approval, denied.actions]).toEqual([
           { _tag: "Idle" },
           undefined,
@@ -4022,7 +4045,7 @@ describe("an agent's run awaiting approval", () => {
           expect(yield* Effect.flip(resolve(approval, approve))).toEqual(
             new UnknownApproval({ approval }),
           )
-        expect((yield* rb.block("other")).status).toEqual({ _tag: "Idle" })
+        expect(yield* rb.status("other")).toEqual({ _tag: "Idle" })
         yield* rb.close
         expect(approvalsIn(yield* Fiber.join(recording))).toEqual([
           { requested: { approval, block: blockId("other"), action: "run" } },
@@ -4056,7 +4079,7 @@ describe("an agent's run awaiting approval", () => {
         expect(yield* Effect.flip(resolve(first, true))).toEqual(
           new UnknownApproval({ approval: first }),
         )
-        expect((yield* rb.block("more")).approval?.approval).toBe(more)
+        expect((yield* rb.task("more")).approval?.approval).toBe(more)
         yield* rb.close
         expect(approvalsIn(yield* Fiber.join(recording))).toEqual([
           { requested: { approval: first, block: blockId("other"), action: "run" } },
@@ -4087,11 +4110,11 @@ describe("an agent's run awaiting approval", () => {
         const reset = awaiting(yield* asAgent(rb.run("other")))
         expect(reset).not.toBe(cancelled)
         yield* rb.reset("other")
-        const after = yield* rb.block("other")
+        const after = yield* rb.task("other")
         expect([after.status, after.approval]).toEqual([{ _tag: "Idle" }, undefined])
         for (const approval of [cancelled, reset])
           expect((yield* Effect.flip(resolve(approval, true)))._tag).toBe("UnknownApproval")
-        expect((yield* rb.block("other")).log).toBeUndefined()
+        expect((yield* rb.task("other")).log).toBeUndefined()
       }),
       "person",
       memorySessionDatabase(),
@@ -4116,13 +4139,13 @@ describe("an agent's run awaiting approval", () => {
         const values = awaiting(yield* asAgent(rb.run("deploy")))
         // The agent's own change counts as a person's: the run would read other values.
         yield* asAgent(rb.set("config", { count: 4 }))
-        expect((yield* rb.block("deploy")).approval).toBeUndefined()
+        expect((yield* rb.task("deploy")).approval).toBeUndefined()
 
         yield* rb.run("other")
         yield* rb.wait("other")
         const blocked = awaiting(yield* asAgent(rb.run("after")))
         yield* rb.reset("other")
-        const after = yield* rb.block("after")
+        const after = yield* rb.task("after")
         expect([after.status, after.approval]).toEqual([
           { _tag: "Blocked", by: [waitingFor("other")] },
           undefined,
@@ -4131,7 +4154,7 @@ describe("an agent's run awaiting approval", () => {
         // Done again, it can start, but what was asked is gone.
         yield* rb.run("other")
         yield* rb.wait("other")
-        expect((yield* rb.block("after")).approval).toBeUndefined()
+        expect((yield* rb.task("after")).approval).toBeUndefined()
         yield* rb.close
         expect(approvalsIn(yield* Fiber.join(recording)).filter((e) => "resolved" in e)).toEqual([
           { resolved: values, approved: false },
@@ -4159,7 +4182,7 @@ describe("an agent's run awaiting approval", () => {
         const approval = awaiting(yield* asAgent(rb.run("ship")))
         yield* rb.set("config", { region: "eu-west-1" })
         expect(yield* rb.status("config")).toEqual({ _tag: "Done", outcome: "success" })
-        expect((yield* rb.block("ship")).approval).toBeUndefined()
+        expect((yield* rb.task("ship")).approval).toBeUndefined()
         expect((yield* Effect.flip(resolve(approval, true)))._tag).toBe("UnknownApproval")
       }),
       "person",
@@ -4180,13 +4203,16 @@ describe("an agent's run awaiting approval", () => {
         yield* rb.trust
         const approval = awaiting(yield* asAgent(rb.run("other")))
         const pending = yield* asAgent(rb.wait("other", 20))
-        expect([pending.timedOut, pending.block.approval?.approval]).toEqual([true, approval])
+        expect([pending.timedOut, asTask(pending.block).approval?.approval]).toEqual([
+          true,
+          approval,
+        ])
         const waiting = yield* Effect.forkChild(asAgent(rb.wait("other")))
         yield* resolve(approval, true)
         yield* Deferred.await(gate.taken)
         yield* Deferred.succeed(gate.open, undefined)
         const ended = yield* Fiber.join(waiting)
-        expect([ended.timedOut, ended.block.status]).toEqual([
+        expect([ended.timedOut, statusOf(ended.block)]).toEqual([
           false,
           { _tag: "Done", outcome: "success" },
         ])
@@ -4210,9 +4236,9 @@ describe("an agent's run awaiting approval", () => {
         const approval = awaiting(yield* asAgent(rb.run("other")))
         yield* settings.change({ confirmAgentRuns: false })
         expect((yield* asAgent(rb.run("more")))._tag).toBe("Started")
-        expect((yield* rb.block("other")).approval?.approval).toBe(approval)
+        expect((yield* rb.task("other")).approval?.approval).toBe(approval)
         yield* resolve(approval, true)
-        expect((yield* rb.wait("other")).block.status).toEqual({
+        expect(statusOf((yield* rb.wait("other")).block)).toEqual({
           _tag: "Done",
           outcome: "success",
         })
@@ -4238,7 +4264,7 @@ describe("an agent's run awaiting approval", () => {
         expect(yield* Effect.flip(asAgent(rb.run("other")))).toEqual(
           new Forbidden({ command: "RunBlock", origin: "agent", reason: "agentAccessOff" }),
         )
-        expect((yield* rb.block("other")).log).toBeUndefined()
+        expect((yield* rb.task("other")).log).toBeUndefined()
 
         yield* settings.change({ agentAccess: true })
         const approval = awaiting(yield* asAgent(rb.run("other")))
@@ -4256,7 +4282,7 @@ describe("an agent's run awaiting approval", () => {
         expect(Option.map(resolved, ({ event }) => event)).toEqual(
           Option.some({ _tag: "ApprovalResolved", approval, approved: false }),
         )
-        expect((yield* rb.block("other")).approval).toBeUndefined()
+        expect((yield* rb.task("other")).approval).toBeUndefined()
         expect((yield* Effect.flip(resolve(approval, true)))._tag).toBe("UnknownApproval")
       }),
     )
@@ -4283,8 +4309,8 @@ describe("an agent's run awaiting approval", () => {
         const view = yield* open
         const resolve = yield* resolving(view)
         expect(view.resumed).toBeDefined()
-        const other = view.blocks.find((block) => block.block === "other")
-        expect([other?.status, other?.approval, other?.actions]).toEqual([
+        const other = asTask(summaryIn(view, "other"))
+        expect([other.status, other.approval, other.actions]).toEqual([
           { _tag: "Idle" },
           undefined,
           ["run"],
@@ -4310,7 +4336,7 @@ describe("a form's readers", () => {
       {},
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
-        const view = yield* rb.block("show")
+        const view = yield* rb.task("show")
         // The second is a duplicateId error, so it gives no values.
         expect(view.instruction?.[0]).toEqual({
           kind: "text",
@@ -4334,7 +4360,7 @@ describe("a form's readers", () => {
       Effect.gen(function* () {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
-        const shown = Effect.map(rb.block("show"), (view) => view.instruction?.[0])
+        const shown = Effect.map(rb.task("show"), (view) => view.instruction?.[0])
         const deploy = Effect.andThen(rb.run("deploy"), rb.wait("deploy"))
         const says = (markdown: string) =>
           ({ kind: "text", markdown, tree: expect.anything() }) as const
@@ -4544,7 +4570,9 @@ describe("a runbook's pages", () => {
       Effect.gen(function* () {
         const view = yield* open
         const document = yield* (yield* Engine).getDocument({ session: view.session })
-        expect(document.blocks.map((b) => [b.tag, b._tag, b.page])).toEqual([
+        expect(
+          document.blocks.map((b) => [b.tag, b._tag, "page" in b ? b.page : undefined]),
+        ).toEqual([
           ["Part", "Configured", { noun: "part" }],
           ["Run", "Configured", undefined],
           ["Part", "Misconfigured", { noun: "part" }],
@@ -4579,14 +4607,14 @@ describe("a task's own form", () => {
           document.blocks.map((b) => [
             b.tag,
             b._tag === "Configured" && b.step,
-            b._tag === "Configured" ? b.nestedIn : "misconfigured",
+            "nestedIn" in b ? b.nestedIn : undefined,
           ]),
         ).toEqual([
           ["Run", true, undefined],
           ["Form", false, 0],
         ])
         yield* rb.trust
-        const opts = yield* rb.block("opts")
+        const opts = yield* rb.form("opts")
         expect([opts.status, opts.actions]).toEqual([
           { _tag: "NeedsInput", fields: ["region"] },
           ["setValues", "confirmValues"],
@@ -4653,7 +4681,7 @@ describe("a task's own form", () => {
           true,
           false,
         ])
-        const block = yield* rb.block("opts")
+        const block = yield* rb.form("opts")
         expect([block.status, block.actions]).toEqual([
           { _tag: "Idle" },
           ["run", "setValues", "confirmValues"],
@@ -4680,7 +4708,7 @@ describe("a run's resources", () => {
         yield* rb.trust
         expect((yield* rb.run("a"))._tag).toBe("Started")
         const ran = yield* rb.wait("a")
-        expect(ran.block.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect(statusOf(ran.block)).toEqual({ _tag: "Done", outcome: "success" })
         expect(released).toEqual(["released"])
       }).pipe(
         Effect.provide(
@@ -5196,7 +5224,7 @@ describe("a run's lines", () => {
           Effect.gen(function* () {
             const before = viewDataAsks.count
             yield* rb.run(block)
-            expect((yield* rb.wait(block)).block.status).toEqual({
+            expect(statusOf((yield* rb.wait(block)).block)).toEqual({
               _tag: "Done",
               outcome: "success",
             })
@@ -5206,7 +5234,7 @@ describe("a run's lines", () => {
         const many = yield* asksDuring("many")
         expect(one).toBeGreaterThan(0)
         expect(many).toBe(one)
-        expect((yield* rb.block("many")).log?.total).toBe(2_001)
+        expect((yield* rb.task("many")).log?.total).toBe(2_001)
       }),
       "person",
       memorySessionDatabase(),
@@ -5232,7 +5260,7 @@ describe("a run's lines", () => {
           timeoutMillis: 5_000,
         })
         // The first flush, as the run waits: its one line out, the next not yet written.
-        expect((yield* rb.block("slow")).log?.total).toBe(1)
+        expect((yield* rb.task("slow")).log?.total).toBe(1)
         expect(
           page.events.map(({ event }) =>
             event._tag === "LogLines" ? [event.offset, event.lines] : event._tag,
@@ -5264,7 +5292,7 @@ describe("a run's lines", () => {
         const started = yield* rb.run("a")
         yield* rb.wait("a")
         if (started._tag !== "Started") throw new Error(`not started: ${started._tag}`)
-        expect((yield* rb.block("a", { logOffset: 0, logLimit: 2 })).log).toEqual({
+        expect((yield* rb.task("a", { logOffset: 0, logLimit: 2 })).log).toEqual({
           run: started.run,
           offset: 5,
           total: MAX_RUN_LOG_LINES + 5,
@@ -5288,7 +5316,7 @@ describe("a run's lines", () => {
         yield* rb.trust
         yield* rb.run("a")
         yield* rb.wait("a")
-        const log = (yield* rb.block("a", { logOffset: 0, logLimit: LIMITS.maxLogLimit })).log
+        const log = (yield* rb.task("a", { logOffset: 0, logLimit: LIMITS.maxLogLimit })).log
         if (log === undefined) throw new Error("the run has no log")
         // As many as fit, and the last line written the last kept.
         const fit = Math.floor(MAX_RUN_LOG_CHARS / 16_000)
@@ -5569,36 +5597,45 @@ describe("a task that finishes the session", () => {
           Effect.map(rb.view, (view) => expect(view.finished).toBeUndefined())
 
         yield* rb.run("warned")
-        expect((yield* rb.wait("warned")).block.status).toEqual({
+        expect(statusOf((yield* rb.wait("warned")).block)).toEqual({
           _tag: "Done",
           outcome: "warning",
         })
         yield* unfinished()
         yield* rb.run("failed")
-        expect(failedWith((yield* rb.wait("failed")).block.status)).toBe("TaskFailed")
+        expect(failedWith(statusOf((yield* rb.wait("failed")).block))).toBe("TaskFailed")
         yield* unfinished()
         yield* rb.run("cancelled")
         yield* Deferred.await(gate.taken)
         yield* rb.cancel("cancelled")
-        expect(failedWith((yield* rb.wait("cancelled")).block.status)).toBe("TaskCancelled")
+        expect(failedWith(statusOf((yield* rb.wait("cancelled")).block))).toBe("TaskCancelled")
         yield* unfinished()
         yield* rb.run("timed")
-        expect(failedWith((yield* rb.wait("timed")).block.status)).toBe("TaskTimedOut")
+        expect(failedWith(statusOf((yield* rb.wait("timed")).block))).toBe("TaskTimedOut")
         yield* unfinished()
         // A task that does not finish the session.
         yield* rb.run("plain")
-        expect((yield* rb.wait("plain")).block.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect(statusOf((yield* rb.wait("plain")).block)).toEqual({
+          _tag: "Done",
+          outcome: "success",
+        })
         yield* unfinished()
 
         yield* rb.run("done")
-        expect((yield* rb.wait("done")).block.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect(statusOf((yield* rb.wait("done")).block)).toEqual({
+          _tag: "Done",
+          outcome: "success",
+        })
         const finished = (yield* rb.view).finished
         expect(finished?.block).toBe(blockId("done"))
         // Neither a re-run, another one's success nor a reset moves it.
         yield* rb.run("done")
         yield* rb.wait("done")
         yield* rb.run("later")
-        expect((yield* rb.wait("later")).block.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect(statusOf((yield* rb.wait("later")).block)).toEqual({
+          _tag: "Done",
+          outcome: "success",
+        })
         yield* rb.reset("done")
         expect(yield* rb.status("done")).toEqual({ _tag: "Idle" })
         expect((yield* rb.view).finished).toEqual(finished)
@@ -5632,10 +5669,16 @@ describe("a task that finishes the session", () => {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
         yield* rb.run("done")
-        expect((yield* rb.wait("done")).block.status).toEqual({ _tag: "Done", outcome: "warning" })
+        expect(statusOf((yield* rb.wait("done")).block)).toEqual({
+          _tag: "Done",
+          outcome: "warning",
+        })
         expect((yield* rb.view).finished).toBeUndefined()
         yield* rb.run("done")
-        expect((yield* rb.wait("done")).block.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect(statusOf((yield* rb.wait("done")).block)).toEqual({
+          _tag: "Done",
+          outcome: "success",
+        })
         expect((yield* rb.view).finished?.block).toBe(blockId("done"))
       }),
     )
@@ -5659,7 +5702,10 @@ describe("a task that stays done once a run passes", () => {
         yield* rb.trust
         expect((yield* rb.block("kept")).actions).toEqual(["run"])
         yield* rb.run("kept")
-        expect((yield* rb.wait("kept")).block.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect(statusOf((yield* rb.wait("kept")).block)).toEqual({
+          _tag: "Done",
+          outcome: "success",
+        })
         expect((yield* rb.block("kept")).actions).toEqual(["reset"])
         expect(yield* rb.run("kept")).toEqual({ _tag: "Refused", reason: { _tag: "AlreadyDone" } })
         expect(yield* rb.status("kept")).toEqual({ _tag: "Done", outcome: "success" })
@@ -5669,13 +5715,13 @@ describe("a task that stays done once a run passes", () => {
         expect((yield* rb.wait("kept")).block.actions).toEqual(["reset"])
 
         yield* rb.run("warned")
-        expect((yield* rb.wait("warned")).block.status).toEqual({
+        expect(statusOf((yield* rb.wait("warned")).block)).toEqual({
           _tag: "Done",
           outcome: "warning",
         })
         expect((yield* rb.block("warned")).actions).toEqual(["run", "reset"])
         yield* rb.run("failed")
-        expect(failedWith((yield* rb.wait("failed")).block.status)).toBe("TaskFailed")
+        expect(failedWith(statusOf((yield* rb.wait("failed")).block))).toBe("TaskFailed")
         expect((yield* rb.block("failed")).actions).toEqual(["run", "reset"])
       }),
     )
@@ -5689,7 +5735,10 @@ describe("a task that stays done once a run passes", () => {
         const rb = yield* commandsFor(yield* open)
         yield* rb.trust
         yield* rb.run("again")
-        expect((yield* rb.wait("again")).block.status).toEqual({ _tag: "Done", outcome: "success" })
+        expect(statusOf((yield* rb.wait("again")).block)).toEqual({
+          _tag: "Done",
+          outcome: "success",
+        })
         expect((yield* rb.block("again")).actions).toEqual(["run", "reset"])
         expect((yield* rb.run("again"))._tag).toBe("Started")
       }),
@@ -6031,7 +6080,7 @@ describe("show conditions", () => {
         check.next.ending = "success"
         yield* rb.run("check-plan")
         yield* rb.wait("check-plan")
-        expect((yield* rb.block("fix")).approval).toBeUndefined()
+        expect((yield* rb.task("fix")).approval).toBeUndefined()
         yield* rb.close
         expect(
           (yield* Fiber.join(recording)).flatMap(({ event }) =>

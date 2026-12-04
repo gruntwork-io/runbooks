@@ -16,6 +16,7 @@ import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { asTask } from "../test-utils/views.ts"
 import { Engine } from "./engine.ts"
 import { Caller } from "./protocol.ts"
 
@@ -207,7 +208,7 @@ describe("a block's script files", () => {
             timeoutMillis: 5_000,
           }),
         )
-        expect((yield* rb.block("deploy")).outputs).toEqual({
+        expect(asTask(yield* rb.block("deploy")).outputs).toEqual({
           script: { _tag: "Shown", value: "echo v1\n" },
         })
         // The watcher watches it, as each file a block names.
