@@ -20,10 +20,9 @@
  * Above them, a line says how the check stands, in the words of the
  * message props, or today's: running, passed, warned or failed. The line
  * is there in every status, empty before a run, so the list never moves.
- * Below them, once a check has ended, a line says when PATH couldn't be
- * read again before it, and that it used the PATH from before
- * (`CheckFindings.pathNotRead`). The frame's task view below draws the
- * button, the log and the outputs.
+ * The frame's task view below draws the button, the log and the outputs.
+ * When PATH couldn't be read again before a check, the frame says so
+ * under the block's description (`BlockView.notices`).
  *
  * It looks as today's (Prerequisites.tsx, ToolList.tsx): the line in small
  * bold type, blue while it runs, then green, amber or red, and the list in
@@ -363,9 +362,6 @@ export function PrerequisitesView({
           ),
         )}
       </ul>
-      {instructionMode || findings?.pathNotRead === undefined ? null : (
-        <p className="m-0 text-sm text-warning">{findings.pathNotRead}</p>
-      )}
     </div>
   )
 }

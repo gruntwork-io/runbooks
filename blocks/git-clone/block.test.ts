@@ -1688,7 +1688,6 @@ describe("a clone", () => {
       outputs: new Map(),
       files: new Map(),
       envSources: new Map(),
-      pathNotRead: Option.none(),
       existingFolder: Option.none(),
     }
     const exit = await Effect.runPromiseExit(
@@ -3293,7 +3292,6 @@ describe("the token a clone sends", () => {
       outputs: new Map(),
       files: new Map(),
       envSources: new Map(),
-      pathNotRead: Option.none(),
       existingFolder: Option.none(),
     }
     return Effect.runPromise(
