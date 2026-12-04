@@ -212,7 +212,12 @@ describe("the Files panel", () => {
       "code-file-README.md",
     ])
     const card = screen.getByTestId("code-file-README.md")
-    expect(card.textContent).toBe("README.md3 lines# alpha\n\nThis line stays the same.\n")
+    expect(card.querySelector("header")?.textContent).toBe("README.md3 lines")
+    expect(Array.from(card.querySelectorAll(".files-line"), (line) => line.textContent)).toEqual([
+      "# alpha",
+      "",
+      "This line stays the same.",
+    ])
     expect(within(tree()).queryByText("app.yaml")).toBeNull()
     expect(screen.getByTestId("filetree-generated").contains(card)).toBe(true)
   })
@@ -940,8 +945,13 @@ describe("the generated files' review marks", () => {
       ["log: on", false, true],
       ["", false, true],
     ])
-    // An added file's text shows whole, as an unchanged one's.
-    expect(card("README.md").querySelector(".files-line")).toBeNull()
+    // An added file's lines show as an unchanged one's, none of them marked.
+    expect(
+      Array.from(card("README.md").querySelectorAll(".files-line"), (line) => [
+        line.textContent,
+        line.hasAttribute("data-changed"),
+      ]),
+    ).toEqual([["# beta", false]])
 
     // The engine refused the review: the read after it marks the file again.
     await userEvent.click(

@@ -68,6 +68,7 @@ import { Counted, RepositoryView, type Tab } from "./repository.tsx"
 import { FolderPath } from "./copy.tsx"
 import { FileCard, lineId } from "./fileCard.tsx"
 import { useUserScrolls } from "./userScrolls.ts"
+import { FOLD_CARDS_OVER } from "./changedFiles.tsx"
 import { FileTree } from "./fileTree.tsx"
 import { filesInTreeOrder, type TreeNode, treeOf } from "./tree.ts"
 import { clampWidth, DRAG_THRESHOLD, type Held, keyedWidth, shownWidth } from "./width.ts"
@@ -454,6 +455,10 @@ function Generated({
 }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   const [selected, setSelected] = useState<string | undefined>(undefined)
+  // What the person folded or opened, by path; the rest start open, or
+  // folded past FOLD_CARDS_OVER files, as today's.
+  const [cards, setCards] = useState<ReadonlyMap<string, boolean>>(new Map())
+  const folded = (path: string) => cards.get(path) ?? generated.files.length > FOLD_CARDS_OVER
   const tree = treeOf(generated.files.map(({ path }) => path))
   const byPath = new Map(generated.files.map((file) => [file.path, file]))
   const marks = marked(generated.files)
@@ -474,12 +479,13 @@ function Generated({
     )
   // Scrolling down past a changed file reviews it, as today's: past its last
   // change, or its card when the engine gives no lines. Many changes then
-  // take no Dismiss each.
+  // take no Dismiss each. A folded card shows no change, so it reviews none.
   useUserScrolls(scroller, (scroll) => {
     if (scroller === null || marks.size === 0) return
     const top = scroller.getBoundingClientRect().top - scroller.scrollTop
     const ends = new Map<string, number>()
     for (const [path, mark] of marks) {
+      if (folded(path)) continue
       const card = document.getElementById(cardId(path))
       if (card === null) continue
       const last = lastChange(mark)
@@ -501,6 +507,8 @@ function Generated({
     // in it while it was picked too.
     if (selected !== undefined && selected !== node.path) review([selected])
     setSelected(node.path)
+    // A folded card opens, drawn before the scroll, so it lands on its text.
+    if (folded(node.path)) flushSync(() => setCards(new Map(cards).set(node.path, false)))
     // A modified file shows from its first change.
     const first = firstChange(marks.get(node.path))
     const to =
@@ -537,7 +545,8 @@ function Generated({
             {`The folder holds more files: the panel lists the first ${generated.files.length}.`}
           </p>
         ) : null}
-        <FolderPath folder={generated.folder} />
+        {/* The engine makes it in the session's own folder (packages/core/src/engine/roots.ts). */}
+        <FolderPath folder={generated.folder} within="session" />
         <FileTree
           label="Generated files"
           nodes={tree}
@@ -554,6 +563,10 @@ function Generated({
               key={path}
               id={cardId(path)}
               file={file}
+              fold={{
+                folded: folded(path),
+                onFold: () => setCards(new Map(cards).set(path, !folded(path))),
+              }}
               {...(file.review === undefined
                 ? {}
                 : { review: file.review, onDismiss: () => review([path]) })}

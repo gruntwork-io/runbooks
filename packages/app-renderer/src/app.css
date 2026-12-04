@@ -1306,9 +1306,9 @@
     @apply mb-1 text-sm font-medium text-foreground;
   }
   .files-path {
-    @apply mb-3 flex items-center gap-1 font-mono text-xs text-muted-foreground;
+    @apply mb-3 flex items-center gap-1 font-mono text-xs text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0;
   }
-  .files-path > span:first-child {
+  .files-path > span:first-of-type {
     @apply min-w-0 truncate;
   }
   .files-copied {
@@ -1338,6 +1338,25 @@
   }
   .files-card-lines {
     @apply shrink-0 text-muted-foreground;
+  }
+  /*
+   * As today's (CollapsibleFileHeader.tsx): a chevron that folds the card,
+   * when it folds, a file icon and the path, then a button that copies it.
+   */
+  .files-card-title {
+    @apply flex min-w-0 flex-1 items-center gap-2 text-left [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground;
+  }
+  button.files-card-title {
+    @apply -my-1 -ml-1 cursor-pointer rounded-sm py-1 pl-1 hover:bg-accent;
+  }
+  .files-card-title > svg[data-open] {
+    @apply rotate-90;
+  }
+  .files-card-title > .files-card-path {
+    @apply min-w-0 truncate text-foreground;
+  }
+  .files-card > header > .files-copy {
+    @apply size-5 shrink-0 [&>svg]:size-3.5;
   }
   .files-card > pre {
     @apply m-0 max-h-[32rem] overflow-auto p-3 font-mono text-xs;
@@ -1378,6 +1397,26 @@
   }
   .files-line {
     @apply -mx-3 block min-h-[1lh] px-3;
+    counter-increment: files-line;
+  }
+  /*
+   * Each line's number, as today's gutter (prismStyles.ts): the stylesheet's
+   * own, so it is no text to find or copy, and as wide as the card's last
+   * number (`--files-gutter`, fileCard.tsx) with its padding and rule.
+   */
+  .files-card > pre > code {
+    counter-reset: files-line;
+  }
+  .files-line::before {
+    @apply mr-2 inline-block border-r border-border pr-3 text-right text-[11px] text-muted-foreground select-none;
+    content: counter(files-line);
+    min-width: calc(var(--files-gutter, 1ch) + 0.75rem + 1px);
+  }
+  .files-line[data-end] {
+    counter-increment: none;
+  }
+  .files-line[data-end]::before {
+    content: none;
   }
   .files-line[data-changed] {
     @apply bg-success-muted;
