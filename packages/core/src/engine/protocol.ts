@@ -460,7 +460,7 @@ export const ValuePart = Schema.Union([
     sensitive: Schema.Boolean,
     state: PartState,
   }),
-])
+]).annotate({ identifier: "ValuePart" })
 export type ValuePart = typeof ValuePart.Type
 
 /**
@@ -472,7 +472,7 @@ export type ValuePart = typeof ValuePart.Type
 export const ValueLine = Schema.Struct({
   key: Schema.optionalKey(Schema.Array(ValuePart)),
   value: Schema.Array(ValuePart),
-})
+}).annotate({ identifier: "ValueLine" })
 export type ValueLine = typeof ValueLine.Type
 
 /**
@@ -487,8 +487,11 @@ export const ValidationView = Schema.Union([
     pattern: Schema.String,
     message: Schema.optionalKey(Schema.String),
   }),
-])
+]).annotate({ identifier: "ValidationView" })
 export type ValidationView = typeof ValidationView.Type
+
+/** A field's value as a client is shown it: `Hidden` while it is sensitive. */
+const FieldValueView = Visible(FieldValue).annotate({ identifier: "FieldValueView" })
 
 /**
  * An enum's or a list's options as a client is shown them: as the runbook
@@ -501,7 +504,12 @@ const shownOptions = {
   optionLabels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 }
 
-/** What every field's view has, whatever its type. */
+/**
+ * What every field's view has, whatever its type. Each `FieldView` member
+ * spreads it, so its biggest schemas carry an identifier (`ValueLine`,
+ * `ValidationView`, `FieldValueView`): a JSON Schema of a field view holds
+ * each once, in its `$defs`, and each member refers to it.
+ */
 const fieldViewFields = {
   name: Schema.String,
   /**
@@ -520,7 +528,7 @@ const fieldViewFields = {
    * value, not `""`. A field that holds its linked default (`Field.default`)
    * holds it as written: `resolvedValue` is what it comes to.
    */
-  value: Schema.optionalKey(Visible(FieldValue)),
+  value: Schema.optionalKey(FieldValueView),
   /** The runbook's default. Left out for a sensitive field. */
   default: Schema.optionalKey(FieldValue),
   /**
@@ -572,7 +580,7 @@ const fieldViewFields = {
    * get as typed, and for a sensitive field's typed value, which is taken
    * as typed.
    */
-  resolvedValue: Schema.optionalKey(Visible(FieldValue)),
+  resolvedValue: Schema.optionalKey(FieldValueView),
   /**
    * What the field waits for, one message for each block: its template,
    * linked default or typed, or its options, read an output of a block
