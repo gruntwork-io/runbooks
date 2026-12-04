@@ -372,11 +372,35 @@ const LIST_INDEX = ["ls-files", "--stage", "--", ":/"]
  */
 const QUOTED_PATHS = [["core.quotePath", "true"]] as const
 
-/** An index entry that is a gitlink: a commit of another repository, as a submodule is. */
-const GITLINK = /^160000 [0-9a-f]+ \d\t/
+/**
+ * An index entry as git lists it: its mode in octal, as the index holds
+ * it (32 bits, at most 11 digits), its object and its stage.
+ */
+const ENTRY = /^([0-7]{1,11}) [0-9a-f]+ \d\t/
 
-/** How a gitlink's entry starts, which no other entry's does. */
-const GITLINK_MODE = "160000 "
+/** The bits of a mode that give an entry's type (S_IFMT). */
+const TYPE_BITS = 0o170000
+
+/**
+ * A gitlink's type, a commit of another repository, as a submodule is:
+ * git enters any entry whose type bits are these (S_ISGITLINK), whatever
+ * its other bits. git writes 160000, and a crafted index can hold others.
+ */
+const GITLINK_TYPE = 0o160000
+
+/** Whether `mode`, octal as git lists it, is a gitlink's. */
+const isGitlinkMode = (mode: string) => (Number.parseInt(mode, 8) & TYPE_BITS) === GITLINK_TYPE
+
+/**
+ * Whether `start`, the start of an entry, may be a gitlink's: its mode
+ * isn't over and may still be one, or it is over and is one.
+ */
+const mayBeGitlink = (start: string) => {
+  const end = start.indexOf(" ")
+  if (end === -1) return /^[0-7]{0,11}$/.test(start)
+  const mode = start.slice(0, end)
+  return /^[0-7]{1,11}$/.test(mode) && isGitlinkMode(mode)
+}
 
 /** A path git prints as it is with core.quotePath on: printable ASCII but `"` and `\`. */
 const UNQUOTED_PATH = /^[\x20\x21\x23-\x5b\x5d-\x7e]+$/
@@ -505,7 +529,7 @@ const gitlinksIn = <E, R>(
         if (piece.source !== "stdout") return Effect.succeed([read, [piece]] as const)
         let { entry, dropping, found } = read
         if (!dropping) entry += piece.line
-        if (!dropping && !GITLINK_MODE.startsWith(entry.slice(0, GITLINK_MODE.length))) {
+        if (!dropping && !mayBeGitlink(entry)) {
           entry = ""
           dropping = true
         }
@@ -516,9 +540,9 @@ const gitlinksIn = <E, R>(
             }),
           )
         if (piece.continues) return Effect.succeed([{ entry, dropping, found }, []] as const)
-        const gitlink = dropping ? null : GITLINK.exec(entry)
+        const gitlink = dropping ? null : ENTRY.exec(entry)
         const lines: OutputLine[] = []
-        if (gitlink !== null) {
+        if (gitlink !== null && isGitlinkMode(gitlink[1] ?? "")) {
           const printed = entry.slice(gitlink[0].length)
           const at = gitlinkPath(printed)
           if (Result.isFailure(at))
