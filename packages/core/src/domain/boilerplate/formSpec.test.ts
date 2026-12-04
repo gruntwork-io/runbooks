@@ -453,7 +453,7 @@ describe("a boilerplate config's form", () => {
     ])
   })
 
-  it("finds an `x-schema` or `x-schema-instance-label` where the type takes none, and an `x-schema` beside a list's `x-options`, at its line, saying which key to remove", () => {
+  it("warns of an `x-schema` or `x-schema-instance-label` that does nothing where it is written, at its line, naming the type as written and saying which key to remove, and reads the form without it", () => {
     const yaml = [
       "variables:",
       "  - name: Tags",
@@ -467,6 +467,16 @@ describe("a boilerplate config's form", () => {
       "    type: enum",
       "    options: [a, b]",
       "    x-schema-instance-label: Choice",
+      "  - name: Kind",
+      "    type: Object",
+      "    x-schema: { a: string }",
+      "  - name: Note",
+      "    type: string",
+      "    x-schema: {}",
+      "  - name: Items",
+      "    type: list",
+      "    x-schema: {}",
+      "    x-schema-instance-label: ''",
       "  - name: Pair",
       "    type: list",
       "    x-schema: { '0': string, '1': int }",
@@ -475,31 +485,69 @@ describe("a boilerplate config's form", () => {
       "    x-schema: { email: string }",
       "    x-schema-instance-label: Account",
     ].join("\n")
-    const invalid = "The YAML in t/boilerplate.yml isn't valid:"
-    expect(readBoilerplateFile("t/boilerplate.yml", yaml)).toEqual(
-      Result.fail([
-        {
-          line: 5,
-          column: 5,
-          message: `${invalid} \`x-schema\` does nothing on the list "Tags", which chooses its items from its \`x-options\`: remove \`x-schema\`, or remove \`x-options\` to make the list a tuple.`,
-        },
-        {
-          line: 6,
-          column: 5,
-          message: `${invalid} \`x-schema-instance-label\` is only for a map field, and "Tags" has the type list: remove it.`,
-        },
-        {
-          line: 8,
-          column: 5,
-          message: `${invalid} \`x-schema\` is only for a list or map field, and "Name" has the type string: remove it.`,
-        },
-        {
-          line: 12,
-          column: 5,
-          message: `${invalid} \`x-schema-instance-label\` is only for a map field, and "Mode" has the type enum: remove it.`,
-        },
-      ]),
-    )
+    const ignored = "The YAML in t/boilerplate.yml has a setting that does nothing:"
+    const file = Result.getOrThrow(readBoilerplateFile("t/boilerplate.yml", yaml))
+    expect(file.warnings).toEqual([
+      {
+        line: 5,
+        column: 5,
+        message: `${ignored} \`x-schema\` does nothing on the list "Tags", which chooses its items from its \`x-options\`: remove \`x-schema\`, or remove \`x-options\` to make the list a tuple.`,
+      },
+      {
+        line: 6,
+        column: 5,
+        message: `${ignored} \`x-schema-instance-label\` is only for a map field, and "Tags" has the type list: remove it.`,
+      },
+      {
+        line: 8,
+        column: 5,
+        message: `${ignored} \`x-schema\` is only for a list or map field, and "Name" has the type string: remove it.`,
+      },
+      {
+        line: 12,
+        column: 5,
+        message: `${ignored} \`x-schema-instance-label\` is only for a map field, and "Mode" has the type enum: remove it.`,
+      },
+      {
+        line: 15,
+        column: 5,
+        message: `${ignored} \`x-schema\` is only for a list or map field, and "Kind" has the type Object: remove it.`,
+      },
+      {
+        line: 18,
+        column: 5,
+        message: `${ignored} \`x-schema\` is only for a list or map field, and "Note" has the type string: remove it.`,
+      },
+      {
+        line: 21,
+        column: 5,
+        message: `${ignored} \`x-schema\` on the list "Items" names no element, so the list takes any items: remove it, or give each element's type, such as { '0': string, '1': int }.`,
+      },
+      {
+        line: 22,
+        column: 5,
+        message: `${ignored} \`x-schema-instance-label\` is only for a map field, and "Items" has the type list: remove it.`,
+      },
+    ])
+    const [tags, name, mode, kind, note, items, pair, accounts] = file.spec.fields
+    expect(tags).toMatchObject({ type: "list", items: { _tag: "Choices" } })
+    expect([name, mode, kind, note, items].map((field) => field?.type)).toEqual([
+      "string",
+      "enum",
+      "string",
+      "string",
+      "list",
+    ])
+    for (const field of [name, mode, kind, note, items]) {
+      expect(field).not.toHaveProperty("schema")
+      expect(field).not.toHaveProperty("items")
+      expect(field).not.toHaveProperty("schemaInstanceLabel")
+    }
+    expect(pair).toMatchObject({ items: { _tag: "Tuple", schema: { "0": "string", "1": "int" } } })
+    expect(accounts).toMatchObject({
+      schema: { email: "string" },
+      schemaInstanceLabel: "Account",
+    })
   })
 
   it("finds a length validation whose least is above its greatest, which no value fits, or with an infinite bound", () => {
