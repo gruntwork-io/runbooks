@@ -28,7 +28,7 @@
  *   are props its view only shows (`shown`): what they read is filled in
  *   them, and nothing waits for it. Its path is the only input.
  */
-import { Effect, Option, Schema } from "effect"
+import { Effect, Option, Predicate, Schema } from "effect"
 import {
   BlockId,
   defineForm,
@@ -155,6 +155,33 @@ export const MAX_LISTED_CHARS = 262_144
 const listedChars = (name: string): number =>
   Math.max(JSON.stringify(name).length, JSON.stringify(markedInvisible(name)).length)
 
+/** Whether `path` is `base` or in it, both spelled alike, by either separator. */
+const isWithin = (path: string, base: string): boolean =>
+  path === base || path.startsWith(`${base}/`) || path.startsWith(`${base}\\`)
+
+/** Whether `error` is the OS refusing to open a path: EACCES, or EPERM, as macOS refuses a protected folder. */
+const isDenied = (error: unknown): boolean =>
+  Predicate.hasProperty(error, "cause") &&
+  Predicate.hasProperty(error.cause, "code") &&
+  (error.cause.code === "EACCES" || error.cause.code === "EPERM")
+
+/**
+ * Whether the folder `at`, whose real path could not be shown to stay in
+ * `base`, is one the OS refuses to open, in `base` by its links: its real
+ * path fails as denied, and its path with each link followed, by `lstat`
+ * and `readlink` alone, which a folder that may not be opened still
+ * answers, is in `base`'s. Anything else, such as a link that leads out,
+ * a loop of links, or a path that leads out past a folder that can't be
+ * opened, leads outside.
+ */
+const isRefused = Effect.fnUntraced(function* (base: string, at: string) {
+  const fs = yield* FileSystem
+  const real = yield* Effect.result(fs.realpath(at))
+  if (real._tag === "Success" || !isDenied(real.failure)) return false
+  const followed = yield* Effect.result(Effect.all([fs.canonicalPath(at), fs.canonicalPath(base)]))
+  return followed._tag === "Success" && isWithin(followed.success[0], followed.success[1])
+})
+
 /**
  * How many levels the view lists: one per label, unless `dirLabelsExtra`
  * or no labels leave it to `MAX_LEVELS`, as today's `maxLevels`; at
@@ -186,12 +213,17 @@ const FolderLevel = Schema.Union([
     truncated: Schema.optionalKey(Schema.Literal(true)),
   }),
   /**
-   * The folder could not be listed: it is not there, or not readable. Each
-   * message is one line, its invisible characters marked (`markedOneLine`),
-   * as only a person or an agent reads it.
+   * The folder could not be listed: it is not there, not a folder, or the
+   * OS refuses to open it. Each message is one line, its invisible
+   * characters marked (`markedOneLine`), as only a person or an agent
+   * reads it.
    */
   Schema.TaggedStruct("Unreadable", { message: Schema.String }),
-  /** The folder's real path leaves the root's folder, through a symbolic link: it is not listed. */
+  /**
+   * The folder's real path leaves the root's folder, through a symbolic
+   * link, or can't be shown to stay in it, as through a loop of links: it
+   * is not listed.
+   */
   Schema.TaggedStruct("Outside", { message: Schema.String }),
 ])
 export type FolderLevel = typeof FolderLevel.Type
@@ -230,19 +262,21 @@ interface LevelRead {
 const levelOf = Effect.fnUntraced(function* (base: string, at: string, left: number) {
   const fs = yield* FileSystem
   const shown = at === base ? "." : at.startsWith(`${base}/`) ? at.slice(base.length + 1) : at
+  const unreadable = {
+    level: { _tag: "Unreadable", message: markedOneLine(`${shown} could not be read.`) },
+    chars: 0,
+    folders: [],
+  } satisfies LevelRead
   if (!(yield* fs.isContainedInReal(at, base)))
-    return {
-      level: { _tag: "Outside", message: markedOneLine(`${shown} leads outside ${base}.`) },
-      chars: 0,
-      folders: [],
-    } satisfies LevelRead
+    return (yield* isRefused(base, at))
+      ? unreadable
+      : ({
+          level: { _tag: "Outside", message: markedOneLine(`${shown} leads outside ${base}.`) },
+          chars: 0,
+          folders: [],
+        } satisfies LevelRead)
   const listed = yield* Effect.result(fs.readdirWithTypes(at))
-  if (listed._tag === "Failure")
-    return {
-      level: { _tag: "Unreadable", message: markedOneLine(`${shown} could not be read.`) },
-      chars: 0,
-      folders: [],
-    } satisfies LevelRead
+  if (listed._tag === "Failure") return unreadable
   // A folder that is a symbolic link is not a folder in a listing, as today's.
   const folders = listed.success
     .filter((entry) => entry.isDirectory && !entry.name.startsWith("."))

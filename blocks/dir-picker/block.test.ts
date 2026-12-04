@@ -811,6 +811,41 @@ describe("DirPicker", () => {
     expect(levels).toEqual([{ _tag: "Listed", folders: ["prod"] }])
   })
 
+  it("says a folder the OS refuses to open could not be read, not that it leads outside, and reads nothing in it", async () => {
+    const files = { "/rb/envs/prod/main.tf": "", "/outside/locked/main.tf": "" }
+    const read: string[] = []
+    // As Bun's realpath on macOS refuses a folder of mode 000 (EACCES), which
+    // fails the containment check closed, though `lstat` and `readlink` answer.
+    const refusing = (fs: FileSystemShape): FileSystemShape => ({
+      ...fs,
+      isContainedInReal: (at, container) =>
+        at.endsWith("locked") ? Effect.succeed(false) : fs.isContainedInReal(at, container),
+      realpath: (at) =>
+        at.endsWith("locked")
+          ? Effect.fail(new FileReadError({ path: at, cause: { code: "EACCES" } }))
+          : fs.realpath(at),
+      readdirWithTypes: (at) => {
+        read.push(at)
+        return fs.readdirWithTypes(at)
+      },
+    })
+    const levelsIn = (rootDir: string) =>
+      withSession(
+        `<DirPicker title="Pick the environment folder" id="target" rootDir="${rootDir}" />`,
+        (s) => Effect.map(s.listed("target", ""), (folders) => folders.levels),
+        { ...files, "/rb/envs/locked/main.tf": "" },
+        { links: { "/rb/away-locked": "/outside/locked" }, through: refusing },
+      )
+    expect(await levelsIn("envs/locked")).toEqual([
+      { _tag: "Unreadable", message: "envs/locked could not be read." },
+    ])
+    // A link out to a folder the OS refuses still leads outside.
+    expect(await levelsIn("away-locked")).toEqual([
+      { _tag: "Outside", message: "away-locked leads outside /rb." },
+    ])
+    expect(read.filter((at) => at.endsWith("locked"))).toEqual([])
+  })
+
   it("shows its labels and caption, filled, and waits for nothing they read: its path is its only input", async () => {
     const runbook = [
       '<DirPicker title="Pick the environment folder" id="account" rootDir="." />',
