@@ -460,6 +460,38 @@ describe("resuming a session", () => {
     )
   })
 
+  it("keeps a form's Submit across a reload that adds a second block of its id", async () => {
+    const formOf = (field: string) =>
+      ['<Form id="form">', "```yaml", `- name: ${field}`, "  type: string", "```", "</Form>"].join(
+        "\n",
+      )
+    const on = machine(`${formOf("region")}\n\n${DEPLOY}`)
+    await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.set("form", { region: "eu-west-1" })
+        yield* rb.run("form")
+        // A second block of the form's id: misconfigured, and not the block the id names.
+        on.files[RUNBOOK] = [formOf("region"), formOf("zone"), DEPLOY].join("\n\n")
+        expect(yield* engine.reloadRunbook(rb.view.session, "read")).toEqual({ _tag: "Reloaded" })
+        expect((yield* rb.block("form")).status).toEqual({ _tag: "Done", outcome: "success" })
+        yield* rb.close
+      }),
+    )
+    const resumed = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        return yield* rb.block("form")
+      }),
+    )
+    expect(resumed.status).toEqual({ _tag: "Done", outcome: "success" })
+  })
+
   it("saves no value a block's env gave its process, only the outputs it read", async () => {
     const on = machine(
       `${DEPLOY}\n\n<Run id="use" command="use" env={{ AUTH: "Bearer {{ .outputs.deploy.secretToken }}", URL: "{{ .outputs.deploy.url }}/x" }} />`,
@@ -4476,6 +4508,80 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     expect(seen.asked).toEqual([])
     expect(seen.changed.status).toEqual({ _tag: "Idle" })
     expect(seen.changed.gone).toBeUndefined()
+  })
+
+  it("checks a run once though a reload before trust adds a second block of its id", async () => {
+    const kept = '<Checked id="kept" url="https://example.com/acme/kept.git" />'
+    const deploy = '<Run id="deploy" command="deploy" path="deploy.sh" />'
+    const { on, disk } = machineWithDisk([kept, deploy].join("\n\n"), {
+      "/rb/deploy.sh": "echo 1",
+    })
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("kept")
+      }),
+    )
+    // A script one block names changed: the session comes back untrusted, and checks nothing yet.
+    on.files["/rb/deploy.sh"] = "echo 2"
+    checksAsked.length = 0
+    const asked = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* open
+        const { session } = rb.view
+        // `kept` stays as it was; a second block of its id follows it.
+        yield* disk.writeFile(RUNBOOK, [kept, kept, deploy].join("\n\n"))
+        expect(yield* engine.reloadRunbook(session, "read")).toEqual({ _tag: "Reloaded" })
+        const { trust } = yield* engine.getSession({ session })
+        yield* engine.trustSession({ session, hash: trust.hash })
+        yield* askedAtLeast(1)
+        return yield* askedSoFar
+      }),
+    )
+    expect(asked).toEqual(["https://example.com/acme/kept.git"])
+  })
+
+  it("starts the checks in the places a reload before trust gives the blocks", async () => {
+    const first = '<Checked id="first" url="https://example.com/acme/first.git" />'
+    const second = '<Checked id="second" url="https://example.com/acme/second.git" />'
+    const deploy = '<Run id="deploy" command="deploy" path="deploy.sh" />'
+    const { on, disk } = machineWithDisk([first, second, deploy].join("\n\n"), {
+      "/rb/deploy.sh": "echo 1",
+    })
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("first")
+        yield* rb.run("second")
+      }),
+    )
+    // A script one block names changed: the session comes back untrusted, and checks nothing yet.
+    on.files["/rb/deploy.sh"] = "echo 2"
+    checksAsked.length = 0
+    const asked = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* open
+        const { session } = rb.view
+        // Both stay as they were, in each other's places.
+        yield* disk.writeFile(RUNBOOK, [second, first, deploy].join("\n\n"))
+        expect(yield* engine.reloadRunbook(session, "read")).toEqual({ _tag: "Reloaded" })
+        const { trust } = yield* engine.getSession({ session })
+        yield* engine.trustSession({ session, hash: trust.hash })
+        return yield* askedAtLeast(2)
+      }),
+    )
+    expect(asked).toEqual([
+      "https://example.com/acme/second.git",
+      "https://example.com/acme/first.git",
+    ])
   })
 
   it("checks no run of a block the person reset before trusting the session", async () => {

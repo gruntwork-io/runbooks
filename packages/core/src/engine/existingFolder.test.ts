@@ -568,6 +568,17 @@ describe("an agent and a folder already there", () => {
           })
           expect(view.existingFolder).toBeUndefined()
           expect(rb.seen.size).toBe(0)
+          // The window hears the question went, then the approval in its place.
+          const asking = (yield* rb.events).flatMap(({ event }) =>
+            event._tag === "ExistingFolderChanged" || event._tag === "ApprovalRequested"
+              ? [event._tag]
+              : [],
+          )
+          expect(asking).toEqual([
+            "ExistingFolderChanged",
+            "ExistingFolderChanged",
+            "ApprovalRequested",
+          ])
 
           yield* rb.resolve(asked.approval, true)
           expect((yield* rb.wait("clone")).block.status).toEqual(done)

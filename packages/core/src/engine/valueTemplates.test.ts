@@ -849,6 +849,47 @@ describe("a field's renders", () => {
     })
   })
 
+  it("of a form a reload keeps keep their turn: a value set after the reload renders once the render held before it ends", async () => {
+    const release = Latch.makeUnsafe(false)
+    const note = (text: string) => `<Note id="note">${text}</Note>`
+    const seen = await withRenderer(
+      ({ calls, open: let_ }) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const session = yield* open
+          yield* let_
+          const set = (Agent: ReadonlyArray<string>) =>
+            Effect.forkChild(
+              asAgent(engine.setValues({ session, block: CONFIG, values: { Agent } })),
+            )
+          const held = yield* set(["{{ slow 0 }}"])
+          yield* until(() => calls.some(({ template }) => template === "{{ slow 0 }}"))
+          // Only the note changes: the reload keeps the form, and the render it holds.
+          yield* (yield* FileSystem).writeFile(RUNBOOK, `${SHARED}\n\n${note("After")}`)
+          const reloaded = yield* engine.reloadRunbook(session, "read")
+          const next = yield* set(["{{ took 4 1 }}"])
+          yield* Effect.sleep("50 millis")
+          const beforeRelease = calls.some(({ template }) => template === "{{ took 4 1 }}")
+          yield* release.open
+          yield* Fiber.join(held)
+          yield* Fiber.join(next)
+          const { fields } = yield* engine.getBlock({ session, block: CONFIG })
+          yield* engine.closeSession({ session })
+          return {
+            reloaded,
+            beforeRelease,
+            resolved: fields?.find((field) => field.name === "Agent")?.resolvedValue,
+          }
+        }),
+      { answer: slowUntil(release), runbook: `${SHARED}\n\n${note("Before")}` },
+    )
+    expect(seen).toEqual({
+      reloaded: { _tag: "Reloaded" },
+      beforeRelease: false,
+      resolved: { _tag: "Shown", value: ["R(took 4 1)"] },
+    })
+  })
+
   it("that run past a render's own time are the field's error, a default's as a typed value's", async () => {
     const runbook = [
       '<Form id="config">',

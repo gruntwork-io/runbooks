@@ -84,6 +84,23 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
     ...TOY_REGISTRY.Run,
     run: (p, input) => scripts[p.command ?? ""]?.(input) ?? Stream.empty,
   }),
+  /** A task whose script is the file `path` names, which its next run shows. Its run does nothing. */
+  Script: defineTask({
+    name: "Script",
+    since: "0.1.0",
+    class: "task",
+    props: Schema.Struct({ path: RunbookPath }),
+    children: { kind: "none" },
+    references: {},
+    runbookFiles: (p) => [p.path],
+    scripts: (p) => [{ _tag: "File", path: p.path } as const],
+    scriptLanguage: () => "bash",
+    provides: ["run"],
+    effects: ["process"],
+    outputs: () => ({}),
+    run: () => Stream.empty,
+    instruction: () => [],
+  }),
 })
 
 /** A cloud provider that finds a login at once, and the values its `env` gives. */
@@ -469,6 +486,63 @@ describe("reloading a session's runbook", () => {
       }),
       { scripts: SCRIPTS, settings: { agentAccess: true } },
     ))
+
+  it("withdraws what agents asked of the person in the order they asked it, not the order of the blocks", () =>
+    withEngine(
+      BEFORE,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const recording = yield* rb.record
+        yield* rb.trust
+        const approvalOf = (block: string) =>
+          Effect.gen(function* () {
+            const asked = yield* Effect.provideService(rb.start(block), Caller, { origin: "agent" })
+            if (asked._tag !== "AwaitingApproval") throw new Error(JSON.stringify(asked))
+            return asked.approval
+          })
+        // `removed` comes after `kept` in the runbook, and is asked about first.
+        const removed = yield* approvalOf("removed")
+        const kept = yield* approvalOf("kept")
+        expect(yield* rb.save(AFTER)).toEqual({ _tag: "Reloaded" })
+        yield* rb.close
+        const events = yield* Fiber.join(recording)
+        expect(
+          events.flatMap(({ event }) =>
+            event._tag === "ApprovalResolved" ? [event.approval] : [],
+          ),
+        ).toEqual([removed, kept])
+      }),
+      { scripts: SCRIPTS, settings: { agentAccess: true } },
+    ))
+
+  it("logs a kept form's fields again only when they change, though they read another block", () => {
+    const linked = [
+      '<Form id="linked">',
+      "```yaml",
+      "- name: region",
+      "  type: string",
+      '  default: "{{ .outputs.source.out }}"',
+      "```",
+      "</Form>",
+    ].join("\n")
+    const source = (command: string) => `<Run id="source" command="${command}" outputs={["out"]} />`
+    return withEngine(
+      runbookOf(source("kept"), linked, '<Run id="other" command="kept" />'),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const recording = yield* rb.record
+        yield* rb.trust
+        const { sequence } = yield* rb.session
+        // Only `other` changes: `linked` and the block it reads keep their places and runs.
+        const changed = runbookOf(source("kept"), linked, '<Run id="other" command="changed" />')
+        expect(yield* rb.save(changed)).toEqual({ _tag: "Reloaded" })
+        yield* rb.close
+        const events = yield* Fiber.join(recording)
+        expect(after(events, sequence).filter((tag) => tag.startsWith("FieldsChanged"))).toEqual([])
+      }),
+      { scripts: SCRIPTS },
+    )
+  })
 
   it("keeps each block that is as it was, starts over each that changed, drops each that went, and adds each new one", () =>
     withEngine(
@@ -1998,9 +2072,10 @@ describe("a reload that starts every block over", () => {
    * A runbook whose every block's props hold `version`, so a reload from one
    * version to another starts each block over: a form, a task that gives
    * outputs, a task that reads both and waits for the first, a display
-   * block, and a snippet with no id. `suffix` follows each id.
+   * block, and a snippet with no id. `suffix` follows each id, and `extra`
+   * notes follow the rest.
    */
-  const everyBlockAt = (version: number, suffix = "") =>
+  const everyBlockAt = (version: number, suffix = "", extra = 0) =>
     runbookOf(
       formOf(`form${suffix}`, [`region${version}`]),
       `<Run id="task${suffix}" command="task${version}" outputs={["out"]} />`,
@@ -2014,6 +2089,10 @@ describe("a reload that starts every block over", () => {
         "```",
         "</Snippet>",
       ].join("\n"),
+      ...Array.from(
+        { length: extra },
+        (_, i) => `<Note id="extra${i}${suffix}">Extra, version ${version}.</Note>`,
+      ),
     )
   const IDS = ["form", "task", "reader", "note"]
   const STARTED: Readonly<Record<string, Script>> = {
@@ -2056,11 +2135,62 @@ describe("a reload that starts every block over", () => {
     expect(reloaded).toEqual(fresh)
   })
 
+  /**
+   * A block of each kind a session holds state for, at `version`, with
+   * `suffix` on each id: a form, and one whose field's default renders
+   * until the next reload (`SLOW`), tasks that publish outputs and read one
+   * another, a note, a preview, a folder picker, a login that reads the
+   * form, a task whose script is a file, and one an agent runs; then a
+   * fence, a snippet, and `extra` notes.
+   */
+  /** What a template that renders until the next reload calls. */
+  const SLOW = "slow"
+  const everyStoreAt = (version: number, suffix: string, extra = 0) =>
+    runbookOf(
+      formOf(`form${suffix}`, [`region${version}`]),
+      [
+        `<Form id="slow${suffix}">`,
+        "```yaml",
+        "- name: slow",
+        "  type: string",
+        `  default: "{{ ${SLOW} ${version} }}"`,
+        "```",
+        "</Form>",
+      ].join("\n"),
+      `<Run id="task${suffix}" command="task${version}" outputs={["out"]} />`,
+      `<Run id="reader${suffix}" command="reader${version}" inputsId="form${suffix}" dependsOn="task${suffix}" outputs={["out"]} />`,
+      `<Note id="note${suffix}" confirmationText="Version ${version}">Read this.</Note>`,
+      `<Render id="render${suffix}" file="out${version}.txt">\n\`\`\`\n{{ .outputs.task${suffix}.out }}\n\`\`\`\n</Render>`,
+      `<Picker id="picker${suffix}" />`,
+      `<CloudLogin id="cloud${suffix}" account="111" note="v${version}" region="{{ .inputs.region${version} }}" inputsId="form${suffix}" />`,
+      `<Script id="script${suffix}" path="deploy.sh" />`,
+      `<Run id="agent${suffix}" command="agent${version}" />`,
+      ["```", `version ${version}`, "```"].join("\n"),
+      [
+        `<Snippet file="v.txt">`,
+        "```",
+        `{{ .outputs.task${suffix}.out }}`,
+        "```",
+        "</Snippet>",
+      ].join("\n"),
+      ...Array.from(
+        { length: extra },
+        (_, i) => `<Note id="extra${i}${suffix}">Extra, version ${version}.</Note>`,
+      ),
+    )
+
   it("holds no more entries in any store of per-block state than the document has blocks, after 100 reloads", () => {
     /** Each store that held more entries than blocks after a reload, with what it held after its last. */
     const over: Record<string, string> = {}
+    /** The most each store held as a reload started. */
+    const most: Record<string, number> = {}
+    const scripts: Record<string, Script> = {}
+    for (let version = 0; version < 100; version++) {
+      scripts[`task${version}`] = says("task ran", "t")
+      scripts[`reader${version}`] = says("reader ran", "r")
+    }
     return withEngine(
-      everyBlockAt(0, "-0"),
+      everyStoreAt(0, "-0", 3),
       Effect.gen(function* () {
         const rb = yield* opened
         yield* rb.trust
@@ -2070,25 +2200,155 @@ describe("a reload that starts every block over", () => {
           yield* rb.run(`form${suffix}`)
           yield* rb.run(`task${suffix}`)
           yield* rb.run(`reader${suffix}`)
+          yield* rb.wait(`cloud${suffix}`)
+          // An agent's run waits for the person's approval as the runbook reloads.
+          const asked = yield* Effect.provideService(rb.start(`agent${suffix}`), Caller, {
+            origin: "agent",
+          })
+          expect(asked._tag).toBe("AwaitingApproval")
+          // The script changed on disk, and the session holds the text it read.
+          yield* rb.write("/rb/deploy.sh", `echo ${version}`)
+          yield* rb.seen("deploy.sh")
           // Every other reload keeps the ids, so each block starts over; the rest drop every block for new ones.
           if (version % 2 === 1) suffix = `-${version}`
-          expect(yield* rb.save(everyBlockAt(version, suffix))).toEqual({ _tag: "Reloaded" })
+          // Every third drops the places of the blocks at the end too.
+          const extra = version % 3 === 0 ? 0 : 3
+          expect(yield* rb.saveHeld(everyStoreAt(version, suffix, extra))).toEqual({
+            _tag: "Reloaded",
+          })
         }
       }).pipe(
         Effect.provideService(SessionWork, {
           decided: () => {},
           read: () => {},
-          reloaded: ({ blocks, stores }) => {
+          reloaded: ({ blocks, before, stores }) => {
+            for (const [store, size] of Object.entries(before))
+              most[store] = Math.max(most[store] ?? 0, size)
             for (const [store, size] of Object.entries(stores))
               if (size > blocks) over[store] = `${size} entries for ${blocks} blocks`
           },
         }),
       ),
-    ).then(() => expect(over).toEqual({}))
+      {
+        scripts,
+        providers: providersOf({ cloud: finds }),
+        settings: { agentAccess: true },
+        files: { "/rb/deploy.sh": "echo 0" },
+        // A slow default renders until the reload stops it, within a render's time.
+        boilerplate: {
+          renderPreview: (template) =>
+            template.includes(SLOW)
+              ? Effect.never
+              : Effect.succeed({ text: template, length: template.length }),
+        },
+      },
+    ).then(() => {
+      expect(over).toEqual({})
+      // Each store held something for a reload to clear, but four. Only a
+      // resumed session's check fills `gone`; the next test fills
+      // `resuming`; a block is `startingOver` only while its start-over
+      // runs, apart from any step; and each save empties `removedSaved`
+      // while the database deletes, in the reload's own step.
+      expect(
+        Object.keys(most)
+          .filter((store) => most[store] === 0)
+          .sort(),
+      ).toEqual(["records.gone", "removedSaved", "resuming", "startingOver"])
+    })
+  })
+
+  it("holds nothing of the blocks a reload dropped, what the watcher read of their files and their logins among it, after 100 reloads that keep the files the session holds", () => {
+    const over: Record<string, string> = {}
+    const most: Record<string, number> = {}
+    const NOTE = '<Note id="note">Read this.</Note>'
+    /** The note, a task whose script is a file of its own, and two logins: more blocks than the note alone. */
+    const withScript = (version: number) =>
+      runbookOf(
+        NOTE,
+        `<Script id="script${version}" path="deploy${version}.sh" />`,
+        `<CloudLogin id="east${version}" account="111" />`,
+        `<CloudLogin id="west${version}" account="111" />`,
+      )
+    return withEngine(
+      NOTE,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        for (let version = 1; version <= 100; version++) {
+          const file = `deploy${version}.sh`
+          yield* rb.write(`/rb/${file}`, "echo 0")
+          expect(yield* rb.saveHeld(withScript(version))).toEqual({ _tag: "Reloaded" })
+          for (const login of [`east${version}`, `west${version}`])
+            expect((yield* rb.wait(login)).block.status).toEqual(DONE)
+          // The script changes on disk: the block shows how, from what the watcher read.
+          yield* rb.write(`/rb/${file}`, `echo ${version}`)
+          yield* rb.seen(file)
+          expect((yield* rb.block(`script${version}`)).filesOnDisk).toBeDefined()
+          // They go, and nothing else names the script's file.
+          expect(yield* rb.saveHeld(NOTE)).toEqual({ _tag: "Reloaded" })
+        }
+      }).pipe(
+        Effect.provideService(SessionWork, {
+          decided: () => {},
+          read: () => {},
+          reloaded: ({ blocks, before, stores }) => {
+            for (const [store, size] of Object.entries(before))
+              most[store] = Math.max(most[store] ?? 0, size)
+            for (const [store, size] of Object.entries(stores))
+              if (size > blocks) over[store] = `${size} entries for ${blocks} blocks`
+          },
+        }),
+      ),
+      { providers: providersOf({ cloud: finds }) },
+    ).then(() => {
+      expect(over).toEqual({})
+      // What it held of them as they went: more than the note's one place.
+      expect(most).toMatchObject({ disk: 1, "records.onDisk": 1, credentials: 2, savedBlocks: 3 })
+    })
+  })
+
+  it("deletes what it saved of each block a reload dropped once the database deletes again, however many reloads it failed", () => {
+    const database = memorySessionDatabase()
+    database.failing.add("deleteEvent")
+    /** Whose saved states wait to be deleted, after each reload. */
+    const waiting: number[] = []
+    const at = (version: number) =>
+      runbookOf(formOf(`form-${version}`, ["region"]), `<Run id="task-${version}" command="t" />`)
+    return withEngine(
+      at(0),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        for (let version = 1; version <= 100; version++) {
+          yield* rb.set(`form-${version - 1}`, { region: `r${version}` })
+          yield* rb.run(`form-${version - 1}`)
+          // Both blocks go, for blocks of other ids.
+          expect(yield* rb.save(at(version))).toEqual({ _tag: "Reloaded" })
+        }
+        database.failing.delete("deleteEvent")
+        // One save, once the database deletes again; then a reload that drops nothing reads what waits.
+        yield* rb.set("form-100", { region: "healed" })
+        expect(yield* rb.save(`${at(100)}\n\nHealed.`)).toEqual({ _tag: "Reloaded" })
+      }).pipe(
+        Effect.provideService(SessionWork, {
+          decided: () => {},
+          read: () => {},
+          reloaded: ({ stores }) => {
+            waiting.push(stores["removedSaved"] ?? -1)
+          },
+        }),
+      ),
+      { database },
+    ).then(() => {
+      // Each reload adds the two blocks it dropped, and no save deletes them.
+      expect(waiting.slice(0, 100)).toEqual(Array.from({ length: 100 }, (_, i) => 2 * (i + 1)))
+      expect(waiting.slice(100)).toEqual([0])
+    })
   })
 
   it("holds no login of a block it dropped that started over while it waited, after 100 reloads", () => {
     const over: Record<string, string> = {}
+    const most: Record<string, number> = {}
     const providers = providersOf({ cloud: finds })
     /** A form whose fields hold `version`, and a login to `account` that reads it. */
     const loginAt = (version: number, suffix: string, account = "111") =>
@@ -2118,13 +2378,19 @@ describe("a reload that starts every block over", () => {
         Effect.provideService(SessionWork, {
           decided: () => {},
           read: () => {},
-          reloaded: ({ blocks, stores }) => {
+          reloaded: ({ blocks, before, stores }) => {
+            for (const [store, size] of Object.entries(before))
+              most[store] = Math.max(most[store] ?? 0, size)
             for (const [store, size] of Object.entries(stores))
               if (size > blocks) over[store] = `${size} entries for ${blocks} blocks`
           },
         }),
       ),
       { providers },
-    ).then(() => expect(over).toEqual({}))
+    ).then(() => {
+      expect(over).toEqual({})
+      // The logins it bounds were there for the reloads to drop.
+      expect(most).toMatchObject({ credentials: 1, resuming: 1 })
+    })
   })
 })
