@@ -33,8 +33,10 @@ import { Engine } from "./engine.ts"
 import {
   type Approval,
   ApprovalId,
-  type BlockView,
+  BlockSummary,
+  BlockView,
   Caller,
+  DocumentBlock,
   EventEnvelope,
   type FieldView,
   Forbidden,
@@ -6091,6 +6093,96 @@ describe("show conditions", () => {
       "person",
       memorySessionDatabase(),
       { agentAccess: true },
+    )
+  })
+})
+
+describe("what the engine sends of each class", () => {
+  it("encodes each class's summary, view and place in the document through the strict protocol, with only the keys its class has", async () => {
+    // The compiler is the only other guard: a block built by spreading or
+    // casting, as a display's view with `outputs`, would pass every test.
+    const strict = { onExcessProperty: "error" } as const
+    const keysOf = (schema: Schema.Top, value: unknown) =>
+      Object.keys(
+        Schema.encodeUnknownSync(
+          Schema.toCodecJson(schema as Schema.Codec<unknown>),
+          strict,
+        )(value) as object,
+      ).sort()
+    const head = ["actions", "block", "class", "tag"]
+    const lifecycle = [...head, "status"]
+    const placed = ["_tag", "block", "class", "id", "index", "span", "tag"]
+    const configured = [...placed, "effects", "step"]
+    // Each block, its class, and the keys of its summary, view and place in the document.
+    const table = [
+      ["note", "display", head, [...head, "sequence"], [...configured, "props"]],
+      ["bad", "display", head, [...head, "sequence"], [...placed, "errors"]],
+      ["config", "form", lifecycle, [...lifecycle, "fields", "outputs", "sequence"], configured],
+      [
+        "build",
+        "task",
+        lifecycle,
+        [...lifecycle, "instruction", "log", "outputs", "sequence"],
+        [...configured, "props"],
+      ],
+      [
+        "git",
+        "credential",
+        lifecycle,
+        [...lifecycle, "credential", "instruction", "outputs", "sequence"],
+        configured,
+      ],
+    ] as const
+    const runbook = [
+      '<Note id="note">Read this first.</Note>',
+      '<Note id="bad" type="loud">A note of no type.</Note>',
+      withFields('<Form id="config">', [
+        "- name: region",
+        "  type: string",
+        "  default: us-east-1",
+      ]),
+      '<Run id="build" command="ok" />',
+      '<GitLogin id="git" />',
+    ].join("\n\n")
+    await withEngine(
+      runbook,
+      { ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("build")
+        yield* rb.wait("build")
+        const view = yield* rb.view
+        const document = yield* rb.document
+        for (const [id, blockClass, summaryKeys, viewKeys, documentKeys] of table) {
+          const summary = summaryIn(view, id)
+          const block = yield* rb.block(id)
+          const placedBlock = document.blocks.find((each) => each.id === blockId(id))
+          expect([id, summary.class, block.class, placedBlock?.class]).toEqual([
+            id,
+            blockClass,
+            blockClass,
+            blockClass,
+          ])
+          expect([id, "summary", keysOf(BlockSummary, summary)]).toEqual([
+            id,
+            "summary",
+            [...summaryKeys].sort(),
+          ])
+          expect([id, "view", keysOf(BlockView, block)]).toEqual([id, "view", [...viewKeys].sort()])
+          expect([id, "document", keysOf(DocumentBlock, placedBlock)]).toEqual([
+            id,
+            "document",
+            [...documentKeys].sort(),
+          ])
+        }
+        // Another class's key fails the encode, not only a client's decode.
+        const note = yield* rb.block("note")
+        expect(() => keysOf(BlockView, { ...note, outputs: {} })).toThrow(
+          /Expected no excess property\n {2}at \["outputs"\]/,
+        )
+        yield* rb.close
+      }),
     )
   })
 })
