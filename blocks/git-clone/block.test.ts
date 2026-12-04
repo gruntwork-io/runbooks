@@ -1967,6 +1967,38 @@ describe("a clone", () => {
     )
   })
 
+  it("stopped while it removes a clone past a bound, waits for the delete, and leaves nothing behind", async () => {
+    const removing = Deferred.makeUnsafe<void>()
+    const [ended, left] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledRepoPath="modules" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.start("c")
+          yield* Deferred.await(removing)
+          return [yield* s.stop("c"), yield* isThere(s, "infra")] as const
+        }),
+      REMOTE,
+      {
+        // Every measure of the clone's folder is past CLONE_MAX_FILES, and its delete takes 200 ms.
+        served: (fs) => ({
+          folderUse: (dir, bounds) =>
+            dir.endsWith("/infra")
+              ? Effect.succeed({ bytes: 0, entries: CLONE_MAX_FILES + 1, tooLong: Option.none() })
+              : fs.folderUse(dir, bounds),
+          rm: (at, options) =>
+            at.endsWith("/infra")
+              ? Deferred.succeed(removing, undefined).pipe(
+                  Effect.andThen(Effect.sleep(200)),
+                  Effect.andThen(fs.rm(at, options)),
+                )
+              : fs.rm(at, options),
+        }),
+      },
+    )
+    expect(ended).toMatchObject({ _tag: "Failed", error: { _tag: "TaskCancelled" } })
+    expect(left).toBe(false)
+  })
+
   it(`with Use existing takes a checkout of more than ${CLONE_MAX_FILES.toLocaleString("en-US")} files and folders: it measures only what it clones`, async () => {
     const [ended, spawns] = await withSession(
       `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
