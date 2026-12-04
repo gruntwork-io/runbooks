@@ -1,8 +1,6 @@
 import { describe, it, expect } from "bun:test"
 import {
   optionFields,
-  optionItems,
-  optionMembershipError,
   parseOptionsReference,
   parseOutputOptions,
   type OptionsReference,
@@ -101,17 +99,13 @@ describe("parseOutputOptions", () => {
   })
 })
 
-describe("optionFields and optionItems", () => {
+describe("optionFields", () => {
   it("keeps plain strings as values only", () => {
     const fields = optionFields([
       { value: "dev", label: "dev" },
       { value: "prod", label: "prod" },
     ])
     expect(fields).toEqual({ options: ["dev", "prod"] })
-    expect(optionItems(fields)).toEqual([
-      { value: "dev", label: "dev" },
-      { value: "prod", label: "prod" },
-    ])
   })
 
   it("keeps the labels by value when any differs", () => {
@@ -123,43 +117,5 @@ describe("optionFields and optionItems", () => {
       options: ["eastus", "westus"],
       optionLabels: { eastus: "East US", westus: "westus" },
     })
-    expect(optionItems(fields)[0]).toEqual({ value: "eastus", label: "East US" })
-  })
-})
-
-describe("optionMembershipError", () => {
-  const enumVariable = {
-    type: "enum",
-    optionsFrom: reference,
-    options: ["eastus", "westus"],
-  }
-  const listVariable = { ...enumVariable, type: "list" }
-
-  it("accepts a value that is one of the options", () => {
-    expect(optionMembershipError(enumVariable, "eastus")).toBeUndefined()
-    expect(optionMembershipError(listVariable, ["eastus", "westus"])).toBeUndefined()
-  })
-
-  it("rejects a value that isn't", () => {
-    expect(optionMembershipError(enumVariable, "northeurope")).toBe(
-      '"northeurope" isn\'t one of the options.',
-    )
-    expect(optionMembershipError(listVariable, ["eastus", "northeurope"])).toBe(
-      '"northeurope" isn\'t one of the options.',
-    )
-    expect(optionMembershipError(listVariable, ["a", "b"])).toBe(
-      '"a", "b" aren\'t among the options.',
-    )
-  })
-
-  it("leaves empty and linked values alone", () => {
-    expect(optionMembershipError(enumVariable, "")).toBeUndefined()
-    expect(optionMembershipError(enumVariable, undefined)).toBeUndefined()
-    expect(optionMembershipError(enumVariable, "{{ .outputs.pick.region }}")).toBeUndefined()
-  })
-
-  it("checks only options that came from an output, once read", () => {
-    expect(optionMembershipError({ type: "enum", options: ["dev"] }, "prod")).toBeUndefined()
-    expect(optionMembershipError({ type: "enum", optionsFrom: reference }, "prod")).toBeUndefined()
   })
 })

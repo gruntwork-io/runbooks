@@ -9,7 +9,6 @@
  */
 
 import type { ValidationKind } from "@runbooks/blocks-core/form"
-import { optionMembershipError, type OptionFields } from "./options.ts"
 
 /**
  * Why a form refuses a validation's arguments, by what
@@ -77,7 +76,7 @@ export interface ValidationRuleLike {
 }
 
 /** The parts of a boilerplate variable that validateVariableValue reads. */
-export interface ValidatableVariable extends OptionFields {
+export interface ValidatableVariable {
   name: string
   type?: string
   required?: boolean
@@ -257,8 +256,7 @@ export const applyValidationRule = (
 
 /**
  * Validates a value against a variable's definition: the required check
- * first, then, for options that come from a block's output, that the value is
- * one of them, then each validation rule against the value's string form.
+ * first, then each validation rule against the value's string form.
  * @param variable - The variable definition (required flag and rules)
  * @param value - The value to validate
  * @param label - How the required message names the variable (defaults to its name)
@@ -290,10 +288,6 @@ export const validateVariableValue = (
       return `${label} is required`
     }
   }
-
-  // Options that come from a block's output, once read (see optionMembershipError)
-  const membershipError = optionMembershipError(variable, value)
-  if (membershipError) return membershipError
 
   const stringValue = stringForm(value)
 
