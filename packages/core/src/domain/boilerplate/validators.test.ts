@@ -101,9 +101,17 @@ describe("validateVariableValue", () => {
 })
 
 describe("a regex rule", () => {
-  // `RegExp.source` writes a `/` as `\/` and a line break as `\n`.
+  // `RegExp.source` writes a `/` as `\/` and a line break as `\n`; a
+  // space at either end is part of the pattern.
   it("says its pattern as boilerplate.yml writes it", () => {
-    const written = ["^[a-z]+/[a-z]+$", String.raw`^v\d+\.\d+$`, "a.b", String.raw`^\/$`, "x\ny"]
+    const written = [
+      "^[a-z]+/[a-z]+$",
+      String.raw`^v\d+\.\d+$`,
+      "a.b",
+      String.raw`^\/$`,
+      "x\ny",
+      " a b ",
+    ]
     const { spec, problems } = readBoilerplateForm({
       variables: written.map((regex, index) => ({
         name: `v${index}`,
