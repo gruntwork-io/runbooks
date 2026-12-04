@@ -52,15 +52,41 @@ const markOf = (run: string, character: string): string => {
 }
 
 /**
+ * The marks one text gets, at most, written out or drawn (app-renderer's
+ * `ScriptText`): past them the rest of the text is cut, and the text says
+ * so, so a text marked stays near the size of what it keeps, whatever it
+ * holds, and nothing past them is said raw.
+ */
+export const MAX_MARKS = 1_000
+
+/** What takes the place of the rest of a text with more runs than `MAX_MARKS`. */
+const CUT = `[The rest isn't shown: it holds more invisible characters than are marked, ${COUNT.format(MAX_MARKS)}.]`
+
+/** `text` with each run `runs` finds written as its mark, up to `MAX_MARKS`, the rest cut. */
+function marked(text: string, runs: RegExp): string {
+  let kept = ""
+  let from = 0
+  let marks = 0
+  for (const found of text.matchAll(runs)) {
+    if (marks === MAX_MARKS) return `${kept}${text.slice(from, found.index)}${CUT}`
+    kept += text.slice(from, found.index) + markOf(found[0], found[1]!)
+    from = found.index + found[0].length
+    marks++
+  }
+  return kept + text.slice(from)
+}
+
+/**
  * `text` with each run of one invisible character (`INVISIBLE_CHARACTER`)
  * written as a mark that names its code point, as a window marks it in
  * what it draws (app-renderer's `ScriptText`): `[U+202E]`, or
  * `[U+200B ×3]` for a run of three. For text an agent or a terminal
  * reads, where no mark can be drawn: ESC and BEL can't start a terminal
- * sequence, and U+202E can't reorder the line.
+ * sequence, and U+202E can't reorder the line. Past `MAX_MARKS` marks the
+ * rest is cut, and the text says so.
  */
 export function markedInvisible(text: string): string {
-  return text.replace(INVISIBLE_RUN, markOf)
+  return marked(text, INVISIBLE_RUN)
 }
 
 /**
@@ -70,7 +96,7 @@ export function markedInvisible(text: string): string {
  * and a tab or a line break would pass for a space.
  */
 export function markedOneLine(text: string): string {
-  return text.replace(ONE_LINE_RUN, markOf)
+  return marked(text, ONE_LINE_RUN)
 }
 
 /** Where an invisible character is in a text, as the repo's scan names one: `line:column U+XXXX`. */

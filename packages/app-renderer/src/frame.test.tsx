@@ -3556,6 +3556,140 @@ describe("a block's frame, following the engine", () => {
     expect(errors).toEqual(["Region must be one of us-east-1, us-west-2"])
   })
 
+  it("asks nothing for a Submit pressed once the window has the engine's view at its answer to every value typed, and counts the errors that hold; a press while the view is behind the latest answer goes to the engine", async () => {
+    const INVALID = "Region must be one of us-east-1, us-west-2"
+    let config: Record<string, unknown> = {
+      block: "config",
+      tag: "Example",
+      class: "form",
+      status: { _tag: "NeedsInput", fields: ["region"] },
+      actions: ["setValues", "confirmValues"],
+      runNeedsInput: true,
+      outputs: {},
+      fields: [{ ...REGION, error: "Region is required" }],
+      sequence: 2,
+    }
+    // Each value waits until the test answers it, with the event it logs: 3, then 4.
+    const answers: Array<() => void> = []
+    let logged = 2
+    const main = fakeMain((tag) => {
+      switch (tag) {
+        case "GetSession":
+          return {
+            session: SESSION,
+            name: "deploy",
+            path: RUNBOOK,
+            sequence: 2,
+            trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
+            blocks: [config],
+            shown: [],
+            warnings: [],
+          }
+        case "GetBlock":
+          return config
+        case "GetDocument":
+          return OPENED_JSON
+        case "SetValues": {
+          logged += 1
+          const sequence = logged
+          return new Promise((done) => {
+            answers.push(() => done({ errors: {}, rejected: {}, unreviewed: [], sequence }))
+          })
+        }
+        case "RunBlock":
+          return { _tag: "Refused", reason: { _tag: "NeedsInput", fields: ["region"] } }
+        default:
+          return undefined
+      }
+    })
+    const user = userEvent.setup()
+    const asked = () =>
+      main.asked.map(({ tag }) => tag).filter((tag) => tag === "SetValues" || tag === "RunBlock")
+    const count = () =>
+      screen.queryByText(/above\. Please fix (it|them) before generating\.$/)?.textContent
+    const steps = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const engine = yield* makeEngineClient(main.bridge)
+          const following = followingOf(engine, Schema.decodeSync(SessionId)(SESSION), {
+            document: OPENED,
+            settings: Schema.decodeUnknownSync(Settings)(SETTINGS),
+          })
+          yield* Effect.acquireRelease(Effect.sync(following.start), (stop) => Effect.sync(stop))
+          const viewAt = (sequence: number) =>
+            Effect.gen(function* () {
+              while (following.live.get().blocks.get("config")?.sequence !== sequence)
+                yield* Effect.sleep("5 millis")
+            })
+          yield* viewAt(2)
+          render(
+            <FollowingContext value={following}>
+              <Markdown
+                document={{
+                  tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+                  blocks: [{ ...placed({ id: "config", class: "form" }), index: 0 }],
+                }}
+                runbook={RUNBOOK}
+                session={SESSION}
+              />
+            </FollowingContext>,
+          )
+          /** Types `more` after the field's value, and has the engine answer it. */
+          const typed = (more: string) =>
+            Effect.promise(async () => {
+              await user.click(screen.getByRole("textbox", { name: /^region/i }))
+              await user.paste(more)
+              await inReact(async () => {
+                answers.shift()?.()
+                await Effect.runPromise(Effect.sleep("50 millis"))
+              })
+            })
+          /** The view of the field holding `value`, still invalid, at the latest answer's event. */
+          const viewed = (value: string) =>
+            Effect.promise(() =>
+              inReact(async () => {
+                config = {
+                  ...config,
+                  fields: [{ ...REGION, value: { _tag: "Shown", value }, error: INVALID }],
+                  sequence: logged,
+                }
+                main.stream("Events", [
+                  {
+                    session: SESSION,
+                    sequence: logged,
+                    at: "2026-12-04T12:00:00.000Z",
+                    event: { _tag: "FieldsChanged", block: "config", fields: [] },
+                  },
+                ])
+                await Effect.runPromise(viewAt(logged))
+                await Effect.runPromise(Effect.sleep("50 millis"))
+              }),
+            )
+          const pressed = Effect.promise(async () => {
+            await user.click(screen.getByRole("button", { name: "Submit" }))
+            await inReact(() => Effect.runPromise(Effect.sleep("50 millis")))
+            return { asked: asked(), count: count() }
+          })
+          yield* typed("eu")
+          yield* viewed("eu")
+          // The engine answered "eu-west" at 4; the window's view is still the one at 3.
+          yield* typed("-west")
+          const behind = yield* pressed
+          yield* viewed("eu-west")
+          const atTheAnswer = yield* pressed
+          return { behind, atTheAnswer }
+        }),
+      ).pipe(Effect.timeout("3 seconds")),
+    )
+    expect(steps).toEqual({
+      behind: { asked: ["SetValues", "SetValues", "RunBlock"], count: undefined },
+      atTheAnswer: {
+        asked: ["SetValues", "SetValues", "RunBlock"],
+        count: "There is 1 validation error above. Please fix it before generating.",
+      },
+    })
+  })
+
   it("moves from Ready to Running to Done as the engine's events say, offering what each takes", async () => {
     let greet: Record<string, unknown> = {
       block: "greet",
