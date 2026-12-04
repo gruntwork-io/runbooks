@@ -1,5 +1,5 @@
 /**
- * The twenty-eight behaviour changes the rebuild makes on purpose
+ * The twenty-nine behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -45,6 +45,7 @@ export type BehaviourChange =
   | "commandPreview"
   | "waitingChipLinks"
   | "cloneLimits"
+  | "pathNotice"
 
 interface Change {
   readonly before: string
@@ -337,6 +338,24 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "A run stops, and fails, at 10 minutes, an adopted checkout's among them, and a clone from Git URL at 2 GiB, 100,000 files and folders, or a path longer than the system opens; an adopted checkout's clone and a folder Use existing takes aren't measured. A remote runbook's clone stops at all four",
     unpinned:
       "No baseline fixture or old e2e spec clones a repository that takes 10 minutes, 2 GiB or 100,000 files and folders, or holds a path longer than the system opens: the largest they clone is gruntwork-io/runbooks, 1,581 files and a 167 MiB pack. blocks/git-clone/block.test.ts and cli.test.ts test the new behaviour, and packages/platform-node/src/layers/GitCliClient.test.ts a remote runbook's clone.",
+  },
+  /**
+   * Prerequisites' "What changed" (blocks/prerequisites/docs.mdx). Today's
+   * check read PATH again only for a tool it didn't find, and when it
+   * couldn't, said so in a warning in its logs, which stay closed, at the
+   * check's end (src/domain/prerequisites/check.ts:117). The engine reads
+   * PATH again before every check (`TaskBlock.freshPath`), and when it
+   * can't, says so as the run starts, in a notice under the block's
+   * description, which goes when the block runs again or is reset; its log
+   * says so too.
+   */
+  pathNotice: {
+    before:
+      "A check that didn't find a tool read PATH again, and when it couldn't, said so in a warning in its closed logs, at the check's end",
+    after:
+      "Every check reads PATH again first, and when it can't, a notice under the block's description says the run used the PATH from before, from the run's start until the block runs again or is reset; the log says so too",
+    unpinned:
+      "No baseline fixture or old e2e spec makes a read of PATH fail: a fixture's checks find their tools on the PATH the app has. e2e/system.spec.ts tests the notice, with a login shell that fails, and packages/core/src/engine/env.test.ts when the engine posts it and takes it away.",
   },
 }
 
