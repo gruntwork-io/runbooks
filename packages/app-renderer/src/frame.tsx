@@ -101,7 +101,7 @@
  * Classes, statuses, blockers and errors are closed sets: each switch over
  * one names every member, so a new one fails the build here.
  */
-import { Effect } from "effect"
+import { Effect, Exit } from "effect"
 import {
   AlertTriangle,
   Check,
@@ -381,6 +381,13 @@ export function BlockFrame({
   // press of its run (`ShownErrors`). `Held`: the press found only the fields in the way, so it asked
   // nothing, and the frame counts their errors under its buttons.
   const [revealed, setRevealed] = useState<Revealed>(NONE_LEFT)
+  // The values typed in the block's fields that the engine has not answered (`Entering`).
+  const [entering, setEntering] = useState<Entering>(NONE_ENTERING)
+  // Whether the view has every value typed in: none waits, and it is at or after the last answer.
+  const answeredView =
+    entering.waiting === 0 &&
+    (entering.answered === undefined ||
+      (view?.sequence !== undefined && view.sequence >= entering.answered))
   // The next run the frame draws above Run, which instruction mode doesn't.
   const drawn = instructed ? undefined : shown?.nextRun
   // A run of what the person read: the engine refuses it once the block's next run is another (`NextRunChanged`).
@@ -397,8 +404,11 @@ export function BlockFrame({
         )
   const act = (request: ViewRequest) => {
     // A press of the block's run shows every error from then, as today's; a reset holds them back again.
+    // Only the fields hold the run, by a view that has every value typed in: the press asks nothing.
+    // Before then it goes to the engine after the values, which runs it or refuses it for the fields
+    // that still hold it, so a press made while the last value is on its way is not lost.
     if (request._tag === "RunBlock") {
-      const held = view?.runNeedsInput === true
+      const held = view?.runNeedsInput === true && answeredView
       setRevealed(held ? HELD : PRESSED)
       if (held) return
     } else if (request._tag === "ResetBlock") setRevealed(NONE_LEFT)
@@ -431,15 +441,31 @@ export function BlockFrame({
   const enter = (
     values: Extract<ViewRequest, { readonly _tag: "SetValues" }>["values"],
     parts?: Extract<ViewRequest, { readonly _tag: "SetValues" }>["parts"],
-  ) =>
-    block.id === undefined
-      ? Effect.succeed(undefined)
-      : Effect.flatMap(following.enter(block.id, values, parts), (entered) =>
-          Effect.sync(() => {
-            setSaid(entered.said)
-            return entered.sequence
-          }),
-        )
+  ) => {
+    const id = block.id
+    if (id === undefined) return Effect.succeed(undefined)
+    return Effect.suspend(() => {
+      setEntering((before) => ({ ...before, waiting: before.waiting + 1 }))
+      return following.enter(id, values, parts)
+    }).pipe(
+      Effect.onExit((exit) =>
+        Effect.sync(() =>
+          setEntering((before) => ({
+            waiting: before.waiting - 1,
+            answered: Exit.isSuccess(exit)
+              ? laterOf(before.answered, exit.value.sequence)
+              : before.answered,
+          })),
+        ),
+      ),
+      Effect.flatMap((entered) =>
+        Effect.sync(() => {
+          setSaid(entered.said)
+          return entered.sequence
+        }),
+      ),
+    )
+  }
   // A form's fields, or a task's own.
   const fields =
     view?.fields === undefined ? null : (
@@ -1313,6 +1339,24 @@ type Revealed = ShownErrors | { readonly _tag: "Held" }
 const NONE_LEFT: Revealed = { _tag: "Left", fields: new Set() }
 const PRESSED = { _tag: "All" } as const satisfies ShownErrors
 const HELD: Revealed = { _tag: "Held" }
+
+type Sequence = NonNullable<BlockView["sequence"]>
+
+/**
+ * The values typed in a block's fields that the engine has not answered
+ * (`waiting`), and the latest sequence it answered one with
+ * (`SetValuesResult.sequence`), which a view has them all at or after.
+ */
+interface Entering {
+  readonly waiting: number
+  readonly answered: Sequence | undefined
+}
+
+const NONE_ENTERING: Entering = { waiting: 0, answered: undefined }
+
+/** The later of two sequences, either of which may be absent. */
+const laterOf = (one: Sequence | undefined, other: Sequence | undefined): Sequence | undefined =>
+  one === undefined ? other : other === undefined ? one : Math.max(one, other)
 
 /** A button of a block's action row: its words, what it asks the engine, how it looks, and whether it is off. */
 interface Action {
