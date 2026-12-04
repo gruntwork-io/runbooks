@@ -223,7 +223,7 @@ describe("a command", () => {
     )
     expect(ends).toEqual([
       success,
-      { _tag: "Done", outcome: "warning" },
+      { _tag: "Done", outcome: "warning", exitCode: 2 },
       expect.objectContaining({
         _tag: "Failed",
         error: expect.objectContaining({

@@ -117,7 +117,7 @@ describe("a check", () => {
     )
     expect(ends).toEqual([
       { _tag: "Done", outcome: "success" },
-      { _tag: "Done", outcome: "warning" },
+      { _tag: "Done", outcome: "warning", exitCode: 2 },
       expect.objectContaining({ _tag: "Failed" }),
     ])
     expect(ends[2]).toMatchObject({
@@ -134,7 +134,7 @@ describe("a check", () => {
       (s) =>
         Effect.gen(function* () {
           expect(yield* s.status("uses")).toMatchObject({ _tag: "Blocked" })
-          expect(yield* s.run("disk")).toEqual({ _tag: "Done", outcome: "warning" })
+          expect(yield* s.run("disk")).toEqual({ _tag: "Done", outcome: "warning", exitCode: 2 })
           const gave = yield* s.client.GetOutputs({ session: s.session })
           expect(yield* s.run("uses")).toEqual({ _tag: "Done", outcome: "success" })
           return [gave, s.spawns[1]?.env] as const

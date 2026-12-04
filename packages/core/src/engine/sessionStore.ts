@@ -239,6 +239,8 @@ export const SavedRun = Schema.Union([
   Schema.TaggedStruct("Running", {}),
   Schema.TaggedStruct("Done", {
     outcome: Outcome,
+    /** The exit code that made it a warning (`BlockStatus` Done's `exitCode`); absent: none. */
+    exitCode: Schema.optionalKey(Schema.Int),
     outputs: SavedOutputs,
     /** What the script wrote to `$RUNBOOK_ENV`. */
     env: Schema.Record(Schema.String, Schema.String),

@@ -859,7 +859,7 @@ describe("a run's generated files", () => {
       '<Script id="s" label="s" writesGenerated={["main.tf=resource"]} ends={[2]} />',
       (rb) => Effect.andThen(rb.run("s"), rb.view("s")),
     )
-    expect(result.status).toEqual({ _tag: "Done", outcome: "warning" })
+    expect(result.status).toEqual({ _tag: "Done", outcome: "warning", exitCode: 2 })
     expect(result.files?.map(({ change }) => change)).toEqual(["created"])
   })
 

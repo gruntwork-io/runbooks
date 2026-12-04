@@ -547,6 +547,8 @@ type RunState =
       readonly outputs: Map<string, Held<string>>
       readonly env: Map<string, Redacted.Redacted<string>>
       warned: boolean
+      /** The exit code that made the run a warning (`ExitWarning`), once it said so. */
+      exitCode: number | undefined
       /** The folder the task makes its repository in, once resolved. */
       repository: Option.Option<string>
       /** The branch the run last said that repository is on (`CheckedOut`). */
@@ -562,6 +564,8 @@ type RunState =
   | {
       readonly _tag: "Done"
       readonly outcome: Outcome
+      /** The exit code that made it a warning, which its status carries; absent: none. */
+      readonly exitCode?: number
       readonly outputs: ReadonlyMap<string, Held<string>>
       /** What the run's script wrote to `$RUNBOOK_ENV`, for the blocks that name it in `envFrom`. */
       readonly env: ReadonlyMap<string, Redacted.Redacted<string>>
@@ -1389,6 +1393,7 @@ function savedRunOf(run: Run): SavedRun {
       return {
         _tag: "Done",
         outcome: state.outcome,
+        ...(state.exitCode === undefined ? {} : { exitCode: state.exitCode }),
         outputs: savedOutputsOf(state.outputs),
         env: Object.fromEntries(
           Array.from(state.env, ([name, value]) => [name, Redacted.value(value)]),
@@ -1469,6 +1474,7 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
         {
           _tag: "Done",
           outcome: saved.outcome,
+          ...(saved.exitCode === undefined ? {} : { exitCode: saved.exitCode }),
           outputs: restoredOutputs(saved.outputs),
           env: new Map(
             Object.entries(saved.env).map(([name, value]) => [name, Redacted.make(value)]),
@@ -3448,8 +3454,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       switch (run.state._tag) {
         case "Running":
           return { _tag: "Running" }
-        case "Done":
-          return { _tag: "Done", outcome: run.state.outcome }
+        case "Done": {
+          const { outcome, exitCode } = run.state
+          return { _tag: "Done", outcome, ...(exitCode === undefined ? {} : { exitCode }) }
+        }
         case "Failed":
           return { _tag: "Failed", error: run.state.error }
       }
@@ -4446,6 +4454,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             state.warned = true
             lines.push(logLine("stderr", event.message))
             break
+          case "ExitWarning":
+            state.warned = true
+            state.exitCode = event.exitCode
+            break
           case "Findings": {
             const kept = keptFindings(runnable.node.block, event.findings)
             run.findings = Result.getOrUndefined(kept)
@@ -4517,6 +4529,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         run.state = {
           _tag: "Done",
           outcome: state.warned ? "warning" : "success",
+          ...(state.exitCode === undefined ? {} : { exitCode: state.exitCode }),
           outputs: state.outputs,
           env: state.env,
           repository: Option.map(state.repository, (folder) => ({
@@ -4802,6 +4815,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               outputs: new Map(),
               env: new Map(),
               warned: false,
+              exitCode: undefined,
               repository: Option.none(),
               branch: Option.none(),
               kept: Option.fromUndefinedOr(outputsOfRun(previous)),

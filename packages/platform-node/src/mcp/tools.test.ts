@@ -655,6 +655,25 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("says, through get_block's schema, the exit code that made a run a warning, on a Done status", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      /** Every object schema in `schema` whose `_tag` is `tag`. */
+      const tagged = (schema: unknown, tag: string): ReadonlyArray<Record<string, unknown>> => {
+        if (typeof schema !== "object" || schema === null) return []
+        const parts = Object.values(schema).flatMap((part) => tagged(part, tag))
+        const props = (schema as { properties?: { _tag?: { enum?: unknown; const?: unknown } } })
+          .properties
+        const named =
+          props?._tag?.const === tag || JSON.stringify(props?._tag?.enum) === `["${tag}"]`
+        return named ? [props as Record<string, unknown>, ...parts] : parts
+      }
+      const done = tagged(tools.find((tool) => tool.name === "get_block")?.outputSchema, "Done")
+      expect(done.length).toBeGreaterThan(0)
+      for (const props of done) expect(Object.keys(props)).toContain("exitCode")
+    })
+  })
+
   it("says, through each tool's schema, that the session is not being saved, and why: get_session's `notSaved` and read_events' NotSavedChanged", async () => {
     const database = memorySessionDatabase()
     await withTools(
