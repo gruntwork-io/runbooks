@@ -430,6 +430,55 @@ describe("a boilerplate config's form", () => {
     ])
   })
 
+  it("finds an `x-schema` or `x-schema-instance-label` where the type takes none, and an `x-schema` beside a list's `x-options`, at its line, saying which key to remove", () => {
+    const yaml = [
+      "variables:",
+      "  - name: Tags",
+      "    type: list",
+      "    x-options: [web, db]",
+      "    x-schema: { '0': string }",
+      "    x-schema-instance-label: Tag",
+      "  - name: Name",
+      "    x-schema: { first: string }",
+      "  - name: Mode",
+      "    type: enum",
+      "    options: [a, b]",
+      "    x-schema-instance-label: Choice",
+      "  - name: Pair",
+      "    type: list",
+      "    x-schema: { '0': string, '1': int }",
+      "  - name: Accounts",
+      "    type: map",
+      "    x-schema: { email: string }",
+      "    x-schema-instance-label: Account",
+    ].join("\n")
+    const invalid = "The YAML in t/boilerplate.yml isn't valid:"
+    expect(readBoilerplateFile("t/boilerplate.yml", yaml)).toEqual(
+      Result.fail([
+        {
+          line: 5,
+          column: 15,
+          message: `${invalid} \`x-schema\` does nothing on the list "Tags", which chooses its items from its \`x-options\`: remove \`x-schema\`, or remove \`x-options\` to make the list a tuple.`,
+        },
+        {
+          line: 6,
+          column: 30,
+          message: `${invalid} \`x-schema-instance-label\` is only for a map field, and "Tags" has the type list: remove it.`,
+        },
+        {
+          line: 8,
+          column: 15,
+          message: `${invalid} \`x-schema\` is only for a list or map field, and "Name" has the type string: remove it.`,
+        },
+        {
+          line: 12,
+          column: 30,
+          message: `${invalid} \`x-schema-instance-label\` is only for a map field, and "Mode" has the type enum: remove it.`,
+        },
+      ]),
+    )
+  })
+
   it("finds a length validation whose least is above its greatest, which no value fits, or with an infinite bound", () => {
     const { problems } = read(
       [
