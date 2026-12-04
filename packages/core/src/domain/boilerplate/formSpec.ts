@@ -63,7 +63,10 @@ export interface ConfigRead {
  * earlier versions ignored it; or, as "problems", a configuration error.
  * This is the one place that says which.
  */
-const IGNORED_SETTING: keyof Pick<ConfigRead, "problems" | "warnings"> = "warnings"
+const IGNORED_SETTING: IgnoredAs = "warnings"
+
+/** Which of a read's lists a setting that does nothing goes to (`IGNORED_SETTING`). */
+type IgnoredAs = keyof Pick<ConfigRead, "problems" | "warnings">
 
 type Path = ReadonlyArray<PropertyKey>
 type Raw = { readonly [key: string]: unknown }
@@ -120,10 +123,14 @@ function nameOf(raw: unknown): string | undefined {
  * The form a boilerplate config's data gives, and each problem in it. The
  * fields are in the form's order: by `order`, lowest first, the fields of
  * one order in the config's order. The sections are in the order of their
- * first field, each folded as `x-sections` says.
+ * first field, each folded as `x-sections` says. A setting that does
+ * nothing goes where `ignoredAs` says, which only a test sets.
  */
-export function readBoilerplateForm(data: unknown): ConfigRead {
-  const found: Record<keyof Pick<ConfigRead, "problems" | "warnings">, ConfigProblem[]> = {
+export function readBoilerplateForm(
+  data: unknown,
+  ignoredAs: IgnoredAs = IGNORED_SETTING,
+): ConfigRead {
+  const found: Record<IgnoredAs, ConfigProblem[]> = {
     problems: [],
     warnings: [],
   }
@@ -132,7 +139,7 @@ export function readBoilerplateForm(data: unknown): ConfigRead {
     (at, message) =>
       list.push({ path: at, message })
   const report = reportTo(found.problems)
-  const ignored = reportTo(found[IGNORED_SETTING])
+  const ignored = reportTo(found[ignoredAs])
   if (!isAbsent(data) && !isMap(data))
     report([], "a boilerplate config must be a map of its settings, such as `variables`")
   const listed = isMap(data) ? data["variables"] : undefined
@@ -644,11 +651,13 @@ export interface FileRead {
  * The form a boilerplate file gives and each setting it ignores, or every
  * problem in it, each at its place in the file and saying which file,
  * quoting no value or default: a sensitive field's default may be beside
- * the mistake.
+ * the mistake. A setting that does nothing goes where `ignoredAs` says,
+ * as in `readBoilerplateForm`.
  */
 export function readBoilerplateFile(
   file: string,
   text: string,
+  ignoredAs: IgnoredAs = IGNORED_SETTING,
 ): Result.Result<FileRead, Arr.NonEmptyReadonlyArray<FileProblem>> {
   const invalid = (why: string) => `The YAML in ${file} isn't valid: ${why}`
   const ignored = (setting: string) =>
@@ -667,7 +676,7 @@ export function readBoilerplateFile(
   const data = yamlData(doc)
   if (Result.isFailure(data))
     return Result.fail([at(data.failure.offset, invalid(data.failure.message))])
-  const read = readBoilerplateForm(data.success)
+  const read = readBoilerplateForm(data.success, ignoredAs)
   const placed = (found: ReadonlyArray<ConfigProblem>, worded: (why: string) => string) =>
     found.map(({ path, message }) =>
       at(nodeAt(doc.contents, path)?.range?.[0] ?? 0, worded(`${message}.`)),
