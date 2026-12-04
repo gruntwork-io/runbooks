@@ -1171,6 +1171,32 @@ describe("detecting a credential", () => {
     ])
   })
 
+  it("reads a form a person reset as of its latest Submit: an edit not submitted before the reset starts nothing over", async () => {
+    await withCloud(
+      SIGNS_IN_WITH_FORM,
+      {
+        cloud: cloud({
+          detect: (_sources, { pins }) => found(who("111", pins["role"] ?? null)),
+          select: (targets) => Effect.succeed(who(targets["account"] ?? "", targets["role"])),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "Ready")
+          expect(yield* rb.submit("config")).toEqual({ _tag: "Submitted" })
+          const called = callsOf("cloud").length
+          yield* rb.set("config", { role: "Ops" })
+          yield* rb.reset("config")
+          expect(yield* rb.status("cloud")).toEqual(done)
+          expect(callsOf("cloud")).toHaveLength(called)
+        }),
+    )
+    expect(log.filter(({ event }) => event._tag === "CredentialStartedOver")).toEqual([])
+    expect(argsOf("cloud", "detect").map(([, constraints]) => constraints)).toMatchObject([
+      { pins: { role: "Admin" } },
+    ])
+  })
+
   it("starts over, failing with PropError, when a Submit leaves its started props refused, and starts again once a Submit fills them", async () => {
     await withCloud(
       SIGNS_IN_WITH_FORM,

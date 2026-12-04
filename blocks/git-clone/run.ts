@@ -1,5 +1,6 @@
 /**
- * GitClone's run, with the git Runbooks runs for it. Every git it starts
+ * GitClone's run, with the git Runbooks runs for it, each started through
+ * GitClient (`start`) with an environment GitClient built. Every git it starts
  * runs with the run's environment, less a forge's token (`gitVariables`),
  * through `gitSpawnEnv`, so no fsmonitor
  * command runs (`core.fsmonitor=false`), a folder that only looks like a
@@ -60,20 +61,12 @@ import {
 } from "@runbooks/core/domain/git/cloneBounds"
 import { buildCloneSteps, normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
 import { labelInside } from "@runbooks/core/relative-path"
-import {
-  SAFE_BARE_REPOSITORY_GIT_VERSION,
-  gitSpawnEnv,
-  gitSpawnEnvIn,
-  resolveSshCommand,
-} from "@runbooks/core/domain/git/env"
+import { SAFE_BARE_REPOSITORY_GIT_VERSION } from "@runbooks/core/domain/git/env"
+import { type GitFailure, gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { DEFAULT_GITHUB_HOST, tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
 import { tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
 import { gitRemoteOwnerRepo, parseGitRemoteUrl } from "@runbooks/core/domain/git/remote-url"
-import {
-  gitCredentialUsername,
-  stripUrlCredentials,
-  withGitHttpAuth,
-} from "@runbooks/core/domain/git/url"
+import { gitCredentialUsername, stripUrlCredentials } from "@runbooks/core/domain/git/url"
 import { quoted } from "@runbooks/core/domain/vcs/forge-failure"
 import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
 import {
@@ -91,12 +84,8 @@ import { deleteCheckoutInside, parentOf } from "@runbooks/core/domain/files/dele
 import { errorMessage } from "@runbooks/core/errors/message"
 import { LIMITS } from "@runbooks/core/protocol"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
-import {
-  collectOutput,
-  linesCut,
-  ProcessSpawner,
-  wholeLines,
-} from "@runbooks/core/services/ProcessSpawner"
+import { GitClient, type GitEnvironment } from "@runbooks/core/services/GitClient"
+import { collectOutput, linesCut, wholeLines } from "@runbooks/core/services/ProcessSpawner"
 import { FIELD, sourceOf, textOf } from "./fields.ts"
 import type { CloneFindings } from "./findings.ts"
 
@@ -205,25 +194,25 @@ const HINT_LINES = 20
  * A git command that streams what it prints to the log, and fails the run
  * if git exits other than 0, with git's last line on standard error,
  * `quoted` (no control or format character, cut), and what `hint` makes of
- * its last HINT_LINES lines: ssh's "Host key verification failed." comes
+ * why it failed, read from its last HINT_LINES lines (`gitFailureOf`): ssh's "Host key verification failed." comes
  * before git's own lines about access rights. Each line is `unsecret`ed
  * first: a host's `remote:` lines can echo the token the clone sent. Git is
  * stopped, with what it started, when the run is.
  */
 const gitStep = (
   args: ReadonlyArray<string>,
-  env: GitEnv,
+  env: GitEnvironment,
   what: string,
   unsecret: (text: string) => string,
-  hint: (stderr: string) => string = () => "",
-): Stream.Stream<Event, TaskFailed, ProcessSpawner> =>
+  hint: (failure: GitFailure) => string = () => "",
+): Stream.Stream<Event, TaskFailed, GitClient> =>
   Stream.unwrap(
     Effect.gen(function* () {
-      const spawner = yield* ProcessSpawner
+      const git = yield* GitClient
       const recent = yield* Ref.make<ReadonlyArray<string>>([])
       // The stream's scope closing stops git, unless it has ended.
-      const running = yield* spawner
-        .spawn("git", [...args], { env })
+      const running = yield* git
+        .start(args, env)
         .pipe(
           Effect.mapError(() =>
             failed(`Runbooks could not start git to ${what}. Install Git and try again.`),
@@ -253,7 +242,7 @@ const gitStep = (
           const said = last === "" ? "." : `: ${last}${/[.!?…]$/.test(last) ? "" : "."}`
           return Stream.fail(
             new TaskFailed({
-              message: `git could not ${what} (exit ${code})${said}${hint(seen.join("\n"))}`,
+              message: `git could not ${what} (exit ${code})${said}${hint(gitFailureOf({ stderr: seen.join("\n") }))}`,
               exitCode: code,
             }),
           )
@@ -264,10 +253,9 @@ const gitStep = (
   )
 
 /** What a short git command printed on standard output, by line, and how it exited. */
-const gitQuery = (args: ReadonlyArray<string>, env: GitEnv) =>
+const gitQuery = (args: ReadonlyArray<string>, env: GitEnvironment) =>
   Effect.gen(function* () {
-    const spawner = yield* ProcessSpawner
-    const proc = yield* spawner.spawn("git", [...args], { env })
+    const proc = yield* (yield* GitClient).start(args, env)
     const { exitCode, stdout, stderr } = yield* collectOutput(proc, QUERY_TIMEOUT_MS)
     return {
       exitCode,
@@ -283,10 +271,9 @@ const gitQuery = (args: ReadonlyArray<string>, env: GitEnv) =>
  * QUERY_TIMEOUT_MS, as a `git status` doesn't while it reads a FIFO a
  * checkout's `core.excludesFile` names. That git is then stopped.
  */
-const listed = (args: ReadonlyArray<string>, env: GitEnv) =>
+const listed = (args: ReadonlyArray<string>, env: GitEnvironment) =>
   Effect.gen(function* () {
-    const spawner = yield* ProcessSpawner
-    const proc = yield* spawner.spawn("git", [...args], { env })
+    const proc = yield* (yield* GitClient).start(args, env)
     const count = yield* Stream.runFold(
       wholeLines(proc.output),
       () => 0,
@@ -300,21 +287,22 @@ const listed = (args: ReadonlyArray<string>, env: GitEnv) =>
   )
 
 /** How many files the repository tracks, as git lists them. */
-const trackedFiles = (folder: string, env: GitEnv) => listed(["-C", folder, "ls-files"], env)
+const trackedFiles = (folder: string, env: GitEnvironment) =>
+  listed(["-C", folder, "ls-files"], env)
 
 /** `: 1 file`, `: 4 files`, or nothing for a count git didn't give. */
 const counted = (files: number | undefined): string =>
   files === undefined ? "" : `: ${files} ${files === 1 ? "file" : "files"}`
 
 /** Whether HEAD names a commit: false for a repository nobody has pushed to. */
-const hasCommits = (folder: string, env: GitEnv) =>
+const hasCommits = (folder: string, env: GitEnvironment) =>
   gitQuery(["-C", folder, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], env).pipe(
     Effect.map(({ exitCode }) => exitCode === 0),
     Effect.mapError(() => failed(`Runbooks could not ask git about ${folder}.`)),
   )
 
 /** The branch HEAD names: `""` when it is detached, undefined when git can't say. */
-const branchOf = (folder: string, env: GitEnv) =>
+const branchOf = (folder: string, env: GitEnvironment) =>
   gitQuery(["-C", folder, "branch", "--show-current"], env).pipe(
     Effect.map(({ exitCode, stdout }) =>
       exitCode === 0 ? (stdout.find((l) => l !== "") ?? "") : undefined,
@@ -330,7 +318,7 @@ const branchOf = (folder: string, env: GitEnv) =>
  * does, and with no optional locks, so git doesn't write the checkout's
  * index as it looks.
  */
-const changedFiles = (folder: string, env: GitEnv) =>
+const changedFiles = (folder: string, env: GitEnvironment) =>
   listed(
     ["-C", folder, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=normal"],
     env,
@@ -345,11 +333,11 @@ const checkedOutEvents = (branch: string | undefined): ReadonlyArray<Event> =>
  * which the blocks that name its repository get: a GitPullRequest's empty
  * Base Branch is it, as today's was the ref the clone checked out.
  */
-const branchCheckedOut = (folder: string, env: GitEnv) =>
+const branchCheckedOut = (folder: string, env: GitEnvironment) =>
   Effect.map(branchOf(folder, env), checkedOutEvents)
 
 /** The failure for a repository with no commits, naming the branch its HEAD waits for. */
-const noCommits = (folder: string, env: GitEnv) =>
+const noCommits = (folder: string, env: GitEnvironment) =>
   Effect.gen(function* () {
     const branch = yield* branchOf(folder, env)
     return failed(
@@ -418,6 +406,63 @@ const tokenFor = (url: string, input: TaskInput<"clone">) => {
   return undefined
 }
 
+/** Whether ssh refused the host, whose key isn't known (hostKeyHint). Each kind is named, so a new one fails the build here. */
+const isHostKeyNotTrusted = (failure: GitFailure): boolean => {
+  switch (failure.kind) {
+    case "hostKeyNotTrusted":
+      return true
+    case "stoppedByRunbooks":
+    case "stalled":
+    case "unreachable":
+    case "authenticationRefused":
+    case "repositoryNotFound":
+    case "dubiousOwnership":
+    case "branchExists":
+    case "objectsMissing":
+    case "sparseUnsupported":
+    case "other":
+      return false
+  }
+}
+
+/** Whether Runbooks stopped git, whose sentence is then its own. Each kind is named, so a new one fails the build here. */
+const isStoppedByRunbooks = (failure: GitFailure): boolean => {
+  switch (failure.kind) {
+    case "stoppedByRunbooks":
+      return true
+    case "hostKeyNotTrusted":
+    case "stalled":
+    case "unreachable":
+    case "authenticationRefused":
+    case "repositoryNotFound":
+    case "dubiousOwnership":
+    case "branchExists":
+    case "objectsMissing":
+    case "sparseUnsupported":
+    case "other":
+      return false
+  }
+}
+
+/** Whether git won't open a checkout another user owns. Each kind is named, so a new one fails the build here. */
+const isDubiousOwnership = (failure: GitFailure): boolean => {
+  switch (failure.kind) {
+    case "dubiousOwnership":
+      return true
+    case "stoppedByRunbooks":
+    case "hostKeyNotTrusted":
+    case "stalled":
+    case "unreachable":
+    case "authenticationRefused":
+    case "repositoryNotFound":
+    case "branchExists":
+    case "objectsMissing":
+    case "sparseUnsupported":
+    case "other":
+      return false
+  }
+}
+
 /**
  * What to do when the clone of an adopted checkout fails as git packs its
  * objects. The likely cause is that the checkout's upload-pack couldn't
@@ -425,10 +470,23 @@ const tokenFor = (url: string, input: TaskInput<"clone">) => {
  * clone with no sign of one; any failure to index the pack ends the same
  * way, so the hint says likely.
  */
-const lackingHint = (stderr: string) =>
-  /index-pack|early EOF|repository corruption/i.test(stderr)
-    ? " The likely cause: the checkout lacks an object its commits name, as a partial clone does, or can't read one, which the log then names. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL."
-    : ""
+const lackingHint = (failure: GitFailure): string => {
+  switch (failure.kind) {
+    case "objectsMissing":
+      return " The likely cause: the checkout lacks an object its commits name, as a partial clone does, or can't read one, which the log then names. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL."
+    case "stoppedByRunbooks":
+    case "hostKeyNotTrusted":
+    case "stalled":
+    case "unreachable":
+    case "authenticationRefused":
+    case "repositoryNotFound":
+    case "dubiousOwnership":
+    case "branchExists":
+    case "sparseUnsupported":
+    case "other":
+      return ""
+  }
+}
 
 /**
  * ssh's "Host key verification failed." gives no remedy, so the failure
@@ -436,8 +494,8 @@ const lackingHint = (stderr: string) =>
  * whatever was typed, so the command quotes it (`shellWord`), and names
  * `<host>` for one that can't be pasted (`unsafeShellWord`).
  */
-const hostKeyHint = (url: string) => (stderr: string) => {
-  if (!/host key verification failed/i.test(stderr)) return ""
+const hostKeyHint = (url: string) => (failure: GitFailure) => {
+  if (!isHostKeyNotTrusted(failure)) return ""
   const remote = parseGitRemoteUrl(url)
   const host = remote?.hostname.replace(/^\[(.*)\]$/, "$1")
   // Digits only: parseGitRemoteUrl takes a port from the URL parser or as `\d{1,5}`.
@@ -573,7 +631,7 @@ const removedAfter = (
 
 const clone = (
   input: TaskInput<"clone">,
-): Stream.Stream<Event, TaskFailed, FileSystem | ProcessSpawner> =>
+): Stream.Stream<Event, TaskFailed, FileSystem | GitClient> =>
   Stream.unwrap(
     Effect.gen(function* () {
       const url = textOf(input.values, FIELD.gitUrl)
@@ -630,15 +688,12 @@ const clone = (
       // git's words without the token sent, which a host can echo, as GitPullRequest's are:
       // with no token, still without a registered one, a known token shape or a header's.
       const unsecret = (text: string) => redactSecrets(text, auth === undefined ? [] : [auth.token])
-      const env =
+      const env = yield* (yield* GitClient).environment(
+        inherited,
         adopted === undefined
-          ? withGitHttpAuth(
-              gitSpawnEnv(inherited, yield* resolveSshCommand(inherited, input.roots.working)),
-              url,
-              auth?.token,
-              auth?.username,
-            )
-          : gitSpawnEnv(inherited)
+          ? { sshCommandFrom: input.roots.working, auth: { url, ...auth } }
+          : {},
+      )
       // An adopted checkout's clone runs as a clone from Git URL does. The one git that reads the
       // checkout is the upload-pack it starts there, which gets no command-scope config (git
       // drops it for a local repository's upload-pack), and runs no command the checkout's own
@@ -874,7 +929,7 @@ const overlaps = (a: string, b: string): boolean => {
  * git packs them (`lackingHint`), or, should one get through, once it
  * checks out (`unwritten`).
  */
-const isPartialClone = (folder: string, env: GitEnv) =>
+const isPartialClone = (folder: string, env: GitEnvironment) =>
   Effect.gen(function* () {
     if (yield* promisorConfig(folder, env)) return true
     return yield* promisorPacks(folder, env)
@@ -888,7 +943,7 @@ const isPartialClone = (folder: string, env: GitEnv) =>
  * itself (`--type=bool`): `2`, `0x1`, `-1` and `On` are true as well, an
  * empty value is false, and one that is neither fails the run.
  */
-const promisorConfig = (folder: string, env: GitEnv) =>
+const promisorConfig = (folder: string, env: GitEnvironment) =>
   Effect.gen(function* () {
     const keys = (args: ReadonlyArray<string>) =>
       gitQuery(["-C", folder, "config", ...args], env).pipe(
@@ -919,7 +974,7 @@ const promisorConfig = (folder: string, env: GitEnv) =>
   })
 
 /** Whether the checkout's `objects/pack` holds a pack a promisor remote sent (`*.promisor`). */
-const promisorPacks = (folder: string, env: GitEnv) =>
+const promisorPacks = (folder: string, env: GitEnvironment) =>
   Effect.gen(function* () {
     const cant = `Runbooks could not look for a partial clone's packs in ${folder}`
     const { exitCode, stdout } = yield* gitQuery(
@@ -950,7 +1005,7 @@ const promisorPacks = (folder: string, env: GitEnv) =>
  * reports as an error and still exits 0 (`unable to read sha1 file`). A
  * file Repo Path leaves out isn't listed. Undefined when git can't tell.
  */
-const unwritten = (folder: string, env: GitEnv) =>
+const unwritten = (folder: string, env: GitEnvironment) =>
   listed(["-C", folder, "ls-files", "--deleted"], env)
 
 /**
@@ -962,7 +1017,7 @@ const unwritten = (folder: string, env: GitEnv) =>
  * refuses a partial clone (`isPartialClone`, CVE-2024-32004) and a
  * checkout another user owns (`checkedOut`) itself.
  */
-const requireSafeGit = (env: GitEnv, using = "Using a local checkout") =>
+const requireSafeGit = (env: GitEnvironment, using = "Using a local checkout") =>
   Effect.gen(function* () {
     const needs = `${using} needs Git ${SAFE_BARE_REPOSITORY_GIT_VERSION} or later`
     const { exitCode, stdout } = yield* gitQuery(["--version"], env).pipe(
@@ -1005,7 +1060,7 @@ const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
   Effect.gen(function* () {
     const { written } = words
     // Before any git looks at the folder.
-    yield* requireSafeGit(gitSpawnEnv(inherited), words.using)
+    yield* requireSafeGit(yield* (yield* GitClient).environment(inherited), words.using)
     const fs = yield* FileSystem
     const cantRead = (cause: unknown) =>
       failed(`Runbooks can't read ${written}${words.where}: ${errorMessage(cause)}`)
@@ -1022,12 +1077,12 @@ const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
       return yield* failed(`${written} is a file, not a checkout's folder.${words.notCheckout}`)
     // The checkout's config, read first: no git that runs in it runs a
     // hook, filter or other command that config names.
-    const env = yield* gitSpawnEnvIn(folder, inherited).pipe(
+    const env = yield* (yield* GitClient).environmentIn(folder, inherited).pipe(
       Effect.mapError((error) => {
         if (error._tag === "SpawnError")
           return failed(`Runbooks can't run git in ${written}: git could not start there.`)
         // Runbooks' own sentence, its paths marked: git didn't fail.
-        if (error.stoppedByRunbooks)
+        if (isStoppedByRunbooks(gitFailureOf(error)))
           return failed(`Runbooks can't run git in ${written}: ${error.stderr}`)
         // The checkout's config and index, in git's words, are the checkout's text.
         const said = quoted(
@@ -1057,7 +1112,11 @@ const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
     )
     const top = asked?.exitCode === 0 ? asked.stdout.find((l) => l !== "") : undefined
     // git won't open a repository another user owns (safe.directory), nor does Runbooks.
-    if (top === undefined && asked?.stderr.some((l) => /dubious ownership/i.test(l)))
+    if (
+      top === undefined &&
+      asked !== undefined &&
+      isDubiousOwnership(gitFailureOf({ stderr: asked.stderr.join("\n") }))
+    )
       return yield* failed(
         `${written} belongs to another user, and git won't run in it: it says "detected dubious ownership". Use a checkout you own.`,
       )
@@ -1078,7 +1137,7 @@ const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
 
 const checkout = (
   input: TaskInput<"clone">,
-): Stream.Stream<Event, TaskFailed, FileSystem | ProcessSpawner> =>
+): Stream.Stream<Event, TaskFailed, FileSystem | GitClient> =>
   Stream.unwrap(
     Effect.gen(function* () {
       const folder = input.paths.clone
@@ -1139,7 +1198,7 @@ const sameRepository = (a: string, b: string): boolean => {
  * rewrites it, which may be a path on disk standing in for the repository
  * the URL names.
  */
-const storedRemotes = (folder: string, env: GitEnv) =>
+const storedRemotes = (folder: string, env: GitEnvironment) =>
   gitQuery(["-C", folder, "config", "--local", "--get-regexp", "^remote\\..*\\.url$"], env).pipe(
     Effect.mapError(() => failed(`Runbooks could not ask git about the remotes of ${folder}.`)),
     Effect.flatMap(({ exitCode, stdout }) => {
@@ -1172,7 +1231,7 @@ const useExisting = (
   input: TaskInput<"clone">,
   folder: string,
   url: string,
-): Stream.Stream<Event, TaskFailed, FileSystem | ProcessSpawner> =>
+): Stream.Stream<Event, TaskFailed, FileSystem | GitClient> =>
   Stream.unwrap(
     Effect.gen(function* () {
       const shown = stripUrlCredentials(url)
@@ -1241,7 +1300,7 @@ const GONE_HEADING = "This block's repository is gone"
  */
 export const checkResumed = (
   resumed: ResumedRun,
-): Effect.Effect<Option.Option<Gone>, never, FileSystem | ProcessSpawner> =>
+): Effect.Effect<Option.Option<Gone>, never, FileSystem | GitClient> =>
   Effect.gen(function* () {
     if (Option.isNone(resumed.repository)) return Option.none()
     const folder = resumed.repository.value.path
@@ -1259,8 +1318,8 @@ export const checkResumed = (
     if (found === "file") return gone("it is a file, not a folder")
     const inherited = gitVariables(resumed.env)
     // Before any git looks at the folder, as for a local checkout's run.
-    yield* requireSafeGit(gitSpawnEnv(inherited))
-    const env = yield* gitSpawnEnvIn(folder, inherited)
+    yield* requireSafeGit(yield* (yield* GitClient).environment(inherited))
+    const env = yield* (yield* GitClient).environmentIn(folder, inherited)
     const { exitCode, stdout } = yield* gitQuery(
       ["-C", folder, "rev-parse", "--show-toplevel"],
       env,
@@ -1274,5 +1333,5 @@ export const checkResumed = (
 /** A clone, or a local checkout, as the form's source says. */
 export const runGitClone = (
   input: TaskInput<"clone">,
-): Stream.Stream<Event, TaskFailed, FileSystem | ProcessSpawner> =>
+): Stream.Stream<Event, TaskFailed, FileSystem | GitClient> =>
   sourceOf(input.values) === "local" ? checkout(input) : clone(input)

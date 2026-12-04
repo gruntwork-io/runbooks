@@ -582,6 +582,33 @@ describe("a block's preview", () => {
     )
   })
 
+  it("renders a block a reload moves while its render runs, though a second block of its id takes its old place", async () => {
+    const gate = Latch.makeUnsafe(false)
+    await withPreviews(
+      [snippet('id="x" file="x.txt"', "XXX"), snippet('id="a" file="a.txt"', "AAA")].join("\n\n"),
+      (calls) =>
+        Effect.gen(function* () {
+          const rb = yield* open
+          yield* rb.trust
+          yield* eventually(
+            Effect.sync(() => calls.length),
+            (asked) => asked === 2,
+          )
+          // `a` moves to the first place, and a second block of its id takes the place it had.
+          expect(
+            yield* rb.reload(
+              [snippet('id="a" file="a.txt"', "AAA"), snippet('id="a" file="d.txt"', "DUP")].join(
+                "\n\n",
+              ),
+            ),
+          ).toEqual({ _tag: "Reloaded" })
+          yield* gate.open
+          expect(yield* rb.previewOnce(0, isRendered("AAA"))).toEqual(rendered("a.txt", "AAA"))
+        }),
+      heldBy(gate),
+    )
+  })
+
   it("never shows at a block's place what a render another block left running there gives", async () => {
     const gate = Latch.makeUnsafe(false)
     const a = snippet('id="a" file="a.txt"', "AAA")

@@ -25,6 +25,7 @@ import { Environment } from "@runbooks/core/services/Environment"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import { GitHubClient } from "@runbooks/core/services/GitHubClient"
+import { GitClient } from "@runbooks/core/services/GitClient"
 import { GitLabClient } from "@runbooks/core/services/GitLabClient"
 import {
   detectEnvCredentials as detectGitHubEnvCredentials,
@@ -177,6 +178,7 @@ export const VcsCredentialsLive = Layer.effect(
     const fs = yield* FileSystem
     const githubClient = yield* GitHubClient
     const gitlabClient = yield* GitLabClient
+    const gitClient = yield* GitClient
 
     const domainContext = Context.empty().pipe(
       Context.add(Environment, environment),
@@ -235,7 +237,10 @@ export const VcsCredentialsLive = Layer.effect(
             ? yield* Effect.all(
                 {
                   ...probes,
-                  git: run(probeGitSslBackend()).pipe(Effect.map((sslBackend) => ({ sslBackend }))),
+                  git: probeGitSslBackend().pipe(
+                    Effect.provideService(GitClient, gitClient),
+                    Effect.map((sslBackend) => ({ sslBackend })),
+                  ),
                 },
                 { concurrency: "unbounded" },
               )

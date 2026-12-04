@@ -33,7 +33,7 @@ import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentia
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
 import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
-import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
+import { gitClientOver, makeTestBoilerplate } from "@runbooks/core/test-utils/TestLayer"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
 import { gitClone } from "./block.ts"
 import { FIELD } from "./fields.ts"
@@ -165,6 +165,19 @@ interface GitSpawn {
 
 /** The path of `folder` from the working folder (`/work/<session>`). */
 const fromWorking = (folder: string) => folder.replace(/^\/work\/[^/]+\/?/, "")
+
+/**
+ * `files` and the fake git, with the real GitClient over both: the block
+ * starts its git through GitClient, which reads checkouts' `.git` in
+ * `files`.
+ */
+const withGitClient = (files: FileSystemShape, spawner: Layer.Layer<ProcessSpawner>) => {
+  const both = Layer.merge(Layer.succeed(FileSystem, files), spawner)
+  return Layer.provideMerge(
+    gitClientOver(spawner, { files: Layer.succeed(FileSystem, files) }),
+    both,
+  )
+}
 
 /**
  * A spawner that stands in for git. A clone makes the folder, with a `.git`
@@ -526,9 +539,8 @@ const withSession = <A>(
         Effect.provide(testCredentialProviders({}, [])),
         Effect.provide(testSettingsStore()),
         Effect.provide(makeTestBoilerplate()),
-        Effect.provide(makeTestGitClient()),
         Effect.provide(testSessionStore()),
-        Effect.provide(Layer.merge(Layer.succeed(FileSystem, served), git.spawner)),
+        Effect.provide(withGitClient(served, git.spawner)),
         options.testClock === undefined ? (run) => run : Effect.provide(TestClock.layer()),
       ),
     ),
@@ -1773,7 +1785,7 @@ describe("a clone", () => {
     const exit = await Effect.runPromiseExit(
       Stream.runCollect(runGitClone(input)).pipe(
         Effect.scoped,
-        Effect.provide(Layer.merge(Layer.succeed(FileSystem, fs), git.spawner)),
+        Effect.provide(withGitClient(fs, git.spawner)),
       ),
     )
     expect(exit).toMatchObject({
@@ -3378,7 +3390,7 @@ describe("the token a clone sends", () => {
     return Effect.runPromise(
       Stream.runCollect(runGitClone(input)).pipe(
         Effect.scoped,
-        Effect.provide(Layer.merge(Layer.succeed(FileSystem, fs), git.spawner)),
+        Effect.provide(withGitClient(fs, git.spawner)),
         Effect.map(() => {
           const clone = git.spawns.find((g) => g.args[0] === "clone")
           expect(clone?.args.join(" ")).not.toContain(TOKEN)
@@ -3592,7 +3604,7 @@ describe("a resumed GitClone's check (checkResumed)", () => {
                   branch: Option.none(),
                 }),
         },
-      ).pipe(Effect.provide(Layer.merge(Layer.succeed(FileSystem, served), git.spawner))),
+      ).pipe(Effect.provide(withGitClient(served, git.spawner))),
     )
     return { found: Option.getOrUndefined(found), spawns: git.spawns }
   }
