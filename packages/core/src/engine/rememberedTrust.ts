@@ -8,31 +8,49 @@
 import path from "node:path"
 import { Schema } from "effect"
 import { RunbookPath } from "@runbooks/blocks-core/contract"
+import { cutText } from "../cut-text.ts"
 import type { DocumentHash } from "../document/document.ts"
+import { markedOneLine, startMarkedWithin } from "../document/invisible.ts"
 import { LIMITS, type TrustChange, type TrustChanges } from "./protocol.ts"
 
 const toPath = Schema.decodeSync(RunbookPath)
 
 /**
+ * `named` as a session's trust names it (`TrustChange.path`), for the
+ * window and an agent alike: one line, each invisible character, tab and
+ * line break marked (`markedOneLine`), cut to
+ * `LIMITS.maxTrustChangePathChars` with an ellipsis, never inside a mark
+ * (`startMarkedWithin`). A mark is never shorter than the character it
+ * names, so only the path's start, one character past the bound, is read.
+ */
+const shownPath = (named: string): string => {
+  const max = LIMITS.maxTrustChangePathChars
+  const read = cutText(named, max + 1)
+  const shown = markedOneLine(read)
+  if (read.length === named.length && shown.length <= max) return shown
+  return `${markedOneLine(startMarkedWithin(read, max - 1, markedOneLine))}…`
+}
+
+/**
  * What changed in the runbook `file` since it held `then`, now that it
  * holds `now`: the runbook itself by its file name, if it changed, then
- * each file its blocks name, added, changed or removed, in path order. The
- * first `LIMITS.maxTrustChanges` are named, and the rest counted.
+ * each file its blocks name, added, changed or removed, in path order,
+ * each as a session's trust names it (`shownPath`). The first
+ * `LIMITS.maxTrustChanges` are named, and the rest counted.
  */
 export function trustChangesOf(file: string, then: DocumentHash, now: DocumentHash): TrustChanges {
   const changes: TrustChange[] = []
   if (then.runbook !== now.runbook)
-    changes.push({ path: toPath(path.basename(file)), change: "changed" })
-  const paths = new Set<RunbookPath>([
-    ...(Object.keys(then.files) as RunbookPath[]),
-    ...(Object.keys(now.files) as RunbookPath[]),
-  ])
+    changes.push({ path: shownPath(path.basename(file)), change: "changed" })
+  const paths = new Set(
+    [...Object.keys(then.files), ...Object.keys(now.files)].map((key) => toPath(key)),
+  )
   for (const named of Array.from(paths).sort()) {
     const was = then.files[named]
     const is = now.files[named]
     if (was === is) continue
     changes.push({
-      path: named,
+      path: shownPath(named),
       change: was === undefined ? "added" : is === undefined ? "removed" : "changed",
     })
   }

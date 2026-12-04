@@ -131,7 +131,7 @@ const named = (
   files: ReadonlyArray<readonly [string, TrustChange["change"]]>,
   more = 0,
 ): TrustChanges => {
-  const [first, ...rest] = files.map(([path, change]) => ({ path: toPath(path), change }))
+  const [first, ...rest] = files.map(([path, change]) => ({ path, change }))
   if (first === undefined) throw new Error("Name at least one file.")
   return { _tag: "Named", files: [first, ...rest], more }
 }

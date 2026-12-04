@@ -1764,7 +1764,13 @@ export type ShownView = typeof ShownView.Type
  * runbook itself by its file name.
  */
 export const TrustChange = Schema.Struct({
-  path: RunbookPath,
+  /**
+   * The path as one line: each invisible character, tab and line break in
+   * it written as its mark (`markedOneLine`), so none reorders the line or
+   * hides in it, then cut to `LIMITS.maxTrustChangePathChars` with an
+   * ellipsis, never inside a mark.
+   */
+  path: Schema.NonEmptyString.check(Schema.isMaxLength(LIMITS.maxTrustChangePathChars)),
   /** Named by a block now and not then, changed, or named then and not now. */
   change: Schema.Literals(["added", "changed", "removed"]),
 })
