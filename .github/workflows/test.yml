@@ -472,10 +472,11 @@ jobs:
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
     # fetch-boilerplate's curls, Electron's installer and apt have no time
-    # limit, so each of those steps has its own: 10, 10 and 5 minutes. The
-    # job took 78 s in run 46902805737, 49 s of it the toy block's step, so
-    # 30 is those 25 minutes and room for the rest.
-    timeout-minutes: 30
+    # limit, so each of those steps has its own: 10 minutes each, apt's in
+    # three tries of 2 minutes (.github/scripts/ci/apt-tries.sh). The job
+    # took 78 s in run 46902805737, 49 s of it the toy block's step, so 35
+    # is those 30 minutes and room for the rest.
+    timeout-minutes: 35
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
