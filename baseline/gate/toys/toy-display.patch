@@ -113,10 +113,10 @@ index 0000000000000000000000000000000000000000..f13049f3432f0e118ce249797829677b
 +      - block: note
 +        expect: success
 diff --git a/blocks/views.ts b/blocks/views.ts
-index f907e31cfe07de8464c8a7dce6046574cee24db4..3b2f125a535e0eb44a2f0e9a5f421be6e9a6dbb8 100644
+index 4dbde8ed0259663a0d9adaad8f30c1b61d75bb8e..71a3c410d409baad65f901144038033d77838387 100644
 --- a/blocks/views.ts
 +++ b/blocks/views.ts
-@@ -17,3 +17,4 @@ export { IframeView as Iframe } from "./iframe/View.tsx"
+@@ -18,3 +18,4 @@ export { IframeView as Iframe } from "./iframe/View.tsx"
  export { PrerequisitesView as Prerequisites } from "./prerequisites/View.tsx"
  export { ShowWhenView as ShowWhen } from "./show-when/View.tsx"
  export { TemplateInlineView as TemplateInline } from "./template-inline/View.tsx"

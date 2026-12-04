@@ -622,7 +622,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/inputs.spec.ts",
-        test: "end-to-end: the form in its order, the engine's error at once, Submit; deploy reads it, greet its own form",
+        test: "end-to-end: the form in its order, Name's required error once the person leaves it, Submit; deploy reads it, greet its own form",
         asserts:
           'await expect(config.locator(".form-label")).toHaveText(["Name*", "Region", "Count"])',
       },
@@ -1446,8 +1446,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/git-clone.spec.ts",
         test: GIT_CLONE_EXISTING_FOLDER,
-        asserts:
-          'await expect(question.locator("strong")).toHaveText("The folder is already there")',
+        asserts: 'await expect(question.locator("strong")).toHaveText("Local path already exists")',
       },
       {
         file: "e2e/git-clone.spec.ts",
