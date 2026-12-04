@@ -4,7 +4,8 @@
  * listener, over one IPC message per protocol message. The page gets no
  * `ipcRenderer`, no IPC event and nothing else of Electron's. It takes a
  * runbook dropped onto the window itself (`dropped.ts`), as only it can
- * read a dropped file's path, and sends main the path.
+ * read a dropped file's path, and sends main the path and how many files
+ * were dropped.
  *
  * electron-vite builds it as CommonJS (`app-out/preload/index.cjs`): a
  * sandboxed preload is a script, and may require only electron.
@@ -20,5 +21,5 @@ contextBridge.exposeInMainWorld(BRIDGE, makeBridge(ipcRenderer))
 followDrops(
   window,
   (file) => webUtils.getPathForFile(file),
-  (path) => ipcRenderer.send(DROPPED, path),
+  (dropped) => ipcRenderer.send(DROPPED, dropped),
 )

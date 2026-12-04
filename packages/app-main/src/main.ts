@@ -490,6 +490,15 @@ if (firstInstance)
               show: () => {
                 if (!appWindow.isDestroyed()) appWindow.webContents.reload()
               },
+              // A box on the window, as File > Custom CA Certificate… says it refused a file.
+              tell: (notice) => {
+                if (appWindow.isDestroyed()) return
+                dialog
+                  .showMessageBox(appWindow, notice)
+                  .catch((error: unknown) =>
+                    console.error("The window could not show why a runbook did not open:", error),
+                  )
+              },
             }),
           ).pipe(
             Effect.scoped,

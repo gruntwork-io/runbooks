@@ -36,7 +36,10 @@
  *   once for each failure, through a reload, until a read ends well.
  * - A runbook file or folder dropped onto the window opens in place of the
  *   one shown, as the welcome screen's Drag & drop card says: dropped as
- *   the OS drops a file, through Chromium's own drag events.
+ *   the OS drops a file, through Chromium's own drag events. New: a drop
+ *   that doesn't open, or isn't a runbook by its name, keeps the runbook
+ *   shown and says why in a box on the window, and of several files
+ *   dropped the first opens, and a box says so.
  *
  * Runs against the build in app-out/: `just app-build` builds it first.
  */
@@ -84,18 +87,18 @@ async function expectRunbook(page: Page, heading: string): Promise<void> {
 const welcome = (page: Page) => page.getByRole("heading", { name: "Open a runbook" })
 
 /**
- * Drops `file` onto the middle of the window as the OS does: Chromium's
- * drag events with the file in them (`Input.dispatchDragEvent`), not
+ * Drops `files` onto the middle of the window as the OS does: Chromium's
+ * drag events with the files in them (`Input.dispatchDragEvent`), not
  * events the page makes, whose files are on no disk.
  */
-async function dropFile(page: Page, file: string): Promise<void> {
+async function dropFile(page: Page, ...files: ReadonlyArray<string>): Promise<void> {
   const cdp = await page.context().newCDPSession(page)
   const { width, height } = await page.evaluate(() => ({
     width: window.innerWidth,
     height: window.innerHeight,
   }))
   const at = { x: Math.round(width / 2), y: Math.round(height / 2) }
-  const data = { items: [], files: [file], dragOperationsMask: 1 }
+  const data = { items: [], files: [...files], dragOperationsMask: 1 }
   for (const type of ["dragEnter", "dragOver", "drop"] as const)
     await cdp.send("Input.dispatchDragEvent", { type, ...at, data })
   await cdp.detach()
@@ -272,6 +275,48 @@ test.describe("the application menu", () => {
     await dropFile(page, second)
     await expectRunbook(page, "Second dropped")
     await expect(runbookHeading(page, "First dropped")).toHaveCount(0)
+  })
+
+  test("a drop that isn't a runbook, or doesn't open, keeps the one shown and says why in a box; of several files the first opens, and a box says so", async ({
+    launch,
+  }, testInfo) => {
+    const shown = writeRunbook(testInfo, "shown", "# Shown runbook\n\nStays.\n")
+    const notes = testInfo.outputPath("notes.txt")
+    fs.writeFileSync(notes, "# Notes\n")
+    const empty = testInfo.outputPath("empty")
+    fs.mkdirSync(empty)
+    const first = writeRunbook(testInfo, "first", "# First of two\n")
+    const second = writeRunbook(testInfo, "second", "# Second of two\n")
+    const { app, page } = await launch({ args: [shown] })
+    await expectRunbook(page, "Shown runbook")
+    await recordDialogs(app)
+
+    await dropFile(page, notes)
+    await expect
+      .poll(() => shownDialogs(app))
+      .toEqual([
+        {
+          kind: "error",
+          text: `\nRunbooks could not open ${notes}\nIt isn't a runbook. Drop a .mdx or .md file, or a folder that holds runbook.mdx.`,
+        },
+      ])
+    await dropFile(page, empty)
+    await expect
+      .poll(async () => (await shownDialogs(app)).at(-1))
+      .toEqual({
+        kind: "error",
+        text: `\nRunbooks could not open ${empty}\nThe folder has no runbook.mdx.`,
+      })
+    await expectRunbook(page, "Shown runbook")
+
+    await dropFile(page, path.join(first, "runbook.mdx"), path.join(second, "runbook.mdx"))
+    await expectRunbook(page, "First of two")
+    await expect
+      .poll(async () => (await shownDialogs(app)).at(-1))
+      .toEqual({
+        kind: "info",
+        text: `\n2 files dropped; opened the first\nRunbooks opens one runbook at a time. It opened ${path.join(first, "runbook.mdx")}.`,
+      })
   })
 
   test("File > Open from URL…, Switch Session… and Rename Session… open what they name", async ({

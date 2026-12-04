@@ -1031,7 +1031,7 @@ describe("a runbook a later launch names", () => {
     const upper = path.join(folder, "UPPER.MDX")
     writeFileSync(md, "# Notes\n")
     writeFileSync(upper, "# Upper\n")
-    const { sessions, shown } = await serveLater(
+    const { sessions } = await serveLater(
       undefined,
       [md, upper, FIXTURE].map((argument) => ({
         argument,
