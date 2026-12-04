@@ -263,7 +263,7 @@ describe("a regex rule's pattern", () => {
   // pattern as `(?:)`: none of them what the author wrote.
   const written = ["^[a-z]+/[a-z]+$", String.raw`^v\d+\.\d+$`, "a.b", String.raw`^\/$`, "x\ny", ""]
 
-  it("is shown as its author wrote it, in the view and in the field's error", () => {
+  it("is shown as its author wrote it, in the view and in the field's error, there with its line break marked", () => {
     const form = formOf(
       toyFormSpec(
         written.map((pattern, index) =>
@@ -277,7 +277,8 @@ describe("a regex rule's pattern", () => {
     )
     // No pattern matches every value, so its field has no error.
     expect(views.map((view) => view.error)).toEqual([
-      ...written.slice(0, -1).map((pattern) => `Must match pattern: ${pattern}`),
+      ...written.slice(0, 4).map((pattern) => `Must match pattern: ${pattern}`),
+      "Must match pattern: x[U+000A]y",
       undefined,
     ])
   })
@@ -299,6 +300,25 @@ describe("a required field's message", () => {
       "MR Title is required",
       "AWS Account Name is required",
     ])
+  })
+})
+
+describe("a field's error", () => {
+  it("marks each invisible character, tab and line break in it, as core's markedOneLine does: in the label a required message names, and in an author's message", () => {
+    const odd = "\u202Ea\u200Bb\tc\nd"
+    const said = "[U+202E]a[U+200B]b[U+0009]c[U+000A]d"
+    const form = formOf(
+      toyFormSpec([
+        field(`region${odd}`, { required: true }),
+        field("code", {
+          default: "x",
+          validations: [{ kind: "regex", pattern: "^y$", message: `Must be y${odd}` }],
+        }),
+      ]),
+    )
+    const errors = [`Region${said} is required`, `Must be y${said}`]
+    expect(fieldErrors(form, NONE).map(([, error]) => error)).toEqual(errors)
+    expect(fieldViews(form, NONE).map((view) => view.error)).toEqual(errors)
   })
 })
 

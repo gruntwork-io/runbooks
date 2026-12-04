@@ -1200,6 +1200,168 @@ describe("FormView's labels", () => {
       document.activeElement as HTMLElement,
     )
   })
+
+  /** As the form draws it, where a mark can draw: each mark's text is the code point's name. */
+  const drawn = (word: string) => `${word}U+202EaU+200BbU+0009cU+000Ad`
+  /** Each text the page draws, and each name, tooltip and placeholder it gives an element. */
+  const readable = (): ReadonlyArray<string> => {
+    const texts: string[] = []
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode())
+      texts.push(node.textContent ?? "")
+    for (const element of document.body.querySelectorAll("*"))
+      for (const name of ["aria-label", "title", "placeholder"]) {
+        const value = element.getAttribute(name)
+        if (value !== null) texts.push(value)
+      }
+    return texts
+  }
+
+  it("marks each invisible character, tab and line break in an option, an entry, a map's entry name, a template's part, a section's name and a placeholder, wherever the form draws or names them", async () => {
+    const user = userEvent.setup()
+    const written = "{{ .Project }}{{ .outputs.make_id.account }}{{ .Owner }}"
+    const parts = Schema.decodeUnknownSync(Schema.Array(ValueLine))([
+      {
+        value: [
+          {
+            _tag: "Part",
+            key: "inputs.Project",
+            label: odd("Project"),
+            written: "{{ .Project }}",
+            sensitive: false,
+            state: { _tag: "Failed" },
+          },
+          {
+            _tag: "Part",
+            key: "outputs.make_id.account",
+            label: odd("make_id.account"),
+            written: "{{ .outputs.make_id.account }}",
+            sensitive: false,
+            state: { _tag: "Waiting", block: "make_id", key: "account" },
+          },
+          {
+            _tag: "Part",
+            key: "inputs.Owner",
+            label: odd("Owner"),
+            written: "{{ .Owner }}",
+            sensitive: false,
+            state: { _tag: "Entered", value: { _tag: "Shown", value: "me" } },
+          },
+        ],
+      },
+    ])
+    lateEngine(
+      [
+        field("size", "enum", {
+          options: [odd("a"), "b"],
+          optionLabels: { b: odd("Bee") },
+          value: shown(odd("c")),
+        }),
+        field("source", "enum", { options: [odd("clone")], tabs: { icons: {} } }),
+        field("zones", "list", {
+          items: {
+            _tag: "Choices",
+            options: [odd("us"), "eu"],
+            optionLabels: { eu: odd("Ireland") },
+          },
+          value: shown([odd("us"), odd("x")]),
+        }),
+        field("tags", "list", { value: shown([odd("t")]) }),
+        field("env", "map", { value: shown({ [odd("k")]: odd("v") }) }),
+        field("accounts", "map", {
+          schema: { [odd("email")]: "string" },
+          schemaInstanceLabel: odd("Account"),
+          value: shown({ [odd("a")]: { [odd("email")]: odd("m") } }),
+        }),
+        field("bucket", "string", {
+          default: written,
+          linkedDefault: true,
+          value: shown(written),
+          parts,
+        }),
+        field("note", "string", { section: odd("Where"), placeholder: odd("e.g.") }),
+        field("notes", "string", { multiline: true, placeholder: odd("one per line") }),
+        field("port", "int", { section: odd("Advanced") }),
+      ],
+      // One section that folds, whose name is a button's.
+      [{ name: odd("Advanced"), collapsed: false, foldable: true }],
+    ).page()
+    const within = (name: string) => screen.getByTestId(`field-${name}`)
+    const entries = (name: string) =>
+      Array.from(within(name).querySelectorAll("li > span"), (span) => span.textContent)
+    const removes = (name: string) =>
+      Array.from(within(name).querySelectorAll("li button"), (button) =>
+        button.getAttribute("aria-label"),
+      )
+    expect([
+      Array.from(within("size").querySelectorAll("option"), (option) => option.textContent),
+      screen.getByRole("tab").textContent,
+      [entries("zones"), removes("zones")],
+      [entries("tags"), removes("tags")],
+      [entries("env"), removes("env")],
+      [entries("accounts"), removes("accounts")],
+    ]).toEqual([
+      [said("c"), said("a"), said("Bee")],
+      drawn("clone"),
+      [
+        [drawn("us"), `${drawn("x")} (not an option)`],
+        [`Remove ${said("us")}`, `Remove ${said("x")}`],
+      ],
+      [[drawn("t")], [`Remove ${said("t")}`]],
+      [[`${drawn("k")}: ${drawn("v")}`], [`Remove ${said("k")}`]],
+      [[`${drawn("a")}: ${drawn("email")}: ${drawn("m")}`], [`Remove ${said("a")}`]],
+    ])
+    // A template's parts: one that can't come to a value, one that waits for a block, one typed over.
+    const chip = within("bucket")
+    expect([
+      chip.querySelector('[data-state="failed"]')?.textContent,
+      inside(chip).getByRole("button", {
+        name: `${said("Project")}: It can't be worked out: the field's error says why.`,
+      }).title,
+      // Its block isn't on the page, so it is text, not a link.
+      chip.querySelector('[data-state="waiting"] [title]')?.getAttribute("title"),
+      inside(chip).getByRole("button", {
+        name: `Enter a value in place of ${said("make_id.account")}`,
+      }).title,
+      inside(chip)
+        .getByRole("textbox", { name: `Value for ${said("Owner")}` })
+        .getAttribute("placeholder"),
+      inside(chip).getByRole("button", { name: `Reset ${said("Owner")}` }).title,
+    ]).toEqual([
+      drawn("Project"),
+      `${said("Project")}: It can't be worked out: the field's error says why. Click to enter a value.`,
+      `${said("make_id.account")}: Waiting for make_id to run. Its block is hidden.`,
+      `Enter a value in place of ${said("make_id.account")}`,
+      said("Owner"),
+      `Use ${said("Owner")} again`,
+    ])
+    // Sections' names, and placeholders: a box of several lines keeps its tab and line break.
+    const several = "one per line[U+202E]a[U+200B]b\tc\nd"
+    expect([
+      Array.from(document.querySelectorAll(".form-section-name"), (name) => name.textContent),
+      screen.getByRole("textbox", { name: "Note" }).getAttribute("placeholder"),
+      screen.getByRole("textbox", { name: "Notes" }).getAttribute("placeholder"),
+    ]).toEqual([[drawn("Where"), drawn("Advanced")], said("e.g."), several])
+    // The options' list, and a new entry's name and fields.
+    await user.click(screen.getByRole("combobox", { name: "Zones" }))
+    const list = screen.getByRole("dialog", { name: "Zones" })
+    expect(
+      inside(list)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual([`✓${drawn("us")}`, drawn("Ireland")])
+    await user.click(inside(within("accounts")).getByRole("button", { name: "Add" }))
+    expect(
+      Array.from(
+        within("accounts").querySelectorAll("fieldset label"),
+        (label) => label.textContent,
+      ),
+    ).toEqual([`${drawn("Account")} *`, `${drawn("email")} (string)`])
+    // Nothing the page draws or names holds one of them as it is, but that box's tab and line break.
+    expect(
+      readable().filter((text) => text !== several && /[\u202E\u200B\t\n]/u.test(text)),
+    ).toEqual([])
+  })
 })
 
 describe("FormView's templates as today's chips", () => {
