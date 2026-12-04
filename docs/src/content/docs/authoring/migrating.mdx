@@ -439,6 +439,7 @@ See [Template](/authoring/blocks/template/) and [TemplateInline](/authoring/bloc
 - Each field's templates render within 2 seconds between them, or the field shows an error, and within 1 GiB of memory; a value holds at most 256 parts, and what you enter in a form at most 1,048,576 characters. Earlier versions set no bound.
 - Clicking a yellow chip, which waits for a block's output, goes to that block. The pencil beside it types a value in its place, which earlier versions did on the click.
 - A value typed in place of a yellow chip goes in a password box, hidden until its block runs, since the output it waits for may be a secret. Once the block has run and the output isn't one, the value shows. Earlier versions showed it.
+- `variant` is ignored, with a warning: remove it. A form written inside a Command or Check draws inside it with no **Submit**, as `variant="embedded"` drew it. A form written anywhere else has **Submit**, whatever its `variant`.
 
 See [Inputs](/authoring/blocks/inputs/).
 
