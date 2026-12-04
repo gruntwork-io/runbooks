@@ -869,6 +869,13 @@
   .block .next-run-code {
     @apply m-0 max-h-64 overflow-auto rounded bg-gray-900 p-3 font-mono text-xs text-gray-100;
   }
+  /* A next run's file facts above the buttons (sourceView.tsx's ScriptFacts), as today's metadata line: flush, its values plain. */
+  .block .next-run-script .source-view-facts {
+    @apply mb-1 px-0 pb-0;
+  }
+  .block .next-run-script .source-view-facts code {
+    @apply bg-transparent p-0 font-mono text-xs;
+  }
   .block .next-run-code > code {
     @apply bg-transparent p-0 whitespace-pre-wrap wrap-anywhere;
   }
