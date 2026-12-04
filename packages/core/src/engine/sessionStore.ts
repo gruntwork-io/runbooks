@@ -51,6 +51,7 @@ import {
   GeneratedHash,
   LIMITS,
   LogLine,
+  type NotSaved,
   type ResumeProblem,
   type Resumed,
   SessionId,
@@ -703,6 +704,15 @@ export const problemOf = (error: SessionDatabaseError): string =>
 
 /** Logs what the store could not do, and why, as a warning: where each refused save or read ends. */
 export const logStoreError = (error: SessionDatabaseError) => Effect.logWarning(problemOf(error))
+
+/**
+ * What the session says while the database refuses its saves
+ * (`SessionView.notSaved`): that it is not being saved, what the store
+ * could not do and why, and what that means for the person.
+ */
+export const notSavedOf = (error: SessionDatabaseError): NotSaved => ({
+  message: `This session is not being saved. ${problemOf(error)}. Runbooks tries again at the session's next change; until then, opening this runbook again brings it back as it was last saved.`,
+})
 
 /**
  * The database's failure to answer `list`, `find` or `saved`, as the

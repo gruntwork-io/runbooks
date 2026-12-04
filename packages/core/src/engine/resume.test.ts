@@ -1589,6 +1589,62 @@ describe("resuming a session", () => {
     )
     expect(deployed).toBeUndefined()
   })
+
+  it("says it is not saved, and why, while the database refuses its saves, and that it is again once one succeeds", async () => {
+    const on = machine(FORM_AND_DEPLOY)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const engine = yield* Engine
+        const notSaved = Effect.map(
+          engine.getSession({ session: rb.view.session }),
+          (view) => view.notSaved,
+        )
+        const before = yield* notSaved
+        on.database.failing.add("putEvent")
+        yield* rb.set("form", { region: "eu-west-1" })
+        const refused = yield* notSaved
+        // Refused again, for the same reason: nothing more to say.
+        yield* rb.set("form", { region: "eu-west-2" })
+        on.database.failing.delete("putEvent")
+        yield* rb.set("form", { region: "eu-west-3" })
+        const after = yield* notSaved
+        const events = yield* rb.close
+        return {
+          before,
+          refused,
+          after,
+          changes: events.flatMap(({ event }) =>
+            event._tag === "NotSavedChanged" ? [event.notSaved] : [],
+          ),
+        }
+      }),
+    )
+    expect(found.before).toBeUndefined()
+    expect(found.refused).toEqual({
+      message: expect.stringContaining("The session store could not putEvent: disk error"),
+    })
+    expect(found.after).toBeUndefined()
+    expect(found.changes).toEqual([found.refused, undefined])
+  })
+
+  it("says nothing of a save refused while it closes", async () => {
+    const on = machine('<Run id="hang" command="hang" />')
+    const events = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.start("hang")
+        // The close stops the run, and saving it as cancelled fails.
+        on.database.failing.add("putEvent")
+        return yield* rb.close
+      }),
+    )
+    expect(events.at(-1)?.event._tag).toBe("SessionClosed")
+    expect(events.filter(({ event }) => event._tag === "NotSavedChanged")).toEqual([])
+  })
 })
 
 // ---------------------------------------------------------------------------
@@ -3712,6 +3768,71 @@ describe("saving a session", () => {
     expect(tried).toEqual({ putSession: 3, putEvent: 0 })
   })
 
+  it("says it is not saved while the database refuses its row, which every other part needs", async () => {
+    const on = machine(EVERY_PART)
+    on.database.failing.add("putSession")
+    const notSaved = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const engine = yield* Engine
+        return (yield* engine.getSession({ session: rb.view.session })).notSaved
+      }),
+    )
+    expect(notSaved).toEqual({
+      message: expect.stringContaining("could not putSession: disk error"),
+    })
+  })
+
+  it("keeps saying it is not saved while a part still fails, though a part after it in the same save goes in", async () => {
+    const on = machine(EVERY_PART)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const engine = yield* Engine
+        on.database.failing.add("putSession")
+        yield* rb.trust
+        // One save: the trust, refused again, then the form's values, which go in.
+        yield* rb.set("form", { region: "eu-west-1" })
+        return {
+          notSaved: (yield* engine.getSession({ session: rb.view.session })).notSaved,
+          values: savedText(on.database, "form", "values").includes("eu-west-1"),
+        }
+      }),
+    )
+    expect(found).toEqual({
+      notSaved: { message: expect.stringContaining("could not putSession: disk error") },
+      values: true,
+    })
+  })
+
+  it("says so again when why it is not saved changes, and once a save succeeds", async () => {
+    const on = machine(EVERY_PART)
+    const changes = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const values = (row: EventRow) => row.block === "form" && row.kind === "values"
+        on.database.refuseEvent(values, "database is locked")
+        yield* rb.set("form", { region: "eu-west-1" })
+        // The form's values, saved again, are refused for another reason, then go in.
+        on.database.refuseEvent(values, "disk full")
+        yield* rb.set("note", { text: "a" })
+        yield* rb.set("note", { text: "b" })
+        const events = yield* rb.close
+        return events.flatMap(({ event }) =>
+          event._tag === "NotSavedChanged" ? [event.notSaved?.message] : [],
+        )
+      }),
+    )
+    expect(changes).toEqual([
+      expect.stringContaining("could not putEvent: database is locked"),
+      expect.stringContaining("could not putEvent: disk full"),
+      undefined,
+    ])
+  })
+
   it("warns once of a row the database refuses for good, not on every save", async () => {
     const on = machine(EVERY_PART)
     on.database.failing.add("putSession")
@@ -3727,44 +3848,58 @@ describe("saving a session", () => {
     expect(warnings).toEqual(["The session store could not putSession: disk error"])
   })
 
+  /** The session another Runbooks keeps, as `takeName` says. */
+  const ELSEWHERE = decodeId("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70")
+  /** What another Runbooks does to the same database as `on`'s. */
+  const elsewhere = <A, E>(on: Machine, effect: Effect.Effect<A, E, SessionStore>) =>
+    Effect.provide(effect, testSessionStore({ database: on.database }))
+
+  /**
+   * Renames the session `name`, which another Runbooks's session takes
+   * after this one checked that no session has it, before its save.
+   */
+  const renameTaken = (on: Machine, rb: Opened, name: string) =>
+    Effect.gen(function* () {
+      const engine = yield* Engine
+      const renamed = makeHold()
+      on.database.holding.set("putSession", renamed)
+      const renaming = yield* Effect.forkChild(
+        engine.renameSession({ session: rb.view.session, name }),
+      )
+      yield* Deferred.await(renamed.reached)
+      on.database.holding.delete("putSession")
+      yield* elsewhere(
+        on,
+        Effect.flatMap(SessionStore, (store) =>
+          store.keep({
+            id: ELSEWHERE,
+            name,
+            runbook: "/rb/other.mdx",
+            runbookHash: rb.view.trust.hash,
+            createdAt: 0,
+            firstSequence: 0,
+          }),
+        ),
+      )
+      yield* Deferred.succeed(renamed.release, undefined)
+      yield* Fiber.join(renaming)
+    })
+
   it("keeps saving a name another Runbooks took, warning once, until it is free", async () => {
     const on = machine(EVERY_PART)
-    const other = decodeId("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70")
-    /** What another Runbooks does to the same database. */
-    const elsewhere = <A, E>(effect: Effect.Effect<A, E, SessionStore>) =>
-      Effect.provide(effect, testSessionStore({ database: on.database }))
     const { result, warnings } = await start(
       on,
       warned(
         Effect.gen(function* () {
           const rb = yield* open
-          const engine = yield* Engine
-          // The other Runbooks takes the name after this one checked that no session has it.
-          const renamed = makeHold()
-          on.database.holding.set("putSession", renamed)
-          const renaming = yield* Effect.forkChild(
-            engine.renameSession({ session: rb.view.session, name: "prod-deploy" }),
-          )
-          yield* Deferred.await(renamed.reached)
-          on.database.holding.delete("putSession")
-          yield* elsewhere(
-            Effect.flatMap(SessionStore, (store) =>
-              store.keep({
-                id: other,
-                name: "prod-deploy",
-                runbook: "/rb/other.mdx",
-                runbookHash: rb.view.trust.hash,
-                createdAt: 0,
-                firstSequence: 0,
-              }),
-            ),
-          )
-          yield* Deferred.succeed(renamed.release, undefined)
-          yield* Fiber.join(renaming)
+          yield* renameTaken(on, rb, "prod-deploy")
           for (const text of ["a", "b", "c"]) yield* rb.set("note", { text })
           const held = on.database.sessions().find(({ id }) => id === rb.view.session)?.name
           // The other Runbooks gives the name up.
-          yield* elsewhere(Effect.flatMap(SessionStore, (store) => store.forget(other)))
+          yield* elsewhere(
+            on,
+            Effect.flatMap(SessionStore, (store) => store.forget(ELSEWHERE)),
+          )
           yield* rb.set("note", { text: "d" })
           return {
             held,
@@ -3775,8 +3910,29 @@ describe("saving a session", () => {
     )
     expect(result).toEqual({ held: expect.not.stringMatching("prod-deploy"), freed: "prod-deploy" })
     expect(warnings).toEqual([
-      `The session store could not putSession: Session ${other} is called prod-deploy.`,
+      `The session store could not putSession: Session ${ELSEWHERE} is called prod-deploy.`,
     ])
+  })
+
+  it("says nothing of a name another Runbooks took: every other part is still saved", async () => {
+    const on = machine(EVERY_PART)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        const engine = yield* Engine
+        yield* renameTaken(on, rb, "prod-deploy")
+        yield* rb.set("form", { region: "eu-west-1" })
+        const notSaved = (yield* engine.getSession({ session: rb.view.session })).notSaved
+        const events = yield* rb.close
+        return {
+          notSaved,
+          values: savedText(on.database, "form", "values").includes("eu-west-1"),
+          changes: events.filter(({ event }) => event._tag === "NotSavedChanged"),
+        }
+      }),
+    )
+    expect(found).toEqual({ notSaved: undefined, values: true, changes: [] })
   })
 })
 

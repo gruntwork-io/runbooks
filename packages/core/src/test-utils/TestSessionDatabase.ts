@@ -28,11 +28,18 @@ export interface MemorySessionDatabase {
   readonly holding: Map<keyof SessionDatabaseShape, Hold>
   /**
    * Refuses the next save of a session row `matches` picks, once, as a disk
-   * error would. What it gives is done once it has.
+   * error would, saying `cause` ("disk error" unless a test says). What it
+   * gives is done once it has.
    */
-  readonly refuseSession: (matches: (row: SessionRow) => boolean) => Deferred.Deferred<void>
+  readonly refuseSession: (
+    matches: (row: SessionRow) => boolean,
+    cause?: string,
+  ) => Deferred.Deferred<void>
   /** As `refuseSession`, for an event. */
-  readonly refuseEvent: (matches: (row: EventRow) => boolean) => Deferred.Deferred<void>
+  readonly refuseEvent: (
+    matches: (row: EventRow) => boolean,
+    cause?: string,
+  ) => Deferred.Deferred<void>
   /** How many times `name` was called so far, refused or not. */
   readonly calls: (name: keyof SessionDatabaseShape) => number
 }
@@ -51,9 +58,10 @@ export const makeHold = (): Hold => ({
 const eventKey = (session: string, block: string, kind: string) =>
   JSON.stringify([session, block, kind])
 
-/** A save to refuse once: the first whose row `matches`, after which `refused` is done. */
+/** A save to refuse once, saying `cause`: the first whose row `matches`, after which `refused` is done. */
 interface Refusal<Row> {
   readonly matches: (row: Row) => boolean
+  readonly cause: string
   readonly refused: Deferred.Deferred<void>
 }
 
@@ -77,7 +85,9 @@ export function memorySessionDatabase(): MemorySessionDatabase {
   const call = <A>(
     name: keyof SessionDatabaseShape,
     run: () => A,
-    refusal: () => { readonly refused: Deferred.Deferred<void> } | undefined = () => undefined,
+    refusal: () =>
+      | { readonly cause: string; readonly refused: Deferred.Deferred<void> }
+      | undefined = () => undefined,
   ) =>
     Effect.suspend(() => {
       counts.set(name, (counts.get(name) ?? 0) + 1)
@@ -86,17 +96,16 @@ export function memorySessionDatabase(): MemorySessionDatabase {
         hold === undefined
           ? Effect.void
           : Effect.andThen(Deferred.succeed(hold.reached, undefined), Deferred.await(hold.release))
-      const diskError = Effect.fail(
-        new SessionDatabaseError({ action: name, cause: new Error("disk error") }),
-      )
+      const fail = (cause: string) =>
+        Effect.fail(new SessionDatabaseError({ action: name, cause: new Error(cause) }))
       return Effect.andThen(
         wait,
         Effect.suspend(() => {
-          if (failing.has(name)) return diskError
+          if (failing.has(name)) return fail("disk error")
           const refused = refusal()
           return refused === undefined
             ? Effect.sync(run)
-            : Effect.andThen(Deferred.succeed(refused.refused, undefined), diskError)
+            : Effect.andThen(Deferred.succeed(refused.refused, undefined), fail(refused.cause))
         }),
       )
     })
@@ -219,14 +228,14 @@ export function memorySessionDatabase(): MemorySessionDatabase {
     put,
     failing,
     holding,
-    refuseSession: (matches) => {
+    refuseSession: (matches, cause = "disk error") => {
       const refused = Deferred.makeUnsafe<void>()
-      sessionRefusals.push({ matches, refused })
+      sessionRefusals.push({ matches, cause, refused })
       return refused
     },
-    refuseEvent: (matches) => {
+    refuseEvent: (matches, cause = "disk error") => {
       const refused = Deferred.makeUnsafe<void>()
-      eventRefusals.push({ matches, refused })
+      eventRefusals.push({ matches, cause, refused })
       return refused
     },
     calls: (name) => counts.get(name) ?? 0,
