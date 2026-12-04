@@ -556,8 +556,8 @@ const pullRequest = (p: GitPullRequestProps, input: TaskInput, say: (line: strin
         const call = { provider, credential, branch, trust }
         const fullName = `${ownerRepo.owner}/${ownerRepo.repo}`
         if (error._tag === "PullRequestAlreadyOpen") {
-          // The lookup's refusal is worded as the create's (review of #1767,
-          // finding 3): the link to the sign-in, or the wait.
+          // The lookup's refusal is worded as the create's: the link to the
+          // sign-in, or the wait.
           const { lookup } = error
           const refused =
             lookup._tag === "Failed"

@@ -1,0 +1,123 @@
+diff --git a/blocks/index.ts b/blocks/index.ts
+index 23ef02835..c2587c1ea 100644
+--- a/blocks/index.ts
++++ b/blocks/index.ts
+@@ -28,3 +28,4 @@ export { prerequisites as Prerequisites } from "./prerequisites/block.ts"
+ export { showWhen as ShowWhen } from "./show-when/block.ts"
+ export { template as Template } from "./template/block.ts"
+ export { templateInline as TemplateInline } from "./template-inline/block.ts"
++export { toyDisplay as ToyDisplay } from "./toy-display/block.ts"
+diff --git a/blocks/toy-display/View.tsx b/blocks/toy-display/View.tsx
+new file mode 100644
+index 000000000..ed01a93a7
+--- /dev/null
++++ b/blocks/toy-display/View.tsx
+@@ -0,0 +1,6 @@
++/** ToyDisplay's view: its text. */
++import type { ToyDisplayProps } from "./block.ts"
++
++export function ToyDisplayView({ props }: { readonly props: ToyDisplayProps }) {
++  return <p className="toy-display">{props.text}</p>
++}
+diff --git a/blocks/toy-display/block.ts b/blocks/toy-display/block.ts
+new file mode 100644
+index 000000000..a5b8b3245
+--- /dev/null
++++ b/blocks/toy-display/block.ts
+@@ -0,0 +1,27 @@
++/**
++ * ToyDisplay: the baseline gate's display block (baseline/gate/toyBlock.ts),
++ * added in this folder and its registry lines, then taken out again, to
++ * show that a display block needs nothing else to run in the app,
++ * `runbooks test` and `runbooks mcp`. Its view draws its `text`.
++ */
++import { Schema } from "effect"
++import { defineDisplay } from "@runbooks/blocks-core/contract"
++
++const ToyDisplayProps = Schema.Struct({
++  text: Schema.NonEmptyString.annotate({
++    description: "What the block shows. It can read inputs and outputs, as `{{ .inputs.name }}`.",
++  }),
++})
++export type ToyDisplayProps = typeof ToyDisplayProps.Type
++
++export const toyDisplay = defineDisplay({
++  name: "ToyDisplay",
++  since: "0.1.0",
++  class: "display",
++  props: ToyDisplayProps,
++  children: { kind: "none" },
++  references: {},
++  runbookFiles: () => [],
++  provides: [],
++  effects: [],
++})
+diff --git a/blocks/toy-display/docs.mdx b/blocks/toy-display/docs.mdx
+new file mode 100644
+index 000000000..0c18e726c
+--- /dev/null
++++ b/blocks/toy-display/docs.mdx
+@@ -0,0 +1,26 @@
++---
++title: <ToyDisplay>
++---
++
++The `<ToyDisplay>` block is the baseline gate's own display block. It is never shipped: the gate adds it, checks that the app, `runbooks test` and `runbooks mcp` run it, and takes it out again.
++
++```mdx
++<ToyDisplay id="note" text="Shown by the toy" />
++```
++
++It shows its `text`.
++
++## Props
++
++{/* The props table: generated from the block's schema by `just props-tables`. Edit the schema, not the table. */}
++
++| Prop | Type | Required | Default | Shown | Description |
++| --- | --- | --- | --- | --- | --- |
++| `text` | `string` | Yes |  | Yes | What the block shows. It can read inputs and outputs, as `{{ .inputs.name }}`. |
++| `id` | `string` | No |  | No | The block's id: letters, digits, `-` and `_`. Other blocks and the runbook's tests name the block by it. |
++| `title` | `string` | No |  | Yes | The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`. |
++| `inputsId` | `string \| string[]` | No |  | Yes | ID of a form block, or an array of IDs, whose values the block's props read, as `{{ .inputs.name }}`. Later IDs override earlier ones. |
++
++**Shown**: the block only shows the prop. What it reads, such as `{{ .inputs.name }}`, fills in once it has a value, and the block doesn't wait for it.
++
++{/* End of the props table. */}
+diff --git a/blocks/toy-display/testdata/shows/runbook.mdx b/blocks/toy-display/testdata/shows/runbook.mdx
+new file mode 100644
+index 000000000..e6be8a3d0
+--- /dev/null
++++ b/blocks/toy-display/testdata/shows/runbook.mdx
+@@ -0,0 +1,5 @@
++# ToyDisplay
++
++The baseline gate's display block, which shows its text.
++
++<ToyDisplay id="note" text="Shown by the toy" />
+diff --git a/blocks/toy-display/testdata/shows/runbook_test.yml b/blocks/toy-display/testdata/shows/runbook_test.yml
+new file mode 100644
+index 000000000..f13049f34
+--- /dev/null
++++ b/blocks/toy-display/testdata/shows/runbook_test.yml
+@@ -0,0 +1,11 @@
++version: 1
++
++settings:
++  timeout: 1m
++  use_temp_working_dir: true
++
++tests:
++  - name: shows
++    steps:
++      - block: note
++        expect: success
+diff --git a/blocks/views.ts b/blocks/views.ts
+index f907e31cf..3b2f125a5 100644
+--- a/blocks/views.ts
++++ b/blocks/views.ts
+@@ -17,3 +17,4 @@ export { IframeView as Iframe } from "./iframe/View.tsx"
+ export { PrerequisitesView as Prerequisites } from "./prerequisites/View.tsx"
+ export { ShowWhenView as ShowWhen } from "./show-when/View.tsx"
+ export { TemplateInlineView as TemplateInline } from "./template-inline/View.tsx"
++export { ToyDisplayView as ToyDisplay } from "./toy-display/View.tsx"

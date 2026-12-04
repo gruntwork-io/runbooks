@@ -165,7 +165,7 @@ describe("credential wire schema", () => {
     ).toThrow()
   })
 
-  // Review of rebuild/main at ea085423, finding 17: the engine's copy of
+  // The engine's copy of
   // the wire's limits on `oneOf` was tested only at its least.
   it("lets a method name at most 10 groups, each of at most 10 of its fields, on the wire and in the engine", () => {
     const names = (count: number, from = 0) =>
@@ -210,7 +210,7 @@ describe("credential wire schema", () => {
     expect(Schema.decodeUnknownSync(Schema.toCodecJson(CredentialAction))(choose)).toEqual(choose)
   })
 
-  // Review of rebuild/main at ea085423, finding 17: the engine's copies of
+  // The engine's copies of
   // these could take a name the wire does not define.
   it("rejects an identity kind, a level timing and a requirement kind it does not define, on the wire and in the engine", () => {
     for (const schema of [Wire.Identity, Identity])

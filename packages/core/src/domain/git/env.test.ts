@@ -131,7 +131,7 @@ describe("gitSpawnEnvIn", () => {
     expect(users.env.GIT_SSH_COMMAND).toStartWith("ssh -i /keys/id_work ")
   })
 
-  // Review of #860: git ranks core.sshCommand above GIT_SSH, which gitSpawnEnv
+  // git ranks core.sshCommand above GIT_SSH, which gitSpawnEnv
   // leaves for git to run when it is not ssh or plink.
   it("puts the user's ssh command, or else GIT_SSH or ssh, in place of the repository's", async () => {
     const planted = ["local", "core.sshcommand", "planted-ssh"] as const
@@ -176,8 +176,8 @@ describe("gitSpawnEnvIn", () => {
     ])
   })
 
-  // Review of #860: git reads a submodule's own config inside it. Review of
-  // #922: whether or not .gitmodules names it, and only where git enters it.
+  // git reads a submodule's own config inside it, whether or not
+  // .gitmodules names it, and only where git enters it.
   describe("each populated gitlink's own config", () => {
     const LIST = ["config", "--list", "--show-scope", "-z"]
     type Entries = ReadonlyArray<readonly [string, string, string?]>
@@ -321,7 +321,7 @@ describe("gitSpawnEnvIn", () => {
       ])
     })
 
-    // Review of #930: a git per gitlink, before every git Runbooks runs.
+    // A git per gitlink, before every git Runbooks runs.
     it("runs no git for a gitlink with no .git: an empty folder, as a fresh clone leaves one, or none", async () => {
       expect(
         await envIn({
@@ -426,7 +426,7 @@ describe("gitSpawnEnvIn", () => {
       expect(conflicted.asked).toHaveLength(MAX_GITLINKS)
     })
 
-    // Review of #930: one gitlink after another, 160 ms each when populated.
+    // One gitlink after another, 160 ms each when populated.
     it(`reads ${GITLINK_CONCURRENCY} gitlinks at once, and no more`, async () => {
       const names = Array.from({ length: 3 * GITLINK_CONCURRENCY }, (_, i) => `g${i}`)
       const { result, asked, peak } = await runIn({ "/repo": { gitlinks: names } }, true, () => 5)

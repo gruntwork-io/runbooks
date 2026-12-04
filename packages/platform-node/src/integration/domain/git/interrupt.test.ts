@@ -68,7 +68,7 @@ describe("core's git runs, interrupted (real processes)", () => {
   }, 30_000)
 })
 
-// Review of #864 (T1-g): a remote that never answers.
+// A remote that never answers.
 describe("a ref lookup against a remote that never answers (real git)", () => {
   let tmp: string
   beforeEach(() => {

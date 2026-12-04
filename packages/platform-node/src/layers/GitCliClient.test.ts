@@ -1416,7 +1416,7 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
     expect(outcome.within).toBeLessThan(CLONE_SIZE_POLL_MS * 2)
   }, 20_000)
 
-  // Review of #864 (T1-g): the live test above lets any poll under two
+  // The live test above lets any poll under two
   // through; this one pins the interval.
   it(`measures each ${CLONE_SIZE_POLL_MS} ms: one over the bound from the start stops at the first, and not before`, async () => {
     const outcome = await whileCloning(
@@ -1446,7 +1446,7 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
     expect(outcome).toEqual({ before: false, error: TOO_LARGE, killed: true })
   }, 20_000)
 
-  // Review of #864 (T1-g): empty files cost the byte bound nothing.
+  // Empty files cost the byte bound nothing.
   it(`stops a clone whose folder holds more than ${CLONE_MAX_FILES} entries, each of them empty`, async () => {
     const outcome = await whileCloning(
       (clone, cloning) =>
@@ -1548,7 +1548,7 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
   )
 })
 
-// Review of #864 (T1-g): the measure's walk is bounded.
+// The measure's walk is bounded.
 describe("folderUse", () => {
   /** A folder: each entry a file of that many bytes, or a folder. */
   type Tree = { readonly [name: string]: number | Tree }

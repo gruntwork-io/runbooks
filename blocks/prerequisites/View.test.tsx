@@ -119,7 +119,7 @@ describe("Prerequisites' view", () => {
     expect(html).not.toContain("git --version")
   })
 
-  // Review of #1772, round 2, finding 1: a script's second line showed after its `#`, as part of the comment.
+  // A script's second line showed after its `#`, as part of the comment.
   it("shows a script's line breaks in the command before it is trusted, so no line hides after a #", () => {
     const script = Schema.decodeUnknownSync(ToolListYaml)({
       tools: [{ name: "sh", versionArgs: ["-c", "echo 1.2.3 # a harmless note\ntouch X"] }],

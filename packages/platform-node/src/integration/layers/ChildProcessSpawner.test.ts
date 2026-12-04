@@ -295,7 +295,7 @@ describe("the spawner, on real processes", () => {
   )
 
   // #594: once the child ended, what was left of a log file was read in one go.
-  // #1377's review: nothing held exitCode to every line being in output.
+  // Nothing held exitCode to every line being in output.
   it("reads a log file the child filled before it ended no further ahead of its reader than the pause allows, and gives the exit code once it is all in output", async () => {
     const folder = mkdtempSync(path.join(os.tmpdir(), "runbooks-spawn-log-"))
     const log = path.join(folder, "log")
