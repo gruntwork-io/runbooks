@@ -394,6 +394,21 @@ describe("registryProblems", () => {
     ])
   })
 
+  it("names a task whose question offers a choice with an empty key, which no answer can name", () => {
+    const keyed = (name: string, key: string) => ({
+      ...shell,
+      name,
+      question: {
+        choices: [{ key, label: "Go", does: "It goes." }] as const,
+        ask: () => Effect.succeedNone,
+      },
+    })
+    const blocks = { Named: keyed("Named", "go"), Empty: keyed("Empty", "") } satisfies Registry
+    expect(registryProblems(blocks)).toEqual([
+      "Empty: its question offers a choice with an empty key, which no answer can name",
+    ])
+  })
+
   it("gives `git-credential` to a credential block that maps its values to one, and to no other", () => {
     const unmapped = defineCredential({
       name: "Login",

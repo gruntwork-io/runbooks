@@ -1,3 +1,5 @@
+import { cutText } from "../cut-text.ts"
+
 /**
  * The characters a reader doesn't see, or that change how the text around
  * them reads, so the text a person reads is not the text that runs
@@ -71,6 +73,29 @@ export function markedInvisible(text: string): string {
  */
 export function markedOneLine(text: string): string {
   return text.replace(ONE_LINE_RUN, markOf)
+}
+
+/**
+ * The longest start of `text` that `mark` (`markedInvisible` or
+ * `markedOneLine`) writes in at most `max` characters: so a text cut to
+ * fit once marked is never cut inside a mark, as a mark is longer than the
+ * character it names, nor in half a character (`cutText`). A longer start
+ * never marks shorter, so it is found by halving.
+ */
+export function startMarkedWithin(
+  text: string,
+  max: number,
+  mark: (text: string) => string,
+): string {
+  const fits = (start: string) => mark(start).length <= max
+  if (fits(text)) return text
+  let [low, high] = [0, text.length]
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2)
+    if (fits(cutText(text, mid))) low = mid
+    else high = mid - 1
+  }
+  return cutText(text, low)
 }
 
 /** Where an invisible character is in a text, as the repo's scan names one: `line:column U+XXXX`. */

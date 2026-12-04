@@ -739,7 +739,7 @@ export interface QuestionInput<N extends string> {
  *   what it says only if it meets what the question is about.
  */
 export interface TaskQuestion<P, N extends string, C extends string, R> {
-  /** Its answers, in the order the window draws them, each `key` once (`registryProblems`). */
+  /** Its answers, in the order the window draws them, each `key` once and none empty (`registryProblems`). */
   readonly choices: readonly [Choice<C>, ...Array<Choice<C>>]
   /**
    * Whether a run with this input meets the question now: Some with the

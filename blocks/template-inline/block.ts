@@ -47,7 +47,11 @@ import {
   withoutValues,
 } from "@runbooks/blocks-core/template"
 import { cutText } from "@runbooks/core/cut-text"
-import { markedInvisible, markedOneLine } from "@runbooks/core/document/invisible"
+import {
+  markedInvisible,
+  markedOneLine,
+  startMarkedWithin,
+} from "@runbooks/core/document/invisible"
 import { joinedPath } from "@runbooks/core/domain/boilerplate/formSpec"
 import { gitFolderPart, gitFolderPartReal } from "@runbooks/core/domain/git/git-folder"
 import { fill, type FillSources, viewFillSources } from "@runbooks/core/document/fill"
@@ -239,18 +243,11 @@ export function shownPreview(
   text: string,
   length: number = text.length,
 ): { readonly text: string; readonly cut?: number } {
-  const fits = (start: string) => markedInvisible(start).length <= MAX_PREVIEW_CHARS
-  let kept = length <= MAX_PREVIEW_CHARS ? text : cutText(text, MAX_PREVIEW_CHARS)
-  if (!fits(kept)) {
-    // The longest start of the text whose marked text fits: a longer start never marks shorter.
-    let [low, high] = [0, kept.length]
-    while (low < high) {
-      const mid = Math.ceil((low + high) / 2)
-      if (fits(cutText(kept, mid))) low = mid
-      else high = mid - 1
-    }
-    kept = cutText(kept, low)
-  }
+  const kept = startMarkedWithin(
+    length <= MAX_PREVIEW_CHARS ? text : cutText(text, MAX_PREVIEW_CHARS),
+    MAX_PREVIEW_CHARS,
+    markedInvisible,
+  )
   const shown = markedInvisible(kept)
   return kept.length < length ? { text: shown, cut: length - kept.length } : { text: shown }
 }

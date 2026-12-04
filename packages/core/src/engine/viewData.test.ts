@@ -439,7 +439,7 @@ describe("a block's view data", () => {
   })
 
   // As JSON, `{"value":1,"text":"x...x"}` is 21 characters and the text.
-  it("keeps data of `maxViewDataChars` characters as JSON, none longer, none its schema can't encode, and none of a read that dies", async () => {
+  it("keeps data of `maxViewDataChars` characters as JSON, none longer, none its schema can't encode, and none of a read that dies or throws", async () => {
     const at = LIMITS.maxViewDataChars - 21
     await withViewData(
       [
@@ -447,6 +447,7 @@ describe("a block's view data", () => {
         `<Gauge value="1" size={${at + 1}} />`,
         '<Gauge value="not a number" />',
         '<Gauge value="die" />',
+        '<Gauge value="throw" />',
       ].join("\n\n"),
       () =>
         Effect.gen(function* () {
@@ -463,9 +464,10 @@ describe("a block's view data", () => {
           expect(yield* rb.viewDataOnce(2, (got) => got?._tag !== "Reading")).toEqual({
             _tag: "Unencodable",
           })
-          expect(yield* rb.viewDataOnce(3, (got) => got?._tag !== "Reading")).toEqual({
-            _tag: "Unencodable",
-          })
+          for (const index of [3, 4])
+            expect(yield* rb.viewDataOnce(index, (got) => got?._tag !== "Reading")).toEqual({
+              _tag: "Unencodable",
+            })
         }),
     )
   })

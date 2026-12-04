@@ -397,6 +397,10 @@ describe("the MCP tools", () => {
     expect(window.of("run_block")).toMatch(
       /The person may answer in the window: follow with wait_for_block\./,
     )
+    // Beside the window, the agent may still answer, with a choice the person alone doesn't give, or withdraw it.
+    expect(window.of("run_block")).toContain(
+      "Or answer it yourself: run it again with `answer: { choice, subject }`, the key of a choice that isn't personOnly and the subject the block asks about, or withdraw the question with cancel_block.",
+    )
 
     // Beside the window, none of that: the person answers there, and the agent waits.
     for (const text of [
@@ -417,6 +421,14 @@ describe("the MCP tools", () => {
     for (const said of [headless, window]) {
       expect(said.of("run_block")).toContain(
         "Only the person gives a `personOnly` choice: yours is Forbidden.",
+      )
+      // What Asked means, and where the question's words and choices are.
+      expect(said.of("run_block")).toContain(
+        "Asked means the block asks a question before its run, and nothing ran: get_block's `question` says what it is about (`subject`), its heading and message, and its `choices`, each a `key` and `label` with what it `does`, or `personOnly`.",
+      )
+      // With a subject, cancel_block withdraws that question alone, and says when it's no longer asked.
+      expect(said.of("cancel_block")).toContain(
+        "With `subject`, what that question is about, it withdraws that question only, and nothing else: `notAsked` when the block no longer asks it, as once the person answered it.",
       )
       for (const name of ["run_block", "cancel_block", "reset_block", "wait_for_block"])
         expect(said.of(name)).not.toMatch(/folder/i)

@@ -130,7 +130,7 @@ import {
   jsonHoldsReference,
 } from "../document/fill.ts"
 import { cutText } from "../cut-text.ts"
-import { cutTo, noticesWith, shownQuestion } from "./blockWords.ts"
+import { noticesWith, shownQuestion } from "./blockWords.ts"
 import { TEMPLATE_EXPR_RE } from "../domain/boilerplate/templateString.ts"
 import { markdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
@@ -374,8 +374,9 @@ export interface Runner {
   /**
    * Asks a task's block whether what a done run that a resumed session
    * took back left is still there (`TaskBlock.checkResumed`): None for a
-   * block that doesn't check. It fails as the block's check does, which
-   * the session takes as an answer that can't tell.
+   * block that doesn't check. It dies as the block's check does, or as
+   * the block throws as it is asked, which the session takes as an answer
+   * that can't tell.
    */
   readonly checkResumed: (
     block: TaskOf<AnyBlock>,
@@ -391,7 +392,8 @@ export interface Runner {
   /**
    * Asks a task's block whether a run with this input meets its question
    * now (`TaskQuestion.ask`), with the block's services, as `start` runs
-   * it: None for a block that asks none.
+   * it: None for a block that asks none. It dies as the block's check
+   * does, or as the block throws as it is asked.
    */
   readonly ask: (
     block: TaskOf<AnyBlock>,
@@ -409,7 +411,8 @@ export interface Runner {
   /**
    * Reads a block's view data (`ViewData.read` in the block contract) with
    * the block's services, as `ask` asks a task's question. It never fails:
-   * what goes wrong is the block's to say in its data.
+   * what goes wrong is the block's to say in its data. It dies as the
+   * block's read does, or as the block throws as it is asked.
    */
   readonly readViewData: (
     block: AnyBlock,
@@ -943,9 +946,6 @@ const choiceView = (choice: Choice<string>): ChoiceView => {
     ? { key, label, personOnly: true, destructive: true }
     : { key, label, personOnly: true }
 }
-
-/** A question's heading or message, cut to `LIMITS.maxQuestionChars`. */
-const cutQuestionText = (text: string): string => cutTo(LIMITS.maxQuestionChars, text)
 
 /** Whether a window would show `a` and `b` alike: the choices are the block's, so the same. */
 const sameQuestion = (a: QuestionView, b: QuestionView): boolean =>
@@ -4573,8 +4573,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       }
       const shown: QuestionView = {
         subject: question.subject,
-        heading: cutQuestionText(question.heading),
-        message: cutQuestionText(question.message),
+        heading: question.heading,
+        message: question.message,
         choices: Arr.map(choices, choiceView),
         origin,
       }
