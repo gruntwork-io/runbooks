@@ -56,7 +56,7 @@ export function Runbook({
   const instructionMode = useInstructionMode()
   const pages = usePages(document)
   const sections = sectionsOf(document)
-  usePublished("navigation", navigationOf(sections.list, pages.moves))
+  usePublished("navigation", navigationOf(sections.list, pages.moves, pages.pages))
   return (
     <PagesContext value={pages.pages}>
       <article className="runbook markdown-body">

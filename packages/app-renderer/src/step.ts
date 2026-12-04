@@ -47,22 +47,57 @@ export interface Progress {
 }
 
 /**
- * How far through `steps` the session is, as `views` and `shown` hold their
- * blocks now. A step the engine hides (`ShownView.hidden`), as one in a
- * ShowWhen whose content doesn't show, counts in neither, until it shows,
- * but in instruction mode, where nothing hides.
+ * The steps among `steps` that count now, as `shown` holds their blocks.
+ * A step the engine hides (`ShownView.hidden`), as one in a ShowWhen whose
+ * content doesn't show, counts in neither, until it shows, but in
+ * instruction mode, where nothing hides.
  */
+const countedAmong = (
+  steps: ReadonlyArray<Step>,
+  shown: ReadonlyMap<number, ShownView> | undefined,
+  instructionMode: boolean,
+): ReadonlyArray<Step> =>
+  steps.filter(({ block }) => instructionMode || shown?.get(block.index)?.hidden !== true)
+
+/** How far through `steps` the session is, as `views` and `shown` hold their blocks now (`countedAmong`). */
 export function progressOf(
   steps: ReadonlyArray<Step>,
   views: ReadonlyMap<string, BlockView>,
   shown: ReadonlyMap<number, ShownView> | undefined,
   instructionMode: boolean,
 ): Progress {
-  const counted = steps.filter(
-    ({ block }) => instructionMode || shown?.get(block.index)?.hidden !== true,
-  )
+  const counted = countedAmong(steps, shown, instructionMode)
   return {
     done: counted.filter(({ id, block }) => stepDone(block, views.get(id)?.status)).length,
     total: counted.length,
   }
+}
+
+/** The steps `progressOf` counts that are not done, in their order. */
+export const stepsLeft = (
+  steps: ReadonlyArray<Step>,
+  views: ReadonlyMap<string, BlockView>,
+  shown: ReadonlyMap<number, ShownView> | undefined,
+  instructionMode: boolean,
+): ReadonlyArray<Step> =>
+  countedAmong(steps, shown, instructionMode).filter(
+    ({ id, block }) => !stepDone(block, views.get(id)?.status),
+  )
+
+/**
+ * The step to go to next among `left`, the steps not done, in the order of
+ * `steps`, after the one gone to last (`last`): the first of `left` after
+ * it, or the first of all when none is after it, or none was gone to, or
+ * it is no step now, as today's runbook-issues bar goes from issue to
+ * issue (web/src/components/layout/ErrorSummaryBanner.tsx). None when
+ * every step is done.
+ */
+export function nextStepAfter(
+  steps: ReadonlyArray<Step>,
+  left: ReadonlyArray<Step>,
+  last: string | undefined,
+): Step | undefined {
+  const place = new Map(steps.map(({ id }, index) => [id, index]))
+  const after = last === undefined ? -1 : (place.get(last) ?? -1)
+  return left.find(({ id }) => (place.get(id) ?? -1) > after) ?? left[0]
 }

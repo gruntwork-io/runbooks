@@ -5,7 +5,7 @@
  * macOS the traffic lights sit inset in it; on Windows and Linux Electron
  * draws the window's controls over its right end, in the theme's colors.
  * A count and a bar along its bottom edge say how many of the runbook's
- * steps are done.
+ * steps are done, and the count goes to the next step not done.
  *
  * Runs against the build in app-out/: `just app-build` builds it first.
  */
@@ -118,6 +118,8 @@ test.describe("the window's title bar", () => {
         "Copy session name: no-drag",
         expect.stringMatching(/^Rename session [a-z-]+: no-drag$/),
         "Copy session directory: no-drag",
+        // The step count, a button while a step is left.
+        "0 of 1 step done: no-drag",
         "Menu: no-drag",
       ],
       menus: [],
@@ -236,5 +238,53 @@ test.describe("the window's title bar", () => {
     await expect(count).toBeHidden()
     await expect(banner.getByText("Session", { exact: true })).toBeHidden()
     await expect(bar).toBeVisible()
+  })
+
+  test("goes from the count to the next step not done, showing the chapter that holds it, and from the last back to the first", async ({
+    launch,
+  }, testInfo: TestInfo) => {
+    const folder = testInfo.outputPath("steps-in-chapters")
+    fs.mkdirSync(folder, { recursive: true })
+    const filler = Array.from({ length: 60 }, (_, line) => `Line ${line + 1}.\n\n`).join("")
+    fs.writeFileSync(
+      path.join(folder, "runbook.mdx"),
+      [
+        "# Steps in chapters\n\n",
+        '<Chapter id="one" title="One">\n\n<Command id="first" command="true" />\n\n',
+        '<Command id="second" command="true" />\n\n</Chapter>\n\n',
+        `<Chapter id="two" title="Two">\n\n${filler}<Command id="third" command="true" />\n\n</Chapter>\n`,
+      ].join(""),
+    )
+    const { page } = await launch({ args: [folder] })
+    await expectCleanRunbook(page)
+    await trust(page)
+    const frameOf = (id: string) => page.locator(`#runbook-block-${id}`)
+    await frameOf("first").getByRole("button", { name: "Run", exact: true }).click()
+    /** The count, a button while `done` of the three steps are done. */
+    const count = (done: number) =>
+      page.getByRole("banner").getByRole("button", { name: `${done} of 3 steps done` })
+    const chapter = page.getByRole("navigation", { name: "Chapter bar" })
+    await expect(chapter).toContainText("Chapter 1 of 2 · One")
+
+    await count(1).click()
+    await expect(frameOf("second")).toBeInViewport()
+    // The next is on the chapter the window hides: it shows that chapter, scrolled to the step.
+    await count(1).click()
+    await expect(chapter).toContainText("Chapter 2 of 2 · Two")
+    await expect(frameOf("third")).toBeInViewport()
+    await expect(page.getByText("Line 1.", { exact: true })).not.toBeInViewport()
+    // From the last back to the first not done.
+    await count(1).click()
+    await expect(chapter).toContainText("Chapter 1 of 2 · One")
+    await expect(frameOf("second")).toBeInViewport()
+    await frameOf("second").getByRole("button", { name: "Run", exact: true }).click()
+    await count(2).click()
+    await expect(chapter).toContainText("Chapter 2 of 2 · Two")
+    await frameOf("third").getByRole("button", { name: "Run", exact: true }).click()
+    // Every step done: the count is only text.
+    await expect(page.getByTestId("runbook-progress-count")).toHaveText("3 of 3 steps done")
+    await expect(page.getByRole("banner").getByRole("button", { name: /steps done/ })).toHaveCount(
+      0,
+    )
   })
 })

@@ -79,6 +79,10 @@
   .progress-count[data-finished] {
     @apply text-success;
   }
+  /* While a step is left, a button to the next one, as the title bar's other buttons are on hover. */
+  button.progress-count {
+    @apply -mx-1 cursor-pointer rounded px-1 py-0.5 transition-colors hover:bg-accent hover:text-foreground;
+  }
   .progress-count > svg {
     @apply size-3.5;
   }

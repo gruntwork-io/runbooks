@@ -4,42 +4,109 @@
  * "2 of 5 steps done", green with a check once every step is, and a bar
  * along the header's bottom edge, filled in proportion. Which blocks are
  * steps, and when one is done, is `step.ts`'s, as Contents counts them per
- * page. A runbook with no steps shows neither.
+ * page. A runbook with no steps shows neither. While a step is left, the
+ * count is a button that goes to the next one not done.
  */
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipPortal,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@radix-ui/react-tooltip"
 import { CircleCheck } from "lucide-react"
+import { useContext, useState } from "react"
 import type { DocumentView } from "@runbooks/core/protocol"
+import { goToBlock } from "./blockLink.tsx"
 import { useBlockViews, useDocument, useInstructionMode, useShownViews } from "./following.ts"
 import { framedBlocksIn } from "./markdown.tsx"
-import { type Progress, progressOf, stepsAmong } from "./step.ts"
+import { WindowCommandsContext } from "./palette/windowCommands.ts"
+import {
+  nextStepAfter,
+  type Progress,
+  progressOf,
+  type Step,
+  stepsAmong,
+  stepsLeft,
+} from "./step.ts"
+
+/** The runbook's progress, with its steps, for the count to go to those not done. */
+export interface RunbookProgress extends Progress {
+  /** Every step, in the runbook's order. */
+  readonly steps: ReadonlyArray<Step>
+  /** The steps counted that are not done, in that order (`stepsLeft`). */
+  readonly left: ReadonlyArray<Step>
+}
 
 /**
  * The progress of the runbook the window follows, as the session holds it
  * now, or as the window opened it until it has read the session.
  */
-export function useProgress(opened: DocumentView): Progress {
+export function useProgress(opened: DocumentView): RunbookProgress {
   const document = useDocument() ?? opened
   const views = useBlockViews()
   const shown = useShownViews()
   const instructionMode = useInstructionMode()
   const steps = stepsAmong(framedBlocksIn(document.tree, document.blocks))
-  return progressOf(steps, views, shown, instructionMode)
+  return {
+    ...progressOf(steps, views, shown, instructionMode),
+    steps,
+    left: stepsLeft(steps, views, shown, instructionMode),
+  }
 }
 
 const progressText = ({ done, total }: Progress) =>
   `${done} of ${total} ${total === 1 ? "step" : "steps"} done`
 
-/** The count, which the title bar shows from 1024px up. */
-export function ProgressCount({ progress }: { readonly progress: Progress }) {
-  const finished = progress.done === progress.total
+/**
+ * The count, which the title bar shows from 1024px up. Once every step is
+ * done it is only text; before, it is a button that scrolls to the next
+ * step not done: each click to the one after the step the last went to,
+ * and from the last back to the first, as today's runbook-issues bar goes
+ * from issue to issue. A step on a page the window hides shows its page
+ * first, as a link to it does (`Navigation.showHidden`). The button keeps
+ * focus, so Enter goes on to the next.
+ */
+export function ProgressCount({ progress }: { readonly progress: RunbookProgress }) {
+  const commands = useContext(WindowCommandsContext)
+  const [last, setLast] = useState<string | undefined>(undefined)
+  if (progress.done === progress.total)
+    return (
+      <span className="progress-count" data-testid="runbook-progress-count" data-finished="">
+        <CircleCheck aria-hidden />
+        {progressText(progress)}
+      </span>
+    )
   return (
-    <span
-      className="progress-count"
-      data-testid="runbook-progress-count"
-      data-finished={finished ? "" : undefined}
-    >
-      {finished ? <CircleCheck aria-hidden /> : null}
-      {progressText(progress)}
-    </span>
+    <TooltipProvider delayDuration={400}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            className="progress-count"
+            data-testid="runbook-progress-count"
+            onClick={(event) => {
+              const next = nextStepAfter(progress.steps, progress.left, last)
+              if (next === undefined) return
+              setLast(next.id)
+              goToBlock(
+                commands?.published.get().navigation?.showHidden ?? (() => false),
+                event.currentTarget.ownerDocument,
+                next.id,
+                false,
+              )
+            }}
+          >
+            {progressText(progress)}
+          </button>
+        </TooltipTrigger>
+        <TooltipPortal>
+          <TooltipContent side="bottom" className="session-tooltip">
+            Go to the next step not done
+          </TooltipContent>
+        </TooltipPortal>
+      </Tooltip>
+    </TooltipProvider>
   )
 }
 

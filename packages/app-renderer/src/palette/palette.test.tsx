@@ -431,6 +431,7 @@ describe("the window's commands", () => {
       sections: () => [{ id: "runbook-section-0", level: 1, text: "Intro" }],
       jump: () => {},
       pages: { noun: "part", names: ["One", "Two"], current: 0, shown: 0, goTo: () => {} },
+      showHidden: () => false,
     }
     const ids = commands.commands({ ...commands.now(), navigation }).map((command) => command.id)
     expect(ids).toContain("commandPalette")
@@ -452,6 +453,7 @@ describe("the window's commands", () => {
         shown: 0,
         goTo: (page) => calls.push(`go to ${page}`),
       },
+      showHidden: () => false,
     }
     // The Files split's, as filesPanel.tsx publishes it.
     const files: GeneratedFilesShown = {

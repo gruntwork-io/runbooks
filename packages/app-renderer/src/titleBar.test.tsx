@@ -25,7 +25,7 @@ const { RunbookTitle, TitleBar } = await import("./titleBar.tsx")
 const { makeSessionRequests } = await import("./sessions/requests.ts")
 const { agentAccessOf } = await import("./agentAccess/control.ts")
 const { pageSources } = await import("./pageSources.ts")
-const { makeWindowCommands } = await import("./palette/windowCommands.ts")
+const { makeWindowCommands, WindowCommandsContext } = await import("./palette/windowCommands.ts")
 const { makeDialogOpener } = await import("./system/customCaDialog.tsx")
 const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
@@ -76,7 +76,7 @@ const documentOf = (
 /**
  * The title bar over `main`, the window following a session of the runbook
  * at `path`, opened as `document`, that it shows as `live`, with its own
- * requests.
+ * requests and commands, as the window's.
  */
 const barOf = async (
   main: FakeMain,
@@ -110,18 +110,20 @@ const barOf = async (
     }),
   )
   const shown = render(
-    <FollowingContext value={following}>
-      <TitleBar commands={commands}>
-        <RunbookTitle
-          engine={engine}
-          session={{ ...summary, path }}
-          document={document}
-          requests={requests}
-        />
-      </TitleBar>
-    </FollowingContext>,
+    <WindowCommandsContext value={commands}>
+      <FollowingContext value={following}>
+        <TitleBar commands={commands}>
+          <RunbookTitle
+            engine={engine}
+            session={{ ...summary, path }}
+            document={document}
+            requests={requests}
+          />
+        </TitleBar>
+      </FollowingContext>
+    </WindowCommandsContext>,
   )
-  return { store, shown, requests }
+  return { store, shown, requests, commands }
 }
 
 /** A main that answers each `RenameSession` with `answer`, and nothing else. */
@@ -674,13 +676,129 @@ describe("the step count and the progress bar", () => {
     expect(count()).toBe("1 of 1 step done")
     expect(bar()).toEqual({ now: "1", max: "1", text: "1 of 1 step done", width: "100%" })
     // The stylesheet colors it green (`.progress-count[data-finished]`).
-    expect(counted.hasAttribute("data-finished")).toBe(true)
-    expect(counted.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
+    const finished = screen.getByTestId("runbook-progress-count")
+    expect(finished.hasAttribute("data-finished")).toBe(true)
+    expect(finished.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
     // From 1024px up (`.title-bar-steps`), after the session's folder button.
-    expect(counted.parentElement?.className).toBe("title-bar-steps")
-    expect(counted.parentElement?.previousElementSibling?.getAttribute("aria-label")).toBe(
+    expect(finished.parentElement?.className).toBe("title-bar-steps")
+    expect(finished.parentElement?.previousElementSibling?.getAttribute("aria-label")).toBe(
       "Copy session directory",
     )
+  })
+
+  describe("as a button to the next step not done", () => {
+    /** Each scroll to a block's frame, as `scrollToBlock` makes it: the block and where it lands. */
+    const scrolled: string[] = []
+    /** The frames of `blocks`, as the runbook draws them, each recording a scroll to it. */
+    const drawFrames = (blocks: ReadonlyArray<string>) => {
+      for (const block of blocks) {
+        const frame = document.createElement("div")
+        frame.id = `runbook-block-${block}`
+        frame.scrollIntoView = (options) => {
+          scrolled.push(`${block} ${typeof options === "object" ? options.block : options}`)
+        }
+        document.body.append(frame)
+      }
+    }
+    afterEach(() => {
+      scrolled.length = 0
+      for (const frame of document.querySelectorAll("[id^='runbook-block-']")) frame.remove()
+    })
+    const STEPS = ["check", "finish", "inputs", "deploy", "login", "later"]
+    const button = () => screen.getByRole("button", { name: /steps? done$/ })
+
+    it("goes to the next step not done at each click, after the one it went to last, and from the last back to the first", async () => {
+      const user = userEvent.setup()
+      drawFrames(STEPS)
+      const { store } = await barOf(
+        renaming(),
+        { blocks: viewsOf({ check: DONE, deploy: DONE }) },
+        { document: RUNBOOK },
+      )
+      expect(button().textContent).toBe("2 of 6 steps done")
+      for (let click = 0; click < 5; click++) await user.click(button())
+      expect(scrolled.splice(0)).toEqual([
+        "finish center",
+        "inputs center",
+        "login center",
+        "later center",
+        "finish center",
+      ])
+      // Focus stays on it, so Enter goes on.
+      expect(document.activeElement).toBe(button())
+      // A step done since is passed over, and one after it is next.
+      act(() =>
+        store.set({ ...store.get(), blocks: viewsOf({ check: DONE, deploy: DONE, inputs: DONE }) }),
+      )
+      await user.keyboard("{Enter}")
+      expect(scrolled.splice(0)).toEqual(["login center"])
+      // A step the engine hides is no step to go to: the last is passed over, back to the first.
+      act(() =>
+        store.set({
+          ...store.get(),
+          shown: new Map<number, ShownView>([[8, { index: 8, hidden: true }]]),
+        }),
+      )
+      await user.click(button())
+      expect(scrolled.splice(0)).toEqual(["finish center"])
+    })
+
+    it("shows the page the window hides that holds the step, as a link to it does, and scrolls to nothing itself", async () => {
+      const user = userEvent.setup()
+      drawFrames(STEPS)
+      const { commands } = await barOf(
+        renaming(),
+        { blocks: viewsOf({ check: DONE }) },
+        { document: RUNBOOK },
+      )
+      const shownPages: unknown[] = []
+      // As the runbook publishes its places, which the Header menu reads too.
+      act(() =>
+        commands.publish("navigation", {
+          sections: () => [],
+          jump: () => undefined,
+          pages: undefined,
+          showHidden: (...asked) => {
+            shownPages.push(asked)
+            return true
+          },
+        }),
+      )
+      await user.click(button())
+      expect(shownPages).toEqual([["runbook-block-finish", "center", false]])
+      expect(scrolled).toEqual([])
+    })
+
+    it("says where it goes, on hover", async () => {
+      const user = userEvent.setup()
+      await barOf(renaming(), { blocks: viewsOf() }, { document: RUNBOOK })
+      await user.hover(button())
+      expect((await screen.findByRole("tooltip")).textContent).toBe("Go to the next step not done")
+    })
+
+    it("is no button once every step is done", async () => {
+      const { store } = await barOf(
+        renaming(),
+        { blocks: viewsOf({ check: DONE, finish: DONE, inputs: DONE, deploy: DONE, login: DONE }) },
+        { document: RUNBOOK },
+      )
+      expect(button().textContent).toBe("5 of 6 steps done")
+      act(() =>
+        store.set({
+          ...store.get(),
+          blocks: viewsOf({
+            check: DONE,
+            finish: DONE,
+            inputs: DONE,
+            deploy: DONE,
+            login: DONE,
+            later: DONE,
+          }),
+        }),
+      )
+      expect(count()).toBe("6 of 6 steps done")
+      expect(screen.queryByRole("button", { name: /steps? done$/ })).toBeNull()
+    })
   })
 
   it("counts the runbook as the session holds it once the window read it, and shows neither for one with no steps", async () => {

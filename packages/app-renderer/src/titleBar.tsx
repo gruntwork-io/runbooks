@@ -11,7 +11,7 @@
  *   which a click renames (`sessions/sessionName.tsx`), between a button
  *   that copies it and one that copies the session's folder
  *   (`sessions/copyButton.tsx`), then how many of the runbook's steps are
- *   done (`progress.tsx`). The window's title is the session's name, the
+ *   done, which goes to the next one not done (`progress.tsx`). The window's title is the session's name, the
  *   runbook's and the app's (`windowTitleOf`), so the OS's window list
  *   names both;
  * - the Header menu (`palette/headerMenu.tsx`), clear of the window's
