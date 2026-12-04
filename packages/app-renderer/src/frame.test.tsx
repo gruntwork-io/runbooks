@@ -906,8 +906,9 @@ describe("a block's frame, as the engine has the block", () => {
     ).toEqual([
       "Waiting for input values:",
       "Project Name, Author in project",
-      "id in config",
-      "tags.env in config",
+      // An empty field a template reads, by its label too, a map's key after it.
+      "ID in config",
+      "Tags.env in config",
       "Fill them in to run this block.",
     ])
     expect(shown).toContain(
@@ -1600,7 +1601,7 @@ describe("a block's frame, as the engine has the block", () => {
     expect(times('<div class="toy">none</div>')).toBe(0)
     expect(times("Waiting for:")).toBe(2)
     expect(
-      times('<code>id</code> in <a href="#runbook-block-config" class="block-link">config</a>'),
+      times('<code>ID</code> in <a href="#runbook-block-config" class="block-link">config</a>'),
     ).toBe(2)
     expect(
       times('<a href="#runbook-block-build" class="block-link">build</a> to run successfully'),
