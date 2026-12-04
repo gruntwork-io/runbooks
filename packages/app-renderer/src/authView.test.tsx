@@ -434,6 +434,22 @@ describe("the common auth view", () => {
     expect(answer?.split(" ")).toEqual(expect.arrayContaining(["bg-muted", "text-help-foreground"]))
   })
 
+  it("draws the chosen tab's words in the amber that reads at 4.5:1 on a sign-in block (theme.test.ts), not the brighter one", () => {
+    lived({ _tag: "SignedOut", methods: METHODS })
+    expect(
+      screen.getByRole("tab", { name: "Static Credentials" }).getAttribute("aria-selected"),
+    ).toBe("true")
+    const chosen = /\.auth-tabs \[aria-selected="true"\] \{\s*@apply ([^;]+);/.exec(
+      readFileSync(new URL("./app.css", import.meta.url), "utf8"),
+    )?.[1]
+    const classes = chosen?.split(" ") ?? []
+    expect(classes).toEqual(
+      expect.arrayContaining(["text-warning-foreground", "hover:text-warning-foreground"]),
+    )
+    // text-warning reads at 2.55:1 on the block's amber in light.
+    expect(classes).not.toContain("text-warning")
+  })
+
   it("shows a secret field's text while the person asks, with today's eye button beside it, which sends nothing", async () => {
     const user = userEvent.setup()
     const block = lived({ _tag: "SignedOut", methods: [CREDENTIALS] })

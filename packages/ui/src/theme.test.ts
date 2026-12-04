@@ -51,6 +51,8 @@ const PAIRS = [
   ["info-foreground", "info", "every sign-in block's sign-in and found-login buttons"],
   ["help-foreground", "muted", "a sign-in method's help answer"],
   ["success-muted-foreground", "success-muted", "GitClone's Clone complete"],
+  // A sign-in block waits on warning-muted, at half strength over the page or whole while it runs: whole is the darker in light and the lighter in dark.
+  ["warning-foreground", "warning-muted", "the chosen sign-in tab, on a sign-in block"],
 ] as const
 
 describe("the theme's text colours", () => {
