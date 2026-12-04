@@ -437,6 +437,11 @@ type ViewOf<T extends FieldView["type"]> = Extract<FieldView, { readonly type: T
 
 /** A list's or map's `x-schema`: each element's or entry field's type, by name. */
 type ElementTypes = NonNullable<ViewOf<"map">["schema"]>
+type ElementType = ElementTypes[string]
+
+/** Whether an element of `type` is a number box: an int, a float, or a `number`, which takes any number. */
+const isNumberElement = (type: ElementType): boolean =>
+  type === "int" || type === "float" || type === "number"
 
 /** Options as a field's view shows them: an enum's, or the ones a list's items are chosen from. */
 interface Shown {
@@ -1073,7 +1078,7 @@ function MapControl({ id, field, value, onChange }: ControlProps) {
 /** The element types of a list's or map's `x-schema`, in the key order given. */
 const schemaOf = (
   schema: ElementTypes | undefined,
-): ReadonlyArray<readonly [string, FieldView["type"]]> => Object.entries(schema ?? {})
+): ReadonlyArray<readonly [string, ElementType]> => Object.entries(schema ?? {})
 
 /**
  * A map with an `x-schema`: Add opens a new entry, its name (labelled as the
@@ -1139,7 +1144,7 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<Vi
                   </select>
                 ) : (
                   <input
-                    type={type === "int" || type === "float" ? "number" : "text"}
+                    type={isNumberElement(type) ? "number" : "text"}
                     id={`${id}-${name}`}
                     value={shown}
                     onChange={(event) => set(event.target.value)}
@@ -1206,12 +1211,12 @@ function TupleControl({
         return (
           <div key={position} className="form-entry-field">
             <label htmlFor={elementId}>{elementLabel(type)}</label>
-            {type === "int" || type === "float" ? (
+            {isNumberElement(type) ? (
               <NumberBox
                 id={elementId}
                 value={typeof item === "number" ? item : ""}
                 parse={type === "int" ? (text) => parseInt(text, 10) : parseFloat}
-                step={type === "float" ? "any" : undefined}
+                step={type === "int" ? undefined : "any"}
                 disabled={isReadOnly(field)}
                 onChange={(number) => set(index, number)}
               />
@@ -1242,12 +1247,14 @@ function TupleControl({
 }
 
 /** What a tuple element's box asks for, as today's form says it. */
-function elementLabel(type: FieldView["type"]): string {
+function elementLabel(type: ElementType): string {
   switch (type) {
     case "int":
       return "Enter an integer"
     case "float":
       return "Enter a float"
+    case "number":
+      return "Enter a number"
     case "bool":
       return "Enter a boolean"
     case "string":

@@ -19,6 +19,7 @@
 import { Array as Arr, Option, Result, Schema } from "effect"
 import type { IgnoredSetting, RunbookTexts } from "@runbooks/blocks-core/contract"
 import {
+  ElementType,
   type ElementTypes,
   type Field,
   FieldType,
@@ -73,6 +74,7 @@ const isAbsent = (value: unknown): value is null | undefined =>
   value === undefined || value === null
 
 const FIELD_TYPES: ReadonlySet<string> = new Set(FieldType.literals)
+const ELEMENT_TYPES: ReadonlySet<string> = new Set(ElementType.literals)
 const VALIDATION_KINDS: ReadonlySet<string> = new Set(ValidationKind.literals)
 const decodeValue = Schema.decodeUnknownResult(FieldValue)
 
@@ -494,7 +496,13 @@ function schemaOf(raw: unknown, at: Path, name: string, report: Report): Element
   const entries = Object.entries(raw)
   return entries.length === 0
     ? undefined
-    : Object.fromEntries(entries.map(([key, type]) => [key, typeOf(type)]))
+    : Object.fromEntries(entries.map(([key, type]) => [key, elementTypeOf(type)]))
+}
+
+/** An element's type as an `x-schema` spells it, in any case: a field's type or `number`, else text. */
+function elementTypeOf(raw: unknown): ElementType {
+  const lower = typeof raw === "string" ? raw.toLowerCase() : ""
+  return ELEMENT_TYPES.has(lower) ? (lower as ElementType) : "string"
 }
 
 /**
