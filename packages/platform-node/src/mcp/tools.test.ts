@@ -708,6 +708,12 @@ describe("the MCP tools", () => {
         expect(schema).not.toContain('"folders"')
         expect(schema).not.toContain('"preview"')
       }
+      // Each block's data has its own shape, which its docs page gives.
+      const getBlock = tools.find((tool) => tool.name === "get_block")?.description
+      expect(getBlock).toContain("has `viewData` once the session is trusted")
+      expect(getBlock).toContain(
+        "the block's own, given under View data on its page: https://runbooks.gruntwork.io/authoring/blocks/ and the block's tag in lower case",
+      )
     })
   })
 

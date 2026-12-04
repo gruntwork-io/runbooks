@@ -27,6 +27,7 @@ import { Schema } from "effect"
 import type { Rpc, RpcSchema } from "effect/rpc"
 import {
   APPROVED_CREDENTIAL_ACTIONS,
+  DOCS_URL,
   type EngineCommand,
   LIMITS,
   type PersonOnly,
@@ -189,7 +190,9 @@ export const toolsFor = (served: ToolsServed): { readonly [C in AgentCommand]: T
       name: "get_block",
       title: "Show a block",
       description:
-        "One block: its status, the approval it awaits, a page of its latest run's log (from `logOffset`, at most `logLimit` lines; `total` counts them), its outputs, a form's fields with their values, defaults, validations and whether you reviewed them, a credential block's state, and the files its run touched. Sensitive values are Hidden, except in the log: it is the script's output as printed, so it holds any secret the script printed.",
+        "One block: its status, the approval it awaits, a page of its latest run's log (from `logOffset`, at most `logLimit` lines; `total` counts them), its outputs, a form's fields with their values, defaults, validations and whether you reviewed them, a credential block's state, and the files its run touched. Sensitive values are Hidden, except in the log: it is the script's output as printed, so it holds any secret the script printed. " +
+        "A block that reads data for its view, such as the folders a form lists to pick from or a file a block shows rendered, has `viewData` once the session is trusted: its latest read's state, and once `Read`, the read's `data`, JSON whose shape is the block's own, given under View data on its page: " +
+        `${DOCS_URL}authoring/blocks/ and the block's tag in lower case, such as ${DOCS_URL}authoring/blocks/templateinline/.`,
       hints: READ,
     },
     GetScriptFiles: {
