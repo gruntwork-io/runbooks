@@ -15,6 +15,7 @@ import path from "node:path"
 import { importGraph } from "../../scripts/import-graph.ts"
 import { E2E_COUNTERPARTS, proofsOf } from "./e2eSpecs.ts"
 import { ENTRIES, GUARDED, SWITCHES } from "./fakes.ts"
+import { putToysIn, toysIn } from "./toyBlock.ts"
 
 /**
  * The gates run as `just` runs them: `bun baseline/gate/<gate>.ts`, a
@@ -198,6 +199,124 @@ describe("bun baseline/gate/toyBlock.ts count", () => {
         "The toy block in blocks/toy-wide/ adds 3 lines outside it; a block may add at most 2.",
         "The toy block in blocks/toy/ adds 2 lines outside it; a block may add at most 2.",
       ])
+    },
+    TEST_WITHIN,
+  )
+})
+
+describe("bun baseline/gate/toyBlock.ts covered", () => {
+  const GATE = "baseline/gate/toyBlock.ts"
+  const TOYS = "baseline/gate/toys"
+  /** The toys' patches, in name order, as covered reads them. */
+  const PATCHES = readdirSync(path.join(ROOT, TOYS))
+    .sort()
+    .map((name) => `${TOYS}/${name}`)
+  /** What covered reads besides its imports: the registry's files, the toys' patches, and package.json, whose version the toys' fixtures are parsed for. */
+  const READ = [
+    "blocks/index.ts",
+    "blocks/views.ts",
+    "blocks/inProcess.ts",
+    ...PATCHES,
+    "package.json",
+  ]
+
+  /**
+   * A copy of what covered reads of this tree, each of `patches` written
+   * into the toys' folder by name, or taken out of it for null.
+   */
+  function treeWith(patches: Readonly<Record<string, string | null>> = {}): string {
+    const root = treeFor(GATE, READ)
+    for (const [name, text] of Object.entries(patches))
+      if (text === null) rmSync(path.join(root, TOYS, name))
+      else write(root, { [`${TOYS}/${name}`]: text })
+    return root
+  }
+
+  /** `root` with its toys put in, as `run` puts them in before covered. */
+  function withToysIn(root: string): string {
+    expect(putToysIn(root, toysIn(path.join(root, TOYS)))).toBeUndefined()
+    return root
+  }
+
+  const errorsOf = (stderr: string) => stderr.split("\n").filter((line) => line !== "")
+
+  it(
+    "exits 1 for a class with no toy, naming it",
+    async () => {
+      const ran = await run(withToysIn(treeWith({ "toy-auth.patch": null })), GATE, "covered")
+      expect({ exit: ran.exit, errors: errorsOf(ran.stderr) }).toEqual({
+        exit: 1,
+        errors: ["No toy is credential."],
+      })
+    },
+    TEST_WITHIN,
+  )
+
+  it(
+    "exits 1 for a toy whose block it can't read from the registry, though every class has a toy, naming it",
+    async () => {
+      // A sixth toy: a folder with a block.ts, and no line in blocks/index.ts.
+      const bare = [
+        "diff --git a/blocks/toy-bare/block.ts b/blocks/toy-bare/block.ts",
+        "new file mode 100644",
+        "--- /dev/null",
+        "+++ b/blocks/toy-bare/block.ts",
+        "@@ -0,0 +1 @@",
+        "+export {}",
+        "",
+      ].join("\n")
+      const ran = await run(withToysIn(treeWith({ "toy-bare.patch": bare })), GATE, "covered")
+      expect({ exit: ran.exit, errors: errorsOf(ran.stderr) }).toEqual({
+        exit: 1,
+        errors: [
+          "blocks/toy-bare/: its patch adds 0 lines to blocks/index.ts that export its folder's block.ts; a toy adds 1",
+        ],
+      })
+    },
+    TEST_WITHIN,
+  )
+
+  it(
+    "exits 1 for a toy whose block is of another class than its patch's name says, reading the class from the registry",
+    async () => {
+      const auth = readFileSync(path.join(ROOT, TOYS, "toy-auth.patch"), "utf8")
+      const asTask = auth.replace('\n+  class: "credential",\n', '\n+  class: "task",\n')
+      expect(asTask).not.toBe(auth)
+      const ran = await run(withToysIn(treeWith({ "toy-auth.patch": asTask })), GATE, "covered")
+      expect({
+        exit: ran.exit,
+        auth: ran.lines.filter((line) => line.startsWith("blocks/toy-auth/: ")),
+        errors: errorsOf(ran.stderr),
+      }).toEqual({
+        exit: 1,
+        auth: [
+          "blocks/toy-auth/: ToyAuth, a task block that names no block, gives no outputs and is not expected blocked",
+        ],
+        errors: ["No toy is credential."],
+      })
+    },
+    TEST_WITHIN,
+  )
+
+  it(
+    "exits 1 when the toys are not in the tree, naming each toy's folder and how to put them in",
+    async () => {
+      const ran = await run(treeWith(), GATE, "covered")
+      const folders = PATCHES.map((patch) => `blocks/${path.basename(patch, ".patch")}/`)
+      expect({
+        exit: ran.exit,
+        notIn: errorsOf(ran.stderr).filter((line) =>
+          line.endsWith(
+            " is not in the tree. `bun baseline/gate/toyBlock.ts run` puts the toys in first.",
+          ),
+        ),
+      }).toEqual({
+        exit: 1,
+        notIn: folders.map(
+          (folder) =>
+            `${folder} is not in the tree. \`bun baseline/gate/toyBlock.ts run\` puts the toys in first.`,
+        ),
+      })
     },
     TEST_WITHIN,
   )
