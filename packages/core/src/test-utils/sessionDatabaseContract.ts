@@ -398,6 +398,40 @@ export function sessionDatabaseContract(name: string, open: () => Promise<Opened
       })
     })
 
+    it("forgets a runbook's trust by its whole path: a runbook whose path an SQL pattern of it would match keeps its own", async () => {
+      const forgotten = ["/a/r_b", "/a/100%"]
+      const kept = ["/a/rxb", "/a/100x", "/a/r_b2"]
+      const runbooks = [...forgotten, ...kept]
+      const found = await withDatabase(
+        Effect.gen(function* () {
+          const db = yield* SessionDatabase
+          for (const [at, runbook] of runbooks.entries()) {
+            yield* db.putSession(session(`s${at}`, { runbook, trusted: Option.some(HASH) }))
+            yield* db.putRememberedTrust({ runbook, hashes: "h", at }, 10)
+          }
+          for (const runbook of forgotten) yield* db.forgetTrust(runbook)
+          return yield* Effect.forEach(runbooks, (runbook, at) =>
+            Effect.gen(function* () {
+              const remembered = yield* db.rememberedTrust(runbook)
+              const saved = yield* db.session(`s${at}`)
+              return {
+                runbook,
+                remembered: Option.isSome(remembered),
+                trusted: Option.isSome(Option.flatMap(saved, ({ trusted }) => trusted)),
+              }
+            }),
+          )
+        }),
+      )
+      expect(found).toEqual(
+        runbooks.map((runbook) => ({
+          runbook,
+          remembered: kept.includes(runbook),
+          trusted: kept.includes(runbook),
+        })),
+      )
+    })
+
     it("keeps the remembered trust of the runbooks chosen last, the later saved of two chosen at once", async () => {
       const found = await withDatabase(
         Effect.gen(function* () {

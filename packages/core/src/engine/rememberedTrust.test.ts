@@ -322,6 +322,40 @@ describe("trusting a runbook until it changes", () => {
     expect(on.database.rememberedTrust()).toHaveLength(1)
   })
 
+  it("trusts nothing for a remembered hash that differs from the runbook's only at its end, says it changed, and once trusted does not call it remembered", async () => {
+    const on = machine()
+    const row = await start(
+      on,
+      Effect.gen(function* () {
+        const { session } = yield* open
+        yield* trust(session, true)
+        const [remembered] = on.database.rememberedTrust()
+        // Only what is remembered may trust the next session: no saved session's trust does.
+        yield* (yield* Engine).forgetTrust({ session })
+        return remembered
+      }),
+    ).then(({ result }) => result)
+    if (row === undefined) throw new Error("Nothing was remembered.")
+    const hashes = JSON.parse(row.hashes) as { readonly combined: string }
+    const end = hashes.combined.endsWith("0") ? "1" : "0"
+    const combined = `${hashes.combined.slice(0, -1)}${end}`
+    on.database.putRememberedTrust({ ...row, hashes: JSON.stringify({ ...hashes, combined }) })
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const { session, trust: opened } = yield* open
+        // Trusted for this session only, it is not the trust remembered.
+        yield* trust(session)
+        return { opened, trusted: yield* trustOf(session) }
+      }),
+    )
+    const { hash } = result.opened
+    expect(result).toEqual({
+      opened: { trusted: false, hash, changed: { _tag: "Unnamed" } },
+      trusted: { trusted: true, hash },
+    })
+  })
+
   it("trusts nothing for a remembered trust it can't read, and says why", async () => {
     const on = machine()
     on.database.putRememberedTrust({ runbook: RUNBOOK, hashes: "{", at: 0 })
