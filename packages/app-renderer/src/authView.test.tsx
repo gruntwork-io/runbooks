@@ -450,6 +450,68 @@ describe("the common auth view", () => {
     expect(block.sent).toEqual([])
   })
 
+  it("forgets a secret it sent: its box is empty, and the button off until the person types one again", async () => {
+    const user = userEvent.setup()
+    const block = lived({ _tag: "SignedOut", methods: [CREDENTIALS] })
+    const button = () => screen.getByRole("button", { name: "Authenticate" })
+    await user.type(screen.getByLabelText(/^Access Key ID/), "AKIAEXAMPLE")
+    await user.type(screen.getByLabelText(/^Secret Access Key/), "typed-secret-9c2e")
+    await user.click(button())
+    expect(actions(block.sent)).toEqual(["SignIn"])
+    expect(screen.getByLabelText(/^Secret Access Key/)).toHaveProperty("value", "")
+    expect(button()).toHaveProperty("disabled", true)
+    await user.type(screen.getByLabelText(/^Secret Access Key/), "x")
+    expect(button()).toHaveProperty("disabled", false)
+  })
+
+  it("points a secret field at its line of help, as any other", () => {
+    lived({
+      _tag: "SignedOut",
+      methods: [
+        {
+          ...CREDENTIALS,
+          look: {
+            help: [],
+            fields: {
+              secretAccessKey: {
+                help: { type: "root", children: [{ type: "text", value: "Shown once." }] },
+              },
+            },
+          },
+        },
+      ],
+    })
+    const secret = screen.getByLabelText(/^Secret Access Key/)
+    expect(
+      document.getElementById(secret.getAttribute("aria-describedby") ?? "")?.textContent,
+    ).toBe("Shown once.")
+  })
+
+  it("draws each method's own fields: what was typed in one doesn't show in another's field of the same name", async () => {
+    const user = userEvent.setup()
+    const method = (name: string) => ({
+      name,
+      label: name,
+      fields: [
+        { name: "region", label: "Region", required: false, secret: false },
+        { name: "token", label: "Token", required: true, secret: true },
+      ],
+      defaults: {},
+    })
+    const block = lived({ _tag: "SignedOut", methods: [method("first"), method("second")] })
+    await user.type(screen.getByLabelText(/^Region/), "eu-west-2")
+    await user.type(screen.getByLabelText(/^Token/), "typed-secret-9c2e")
+    expect(screen.getByRole("button", { name: "Authenticate" })).toHaveProperty("disabled", false)
+    await user.click(screen.getByRole("tab", { name: "second" }))
+    expect(screen.getByLabelText(/^Region/)).toHaveProperty("value", "")
+    expect(screen.getByLabelText(/^Token/)).toHaveProperty("value", "")
+    expect(screen.getByRole("button", { name: "Authenticate" })).toHaveProperty("disabled", true)
+    // Back on the first: what was typed there, though not its secret, which the page doesn't keep.
+    await user.click(screen.getByRole("tab", { name: "first" }))
+    expect(screen.getByLabelText(/^Region/)).toHaveProperty("value", "eu-west-2")
+    expect(block.sent).toEqual([])
+  })
+
   it("marks a field the method signs in without as optional, and no required field or field of a oneOf group", () => {
     const key = {
       name: "key",

@@ -236,6 +236,28 @@ describe("FormView", () => {
     ])
   })
 
+  it("doesn't count focus moving within a field, from its box to its Reset and back, as leaving it", async () => {
+    const user = userEvent.setup()
+    lateEngine([
+      field("bucketName", "string", {
+        default: "logs",
+        value: shown("Logs"),
+        error: "Must be lowercase",
+      }),
+    ]).page()
+    const shownError = () =>
+      screen.getByTestId("field-bucketName").querySelector(".form-error")?.textContent
+    await user.click(screen.getByRole("textbox", { name: /^Bucket Name/ }))
+    await user.tab({ shift: true })
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Reset Bucket Name to its default" }),
+    )
+    await user.tab()
+    expect(shownError()).toBeUndefined()
+    await user.click(document.body)
+    expect(shownError()).toBe("Must be lowercase")
+  })
+
   it("shows a text field's placeholder in its empty box, and none where the field has none", () => {
     lateEngine([
       field("gitUrl", "string", { placeholder: "https://github.com/org/repo.git" }),
@@ -651,6 +673,28 @@ describe("FormView", () => {
     // A view that names no tablist: the field's label names it.
     lateEngine([field("source", "enum", { options: ["clone"], tabs: { icons: {} } })]).page()
     expect(screen.getByRole("tablist", { name: "Source" })).toBeDefined()
+  })
+})
+
+describe("FormView's read-only tabs", () => {
+  it("draws a read-only enum's tabs, locked or set by the block's view, each off, and a click sends nothing", async () => {
+    const user = userEvent.setup()
+    for (const readOnly of ["locked", "view"] as const) {
+      const engine = lateEngine([
+        field("source", "enum", {
+          options: ["clone", "local"],
+          tabs: { icons: {} },
+          readOnly,
+          value: shown("clone"),
+        }),
+      ])
+      engine.page()
+      const tabs = screen.getAllByRole("tab")
+      expect(tabs.map((tab) => tab.hasAttribute("disabled"))).toEqual([true, true])
+      await user.click(screen.getByRole("tab", { name: "local" }))
+      expect(engine.sent).toEqual([])
+      cleanup()
+    }
   })
 })
 

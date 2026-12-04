@@ -89,12 +89,13 @@ describe("GitClone's view", () => {
     expect(drawn(DONE, uncounted)).not.toContain("Downloaded")
   })
 
-  it("draws only its markdown before a clone, while one runs, after a failed one, and when nothing was cloned", () => {
+  it("draws only its markdown before a clone, while one runs, after a failed one or one done with warnings, and when nothing was cloned", () => {
     for (const [shown, findings] of [
       [undefined, undefined],
       [status({ _tag: "Idle" }), undefined],
       [status({ _tag: "Running" }), undefined],
       [status({ _tag: "Failed", error: { _tag: "TaskFailed", message: "no" } }), FOUND],
+      [status({ _tag: "Done", outcome: "warning" }), FOUND],
       [DONE, undefined],
     ] as const)
       expect(drawn(shown, findings)).toBe(MARKDOWN)

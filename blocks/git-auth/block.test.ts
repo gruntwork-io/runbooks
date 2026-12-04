@@ -165,6 +165,15 @@ describe("GitAuth's request", () => {
       ],
       oauth: ["How can I authenticate to GitHub automatically?"],
     })
+    // GitHub Enterprise Server's token variable is gh's own for it; a GHE.com tenant's is GITHUB_TOKEN.
+    const autoAt = (host: string) =>
+      request(props({ host })).methodLooks?.["oauth"]?.help?.[0]?.answer ?? ""
+    expect(autoAt("github.example.com")).toContain(
+      "Set `GH_ENTERPRISE_TOKEN` to your access token there, and `GH_HOST` to `github.example.com`.",
+    )
+    expect(autoAt("acme.ghe.com")).toContain(
+      "Set `GITHUB_TOKEN` to your access token there, and `GH_HOST` to `acme.ghe.com`.",
+    )
     // Detection off: nothing to find automatically.
     expect(
       asked({ provider: "gitlab", hideProviderSelect: true, detectCredentials: false }).questions,
