@@ -176,7 +176,6 @@ const script = defineTask({
       }),
     ),
   instruction: () => [],
-  plugins: [],
 })
 
 /**
@@ -211,7 +210,6 @@ const fresh = defineTask({
       }).pipe(Effect.mapError(() => new TaskFailed({ message: "could not make the folder" }))),
     ),
   instruction: () => [],
-  plugins: [],
 })
 
 const REGISTRY: Registry = { ...TOY_REGISTRY, Script: script, Fresh: fresh }

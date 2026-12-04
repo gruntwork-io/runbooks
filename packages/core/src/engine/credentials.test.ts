@@ -733,14 +733,14 @@ describe("detecting a credential", () => {
     expect(argsOf("cloud", "detect")[0]?.[1]).toMatchObject({ pins: { account: "AKIAKEYS" } })
   })
 
-  it("is neither held nor failed by what the props it only shows read, and logs them filled", async () => {
+  it("is neither held nor failed by what its title reads, and logs it filled", async () => {
     const config =
       '<Form id="config">\n```yaml\n- name: team\n  type: string\n  sensitive: true\n```\n</Form>'
     await withCloud(
       runbookOf(
         KEYS,
         config,
-        '<CloudLogin id="cloud" account="111" note="For {{ .inputs.team }} with {{ .outputs.keys.accessKey }}, as {{ .inputs.gone }}" inputsId="config" />',
+        '<CloudLogin id="cloud" account="111" title="For {{ .inputs.team }} with {{ .outputs.keys.accessKey }}, as {{ .inputs.gone }}" inputsId="config" />',
       ),
       { cloud: ready },
       (rb) =>
@@ -753,14 +753,14 @@ describe("detecting a credential", () => {
         }),
     )
     const notes = log.flatMap(({ event }) =>
-      event._tag === "ShownChanged" && event.shown.index === 2 ? [event.shown.props] : [],
+      event._tag === "ShownChanged" && event.shown.index === 2 ? [event.shown.title] : [],
     )
     expect(notes).toEqual([
-      { note: "For  with {{ .outputs.keys.accessKey }}, as {{ .inputs.gone }}" },
-      { note: "For <redacted> with {{ .outputs.keys.accessKey }}, as {{ .inputs.gone }}" },
-      { note: "For <redacted> with AKIAKEYS, as {{ .inputs.gone }}" },
+      "For  with {{ .outputs.keys.accessKey }}, as {{ .inputs.gone }}",
+      "For <redacted> with {{ .outputs.keys.accessKey }}, as {{ .inputs.gone }}",
+      "For <redacted> with AKIAKEYS, as {{ .inputs.gone }}",
     ])
-    // It signed in once: nothing it shows started it over.
+    // It signed in once: its title started nothing over.
     expect(callsOf("cloud").filter((method) => method === "detect")).toEqual(["detect"])
   })
 
@@ -829,8 +829,8 @@ describe("detecting a credential", () => {
         config,
         // A sensitive value fills as <redacted>, so it is never quoted.
         '<CloudLogin id="secret" account="111" role="{{ .inputs.key }}" inputsId="config" />',
-        // A prop it only shows may hold one: it fails nothing.
-        '<CloudLogin id="cloud" account="{{ .inputs.acct }}" note="{{ upper .inputs.acct }}" inputsId="config" />',
+        // Its title may hold one: it fails nothing.
+        '<CloudLogin id="cloud" account="{{ .inputs.acct }}" title="{{ upper .inputs.acct }}" inputsId="config" />',
         '<CloudLogin id="upper" account="111" role="{{ upper .inputs.acct }}" inputsId="config" />',
       ),
       { cloud: ready, upper: ready, secret: ready },
@@ -951,7 +951,7 @@ describe("detecting a credential", () => {
       await withCloud(
         runbookOf(
           config,
-          '<CloudLogin id="cloud" account="{{ .outputs.config.account }}" role="Admin" note="For {{ .outputs.config.account }}" />',
+          '<CloudLogin id="cloud" account="{{ .outputs.config.account }}" role="Admin" title="For {{ .outputs.config.account }}" />',
         ),
         {
           cloud: cloud({
@@ -979,16 +979,12 @@ describe("detecting a credential", () => {
       )
       expect([accounts[0], [...new Set(accounts.slice(1))]]).toEqual(["222", ["333"]])
       expect(log.filter(({ event }) => event._tag === "CredentialStartedOver")).toHaveLength(1)
-      // What it shows reads each change, once the form is done: never its
+      // Its title reads each change, once the form is done: never its
       // value before the first Submit, then the edit before its Submit.
       const notes = log.flatMap(({ event }) =>
-        event._tag === "ShownChanged" && event.shown.index === 1 ? [event.shown.props] : [],
+        event._tag === "ShownChanged" && event.shown.index === 1 ? [event.shown.title] : [],
       )
-      expect(notes).toEqual([
-        { note: "For {{ .outputs.config.account }}" },
-        { note: "For 222" },
-        { note: "For 333" },
-      ])
+      expect(notes).toEqual(["For {{ .outputs.config.account }}", "For 222", "For 333"])
     })
 
     it("starts, with no false failure, once the form after it whose output its props read is submitted", async () => {

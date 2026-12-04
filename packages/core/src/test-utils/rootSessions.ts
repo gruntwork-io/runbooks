@@ -57,7 +57,6 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
       paths: (p) => ({ target: { root: p.root, path: p.path } }),
       run: (p, input) => note(p.label)(input),
       instruction: () => [],
-      plugins: [],
     }),
     Clone: defineTask({
       name: "Clone",
@@ -107,7 +106,6 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
             : Stream.make({ _tag: "CheckedOut", branch: p.branch } as const),
         ),
       instruction: () => [],
-      plugins: [],
     }),
   }
 }

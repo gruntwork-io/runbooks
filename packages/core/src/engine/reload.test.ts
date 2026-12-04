@@ -1306,6 +1306,154 @@ describe("reloading a session's runbook", () => {
     )
   })
 
+  it("reloads when the database refuses to drop what it saved of a block the runbook no longer has", async () => {
+    const database = memorySessionDatabase()
+    const kept = '<Run id="kept" command="kept" outputs={["out"]} />'
+    const result = await withEngine(
+      runbookOf(kept, '<Run id="removed" command="removed" outputs={["out"]} />'),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.run("removed")
+        database.failing.add("deleteEvent")
+        return yield* rb.save(runbookOf(kept))
+      }),
+      { scripts: SCRIPTS, database },
+    )
+    expect(result).toEqual({ _tag: "Reloaded" })
+  })
+
+  it("drops what it saved of a block the runbook no longer has on its next update, when the database refused it at the reload", async () => {
+    const database = memorySessionDatabase()
+    const kept = '<Run id="kept" command="kept" outputs={["out"]} />'
+    const left = await withEngine(
+      runbookOf(kept, '<Run id="removed" command="removed" outputs={["out"]} />'),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.run("removed")
+        database.failing.add("deleteEvent")
+        yield* rb.save(runbookOf(kept))
+        database.failing.delete("deleteEvent")
+        // An update that changes nothing of the removed block.
+        yield* rb.run("kept")
+        // Before the close, which saves again whatever came before.
+        return database.events().filter(({ block }) => block === "removed")
+      }),
+      { scripts: SCRIPTS, database },
+    )
+    expect(left).toEqual([])
+  })
+
+  it("saves a block a reload brought back again once the drop of what it saved before goes in", async () => {
+    const database = memorySessionDatabase()
+    const other = formOf("other", ["note"])
+    const both = runbookOf(formOf("back", ["region"]), other)
+    const saved = await withEngine(
+      both,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.set("back", { region: "eu-west-1" })
+        database.failing.add("deleteEvent")
+        yield* rb.save(other)
+        // Back while the drop of what it saved before still waits.
+        yield* rb.save(both)
+        database.failing.delete("deleteEvent")
+        // The first update drops what `back` saved, and the second saves what it holds now.
+        yield* rb.set("other", { note: "a" })
+        yield* rb.set("other", { note: "b" })
+        return database.events().some(({ block, kind }) => block === "back" && kind === "values")
+      }),
+      { database },
+    )
+    expect(saved).toBe(true)
+  })
+
+  it("says the session is saved again once a reload leaves nothing the database refused, though it saves nothing", async () => {
+    const database = memorySessionDatabase()
+    const notes = (text: string) => `# Notes\n\n${text}`
+    const found = await withEngine(
+      notes("Before."),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        database.failing.add("putSession")
+        yield* rb.trust
+        const refused = (yield* rb.session).notSaved
+        database.failing.delete("putSession")
+        // The watcher's reload: a trust the person did not choose for this text is not saved.
+        yield* rb.save(notes("After."))
+        return { refused, after: (yield* rb.session).notSaved }
+      }),
+      { database },
+    )
+    expect(found.refused).toEqual({ message: expect.stringContaining("could not putSession") })
+    expect(found.after).toBeUndefined()
+  })
+
+  it("says the session is saved again once a reload removes the block whose save the database refused", async () => {
+    const database = memorySessionDatabase()
+    const found = await withEngine(
+      runbookOf(formOf("form", ["region"]), "Done."),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        database.failing.add("putEvent")
+        yield* rb.set("form", { region: "eu-west-1" })
+        const refused = (yield* rb.session).notSaved
+        yield* rb.save("Done.")
+        return { refused, after: (yield* rb.session).notSaved }
+      }),
+      { database },
+    )
+    expect(found.refused).toEqual({ message: expect.stringContaining("could not putEvent") })
+    expect(found.after).toBeUndefined()
+  })
+
+  it("saves a block it keeps against the new runbook when a save against the old one ends after the reload", async () => {
+    const gate = makeGate()
+    const database = memorySessionDatabase()
+    const saving = makeHold()
+    const kept = '<Run id="kept" command="kept" outputs={["out"]} />'
+    const saved = runbookOf(kept, "Saved.")
+    await withEngine(
+      kept,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.start("kept")
+        yield* Deferred.await(gate.taken)
+        // The run ends, and its save against the old runbook waits.
+        database.holding.set("putEvent", saving)
+        yield* Deferred.succeed(gate.open, undefined)
+        yield* Deferred.await(saving.reached)
+        const reloading = yield* Effect.forkChild(rb.save(saved))
+        for (let tries = 0; (yield* rb.session).trust.hash === rb.view.trust.hash; tries++) {
+          if (tries === 2_000) return yield* Effect.die(new Error("The reload never came."))
+          yield* Effect.sleep("1 millis")
+        }
+        database.holding.delete("putEvent")
+        yield* Deferred.succeed(saving.release, undefined)
+        expect(yield* Fiber.join(reloading)).toEqual({ _tag: "Reloaded" })
+        yield* rb.close
+      }),
+      {
+        scripts: {
+          ...SCRIPTS,
+          kept: (input) => Stream.concat(gated(gate)(input), says("ran", "k")(input)),
+        },
+        database,
+      },
+    )
+    // A run saved against another runbook text is not resumed.
+    await withEngine(
+      saved,
+      Effect.gen(function* () {
+        const rb = yield* opened
+        expect((yield* rb.block("kept")).status).toEqual(DONE)
+      }),
+      { scripts: SCRIPTS, database },
+    )
+  })
+
   it("saves the reloaded runbook's hash as trusted once a person trusts it", async () => {
     const database = memorySessionDatabase()
     const saved = `${BEFORE}\n\nSaved.`

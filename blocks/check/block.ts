@@ -13,7 +13,6 @@ import {
   oneScript,
   runScript,
   SCRIPT_FILE_NOUN,
-  scriptFiles,
   scriptInstruction,
   scriptLanguage,
   scriptProps,
@@ -60,7 +59,8 @@ export const check = defineTask({
   props: CheckProps,
   children: { kind: "markdown" },
   references: { repository: "repository" },
-  runbookFiles: scriptFiles,
+  // Nothing besides its script file, which the engine reads through `scripts`.
+  runbookFiles: () => [],
   runbookFileNoun: SCRIPT_FILE_NOUN,
   scripts: (p: CheckProps): ReadonlyArray<ScriptSource<CheckProps>> => scriptSources(p),
   scriptLanguage: (_p, script) => scriptLanguage(script),
@@ -75,7 +75,6 @@ export const check = defineTask({
     scriptInstruction(p, reads, { inline: "Run this check:", file: "Run this check script:" }),
   // Today's button and running line. The frame's status line has no ellipsis, as Command's "Running" has none.
   labels: { run: "Check", running: "Checking" },
-  plugins: [],
   shown: {
     props: ["successMessage", "warnMessage", "failMessage", "runningMessage"],
     markdown: ["successMessage", "warnMessage", "failMessage", "runningMessage"],

@@ -66,7 +66,6 @@ const fileForm = defineForm({
       ),
     )
   },
-  plugins: [],
 })
 
 const failed = (what: string) => (cause: { readonly message: string }) =>
@@ -106,7 +105,6 @@ const script = defineTask({
       }),
     ),
   instruction: (p) => [{ kind: "code", language: "bash", code: `bash ${p.path}` }],
-  plugins: [],
 })
 
 /** A block of each class: Note, Form and FileForm, Script, GitLogin and CloudLogin. */

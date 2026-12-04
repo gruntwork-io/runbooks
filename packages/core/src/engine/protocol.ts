@@ -1537,6 +1537,19 @@ export type ReloadHeld = typeof ReloadHeld.Type
 export const Unwatched = Schema.Struct({ message: Schema.String })
 export type Unwatched = typeof Unwatched.Type
 
+/**
+ * Why the session is not saved now: the sessions database refused a save.
+ * The session saves what was refused again at its next change, and once
+ * more as it closes. Until a save succeeds, opening the runbook again
+ * brings the session back as it was last saved, and closing the app, if
+ * that last save fails too, loses what changed since. `message` says why.
+ * It clears once a save succeeds, or once nothing refused needs a save. A
+ * new name the database refuses, as one another Runbooks took, is not one:
+ * the session keeps the name it saved, and the rest is saved.
+ */
+export const NotSaved = Schema.Struct({ message: Schema.String })
+export type NotSaved = typeof NotSaved.Type
+
 export const SessionView = Schema.Struct({
   // Who opened it is the list's to say, not the view's.
   ...Struct.omit(SessionSummary.fields, ["openedBy"]),
@@ -1563,6 +1576,8 @@ export const SessionView = Schema.Struct({
   reloadHeld: Schema.optionalKey(ReloadHeld),
   /** Present once the session watches nothing its watch mode watches: why. */
   unwatched: Schema.optionalKey(Unwatched),
+  /** Present while the sessions database refuses what the session saves: why. */
+  notSaved: Schema.optionalKey(NotSaved),
   /** Present once a run finished the session (`SessionFinished`): which, and when. */
   finished: Schema.optionalKey(Finished),
 })
@@ -1618,9 +1633,9 @@ export const DocumentBlock = Schema.Union([
   Schema.TaggedStruct("Configured", {
     ...placedBlock,
     /**
-     * Whether it is a progress step: a form, task or credential block, unless
-     * its block's `step(props)` says not. A display block never is, and
-     * neither is a misconfigured one, nor a task's own form (`nestedIn`).
+     * Whether it is a progress step: a form, task or credential block. A
+     * display block never is, and neither is a misconfigured one, nor a
+     * task's own form (`nestedIn`).
      */
     step: Schema.Boolean,
     /**
@@ -2384,6 +2399,13 @@ export const EngineEvent = Schema.Union([
    * comes once, and nothing clears it while the session is open.
    */
   Schema.TaggedStruct("Unwatched", { message: Schema.String }),
+  /**
+   * `SessionView.notSaved` changed: `notSaved` is what it is now, absent
+   * once a save succeeds again. It comes when the session's first save
+   * after a successful one fails, when why changes, and when a save
+   * succeeds after one failed; none comes once the session closes.
+   */
+  Schema.TaggedStruct("NotSavedChanged", { notSaved: Schema.optionalKey(NotSaved) }),
   Schema.TaggedStruct("BlockStatusChanged", { block: BlockId, status: BlockStatus }),
   /**
    * The block's actions changed while its status stayed as it was: what a

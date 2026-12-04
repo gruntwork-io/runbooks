@@ -58,6 +58,24 @@ type Script = (input: TaskInput) => Stream.Stream<TaskEvent<string>, TaskError>
 /** How many times a `<Counted>` form was asked for its folders, in every session. */
 const folderAsks = { count: 0 }
 
+/** `<Steps>`' and `<StepsForm>`'s props: a list of steps, each with an optional markdown note. */
+const StepsProps = Schema.Struct({
+  // Null as well, which its nestedMarkdown is never given.
+  steps: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Array(Schema.Struct({ name: Schema.String, note: Schema.optionalKey(Schema.String) })),
+    ),
+  ),
+})
+
+/** The markdown note of each step, by its place: `<at>.note`. */
+const stepNotes = (
+  steps: ReadonlyArray<{ readonly note?: string }>,
+): { readonly [key: string]: string } =>
+  Object.fromEntries(
+    steps.flatMap((step, at) => (step.note === undefined ? [] : [[`${at}.note`, step.note]])),
+  )
+
 /**
  * The toy registry, with `<Run>`, `<Solo>`, `<Quiet>`, `<Wrap>` and `<Ask>`
  * running the script their `command` names (nothing, for a command with no
@@ -123,7 +141,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
       run: (p, input) => scripts[p.command]?.(input) ?? Stream.empty,
       instruction: () => [],
-      plugins: [],
     }),
     /**
      * A task that shows a list of steps, the markdown note of each by its
@@ -134,16 +151,7 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       name: "Steps",
       since: "0.1.0",
       class: "task",
-      props: Schema.Struct({
-        // Null as well, which its nestedMarkdown is never given.
-        steps: Schema.optionalKey(
-          Schema.NullOr(
-            Schema.Array(
-              Schema.Struct({ name: Schema.String, note: Schema.optionalKey(Schema.String) }),
-            ),
-          ),
-        ),
-      }),
+      props: StepsProps,
       children: { kind: "none" },
       references: {},
       runbookFiles: () => [],
@@ -152,18 +160,22 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       outputs: (): OutputDecls<string> => ({}),
       run: () => Stream.empty,
       instruction: () => [],
-      plugins: [],
-      shown: {
-        props: ["steps"],
-        nestedMarkdown: {
-          steps: (steps) =>
-            Object.fromEntries(
-              steps.flatMap((step, at) =>
-                step.note === undefined ? [] : [[`${at}.note`, step.note]],
-              ),
-            ),
-        },
-      },
+      shown: { props: ["steps"], nestedMarkdown: { steps: stepNotes } },
+    }),
+    /** A form that shows the same list of steps as `<Steps>`, with no fields. */
+    StepsForm: defineForm({
+      name: "StepsForm",
+      since: "0.1.0",
+      class: "form",
+      props: StepsProps,
+      children: { kind: "none" },
+      references: {},
+      runbookFiles: () => [],
+      provides: ["values"],
+      effects: [],
+      outputs: () => ({}),
+      fields: () => Effect.succeed({ fields: [], sections: [] }),
+      shown: { props: ["steps"], nestedMarkdown: { steps: stepNotes } },
     }),
     /**
      * A `<Picker>` that counts each time it is asked for its folders
@@ -203,7 +215,6 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
             at: { file: "vpc/boilerplate.yml", line: 4, column: 5 },
           }),
         ]),
-      plugins: [],
     }),
   }
 }
@@ -1236,6 +1247,36 @@ describe("Engine", () => {
       database,
     )
     expect(status).toEqual({ _tag: "Done", outcome: "success" })
+  })
+
+  it("leaves no run saved for a block reset while the save of its run's end waits", async () => {
+    const database = memorySessionDatabase()
+    const gate = makeGate()
+    const ending = makeHold()
+    const runs = await withEngine(
+      '<Run id="a" command="gated" />',
+      { gated: gated(gate) },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        yield* rb.run("a")
+        yield* Deferred.await(gate.taken)
+        // The run ends, and its end is saved on a slow disk.
+        database.holding.set("putEvent", ending)
+        yield* Deferred.succeed(gate.open, undefined)
+        yield* Deferred.await(ending.reached)
+        database.holding.delete("putEvent")
+        // Started at once, the reset goes as far as it can before that save ends.
+        const resetting = yield* Effect.forkChild(rb.reset("a"), { startImmediately: true })
+        yield* Deferred.succeed(ending.release, undefined)
+        yield* Fiber.join(resetting)
+        // Before the close, which saves again whatever came before.
+        return database.events().filter(({ kind }) => kind === "run")
+      }),
+      "person",
+      database,
+    )
+    expect(runs).toEqual([])
   })
 
   it("keeps two sessions of one runbook apart", async () => {
@@ -2383,6 +2424,58 @@ describe("Engine values", () => {
         const block = yield* rb.block("config")
         expect(block.status).toEqual({ _tag: "Misconfigured" })
         expect(block).not.toHaveProperty("fields")
+      }),
+    )
+  })
+
+  it("opens a runbook whose markdown prop nests deeper than any walk could go, with that prop as text only", async () => {
+    // Past where a walk that takes a stack frame a level runs out of stack, in every runtime.
+    const deep = `${"> ".repeat(60_000)}x`
+    await withEngine(
+      `<Note title="${deep}" description="Plain" />`,
+      {},
+      Effect.gen(function* () {
+        const { blocks } = yield* (yield* commandsFor(yield* open)).document
+        const note = blocks[0]?._tag === "Configured" ? blocks[0] : undefined
+        expect(note?.props).toEqual({ title: deep, description: "Plain" })
+        expect(note?.markdown).toEqual({
+          description: {
+            type: "root",
+            children: [{ type: "paragraph", children: [{ type: "text", value: "Plain" }] }],
+          },
+        })
+      }),
+    )
+    // Parsing 60,000 quotes takes about 1.5 s here and over 5 s on a busy CI runner.
+  }, 30_000)
+
+  // The toy form's fields are its block's own, not a boilerplate parse, as
+  // a block's hand-built form is: once loaded, the validator would skip
+  // the rule, and the field would take any value.
+  it("refuses at load a form whose regex validation's pattern doesn't compile, naming the field and the pattern", async () => {
+    await withEngine(
+      withFields('<Form id="config">', [
+        "- name: zip",
+        "  type: string",
+        "  validations:",
+        "    - kind: regex",
+        '      args: ["[0-9"]',
+      ]),
+      {},
+      Effect.gen(function* () {
+        const view = yield* open
+        const rb = yield* commandsFor(view)
+        const document = yield* (yield* Engine).getDocument({ session: view.session })
+        const config = document.blocks[0]
+        const errors = config?._tag === "Misconfigured" ? config.errors : []
+        expect(errors.map((e) => [e.code, e.location.block?.id, e.message])).toEqual([
+          [
+            "badProp",
+            "config",
+            `The regex validation of the field "zip" has a pattern, "[0-9", that isn't a valid regular expression.`,
+          ],
+        ])
+        expect((yield* rb.block("config")).status).toEqual({ _tag: "Misconfigured" })
       }),
     )
   })
@@ -4792,6 +4885,29 @@ describe("what a block shows, filled", () => {
             markdown: { "steps.0.note": install("[Grace](https://evil)"), "steps.2.note": read },
           }),
         )
+      }),
+    )
+  })
+
+  it("sends the markdown a form names inside a prop it shows, as a task does", async () => {
+    const text = (value: string): TreeNode => ({ type: "text", value })
+    const install: TreeNode = {
+      type: "root",
+      children: [
+        {
+          type: "paragraph",
+          children: [text("Install "), { type: "strong", children: [text("tofu")] }],
+        },
+      ],
+    }
+    await withEngine(
+      '<StepsForm id="steps" steps={[{ name: "a", note: "Install **tofu**" }, { name: "b" }]} />',
+      {},
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const [form] = (yield* rb.document).blocks
+        expect(form).toMatchObject({ _tag: "Configured", class: "form" })
+        expect(form?._tag === "Configured" && form.markdown).toEqual({ "steps.0.note": install })
       }),
     )
   })

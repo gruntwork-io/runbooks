@@ -10,7 +10,6 @@ import {
   oneScript,
   runScript,
   SCRIPT_FILE_NOUN,
-  scriptFiles,
   scriptInstruction,
   scriptLanguage,
   scriptProps,
@@ -51,7 +50,8 @@ export const command = defineTask({
   props: CommandProps,
   children: { kind: "markdown" },
   references: { repository: "repository" },
-  runbookFiles: scriptFiles,
+  // Nothing besides its script file, which the engine reads through `scripts`.
+  runbookFiles: () => [],
   runbookFileNoun: SCRIPT_FILE_NOUN,
   scripts: (p: CommandProps): ReadonlyArray<ScriptSource<CommandProps>> => scriptSources(p),
   scriptLanguage: (_p, script) => scriptLanguage(script),
@@ -64,7 +64,6 @@ export const command = defineTask({
   // The old app's wording: "Run this command:" for an inline one, "Run this script:" for a file.
   instruction: (p, reads) =>
     scriptInstruction(p, reads, { inline: "Run this command:", file: "Run this script:" }),
-  plugins: [],
   shown: {
     props: ["successMessage", "failMessage", "runningMessage"],
     markdown: ["successMessage", "failMessage", "runningMessage"],

@@ -135,7 +135,6 @@ const render = defineTask({
     { kind: "text", markdown: view?.previewed === true ? "Save the file above." : "Save this:" },
     { kind: "code", language: "text", code: p.template },
   ],
-  plugins: [],
   preview: (p) => ({ file: p.file, template: p.template }),
 })
 
@@ -168,7 +167,6 @@ const run = defineTask({
   outputs: (p) => Object.fromEntries((p.outputs ?? []).map((key) => [key, { sensitive: false }])),
   run: () => Stream.empty,
   instruction: (p) => [{ kind: "code", language: p.shell ?? "bash", code: p.command ?? "" }],
-  plugins: [],
   shown: { props: ["doneMessage"], markdown: ["doneMessage"] },
   cosmetic: ["doneMessage"],
 })
@@ -221,7 +219,6 @@ const form = defineForm({
   effects: [],
   outputs: (p) => Object.fromEntries(p.variables.map((v) => [v.name, { field: v.name }])),
   fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
-  plugins: [],
 })
 
 /**
@@ -249,7 +246,6 @@ const publisher = defineForm({
   outputs: (p) =>
     Object.fromEntries(Object.entries(p.outputs).map(([output, field]) => [output, { field }])),
   fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
-  plugins: [],
   shown: { props: ["label", "levels"], markdown: ["label"] },
   cosmetic: ["label"],
 })
@@ -273,7 +269,6 @@ const embed = defineForm({
     Effect.succeed(
       toyFormSpec(p.outputs.map((name) => ({ name, type: "string", required: true }))),
     ),
-  plugins: [],
 })
 
 /**
@@ -300,7 +295,6 @@ const picker = defineForm({
   outputs: () => ({ PATH: { field: "path" } }),
   fields: (p) =>
     Effect.succeed(toyFormSpec([{ name: "path", type: "string", sensitive: p.secret ?? false }])),
-  plugins: [],
   folders: (p) => ({
     root:
       p.from === undefined
@@ -339,7 +333,6 @@ const clone = defineTask({
   repository: "target",
   run: () => Stream.empty,
   instruction: (p) => [{ kind: "code", language: "bash", code: `git clone ${p.url}` }],
-  plugins: [],
 })
 
 const GitLoginProps = Schema.Struct({
@@ -467,7 +460,6 @@ const cloudLogin = defineCredential({
   }),
   instruction: (p) =>
     p.region === undefined ? [] : [{ kind: "text", markdown: `Signs in to ${p.region}.` }],
-  shown: { props: ["note"] },
   cosmetic: ["note"],
 })
 
@@ -537,7 +529,6 @@ const askAsked = defineForm({
         })),
       ),
     ),
-  plugins: [],
   shown: { props: ["question"] },
   viewValues: (p) => p.shares === true,
 })
