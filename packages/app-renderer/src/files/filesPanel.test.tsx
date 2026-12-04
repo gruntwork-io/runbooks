@@ -1636,6 +1636,20 @@ describe("a card's syntax colours", () => {
     }
   })
 
+  it("colours a text of 32 KB, and shows a longer one plain, as the docs say", async () => {
+    const limit = 32 * 1024
+    const of = (length: number) => HCL.repeat(Math.ceil(length / HCL.length)).slice(0, length)
+    await shown({
+      generated: {
+        folder: FOLDER,
+        files: [text("at.tf", of(limit)), text("past.tf", of(limit + 1))],
+      },
+    })
+    await screen.findByTestId("code-file-past.tf")
+    expect(tokens("at.tf").length).toBeGreaterThan(0)
+    expect(tokens("past.tf")).toEqual([])
+  })
+
   it("shows the largest file the engine gives as plain text", async () => {
     const big = HCL.repeat(Math.ceil(LIMITS.maxGeneratedFileBytes / HCL.length)).slice(
       0,

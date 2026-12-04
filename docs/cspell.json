@@ -75,6 +75,7 @@
     "terraform",
     "terragrunt",
     "testdata",
+    "tfvars",
     "tofu",
     "tokeninfo",
     "unsets",

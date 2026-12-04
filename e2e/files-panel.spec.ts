@@ -9,11 +9,12 @@
  * Launches the app on a runbook written at test time: a Template, a
  * TemplateInline and a Command generate files; a Command checks out a
  * local bare repository, a GitClone block takes it, and a Command edits it.
- * The tests pin what the panel shows the person: the generated file tree
- * and how it matches the folder on disk, a changed repository file's diff,
- * the list of changed files, switching between the repository and the
- * generated files, the marks on generated files changed since the person
- * last reviewed them, and the divider between the runbook and the panel.
+ * The tests pin what the panel shows the person: the generated file tree,
+ * how it matches the folder on disk and its files' syntax colours, a
+ * changed repository file's diff, the list of changed files, switching
+ * between the repository and the generated files, the marks on generated
+ * files changed since the person last reviewed them, and the divider
+ * between the runbook and the panel.
  * No network, no credentials: git runs with a sandboxed HOME and
  * GIT_CONFIG_GLOBAL/SYSTEM=/dev/null.
  *
@@ -338,6 +339,19 @@ test("generated files appear in the tree as blocks write them, and match the fol
   await expect(readme.locator("pre")).toHaveCount(0)
   await fold.click()
   await expect(readme.locator("pre")).toBeVisible()
+
+  // As today's, coloured by its language: YAML's tokens in colours of their
+  // own, and a .txt file plain.
+  const yaml = generatedFile(page, "config/app.yaml").locator(".files-text")
+  await expect(yaml.locator(".token.number")).toHaveText(["8080"])
+  const [text, number] = await yaml.evaluate((shown) => [
+    getComputedStyle(shown).color,
+    getComputedStyle(shown.querySelector(".token.number") ?? shown).color,
+  ])
+  expect(number).not.toBe(text)
+  await expect(generatedFile(page, "config/static.txt").locator(".files-text .token")).toHaveCount(
+    0,
+  )
 
   // TemplateInline: writes its file on Generate, once its input has a value.
   const note = block(page, "note")
