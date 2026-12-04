@@ -83,16 +83,21 @@ function valueTokens(text: string): { tokens: Token[]; cut: boolean } {
   return { tokens: scalarTokens(parsed.value), cut: false }
 }
 
+/** A key OpenTofu writes bare: an HCL identifier. Any other key it quotes. */
+const PLAIN_KEY = /^[A-Za-z_][A-Za-z0-9_-]*$/
+
+const keyText = (key: string): string => (PLAIN_KEY.test(key) ? key : JSON.stringify(key))
+
 const keyTokens = (key: Key, width: number): Token[] =>
   typeof key === "number"
     ? []
     : [
-        { text: key.padEnd(width), kind: "key" },
+        { text: keyText(key).padEnd(width), kind: "key" },
         { text: " = ", kind: "punct" },
       ]
 
 const widthOf = (keys: readonly Key[]): number =>
-  Math.max(0, ...keys.filter((k) => typeof k === "string").map((k) => k.length))
+  Math.max(0, ...keys.filter((k) => typeof k === "string").map((k) => keyText(k).length))
 
 const entriesOf = (value: Json[] | { [key: string]: Json }): [Key, Json][] =>
   Array.isArray(value)
