@@ -200,6 +200,11 @@ export interface Launch {
    * dropped with it.
    */
   readonly dropped?: { readonly files: number }
+  /**
+   * `argument` is a remote source's clone, File > Open from URL… made
+   * (`LaunchRunbook`'s `remote`).
+   */
+  readonly remote?: true
 }
 
 /** What main knows of where a launch starts. */

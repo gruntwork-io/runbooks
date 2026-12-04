@@ -114,6 +114,8 @@ interface Shown {
   readonly instructionMode?: boolean
   readonly ended?: string
   readonly trusting?: Trusting
+  /** The session is on a remote runbook's clone (`SessionSummary.remote`). */
+  readonly remote?: boolean
 }
 
 /**
@@ -125,7 +127,13 @@ const pageOf = (
   shown: Shown = {},
   onTrust: (remember: boolean) => Effect.Effect<void> = () => Effect.void,
 ) => {
-  const { trust = { trusted: false }, instructionMode = false, ended, trusting = {} } = shown
+  const {
+    trust = { trusted: false },
+    instructionMode = false,
+    ended,
+    trusting = {},
+    remote = false,
+  } = shown
   const live = makeLiveStore()
   live.set({
     blocks: new Map(),
@@ -162,7 +170,7 @@ const pageOf = (
   })
   return (
     <FollowingContext value={following}>
-      <Runbook session={session} document={document} />
+      <Runbook session={remote ? { ...session, remote: true } : session} document={document} />
     </FollowingContext>
   )
 }
@@ -228,6 +236,21 @@ describe("the trust prompt", () => {
       ).checked,
     ).toBe(false)
     expect(asked).toEqual([false, true, false])
+  })
+
+  it("offers no trust until it changes for a remote runbook, whose next open is another clone", async () => {
+    const user = userEvent.setup()
+    const asked: boolean[] = []
+    render(
+      pageOf([COMMAND], { remote: true }, (remember) =>
+        Effect.sync(() => {
+          asked.push(remember)
+        }),
+      ),
+    )
+    expect(screen.queryByRole("checkbox")).toBeNull()
+    await user.click(screen.getByRole("button", { name: "I trust this runbook" }))
+    expect(asked).toEqual([false])
   })
 
   it("names each file that changed since the person trusted the runbook until it changed, the runbook first, and counts the rest", () => {

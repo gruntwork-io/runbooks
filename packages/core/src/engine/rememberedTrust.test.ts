@@ -356,6 +356,41 @@ describe("trusting a runbook until it changes", () => {
     })
   })
 
+  it("keeps no trust until it changes for a remote runbook, whose next open is another clone: each session on it says it is remote", async () => {
+    const on = machine()
+    const { result } = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const launched = yield* engine.launchRunbook({ path: RUNBOOK, remote: true })
+        if (launched._tag !== "Opened") throw new Error("The remote runbook did not open.")
+        const { session } = launched.session
+        const trusted = yield* trust(session, true)
+        const trustAfter = yield* trustOf(session)
+        const next = yield* reset(session)
+        return { trusted, trustAfter, listed: yield* engine.listSessions, next: next.session }
+      }),
+    )
+    const { hash } = result.trustAfter
+    expect(result.trusted).toEqual({ _tag: "Trusted" })
+    expect(result.trustAfter).toEqual({ trusted: true, hash })
+    expect(on.database.rememberedTrust()).toEqual([])
+    // The reset session is on the same clone, and remote too.
+    expect(result.listed.map(({ session, remote }) => [session, remote])).toEqual([
+      [result.next, true],
+    ])
+    // A launch that is not remote opens a session that says nothing of it.
+    const local = await start(
+      machine(),
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        yield* engine.launchRunbook({ path: RUNBOOK })
+        return yield* engine.listSessions
+      }),
+    )
+    expect(local.result.map((summary) => "remote" in summary)).toEqual([false])
+  })
+
   it("trusts nothing for a remembered trust it can't read, and says why", async () => {
     const on = machine()
     on.database.putRememberedTrust({ runbook: RUNBOOK, hashes: "{", at: 0 })
