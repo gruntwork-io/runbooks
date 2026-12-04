@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { type GitFailure, gitFailureOf } from "./failure.ts"
 
-/** ssh's and git's lines after a failure over ssh. */
+/** git's lines after a failure over ssh. */
 const ACCESS_RIGHTS = [
   "fatal: Could not read from remote repository.",
   "",
@@ -9,11 +9,23 @@ const ACCESS_RIGHTS = [
   "and the repository exists.",
 ]
 
+/** git 2.54's lines for a `clone --no-local` of a checkout that lacks a blob. */
+const LACKING_BLOB = [
+  "remote: fatal: unable to read 61780798228d17af2d34fce4cfbdf35556832472",
+  "error: git upload-pack: git-pack-objects died with error.",
+  "fatal: git upload-pack: aborting due to possible repository corruption on the remote side.",
+  "remote: aborting due to possible repository corruption on the remote side.",
+  "fatal: early EOF",
+  "fatal: fetch-pack: invalid index-pack output",
+]
+
 /**
  * What git said, with where it came from, and the failure it reads as. "git
- * 2.54" rows are git 2.54.0 with OpenSSH on macOS, run by hand with
- * GIT_TERMINAL_PROMPT=0 and no config; "golang" rows are the Go CLI's
- * isAuthError table (beta-v0.9.0 cmd/remote_open_test.go TestIsAuthError).
+ * 2.54" rows are git 2.54.0 (Apple Git-157) with OpenSSH on macOS, run by
+ * hand with GIT_TERMINAL_PROMPT=0, LC_ALL=C and no config, the http ones
+ * against a local server answering every request with the status named;
+ * "golang" rows are the Go CLI's isAuthError table (beta-v0.9.0
+ * cmd/remote_open_test.go TestIsAuthError), kept where git prints them.
  */
 const SAID: ReadonlyArray<readonly [source: string, stderr: string, kind: GitFailure["kind"]]> = [
   [
@@ -40,7 +52,24 @@ const SAID: ReadonlyArray<readonly [source: string, stderr: string, kind: GitFai
     ["ssh: connect to host 127.0.0.1 port 1: Connection refused", ...ACCESS_RIGHTS].join("\n"),
     "unreachable",
   ],
-  ["golang, a timeout", "fatal: unable to access: connection timed out", "unreachable"],
+  [
+    "git 2.54, ls-remote ssh://git@10.255.255.1/o/r with ssh -o ConnectTimeout=1",
+    ["ssh: connect to host 10.255.255.1 port 22: Operation timed out", ...ACCESS_RIGHTS].join("\n"),
+    "unreachable",
+  ],
+  [
+    "git 2.54, ls-remote ssh://git@runbooks-probe.invalid/o/r",
+    [
+      "ssh: Could not resolve hostname runbooks-probe.invalid: nodename nor servname provided, or not known",
+      ...ACCESS_RIGHTS,
+    ].join("\n"),
+    "unreachable",
+  ],
+  [
+    "git 2.54, ls-remote git://runbooks-probe.invalid/o/r",
+    "fatal: unable to look up runbooks-probe.invalid (port 9418) (nodename nor servname provided, or not known)",
+    "unreachable",
+  ],
   [
     "golang, a DNS failure for a repository named with 401",
     "fatal: unable to access 'https://github.com/acme/svc-4013.git/': Could not resolve host: github.com",
@@ -61,17 +90,24 @@ const SAID: ReadonlyArray<readonly [source: string, stderr: string, kind: GitFai
     "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
     "authenticationRefused",
   ],
+  [
+    "git 2.54, ls-remote http://u:p@127.0.0.1:<port>/o/r, answered 401",
+    "remote: no\nfatal: Authentication failed for 'http://127.0.0.1:58325/o/r/'",
+    "authenticationRefused",
+  ],
+  [
+    "git 2.54, ls-remote http://127.0.0.1:<port>/o/r, answered 403",
+    "remote: no\nfatal: unable to access 'http://127.0.0.1:58324/o/r/': The requested URL returned error: 403",
+    "authenticationRefused",
+  ],
   ["golang", "fatal: Authentication failed for 'https://...'", "authenticationRefused"],
-  ["golang, any case", "AUTHENTICATION FAILED", "authenticationRefused"],
   ["golang", "fatal: could not read from remote repository", "authenticationRefused"],
-  ["golang", "The requested URL returned error: 403", "authenticationRefused"],
   [
     "golang",
     "fatal: unable to access 'https://...': The requested URL returned error: 401",
     "authenticationRefused",
   ],
   ["golang", "remote: Invalid credentials", "authenticationRefused"],
-  ["golang", "fatal: Permission denied (publickey)", "authenticationRefused"],
   [
     "golang",
     "error: RPC failed; HTTP 403 curl 22 The requested URL returned error: 403",
@@ -79,8 +115,21 @@ const SAID: ReadonlyArray<readonly [source: string, stderr: string, kind: GitFai
   ],
   ["golang", "git@github.com: Permission denied (publickey,password).", "authenticationRefused"],
   [
-    "golang",
-    "fatal: repository 'https://github.com/...' not found (HTTP 404)",
+    "git 2.54, ls-remote http://127.0.0.1:<port>/o/r, answered 404",
+    "remote: no\nfatal: repository 'http://127.0.0.1:58323/o/r/' not found",
+    "repositoryNotFound",
+  ],
+  [
+    "git 2.54, ls-remote of a local path with nothing there",
+    [
+      "fatal: '/tmp/lines-tPYfOe/nothing' does not appear to be a git repository",
+      ...ACCESS_RIGHTS,
+    ].join("\n"),
+    "repositoryNotFound",
+  ],
+  [
+    "git 2.54, clone of a local path with nothing there",
+    "fatal: repository '/tmp/lines-tPYfOe/nothing' does not exist",
     "repositoryNotFound",
   ],
   ["golang", "remote: Repository not found.", "repositoryNotFound"],
@@ -95,25 +144,18 @@ const SAID: ReadonlyArray<readonly [source: string, stderr: string, kind: GitFai
     "repositoryNotFound",
   ],
   [
-    "git's setup.c, a repository another user owns",
+    "git 2.54, rev-parse in a checkout another user owns (GIT_TEST_ASSUME_DIFFERENT_OWNER=1)",
     "fatal: detected dubious ownership in repository at '/srv/infra'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory /srv/infra",
     "dubiousOwnership",
   ],
   [
     "git 2.54, checkout -b of a branch that is there",
-    "fatal: a branch named 'master' already exists",
+    "fatal: a branch named 'main' already exists",
     "branchExists",
   ],
   [
     "git 2.54, clone --no-local of a checkout that lacks a blob",
-    [
-      "remote: fatal: unable to read 61780798228d17af2d34fce4cfbdf35556832472",
-      "error: git upload-pack: git-pack-objects died with error.",
-      "fatal: git upload-pack: aborting due to possible repository corruption on the remote side.",
-      "remote: aborting due to possible repository corruption on the remote side.",
-      "fatal: early EOF",
-      "fatal: fetch-pack: invalid index-pack output",
-    ].join("\n"),
+    LACKING_BLOB.join("\n"),
     "objectsMissing",
   ],
   [
@@ -126,6 +168,11 @@ const SAID: ReadonlyArray<readonly [source: string, stderr: string, kind: GitFai
     "error: unknown option `sparse'",
     "sparseUnsupported",
   ],
+  [
+    "git 2.54, clone --branch of a branch the remote doesn't have",
+    "Cloning into '/tmp/lines-tPYfOe/c3'...\nfatal: Remote branch nope not found in upstream origin",
+    "other",
+  ],
   ["golang, nothing said", "", "other"],
   ["golang", "fatal: not a git repository", "other"],
   ["golang", "fatal: unable to find a suitable file for index pack", "other"],
@@ -136,14 +183,89 @@ const SAID: ReadonlyArray<readonly [source: string, stderr: string, kind: GitFai
   ],
 ]
 
+/**
+ * Failures whose lines quote text an author or a remote chooses (`echoed`):
+ * a folder, a URL, a ref name. What it holds never changes the kind.
+ */
+const ECHOED: ReadonlyArray<
+  readonly [where: string, said: (echoed: string) => string, kind: GitFailure["kind"]]
+> = [
+  [
+    "the folder of a checkout another user owns",
+    (echoed) =>
+      `fatal: detected dubious ownership in repository at '/srv/${echoed}/w'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory '/srv/${echoed}/w'`,
+    "dubiousOwnership",
+  ],
+  [
+    "the folder a clone that lacks a blob goes in",
+    (echoed) => [`Cloning into '/work/${echoed}/c'...`, ...LACKING_BLOB].join("\n"),
+    "objectsMissing",
+  ],
+  [
+    "the URL of a repository the host doesn't have",
+    (echoed) =>
+      `remote: no\nfatal: repository 'https://git.example.com/${echoed}/r.git/' not found`,
+    "repositoryNotFound",
+  ],
+  [
+    "a branch the remote doesn't have",
+    (echoed) =>
+      `Cloning into '/work/c'...\nfatal: Remote branch ${echoed} not found in upstream origin`,
+    "other",
+  ],
+]
+
+/**
+ * One line of each kind, in the order gitFailureOf reads them: a stderr
+ * with lines of two kinds reads as the earlier, wherever its line is. The
+ * last is git's line after any ssh failure, read only when no other says
+ * more.
+ */
+const PRECEDENCE: ReadonlyArray<readonly [kind: GitFailure["kind"], line: string]> = [
+  ["dubiousOwnership", "fatal: detected dubious ownership in repository at '/srv/infra'"],
+  ["branchExists", "fatal: a branch named 'main' already exists"],
+  ["sparseUnsupported", "error: unknown option `sparse'"],
+  ["hostKeyNotTrusted", "Host key verification failed."],
+  ["stalled", "Timeout, server github.com not responding."],
+  ["unreachable", "ssh: connect to host 127.0.0.1 port 1: Connection refused"],
+  ["authenticationRefused", "git@github.com: Permission denied (publickey)."],
+  ["repositoryNotFound", "ERROR: Repository not found."],
+  ["objectsMissing", "fatal: early EOF"],
+  ["authenticationRefused", "fatal: Could not read from remote repository."],
+]
+
+const kindOf = (stderr: string) => gitFailureOf({ stderr }).kind
+
 describe("gitFailureOf", () => {
   it.each(SAID)("reads %s as its failure: %s", (_source, stderr, kind) => {
-    expect(gitFailureOf({ stderr }).kind).toBe(kind)
+    expect(kindOf(stderr)).toBe(kind)
+  })
+
+  describe.each(ECHOED)("with any row's line echoed in %s", (_where, said, kind) => {
+    const lines = [
+      ...new Set(SAID.flatMap(([, stderr]) => stderr.split("\n")).filter((l) => l.trim())),
+    ]
+    it.each(lines)("still reads its own failure: %s", (line) => {
+      expect(kindOf(said(line))).toBe(kind)
+    })
+  })
+
+  const pairs = PRECEDENCE.flatMap(([first, firstLine], i) =>
+    PRECEDENCE.slice(i + 1).map(
+      ([later, laterLine]) => [first, later, firstLine, laterLine] as const,
+    ),
+  )
+  it.each(pairs)("reads %s before %s, either line first", (first, _later, firstLine, laterLine) => {
+    expect(kindOf(`${laterLine}\n${firstLine}`)).toBe(first)
+    expect(kindOf(`${firstLine}\n${laterLine}`)).toBe(first)
   })
 
   it("gives the seconds an http stall waited, and none for ssh's", () => {
     expect(
-      gitFailureOf({ stderr: "Less than 1 bytes/sec transferred the last 45 seconds" }),
+      gitFailureOf({
+        stderr:
+          "fatal: unable to access 'https://h/o/r/': Operation too slow. Less than 1 bytes/sec transferred the last 45 seconds",
+      }),
     ).toEqual({ kind: "stalled", seconds: 45 })
     expect(gitFailureOf({ stderr: "Timeout, server gitlab.com not responding." })).toEqual({
       kind: "stalled",
