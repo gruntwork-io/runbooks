@@ -143,7 +143,7 @@ test.describe("Prerequisites in the window", () => {
     const broken = page.locator("#runbook-block-broken")
     await trust(page)
 
-    await expect(before.locator(".block-status")).toHaveText("Ready")
+    await expect(before).toHaveAttribute("data-status", "Idle")
     // tools takes its PATH from install, and uses reads tools' outputs.
     await expect(tools.getByText("Waiting for:")).toBeVisible()
     await expect(uses.getByText("Waiting for:")).toBeVisible()

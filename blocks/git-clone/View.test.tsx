@@ -1,0 +1,103 @@
+import { describe, expect, it } from "bun:test"
+import { Schema } from "effect"
+import { renderToStaticMarkup } from "react-dom/server"
+import { BlockStatus } from "@runbooks/blocks-core/status"
+import { codePointName } from "@runbooks/core/protocol"
+import type { CloneFindings } from "./findings.ts"
+import { GitCloneView } from "./View.tsx"
+
+// What GitClone's view draws from its status and what its run found. The view
+// in the window, with the frame's task view below it, is e2e/git-clone.spec.ts's.
+
+const status = Schema.decodeUnknownSync(BlockStatus)
+const DONE = status({ _tag: "Done", outcome: "success" })
+const FOUND = { files: 13, path: "/work/s1/target-repo", inWorkingFolder: "target-repo" }
+const MARKDOWN = "<p>Clone the repository.</p>"
+
+/** The frame's one-line drawing (`ViewProps.oneLine`) as these tests see it: U+202E, a tab and a line break each as ‹U+XXXX›. */
+const oneLine = (text: string) =>
+  text.replace(/[\u202E\t\n]/gu, (found) => `‹${codePointName(found.codePointAt(0) ?? 0)}›`)
+
+const drawn = (shown: BlockStatus | undefined, findings: CloneFindings | undefined) =>
+  renderToStaticMarkup(
+    <GitCloneView
+      status={shown}
+      oneLine={oneLine}
+      {...(findings === undefined ? {} : { findings })}
+    >
+      <p>Clone the repository.</p>
+    </GitCloneView>,
+  )
+
+/** The text of each paragraph in `markup`, its tags left out. */
+const lines = (markup: string) =>
+  Array.from(markup.matchAll(/<p[^>]*>(.*?)<\/p>/g), ([, inner]) =>
+    (inner ?? "").replace(/<[^>]+>/g, ""),
+  )
+
+describe("GitClone's view", () => {
+  it("draws its markdown, then today's green summary once a clone is done: a check, Clone complete, how many files, and the local path in the working folder, the whole of it on hover and copied by its button", () => {
+    const markup = drawn(DONE, FOUND)
+    expect(markup.startsWith(MARKDOWN)).toBe(true)
+    expect(markup).toContain(
+      '<div role="status" class="mb-3 space-y-2 rounded-md border border-success/30 bg-success-muted p-4">',
+    )
+    expect(lines(markup)).toEqual([
+      "Clone the repository.",
+      "Clone complete",
+      "Downloaded 13 files",
+      "Local path:session/target-repo",
+    ])
+    expect(markup).toContain('title="/work/s1/target-repo"')
+    expect(markup).toContain('aria-label="Copy full path"')
+    // A check, a folder and the copy button's icon.
+    expect(markup.match(/<svg/g)).toHaveLength(3)
+  })
+
+  it("shows the clone's whole path when it has no label in the working folder", () => {
+    const { inWorkingFolder: _, ...unlabelled } = FOUND
+    expect(lines(drawn(DONE, unlabelled))).toContain("Local path:/work/s1/target-repo")
+  })
+
+  it("draws the clone's path, labelled or whole, as the frame draws one line, and marks it in each tooltip", () => {
+    const path = "/work/s1/ta\u202Erget\trepo\nx"
+    const marked = "/work/s1/ta[U+202E]rget[U+0009]repo[U+000A]x"
+    for (const [found, shown] of [
+      [
+        { path, inWorkingFolder: "ta\u202Erget\trepo\nx" },
+        "session/ta‹U+202E›rget‹U+0009›repo‹U+000A›x",
+      ],
+      [{ path }, "/work/s1/ta‹U+202E›rget‹U+0009›repo‹U+000A›x"],
+    ] as const) {
+      const markup = drawn(DONE, found)
+      expect(markup).not.toMatch(/[\u202E\t\n]/u)
+      expect(lines(markup)).toContain(`Local path:${shown}`)
+      expect(markup).toContain(`title="${marked}"`)
+      expect(markup).toContain(`title="Copy full path: ${marked}"`)
+    }
+  })
+
+  it("draws its summary's words in the green that reads at 4.5:1 on its surface (theme.test.ts), not the brighter one", () => {
+    const markup = drawn(DONE, FOUND)
+    expect(markup.match(/text-success-muted-foreground/g)).toHaveLength(5)
+    expect(markup).not.toMatch(/text-success[" ]/)
+  })
+
+  it("says one file as one, and leaves out a count git didn't give", () => {
+    expect(lines(drawn(DONE, { ...FOUND, files: 1 }))).toContain("Downloaded 1 file")
+    const { files: _, ...uncounted } = FOUND
+    expect(drawn(DONE, uncounted)).not.toContain("Downloaded")
+  })
+
+  it("draws only its markdown before a clone, while one runs, after a failed one or one done with warnings, and when nothing was cloned", () => {
+    for (const [shown, findings] of [
+      [undefined, undefined],
+      [status({ _tag: "Idle" }), undefined],
+      [status({ _tag: "Running" }), undefined],
+      [status({ _tag: "Failed", error: { _tag: "TaskFailed", message: "no" } }), FOUND],
+      [status({ _tag: "Done", outcome: "warning" }), FOUND],
+      [DONE, undefined],
+    ] as const)
+      expect(drawn(shown, findings)).toBe(MARKDOWN)
+  })
+})

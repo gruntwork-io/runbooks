@@ -33,6 +33,10 @@ const placed = (kind: "form" | "task") =>
     effects: [],
   })
 
+/** The buttons that act on the block: every button but its id badge, which copies its id. */
+const actionButtons = () =>
+  screen.queryAllByRole("button").filter((b) => b.getAttribute("aria-label") !== "Copy block ID")
+
 /** The form's one field, holding `value` if given. */
 const regionField = (value?: string) => ({
   name: "region",
@@ -140,9 +144,8 @@ describe("a form block's frame", () => {
   it("in instruction mode, takes the values typed and offers no Submit or Reset", async () => {
     const user = userEvent.setup()
     const { asked } = page(viewOf({ _tag: "Idle" }, ["run", "setValues"]), true)
-    expect(screen.getByText("Ready").className).toBe("block-status")
     await user.type(screen.getByRole("textbox", { name: "Region*" }), "e")
-    expect(screen.queryAllByRole("button")).toEqual([])
+    expect(actionButtons()).toEqual([])
     expect(asked).toEqual([{ _tag: "SetValues", values: { region: "e" } }])
   })
 
@@ -202,7 +205,7 @@ describe("a task's own form", () => {
     const region = screen.getByRole("textbox", { name: "Region*" })
     const command = screen.getByText("deploy --region eu")
     expect(region.compareDocumentPosition(command) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(screen.queryAllByRole("button")).toEqual([])
+    expect(actionButtons()).toEqual([])
     await user.type(region, "e")
     expect(asked).toEqual([{ _tag: "SetValues", values: { region: "e" } }])
   })

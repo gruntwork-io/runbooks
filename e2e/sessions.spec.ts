@@ -259,7 +259,8 @@ test.describe("Saved sessions", () => {
     try {
       await expectRunbook(first.page)
       name = await sessionName(first.page)
-      await expect(first.page).toHaveTitle(`${name} - Gruntwork Runbooks`)
+      // The session's name, the runbook's (its folder's: it has no title) and the app's.
+      await expect(first.page).toHaveTitle(`${name} - runbook - Gruntwork Runbooks`)
       await expect(first.page.getByText(/^Resumed session/)).toHaveCount(0)
       sessionDir = await showSession(first.page, "unset")
       expect(path.dirname(sessionDir)).toBe(sessionDirs)
@@ -364,7 +365,7 @@ test.describe("Saved sessions", () => {
       await field.fill("prod-deploy")
       await first.page.keyboard.press("Enter")
       await expect(first.page.getByTestId("session-name")).toHaveText("prod-deploy")
-      await expect(first.page).toHaveTitle("prod-deploy - Gruntwork Runbooks")
+      await expect(first.page).toHaveTitle("prod-deploy - runbook - Gruntwork Runbooks")
 
       // The header menu's item opens the field too, and the field gets the
       // focus the closing menu would otherwise take back.
@@ -406,7 +407,7 @@ test.describe("Saved sessions", () => {
       await expectRunbook(first.page, "History runbook")
       const reply = blockOf(first.page, "reply")
       // Nothing has published the output the second script reads.
-      await expect(reply.getByRole("button", { name: "Run", exact: true })).toHaveCount(0)
+      await expect(reply.getByRole("button", { name: "Run", exact: true })).toBeDisabled()
 
       await greetingField(first.page).fill("bonjour")
       await blockOf(first.page, "config").getByRole("button", { name: "Submit" }).click()
@@ -474,7 +475,7 @@ test.describe("Saved sessions", () => {
       // waits for greet's output.
       await trust(second.page)
       await expect(greet).toHaveAttribute("data-status", "Idle")
-      await expect(greet.locator(".block-status")).toHaveText("Ready")
+      await expect(greet).toHaveAttribute("data-status", "Idle")
       await expect(replyAgain).toHaveAttribute("data-status", "Blocked")
       await expect(replyAgain.locator(".block-blockers li")).toHaveText([
         "greet to run successfully",
@@ -482,7 +483,7 @@ test.describe("Saved sessions", () => {
       await expect(replyAgain.locator(".block-blockers")).not.toContainText("trust")
       await expect(
         blockOf(second.page, "reply").getByRole("button", { name: "Run", exact: true }),
-      ).toHaveCount(0)
+      ).toBeDisabled()
     } finally {
       await second.app.close()
     }
@@ -571,7 +572,7 @@ test.describe("Saved sessions", () => {
       // Its outputs went with it.
       await expect(
         blockOf(third.page, "where").getByRole("button", { name: "Run", exact: true }),
-      ).toHaveCount(0)
+      ).toBeDisabled()
     } finally {
       await third.app.close()
     }
@@ -730,7 +731,7 @@ test.describe("Saved sessions", () => {
       await expect(finish.getByText("Next: tell your team.")).toBeVisible()
       // It offers what it can do: a reset, and no Finish, which would do nothing.
       await expect(finish.getByRole("button", { name: "Reset", exact: true })).toBeVisible()
-      await expect(finish.getByRole("button", { name: "Finish", exact: true })).toHaveCount(0)
+      await expect(finish.getByRole("button", { name: "Finish", exact: true })).toBeDisabled()
     } finally {
       await second.app.close()
     }

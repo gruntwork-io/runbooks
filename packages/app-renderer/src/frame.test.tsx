@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
-import { Effect, Fiber, Queue, Schema } from "effect"
+import { DateTime, Effect, Fiber, Queue, Schema } from "effect"
 import type { ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { View, ViewRequest } from "@runbooks/blocks/viewMap"
@@ -100,13 +100,7 @@ const framed = (block: DocumentBlock, ...children: TreeNode[]) =>
   )
 
 describe("a block's frame", () => {
-  it("marks a progress step, and draws no mark on a block that is not one", () => {
-    expect(framed(placed({ id: "setup" }))).toContain('aria-label="Step: not done"')
-    expect(framed(placed({ class: "display", step: false }))).not.toContain("Step:")
-    expect(framed(placed({ id: "peek", step: false }))).not.toContain("Step:")
-  })
-
-  it("draws a misconfigured block with no step mark: it is never a step", () => {
+  it("draws a misconfigured block's errors, each with its line", () => {
     const shown = framed(
       placed({
         _tag: "Misconfigured",
@@ -122,7 +116,6 @@ describe("a block's frame", () => {
       }),
     )
     expect(shown).toContain("Line 3: set `command`")
-    expect(shown).not.toContain("Step:")
   })
 
   it("gives a block with an id an anchor that a link to it scrolls to", () => {
@@ -176,17 +169,17 @@ describe("a block's frame", () => {
     expect(shown({})).toContain('<p class="block-status">Done</p>')
   })
 
-  it("draws a closed source view under a task's body for each script file it names, and none for a block that names none", () => {
+  it("draws a closed source view at a task's foot for each script file it names, as today's, and none for a block that names none", () => {
     const shown = framed(
       placed({ id: "greet", scriptFiles: ["greet.sh", "lib/util.sh"] }),
       text("Greets."),
     )
     expect(shown).toContain(
-      '<div class="block-body"><p>Greets.</p></div><section class="source-view" aria-label="Source of greet.sh">',
+      '<div class="block-body"><p>Greets.</p></div><div class="block-foot"><section class="source-view" aria-label="Source of greet.sh">',
     )
     expect(shown).toContain('<section class="source-view" aria-label="Source of lib/util.sh">')
     expect(shown.match(/class="source-view"/g)).toHaveLength(2)
-    expect(shown.match(/aria-expanded="false">View Source Code/g)).toHaveLength(2)
+    expect(shown.match(/<\/svg>View Source Code<\/button>/g)).toHaveLength(2)
     // An inline script is in the block's props, and has no source view.
     const inline = framed(placed({ id: "greet", props: { command: "echo hi" } }))
     expect(inline).not.toContain("source-view")
@@ -196,6 +189,28 @@ describe("a block's frame", () => {
     const shown = framed(placed({ class: "display", step: false }), text("Read this first."))
     expect(shown).toContain("Read this first.")
     expect(shown).not.toContain("can&#x27;t show")
+  })
+
+  it("gives a view the window's one-line drawing: each invisible character, tab and line break a mark", () => {
+    const Named: View<Schema.Json, Schema.Json> = ({ oneLine }) => (
+      <p className="named">{oneLine("a\u202Eb\tc\nd")}</p>
+    )
+    const shown = renderToStaticMarkup(
+      <ViewsContext value={{ Example: Named }}>
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [placed({ class: "display", step: false, props: {} })],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </ViewsContext>,
+    )
+    const named = shown.match(/<p class="named">.*?<\/p>/)?.[0] ?? ""
+    expect(named).not.toMatch(/[\u202E\t\n]/u)
+    expect(named.replace(/<[^>]+>/g, "")).toBe("aU+202EbU+0009cU+000Ad")
+    expect(named.match(/<mark class="next-run-invisible"/g)).toHaveLength(3)
   })
 
   /** The page with one display block drawn by a view that shows its props, or nothing. */
@@ -343,6 +358,108 @@ describe("a block's frame", () => {
   })
 })
 
+describe("a block's id", () => {
+  /** The clipboard the window writes to: jsdom has none. Each write takes `answer`. */
+  const clipboardOf = (answer: () => Promise<void> = () => Promise.resolve()) => {
+    const written: string[] = []
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: (copied: string) => {
+          written.push(copied)
+          return answer()
+        },
+      },
+      configurable: true,
+    })
+    return written
+  }
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, "clipboard")
+  })
+  /** `block` framed in the page, the window following no views. */
+  const shown = (block: DocumentBlock) =>
+    render(
+      <FollowingContext value={followingViews()}>
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [block],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+  const CHECK_GIT = placed({ id: "check_git", idAsWritten: "check-git", title: "Check Git" })
+  const badge = () => screen.getByRole("button", { name: "Copy block ID" })
+  /** Waits past the time a pointer must rest on the badge before it opens. */
+  const rest = () =>
+    new Promise<void>((resolve) => {
+      setTimeout(resolve, 400)
+    })
+
+  it("shows a small ID at the block's top right, which names the id as written, and no step mark or tag", () => {
+    shown(CHECK_GIT)
+    expect(badge().textContent).toBe("ID")
+    expect(badge().getAttribute("aria-description")).toBe("check-git")
+    expect(screen.queryByText("<Example>")).toBeNull()
+    expect(screen.queryByRole("img", { name: /^Step:/ })).toBeNull()
+    expect(screen.queryByText("check_git")).toBeNull()
+  })
+
+  it("shows a block's id where it was written as the engine keeps it, and none for a block with no id", () => {
+    shown(placed({ id: "plain" }))
+    expect(badge().getAttribute("aria-description")).toBe("plain")
+    cleanup()
+    shown(placed({ class: "form", step: true }))
+    expect(screen.queryByRole("button", { name: "Copy block ID" })).toBeNull()
+  })
+
+  it("opens to the id as written and a copy icon once the pointer rests on it, not as it passes over, and closes when it leaves", async () => {
+    const user = userEvent.setup()
+    shown(CHECK_GIT)
+    await user.hover(badge())
+    await user.unhover(badge())
+    await rest()
+    expect(badge().textContent).toBe("ID")
+    await user.hover(badge())
+    await rest()
+    expect(badge().textContent).toBe("IDcheck-git")
+    expect(badge().querySelector(".lucide-copy")).not.toBeNull()
+    await user.unhover(badge())
+    expect(badge().textContent).toBe("ID")
+  })
+
+  it("opens at once on keyboard focus", async () => {
+    const user = userEvent.setup()
+    shown(CHECK_GIT)
+    await user.tab()
+    expect(document.activeElement).toBe(badge())
+    expect(badge().textContent).toBe("IDcheck-git")
+  })
+
+  it("copies the id as written on a click, and says so with a check mark", async () => {
+    const user = userEvent.setup()
+    const written = clipboardOf()
+    shown(CHECK_GIT)
+    await user.click(badge())
+    expect(written).toEqual(["check-git"])
+    const copied = await screen.findByRole("button", { name: "Copied block ID" })
+    expect(copied.textContent).toBe("IDcheck-git")
+    expect(copied.querySelector(".lucide-check")).not.toBeNull()
+  })
+
+  it("says the id was not copied when the clipboard refuses it", async () => {
+    const user = userEvent.setup()
+    clipboardOf(() => Promise.reject(new Error("Clipboard is busy.")))
+    shown(CHECK_GIT)
+    await user.click(badge())
+    expect(
+      await screen.findByRole("button", { name: "Block ID not copied: Clipboard is busy." }),
+    ).toBeDefined()
+  })
+})
+
 /** A preview that waits for `by`, as the engine sends it. */
 const waitingOn = (by: ReadonlyArray<unknown>) => {
   const preview = Schema.decodeUnknownSync(PreviewView)({ _tag: "Waiting", file: "a.txt", by })
@@ -351,6 +468,9 @@ const waitingOn = (by: ReadonlyArray<unknown>) => {
 }
 
 /** A block's view as the engine sends it, for `following`. */
+/** When a log's lines were taken. */
+const LOGGED_AT = DateTime.makeUnsafe("2026-12-03T22:00:14Z")
+
 const view = (
   block: string,
   status: Record<string, unknown>,
@@ -366,12 +486,14 @@ const view = (
     ...fields,
   })
 
-/** A form's field, as the engine sends it. */
-/** GitClone's question about its folder, as the engine shows it, but for its subject and asker. */
+/**
+ * GitClone's question about its folder, as the engine shows it, but for its
+ * subject, the subject's label and its asker.
+ */
 const FOLDER_QUESTION = {
-  heading: "The folder is already there",
+  heading: "Local path already exists",
   message:
-    "Delete & Clone deletes it, and any changes made to its files are lost. Use existing keeps it as it is, as the run's result. Cancel leaves the folder and the block as they are.",
+    "The local path is not empty. Delete it and clone? Any changes you've made to files in this directory will be lost. Use existing keeps it as it is.",
   choices: [
     { key: "delete", label: "Delete & Clone", personOnly: true, destructive: true },
     {
@@ -382,6 +504,7 @@ const FOLDER_QUESTION = {
   ],
 } as const
 
+/** A form's field, as the engine sends it. */
 const REGION = {
   name: "region",
   type: "string",
@@ -433,16 +556,25 @@ const page = (following: Following, ...blocks: DocumentBlock[]) =>
   )
 
 describe("a block's frame, as the engine has the block", () => {
-  it.each([
-    [{ _tag: "Idle" }, "Ready"],
-    // Each field by its label, as the form shows it.
-    [
+  it("says nothing of its status while it is ready, or while a field it needs is empty, as today's: the field says that", () => {
+    for (const status of [
+      { _tag: "Idle" },
       { _tag: "NeedsInput", fields: ["aws_region", "apiToken"] },
-      "Needs input: AWS Region, API Token",
-    ],
-    [{ _tag: "Running" }, "Running"],
+    ]) {
+      const shown = page(followingViews(view("setup", status)), placed({ id: "setup" }))
+      expect(shown).toContain(`data-status="${status._tag}"`)
+      expect(shown).not.toContain('class="block-status"')
+    }
+  })
+
+  it.each([
+    [{ _tag: "Running" }, "Running..."],
     [{ _tag: "Done", outcome: "success" }, "Done"],
     [{ _tag: "Done", outcome: "warning" }, "Done, with warnings"],
+    [
+      { _tag: "Done", outcome: "warning", exitCode: 2 },
+      "Done, with warnings: exit code 2 keeps the outputs, and the blocks after it can run.",
+    ],
     [
       {
         _tag: "Failed",
@@ -547,8 +679,8 @@ describe("a block's frame, as the engine has the block", () => {
         "Deployed",
         "Deployed, with a warning",
         "Not deployed: see the log",
-        "Ready",
-        "Needs input: Region",
+        undefined,
+        undefined,
         "Its configuration has errors, so it doesn&#x27;t run.",
       ])
     })
@@ -575,7 +707,7 @@ describe("a block's frame, as the engine has the block", () => {
       expect(statusOf(done, deploy({ props: { ...PROPS, successMessage: " " } }))).toBe("Done")
       expect(statusOf(done, deploy({ messages: { failure: "failMessage" } }))).toBe("Done")
       expect(statusOf(done, placed({ id: "deploy", props: PROPS }))).toBe("Done")
-      expect(statusOf({ _tag: "Running" }, deploy({ messages: {} }))).toBe("Running")
+      expect(statusOf({ _tag: "Running" }, deploy({ messages: {} }))).toBe("Running...")
     })
 
     it("draws a message as markdown from its tree, filled as the engine sent it, and as written before", () => {
@@ -641,7 +773,11 @@ describe("a block's frame, as the engine has the block", () => {
       const box = globalThis.document.createElement("div")
       box.innerHTML = page(
         followingViews(...(status === undefined ? [] : [view("setup", status, { class: kind })])),
-        placed({ id: "setup", class: kind }),
+        placed({
+          id: "setup",
+          class: kind,
+          ...(kind === "task" ? { icon: "square-terminal" } : {}),
+        }),
       )
       const frame = box.querySelector("section")
       const icon = frame?.querySelector(":scope > header > svg")
@@ -678,24 +814,46 @@ describe("a block's frame, as the engine has the block", () => {
     ])
   })
 
-  it("marks a step done once its block is done, and not before", () => {
-    const done = followingViews(view("setup", { _tag: "Done", outcome: "success" }))
-    expect(page(done, placed({ id: "setup" }))).toContain('aria-label="Step: done"')
-    const failed = followingViews(
-      view("setup", { _tag: "Failed", error: { _tag: "TaskCancelled" } }),
-    )
-    expect(page(failed, placed({ id: "setup" }))).toContain('aria-label="Step: not done"')
+  it("draws the picture its task's block names while it hasn't run, by lucide's name for it, as a tab draws that name", () => {
+    const pictured = (icon: string) => {
+      const box = globalThis.document.createElement("div")
+      box.innerHTML = page(
+        followingViews(view("setup", { _tag: "Idle" })),
+        placed({ id: "setup", icon }),
+      )
+      return [...(box.querySelector(":scope section > header > svg")?.classList ?? [])].filter(
+        (name) => name !== "lucide" && name !== "block-icon",
+      )[0]
+    }
+    const names = [
+      "square-terminal",
+      "terminal",
+      "circle-question-mark",
+      "git-branch",
+      "git-pull-request",
+      "flag",
+      "package-check",
+      "cloud",
+    ]
+    expect(names.map(pictured)).toEqual(names.map((name) => `lucide-${name}`))
   })
 
-  it("marks a step whose run finishes the session done only after a clean success, as today's Finish", () => {
-    const finishing = placed({ id: "setup", finishesSession: true })
-    const ended = (outcome: "success" | "warning") =>
-      page(followingViews(view("setup", { _tag: "Done", outcome })), finishing)
-    expect(ended("success")).toContain('aria-label="Step: done"')
-    expect(ended("warning")).toContain('aria-label="Step: not done"')
-    // Any other task's warning is a done step.
-    const warned = followingViews(view("setup", { _tag: "Done", outcome: "warning" }))
-    expect(page(warned, placed({ id: "setup" }))).toContain('aria-label="Step: done"')
+  it("draws no picture column for a task whose block names no picture, whatever its status, as today's Template", () => {
+    for (const status of [
+      { _tag: "Idle" },
+      { _tag: "Running" },
+      { _tag: "Done", outcome: "success" },
+      { _tag: "Failed", error: { _tag: "TaskCancelled" } },
+    ]) {
+      const box = globalThis.document.createElement("div")
+      box.innerHTML = page(
+        followingViews(view("render", status)),
+        placed({ id: "render", title: "Render" }),
+      )
+      expect(box.querySelector("section > header")?.innerHTML).toBe(
+        '<span class="block-title">Render</span>',
+      )
+    }
   })
 
   it("says it waits for trust, and links each block it waits for, which scrolls to it", () => {
@@ -719,32 +877,126 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown).toContain(
       '<a href="#runbook-block-build" class="block-link">build</a> to run successfully',
     )
+    // A form it waits on that says no field it needs: the form, linked.
+    expect(shown).toContain("Waiting for input values:")
     expect(shown).toContain(
-      '<a href="#runbook-block-config" class="block-link">config</a> to have its values',
+      '<li><a href="#runbook-block-config" class="block-link">config</a></li>',
     )
   })
 
-  it("names each input it waits for a value of, with a link to the form that holds it", () => {
+  it("draws a task's log bar at its foot, under its icon column, before any run, as today's, and none for a task that runs no process, as today's Template, unless its run wrote lines", () => {
+    const foot = (block: DocumentBlock, status: Record<string, unknown>, fields = {}) => {
+      const box = globalThis.document.createElement("div")
+      box.innerHTML = page(followingViews(view(block.id ?? "", status, fields)), block)
+      return box.querySelector("section > .block-foot")
+    }
+    const script = placed({ id: "greet", effects: ["process"], icon: "square-terminal" })
+    const ready = foot(script, { _tag: "Idle" })
+    expect(ready?.parentElement?.lastElementChild).toBe(ready ?? null)
+    expect(ready?.querySelector(".block-logs-bar button")?.textContent).toBe("View Logs")
+    expect(ready?.querySelector(".block-logs-bar button")?.getAttribute("aria-expanded")).toBe(
+      "false",
+    )
+    const done = { _tag: "Done", outcome: "success" }
+    const template = placed({ id: "render", effects: ["files"] })
+    const silent = { run: "run-1", offset: 0, total: 0, lines: [] }
+    expect(foot(template, done, { log: silent })?.querySelector(".block-logs") ?? null).toBeNull()
+    expect(foot(template, { _tag: "Idle" })?.querySelector(".block-logs") ?? null).toBeNull()
+    const skipped = {
+      stream: "stderr",
+      text: "Runbooks did not write a: a symbolic link.",
+      at: LOGGED_AT,
+    }
+    const warned = { run: "run-1", offset: 0, total: 1, lines: [skipped] }
+    expect(foot(template, done, { log: warned })?.querySelector(".block-logs")).not.toBeNull()
+  })
+
+  it("says what a task waits for at its buttons, under its body, as today's", () => {
+    const box = globalThis.document.createElement("div")
+    box.innerHTML = page(
+      followingViews(
+        view(
+          "deploy",
+          { _tag: "Blocked", by: [{ _tag: "WaitingFor", block: "build", capability: "run" }] },
+          { actions: [] },
+        ),
+      ),
+      placed({ id: "deploy", effects: ["process"] }),
+      placed({ id: "build" }),
+    )
+    const waiting = box.querySelector("#runbook-block-deploy .block-blockers")
+    expect(waiting?.parentElement?.className).toBe("block-body")
+    expect(waiting?.nextElementSibling?.className).toBe("block-actions")
+  })
+
+  it("names the fields a task waits for by their labels, in the form that holds them, and says to fill them in, as today's", () => {
     const shown = page(
       followingViews(
         view("deploy", {
           _tag: "Blocked",
           by: [
+            { _tag: "WaitingFor", block: "project", capability: "values" },
             { _tag: "EmptyInput", block: "config", input: "id" },
             { _tag: "EmptyInput", block: "config", input: "tags.env" },
           ],
         }),
+        view(
+          "project",
+          { _tag: "NeedsInput", fields: ["project_name", "author"] },
+          { class: "form", actions: ["setValues"] },
+        ),
       ),
       placed({ id: "deploy" }),
+      placed({ id: "project", class: "form" }),
       placed({ id: "config", class: "form" }),
     )
-    expect(shown).toContain("Waiting for:")
+    const box = globalThis.document.createElement("div")
+    box.innerHTML = shown
+    const waiting = box.querySelector("#runbook-block-deploy .block-blockers")
+    expect(
+      Array.from(waiting?.querySelectorAll("p, li") ?? [], (line) => line.textContent),
+    ).toEqual([
+      "Waiting for input values:",
+      "Project Name, Author in project",
+      // An empty field a template reads, by its label too, a map's key after it.
+      "ID in config",
+      "Tags.env in config",
+      "Fill them in to run this block.",
+    ])
     expect(shown).toContain(
-      '<a href="#runbook-block-config" class="block-link">config</a> to have a value for <code>id</code>',
+      '<code>Project Name</code>, <code>Author</code> in <a href="#runbook-block-project" class="block-link">project</a>',
     )
-    expect(shown).toContain(
-      '<a href="#runbook-block-config" class="block-link">config</a> to have a value for <code>tags.env</code>',
+  })
+
+  it("marks each invisible character in a field it waits for, as the frame marks other author text", () => {
+    const box = globalThis.document.createElement("div")
+    box.innerHTML = page(
+      followingViews(
+        view("deploy", {
+          _tag: "Blocked",
+          by: [
+            { _tag: "WaitingFor", block: "project", capability: "values" },
+            { _tag: "EmptyInput", block: "config", input: "tags\u200B\u200B.env" },
+          ],
+        }),
+        view(
+          "project",
+          { _tag: "NeedsInput", fields: ["region\u202Ename"] },
+          { class: "form", actions: ["setValues"] },
+        ),
+      ),
+      placed({ id: "deploy" }),
+      placed({ id: "project", class: "form" }),
+      placed({ id: "config", class: "form" }),
     )
+    const names = Array.from(
+      box.querySelectorAll("#runbook-block-deploy .block-blockers li > code"),
+      (code) => [code.textContent, code.querySelectorAll("mark.next-run-invisible").length],
+    )
+    expect(names).toEqual([
+      ["RegionU+202Ename", 1],
+      ["TagsU+200B ×2.env", 1],
+    ])
   })
 
   it("names each running block it waits for, and says which of the two runs alone", () => {
@@ -826,11 +1078,12 @@ describe("a block's frame, as the engine has the block", () => {
       li.querySelector(".block-link")?.textContent,
       li.querySelector("button")?.textContent,
     ])
+    // The values it waits for first, as today's "Waiting for input values".
     expect(waiting).toEqual([
+      ["config", undefined],
       ["producer", "Cancel producer"],
       ["alone", "Cancel alone"],
       ["build", undefined],
-      ["config", undefined],
     ])
     await user.click(screen.getByRole("button", { name: "Cancel producer" }))
     expect(asked).toEqual(["CancelBlock producer"])
@@ -1123,7 +1376,7 @@ describe("a block's frame, as the engine has the block", () => {
       )
       expect(shown).toContain('data-folded="true"')
       expect(shown).toContain('aria-expanded="false"')
-      expect(shown).toContain('<span class="block-id">setup</span>')
+      expect(shown).toContain('aria-description="setup">ID</button>')
       expect(shown).not.toContain("Sets it up.")
     }
   })
@@ -1184,7 +1437,11 @@ describe("a block's frame, as the engine has the block", () => {
       },
     ] as const
     render(
-      <FollowingContext value={followingViews(view("repo", { _tag: "Idle" }, { notices }))}>
+      <FollowingContext
+        value={followingViews(
+          view("repo", { _tag: "Failed", error: { _tag: "TaskCancelled" } }, { notices }),
+        )}
+      >
         <Markdown
           document={{
             tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
@@ -1209,7 +1466,7 @@ describe("a block's frame, as the engine has the block", () => {
     const said = frame.textContent ?? ""
     expect(said.indexOf("Clones it.")).toBeLessThan(said.indexOf(notices[0].heading))
     expect(said.indexOf(notices[0].message)).toBeLessThan(said.indexOf(notices[1].heading))
-    expect(said.indexOf(notices[1].message)).toBeLessThan(said.indexOf("Ready"))
+    expect(said.indexOf(notices[1].message)).toBeLessThan(said.indexOf("Cancelled"))
   })
 
   it("says nothing under a block whose view has no notices", () => {
@@ -1437,9 +1694,7 @@ describe("a block's frame, as the engine has the block", () => {
     expect(times('<div class="toy">none</div>')).toBe(0)
     expect(times("Waiting for:")).toBe(2)
     expect(
-      times(
-        '<a href="#runbook-block-config" class="block-link">config</a> to have a value for <code>id</code>',
-      ),
+      times('<code>ID</code> in <a href="#runbook-block-config" class="block-link">config</a>'),
     ).toBe(2)
     expect(
       times('<a href="#runbook-block-build" class="block-link">build</a> to run successfully'),
@@ -1627,16 +1882,125 @@ const STOP = {
     "text-destructive hover:text-destructive hover:bg-destructive-muted disabled:text-muted-foreground disabled:hover:bg-transparent",
 }
 
+/** A quiet text button, a task's Reset once it has ended. */
+const QUIET = {
+  variant: "ghost",
+  size: "sm",
+  className: "text-muted-foreground hover:text-foreground",
+} as const
+
+/** Each button of a page's action rows: its words, whether it is off, and its look's classes. */
+const rowOf = (markup: string) => {
+  const box = globalThis.document.createElement("div")
+  box.innerHTML = markup
+  return Array.from(box.querySelectorAll(".block-actions button"), (b) => ({
+    label: b.textContent,
+    off: b.hasAttribute("disabled"),
+    icon: b.querySelector("svg")?.classList.contains("lucide-square") === true ? "square" : "",
+    look: b.className,
+  }))
+}
+
 describe("a task's default view", () => {
-  it("offers what the engine says the task takes now, and nothing while it is blocked", () => {
+  it("draws Run and a red Stop with a square for a task that runs a script, each off while it can't act, as today's", () => {
     const shown = (status: Record<string, unknown>, actions: string[]) =>
-      page(followingViews(view("setup", status, { actions })), placed({ id: "setup" }))
-    expect(shown({ _tag: "Idle" }, ["run"])).toContain(button("Run", OUTLINE))
-    const running = shown({ _tag: "Running" }, ["cancel", "reset"])
-    expect(running).toContain(button("Cancel", STOP))
-    expect(running).toContain(button("Reset", OUTLINE))
-    expect(running).not.toContain(">Run<")
-    expect(shown({ _tag: "Blocked", by: [{ _tag: "Untrusted" }] }, [])).not.toContain("<button")
+      rowOf(
+        page(
+          followingViews(view("setup", status, { actions })),
+          placed({ id: "setup", effects: ["process"] }),
+        ),
+      ).map(({ label, off, icon }) => [label, off, icon])
+    expect(shown({ _tag: "Blocked", by: [{ _tag: "Untrusted" }] }, [])).toEqual([
+      ["Run", true, ""],
+      ["Stop", true, "square"],
+    ])
+    expect(shown({ _tag: "Idle" }, ["run"])).toEqual([
+      ["Run", false, ""],
+      ["Stop", true, "square"],
+    ])
+    expect(shown({ _tag: "Running" }, ["cancel", "reset"])).toEqual([
+      ["Run", true, ""],
+      ["Stop", false, "square"],
+    ])
+    const [run, stop] = rowOf(
+      page(
+        followingViews(view("setup", { _tag: "Running" }, { actions: ["cancel"] })),
+        placed({ id: "setup", effects: ["process"] }),
+      ),
+    )
+    expect(run?.look).toBe(cn(buttonVariants(OUTLINE)))
+    expect(stop?.look).toBe(cn(buttonVariants(STOP), STOP.className))
+  })
+
+  it("draws Reset only once a task is done or failed, as a quiet text button, never while it runs", () => {
+    const shown = (status: Record<string, unknown>, actions: string[], fields = {}) =>
+      rowOf(
+        page(
+          followingViews(view("setup", status, { actions, ...fields })),
+          placed({ id: "setup", effects: ["process"] }),
+        ),
+      )
+    const failed = { _tag: "Failed", error: { _tag: "TaskFailed", message: "exit 1" } }
+    for (const ended of [{ _tag: "Done", outcome: "success" }, failed]) {
+      const reset = shown(ended, ["run", "reset"]).find(({ label }) => label === "Reset")
+      expect(reset?.look).toBe(cn(buttonVariants(QUIET), QUIET.className))
+      expect(reset?.off).toBe(false)
+    }
+    // The engine offers it while a run goes on; the window draws it only after.
+    expect(shown({ _tag: "Running" }, ["cancel", "reset"]).map(({ label }) => label)).toEqual([
+      "Run",
+      "Stop",
+    ])
+    // A task with a form of its own too, beside its Clone again.
+    const clone = shown({ _tag: "Done", outcome: "success" }, ["run", "reset", "setValues"], {
+      fields: [REGION],
+      labels: { run: "Clone", running: "Cloning", again: "Clone again" },
+    })
+    expect(clone.map(({ label }) => label)).toEqual(["Clone again", "Reset"])
+    expect(clone[1]?.look).toBe(cn(buttonVariants(QUIET), QUIET.className))
+    const cloning = shown({ _tag: "Running" }, ["cancel", "reset", "setValues"], {
+      fields: [REGION],
+      labels: { run: "Clone", running: "Cloning", again: "Clone again" },
+    })
+    expect(cloning.map(({ label }) => label)).toEqual(["Clone", "Cancel"])
+  })
+
+  it("draws a Stop for a task that runs no script only while its run can stop", () => {
+    const shown = (status: Record<string, unknown>, actions: string[]) =>
+      rowOf(page(followingViews(view("write", status, { actions })), placed({ id: "write" }))).map(
+        ({ label, off }) => [label, off],
+      )
+    expect(shown({ _tag: "Idle" }, ["run"])).toEqual([["Run", false]])
+    expect(shown({ _tag: "Running" }, ["cancel"])).toEqual([
+      ["Run", true],
+      ["Stop", false],
+    ])
+  })
+
+  it("draws a filled run button for a task with a form of its own, as today's Clone and Generate, and Cancel only while it runs", () => {
+    const clone = placed({ id: "clone", effects: ["process", "network"] })
+    const shown = (status: Record<string, unknown>, actions: string[]) =>
+      rowOf(
+        page(
+          followingViews(
+            view("clone", status, {
+              actions,
+              fields: [REGION],
+              labels: { run: "Clone", running: "Cloning" },
+            }),
+          ),
+          clone,
+        ),
+      )
+    const waiting = shown({ _tag: "Blocked", by: [{ _tag: "Untrusted" }] }, ["setValues"])
+    expect(waiting.map(({ label, off }) => [label, off])).toEqual([["Clone", true]])
+    expect(waiting[0]?.look).toBe(cn(buttonVariants({ variant: "default", size: "sm" })))
+    expect(
+      shown({ _tag: "Running" }, ["cancel", "setValues"]).map(({ label, off }) => [label, off]),
+    ).toEqual([
+      ["Clone", true],
+      ["Cancel", false],
+    ])
   })
 
   it("says a run in its block's own words, on its button and while it runs", () => {
@@ -1648,15 +2012,17 @@ describe("a task's default view", () => {
     expect(ready).toContain(button("Probe", OUTLINE))
     expect(ready).not.toContain(">Run<")
     const running = shown({ _tag: "Running" }, ["cancel", "reset"])
-    expect(running).toContain('<p class="block-status">Probing</p>')
-    expect(running).not.toContain(">Running<")
+    expect(running).toContain('<p class="block-status">Probing...</p>')
+    expect(running).not.toContain(">Running")
     // Its other actions keep the frame's words.
-    expect(running).toContain(button("Cancel", STOP))
-    expect(running).toContain(button("Reset", OUTLINE))
+    expect(rowOf(running).map(({ label, off }) => [label, off])).toEqual([
+      ["Probe", true],
+      ["Stop", false],
+    ])
     // A block without its own words says Run and Running.
     expect(
       page(followingViews(view("setup", { _tag: "Running" })), placed({ id: "setup" })),
-    ).toContain('<p class="block-status">Running</p>')
+    ).toContain('<p class="block-status">Running...</p>')
   })
 
   it("says a run once one has ended in its block's word for another, done or failed, and its run word before", () => {
@@ -1709,18 +2075,31 @@ describe("a task's default view", () => {
       `<div class="block-actions">${button("Submit", { variant: "default", size: "default" })}${button("Undo Submit", OUTLINE)}</div>`,
     )
     expect(shown.indexOf('data-testid="field-region"')).toBeLessThan(shown.indexOf(">Submit<"))
-    const waiting = page(
-      followingViews(
-        view(
-          "config",
-          { _tag: "NeedsInput", fields: ["region"] },
-          { class: "form", actions: ["setValues"], fields: [REGION] },
+    const submitOf = (status: Record<string, unknown>, held: Record<string, unknown>) =>
+      rowOf(
+        page(
+          followingViews(
+            view("config", status, {
+              class: "form",
+              actions: ["setValues"],
+              fields: [REGION],
+              ...held,
+            }),
+          ),
+          placed({ id: "config", class: "form" }),
         ),
+      ).map(({ label, off }) => [label, off])
+    // Submit is on while only its fields hold it, as today's Generate: a press shows their errors.
+    expect(submitOf({ _tag: "NeedsInput", fields: ["region"] }, { runNeedsInput: true })).toEqual([
+      ["Submit", false],
+    ])
+    // Drawn, and off, while a block it waits for holds it too.
+    expect(
+      submitOf(
+        { _tag: "Blocked", by: [{ _tag: "WaitingFor", block: "producer", capability: "run" }] },
+        {},
       ),
-      placed({ id: "config", class: "form" }),
-    )
-    expect(waiting).toContain('<p class="block-status">Needs input: Region</p>')
-    expect(waiting).not.toContain("<button")
+    ).toEqual([["Submit", true]])
   })
 
   it("links a form's waiting chip to the frame of the block it waits for, which the page draws", () => {
@@ -1854,8 +2233,7 @@ describe("a task's default view", () => {
     expect([task < form, form < shown.indexOf('data-testid="field-region"')]).toEqual([true, true])
     expect(shown.indexOf('data-testid="field-region"')).toBeLessThan(shown.indexOf(">Run</button>"))
     expect(shown.match(/class="block-header"/g)).toHaveLength(1)
-    expect(shown.match(/class="block-status"/g)).toEqual(['class="block-status"'])
-    expect(shown).toContain('<p class="block-status">Ready</p>')
+    expect(shown).not.toContain('class="block-status"')
     expect(shown).not.toContain(">Submit<")
   })
 
@@ -1878,7 +2256,14 @@ describe("a task's default view", () => {
         {
           actions: ["run", "cancel", "reset"],
           labels: { run: "Clone", running: "Cloning", again: "Clone again" },
-          question: { ...FOLDER_QUESTION, subject: path, origin: by },
+          question: {
+            ...FOLDER_QUESTION,
+            subject: path,
+            // GitClone labels its folder in the working folder, /work/s here. A \\ in a folder's
+            // name there gives no label.
+            ...(path.includes("\\") ? {} : { subjectLabel: path.replace("/work/s/", "session/") }),
+            origin: by,
+          },
         },
       )
     const live = makeLiveStore()
@@ -1916,7 +2301,7 @@ describe("a task's default view", () => {
     return asked
   }
 
-  const region = () => screen.getByRole("status", { name: "The folder is already there" })
+  const region = () => screen.getByRole("status", { name: "Local path already exists" })
 
   /** The question's buttons, as the person reaches them. */
   const answers = () => {
@@ -1932,17 +2317,21 @@ describe("a task's default view", () => {
     ] as const) {
       const asked = askingAbout("person")
       const question = region()
-      // The heading, the subject on its own line, then the block's message.
+      // Today's warning icon, the heading, the subject's label on its own line, then the block's
+      // message.
+      expect(question.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
       expect(Array.from(question.querySelectorAll("p"), (p) => p.textContent)).toEqual([
-        "The folder is already there",
-        "/work/s/infra",
+        "Local path already exists",
+        "session/infra",
         FOLDER_QUESTION.message,
       ])
-      expect(question.querySelector("strong")?.textContent).toBe("The folder is already there")
-      expect(question.querySelector("code")?.textContent).toBe("/work/s/infra")
+      expect(question.querySelector("strong")?.textContent).toBe("Local path already exists")
+      // The whole subject on hover.
+      expect(question.querySelector("code")?.getAttribute("title")).toBe("/work/s/infra")
       expect(question.textContent).not.toContain("AI agent")
       // Its buttons stand in for the block's own: no Clone again or Reset beside them.
-      expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([
+      const buttons = screen.getAllByRole("button").filter((b) => b.className !== "block-id")
+      expect(buttons.map((b) => b.textContent)).toEqual([
         "Delete & Clone",
         "Use existing",
         "Cancel",
@@ -1986,12 +2375,30 @@ describe("a task's default view", () => {
     await user.click(screen.getByRole("button", { name: "Delete & Clone" }))
     // A question about another subject is open again.
     await asked.again("/work/s/other")
-    expect(region().querySelector("code")?.textContent).toBe("/work/s/other")
+    expect(region().querySelector("code")?.textContent).toBe("session/other")
     expect(offs()).toEqual([false, false, false])
     expect([...asked]).toEqual([
       'clone {"_tag":"RunBlock","answer":{"choice":"delete","subject":"/work/s/infra"}}',
       'clone {"_tag":"RunBlock","answer":{"choice":"use","subject":"/work/s/infra"}}',
     ])
+  })
+
+  it("shows the subject's label and, on hover, the whole subject as the engine marked them, each mark as its text", async () => {
+    const asked = askingAbout("person")
+    // As the engine sends a folder named with U+202E, a tab and a line break (`shownQuestion`).
+    await asked.again("/work/s/in[U+202E]fra[U+0009]x[U+000A]y")
+    const code = region().querySelector("code")
+    expect(code?.textContent).toBe("session/in[U+202E]fra[U+0009]x[U+000A]y")
+    expect(code?.getAttribute("title")).toBe("/work/s/in[U+202E]fra[U+0009]x[U+000A]y")
+    expect(code?.querySelectorAll("mark")).toHaveLength(0)
+  })
+
+  it("shows the whole subject when the question gives it no label", async () => {
+    const asked = askingAbout("person")
+    await asked.again("/work/s/a\\b")
+    const code = region().querySelector("code")
+    expect(code?.textContent).toBe("/work/s/a\\b")
+    expect(code?.getAttribute("title")).toBe("/work/s/a\\b")
   })
 
   it("starts with the focus on Cancel when the person's run asked, which Escape presses, Tab going back to Use existing and then Delete; an agent's question takes no focus", async () => {
@@ -2043,9 +2450,9 @@ describe("a task's default view", () => {
   it("says an agent asked for the run when its run met the question, naming each choice, as the person's answer approves it", () => {
     askingAbout("agent")
     expect(Array.from(region().querySelectorAll("p"), (p) => p.textContent)).toEqual([
-      "The folder is already there",
+      "Local path already exists",
       "An AI agent asks to run this block. Delete & Clone or Use existing approves its run, which runs on this machine with your credentials. Cancel denies it.",
-      "/work/s/infra",
+      "session/infra",
       FOLDER_QUESTION.message,
     ])
   })
@@ -2097,11 +2504,15 @@ describe("a task's default view", () => {
 
   it("asks the engine for each action as the view asks for it", () => {
     expect(
-      buttonsFor(["run", "cancel", "reset", "setValues", "confirmValues", "credential"]),
+      buttonsFor(
+        { actions: ["run", "cancel", "reset", "setValues", "confirmValues", "credential"] },
+        { _tag: "script", runsProcess: true, ended: true },
+        { run: "Run", reset: "Reset" },
+      ).map(({ label, request, off }) => ({ label, request, off })),
     ).toEqual([
-      { label: "Run", request: { _tag: "RunBlock" } },
-      { label: "Cancel", request: { _tag: "CancelBlock" } },
-      { label: "Reset", request: { _tag: "ResetBlock" } },
+      { label: "Run", request: { _tag: "RunBlock" }, off: false },
+      { label: "Stop", request: { _tag: "CancelBlock" }, off: false },
+      { label: "Reset", request: { _tag: "ResetBlock" }, off: false },
     ])
   })
 
@@ -2117,19 +2528,24 @@ describe("a task's default view", () => {
                 run: "run-1",
                 offset,
                 total,
-                lines: texts.map((line) => ({ stream: "stdout", text: line })),
+                lines: texts.map((line) => ({ stream: "stdout", text: line, at: LOGGED_AT })),
               },
             },
           ),
         ),
-        placed({ id: "setup" }),
+        placed({ id: "setup", effects: ["process"] }),
       )
     // The log view (logs/logView.tsx) draws it: its own tests hold the rest.
     const drawn = (markup: string) => {
       const host = document.createElement("div")
       host.innerHTML = markup
       const body = host.querySelector('pre[aria-label="Log output"]')
-      return { lines: body?.textContent, part: host.querySelector(".block-log-part")?.textContent }
+      // Its lines, without the Running... under them while the run goes on.
+      const lines = [...(body?.querySelectorAll("[data-log-line]") ?? [])]
+      return {
+        lines: lines.map((line) => line.textContent).join(""),
+        part: host.querySelector(".block-log-part")?.textContent,
+      }
     }
     expect(drawn(log(0, 2, ["one", "two"]))).toEqual({ lines: "one\ntwo\n", part: undefined })
     expect(drawn(log(300, 500, ["three hundred and one"]))).toEqual({
@@ -2146,15 +2562,23 @@ describe("a task's default view", () => {
         <Markdown
           document={{
             tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
-            blocks: [placed({ id: "setup" })],
+            blocks: [placed({ id: "setup", effects: ["process"] })],
           }}
           runbook={RUNBOOK}
           session={SESSION}
         />
       </FollowingContext>,
     )
-    expect(screen.queryByRole("button", { name: "View Logs" })).toBeNull()
-    const log = { run: "run-1", offset: 0, total: 1, lines: [{ stream: "stdout", text: "ran" }] }
+    // Before any run its bar is there, as today's, closed.
+    expect(screen.getByRole("button", { name: "View Logs" }).getAttribute("aria-expanded")).toBe(
+      "false",
+    )
+    const log = {
+      run: "run-1",
+      offset: 0,
+      total: 1,
+      lines: [{ stream: "stdout", text: "ran", at: LOGGED_AT }],
+    }
     inReact(() =>
       live.set({
         blocks: new Map([["setup", view("setup", { _tag: "Done", outcome: "success" }, { log })]]),
@@ -2172,7 +2596,12 @@ describe("a task's default view", () => {
 
   it("maximizes a log over the window, its backdrop outside the block's frame, which clips", async () => {
     const live = makeLiveStore()
-    const log = { run: "run-1", offset: 0, total: 1, lines: [{ stream: "stdout", text: "ran" }] }
+    const log = {
+      run: "run-1",
+      offset: 0,
+      total: 1,
+      lines: [{ stream: "stdout", text: "ran", at: LOGGED_AT }],
+    }
     live.set({
       blocks: new Map([["setup", view("setup", { _tag: "Done", outcome: "success" }, { log })]]),
     })
@@ -2181,7 +2610,7 @@ describe("a task's default view", () => {
         <Markdown
           document={{
             tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
-            blocks: [placed({ id: "setup" })],
+            blocks: [placed({ id: "setup", effects: ["process"] })],
           }}
           runbook={RUNBOOK}
           session={SESSION}
@@ -2194,7 +2623,7 @@ describe("a task's default view", () => {
     const frame = maximize.closest("section")
     expect(frame?.getAttribute("style")).toContain("clip-path")
     await userEvent.setup().click(maximize)
-    const dialog = screen.getByRole("dialog", { name: "Logs: setup" })
+    const dialog = screen.getByRole("dialog", { name: "Logs \u2013 setup" })
     const backdrop = screen.getByTestId("maximized-log-backdrop")
     expect(frame?.contains(backdrop)).toBe(false)
     expect(frame?.contains(dialog)).toBe(false)
@@ -2206,22 +2635,210 @@ describe("a task's default view", () => {
     )
   })
 
+  it("titles a maximized log with the block's id as the author wrote it", async () => {
+    const live = makeLiveStore()
+    const log = {
+      run: "run-1",
+      offset: 0,
+      total: 1,
+      lines: [{ stream: "stdout", text: "ran", at: LOGGED_AT }],
+    }
+    live.set({
+      blocks: new Map([["set_up", view("set_up", { _tag: "Done", outcome: "success" }, { log })]]),
+    })
+    render(
+      <FollowingContext value={{ ...followingViews(), live }}>
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [placed({ id: "set_up", idAsWritten: "set-up", effects: ["process"] })],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    await userEvent.setup().click(screen.getByRole("button", { name: "Maximize logs" }))
+    expect(screen.getByRole("dialog", { name: "Logs \u2013 set-up" })).toBeDefined()
+  })
+
   it("shows the outputs its latest run gave, each as text, and a hidden one as hidden", () => {
     const shown = (outputs: Record<string, unknown>) =>
       page(
         followingViews(view("setup", { _tag: "Done", outcome: "success" }, { outputs })),
         placed({ id: "setup" }),
       )
-    expect(
-      shown({
-        region: { _tag: "Shown", value: "us-east-1" },
-        banner: { _tag: "Shown", value: "<b>bold</b>" },
-        token: { _tag: "Hidden" },
-      }),
-    ).toContain(
-      '<dl class="block-outputs" aria-label="Outputs"><dt>region</dt><dd>us-east-1</dd><dt>banner</dt><dd>&lt;b&gt;bold&lt;/b&gt;</dd><dt>token</dt><dd class="block-output-hidden">Hidden: it is sensitive.</dd></dl>',
-    )
+    const markup = shown({
+      region: { _tag: "Shown", value: "us-east-1" },
+      banner: { _tag: "Shown", value: "<b>bold</b>" },
+      token: { _tag: "Hidden" },
+    })
+    // Each value as text, escaped, then its copy button; a hidden one masked.
+    for (const part of [
+      '<dl class="block-outputs" aria-label="Outputs"><dt>region</dt><dd><span class="block-output-value">us-east-1</span><button',
+      '<dt>banner</dt><dd><span class="block-output-value">&lt;b&gt;bold&lt;/b&gt;</span><button',
+      '<dt>token</dt><dd class="block-output-hidden" title="Sensitive value hidden"><span aria-hidden="true">••••••••</span><span class="sr-only">Sensitive value hidden</span></dd></dl>',
+    ])
+      expect(markup).toContain(part)
     expect(shown({})).not.toContain("Outputs")
+  })
+
+  /**
+   * Draws `block` with `view`, its requests recorded in `asked` and none
+   * answered, and reads the errors its fields show and the count under its
+   * buttons.
+   */
+  const heldBy = (block: DocumentBlock, shown: BlockView) => {
+    const asked: string[] = []
+    render(
+      <FollowingContext
+        value={{
+          ...followingViews(shown),
+          act: (_, request) =>
+            Effect.sync(() => {
+              asked.push(request._tag)
+              return undefined
+            }),
+        }}
+      >
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [{ ...block, index: 0 }],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    return {
+      asked,
+      errors: () =>
+        Array.from(
+          globalThis.document.querySelectorAll(".form-error"),
+          (error) => error.textContent,
+        ),
+      count: () =>
+        screen.queryByText(/above\. Please fix (it|them) before generating\.$/)?.textContent,
+    }
+  }
+  const ZONE = { ...REGION, name: "zone", error: "Zone is required" }
+
+  it("shows a form's field errors on a press of Submit while only they hold it, says how many, and asks the engine nothing, as today's Generate", async () => {
+    const config = view(
+      "config",
+      { _tag: "NeedsInput", fields: ["region", "zone"] },
+      {
+        class: "form",
+        actions: ["setValues", "confirmValues"],
+        runNeedsInput: true,
+        fields: [{ ...REGION, error: "Region is required" }, ZONE],
+      },
+    )
+    const { asked, errors, count } = heldBy(placed({ id: "config", class: "form" }), config)
+    expect([errors(), count()]).toEqual([[], undefined])
+    await userEvent.setup().click(screen.getByRole("button", { name: "Submit" }))
+    expect([errors(), count(), asked]).toEqual([
+      ["Region is required", "Zone is required"],
+      "There are 2 validation errors above. Please fix them before generating.",
+      [],
+    ])
+  })
+
+  it("says there is one error when one field holds a press, under a task's run that a field emptied since it was done", async () => {
+    const clone = view(
+      "clone",
+      { _tag: "Done", outcome: "success" },
+      {
+        actions: ["reset", "setValues", "confirmValues"],
+        runNeedsInput: true,
+        fields: [{ ...REGION, error: "Region is required" }],
+      },
+    )
+    const { asked, errors, count } = heldBy(placed({ id: "clone" }), clone)
+    await userEvent.setup().click(screen.getByRole("button", { name: "Run" }))
+    expect([errors(), count(), asked]).toEqual([
+      ["Region is required"],
+      "There is 1 validation error above. Please fix it before generating.",
+      [],
+    ])
+  })
+
+  it("holds every field's error back again once the block resets, a field the person left too", async () => {
+    const user = userEvent.setup()
+    const clone = view(
+      "clone",
+      { _tag: "Done", outcome: "success" },
+      {
+        actions: ["reset", "setValues", "confirmValues"],
+        runNeedsInput: true,
+        fields: [{ ...REGION, error: "Region is required" }, ZONE],
+      },
+    )
+    const { asked, errors, count } = heldBy(placed({ id: "clone" }), clone)
+    await user.click(screen.getByRole("textbox", { name: /^Region/ }))
+    await user.click(globalThis.document.body)
+    expect(errors()).toEqual(["Region is required"])
+    await user.click(screen.getByRole("button", { name: "Reset" }))
+    expect([errors(), asked]).toEqual([[], ["ResetBlock"]])
+    await user.click(screen.getByRole("button", { name: "Run" }))
+    expect(errors()).toEqual(["Region is required", "Zone is required"])
+    await user.click(screen.getByRole("button", { name: "Reset" }))
+    expect([errors(), count(), asked]).toEqual([[], undefined, ["ResetBlock", "ResetBlock"]])
+  })
+
+  it("draws its outputs as today's View Outputs: a bar with their count that folds them, Copy JSON with a hidden one redacted, and a copy button for each value shown", async () => {
+    const done = view(
+      "setup",
+      { _tag: "Done", outcome: "success" },
+      {
+        outputs: {
+          region: { _tag: "Shown", value: "us-east-1" },
+          long: { _tag: "Shown", value: "x".repeat(120) },
+          token: { _tag: "Hidden" },
+        },
+      },
+    )
+    render(
+      <FollowingContext value={followingViews(done)}>
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [{ ...placed({ id: "setup" }), index: 0 }],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    const user = userEvent.setup()
+    const bar = screen.getByRole("button", { name: "View Outputs (3)" })
+    // Open from the start, as today's are once a run gave some.
+    expect(bar.getAttribute("aria-expanded")).toBe("true")
+    const outputs = document.querySelector<HTMLElement>('[aria-label="Outputs"]')
+    // A long value has the whole of it on hover; its text stays whole, which the stylesheet cuts.
+    const long = screen.getByTitle("x".repeat(120))
+    expect([long.className, long.textContent]).toEqual(["block-output-value", "x".repeat(120)])
+    expect(screen.getByText("us-east-1").title).toBe("")
+    // A copy button for each value the window has: none for the hidden one.
+    expect(
+      screen.getAllByRole("button", { name: /^Copy value of / }).map((b) => b.ariaLabel),
+    ).toEqual(["Copy value of region", "Copy value of long"])
+    await user.click(screen.getByRole("button", { name: "Copy value of long" }))
+    expect(await window.navigator.clipboard.readText()).toBe("x".repeat(120))
+    // Copy JSON: every output, a hidden one redacted, as today's.
+    await user.click(screen.getByRole("button", { name: "Copy JSON" }))
+    expect(JSON.parse(await window.navigator.clipboard.readText())).toEqual({
+      region: "us-east-1",
+      long: "x".repeat(120),
+      token: "<redacted>",
+    })
+    // The bar folds them, and opens them again.
+    await user.click(bar)
+    expect(bar.getAttribute("aria-expanded")).toBe("false")
+    expect(outputs?.hidden).toBe(true)
+    await user.click(bar)
+    expect(outputs?.hidden).toBe(false)
   })
 
   it("draws a task's own view in place of its markdown, which it gets, with its props and status, and its run and log below", () => {
@@ -2248,7 +2865,7 @@ describe("a task's default view", () => {
                     run: "run-1",
                     offset: 0,
                     total: 1,
-                    lines: [{ stream: "stdout", text: "ran" }],
+                    lines: [{ stream: "stdout", text: "ran", at: LOGGED_AT }],
                   },
                   ...more,
                 },
@@ -2261,7 +2878,7 @@ describe("a task's default view", () => {
                   type: "root",
                   children: [{ type: "block", index: 0, children: [text("Its markdown.")] }],
                 },
-                blocks: [placed({ id: "setup", ...props })],
+                blocks: [placed({ id: "setup", effects: ["process"], ...props })],
               }}
               runbook={RUNBOOK}
               session={SESSION}
@@ -2432,7 +3049,7 @@ describe("a block's show condition", () => {
     )
     expect(sections(shown).map((section) => section.hidden)).toEqual([false, false])
     expect(shown).toContain(
-      '<span class="block-title">Fix it</span></header><p class="block-condition">Only when check_plan fails:</p>',
+      'aria-description="fix">ID</button></div><p class="block-condition">Only when check_plan fails:</p>',
     )
     expect(shown).toContain(
       '<section class="block-bare" aria-label="&lt;Note&gt; block" data-folded="false" data-class="display" style="position:relative;z-index:1;clip-path:inset(0 calc(-1px * infinity) -4px);color:var(--fgColor-default);font-family:var(--fontStack-sansSerif);font-size:1rem;font-style:normal;font-weight:400;line-height:1.5;overflow-wrap:break-word;text-align:start;white-space:normal"><p class="block-condition">Only when git_auth.GIT_PROVIDER is &quot;gitlab&quot;:</p>',
@@ -2532,6 +3149,20 @@ describe("the window asking the engine for a block", () => {
       { _tag: "RunBlock" },
       "It didn't run: AWS Region in config are not reviewed.",
     ],
+    // A field's name with its invisible characters marked, as the frame marks author text.
+    [
+      { _tag: "Refused", reason: { _tag: "NeedsInput", fields: ["region\u202Ename"] } },
+      { _tag: "RunBlock" },
+      "It didn't run: it needs Region[U+202E]name.",
+    ],
+    [
+      {
+        _tag: "Refused",
+        reason: { _tag: "NeedsReview", form: "config", fields: [], unreviewed: ["tags\u200B"] },
+      },
+      { _tag: "RunBlock" },
+      "It didn't run: Tags[U+200B] in config are not reviewed.",
+    ],
     // It hid between the click and the run: its frame is hidden, until it shows again.
     [
       { _tag: "Refused", reason: { _tag: "Hidden" } },
@@ -2593,6 +3224,11 @@ describe("the window asking the engine for a block", () => {
       { errors: {}, rejected: { owner: "It is read-only." }, unreviewed: [] },
       { _tag: "SetValues", values: { owner: "me" } },
       "owner: It is read-only.",
+    ],
+    [
+      { errors: {}, rejected: { "own\u202Eer": "It is read-only." }, unreviewed: [] },
+      { _tag: "SetValues", values: { "own\u202Eer": "me" } },
+      "own[U+202E]er: It is read-only.",
     ],
     [
       { _tag: "NotOffered", field: "id", value: "Nope", offered: ["Admin", "ReadOnly"] },
@@ -2771,6 +3407,155 @@ describe("the window asking the engine for a block", () => {
 })
 
 describe("a block's frame, following the engine", () => {
+  /**
+   * The form `config`, its one required field empty, drawn over an engine a
+   * fake main serves. The person pastes a value into the field and presses
+   * Submit before the engine answers the value. Then the engine answers it,
+   * and has the form as `answered` from then, and a RunBlock answered `ran`.
+   * Gives the commands main was asked before and after that answer, and
+   * the field's errors and the frame's said line once the window has it.
+   */
+  const pressedBeforeTheAnswer = async (answered: Record<string, unknown>, ran: unknown) => {
+    let config: Record<string, unknown> = {
+      block: "config",
+      tag: "Example",
+      class: "form",
+      status: { _tag: "NeedsInput", fields: ["region"] },
+      actions: ["setValues", "confirmValues"],
+      runNeedsInput: true,
+      outputs: {},
+      fields: [{ ...REGION, error: "Region is required" }],
+      sequence: 2,
+    }
+    let answerValues = () => {}
+    const main = fakeMain((tag) => {
+      switch (tag) {
+        case "GetSession":
+          return {
+            session: SESSION,
+            name: "deploy",
+            path: RUNBOOK,
+            sequence: 2,
+            trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
+            blocks: [config],
+            shown: [],
+            warnings: [],
+          }
+        case "GetBlock":
+          return config
+        case "GetDocument":
+          return OPENED_JSON
+        // The value waits until the test answers it.
+        case "SetValues":
+          return new Promise((done) => {
+            answerValues = () => done({ errors: {}, rejected: {}, unreviewed: [], sequence: 3 })
+          })
+        case "RunBlock":
+          return ran
+        default:
+          return undefined
+      }
+    })
+    const user = userEvent.setup()
+    const asked = () =>
+      main.asked.map(({ tag }) => tag).filter((tag) => tag === "SetValues" || tag === "RunBlock")
+    return Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const engine = yield* makeEngineClient(main.bridge)
+          const following = followingOf(engine, Schema.decodeSync(SessionId)(SESSION), {
+            document: OPENED,
+            settings: Schema.decodeUnknownSync(Settings)(SETTINGS),
+          })
+          yield* Effect.acquireRelease(Effect.sync(following.start), (stop) => Effect.sync(stop))
+          const viewAt = (sequence: number) =>
+            Effect.gen(function* () {
+              while (following.live.get().blocks.get("config")?.sequence !== sequence)
+                yield* Effect.sleep("5 millis")
+            })
+          yield* viewAt(2)
+          render(
+            <FollowingContext value={following}>
+              <Markdown
+                document={{
+                  tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+                  blocks: [{ ...placed({ id: "config", class: "form" }), index: 0 }],
+                }}
+                runbook={RUNBOOK}
+                session={SESSION}
+              />
+            </FollowingContext>,
+          )
+          yield* Effect.promise(async () => {
+            await user.click(screen.getByRole("textbox", { name: /^region/i }))
+            await user.paste("eu-west-1")
+            await user.click(screen.getByRole("button", { name: "Submit" }))
+          })
+          const before = asked()
+          // The answer, and what the window does with it, as React takes them.
+          yield* Effect.promise(() =>
+            inReact(async () => {
+              config = { ...config, ...answered, sequence: 3 }
+              answerValues()
+              main.stream("Events", [
+                {
+                  session: SESSION,
+                  sequence: 3,
+                  at: "2026-12-04T12:00:00.000Z",
+                  event: { _tag: "FieldsChanged", block: "config", fields: [] },
+                },
+              ])
+              await Effect.runPromise(viewAt(3))
+              // What the press does once the window has the answer.
+              await Effect.runPromise(Effect.sleep("50 millis"))
+            }),
+          )
+          return {
+            before,
+            after: asked(),
+            errors: Array.from(
+              globalThis.document.querySelectorAll(".form-error"),
+              (error) => error.textContent,
+            ),
+            said: globalThis.document.querySelector(".block-said")?.textContent,
+          }
+        }),
+      ).pipe(Effect.timeout("2 seconds")),
+    )
+  }
+
+  it("submits a form whose last required value the person typed just before pressing Submit, once the engine has the value", async () => {
+    const { before, after, errors } = await pressedBeforeTheAnswer(
+      {
+        status: { _tag: "Idle" },
+        actions: ["setValues", "confirmValues", "run"],
+        runNeedsInput: undefined,
+        fields: [{ ...REGION, value: { _tag: "Shown", value: "eu-west-1" } }],
+      },
+      { _tag: "Submitted" },
+    )
+    // The press goes after the value, and only once the engine answered it.
+    expect([before, after]).toEqual([["SetValues"], ["SetValues", "RunBlock"]])
+    expect(errors).toEqual([])
+  })
+
+  it("shows the errors that still hold once the engine answers a value typed just before Submit, and submits nothing", async () => {
+    const { after, errors } = await pressedBeforeTheAnswer(
+      {
+        fields: [
+          {
+            ...REGION,
+            value: { _tag: "Shown", value: "eu-west-1" },
+            error: "Region must be one of us-east-1, us-west-2",
+          },
+        ],
+      },
+      { _tag: "Refused", reason: { _tag: "NeedsInput", fields: ["region"] } },
+    )
+    expect(after.at(0)).toBe("SetValues")
+    expect(errors).toEqual(["Region must be one of us-east-1, us-west-2"])
+  })
+
   it("moves from Ready to Running to Done as the engine's events say, offering what each takes", async () => {
     let greet: Record<string, unknown> = {
       block: "greet",
@@ -2867,12 +3652,12 @@ describe("a block's frame, following the engine", () => {
       ).pipe(Effect.timeout("2 seconds")),
     )
     const [ready, running, done] = seen
-    expect(ready).toContain('<p class="block-status">Ready</p>')
+    expect(ready).toContain('data-status="Idle"')
+    expect(ready).not.toContain('class="block-status"')
     expect(ready).toContain(">Run</button>")
-    expect(running).toContain('<p class="block-status">Running</p>')
-    expect(running).toContain(">Cancel</button>")
+    expect(running).toContain('<p class="block-status">Running...</p>')
+    expect(running).toContain("Stop</button>")
     expect(done).toContain('<p class="block-status">Done</p>')
-    expect(done).toContain('aria-label="Step: done"')
   })
 
   it("says the words a task's own field picks for its run once the engine says the field changed, reading the block again", async () => {

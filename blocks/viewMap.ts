@@ -146,6 +146,14 @@ export interface ViewProps<P, F = never> {
    */
   readonly blockers?: (by: ReadonlyArray<Blocker>) => ReactNode
   /**
+   * `text` meant as one line, such as a path the runbook names, drawn as
+   * the window draws one (app-renderer's `ScriptText`, `oneLine`): each
+   * invisible character, tab and line break a mark that names it, so none
+   * reorders or hides what the view shows. A tooltip has no marks to draw:
+   * it says `markedOneLine(text)`.
+   */
+  readonly oneLine: (text: string) => ReactNode
+  /**
    * Whether the window is in instruction mode (`Settings.instructionMode`),
    * where it runs nothing and asks for no trust. A view that would ask the
    * person to trust the runbook, or to act, says instead what to do by

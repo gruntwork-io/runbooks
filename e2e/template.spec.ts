@@ -41,7 +41,7 @@ test.describe("Template in the window", () => {
       await expect(name).toHaveValue("main")
       await expect(vpc.getByRole("textbox", { name: "Cidr Block" })).toHaveValue("10.0.0.0/16")
       await name.fill("edge")
-      await expect(vpc.locator(".block-status")).toHaveText("Ready")
+      await expect(vpc).toHaveAttribute("data-status", "Idle")
       expect(filesNamed(userDataDir, "main.tf")).toEqual([])
 
       await vpc.getByRole("button", { name: "Generate" }).click()

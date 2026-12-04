@@ -61,7 +61,7 @@ const FinishProps = Schema.Struct({
   runningMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        'What the status line says while the final check runs, in place of "Running the final check". Inline markdown.',
+        'What the status line says while the final check runs, in place of "Running the final check...". Inline markdown.',
     }),
   ),
 }).check(atMostOneScript)
@@ -86,6 +86,7 @@ export const finish = defineTask({
   exclusive: (p) => p.exclusive === true,
   provides: ["run", "env"],
   effects: ["process"],
+  icon: "flag",
   outputs: declaredOutputs,
   run: (p, input) => (hasFinalCheck(p) ? runScript(p, input) : Stream.empty),
   // The old app's wording; a Finish with no final check has nothing to say to run.

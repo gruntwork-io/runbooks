@@ -19,9 +19,12 @@ const AS_TEXT = "a[U+202E]b[U+200B]c\td\ne"
 afterEach(clearRegisteredSecrets)
 
 describe("a block's question and notices, as every client gets them", () => {
-  it("mark each invisible character: a subject or heading's tabs and line breaks too, as one line, a message's kept", () => {
-    expect(shownQuestion({ subject: TRICKS, heading: TRICKS, message: TRICKS })).toEqual({
+  it("mark each invisible character: a subject, its label or a heading's tabs and line breaks too, as one line, a message's kept", () => {
+    expect(
+      shownQuestion({ subject: TRICKS, subjectLabel: TRICKS, heading: TRICKS, message: TRICKS }),
+    ).toEqual({
       subject: AS_LINE,
+      subjectLabel: AS_LINE,
       heading: AS_LINE,
       message: AS_TEXT,
     })
@@ -35,8 +38,11 @@ describe("a block's question and notices, as every client gets them", () => {
     for (const secret of secrets) registerSecret(secret)
     const words = secrets.map((secret) => `at ${secret} here`).join(" ")
     const redacted = "at [REDACTED] here at [REDACTED] here at [REDACTED] here"
-    expect(shownQuestion({ subject: words, heading: words, message: words })).toEqual({
+    expect(
+      shownQuestion({ subject: words, subjectLabel: words, heading: words, message: words }),
+    ).toEqual({
       subject: redacted,
+      subjectLabel: redacted,
       heading: redacted,
       message: redacted,
     })

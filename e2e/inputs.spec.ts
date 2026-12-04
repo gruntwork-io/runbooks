@@ -57,7 +57,7 @@ async function expectWaitingFor(block: Locator, waiting: ReadonlyArray<string>) 
 }
 
 test.describe("Inputs in the window", () => {
-  test("end-to-end: the form in its order, the engine's error at once, Submit; deploy reads it, greet its own form", async ({
+  test("end-to-end: the form in its order, Name's required error once the person leaves it, a Submit Name holds sends nothing, then Submit; deploy reads it, greet its own form", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("end-to-end")] })
@@ -71,19 +71,29 @@ test.describe("Inputs in the window", () => {
     await expect(config.locator(".form-label")).toHaveText(["Name*", "Region", "Count"])
     await expect(config.getByRole("combobox", { name: "Region" })).toHaveValue("us-east-1")
     await expect(config.getByRole("spinbutton", { name: "Count" })).toHaveValue("2")
-    // The engine's error shows before the person touches the field, and the form can't be submitted.
-    await expect(config.locator(".block-status")).toHaveText("Needs input: Name")
+    // Name's required error shows once the person leaves the field, as today's.
+    await expect(config).toHaveAttribute("data-status", "NeedsInput")
+    await expect(config.getByTestId("field-Name").locator(".form-error")).toHaveCount(0)
+    await config.getByRole("textbox", { name: "Name" }).focus()
+    await config.getByRole("textbox", { name: "Name" }).blur()
     await expect(config.getByTestId("field-Name").locator(".form-error")).toHaveText(
       "Name is required",
     )
-    await expect(config.getByRole("button", { name: "Submit" })).toHaveCount(0)
-    await expectWaitingFor(deploy, ["config to have its values"])
-    await expect(deploy.getByRole("button", { name: "Run" })).toHaveCount(0)
+    // Submit stays on while only Name holds it, as today's Generate: a press submits nothing, and
+    // says how many errors there are.
+    await config.getByRole("button", { name: "Submit" }).click()
+    await expect(config.getByRole("alert")).toHaveText(
+      "There is 1 validation error above. Please fix it before generating.",
+    )
+    await expect(config).toHaveAttribute("data-status", "NeedsInput")
+    await expectWaitingFor(deploy, ["Name in config"])
+    await expect(deploy.getByRole("button", { name: "Run" })).toBeDisabled()
 
     await config.getByRole("textbox", { name: "Name" }).fill("web")
     await config.getByRole("combobox", { name: "Region" }).selectOption("eu-west-1")
     await expect(config.locator(".form-error")).toHaveCount(0)
-    await expect(config.locator(".block-status")).toHaveText("Ready")
+    await expect(config.getByRole("alert")).toHaveCount(0)
+    await expect(config).toHaveAttribute("data-status", "Idle")
     await config.getByRole("button", { name: "Submit" }).click()
     await expect(config).toHaveAttribute("data-status", "Done")
     await expect(config).toHaveAttribute("data-outcome", "success")
@@ -93,7 +103,7 @@ test.describe("Inputs in the window", () => {
       "Undo Submit",
     ])
 
-    await expect(deploy.locator(".block-status")).toHaveText("Ready")
+    await expect(deploy).toHaveAttribute("data-status", "Idle")
     await run(deploy)
     await expectOutputs(deploy, { seen: "web/eu-west-1/2" })
 
@@ -140,7 +150,7 @@ test.describe("Inputs in the window", () => {
     await expect(network.getByRole("textbox", { name: "Cidr Block" })).toHaveValue("10.0.0.0/16")
     await expect(network.locator(".form-description")).toHaveText("The VPC's CIDR block")
     await expect(tags.locator(".form-description")).toHaveText("Who owns what this makes")
-    await expectWaitingFor(describe, ["tags to have its values"])
+    await expectWaitingFor(describe, ["Owner in tags"])
 
     await network.getByRole("button", { name: "Submit" }).click()
     await expect(network).toHaveAttribute("data-status", "Done")
@@ -258,8 +268,8 @@ test.describe("Inputs in the window", () => {
     await expect(secret).toHaveAttribute("placeholder", "Hidden: it is sensitive.")
     await expect(field("secret_field").getByRole("button")).toHaveCount(0)
 
-    await expect(form.locator(".block-status")).toHaveText("Needs input: Required String")
-    await expectWaitingFor(show, ["all_types to have its values"])
+    await expect(form).toHaveAttribute("data-status", "NeedsInput")
+    await expectWaitingFor(show, ["Required String in all_types"])
   })
 
   test("all-types: a changed field's Reset shows beside its label, moves nothing, and puts the default back", async ({
@@ -302,8 +312,10 @@ test.describe("Inputs in the window", () => {
     await form.getByRole("textbox", { name: "Required String" }).fill("given")
     const email = form.getByRole("textbox", { name: "Email Field" })
     await email.fill("not an address")
+    // Its rule's error shows once the person leaves the field, as today's.
+    await expect(field("email_field").locator(".form-error")).toHaveCount(0)
+    await email.blur()
     await expect(field("email_field").locator(".form-error")).toBeVisible()
-    await expect(form.getByRole("button", { name: "Submit" })).toHaveCount(0)
     await email.fill("ops@example.com")
     await expect(field("email_field").locator(".form-error")).toHaveCount(0)
     await form.getByRole("spinbutton", { name: "Int Field" }).fill("7")
@@ -485,8 +497,8 @@ test.describe("Inputs in the window", () => {
     const org = createRepo.getByRole("textbox", { name: "GitHub Org Name" })
     await expect(org).toHaveValue("")
     await expect(createRepo.getByRole("textbox", { name: "Repo Name" })).toHaveValue("my-next-app")
-    await expectWaitingFor(createRepo, ["repo_inputs to have its values"])
-    await expect(createRepo.getByRole("button", { name: "Run" })).toHaveCount(0)
+    await expectWaitingFor(createRepo, ["GitHub Org Name in repo_inputs"])
+    await expect(createRepo.getByRole("button", { name: "Run" })).toBeDisabled()
     await org.fill("acme")
     await run(createRepo)
     await expectOutputs(createRepo, { repo: "acme/my-next-app" })

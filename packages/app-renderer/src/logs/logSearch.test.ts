@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { DateTime } from "effect"
 import type { LogLine } from "@runbooks/core/protocol"
 import {
   findLogMatches,
@@ -14,8 +15,11 @@ import {
 // Search in a run's log. Today's tests (web/src/lib/logSearch.test.ts) are
 // their specification; logView.test.tsx searches from the view.
 
+/** When the lines were taken: no test reads it. */
+const AT = DateTime.makeUnsafe(0)
+
 const lines = (...texts: string[]): ReadonlyArray<LogLine> =>
-  texts.map((text) => ({ stream: "stdout", text }))
+  texts.map((text) => ({ stream: "stdout", text, at: AT }))
 
 const PLAIN = { matchCase: false, regex: false }
 

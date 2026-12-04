@@ -648,7 +648,7 @@ describe("--verbose's log, when a block's lines miss its events", () => {
     block,
     run,
     offset,
-    lines: lines.map((text) => ({ stream: "stdout", text })),
+    lines: lines.map((text) => ({ stream: "stdout", text, at: AT })),
   })
 
   /** `count` lines of a run's log from place `from`, each naming its place. */
@@ -813,7 +813,7 @@ describe("--verbose's log, when a block's lines miss its events", () => {
                 total: log.start + log.lines.length,
                 lines: log.lines
                   .slice(from - log.start, from - log.start + logLimit)
-                  .map((text) => ({ stream: "stdout", text })),
+                  .map((text) => ({ stream: "stdout", text, at: AT })),
               },
             })
           }),

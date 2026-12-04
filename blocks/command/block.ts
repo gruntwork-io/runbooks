@@ -35,7 +35,7 @@ const CommandProps = Schema.Struct({
   runningMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        'What the status line says while the script runs, in place of "Running". Inline markdown.',
+        'What the status line says while the script runs, in place of "Running...". Inline markdown.',
     }),
   ),
 }).check(oneScript)
@@ -59,6 +59,7 @@ export const command = defineTask({
   exclusive: (p) => p.exclusive === true,
   provides: ["run", "env"],
   effects: ["process"],
+  icon: "square-terminal",
   outputs: declaredOutputs,
   run: runScript,
   // The old app's wording: "Run this command:" for an inline one, "Run this script:" for a file.

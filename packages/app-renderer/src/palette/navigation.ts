@@ -3,6 +3,7 @@
  * sections on screen, and its pages (`Navigation`). The runbook publishes
  * them to the window's commands while it is drawn (`usePublished`).
  */
+import type { Pages } from "../blockLink.tsx"
 import { isDrawn } from "../find/matches.ts"
 import type { PageMoves } from "../pages.tsx"
 import type { Navigation } from "./commands.ts"
@@ -23,11 +24,13 @@ function drawn(id: string): boolean {
  * The places of a runbook with `sections`, and the page moves `moves`,
  * when it has pages: the sections outside every page and on the page
  * shown, as only those show, that are drawn as the palette asks; a jump
- * scrolls to the heading, which is on the page shown.
+ * scrolls to the heading, which is on the page shown. `pages` is what a
+ * link sees of its pages.
  */
 export function navigationOf(
   sections: ReadonlyArray<Section>,
   moves: PageMoves | undefined,
+  pages: Pages,
 ): Navigation {
   return {
     sections: () =>
@@ -40,5 +43,6 @@ export function navigationOf(
         .getElementById(id)
         ?.scrollIntoView({ behavior: "smooth", block: "start" }),
     pages: moves,
+    showHidden: pages.show,
   }
 }

@@ -101,7 +101,7 @@ const engineOf = async (main: FakeMain): Promise<EngineClient> => {
 /** The window over `engine`, with its own commands, as the page makes it. */
 const Window = ({ engine }: { readonly engine: EngineClient }) => {
   const [commands] = useState(() => makeWindowCommands(engine))
-  return <App engine={engine} commands={commands} />
+  return <App engine={engine} commands={commands} version="0.31.0" />
 }
 
 /** Main sends `sent`, in order, as clicks on its menu items do. */

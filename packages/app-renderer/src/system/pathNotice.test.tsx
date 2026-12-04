@@ -201,7 +201,7 @@ describe("the window's PATH notice", () => {
         version: "0.31.0",
       }),
     )
-    render(<App engine={engine} commands={commands} />)
+    render(<App engine={engine} commands={commands} version="0.31.0" />)
     await screen.findByRole("heading", { name: "Open a runbook to get started." })
     await waitFor(() => expect(main.asked.map(({ tag }) => tag)).toContain("WatchLoginPath"))
     await streamed(main, failure(1))

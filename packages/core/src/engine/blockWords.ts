@@ -26,12 +26,13 @@ const shownText = (text: string): string => markedInvisible(redactSecrets(text))
 
 /**
  * A block's question as every client gets it, and as a reply names its
- * subject: `subject` and `heading` each one line, `message` several.
- * Not cut: a subject never is, and the engine cuts a heading or message
- * as it asks.
+ * subject: `subject`, its label and `heading` each one line, `message`
+ * several. Not cut: a subject never is, and the engine cuts a label,
+ * heading or message as it asks.
  */
-export const shownQuestion = ({ subject, heading, message }: Question): Question => ({
+export const shownQuestion = ({ subject, subjectLabel, heading, message }: Question): Question => ({
   subject: shownLine(subject),
+  ...(subjectLabel === undefined ? {} : { subjectLabel: shownLine(subjectLabel) }),
   heading: shownLine(heading),
   message: shownText(message),
 })

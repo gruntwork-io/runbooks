@@ -239,7 +239,11 @@ describe("PATH read again for a run (TaskBlock.freshPath)", () => {
     expect(Redacted.value(seen.input!.env["PATH"]!)).toBe("/usr/bin:/bin")
     expect(seen.input).not.toHaveProperty("pathNotRead")
     expect(seen.view.notices).toEqual([NOTICE])
-    expect(seen.view.log?.lines).toContainEqual({ stream: "stderr", text: LOGGED })
+    expect(seen.view.log?.lines).toContainEqual({
+      stream: "stderr",
+      text: LOGGED,
+      at: expect.anything(),
+    })
     // Said as the run starts: before the run's end.
     const said = seen.events.findIndex(({ event }) => event._tag === "NoticesChanged")
     const ended = seen.events.findIndex(
@@ -960,7 +964,7 @@ describe("a run's generated files", () => {
       '<Script id="s" label="s" writesGenerated={["main.tf=resource"]} ends={[2]} />',
       (rb) => Effect.andThen(rb.run("s"), rb.view("s")),
     )
-    expect(result.status).toEqual({ _tag: "Done", outcome: "warning" })
+    expect(result.status).toEqual({ _tag: "Done", outcome: "warning", exitCode: 2 })
     expect(result.files?.map(({ change }) => change)).toEqual(["created"])
   })
 

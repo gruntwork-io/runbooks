@@ -52,7 +52,56 @@ describe("GoogleAuth's request", () => {
       methods: Option.none(),
       defaultMethod: Option.some("service_account"),
       methodDefaults: { service_account: {}, oauth: {}, gcloud: {} },
+      methodLooks: expect.any(Object),
     })
+  })
+
+  it("names each method's button in today's words, Authenticate where it gives none", () => {
+    const looks = request(props({})).methodLooks ?? {}
+    expect(
+      Object.fromEntries(Object.entries(looks).map(([method, look]) => [method, look.submit])),
+    ).toEqual({ service_account: undefined, oauth: "Sign in with Google", gcloud: "Continue" })
+  })
+
+  it("draws each tab with today's icon and the line saying what its method does", () => {
+    const drawn = (looks: ReturnType<typeof request>["methodLooks"]) =>
+      Object.fromEntries(
+        Object.entries(looks ?? {}).map(([method, look]) => [
+          method,
+          [look.icon, look.description],
+        ]),
+      )
+    expect(drawn(request(props({})).methodLooks)).toEqual({
+      service_account: ["file-key", "Sign in as a service account, using its key file."],
+      oauth: ["external-link", "Sign in as yourself in your browser."],
+      gcloud: ["terminal", "Use your existing gcloud login on this machine."],
+    })
+  })
+
+  it("gives the key's fields today's placeholders and help, and asks today's \"How do I get a key?\"", () => {
+    const fieldsOf = (looks: ReturnType<typeof request>["methodLooks"]) =>
+      Object.fromEntries(Object.entries(looks ?? {}).map(([method, look]) => [method, look.fields]))
+    const looks = request(props({})).methodLooks
+    expect(fieldsOf(looks)).toEqual({
+      service_account: {
+        key: { placeholder: "Paste the key JSON, or enter its file below" },
+        keyFile: { placeholder: "/path/to/key.json" },
+        project: {
+          placeholder: "my-project-123456",
+          help: "Leave blank to use the key's own `project_id`.",
+        },
+      },
+      oauth: undefined,
+      gcloud: undefined,
+    })
+    const [guide, ...more] = looks?.["service_account"]?.help ?? []
+    expect([guide?.question, more]).toEqual(["How do I get a key?", []])
+    expect(guide?.answer).toContain(
+      "open [Service accounts](https://console.cloud.google.com/iam-admin/serviceaccounts)",
+    )
+    expect(guide?.answer).toEndWith(
+      "Organizations created on or after 3 May 2024 block new keys by default.",
+    )
   })
 
   it("maps each prop: sources in order, the project pin, the scopes, the region and zone, the tab and each tab's fields", () => {

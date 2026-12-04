@@ -504,11 +504,15 @@ describe("engine protocol", () => {
         block: greet,
         run,
         offset: 0,
-        lines: [{ stream: "stdout", text }],
+        lines: [{ stream: "stdout", text, at }],
       },
     })
     const longest = logged("x".repeat(16_384))
     expect(Schema.decodeUnknownSync(json)(Schema.encodeSync(json)(longest))).toEqual(longest)
+    // When the line was taken goes out as ISO text, as the envelope's does.
+    expect(JSON.stringify(Schema.encodeSync(json)(logged("hi")))).toContain(
+      '"lines":[{"stream":"stdout","text":"hi","at":"2026-11-24T12:00:00.000Z"}]',
+    )
     expect(() => Schema.encodeSync(json)(logged("x".repeat(16_385)))).toThrow(
       /at \["event"\]\["lines"\]\[0\]\["text"\]/,
     )
@@ -518,7 +522,7 @@ describe("engine protocol", () => {
       run,
       offset: 0,
       total: 1,
-      lines: [{ stream: "stderr", text }],
+      lines: [{ stream: "stderr", text, at }],
     })
     expect(view({ ...base, log: page("x".repeat(16_384)) }).log?.lines[0]?.text).toHaveLength(
       16_384,
@@ -1368,6 +1372,56 @@ describe("engine protocol", () => {
     )
   })
 
+  it("carries the picture a task's block names through JSON, configured or not, on a task only", () => {
+    const json = Schema.toCodecJson(DocumentBlock)
+    const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }
+    const shell = {
+      _tag: "Configured",
+      index: 0,
+      tag: "Shell",
+      block: "Shell",
+      class: "task",
+      id: "setup",
+      span,
+      icon: "terminal",
+      step: true,
+      effects: ["process"],
+    }
+    const broken = {
+      _tag: "Misconfigured",
+      index: 1,
+      tag: "Shell",
+      block: "Shell",
+      class: "task",
+      span,
+      icon: "terminal",
+      errors: [
+        {
+          _tag: "ConfigError",
+          code: "badProp",
+          message: "<Shell> needs the `command` prop.",
+          location: { file: "/rb/runbook.mdx", span },
+        },
+      ],
+    }
+    for (const block of [shell, broken]) {
+      const wire = JSON.parse(
+        JSON.stringify(Schema.encodeSync(json)(Schema.decodeUnknownSync(json)(block))),
+      )
+      expect(wire).toEqual(block)
+    }
+    for (const kind of ["form", "credential", "display"])
+      expect(() =>
+        Schema.decodeUnknownSync(json)({ ...shell, class: kind, effects: [], step: false }),
+      ).toThrow(/Expected an icon on a task only/)
+    expect(() => Schema.decodeUnknownSync(json)({ ...broken, class: "form" })).toThrow(
+      /Expected an icon on a task only/,
+    )
+    expect(() => Schema.decodeUnknownSync(json)({ ...shell, icon: "rocket" })).toThrow(
+      /at \["icon"\]/,
+    )
+  })
+
   it("carries which props are a task's messages through JSON, on a task only", () => {
     const json = Schema.toCodecJson(DocumentBlock)
     const span = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }
@@ -1535,6 +1589,13 @@ describe("engine protocol", () => {
       true,
     )
     expect(strict({ ...oneLine, validations: [{ kind: "length", min: 1 }] })).toBe(false)
+    // A placeholder is a text box's, and tabs an enum's, each with icons from the set.
+    expect(strict({ ...wire, placeholder: "acme", descriptionAsTip: true })).toBe(true)
+    expect(strict({ ...oneLine, type: "enum", placeholder: "acme" })).toBe(false)
+    expect(strict({ ...oneLine, tabs: { icons: {} } })).toBe(false)
+    const tabs = (icon: string) => ({ ...oneLine, type: "enum", tabs: { icons: { a: icon } } })
+    expect(strict(tabs("cloud"))).toBe(true)
+    expect(strict(tabs("rocket"))).toBe(false)
   })
 
   it("tells an empty field from one holding an empty string", () => {
@@ -1644,6 +1705,7 @@ describe("engine protocol", () => {
       sections: [
         { name: "Accounts", collapsed: false },
         { name: "Advanced", collapsed: true },
+        { name: "Settings", collapsed: false, foldable: true },
       ],
     }
     const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(view)))
@@ -1651,6 +1713,13 @@ describe("engine protocol", () => {
     expect(() =>
       Schema.decodeUnknownSync(json)({ ...wire, sections: [{ name: "Advanced" }] }),
     ).toThrow(/at \["sections"\]\[0\]\["collapsed"\]/)
+    // A section folds or it doesn't: `foldable` is true or absent.
+    expect(() =>
+      Schema.decodeUnknownSync(json)({
+        ...wire,
+        sections: [{ name: "Settings", collapsed: false, foldable: false }],
+      }),
+    ).toThrow(/at \["sections"\]\[0\]\["foldable"\]/)
     expect(() =>
       Schema.decodeUnknownSync(json)({
         ...wire,
@@ -1689,6 +1758,36 @@ describe("engine protocol", () => {
       )
     const { nestedIn: _, ...placed } = wire
     expect(Schema.decodeUnknownSync(json)({ ...placed, step: true })).not.toHaveProperty("nestedIn")
+  })
+
+  it("carries a block's id as written only beside an id it differs from, configured or not", () => {
+    const json = Schema.toCodecJson(DocumentBlock)
+    const span = { start: { line: 4, column: 1 }, end: { line: 9, column: 10 } }
+    const placed = { index: 0, tag: "Run", block: "Run", class: "task", span }
+    const configured = { ...placed, _tag: "Configured", step: true, effects: [] }
+    const misconfigured = {
+      ...placed,
+      _tag: "Misconfigured",
+      errors: [
+        {
+          _tag: "ConfigError",
+          code: "badProp",
+          message: "<Run> needs the `command` prop.",
+          location: { file: "/rb/runbook.mdx", span },
+        },
+      ],
+    }
+    for (const block of [configured, misconfigured]) {
+      const written = { ...block, id: "check_git", idAsWritten: "check-git" }
+      expect(Schema.decodeUnknownSync(json)(written)).toMatchObject({ idAsWritten: "check-git" })
+      for (const refused of [
+        { ...block, idAsWritten: "check-git" },
+        { ...block, id: "check_git", idAsWritten: "check_git" },
+      ])
+        expect(() => Schema.decodeUnknownSync(json)(refused)).toThrow(
+          "Expected idAsWritten only beside an id it differs from",
+        )
+    }
   })
 
   it("answers a form's submit with no run to follow", () => {
@@ -2997,7 +3096,7 @@ describe("a task's next run, which a window draws before Run", () => {
 describe("a task's question, which it asks before its run", () => {
   it("asks a block's question, with the choices it offers and who asked, through JSON", () => {
     const json = Schema.toCodecJson(QuestionView)
-    const asked = {
+    const unlabelled = {
       subject: "/work/s/infra",
       heading: "This folder already exists",
       message: "Delete it and clone, or use it as it is.",
@@ -3006,6 +3105,7 @@ describe("a task's question, which it asks before its run", () => {
         { key: "use", label: "Use existing", does: "It uses the folder there as it is." },
       ],
     }
+    const asked = { ...unlabelled, subjectLabel: "session/infra" }
     for (const origin of ["person", "agent"] as const) {
       const question = Schema.decodeUnknownSync(json)({ ...asked, origin })
       expect(JSON.parse(JSON.stringify(Schema.encodeSync(json)(question)))).toEqual({
@@ -3015,6 +3115,10 @@ describe("a task's question, which it asks before its run", () => {
     }
     const refused = (question: object) =>
       expect(() => Schema.decodeUnknownSync(json)({ ...asked, origin: "person", ...question }))
+    // A question needn't label its subject: a window then shows the subject.
+    expect(Schema.decodeUnknownSync(json)({ ...unlabelled, origin: "person" })).not.toHaveProperty(
+      "subjectLabel",
+    )
     refused({ origin: undefined }).toThrow(/at \["origin"\]/)
     refused({ choices: [] }).toThrow(/at \["choices"\]/)
     // A choice says only the person gives it, or what it does: one that says neither is no choice.
@@ -3033,7 +3137,7 @@ describe("a task's question, which it asks before its run", () => {
       }).choices,
     ).toEqual([drop])
     const long = "x".repeat(LIMITS.maxQuestionChars + 1)
-    for (const text of ["subject", "heading", "message"])
+    for (const text of ["subject", "subjectLabel", "heading", "message"])
       refused({ [text]: long }).toThrow(new RegExp(`at \\["${text}"\\]`))
     expect(
       Schema.decodeUnknownSync(json)({ ...asked, origin: "agent", subject: long.slice(1) }).subject,

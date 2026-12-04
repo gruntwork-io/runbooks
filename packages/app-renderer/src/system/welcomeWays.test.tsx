@@ -36,7 +36,7 @@ const welcome = (answer: unknown = null, installed: () => unknown = () => null) 
   const scope = Effect.runSync(Scope.make())
   scopes.push(scope)
   const engine = Effect.runSync(Scope.provide(makeEngineClient(main.bridge), scope))
-  render(<Welcome engine={engine} openFromUrl={() => openedFromUrl++} />)
+  render(<Welcome engine={engine} openFromUrl={() => openedFromUrl++} version="0.31.0" />)
   return main
 }
 

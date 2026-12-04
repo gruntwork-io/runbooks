@@ -230,6 +230,8 @@ Pre-populate form fields with specific values. These override any `default` valu
 
 ## When other blocks get the values
 
+A required field is marked with an asterisk. A field's message, its "is required" or a validation's, shows once the user leaves the field. **Submit** stays clickable while the only problem is the form's own fields: clicking it then submits nothing, shows every field's message, and says how many there are under the button. An [AI agent](/commands/mcp/) gets every message at once.
+
 Until the user first clicks **Submit**, other blocks get the values the form started with: each field's prefilled value or `default`, not what the user has typed. A block that reads a required field that starts empty waits for the form until that first Submit, even once the user has typed a value.
 
 Once the form has been submitted, other blocks get each change as the user makes it, without another Submit. They get only valid values: a field whose value fails one of its validations gives them no value, and a block that reads it waits until it's fixed. That lasts for the session, and a resumed session's form gives its values as it did before.

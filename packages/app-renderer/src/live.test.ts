@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Fiber, Queue, Schema } from "effect"
+import { DateTime, Effect, Fiber, Queue, Schema } from "effect"
 import {
   Approval,
   DocumentView,
@@ -510,11 +510,16 @@ describe("the window following a session", () => {
   })
 
   it("re-reads a block whose log grows, and shows the last page of a long log", async () => {
+    // When the lines were taken, as main sends it and as the window reads it.
+    const AT = "2026-12-03T22:00:14.000Z"
     const lines = (count: number) =>
       Array.from({ length: count }, (_, n) => ({
         stream: "stdout" as const,
         text: `line ${n + 1}`,
+        at: AT,
       }))
+    const read = (count: number) =>
+      lines(count).map((line) => ({ ...line, at: DateTime.makeUnsafe(AT) }))
     const engine: Engine = {
       greet: task("greet", {
         status: { _tag: "Running" },
@@ -524,7 +529,7 @@ describe("the window following a session", () => {
     const main = fakeMain(answering(engine))
     await following(main, (next) =>
       Effect.gen(function* () {
-        expect((yield* next).blocks.get("greet")?.log?.lines).toEqual(lines(1))
+        expect((yield* next).blocks.get("greet")?.log?.lines).toEqual(read(1))
         engine.greet = {
           ...engine.greet,
           log: { run: "run-1", offset: 0, total: 500, lines: lines(500) },
@@ -540,7 +545,7 @@ describe("the window following a session", () => {
         ])
         const log = (yield* next).blocks.get("greet")?.log
         expect(log?.offset).toBe(300)
-        expect(log?.lines.at(-1)).toEqual({ stream: "stdout", text: "line 500" })
+        expect(log?.lines.at(-1)).toEqual(read(500).at(-1))
       }),
     )
   })
@@ -643,6 +648,7 @@ describe("the window following a session", () => {
     const main = fakeMain(answering(engine))
     const question = {
       subject: "/work/s/infra",
+      subjectLabel: "session/infra",
       heading: "The folder is already there",
       message: "Delete it, or use it as it is.",
       choices: [{ key: "use", label: "Use existing", does: "It uses the folder as it is." }],

@@ -15,10 +15,11 @@
  * holds only what the person typed in it.
  *
  * Fields are drawn in runs of one section each, as the engine orders them
- * (`BlockView.sections`): a section that starts folded (`collapsed`) has a
- * heading that opens and closes it, today's small muted toggle with its
- * chevron (CollapsibleToggle.tsx, as GitClone's Additional Settings); one
- * that doesn't is a heading over a rule. A field the person can change back to
+ * (`BlockView.sections`): a section that starts folded (`collapsed`), or
+ * folds though it starts open (`foldable`), has a heading that opens and
+ * closes it, today's small muted toggle with its chevron
+ * (CollapsibleToggle.tsx, as GitClone's Additional Settings); any other is
+ * a heading over a rule. A field the person can change back to
  * its default has a Reset that sends the default. One that holds a template
  * (`FieldView.parts`), its linked default or, once the person leaves its
  * box, a value typed with `{{ }}` that renders, draws it as today's chips
@@ -29,16 +30,27 @@
  * control that takes its place. A value typed over a part that reads a
  * secret shows as one (`Hidden`), as the engine's view of it does.
  *
+ * A field's error, a rule's as well as "is required", shows once the person
+ * leaves the field, or presses the block's run (`ShownErrors`), as today's.
+ *
  * It looks as today's form does (BoilerplateInputsForm.tsx, FormControls.tsx),
  * with today's Buttons (`@runbooks/ui/button`).
  *
  * Field types are a closed set: the switch over them names every one.
  */
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from "@radix-ui/react-popover"
+import {
+  Tooltip,
+  TooltipArrow,
+  TooltipContent,
+  TooltipPortal,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@radix-ui/react-tooltip"
 import { CommandEmpty, CommandInput, CommandItem, CommandList, CommandRoot } from "cmdk"
 import { Effect, Equal, Exit, Function } from "effect"
-import { ChevronDown, ChevronRight, ChevronsUpDown, RotateCcw, X } from "lucide-react"
-import { type ReactNode, useId, useState } from "react"
+import { ChevronDown, ChevronRight, ChevronsUpDown, Info, RotateCcw, X } from "lucide-react"
+import { type FocusEvent, type ReactNode, useId, useState } from "react"
 import { flushSync } from "react-dom"
 import {
   type BlockView,
@@ -48,6 +60,7 @@ import {
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { holdsEnteredPart, holdsLinkedDefault, TemplateValue } from "./templateValue.tsx"
+import { ICONS } from "./icons.ts"
 import { Markdown } from "./markdown.tsx"
 
 /** A form value: what a field holds, and what `SetValues` takes. */
@@ -146,6 +159,55 @@ function settled(
 }
 
 type Section = NonNullable<BlockView["sections"]>[number]
+
+/**
+ * Whose errors the form shows, as today's form shows them
+ * (useFormValidation.ts): every field's once the person pressed the
+ * block's run (Submit, Clone or Run), and until then those of the fields
+ * they have left. The frame keeps it, as a reset of the block holds them
+ * back again.
+ */
+export type ShownErrors =
+  | { readonly _tag: "All" }
+  | { readonly _tag: "Left"; readonly fields: ReadonlySet<string> }
+
+/** Whether the form shows `name`'s error. */
+function showsError(shown: ShownErrors, name: string): boolean {
+  switch (shown._tag) {
+    case "All":
+      return true
+    case "Left":
+      return shown.fields.has(name)
+    default: {
+      const unhandled: never = shown
+      throw new Error(`The form has no rule for showing errors ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
+
+/**
+ * Today's line under the form's button after a press its fields' errors
+ * held (BoilerplateInputsForm.tsx): how many there are, and to fix them.
+ * Nothing once there are none.
+ */
+export function ErrorCount({ fields }: { readonly fields: ReadonlyArray<FieldView> }) {
+  const count = fields.filter((field) => field.error !== undefined).length
+  if (count === 0) return null
+  return (
+    <p className="mt-3 text-sm text-destructive" role="alert">
+      {count === 1 ? (
+        <>
+          There is <strong>1 validation error</strong> above. Please fix it before generating.
+        </>
+      ) : (
+        <>
+          There are <strong>{count} validation errors</strong> above. Please fix them before
+          generating.
+        </>
+      )}
+    </p>
+  )
+}
 
 /** `fields` in runs of one section each, in the order given: a field in no section is in none. */
 function runsOf(
@@ -259,6 +321,8 @@ function withPartDrafts(field: FieldView, drafts: ReadonlyMap<string, PartDraft>
 }
 
 export function FormView({
+  shownErrors,
+  onLeave,
   fields,
   sections,
   sequence,
@@ -267,6 +331,10 @@ export function FormView({
   session,
   onPage,
 }: {
+  /** Whose errors it shows (`ShownErrors`); any other field's it holds back. */
+  readonly shownErrors: ShownErrors
+  /** The person left the field `name`: the focus moved out of it. */
+  readonly onLeave: (name: string) => void
   readonly fields: ReadonlyArray<FieldView>
   readonly sections: ReadonlyArray<Section>
   /** The last event the view of the fields reflects (`BlockView.sequence`). */
@@ -370,21 +438,25 @@ export function FormView({
         onPart={(key, next) => changePart(field.name, key, next)}
         onPage={onPage}
         onReset={resettable(field, value) ? () => change(field.name, field.default) : undefined}
+        onLeave={() => onLeave(field.name)}
         runbook={runbook}
         session={session}
       />
     )
   }
+  const shown = fields.map((field) =>
+    showsError(shownErrors, field.name) ? field : withoutError(field),
+  )
   return (
     <div className="form">
-      {runsOf(fields).map(({ section, fields: inRun }, index) =>
+      {runsOf(shown).map(({ section, fields: inRun }, index) =>
         section === undefined ? (
           inRun.map(drawn)
         ) : (
           <FormSection
             key={`${index}-${section}`}
             name={section}
-            folds={sections.find(({ name }) => name === section)?.collapsed === true}
+            shape={sections.find(({ name }) => name === section)}
             erred={inRun.some((field) => field.error !== undefined)}
           >
             {inRun.map(drawn)}
@@ -402,16 +474,18 @@ export function FormView({
  */
 function FormSection({
   name,
-  folds,
+  shape,
   erred,
   children,
 }: {
   readonly name: string
-  readonly folds: boolean
+  /** The section as the view lists it: whether it starts folded, and whether it folds though open. */
+  readonly shape: { readonly collapsed: boolean; readonly foldable?: true } | undefined
   readonly erred: boolean
   readonly children: ReactNode
 }) {
-  const [open, setOpen] = useState(!folds)
+  const folds = shape?.collapsed === true || shape?.foldable === true
+  const [open, setOpen] = useState(shape?.collapsed !== true)
   return (
     <div className="form-section">
       <h3 className={folds ? "form-section-name form-section-folds" : "form-section-name"}>
@@ -494,16 +568,24 @@ function FormField({
   onPart,
   onPage,
   onReset,
+  onLeave,
   runbook,
   session,
 }: Omit<ControlProps, "id" | "labelId"> & {
   /** Puts the field's default back, when it holds another value the person can change. */
   readonly onReset: (() => void) | undefined
+  /** The focus left the field, from a control or a button in it. */
+  readonly onLeave: () => void
   readonly runbook: string
   readonly session: string
 }) {
   const id = useId()
   const labelId = `${id}-label`
+  // Focus moving within the field, as from its box to its Reset, doesn't leave it.
+  const leave = (event: FocusEvent<HTMLDivElement>) => {
+    if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)))
+      onLeave()
+  }
   const label = (
     <label htmlFor={id} id={labelId} className="form-label">
       {fieldLabel(field.name)}
@@ -539,36 +621,83 @@ function FormField({
         Reset
       </button>
     )
+  const description =
+    (field.description.children ?? []).length === 0 ? null : (
+      <Markdown
+        document={{ tree: field.description, blocks: [] }}
+        runbook={runbook}
+        session={session}
+      />
+    )
+  const tip =
+    description === null || field.descriptionAsTip !== true ? null : (
+      <FieldTip label={fieldLabel(field.name)}>{description}</FieldTip>
+    )
+  // Today's tabs stand alone: no label, Reset or help over them; the tab list is named for the field.
+  if (field.type === "enum" && field.tabs !== undefined && !field.sensitive)
+    return (
+      <div className="form-field" data-testid={`field-${field.name}`} onBlur={leave}>
+        <TabsControl id={id} field={field} tabs={field.tabs} value={value} onChange={onChange} />
+        {field.error === undefined ? null : <p className="form-error">{field.error}</p>}
+      </div>
+    )
   const box = field.type === "bool" && !field.sensitive
   return (
-    <div className="form-field" data-testid={`field-${field.name}`}>
+    <div className="form-field" data-testid={`field-${field.name}`} onBlur={leave}>
       {box ? (
         <div className="form-check">
           {control}
           {label}
+          {tip}
           {reset}
         </div>
       ) : (
         <>
           <div className="form-label-row">
             {label}
+            {tip}
             {reset}
           </div>
           {control}
         </>
       )}
-      {(field.description.children ?? []).length === 0 ? null : (
-        <div className="form-description">
-          <Markdown
-            document={{ tree: field.description, blocks: [] }}
-            runbook={runbook}
-            session={session}
-          />
-        </div>
+      {description === null || tip !== null ? null : (
+        <div className="form-description">{description}</div>
       )}
       {field.error === undefined ? null : <p className="form-error">{field.error}</p>}
     </div>
   )
+}
+
+/**
+ * A field's description behind today's (i) (InfoTooltip.tsx): a small
+ * muted button beside the label, outside it so the control's name stays
+ * the label, whose tooltip holds the description, on hover or focus.
+ */
+function FieldTip({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+  return (
+    <TooltipProvider delayDuration={0}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button type="button" className="form-tip" aria-label={`More information about ${label}`}>
+            <Info aria-hidden="true" />
+          </button>
+        </TooltipTrigger>
+        <TooltipPortal>
+          <TooltipContent side="top" className="form-tip-content">
+            {children}
+            <TooltipArrow className="form-tip-arrow" />
+          </TooltipContent>
+        </TooltipPortal>
+      </Tooltip>
+    </TooltipProvider>
+  )
+}
+
+/** `field` without its error, for one the form holds back. */
+function withoutError<F extends FieldView>(field: F): F {
+  const { error: _held, ...rest } = field
+  return rest as F
 }
 
 /** What a person types in or presses in a control. */
@@ -603,6 +732,8 @@ function Control(props: ControlProps) {
   const [typing, setTyping] = useState(false)
   if (field.sensitive) return <SecretControl {...props} />
   const disabled = isReadOnly(field)
+  // Today's red border on a field in error (FormControls.tsx's getInputClassName), and its state for a screen reader.
+  const invalid = field.error !== undefined
   if (drawsChips(field, value, typing))
     return (
       <TemplateValue
@@ -636,8 +767,10 @@ function Control(props: ControlProps) {
         <textarea
           id={id}
           value={textOf(value)}
+          placeholder={field.placeholder}
           rows={6}
           disabled={disabled}
+          aria-invalid={invalid}
           onChange={(event) => typed(event.target.value)}
           onBlur={() => setTyping(false)}
         />
@@ -646,7 +779,9 @@ function Control(props: ControlProps) {
           type="text"
           id={id}
           value={textOf(value)}
+          placeholder={field.placeholder}
           disabled={disabled}
+          aria-invalid={invalid}
           onChange={(event) => typed(event.target.value)}
           onBlur={() => setTyping(false)}
         />
@@ -660,6 +795,7 @@ function Control(props: ControlProps) {
           parse={parseFloat}
           step={field.type === "float" ? "any" : undefined}
           disabled={disabled}
+          invalid={invalid}
           onChange={onChange}
         />
       )
@@ -670,6 +806,7 @@ function Control(props: ControlProps) {
           id={id}
           checked={value === true}
           disabled={disabled}
+          aria-invalid={invalid}
           onChange={(event) => onChange(event.target.checked)}
         />
       )
@@ -726,6 +863,7 @@ function NumberBox({
   parse,
   step,
   disabled,
+  invalid,
   onChange,
 }: {
   readonly id: string
@@ -733,6 +871,8 @@ function NumberBox({
   readonly parse: (text: string) => number
   readonly step?: "any" | undefined
   readonly disabled: boolean
+  /** The field has an error (`aria-invalid`). */
+  readonly invalid: boolean
   readonly onChange: (value: number | "") => void
 }) {
   const [typed, setTyped] = useState<string>()
@@ -744,6 +884,7 @@ function NumberBox({
       value={shown}
       step={step}
       disabled={disabled}
+      aria-invalid={invalid}
       onChange={(event) => {
         setTyped(event.target.value)
         onChange(numberIn(event.target.value, parse))
@@ -774,6 +915,7 @@ function SecretControl({ id, field, onChange }: ControlProps) {
           placeholder={held ? "Hidden: it is sensitive." : undefined}
           autoComplete="off"
           disabled={isReadOnly(field)}
+          aria-invalid={field.error !== undefined}
           onChange={(event) => {
             const text = event.target.value
             setTyped(text)
@@ -810,6 +952,7 @@ function EnumControl({ id, field, value, onChange }: ControlProps<ViewOf<"enum">
       id={id}
       value={current}
       disabled={isReadOnly(field)}
+      aria-invalid={field.error !== undefined}
       onChange={(event) => onChange(event.target.value)}
     >
       {current === "" && (value === undefined || !options.includes("")) ? (
@@ -828,6 +971,49 @@ function EnumControl({ id, field, value, onChange }: ControlProps<ViewOf<"enum">
         </option>
       ))}
     </select>
+  )
+}
+
+/**
+ * An enum drawn as today's tabs (GitClone's SourceSelect.tsx): a row over a
+ * rule, a tab per option with its icon and label, the chosen one
+ * underlined. A click sends its option; a read-only field's tabs are off.
+ */
+function TabsControl({
+  id,
+  field,
+  tabs,
+  value,
+  onChange,
+}: Pick<ControlProps<ViewOf<"enum">>, "id" | "field" | "value" | "onChange"> & {
+  readonly tabs: NonNullable<ViewOf<"enum">["tabs"]>
+}) {
+  const current = textOf(value)
+  return (
+    <div
+      id={id}
+      role="tablist"
+      aria-label={tabs.label ?? fieldLabel(field.name)}
+      className="form-tabs"
+    >
+      {(field.options ?? []).map((option) => {
+        const icon = Object.hasOwn(tabs.icons, option) ? tabs.icons[option] : undefined
+        const Icon = icon === undefined ? undefined : ICONS[icon]
+        return (
+          <button
+            key={option}
+            type="button"
+            role="tab"
+            aria-selected={option === current}
+            disabled={isReadOnly(field)}
+            onClick={() => onChange(option)}
+          >
+            {Icon === undefined ? null : <Icon aria-hidden="true" />}
+            {field.optionLabels?.[option] ?? option}
+          </button>
+        )
+      })}
+    </div>
   )
 }
 
@@ -1218,6 +1404,7 @@ function TupleControl({
                 parse={type === "int" ? (text) => parseInt(text, 10) : parseFloat}
                 step={type === "int" ? undefined : "any"}
                 disabled={isReadOnly(field)}
+                invalid={field.error !== undefined}
                 onChange={(number) => set(index, number)}
               />
             ) : type === "bool" ? (
@@ -1225,6 +1412,7 @@ function TupleControl({
                 id={elementId}
                 value={String(item === true)}
                 disabled={isReadOnly(field)}
+                aria-invalid={field.error !== undefined}
                 onChange={(event) => set(index, event.target.value === "true")}
               >
                 <option value="true">true</option>
@@ -1236,6 +1424,7 @@ function TupleControl({
                 id={elementId}
                 value={textOf(item)}
                 disabled={isReadOnly(field)}
+                aria-invalid={field.error !== undefined}
                 onChange={(event) => set(index, event.target.value)}
               />
             )}
