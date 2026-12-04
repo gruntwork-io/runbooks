@@ -776,7 +776,8 @@ export interface Credentials {
    * block of the old document stops, and nothing it was doing moves it
    * again. One the document still has starts over, with no state, and its
    * login is tried again at its first detection, as a resumed session's is
-   * (`resumed`). Returns what closes the stopped blocks' providers, which
+   * (`resumed`); a login kept so for a block the document no longer has
+   * goes. Returns what closes the stopped blocks' providers, which
    * signs nothing out, for the caller to run before any block starts again.
    */
   readonly reload: (
@@ -1167,7 +1168,10 @@ export function makeCredentials(
       }
     })
 
-  /** The saved logins not yet tried: each is tried once, at its block's first detection. */
+  /**
+   * The saved logins not yet tried: each is tried once, at its block's
+   * first detection, or goes when a reload drops the block.
+   */
   const resuming = new Map(host.resuming)
 
   /**
@@ -2018,6 +2022,8 @@ export function makeCredentials(
         before.delete(slot.id)
       }
       slots = next
+      // A login kept for a block's first detection goes with the block.
+      for (const block of resuming.keys()) if (!still.has(block)) resuming.delete(block)
       // Each block left in `before` stops.
       const stopped = Array.from(before.values(), (credential) =>
         retire(credential, still.has(credential.slot.id)),
