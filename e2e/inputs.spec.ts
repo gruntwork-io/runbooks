@@ -57,7 +57,7 @@ async function expectWaitingFor(block: Locator, waiting: ReadonlyArray<string>) 
 }
 
 test.describe("Inputs in the window", () => {
-  test("end-to-end: the form in its order, the engine's error at once, Submit; deploy reads it, greet its own form", async ({
+  test("end-to-end: the form in its order, Name's required error once the person leaves it, Submit; deploy reads it, greet its own form", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [testdata("end-to-end")] })
@@ -71,12 +71,16 @@ test.describe("Inputs in the window", () => {
     await expect(config.locator(".form-label")).toHaveText(["Name*", "Region", "Count"])
     await expect(config.getByRole("combobox", { name: "Region" })).toHaveValue("us-east-1")
     await expect(config.getByRole("spinbutton", { name: "Count" })).toHaveValue("2")
-    // The engine's error shows before the person touches the field, and the form can't be submitted.
+    // The status line and the asterisk say Name is needed, and the form can't be submitted; its
+    // required error shows once the person leaves the field, as today's.
     await expect(config.locator(".block-status")).toHaveText("Needs input: Name")
+    await expect(config.getByTestId("field-Name").locator(".form-error")).toHaveCount(0)
+    await expect(config.getByRole("button", { name: "Submit" })).toHaveCount(0)
+    await config.getByRole("textbox", { name: "Name" }).focus()
+    await config.getByRole("textbox", { name: "Name" }).blur()
     await expect(config.getByTestId("field-Name").locator(".form-error")).toHaveText(
       "Name is required",
     )
-    await expect(config.getByRole("button", { name: "Submit" })).toHaveCount(0)
     await expectWaitingFor(deploy, ["config to have its values"])
     await expect(deploy.getByRole("button", { name: "Run" })).toHaveCount(0)
 

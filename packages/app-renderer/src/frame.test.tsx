@@ -2164,6 +2164,34 @@ describe("a task's default view", () => {
     expect(shown({})).not.toContain("Outputs")
   })
 
+  it("shows a form's empty required field's error once the person presses its run, as today's Submit does", async () => {
+    const config = view(
+      "config",
+      { _tag: "Idle" },
+      {
+        class: "form",
+        actions: ["run", "setValues"],
+        fields: [{ ...REGION, error: "Region is required" }],
+      },
+    )
+    render(
+      <FollowingContext value={followingViews(config)}>
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [{ ...placed({ id: "config", class: "form" }), index: 0 }],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    const error = () => screen.getByTestId("field-region").querySelector(".form-error")?.textContent
+    expect(error()).toBeUndefined()
+    await userEvent.setup().click(screen.getByRole("button", { name: "Submit" }))
+    expect(error()).toBe("Region is required")
+  })
+
   it("draws its outputs as today's View Outputs: a bar with their count that folds them, Copy JSON with a hidden one redacted, and a copy button for each value shown", async () => {
     const done = view(
       "setup",

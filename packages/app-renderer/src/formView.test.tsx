@@ -97,10 +97,11 @@ function lateEngine(
       else partsSent.push(parts)
       waiting.push(resume)
     })
-  function Page() {
+  function Page({ asked }: { readonly asked: boolean }) {
     const now = useSyncExternalStore(subscribe, () => view)
     return (
       <FormView
+        asked={asked}
         fields={now.fields}
         sections={sections}
         sequence={now.sequence}
@@ -120,7 +121,8 @@ function lateEngine(
     /** What was typed over parts, each `SetValues.parts` sent. */
     partsSent,
     waiting: () => waiting.length,
-    page: () => render(<Page />),
+    /** Draws the form; `asked`: the person pressed the block's run (Submit, Clone or Run). */
+    page: (asked = false) => render(<Page asked={asked} />),
     /** Answers the oldest `SetValues` not yet answered, with the event its values logged. */
     answer: () =>
       act(async () => {
@@ -172,7 +174,7 @@ describe("FormView", () => {
       field("size", "enum", { options: ["s", "m"], error: "Size is required" }),
       field("token", "string", { sensitive: true, error: "Token is required" }),
       field("repoName", "string"),
-    ]).page()
+    ]).page(true)
     const invalid = (name: string) =>
       screen
         .getByTestId(`field-${name}`)
@@ -190,6 +192,43 @@ describe("FormView", () => {
       ["size", "true"],
       ["token", "true"],
       ["repoName", "false"],
+    ])
+  })
+
+  it("shows an empty required field's error once the person leaves it or presses the block's run, and any other error at once", async () => {
+    const user = userEvent.setup()
+    const fields = [
+      field("gitUrl", "string", { required: true, error: "Git URL is required" }),
+      field("ref", "string", { required: true, error: "Ref is required" }),
+      field("port", "int", { value: shown(0), error: "Must be between 1 and 10" }),
+    ]
+    const shownError = (name: string) =>
+      screen.getByTestId(`field-${name}`).querySelector(".form-error")?.textContent
+    const invalid = (name: string) =>
+      screen.getByTestId(`field-${name}`).querySelector("input")?.getAttribute("aria-invalid")
+    lateEngine(fields).page()
+    // A fresh form: no red for a field nobody has left, the asterisk says it's needed.
+    expect([shownError("gitUrl"), invalid("gitUrl"), shownError("ref")]).toEqual([
+      undefined,
+      "false",
+      undefined,
+    ])
+    // A value that fails its rule shows at once.
+    expect([shownError("port"), invalid("port")]).toEqual(["Must be between 1 and 10", "true"])
+    // Leaving the field shows it; the next field, only entered, still shows none.
+    await user.click(screen.getByRole("textbox", { name: /^Git URL/ }))
+    await user.tab()
+    expect([shownError("gitUrl"), invalid("gitUrl"), shownError("ref")]).toEqual([
+      "Git URL is required",
+      "true",
+      undefined,
+    ])
+    cleanup()
+    // Once the person pressed the block's run, every one shows.
+    lateEngine(fields).page(true)
+    expect([shownError("gitUrl"), shownError("ref")]).toEqual([
+      "Git URL is required",
+      "Ref is required",
     ])
   })
 
