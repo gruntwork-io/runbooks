@@ -10,7 +10,7 @@ import { installDom } from "./testDom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { BlockFrame } = await import("./frame.tsx")
-const { drawMarkdown, framedIn, linkTarget, Markdown, unknownParts } =
+const { CodeMarkdown, drawMarkdown, framedIn, linkTarget, Markdown, unknownParts } =
   await import("./markdown.tsx")
 
 // The walk over trees shaped as the engine's parser makes them (mdast, with
@@ -763,6 +763,19 @@ describe("the walk", () => {
     expect(shown).toContain("Line 7: set `command`, the script itself, or `path`")
     expect(shown).toContain("scripts/setup.yml, line 2: the YAML does not parse")
     expect(shown).not.toContain("Runs the setup.")
+  })
+})
+
+describe("a block's own words (CodeMarkdown)", () => {
+  it("draws them as a runbook's, its paragraphs unwrapped when inline, and an image in them as its alt text and URL", () => {
+    const words = root(
+      p(text("Keys are "), { type: "strong", children: [text("here")] }),
+      p({ type: "image", url: "./assets/diagram.png", alt: "The diagram" }),
+    )
+    expect(renderToStaticMarkup(<CodeMarkdown tree={words} />)).toBe(
+      '<p>Keys are <strong>here</strong></p><p><span class="media" data-media="image">Image: The diagram (./assets/diagram.png)</span></p>',
+    )
+    expect(renderToStaticMarkup(<CodeMarkdown tree={root(p(text("Keys")))} inline />)).toBe("Keys")
   })
 })
 

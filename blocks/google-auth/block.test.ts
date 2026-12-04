@@ -63,6 +63,21 @@ describe("GoogleAuth's request", () => {
     ).toEqual({ service_account: undefined, oauth: "Sign in with Google", gcloud: "Continue" })
   })
 
+  it("draws each tab with today's icon and the line saying what its method does", () => {
+    const drawn = (looks: ReturnType<typeof request>["methodLooks"]) =>
+      Object.fromEntries(
+        Object.entries(looks ?? {}).map(([method, look]) => [
+          method,
+          [look.icon, look.description],
+        ]),
+      )
+    expect(drawn(request(props({})).methodLooks)).toEqual({
+      service_account: ["file-key", "Sign in as a service account, using its key file."],
+      oauth: ["external-link", "Sign in as yourself in your browser."],
+      gcloud: ["terminal", "Use your existing gcloud login on this machine."],
+    })
+  })
+
   it("maps each prop: sources in order, the project pin, the scopes, the region and zone, the tab and each tab's fields", () => {
     const asked = request(
       props({

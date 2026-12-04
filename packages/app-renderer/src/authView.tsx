@@ -35,12 +35,16 @@
  * signed-in card tinted green, warnings in amber, and
  * today's small outline Buttons for the rest (`@runbooks/ui/button`).
  * Signed out, Check again is today's blue text button above the tabs
- * (DetectionHint.tsx), and a field the method doesn't need says
- * "(optional)", as today's GoogleAuth and AwsAuth forms do.
+ * (DetectionHint.tsx), after "No existing credentials found. Sign in
+ * below." when detection found nothing, each tab has the icon its block
+ * gives it, the chosen one opens with the line saying what it does
+ * (MethodGuide.tsx's `MethodLead`), and a field the method doesn't need
+ * says "(optional)", as today's GoogleAuth and AwsAuth forms do.
  */
 import { DateTime, Effect, Redacted } from "effect"
 import { AlertTriangle } from "lucide-react"
 import {
+  createElement,
   type FormEvent,
   Fragment,
   type KeyboardEvent,
@@ -53,7 +57,8 @@ import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import { type BlockView, MAX_TYPED_TARGET, providerWords, unmetName } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { BlockLink } from "./blockLink.tsx"
-import { linkTarget } from "./markdown.tsx"
+import { ICONS } from "./icons.ts"
+import { CodeMarkdown, linkTarget } from "./markdown.tsx"
 import { ScriptText } from "./scriptText.tsx"
 
 type State = NonNullable<BlockView["credential"]>
@@ -123,6 +128,9 @@ export function AuthView({
             </p>
           )}
           <div className="auth-check-again">
+            {state.nothingFound === true ? (
+              <span>No existing credentials found. Sign in below.</span>
+            ) : null}
             <button type="button" onClick={() => send({ _tag: "CheckAgain" })}>
               Check again
             </button>
@@ -435,6 +443,9 @@ function SignIn({
             aria-selected={offered.name === method.name}
             onClick={() => choose(offered.name)}
           >
+            {offered.look?.icon === undefined
+              ? null
+              : createElement(ICONS[offered.look.icon], { "aria-hidden": "true" })}
             {offered.label}
           </button>
         ))}
@@ -513,6 +524,11 @@ function MethodForm({
       className="form auth-form"
       onSubmit={submit}
     >
+      {method.look?.description === undefined ? null : (
+        <p className="auth-lead">
+          <CodeMarkdown tree={method.look.description} inline />
+        </p>
+      )}
       {method.fields.map((field) => {
         const fallback = Object.hasOwn(method.defaults, field.name)
           ? method.defaults[field.name]

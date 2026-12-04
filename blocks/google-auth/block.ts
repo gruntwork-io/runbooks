@@ -125,9 +125,20 @@ const LABELS = {
 
 /** How each method's tab is drawn, in today's words. */
 const LOOKS = {
-  service_account: {},
-  oauth: { submit: "Sign in with Google" },
-  gcloud: { submit: "Continue" },
+  service_account: {
+    icon: "file-key",
+    description: "Sign in as a service account, using its key file.",
+  },
+  oauth: {
+    icon: "external-link",
+    description: "Sign in as yourself in your browser.",
+    submit: "Sign in with Google",
+  },
+  gcloud: {
+    icon: "terminal",
+    description: "Use your existing gcloud login on this machine.",
+    submit: "Continue",
+  },
 } satisfies Record<(typeof METHODS)[number], MethodLook>
 
 /** The detection sources that find a method's login, by source: gcloud's own login is gcloud Config's. */

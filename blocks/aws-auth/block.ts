@@ -82,9 +82,14 @@ const LABELS = {
 
 /** How each method's tab is drawn, in today's words. */
 const LOOKS = {
-  credentials: {},
-  sso: { submit: "Sign in with SSO" },
-  profile: { submit: "Use Selected Profile" },
+  credentials: { icon: "key-round" },
+  sso: {
+    icon: "external-link",
+    description:
+      "Sign in with AWS IAM Identity Center (formerly AWS SSO) in your browser, then choose an account and a role here.",
+    submit: "Sign in with SSO",
+  },
+  profile: { icon: "user", submit: "Use Selected Profile" },
 } satisfies Record<(typeof METHODS)[number], MethodLook>
 
 /** What today's block uses when the author names no region. */

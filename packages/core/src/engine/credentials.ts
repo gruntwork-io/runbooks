@@ -1338,7 +1338,10 @@ export function makeCredentials(
         if (Option.isSome(login)) return login.value
         const found = yield* walk(credential, opening, turn)
         const opened = yield* opening
-        if (Option.isNone(found)) return signedOut(credential, opened)
+        if (Option.isNone(found))
+          return requestOf(credential).detect.length === 0
+            ? signedOut(credential, opened)
+            : { ...signedOut(credential, opened), nothingFound: true }
         const { identity, source } = found.value
         if (confirmsDetected(requestOf(credential))) return { _tag: "Found", identity, source }
         return yield* accept(credential, opened, identity, source)

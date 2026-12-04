@@ -141,9 +141,19 @@ const LABELS = {
 
 /** How each method's tab is drawn, in today's words. */
 const LOOKS = {
-  cli: { submit: "Sign in with browser" },
-  device_code: { submit: "Get a device code" },
-  service_principal: { submit: "Sign in" },
+  cli: {
+    icon: "terminal",
+    description:
+      "Signs in with `az login`, which opens your browser. The sign-in stays with this block and doesn't change your own `az login`.",
+    submit: "Sign in with browser",
+  },
+  device_code: {
+    icon: "smartphone",
+    description:
+      "For a remote or headless machine: open the sign-in page on any device and enter the code shown here.",
+    submit: "Get a device code",
+  },
+  service_principal: { icon: "key-round", submit: "Sign in" },
 } satisfies Record<(typeof METHODS)[number], MethodLook>
 
 /** The detection sources that find a method's login, by source: the person's own `az` login is Azure CLI's. */

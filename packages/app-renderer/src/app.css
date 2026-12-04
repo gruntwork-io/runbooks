@@ -809,6 +809,13 @@
   .auth-tabs [aria-selected="true"] {
     @apply -mb-px border-b-2 border-warning text-warning hover:text-warning;
   }
+  .auth-tabs [role="tab"] svg {
+    @apply mr-2 inline size-4;
+  }
+  /* MethodGuide.tsx's MethodLead: what the chosen method does, above its fields. */
+  .auth-lead {
+    @apply text-sm text-muted-foreground;
+  }
   /* Today's sign-in fields (CredentialsForm.tsx): smaller labels, a red mark, typed text in mono. */
   .auth-form {
     @apply gap-4;

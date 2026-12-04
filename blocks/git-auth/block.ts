@@ -123,11 +123,20 @@ const LABELS = {
   [METHODS.pat]: "Personal Access Token",
 }
 
-/** How each method's tab is drawn, in today's words. */
-const LOOKS: { readonly [method: string]: MethodLook } = {
-  [METHODS.oauth]: { submit: "Sign in with GitHub" },
-  [METHODS.pat]: {},
-}
+/** How each method's tab is drawn, in today's words: the token's, for the providers the block offers. */
+const looksOf = (p: Written): { readonly [method: string]: MethodLook } => ({
+  [METHODS.oauth]: {
+    icon: "external-link",
+    description: "Sign in with GitHub in your browser, with a code the block shows you.",
+    submit: "Sign in with GitHub",
+  },
+  [METHODS.pat]: {
+    icon: "key-round",
+    description: `Enter a ${providersOf(p)
+      .map((provider) => PROVIDER_LABELS[provider])
+      .join(" or ")} Personal Access Token.`,
+  },
+})
 
 /** Where to look for a login. */
 const Source = Schema.Union([
@@ -635,7 +644,7 @@ export const request = (p: GitAuthProps): CredentialRequest => {
     methods: requestMethods(p.methods),
     defaultMethod: Option.some(startingMethod(p)),
     methodDefaults: {},
-    methodLooks: LOOKS,
+    methodLooks: looksOf(p),
   }
 }
 

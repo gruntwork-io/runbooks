@@ -36,6 +36,8 @@ Each tab takes a **Tenant ID**, optional on **Azure CLI** and **Device Code**. E
 
 Each tab's button, **Sign in with browser** on **Azure CLI**, **Get a device code** on **Device Code** and **Sign in** on **Service Principal**, stays off until each field the tab needs holds a value: on **Service Principal**, the client ID, the tenant ID and one of the three.
 
+Each tab has an icon, and **Azure CLI** and **Device Code** open with a line saying how they sign in.
+
 The block opens on **Azure CLI**. `defaultTab` picks another.
 
 <Aside type="note">
@@ -277,7 +279,7 @@ The block looks once the runbook is trusted, at each source in order, and offers
 | `{['env', { block: 'create-sp' }]}` | Checks the environment first, and waits for `create-sp` only if the environment has no service principal |
 | `{['cli', 'env']}` with `requiredRoles` | Takes your `az login` if it holds the roles, and otherwise the environment's service principal |
 
-If no source has a sign-in that works, the user signs in, and the block says why the first one it found didn't work. Once the block has found a sign-in, or asks the user to sign in, a later run of the source's block changes nothing. **Check again** looks at every source again, from the first. It also reads the operating system's trust store again: when a CA certificate was installed there since Runbooks started, the block reconnects to Azure trusting it (see [Custom CA certificates](/security/custom-ca-certificates/)). The Azure CLI that the block runs trusts that CA, and a custom CA, beside the operating system's CAs.
+If no source has a sign-in that works, the user signs in, and the block says why the first one it found didn't work. When no source had one, it says "No existing credentials found. Sign in below." beside **Check again**. Once the block has found a sign-in, or asks the user to sign in, a later run of the source's block changes nothing. **Check again** looks at every source again, from the first. It also reads the operating system's trust store again: when a CA certificate was installed there since Runbooks started, the block reconnects to Azure trusting it (see [Custom CA certificates](/security/custom-ca-certificates/)). The Azure CLI that the block runs trusts that CA, and a custom CA, beside the operating system's CAs.
 
 Each of these is a configuration error, which shows in the block's place:
 

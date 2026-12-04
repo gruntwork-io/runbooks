@@ -728,11 +728,11 @@ describe("the MCP tools", () => {
     })
   })
 
-  it("shows an agent a sign-in method's look in get_block's answer: its icon, words, help and fields' placeholders", async () => {
+  it("shows an agent a sign-in method's look in get_block's answer: its icon, words, help and fields' placeholders, and that detection found nothing", async () => {
     await withTools(AGENTS, async ({ mcp }) => {
       const { tools } = await mcp.listTools()
       const answer = JSON.stringify(tools.find((tool) => tool.name === "get_block")?.outputSchema)
-      for (const key of ["look", "submit", "question", "answer", "key-round"])
+      for (const key of ["look", "submit", "question", "answer", "key-round", "nothingFound"])
         expect([key, answer.includes(`"${key}"`)]).toEqual([key, true])
     })
   })

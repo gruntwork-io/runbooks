@@ -60,6 +60,24 @@ describe("AwsAuth's request", () => {
     ).toEqual({ credentials: undefined, sso: "Sign in with SSO", profile: "Use Selected Profile" })
   })
 
+  it("draws each tab with today's icon, and AWS SSO with a line saying what it does", () => {
+    const drawn = (looks: ReturnType<typeof request>["methodLooks"]) =>
+      Object.fromEntries(
+        Object.entries(looks ?? {}).map(([method, look]) => [
+          method,
+          [look.icon, look.description],
+        ]),
+      )
+    expect(drawn(request(props({})).methodLooks)).toEqual({
+      credentials: ["key-round", undefined],
+      sso: [
+        "external-link",
+        "Sign in with AWS IAM Identity Center (formerly AWS SSO) in your browser, then choose an account and a role here.",
+      ],
+      profile: ["user", undefined],
+    })
+  })
+
   it("maps each prop: sources in order, pins, the region setting, the tab and the SSO fields", () => {
     const asked = request(
       props({

@@ -75,6 +75,34 @@ describe("GitAuth's request", () => {
     ).toEqual({ oauth: "Sign in with GitHub", pat: undefined })
   })
 
+  it("draws each tab with today's icon and its line, the token's naming the providers the block offers", () => {
+    const drawn = (looks: ReturnType<typeof request>["methodLooks"]) =>
+      Object.fromEntries(
+        Object.entries(looks ?? {}).map(([method, look]) => [
+          method,
+          [look.icon, look.description],
+        ]),
+      )
+    const oauth = [
+      "external-link",
+      "Sign in with GitHub in your browser, with a code the block shows you.",
+    ]
+    expect(drawn(request(props({})).methodLooks)).toEqual({
+      oauth,
+      pat: ["key-round", "Enter a GitHub or GitLab Personal Access Token."],
+    })
+    expect(drawn(request(props({ provider: "gitlab" })).methodLooks)).toEqual({
+      oauth,
+      pat: ["key-round", "Enter a GitLab or GitHub Personal Access Token."],
+    })
+    expect(
+      drawn(request(props({ provider: "gitlab", hideProviderSelect: true })).methodLooks),
+    ).toEqual({
+      oauth,
+      pat: ["key-round", "Enter a GitLab Personal Access Token."],
+    })
+  })
+
   it("starts on GitLab, offering it first, and opens Personal Access Token, since GitLab has no OAuth sign-in", () => {
     const asked = request(props({ provider: "gitlab" }))
     expect([asked.settings.providers, asked.pins, asked.defaultMethod]).toEqual([

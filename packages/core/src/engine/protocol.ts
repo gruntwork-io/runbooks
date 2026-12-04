@@ -82,6 +82,9 @@ export { describeShowCondition } from "../document/showCondition.ts"
  */
 export { fieldLabel } from "./label.ts"
 
+/** The icons a field's tabs name (`FieldView`'s `tabs`), which the window maps to its own. */
+export type { IconName } from "@runbooks/blocks-core/form"
+
 /**
  * Whether a name may be a session's (`RenameSession`): the window checks
  * it as the person types, in the engine's words, and the engine again.

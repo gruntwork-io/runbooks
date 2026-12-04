@@ -82,6 +82,27 @@ describe("AzureAuth's request", () => {
     })
   })
 
+  it("draws each tab with today's icon, and the two that sign in in a browser with a line saying how", () => {
+    const drawn = (looks: ReturnType<typeof request>["methodLooks"]) =>
+      Object.fromEntries(
+        Object.entries(looks ?? {}).map(([method, look]) => [
+          method,
+          [look.icon, look.description],
+        ]),
+      )
+    expect(drawn(request(props({})).methodLooks)).toEqual({
+      cli: [
+        "terminal",
+        "Signs in with `az login`, which opens your browser. The sign-in stays with this block and doesn't change your own `az login`.",
+      ],
+      device_code: [
+        "smartphone",
+        "For a remote or headless machine: open the sign-in page on any device and enter the code shown here.",
+      ],
+      service_principal: ["key-round", undefined],
+    })
+  })
+
   it("maps each prop: sources in order, the tenant and subscription pins, the roles, the tab and each tab's tenant", () => {
     const asked = request(
       props({

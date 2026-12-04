@@ -119,6 +119,13 @@ export const CredentialState = Schema.Union([
   Schema.TaggedStruct("SignedOut", {
     methods: Schema.Array(MethodView),
     defaultMethod: Schema.optionalKey(Schema.String),
+    /**
+     * Detection just looked in each of the block's sources and found no
+     * login, which the view says. Absent once anything else signed the
+     * block out: a found login declined or refused, a sign-in that failed,
+     * a sign-out, or a block that looks nowhere.
+     */
+    nothingFound: Schema.optionalKey(Schema.Literal(true)),
     /** Why the last attempt did not sign in: cancelled, access denied. */
     lastError: Schema.optionalKey(CredentialError),
   }),
