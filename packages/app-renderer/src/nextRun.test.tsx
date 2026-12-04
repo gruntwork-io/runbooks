@@ -310,7 +310,7 @@ describe("a task's next run, in its frame", () => {
     ])
   })
 
-  it("draws an inline script as the runbook has it, a {{ }} as text, with its language and lines, and no env list for a block with none", () => {
+  it("draws an inline script as the runbook has it, a {{ }} as text, with only its code, as today's, and no env list for a block with none", () => {
     drawn(
       following([view("greet", READY)], [shownAt(0, { scripts: [inline(2)] })]),
       placed({ id: "greet", props: { command: 'echo "{{ .inputs.Name }}"\nexit 0' } }),
@@ -318,9 +318,8 @@ describe("a task's next run, in its frame", () => {
     const script = screen.getByLabelText("Script")
     expect(script.textContent).toBe('echo "{{ .inputs.Name }}"\nexit 0')
     expect(script.querySelector("code")?.className).toBe("language-bash")
-    expect(frameOf("greet").querySelector(".next-run-facts")?.textContent).toBe(
-      "Language:bashLines:2",
-    )
+    // No "Language: bash  Lines: 2" over it: the box says it all.
+    expect(frameOf("greet").querySelector(".next-run-facts")).toBeNull()
     expect(screen.queryByRole("region", { name: "Environment variables" })).toBeNull()
   })
 
