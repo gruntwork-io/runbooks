@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test"
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -403,6 +404,37 @@ describe("bun baseline/gate/toyBlock.ts run", () => {
         signal: null,
         changed: [],
         left: [],
+      })
+    },
+    TEST_WITHIN,
+  )
+
+  // A folder git can't remove files from, as a locked file is, keeps
+  // ToyForm in the tree. The other toys come out.
+  it(
+    "on SIGINT with a toy it can't take out, says that toy is still in the tree and how to take it out by hand, and exits 3, not 130",
+    async () => {
+      const root = treeRunning({ lint: "sleep 60" })
+      const before = registryOf(root)
+      const gate = await runningLint(root)
+      const form = path.join(root, "blocks/toy-form")
+      chmodSync(form, 0o555)
+      gate.kill("SIGINT")
+      const [stderr] = await Promise.all([new Response(gate.stderr).text(), gate.exited])
+      chmodSync(form, 0o755)
+      const said = stderr.split("\n")
+      expect({
+        exit: gate.exitCode,
+        stillIn: said.filter((line) => line.startsWith("Still in the tree")),
+        byHand: stderr.includes("`rm -rf blocks/toy-form/`"),
+        takenOut: stderr.includes("the toys were taken out"),
+        left: leftIn(root, before).left,
+      }).toEqual({
+        exit: 3,
+        stillIn: [expect.stringContaining("blocks/toy-form/")],
+        byHand: true,
+        takenOut: false,
+        left: ["blocks/toy-form/"],
       })
     },
     TEST_WITHIN,
