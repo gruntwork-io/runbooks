@@ -494,7 +494,6 @@ const pathsToy = (
     outputs: () => ({}),
     run: () => Stream.empty,
     instruction: () => [],
-    plugins: [],
   })
 
 const pathOf = (p: PathsProps) => (p.path === undefined ? [] : [p.path])
