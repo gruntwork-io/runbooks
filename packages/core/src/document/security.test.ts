@@ -8,6 +8,7 @@
 import { describe, expect, it } from "bun:test"
 import { readdirSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
+import { propsOf } from "../test-utils/blockNode.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { parseRunbook } from "./parse.ts"
 
@@ -301,7 +302,7 @@ describe("MDXContainer — runbook code cannot run on open", () => {
     ].join("\n")
     const result = parse(content)
     if (result._tag !== "Parsed") throw new Error(result.errors[0].message)
-    expect(result.document.blocks[0]?.props).toEqual({
+    expect(propsOf(result.document.blocks[0])).toEqual({
       type: "info",
       title: "Literal title",
       description: "No substitutions here",

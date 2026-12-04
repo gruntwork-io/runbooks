@@ -20,7 +20,7 @@
 import { readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
 import { Effect, Predicate, Result } from "effect"
-import { type Registry, resolveNode } from "@runbooks/blocks-core/registry"
+import type { Registry } from "@runbooks/blocks-core/registry"
 import type { TestCaseReport } from "@runbooks/cli/contract"
 import { kindOf, parseTestFile, type TestFile } from "@runbooks/cli/testFile"
 import { configErrors } from "@runbooks/core/document/document"
@@ -112,8 +112,7 @@ export function writtenSkips(
       // The block the runner runs for the step: the first with the id, as written or not.
       const node = blocks.find((b) => b.id === step.block || b.idAsWritten === step.block)
       if (node?.class === "credential") return []
-      const block = node === undefined ? undefined : resolveNode(registry, node)?.block
-      if (node !== undefined && block !== undefined && kindOf(block) === "external")
+      if (node !== undefined && kindOf(node.block) === "external")
         return [
           {
             kind: "neverRuns",

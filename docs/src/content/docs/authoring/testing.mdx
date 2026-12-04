@@ -167,7 +167,7 @@ steps:
 | `missing_outputs` | array | No | Expected missing outputs (used with `blocked` status to verify why a block is blocked). Write each one as templates reference it, with hyphens in the block ID turned into underscores: `outputs.create_account.account_id` for block `create-account`. The step fails if any of them is set. |
 | `error_contains` | string | No | Expected error message substring (used with `config_error` status). |
 | `assertions` | array | No | Assertions to run immediately after this step completes. |
-| `set_outputs` | map | No | For a form block that declares outputs, such as an `<Iframe>` with `outputs` or a `<DirPicker>`, the outputs to give it, as if the person had entered them. Each name must be an output the block declares, and each value a string. See [Testing Iframe blocks](#testing-iframe-blocks). |
+| `set_outputs` | map | No | For a form block that declares outputs, such as an `<Iframe>` with `outputs` or a `<DirPicker>`, the outputs to give it, as if the person had entered them. Each name must be an output the block declares, unless parsing the runbook finds errors in the block's configuration, and each value a string. See [Testing Iframe blocks](#testing-iframe-blocks). |
 | `existing_folder` | string | No | For a task that makes its folder anew, what to do if the folder is already there, as the person chooses in the app: `delete` deletes it and runs the block, and `use` uses it as it is. Without it, a step whose run meets the folder fails, saying so, and nothing is deleted. A step for a block that never makes a folder anew can't have it. |
 
 #### Expected status values
@@ -578,7 +578,7 @@ tests:
         expect: success
 ```
 
-A `set_outputs` that names an output the block's `outputs` prop doesn't list is an error at its line in `runbook_test.yml`. Without `set_outputs`, the step fails with `Needs input`, naming the outputs. A test with no `steps` leaves an `<Iframe>` with `outputs` that its `inputs` don't name as it is, and skips its step, so blocks that read its outputs stay blocked. An `<Iframe>` without `outputs` sets nothing, and its step succeeds.
+A `set_outputs` that names an output the block's `outputs` prop doesn't list is an error at its line in `runbook_test.yml`, unless parsing the runbook finds errors in the block's configuration: then its outputs can't be read, so the test runs and the step fails with those errors. Without `set_outputs`, the step fails with `Needs input`, naming the outputs. A test with no `steps` leaves an `<Iframe>` with `outputs` that its `inputs` don't name as it is, and skips its step, so blocks that read its outputs stay blocked. An `<Iframe>` without `outputs` sets nothing, and its step succeeds.
 
 ## Testing DirPicker blocks
 

@@ -184,7 +184,7 @@ export function toyBlockIn(
   if (entry === undefined || isAlias(entry) || isChooser(entry))
     return `${toy.folder}: the registry has no block ${tag}. Are the toys in the tree? \`bun baseline/gate/toyBlock.ts run\` puts them in first.`
   const targets = fixtures.map(({ document, testFile }) => {
-    const ofIt = [...targetsOf(document, registry)].filter(([, target]) => target.tag === tag)
+    const ofIt = [...targetsOf(document)].filter(([, target]) => target.tag === tag)
     const ids = new Set(ofIt.map(([id]) => id))
     return {
       givesOutputs: ofIt.some(([, target]) => (target.outputs?.length ?? 0) > 0),

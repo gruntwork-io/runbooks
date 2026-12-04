@@ -21,6 +21,7 @@ import {
 import { makeTestEnvironment } from "../../test-utils/TestEnvironment.ts"
 import { makeRecordingSpawner } from "../../test-utils/TestSpawner.ts"
 import { makeTestFileSystem } from "../../test-utils/TestFileSystem.ts"
+import { COLLECTED_OUTPUT_BOUNDS, type OutputLine } from "../../services/ProcessSpawner.ts"
 
 describe("detectTokenType", () => {
   it("identifies a personal access token", () => {
@@ -356,6 +357,40 @@ describe("detectCliCredentialsForHost — the three exit contracts", () => {
       ),
     )
     expect(result).toEqual({ kind: "keyring-blocked" })
+  })
+
+  describe("past a flood of warnings on standard error", () => {
+    /** One more line than a reader holds of its data. */
+    const flood: OutputLine[] = Array.from(
+      { length: COLLECTED_OUTPUT_BOUNDS.lines + 1 },
+      (_, i) => ({ line: `warning: ${i}`, source: "stderr" }),
+    )
+    const read = (lines: OutputLine[], exitCode: number) =>
+      Effect.runPromise(
+        detectCliCredentialsForHost(HOST).pipe(
+          Effect.provide(
+            Layer.merge(
+              makeRecordingSpawner(() => ({ lines, exitCode })).layer,
+              makeTestEnvironment(),
+            ),
+          ),
+        ),
+      )
+
+    it("contract (a): reads the token", async () => {
+      expect(await read([...flood, { line: "glpat-per-host", source: "stdout" }], 0)).toEqual({
+        kind: "token",
+        token: "glpat-per-host",
+      })
+    })
+
+    it("contract (c): reads `not found in keyring` as glab's last word", async () => {
+      const keyring: OutputLine = {
+        line: "failed to get token: secret not found in keyring",
+        source: "stderr",
+      }
+      expect(await read([...flood, keyring], 1)).toEqual({ kind: "keyring-blocked" })
+    })
   })
 
   it("spawn ENOENT = not-installed (gates the binary-absent config.yml fallback)", async () => {

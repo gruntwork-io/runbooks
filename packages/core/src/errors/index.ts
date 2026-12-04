@@ -34,6 +34,15 @@ export class SpawnError extends Data.TaggedError("SpawnError")<{
   readonly cause: unknown
 }> {}
 
+/**
+ * A process printed more than its reader holds (`OutputBounds`), so the
+ * reader stopped it and took none of what it printed for its answer.
+ * `message` says which bound it passed: "it printed more than ...".
+ */
+export class OutputTooLarge extends Data.TaggedError("OutputTooLarge")<{
+  readonly message: string
+}> {}
+
 // Path validation
 export class PathTraversalError extends Data.TaggedError("PathTraversalError")<{
   readonly path: string
@@ -123,6 +132,13 @@ export class GitError extends Data.TaggedError("GitError")<{
   readonly command: string
   readonly stderr: string
   readonly exitCode: number
+  /**
+   * Present when git didn't fail: Runbooks stopped `command`, or stopped
+   * reading what it printed, at a limit of its own or at a path it can't
+   * read. `stderr` is then Runbooks' sentence saying why, with any path
+   * in it marked as namedWord marks one, and `exitCode` is 1.
+   */
+  readonly stoppedByRunbooks?: true
 }> {}
 
 // Boilerplate

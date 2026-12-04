@@ -16,7 +16,6 @@ import {
   type PropsOf,
   type Registry,
   registryProblems,
-  resolveNode,
   resolveTag,
   type ServicesOf,
   type TagsOfClass,
@@ -181,31 +180,12 @@ describe("resolveTag", () => {
   it("resolves no alias of a chooser, which registryProblems names", () => {
     const aliased = { ...toy, Picks: { name: "Picks", since: "0.31.0", of: "Pick", locked: {} } }
     expect(resolveTag(aliased, "Picks", { keys: ["a"] })).toBeUndefined()
-    expect(resolveNode(aliased, { tag: "Picks", class: "form" })).toBeUndefined()
     expect(blocksOf(aliased, "Picks")).toEqual([])
   })
 
   it("knows no tag outside the registry, inherited ones included", () => {
     expect(resolveTag(toy, "Missing", {})).toBeUndefined()
     expect(resolveTag(toy, "toString", {})).toBeUndefined()
-  })
-})
-
-describe("resolveNode", () => {
-  it("finds a parsed block's variant by the class the parser recorded", () => {
-    expect(resolveNode(toy, { tag: "Pick", class: "form" })?.block).toBe(pickAsked)
-    expect(resolveNode(toy, { tag: "Pick", class: "display" })?.block).toBe(pickShown)
-    expect(resolveNode(toy, { tag: "Pick", class: "task" })).toBeUndefined()
-  })
-
-  it("finds a block, and an alias's, whatever the class", () => {
-    expect(resolveNode(toy, { tag: "Shell", class: "task" })?.block).toBe(shell)
-    expect(resolveNode(toy, { tag: "Bash", class: "task" })).toEqual({
-      tag: "Bash",
-      block: shell,
-      locked: { shell: "bash" },
-    })
-    expect(resolveNode(toy, { tag: "Missing", class: "task" })).toBeUndefined()
   })
 })
 

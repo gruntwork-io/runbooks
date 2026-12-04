@@ -371,8 +371,8 @@ export const cliScopes = (host: string = DEFAULT_GITHUB_HOST) =>
         const proc = yield* spawner.spawn("gh", ["auth", "status", "--hostname", host], {
           env: childEnv,
         })
-        const { lines } = yield* collectOutput(proc, GH_STATUS_TIMEOUT_MS)
-        return parseGhCliScopes(lines.map((line) => line.line).join("\n"))
+        const { stdout, stderr } = yield* collectOutput(proc, GH_STATUS_TIMEOUT_MS)
+        return parseGhCliScopes([...stdout, ...stderr].join("\n"))
       }).pipe(Effect.scoped),
     )
 
