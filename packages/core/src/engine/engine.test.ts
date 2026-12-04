@@ -2428,6 +2428,27 @@ describe("Engine values", () => {
     )
   })
 
+  it("opens a runbook whose markdown prop nests deeper than any walk could go, with that prop as text only", async () => {
+    // Past where a walk that takes a stack frame a level runs out of stack, in every runtime.
+    const deep = `${"> ".repeat(60_000)}x`
+    await withEngine(
+      `<Note title="${deep}" description="Plain" />`,
+      {},
+      Effect.gen(function* () {
+        const { blocks } = yield* (yield* commandsFor(yield* open)).document
+        const note = blocks[0]?._tag === "Configured" ? blocks[0] : undefined
+        expect(note?.props).toEqual({ title: deep, description: "Plain" })
+        expect(note?.markdown).toEqual({
+          description: {
+            type: "root",
+            children: [{ type: "paragraph", children: [{ type: "text", value: "Plain" }] }],
+          },
+        })
+      }),
+    )
+    // Parsing 60,000 quotes takes about 1.5 s here and over 5 s on a busy CI runner.
+  }, 30_000)
+
   // The toy form's fields are its block's own, not a boilerplate parse, as
   // a block's hand-built form is: once loaded, the validator would skip
   // the rule, and the field would take any value.

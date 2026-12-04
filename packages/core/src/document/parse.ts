@@ -59,7 +59,6 @@ import {
   expressionValue,
   MAX_NESTING,
   type MdxNode,
-  nestedTooDeep,
   parseMdx,
   type PropValue,
   splitFrontMatter,
@@ -364,15 +363,14 @@ class Parse {
       return []
     }
 
-    // Before any walk that recurses: the refusals, the tree's conversion, and
-    // later the engine's encoding and the window's walk.
-    const tooDeep = nestedTooDeep(parsed.tree)
-    if (tooDeep !== undefined) {
+    // A tree too deep is refused before any walk that recurses: the
+    // refusals, the tree's conversion, the engine's encoding and the window's walk.
+    if ("tooDeep" in parsed) {
       this.stopped = this.invalid(
         this.error(
           "tooDeep",
           `Nested more than ${MAX_NESTING} levels deep. A runbook may nest its blocks, elements, quotes and lists, and the parts inside them, at most ${MAX_NESTING} levels deep.`,
-          spanOf(tooDeep),
+          spanOf(parsed.tooDeep),
           { expected: `at most ${MAX_NESTING} levels of nesting` },
         ),
       )
