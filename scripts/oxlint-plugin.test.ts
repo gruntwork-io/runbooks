@@ -518,6 +518,45 @@ describe("git-outside-owner", () => {
     )
   })
 
+  it("reports git as a shell command line, a Bun shell command, and git behind env", () => {
+    const found = lint({
+      "packages/app-main/src/shell.ts": [
+        'import * as cp from "node:child_process"',
+        'export const a = () => cp.exec("git status")',
+        "export const b = (ref: string) => cp.execSync(`git log -1 ${ref}`)",
+        'export const c = () => cp.execSync("env GIT_DIR=/x git status")',
+        "export const d = () => $`git status`",
+        "export const e = (args: string[]) => Bun.$`git ${args}`",
+        'export const f = () => cp.execFile("/usr/bin/env", ["git", "status"])',
+        'export const g = () => Bun.spawn(["env", "git", "status"])',
+        'export const h = (spawner: any) => spawner.spawn("env", ["-i", "HOME=/h", "git", "status"])',
+      ].join("\n"),
+    })
+    expect(brief(found)).toEqual(
+      [2, 3, 4, 5, 6, 7, 8, 9].map(
+        (line) => `git-outside-owner packages/app-main/src/shell.ts:${line}`,
+      ),
+    )
+  })
+
+  it("leaves other command lines, Bun shell commands and env commands alone", () => {
+    const found = lint({
+      "packages/app-main/src/shell.ts": [
+        'import * as cp from "node:child_process"',
+        'export const a = () => cp.exec("gitleaks detect")',
+        'export const b = () => cp.execSync("echo git status")',
+        "export const c = () => $`gh pr list`",
+        "export const d = (tool: string) => $`${tool} status`",
+        "export const e = () => Bun.$`gitk`",
+        'export const f = () => cp.execFile("/usr/bin/env", ["node", "git.js"])',
+        'export const g = () => Bun.spawn(["env", "GIT_DIR=/x", "node", "x.js"])',
+        'export const h = (say: any) => say("git status failed")',
+        "export const i = (say: any) => say`git status failed`",
+      ].join("\n"),
+    })
+    expect(brief(found)).toEqual([])
+  })
+
   it("leaves the owner, tests, other commands, git named as data, and files outside the packages alone", () => {
     const found = lint({
       [OWNER]: 'export const a = (spawner: any) => spawner.spawn("git", ["status"])\n',
