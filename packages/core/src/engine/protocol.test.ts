@@ -105,6 +105,9 @@ import {
   Settings,
   SettingsView,
   shownSession,
+  TrustChanges,
+  TrustSession,
+  TrustState,
   UnknownSequence,
   UnknownSession,
   type ViewDataView,
@@ -3501,5 +3504,78 @@ describe("a task's question, which it asks before its run", () => {
     expect(() =>
       Schema.decodeUnknownSync(json)({ ...approved, answer: { choice: "use" } }),
     ).toThrow(/at \["answer"\]\["does"\]/)
+  })
+})
+
+describe("a session's trust, which a person may keep until its runbook changes", () => {
+  const json = Schema.toCodecJson(TrustState)
+  const named = (count: number, more = 0) => ({
+    _tag: "Named",
+    files: Array.from({ length: count }, (_, n) => ({ path: `f${n}.sh`, change: "changed" })),
+    more,
+  })
+
+  it("says a trust is remembered only of a trusted session, and what changed only of an untrusted one", () => {
+    expectTypeOf<Extract<TrustState, { readonly trusted: false }>>().not.toHaveProperty(
+      "remembered",
+    )
+    expectTypeOf<Extract<TrustState, { readonly trusted: true }>>().not.toHaveProperty("changed")
+    const remembered = { trusted: true, hash, remembered: true }
+    const changed = {
+      trusted: false,
+      hash,
+      changed: {
+        _tag: "Named",
+        files: [
+          { path: "runbook.mdx", change: "changed" },
+          { path: "new.sh", change: "added" },
+          { path: "old.sh", change: "removed" },
+        ],
+        more: 2,
+      },
+    }
+    for (const state of [remembered, changed, { trusted: true, hash }, { trusted: false, hash }])
+      expect(
+        JSON.parse(
+          JSON.stringify(Schema.encodeSync(json)(Schema.decodeUnknownSync(json, STRICT)(state))),
+        ),
+      ).toEqual(state)
+    expect(() =>
+      Schema.decodeUnknownSync(TrustState, STRICT)({ trusted: false, hash, remembered: true }),
+    ).toThrow(/Expected no excess property/)
+    expect(() =>
+      Schema.decodeUnknownSync(TrustState, STRICT)({ ...changed, trusted: true }),
+    ).toThrow(/Expected no excess property/)
+    expect(() =>
+      Schema.decodeUnknownSync(TrustState)({ trusted: true, hash, remembered: false }),
+    ).toThrow()
+  })
+
+  it("names at most `maxTrustChanges` changed files, each added, changed or removed, and counts the rest", () => {
+    const decode = Schema.decodeUnknownSync(TrustChanges)
+    expect(decode(named(LIMITS.maxTrustChanges, 7))).toEqual<unknown>(
+      named(LIMITS.maxTrustChanges, 7),
+    )
+    expect(() => decode(named(LIMITS.maxTrustChanges + 1))).toThrow()
+    expect(() => decode(named(0, 3))).toThrow()
+    expect(() => decode(named(1, -1))).toThrow()
+    expect(() =>
+      decode({ _tag: "Named", files: [{ path: "a.sh", change: "renamed" }], more: 0 }),
+    ).toThrow()
+    expect(() =>
+      decode({ _tag: "Named", files: [{ path: "", change: "added" }], more: 0 }),
+    ).toThrow()
+    expect(decode({ _tag: "Unnamed" })).toEqual({ _tag: "Unnamed" })
+  })
+
+  it("trusts a runbook until it changes only when the person asks: `remember` is absent unless sent", () => {
+    const payload = Schema.Struct(TrustSession.payloadSchema.fields)
+    expect(Schema.decodeUnknownSync(payload, STRICT)({ session, hash })).toEqual({ session, hash })
+    expect(Schema.decodeUnknownSync(payload, STRICT)({ session, hash, remember: true })).toEqual({
+      session,
+      hash,
+      remember: true,
+    })
+    expect(() => Schema.decodeUnknownSync(payload)({ session, hash, remember: "yes" })).toThrow()
   })
 })

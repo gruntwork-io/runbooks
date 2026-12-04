@@ -917,6 +917,25 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("says, through each schema that gives a session's trust, whether it is remembered, and what changed since the person chose to trust it until it changed", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      for (const name of ["open_session", "get_session", "read_events"]) {
+        const schema = JSON.stringify(tools.find((tool) => tool.name === name)?.outputSchema)
+        for (const part of [
+          '"remembered"',
+          '"changed"',
+          '"Named"',
+          '"Unnamed"',
+          '"added"',
+          '"removed"',
+          '"more"',
+        ])
+          expect(`${name}: ${schema.includes(part)}`).toBe(`${name}: true`)
+      }
+    })
+  })
+
   it("marks each string of a block's view data in get_block and wait_for_block, and gives TooLarge once marks take it past the bound, where a window gets it as read", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const session = await person((client) => openTrusted(client, GAUGES))

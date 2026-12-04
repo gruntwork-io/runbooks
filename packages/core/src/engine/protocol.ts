@@ -385,6 +385,12 @@ export const LIMITS = {
    * go-getter source, as long as a launch folder may be.
    */
   maxRemoteSourceLength: 4096,
+  /**
+   * The files a session's trust names as changed since the person chose to
+   * trust its runbook until it changed (`TrustChanges`): the first, in the
+   * order it lists them. It counts the rest.
+   */
+  maxTrustChanges: 20,
 } as const
 
 /**
@@ -1747,19 +1753,73 @@ export const ShownView = Schema.Struct({
 )
 export type ShownView = typeof ShownView.Type
 
-export const TrustState = Schema.Struct({
-  trusted: Schema.Boolean,
-  /**
-   * The hash trust is, or would be, granted for: that of the document the
-   * session holds now (`DocumentView.hash`). A reload keeps the session's
-   * trust, granted now for the new hash, which `TrustChanged` carries.
-   * Only a hash a person trusted (`TrustSession`), or chose with
-   * `ReloadFiles` over a document they trusted or chose, is saved as
-   * trusted: opening the runbook again after the watcher reloaded it asks
-   * again, even once a block's files were taken since.
-   */
-  hash: ContentHash,
+/**
+ * A file of a runbook the person chose to trust until it changed, which
+ * changed since: by its path relative to the runbook's folder, the
+ * runbook itself by its file name.
+ */
+export const TrustChange = Schema.Struct({
+  path: RunbookPath,
+  /** Named by a block now and not then, changed, or named then and not now. */
+  change: Schema.Literals(["added", "changed", "removed"]),
 })
+export type TrustChange = typeof TrustChange.Type
+
+/** What changed in a runbook since the person chose to trust it until it changed. */
+export const TrustChanges = Schema.Union([
+  /**
+   * `files`, the runbook first if it changed, then the files its blocks
+   * name in path order, at most `LIMITS.maxTrustChanges`; `more` counts
+   * the rest.
+   */
+  Schema.TaggedStruct("Named", {
+    files: Schema.NonEmptyArray(TrustChange).check(Schema.isMaxLength(LIMITS.maxTrustChanges)),
+    more: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  }),
+  /**
+   * The runbook's hash changed and no file's did, as when another version
+   * of Runbooks hashed it: Runbooks can't say which file changed.
+   */
+  Schema.TaggedStruct("Unnamed", {}),
+])
+export type TrustChanges = typeof TrustChanges.Type
+
+/**
+ * `hash` is the one trust is, or would be, granted for: that of the
+ * document the session holds now (`DocumentView.hash`). A reload keeps the
+ * session's trust, granted now for the new hash, which `TrustChanged`
+ * carries. Only a hash a person trusted (`TrustSession`), or chose with
+ * `ReloadFiles` over a document they trusted or chose, is saved as
+ * trusted: opening the runbook again after the watcher reloaded it asks
+ * again, even once a block's files were taken since.
+ *
+ * A person may also trust a runbook until it changes (`TrustSession`'s
+ * `remember`): Runbooks remembers its path and hash, and a session that
+ * opens on that path holding that hash is trusted at once, a new one or
+ * one an agent opens too.
+ */
+export const TrustState = Schema.Union([
+  Schema.Struct({
+    trusted: Schema.Literal(true),
+    hash: ContentHash,
+    /**
+     * Present when the person chose to trust the runbook, as the session
+     * holds it, until it changes: the session opened trusted for that
+     * choice, or the person trusted it with `remember`.
+     */
+    remembered: Schema.optionalKey(Schema.Literal(true)),
+  }),
+  Schema.Struct({
+    trusted: Schema.Literal(false),
+    hash: ContentHash,
+    /**
+     * Present when the person chose to trust this runbook until it
+     * changed, and it has: what changed since, which the person reads
+     * before they trust it again.
+     */
+    changed: Schema.optionalKey(TrustChanges),
+  }),
+])
 export type TrustState = typeof TrustState.Type
 
 export const SessionSummary = Schema.Struct({
@@ -3042,9 +3102,16 @@ export class GetDocument extends Rpc.make("GetDocument", {
   error: SessionError,
 }) {}
 
-/** Person only. `hash` is the one the person was shown: the `DocumentView.hash` of what the window draws. */
+/**
+ * Person only. `hash` is the one the person was shown: the `DocumentView.hash`
+ * of what the window draws. With `remember`, Runbooks also trusts the
+ * runbook until it changes: each session that opens on its path while it
+ * holds `hash` is trusted at once (`TrustState`'s `remembered`). Without
+ * it, only this session is trusted. A database that refuses to remember
+ * leaves the session trusted, its trust not `remembered`.
+ */
 export class TrustSession extends Rpc.make("TrustSession", {
-  payload: { ...session, hash: ContentHash },
+  payload: { ...session, hash: ContentHash, remember: Schema.optionalKey(Schema.Boolean) },
   success: TrustResult,
   error: Schema.Union([UnknownSession, Forbidden]),
 }) {}

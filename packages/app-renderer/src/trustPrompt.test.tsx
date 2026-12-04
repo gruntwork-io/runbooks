@@ -315,8 +315,8 @@ describe("the trust prompt", () => {
     const shown = page([COMMAND], {
       trusting: {
         changed: {
-          shown: Schema.decodeSync(TrustState.fields.hash)(HASH),
-          hash: Schema.decodeSync(TrustState.fields.hash)(`sha256:${"2".repeat(64)}`),
+          shown: Schema.decodeSync(DocumentView.fields.hash)(HASH),
+          hash: Schema.decodeSync(DocumentView.fields.hash)(`sha256:${"2".repeat(64)}`),
           blocks: [placed({ tag: "Upload", id: "upload", effects: ["push"] })],
         },
       },
@@ -331,8 +331,8 @@ describe("the trust prompt", () => {
     const shown = page([COMMAND], {
       trusting: {
         changed: {
-          shown: Schema.decodeSync(TrustState.fields.hash)(`sha256:${"1".repeat(64)}`),
-          hash: Schema.decodeSync(TrustState.fields.hash)(`sha256:${"2".repeat(64)}`),
+          shown: Schema.decodeSync(DocumentView.fields.hash)(`sha256:${"1".repeat(64)}`),
+          hash: Schema.decodeSync(DocumentView.fields.hash)(`sha256:${"2".repeat(64)}`),
           blocks: [placed({ tag: "Upload", id: "upload", effects: ["push"] })],
         },
       },
