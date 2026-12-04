@@ -24,6 +24,7 @@ import type { Rpc } from "effect/rpc"
 import {
   type BlockId,
   type Notice,
+  type Question,
   type RunbookPath,
   type TaskError,
   type TaskEvent,
@@ -539,9 +540,17 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             > = block.checkResumed?.(props, resumed) ?? Effect.succeedNone
             return Effect.provideContext(check, services)
           },
+          ask: (block, props, input) => {
+            // As `start`'s run: the block is one of `registry`'s.
+            const asked: Effect.Effect<
+              Option.Option<Question>,
+              never,
+              ServicesOf<R>
+            > = block.question?.ask(props, input) ?? Effect.succeedNone
+            return Effect.provideContext(asked, services)
+          },
           resolve: (at, named, repository) =>
             resolvePaths(at, named, repository).pipe(Effect.provideContext(fileSystem)),
-          exists: (at) => files.exists(at),
           makeRunFiles: Effect.provideContext(makeRunFiles, fileSystem),
           readRunFiles: (written) => Effect.provideContext(readRunFiles(written), fileSystem),
           copyGenerated: (from, to) => Effect.provideContext(copyGenerated(from, to), fileSystem),
@@ -1398,23 +1407,14 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             session,
             block,
             nextRunVersion,
-            existingFolder,
+            answer,
           }) {
             const { origin } = yield* Caller
-            return yield* (yield* lookup(session)).runBlock(
-              block,
-              origin,
-              nextRunVersion,
-              existingFolder,
-            )
+            return yield* (yield* lookup(session)).runBlock(block, origin, nextRunVersion, answer)
           }),
 
-          cancelBlock: Effect.fn("Engine.cancelBlock")(function* ({
-            session,
-            block,
-            existingFolder,
-          }) {
-            return yield* (yield* lookup(session)).cancelBlock(block, existingFolder)
+          cancelBlock: Effect.fn("Engine.cancelBlock")(function* ({ session, block, subject }) {
+            return yield* (yield* lookup(session)).cancelBlock(block, subject)
           }),
 
           resetBlock: Effect.fn("Engine.resetBlock")(function* ({ session, block }) {
