@@ -13,7 +13,7 @@ import * as http from "node:http"
 import type { AddressInfo } from "node:net"
 import * as os from "node:os"
 import * as path from "node:path"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Result } from "effect"
 import { gitSpawnEnvIn } from "@runbooks/core/domain/git/env"
 import { GitClient, type GitClientShape } from "@runbooks/core/services/GitClient"
 import { ProcessSpawner, type SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
@@ -302,27 +302,63 @@ describe("a checkout's own git config and hooks (real git)", () => {
 
   // git enters a populated gitlink whether or not
   // .gitmodules names it, so its own config is read as a submodule's is.
-  it("runs no filter the config of a populated gitlink .gitmodules does not name names", async () => {
-    const stray = path.join(repo, "stray")
-    strayGitlink(stray, "stray")
-    plain(stray, ["config", "filter.stray.clean", marker("stray-filter", "cat")])
-    fs.writeFileSync(path.join(stray, "f.txt"), "two\n")
+  // Its path is the repository's to choose, line breaks and all.
+  it.each([
+    ["a plain name", "stray"],
+    ["a line feed", "stray\nlf"],
+    ["a carriage return", "stray\rcr"],
+    ["a carriage return and a line feed", "stray\r\ncrlf"],
+  ])(
+    "runs no filter the config of a populated gitlink .gitmodules does not name names, at %s",
+    async (_at, at) => {
+      const stray = path.join(repo, at)
+      strayGitlink(stray, "stray")
+      plain(stray, ["config", "filter.stray.clean", marker("stray-filter", "cat")])
+      fs.writeFileSync(path.join(stray, "f.txt"), "two\n")
 
-    plain(repo, ["status", "--porcelain"])
-    expect(fs.readdirSync(marks)).toEqual(["stray-filter"])
-    clearMarks()
+      plain(repo, ["status", "--porcelain"])
+      expect(fs.readdirSync(marks)).toEqual(["stray-filter"])
+      clearMarks()
 
-    for (const op of [
-      (git: GitClientShape) => git.status(repo),
-      (git: GitClientShape) => git.diff(repo),
-      (git: GitClientShape) => git.stageAll(repo),
-    ]) {
-      expect(await run(op)).toMatchObject({
-        _tag: "Failure",
-        failure: { stderr: expect.stringContaining("clean filter 'stray' failed") },
-      })
-    }
-    expect(fs.readdirSync(marks)).toEqual([])
+      for (const op of [
+        (git: GitClientShape) => git.status(repo),
+        (git: GitClientShape) => git.diff(repo),
+        (git: GitClientShape) => git.stageAll(repo),
+      ]) {
+        expect(await run(op)).toMatchObject({
+          _tag: "Failure",
+          failure: { stderr: expect.stringContaining("clean filter 'stray' failed") },
+        })
+      }
+      expect(fs.readdirSync(marks)).toEqual([])
+    },
+  )
+
+  // A path that isn't UTF-8 has no exact name in a string, so Runbooks
+  // can't look in the folder git would enter for it.
+  it("runs no git where the index lists a gitlink whose path isn't UTF-8, and names it as git prints it", async () => {
+    const commit = plain(repo, ["rev-parse", "HEAD"]).trim()
+    execFileSync("git", ["update-index", "--index-info"], {
+      cwd: repo,
+      env: process.env,
+      input: Buffer.concat([
+        Buffer.from(`160000 ${commit} 0\tstray`),
+        Buffer.from([0xff]),
+        Buffer.from("name\n"),
+      ]),
+    })
+    // The failure alone: an environment, on success, holds the test process's.
+    const failureOf = (result: Result.Result<unknown, unknown>) =>
+      Result.isFailure(result) ? result.failure : "succeeded"
+    const unreadable = { _tag: "GitError", stderr: expect.stringContaining("stray\\377name") }
+    const env = await Effect.runPromise(
+      gitSpawnEnvIn(repo, process.env).pipe(
+        Effect.provide(Layer.merge(ChildProcessSpawnerLive, NodeFileSystemLive)),
+        Effect.result,
+      ),
+    )
+    expect(failureOf(env)).toMatchObject(unreadable)
+    expect(failureOf(await run((git) => git.status(repo)))).toMatchObject(unreadable)
   })
 
   // A fresh clone of a repository that
