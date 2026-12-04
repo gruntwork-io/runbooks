@@ -389,16 +389,16 @@ describe("a template's render, in a worker thread of its own", () => {
   )
 
   it("stops a render when a newer one starts in its place, as the engine's previews do", async () => {
-    const [during, running, olderExit, newer] = await shared.runPromise(
+    const [during, olderWorkers, olderExit, newer] = await shared.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const renders = yield* FiberMap.make<number>()
           const older = yield* FiberMap.run(renders, 0, renderWith(ENDLESS))
           const cpu = yield* Effect.promise(() => busy(500))
           // The worker the older render runs in: every other runtime's has ended.
-          const running = workers.filter((worker) => !worker.ended)
+          const unended = workers.filter((worker) => !worker.ended)
           const latest = yield* FiberMap.run(renders, 0, renderWith("{{ .a }}", { a: "newer" }))
-          return [cpu, running, yield* Fiber.await(older), yield* Fiber.join(latest)] as const
+          return [cpu, unended, yield* Fiber.await(older), yield* Fiber.join(latest)] as const
         }),
       ),
     )
@@ -406,8 +406,8 @@ describe("a template's render, in a worker thread of its own", () => {
     expect(Exit.isFailure(olderExit) && Cause.hasInterruptsOnly(olderExit.cause)).toBe(true)
     expect(newer).toBe("newer")
     // The older render no longer runs anywhere: its worker thread ended.
-    expect(running).toHaveLength(1)
-    expect(await endsWithin(running[0], 1_000)).toBe(true)
+    expect(olderWorkers).toHaveLength(1)
+    expect(await endsWithin(olderWorkers[0], 1_000)).toBe(true)
   }, 20_000)
 
   it("does not use again a worker whose memory grew past its bound, and uses one that did not", async () => {
