@@ -393,9 +393,10 @@ describe("gitSpawnEnvIn", () => {
 
     it("fails with a GitError where git enters a gitlink whose config or index it can't read", async () => {
       for (const sub of [{ configExit: 128 }, { indexExit: 128 }]) {
-        expect(
-          (await envIn({ "/repo": { gitlinks: ["sub"] }, "/repo/sub": sub })).failure,
-        ).toMatchObject({ _tag: "GitError", exitCode: 128 })
+        const { failure } = await envIn({ "/repo": { gitlinks: ["sub"] }, "/repo/sub": sub })
+        expect(failure).toMatchObject({ _tag: "GitError", exitCode: 128 })
+        // git failed: Runbooks didn't stop it.
+        expect(failure).not.toHaveProperty("stoppedByRunbooks")
       }
     })
 
@@ -426,6 +427,7 @@ describe("gitSpawnEnvIn", () => {
       expect(past.failure).toMatchObject({
         _tag: "GitError",
         stderr: expect.stringContaining(`at most ${MAX_GITLINKS} gitlinks`),
+        stoppedByRunbooks: true,
       })
     })
 
@@ -485,6 +487,7 @@ describe("gitSpawnEnvIn", () => {
       expect((await envIn(chain(MAX_GITLINK_DEPTH + 1))).failure).toMatchObject({
         _tag: "GitError",
         stderr: expect.stringContaining(`at most ${MAX_GITLINK_DEPTH} deep`),
+        stoppedByRunbooks: true,
       })
     })
   })
@@ -539,8 +542,10 @@ describe("gitSpawnEnvIn", () => {
         Result.fail(
           new GitError({
             command: "git config --list",
-            stderr: "Runbooks stopped git config --list: it printed more than 4,194,304 characters",
+            stderr:
+              "Runbooks stopped git config --list: it printed more than 4,194,304 characters.",
             exitCode: 1,
+            stoppedByRunbooks: true,
           }),
         ),
       )
@@ -680,7 +685,7 @@ describe("gitSpawnEnvIn", () => {
       )
       expect(await readIndexes({ "/repo": longGitlink(MAX_WHOLE_LINE_CHARS + 1) })).toEqual({
         failure:
-          "Runbooks stopped git ls-files: it listed a gitlink of more than 65,536 characters",
+          "Runbooks stopped git ls-files: it listed a gitlink of more than 65,536 characters.",
         asked: [],
       })
     })
@@ -726,6 +731,7 @@ describe("gitSpawnEnvIn", () => {
             command: "git ls-files",
             stderr: "git ls-files did not finish within 5 seconds.",
             exitCode: 1,
+            stoppedByRunbooks: true,
           }),
         ),
       )

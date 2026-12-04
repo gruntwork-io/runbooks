@@ -889,6 +889,9 @@ const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
       Effect.mapError((error) => {
         if (error._tag === "SpawnError")
           return failed(`Runbooks can't run git in ${written}: git could not start there.`)
+        // Runbooks' own sentence, its paths marked: git didn't fail.
+        if (error.stoppedByRunbooks)
+          return failed(`Runbooks can't run git in ${written}: ${error.stderr}`)
         // The checkout's config and index, in git's words, are the checkout's text.
         const said = quoted(
           error.stderr

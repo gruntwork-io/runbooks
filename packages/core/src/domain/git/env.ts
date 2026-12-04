@@ -443,14 +443,17 @@ const gitlinkPath = (printed: string): Result.Result<string, Unreadable> => {
 /** How much of a path a failure names: a checkout's or a gitlink's fits, a longer one is cut. */
 const NAMED_PATH_CHARS = 200
 
+/** A GitError for where gitSpawnEnvIn stops `command` on its own, saying why in `stderr`. */
+const stopped = (command: string, stderr: string) =>
+  new GitError({ command, stderr, exitCode: 1, stoppedByRunbooks: true })
+
 /** A GitError for where gitSpawnEnvIn stops reading gitlinks: past a bound, or at a path it can't read. */
-const stoppedReading = (stderr: string) =>
-  new GitError({ command: "git ls-files", stderr, exitCode: 1 })
+const stoppedReading = (stderr: string) => stopped("git ls-files", stderr)
 
 /** The failure past MAX_GITLINKS gitlinks under the work tree, or in `folder` alone. */
 const pastMaxGitlinks = (folder: string) =>
   stoppedReading(
-    `Runbooks reads the config of at most ${MAX_GITLINKS} gitlinks in a work tree, nested ones included, and ${folder} holds more.`,
+    `Runbooks reads the config of at most ${MAX_GITLINKS} gitlinks in a work tree, nested ones included, and ${namedWord(folder, NAMED_PATH_CHARS)} holds more.`,
   )
 
 /**
@@ -552,21 +555,14 @@ const withGit = <A>(
     Effect.scoped,
     Effect.catchTag("TimeoutError", () =>
       Effect.fail(
-        new GitError({
+        stopped(
           command,
-          stderr: `${command} did not finish within ${CONFIG_READ_TIMEOUT_MS / 1000} seconds.`,
-          exitCode: 1,
-        }),
+          `${command} did not finish within ${CONFIG_READ_TIMEOUT_MS / 1000} seconds.`,
+        ),
       ),
     ),
     Effect.catchTag("OutputTooLarge", (error) =>
-      Effect.fail(
-        new GitError({
-          command,
-          stderr: `Runbooks stopped ${command}: ${error.message}`,
-          exitCode: 1,
-        }),
-      ),
+      Effect.fail(stopped(command, `Runbooks stopped ${command}: ${error.message}.`)),
     ),
   )
 
@@ -694,7 +690,7 @@ const readGitlink = (
     const folder = inFolder(parent, gitlink)
     if (depth > MAX_GITLINK_DEPTH)
       return yield* stoppedReading(
-        `Runbooks follows gitlinks at most ${MAX_GITLINK_DEPTH} deep, and ${folder} is deeper.`,
+        `Runbooks follows gitlinks at most ${MAX_GITLINK_DEPTH} deep, and ${namedWord(folder, NAMED_PATH_CHARS)} is deeper.`,
       )
     const config = yield* readConfig(inherited, folder)
     return { folder, config, gitlinks: yield* listGitlinks(inherited, folder) }
