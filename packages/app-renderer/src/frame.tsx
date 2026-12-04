@@ -1404,7 +1404,12 @@ function ExistingFolderQuestion({
 /** Today's mask for a sensitive value: of a fixed length, so it doesn't tell the value's. */
 const SENSITIVE_MASK = "••••••••"
 
-/** How many characters of a value the table shows, as today's: the whole of it on hover. */
+/**
+ * Today's table cut a value at 100 characters, the whole of it on hover: a
+ * value longer than that has its whole on hover here too, and app.css cuts
+ * it to three lines, about as long, so its text stays whole for a find or a
+ * copy of the page.
+ */
 const SHOWN_CHARS = 100
 
 /** How long a copy button shows its check mark, as today's. */
@@ -1428,8 +1433,8 @@ function copiedValue(output: OutputView): string {
  * The outputs the block gives the blocks that read it, by name, as today's
  * View Outputs (ViewOutputs.tsx) draws them: a bar with their count that
  * folds them, open from the start, as today's Command's are once a run
- * gave some, and Copy JSON beside it. Each value is text, cut to 100
- * characters with the whole of it on hover, with its own copy button, or
+ * gave some, and Copy JSON beside it. Each value is text, cut to three
+ * lines with a long one's whole on hover, with its own copy button, or
  * a mask for a hidden one, whose value the window never gets. A task's
  * latest done run's, also once a rerun after it was cancelled
  * (`BlockView.keptOutputs`).
@@ -1532,11 +1537,12 @@ function OutputValue({
       const Icon = copied ? Check : Copy
       return (
         <dd>
-          {value.length > SHOWN_CHARS ? (
-            <span title={value}>{`${value.slice(0, SHOWN_CHARS)}...`}</span>
-          ) : (
-            value
-          )}
+          <span
+            className="block-output-value"
+            title={value.length > SHOWN_CHARS ? value : undefined}
+          >
+            {value}
+          </span>
           <button
             type="button"
             className="block-output-copy"

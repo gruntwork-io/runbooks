@@ -622,6 +622,10 @@
   .block-output-copy {
     @apply float-right ml-2 cursor-pointer p-1 text-muted-foreground hover:text-foreground;
   }
+  /* A value is cut to three lines, about today's 100 characters: its title has the whole of it. */
+  .block-output-value {
+    @apply line-clamp-3;
+  }
   .block .block-outputs dt,
   .block .block-outputs dd {
     @apply m-0 border-b border-border px-2 py-1.5;

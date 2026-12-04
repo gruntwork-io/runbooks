@@ -2156,8 +2156,8 @@ describe("a task's default view", () => {
     })
     // Each value as text, escaped, then its copy button; a hidden one masked.
     for (const part of [
-      '<dl class="block-outputs" aria-label="Outputs"><dt>region</dt><dd>us-east-1<button',
-      "<dt>banner</dt><dd>&lt;b&gt;bold&lt;/b&gt;<button",
+      '<dl class="block-outputs" aria-label="Outputs"><dt>region</dt><dd><span class="block-output-value">us-east-1</span><button',
+      '<dt>banner</dt><dd><span class="block-output-value">&lt;b&gt;bold&lt;/b&gt;</span><button',
       '<dt>token</dt><dd class="block-output-hidden" title="Sensitive value hidden"><span aria-hidden="true">••••••••</span><span class="sr-only">Sensitive value hidden</span></dd></dl>',
     ])
       expect(markup).toContain(part)
@@ -2193,9 +2193,10 @@ describe("a task's default view", () => {
     // Open from the start, as today's are once a run gave some.
     expect(bar.getAttribute("aria-expanded")).toBe("true")
     const outputs = document.querySelector<HTMLElement>('[aria-label="Outputs"]')
-    // A long value is cut to today's 100 characters, the whole of it on hover.
+    // A long value has the whole of it on hover; its text stays whole, which the stylesheet cuts.
     const long = screen.getByTitle("x".repeat(120))
-    expect(long.textContent).toBe(`${"x".repeat(100)}...`)
+    expect([long.className, long.textContent]).toEqual(["block-output-value", "x".repeat(120)])
+    expect(screen.getByText("us-east-1").title).toBe("")
     // A copy button for each value the window has: none for the hidden one.
     expect(
       screen.getAllByRole("button", { name: /^Copy value of / }).map((b) => b.ariaLabel),
