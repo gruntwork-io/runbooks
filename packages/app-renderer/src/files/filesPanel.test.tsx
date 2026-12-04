@@ -1140,6 +1140,20 @@ describe("scrolling down past the generated files' marks", () => {
     expect(reviews()).toHaveLength(2)
   })
 
+  it("reviews no file whose card the person folded, as it shows no change", async () => {
+    const { reviews, scrollTo } = await laidOut({
+      "generated-file-README.md": 300,
+      "generated-file-config/app.yaml:4": 700,
+    })
+    const readme = screen.getByTestId("code-file-README.md")
+    await userEvent.click(within(readme).getByRole("button", { name: "README.md" }))
+    expect(readme.querySelector("pre")).toBeNull()
+    await scrollTo(350)
+    expect(reviews()).toEqual([])
+    await scrollTo(750)
+    expect(reviews()).toEqual([[{ path: "config/app.yaml", hash: hashOf("b") }]])
+  })
+
   it("reviews none on a scroll up, nor a file already past", async () => {
     const { reviews, scrollTo } = await laidOut({
       "generated-file-README.md": 300,
