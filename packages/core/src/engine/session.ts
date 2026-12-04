@@ -666,6 +666,30 @@ interface FieldRenders {
 }
 
 /**
+ * A block's preview (`ShownView.preview`): what it shows now, and the
+ * render it last asked for, if it asks for one, by its request as a key,
+ * and whether that render ended and shows: a render that ends for another
+ * is stale, and dropped.
+ */
+interface BlockPreview {
+  readonly shown: PreviewView
+  readonly asked:
+    | { readonly key: string; readonly request: PreviewRequest; readonly ended: boolean }
+    | undefined
+}
+
+/**
+ * A form's folders: the listing it asks for now, by its request as a key
+ * (a listing that comes back for another is stale, and dropped), and what
+ * was last listed (`BlockView.folders`).
+ */
+interface BlockFolders {
+  readonly key: string
+  readonly request: FolderRequest
+  readonly listed: FolderView | undefined
+}
+
+/**
  * What the session holds of one block of its document, at the block's
  * place (`records`). A reload makes every block's record anew
  * (`reloadedRecord`), which says what becomes of each thing a record holds.
@@ -702,6 +726,18 @@ interface BlockRecord {
   fieldsLogged: ReadonlyArray<FieldView> | undefined
   /** Its `filesOnDisk`, while it has one. */
   onDisk: FilesOnDisk | undefined
+  preview: BlockPreview | undefined
+  /** When its latest render started, in milliseconds: the next starts `previewEveryMillis` after. */
+  previewStarted: number | undefined
+  folders: BlockFolders | undefined
+  /** What it shows, as last logged. */
+  shownLogged: ShownView | undefined
+  /** Its next run as last drafted: its version, and what it was drafted from. */
+  nextRun: Versioned | undefined
+  /** The scripts its next run shows (`nextRunScriptsOf`), once read: none for a task that runs none. */
+  nextRunScripts: { readonly scripts: NextRunScripts | undefined } | undefined
+  /** The places whose values or outputs its next run reads (`readPlacesOf`), once read. */
+  readPlaces: ReadonlySet<number> | undefined
 }
 
 /**
@@ -712,18 +748,30 @@ interface BlockRecord {
  */
 type Before =
   | { readonly _tag: "New" }
-  | { readonly _tag: "Kept" | "StartsOver"; readonly record: BlockRecord }
+  | {
+      readonly _tag: "Kept" | "StartsOver"
+      readonly record: BlockRecord
+      /** Whether the block is at the place it had. */
+      readonly stays: boolean
+    }
 
 /**
  * The record of a block of a reloaded document, from what it held before
  * (`before`) and its form as the new document makes it (`fresh`); of a
- * block of a document just opened, from nothing. A block the reload keeps
- * keeps what it did: its run, its form and its Submit, what is gone of
- * it, and its fields' renders. One that starts over has done nothing, and
- * its form keeps the values of the fields it still has, unreviewed, as a
- * resumed session's form does. What the session last logged of a block
- * follows its id, kept or not, so the changes the next step derives
- * compare against it.
+ * block of a document just opened, from nothing.
+ *
+ * A block the reload keeps keeps what it did: its run, its form and its
+ * Submit, what is gone of it, and its fields' renders. One that starts
+ * over has done nothing, and its form keeps the values of the fields it
+ * still has, unreviewed, as a resumed session's form does.
+ *
+ * What the session last logged of a block, and its preview, follow its id,
+ * kept or not, so the changes the next step derives compare against them.
+ * A render its preview asked for that has not ended was asked for its
+ * place: it goes unless the block stays there, and the block asks again.
+ *
+ * What the session read of the document for a block (its folders' listing,
+ * what it shows, its next run) is read again: every place is new.
  */
 const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord => {
   const kept = before._tag === "Kept" ? before.record : undefined
@@ -748,6 +796,22 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
     actionsLogged: had?.actionsLogged,
     fieldsLogged: had?.fieldsLogged,
     onDisk: had?.onDisk,
+    preview:
+      had?.preview === undefined
+        ? undefined
+        : {
+            shown: had.preview.shown,
+            asked:
+              before._tag !== "New" && (before.stays || had.preview.asked?.ended === true)
+                ? had.preview.asked
+                : undefined,
+          },
+    previewStarted: had?.previewStarted,
+    folders: undefined,
+    shownLogged: undefined,
+    nextRun: undefined,
+    nextRunScripts: undefined,
+    readPlaces: undefined,
   }
 }
 
@@ -2037,26 +2101,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * `reloadFiles` takes, never read again.
    */
   const disk = new Map<RunbookPath, FileFact>()
-  /** Each form's folders, by block index, as last listed (`BlockView.folders`). */
-  const folderViews = new Map<number, FolderView>()
-  /**
-   * The listing each form asks for now, by block index, with its request
-   * as a key: a listing that comes back for another is stale, and dropped.
-   */
-  const foldersAsked = new Map<number, { readonly key: string; readonly request: FolderRequest }>()
-  /** Each block's preview as it shows now (`ShownView.preview`), by block index. */
-  const previews = new Map<number, PreviewView>()
-  /**
-   * What each block's preview last asked to render, by block index, with its
-   * request as a key, and whether that render ended and shows: a render that
-   * ends for another is stale, and dropped.
-   */
-  const previewAsked = new Map<
-    number,
-    { readonly key: string; readonly request: PreviewRequest; readonly ended: boolean }
-  >()
-  /** When each block's latest render started, in milliseconds: the next starts `previewEveryMillis` after. */
-  const previewStarts = new Map<number, number>()
   /** Why the session holds back the runbook on disk, refused or unread, until a reload takes one. */
   let refused: Exclude<ReloadHeld, { readonly _tag: "Running" }> | undefined
   /** A reload that waits for the blocks running to end: the session takes it once none runs. */
@@ -3087,7 +3131,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const shows = showingOf(node)
     const values = viewValuesFor(node)
     const hidden = mayHide(node) ? hiddenAt(node.index) : undefined
-    const preview = previews.get(node.index)
+    const preview = records.get(node.index)?.preview?.shown
     const nextRun = nextRunOf(node)
     const reads =
       (title !== undefined && holdsReference(title)) ||
@@ -3225,12 +3269,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       return [{ _tag: "FieldsChanged", block: slot.id, fields }]
     })
 
-  /** Each task's next run as last drafted, by its place: its version, and what it was drafted from. */
-  const nextRuns = new Map<number, Versioned>()
-  /** Each task's scripts as its next run shows them, by its place: undefined for one that runs none. */
-  const nextRunScriptsAt = new Map<number, NextRunScripts | undefined>()
-  /** The places whose values or outputs each task's next run reads (`readPlacesOf`), by its place. */
-  const readPlaces = new Map<number, ReadonlySet<number>>()
   /**
    * The places a step moved before its shown views were derived
    * (`shownChanges`): a form a SetValues was sent to, and a block whose
@@ -3269,7 +3307,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * moves its outputs.
    */
   const readPlacesOf = (index: number): ReadonlySet<number> => {
-    const known = readPlaces.get(index)
+    const known = records.get(index)?.readPlaces
     if (known !== undefined) return known
     const read = new Set([index])
     const follow = [index]
@@ -3286,19 +3324,20 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           follow.push(place)
         }
     }
-    readPlaces.set(index, read)
+    recordAt(index).readPlaces = read
     return read
   }
 
   /** The scripts the task in `slot` runs, as its next run shows them (`nextRunScriptsOf`). */
   const scriptsOf = (slot: Slot): NextRunScripts | undefined => {
-    if (!nextRunScriptsAt.has(slot.index)) {
+    const blockRecord = recordAt(slot.index)
+    if (blockRecord.nextRunScripts === undefined) {
       const [first, ...rest] = Option.isSome(slot.runnable)
         ? nextRunScriptsOf(slot.runnable.value.node, texts.get(slot.index) ?? NO_FILES)
         : []
-      nextRunScriptsAt.set(slot.index, first === undefined ? undefined : [first, ...rest])
+      blockRecord.nextRunScripts = { scripts: first === undefined ? undefined : [first, ...rest] }
     }
-    return nextRunScriptsAt.get(slot.index)
+    return blockRecord.nextRunScripts.scripts
   }
 
   /** Whether the block in `target` declares its output `key` sensitive: a form's, when its field is. */
@@ -3384,17 +3423,18 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   const nextRunOf = (node: BlockNode): NextRun | undefined => {
     const draft = nextRunDraftOf(node)
+    const blockRecord = recordAt(node.index)
     if (draft === undefined) {
-      nextRuns.delete(node.index)
+      blockRecord.nextRun = undefined
       return undefined
     }
     const read = readPlacesOf(node.index)
     const next = versioned(
-      nextRuns.get(node.index),
+      blockRecord.nextRun,
       draft,
       Array.from(movedPlaces).some((place) => read.has(place)),
     )
-    nextRuns.set(node.index, next)
+    blockRecord.nextRun = next
     return { version: next.version, ...draft.view }
   }
 
@@ -3404,12 +3444,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * every version for a block that has none.
    */
   const nextRunChanged = (slot: Slot, version: NextRunVersion | undefined): Refusal | undefined =>
-    version === undefined || nextRuns.get(slot.index)?.version === version
+    version === undefined || records.get(slot.index)?.nextRun?.version === version
       ? undefined
       : { _tag: "NextRunChanged" }
-
-  /** What each block that has one shows, as the session last logged it, by its place. */
-  const shownLogged = new Map<number, ShownView>()
 
   /**
    * A `ShownChanged` for each block whose filled text changed since it was
@@ -3418,9 +3455,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const shownChanges = (): ReadonlyArray<EngineEvent> => {
     const changes = document.blocks.flatMap((node): ReadonlyArray<EngineEvent> => {
       const shown = shownOf(node)
-      const before = shownLogged.get(node.index)
+      const blockRecord = recordAt(node.index)
+      const before = blockRecord.shownLogged
       if (shown === undefined || (before !== undefined && sameShown(before, shown))) return []
-      shownLogged.set(node.index, shown)
+      blockRecord.shownLogged = shown
       return [{ _tag: "ShownChanged", shown }]
     })
     movedPlaces.clear()
@@ -3749,20 +3787,24 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const asking = slots.flatMap((slot) => {
       const request = folderRequestOf(slot)
       const key = request === undefined ? undefined : JSON.stringify(request)
-      if (key === foldersAsked.get(slot.index)?.key) return []
+      const blockRecord = recordAt(slot.index)
+      const asked = blockRecord.folders
+      if (key === asked?.key) return []
       if (key === undefined || request === undefined) {
-        foldersAsked.delete(slot.index)
-        if (folderViews.delete(slot.index)) emit({ _tag: "FoldersChanged", block: slot.id })
+        blockRecord.folders = undefined
+        if (asked?.listed !== undefined) emit({ _tag: "FoldersChanged", block: slot.id })
         return []
       }
-      foldersAsked.set(slot.index, { key, request })
+      blockRecord.folders = { key, request, listed: asked?.listed }
       return [slot.index]
     })
     // Once the session is closing, its scope's close ends every listing, and
     // a closed FiberMap cannot be iterated: its iterator throws.
     const unasked = closing()
       ? []
-      : Array.from(listings, ([index]) => index).filter((index) => !foldersAsked.has(index))
+      : Array.from(listings, ([index]) => index).filter(
+          (index) => records.get(index)?.folders === undefined,
+        )
     return [...asking, ...unasked]
   }
 
@@ -3775,15 +3817,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   const listFoldersFor = (index: number): Effect.Effect<void> =>
     Effect.suspend(() => {
-      const asked = foldersAsked.get(index)
+      const asked = records.get(index)?.folders
       if (asked === undefined || trust._tag === "Untrusted") return Effect.void
       return Effect.flatMap(trust.runner.listFolders(asked.request), ([first, ...rest]) =>
         update((emit) => {
           const slot = slotAt.get(index)
           if (first === undefined || slot === undefined) return
-          if (foldersAsked.get(index)?.key !== asked.key) return
+          const blockRecord = records.get(index)
+          const now = blockRecord?.folders
+          if (blockRecord === undefined || now === undefined || now.key !== asked.key) return
           const folders: FolderView = { path: asked.request.path, levels: [first, ...rest] }
-          folderViews.set(index, folders)
+          blockRecord.folders = { ...now, listed: folders }
           emit({ _tag: "FoldersChanged", block: slot.id })
         }),
       )
@@ -3895,7 +3939,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     }
   }
 
-  /** What `previewAsked` keys a preview's request by. */
+  /** What `BlockPreview.asked` keys a preview's request by. */
   const previewKeyOf = (request: PreviewRequest): string => JSON.stringify(request)
 
   /**
@@ -3906,32 +3950,32 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * keeps what it shows until its render ends, unless it shows none yet.
    */
   const previewsToRender = (): ReadonlyArray<number> => {
-    for (const index of previews.keys())
-      if (index >= document.blocks.length) {
-        previews.delete(index)
-        previewAsked.delete(index)
-      }
     const asking = document.blocks.flatMap((node) => {
       const now = previewOf(node)
+      const blockRecord = recordAt(node.index)
       if (now === undefined || now._tag !== "Render") {
-        previewAsked.delete(node.index)
-        if (now === undefined) previews.delete(node.index)
-        else previews.set(node.index, now)
+        blockRecord.preview = now === undefined ? undefined : { shown: now, asked: undefined }
         return []
       }
       const key = previewKeyOf(now.request)
-      if (key === previewAsked.get(node.index)?.key) return []
-      previewAsked.set(node.index, { key, request: now.request, ended: false })
-      const before = previews.get(node.index)
-      if (before === undefined || before._tag === "Waiting")
-        previews.set(node.index, { _tag: "Rendering", file: now.request.file })
+      if (key === blockRecord.preview?.asked?.key) return []
+      const before = blockRecord.preview?.shown
+      blockRecord.preview = {
+        shown:
+          before === undefined || before._tag === "Waiting"
+            ? { _tag: "Rendering", file: now.request.file }
+            : before,
+        asked: { key, request: now.request, ended: false },
+      }
       return [node.index]
     })
     // Once the session is closing, its scope's close ends every render, and
     // a closed FiberMap cannot be iterated: its iterator throws.
     const unasked = closing()
       ? []
-      : Array.from(renders, ([index]) => index).filter((index) => !previewAsked.has(index))
+      : Array.from(renders, ([index]) => index).filter(
+          (index) => records.get(index)?.preview?.asked === undefined,
+        )
     return [...asking, ...unasked]
   }
 
@@ -3946,22 +3990,24 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   const renderPreviewFor = (index: number): Effect.Effect<void> =>
     Effect.suspend(() => {
-      const asked = previewAsked.get(index)
+      const asked = records.get(index)?.preview?.asked
       if (asked === undefined || asked.ended || trust._tag === "Untrusted") return Effect.void
       const render: RenderPreview = trust.runner.renderPreview
       return Effect.gen(function* () {
-        const last = previewStarts.get(index)
+        const last = records.get(index)?.previewStarted
         const wait =
           last === undefined
             ? 0
             : last + LIMITS.previewEveryMillis - (yield* Clock.currentTimeMillis)
         if (wait > 0) yield* Effect.sleep(wait)
-        previewStarts.set(index, yield* Clock.currentTimeMillis)
+        const startedAt = yield* Clock.currentTimeMillis
+        const starting = records.get(index)
+        if (starting !== undefined) starting.previewStarted = startedAt
         const view = yield* renderPreview(render, asked.request)
         yield* update(() => {
-          if (previewAsked.get(index)?.key !== asked.key) return
-          previews.set(index, view)
-          previewAsked.set(index, { ...asked, ended: true })
+          const blockRecord = records.get(index)
+          if (blockRecord === undefined || blockRecord.preview?.asked?.key !== asked.key) return
+          blockRecord.preview = { shown: view, asked: { ...asked, ended: true } }
         })
       })
     })
@@ -4379,7 +4425,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const renewedApprovals = (): ReadonlyArray<EngineEvent> =>
     Array.from(approvals.values()).flatMap((held) =>
       held.approval.nextRunVersion === undefined ||
-      nextRuns.get(held.slot.index)?.version === held.approval.nextRunVersion
+      records.get(held.slot.index)?.nextRun?.version === held.approval.nextRunVersion
         ? []
         : [withdrawn(held)],
     )
@@ -4422,7 +4468,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         // One request waits for the person at a time: this one, in place of a question about a folder.
         if (askings.has(slot.id)) emit(unasked(slot.id))
         // A run's names the version of its block's next run it was asked against.
-        const nextRunVersion = asked._tag === "run" ? nextRuns.get(slot.index)?.version : undefined
+        const nextRunVersion =
+          asked._tag === "run" ? records.get(slot.index)?.nextRun?.version : undefined
         // Only an agent's request is approved, and an agent's delete is Forbidden before this.
         const uses = asked._tag === "run" && asked.existingFolder?.choice === "use"
         const approval: Approval = {
@@ -5023,7 +5070,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   const summaryOf = (slot: Slot): BlockSummary => {
     const status = statusOf(slot)
-    const title = shownLogged.get(slot.index)?.title ?? slot.node.shared.title
+    const title = records.get(slot.index)?.shownLogged?.title ?? slot.node.shared.title
     const awaiting = approvals.get(slot.id)
     const asking = askings.get(slot.id)
     return {
@@ -5119,7 +5166,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     logOffset = 0,
     logLimit: number = LIMITS.defaultLogLimit,
   ): BlockView => {
-    const { run, form: blockForm, onDisk: shown, gone: lost } = recordAt(slot.index)
+    const { run, form: blockForm, onDisk: shown, gone: lost, folders: asked } = recordAt(slot.index)
     const form = blockForm?.now
     const outputs = outputsPublished(slot)
     // A block whose detection waits for a source's block shows no state: its status says what it waits for.
@@ -5129,7 +5176,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         : undefined
     const instruction = instructionOf(slot)
     const labels = labelsFor(slot)
-    const folders = folderViews.get(slot.index)
+    const folders = asked?.listed
     const sections = form === undefined ? [] : sectionsOf(form)
     // Outputs a cancelled rerun kept, of a block that has outputs to read.
     const keptOutputs =
@@ -5162,37 +5209,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /** How many entries each store of per-block state holds (`SessionWork.reloaded`). */
   const storeSizes = (): Readonly<Record<string, number>> => ({
-    folderViews: folderViews.size,
-    foldersAsked: foldersAsked.size,
-    previews: previews.size,
-    previewAsked: previewAsked.size,
-    previewStarts: previewStarts.size,
     records: records.size,
     approvals: approvals.size,
     askings: askings.size,
-    nextRuns: nextRuns.size,
-    nextRunScriptsAt: nextRunScriptsAt.size,
-    readPlaces: readPlaces.size,
-    shownLogged: shownLogged.size,
     savedBlocks: saved.blocks.size,
     startingOver: startingOver.size,
   })
-
-  /** Moves each of `map`'s entries to the place its block has in `next`, keeping those `keep` allows. */
-  const moveTo = <V>(
-    map: Map<number, V>,
-    before: ReadonlyMap<BlockId, Slot>,
-    next: ReadonlyArray<Slot>,
-    keep: (id: BlockId) => boolean,
-  ) => {
-    const moved = next.flatMap((slot) => {
-      const was = before.get(slot.id)
-      const value = was === undefined ? undefined : map.get(was.index)
-      return value === undefined || !keep(slot.id) ? [] : [[slot.index, value] as const]
-    })
-    map.clear()
-    for (const [index, value] of moved) map.set(index, value)
-  }
 
   /**
    * Takes `next` as the session's document, as `DocumentChanged` says. The
@@ -5265,9 +5287,30 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           const beforeOf = (slot: Slot | undefined): Before => {
             const was = slot === undefined ? undefined : before.get(slot.id)
             const had = was === undefined ? undefined : records.get(was.index)
-            if (slot === undefined || had === undefined) return { _tag: "New" }
-            return { _tag: isKept(slot.id) ? "Kept" : "StartsOver", record: had }
+            if (slot === undefined || was === undefined || had === undefined) return NEW
+            return {
+              _tag: isKept(slot.id) ? "Kept" : "StartsOver",
+              record: had,
+              stays: was.index === slot.index,
+            }
           }
+          // A block with no id is not followed: it keeps the preview its place
+          // had only when the block there before had no id either, and it asks
+          // for the same render, which only the new document says (below).
+          const unnamed = new Map(
+            document.blocks.flatMap((node) => {
+              const had = records.get(node.index)
+              const asked = had?.preview?.asked
+              return node.id === undefined && had?.preview !== undefined && asked !== undefined
+                ? [
+                    [
+                      node.index,
+                      { shown: had.preview.shown, asked, started: had.previewStarted },
+                    ] as const,
+                  ]
+                : []
+            }),
+          )
           const nextRecords = read.document.blocks.map((node) => {
             const slot = nextSlotAt.get(node.index)
             const was = beforeOf(slot)
@@ -5279,31 +5322,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           })
           records.clear()
           for (const [index, made] of nextRecords) records.set(index, made)
-          // Each block's preview, the render it asked for and when its last render
-          // started go with it to its new place. A render that has not ended, or
-          // not started, was asked for a place: a block that leaves it asks again.
-          // A block with no id is not followed: it keeps what its place had only
-          // when the block there before had no id either, and it asks for the
-          // same render, which only the new document says (below).
-          const unnamed = new Map(
-            document.blocks.flatMap((node) => {
-              const asked = previewAsked.get(node.index)
-              const shown = previews.get(node.index)
-              return node.id === undefined && asked !== undefined && shown !== undefined
-                ? [[node.index, { asked, shown, started: previewStarts.get(node.index) }] as const]
-                : []
-            }),
-          )
-          const stay = new Set(
-            nextSlots.flatMap((slot) =>
-              before.get(slot.id)?.index === slot.index ? [slot.index] : [],
-            ),
-          )
-          for (const [index, asked] of previewAsked)
-            if (!asked.ended && !stay.has(index)) previewAsked.delete(index)
-          moveTo(previews, before, nextSlots, () => true)
-          moveTo(previewStarts, before, nextSlots, () => true)
-          moveTo(previewAsked, before, nextSlots, () => true)
           // What blocks hold is saved again, against the new runbook and its
           // files. Trust is only when a person chose this hash over one they
           // trusted or chose: after the watcher reloads, the hash saved stays
@@ -5317,14 +5335,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           document = read.document
           texts = next.texts
           documentView = documentViewOf(read.document, read.props, next.texts)
-          // Every place is new: each block that has one logs what it shows again,
-          // and each form lists its folders again, the listing before stopped.
-          shownLogged.clear()
-          nextRuns.clear()
-          nextRunScriptsAt.clear()
-          readPlaces.clear()
-          foldersAsked.clear()
-          folderViews.clear()
           slots = nextSlots
           blockIndices = blockIndicesOf(read.document)
           enclosing = enclosingConditions(read.document)
@@ -5354,9 +5364,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               previewKeyOf(now.request) !== was.asked.key
             )
               continue
-            previews.set(node.index, was.shown)
-            previewAsked.set(node.index, was.asked)
-            if (was.started !== undefined) previewStarts.set(node.index, was.started)
+            const blockRecord = recordAt(node.index)
+            blockRecord.preview = { shown: was.shown, asked: was.asked }
+            if (was.started !== undefined) blockRecord.previewStarted = was.started
           }
           return stopped
         })
@@ -5457,7 +5467,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ...lastLogged(),
       trust: { trusted: trust._tag === "Trusted", hash: document.hash.combined },
       blocks: inOnePass(() => slots.map(summaryOf)),
-      shown: Array.from(shownLogged.values()).sort((a, b) => a.index - b.index),
+      shown: Array.from(records.values())
+        .flatMap(({ shownLogged }) => (shownLogged === undefined ? [] : [shownLogged]))
+        .sort((a, b) => a.index - b.index),
       warnings: document.warnings,
       ...(resume === undefined ? {} : { resumed: resume.resumed }),
       ...(previousFinished === undefined ? {} : { previousFinished }),
