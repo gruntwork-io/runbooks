@@ -587,8 +587,8 @@ interface Run {
   readonly id: RunId
   /**
    * Its block as it ran. Its place holds only while it runs: a reload waits
-   * until no run runs, and moves a run it keeps to its block's new place in
-   * `runs`.
+   * until no run runs, and moves a run it keeps to its block's new place
+   * (`reloadedRecord`).
    */
   readonly slot: Slot
   readonly log: Window<LogLine>
@@ -607,6 +607,12 @@ interface Run {
    * as its view is sent it (`keptFindings`). Sent only once the run ended.
    */
   findings: Schema.Json | undefined
+  /**
+   * Whether it is a done run the session took back whose block checks it
+   * (`TaskBlock.checkResumed`), until the session is trusted and checks it
+   * (`checkResumed`).
+   */
+  awaitsCheck: boolean
 }
 
 /** The outputs a run leaves published: a done run's, or those a cancelled one kept. */
@@ -620,6 +626,83 @@ const outputsOfRun = (run: Run | undefined): ReadonlyMap<string, Held<string>> |
     case "Running":
     case undefined:
       return undefined
+  }
+}
+
+/**
+ * Where a form block is in its Submits, as the session saves it
+ * (`SubmitState`), with the form as its latest Submit took it once it had
+ * one: what a credential block reads of it (`signInFormAt`), which a reset
+ * leaves. From its first Submit on, its readers get each change live
+ * (`readsLive`): a reset undoes the Submit, not that. A task's own form,
+ * and a form nested in a task, have no Submit.
+ */
+type Submit =
+  | { readonly state: "never" }
+  | { readonly state: "submitted" | "reset"; readonly last: Form }
+
+const NEVER_SUBMITTED: Submit = { state: "never" }
+
+/** A block's form: a form block's, or a task's own. */
+interface BlockForm {
+  /** As it is now. */
+  now: Form
+  /** As it starts, from its defaults: what its readers get until its first Submit. */
+  readonly start: Form
+  submit: Submit
+}
+
+/**
+ * What the session holds of one block of its document, at the block's
+ * place (`records`). A reload makes every block's record anew
+ * (`reloadedRecord`), which says what becomes of each thing a record holds.
+ */
+interface BlockRecord {
+  /** Its latest run: none while it is idle. */
+  run: Run | undefined
+  /** Its form: none for a block without one. */
+  form: BlockForm | undefined
+}
+
+/** The record of a block that holds nothing yet: its form, if it has one, as it starts. */
+const freshRecord = (form: Form | undefined): BlockRecord => ({
+  run: undefined,
+  form: form === undefined ? undefined : { now: form, start: form, submit: NEVER_SUBMITTED },
+})
+
+/**
+ * What a block of a reloaded document held before the reload: nothing, for
+ * a block the document did not have or one with no id, which no reload
+ * follows; or its record, and whether the reload keeps the block
+ * (`keepKeyOf`) or starts it over.
+ */
+type Before =
+  | { readonly _tag: "New" }
+  | { readonly _tag: "Kept" | "StartsOver"; readonly record: BlockRecord }
+
+/**
+ * The record of a block of a reloaded document, from what it held before
+ * (`before`) and its form as the new document makes it (`fresh`). A block
+ * the reload keeps keeps what it did: its run, its form and its Submit.
+ * One that starts over has no run and no Submit, and its form keeps the
+ * values of the fields it still has, unreviewed, as a resumed session's
+ * form does.
+ */
+const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord => {
+  const kept = before._tag === "Kept" ? before.record : undefined
+  const had = before._tag === "New" ? undefined : before.record.form?.now
+  return {
+    run: kept?.run,
+    form:
+      fresh === undefined
+        ? undefined
+        : {
+            now:
+              kept?.form?.now ??
+              (had === undefined ? fresh : restoreValues(fresh, savedValuesOf(had))),
+            start: fresh,
+            submit: kept?.form?.submit ?? NEVER_SUBMITTED,
+          },
   }
 }
 
@@ -1444,6 +1527,9 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
       files: new Map((touched.files ?? []).map(({ path: file, change }) => [file, change])),
       filesTruncated: touched.filesTruncated === true,
       findings: restoredFindings(slot, kept.findings),
+      awaitsCheck:
+        state._tag === "Done" &&
+        Option.exists(slot.runnable, ({ node }) => node.block.checkResumed !== undefined),
     }
   }
   switch (saved._tag) {
@@ -1977,7 +2063,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const valueRenders = new Map<string, ValueRender>()
   const valueRendersKept = () => {
     let fields = 0
-    for (const form of forms.values()) fields += form.length
+    for (const { form } of records.values()) fields += form?.now.length ?? 0
     return Math.max(VALUE_RENDERS_KEPT, fields * LIMITS.maxValues)
   }
   /** Each value's render while it runs or waits its turn, by its key in `valueRenders`. The scope's close ends them. */
@@ -2130,7 +2216,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /** Whether the form at `index` has a field of `names` the renderer still renders. */
   const rendersAmong = (index: number, names: ReadonlySet<string>): boolean => {
-    const form = forms.get(index)
+    const form = formNowAt(index)
     return (
       form !== undefined &&
       renderingFieldsOf(form, formSourcesOf(index)).some((name) => names.has(name))
@@ -2146,7 +2232,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     if (slot === undefined) return false
     const formAt = formReaderOf(slot.node.class)
     return valueSourcesOf(slot.node).some((index) => {
-      const form = index === slot.index ? forms.get(index) : formAt(index)
+      const form = index === slot.index ? formNowAt(index) : formAt(index)
       return form !== undefined && renderingFieldsOf(form, formSourcesOf(index, formAt)).length > 0
     })
   }
@@ -2163,33 +2249,28 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   let closeState: "open" | "closing" | "closed" = "open"
   /** Whether the close has started: the session is closing or closed. */
   const closing = () => closeState !== "open"
-  const runs = new Map<number, Run>()
   /**
-   * The done runs the session took back whose block checks them
-   * (`TaskBlock.checkResumed`), until the session is trusted and checks
-   * each once (`checkResumed`), or a reload starts the block over or drops it.
+   * What the session holds of each block of its document, by its place
+   * (`BlockRecord`). A reload makes them anew, by `reloadedRecord`.
    */
-  const unchecked: Run[] = []
+  const records = new Map<number, BlockRecord>(
+    document.blocks.map((node) => [node.index, freshRecord(opening.forms.get(node.index))]),
+  )
+  /** The record of the block at `index`, a place the document has. */
+  const recordAt = (index: number): BlockRecord => {
+    const record = records.get(index)
+    // The session changes only what a block of its document holds.
+    if (record === undefined) throw new Error(`The document has no block at ${index}.`)
+    return record
+  }
+  /** The latest run of the block at `index`: none while it is idle. */
+  const runAt = (index: number): Run | undefined => records.get(index)?.run
+  /** The form of the block at `index` as it is now: none for a block without one. */
+  const formNowAt = (index: number): Form | undefined => records.get(index)?.form?.now
   /** Each block's pending approval, by block id: at most one. */
   const approvals = new Map<BlockId, Pending>()
   /** Each task that asks what to do with its existing folder, by block id (`Asking`). */
   const askings = new Map<BlockId, Asking>()
-  /** Each block's form, by block index: a form block's, or a task's own. */
-  const forms = new Map(opening.forms)
-  /** Each form as it starts, from its defaults: what its readers get until its first Submit. */
-  const starts = new Map(opening.forms)
-  /**
-   * Each form block submitted at least once: `submitted` until it is reset,
-   * then `reset`. From its first Submit on, its readers get each change
-   * live (`readsLive`): a reset undoes the submit, not that. A form block
-   * not here was never submitted.
-   */
-  const submits = new Map<number, Exclude<SubmitState, "never">>()
-  /**
-   * Each form block as its latest Submit took it: what a credential block
-   * reads of it once it is released (`signInFormAt`). A reset leaves it.
-   */
-  const lastSubmits = new Map<number, Form>()
   /** Each done form's and credential block's outputs, as last published. */
   const published = new Map<number, ReadonlyMap<string, Held<string>>>()
   const statuses = new Map<number, BlockStatus>()
@@ -2202,44 +2283,28 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** Whether the log has ended: its last event is `SessionClosed`, and nothing is logged after it. */
   const logEnded = () => log.slice(log.end() - 1)[0]?.event._tag === "SessionClosed"
 
-  /**
-   * Takes the form at `index` as its latest Submit. A resumed session saved
-   * the form as it was, not as it was submitted, so that is what it takes.
-   */
-  function lastSubmitted(index: number) {
-    const form = forms.get(index)
-    if (form !== undefined) lastSubmits.set(index, form)
-  }
-
   for (const slot of slots) {
+    const record = recordAt(slot.index)
+    const { form } = record
     const values = resume?.values.get(slot.id)
-    const form = forms.get(slot.index)
-    if (values !== undefined && form !== undefined)
-      forms.set(slot.index, restoreValues(form, values))
+    if (values !== undefined && form !== undefined) form.now = restoreValues(form.now, values)
     const saved = resume?.runs.get(slot.id)
     if (saved === undefined) continue
-    if (slot.node._tag === "Configured" && slot.node.class === "form")
+    // A resumed session saved the form as it was, not as it was submitted, so that is what its latest Submit took.
+    if (slot.node._tag === "Configured" && slot.node.class === "form" && form !== undefined)
       switch (saved._tag) {
         case "Submitted":
-          submits.set(slot.index, "submitted")
-          lastSubmitted(slot.index)
+          form.submit = { state: "submitted", last: form.now }
           break
         case "ResetAfterSubmit":
-          submits.set(slot.index, "reset")
-          lastSubmitted(slot.index)
+          form.submit = { state: "reset", last: form.now }
           break
         case "Running":
         case "Done":
         case "Failed":
           break
       }
-    const run = slot.node.class === "task" ? restoredRun(slot, saved) : undefined
-    if (run !== undefined) runs.set(slot.index, run)
-    if (
-      run?.state._tag === "Done" &&
-      Option.exists(slot.runnable, ({ node }) => node.block.checkResumed !== undefined)
-    )
-      unchecked.push(run)
+    if (slot.node.class === "task") record.run = restoredRun(slot, saved)
   }
 
   /**
@@ -2253,7 +2318,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     readonly blocks: Map<number, SavedBlock>
   } = { trust: false, blocks: new Map() }
   /** Where a form block is: never submitted, submitted, or reset after a Submit. */
-  const submitStateOf = (index: number): SubmitState => submits.get(index) ?? "never"
+  const submitStateOf = (index: number): SubmitState =>
+    records.get(index)?.form?.submit.state ?? "never"
 
   /** What the person reviewed of the generated files, as the engine last gave it (`saveReview`). */
   let review: SavedReview | undefined
@@ -2406,7 +2472,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             })
           }
           const files = fileHashes.get(slot.id) ?? {}
-          const form = forms.get(slot.index)
+          const form = formNowAt(slot.index)
           if (form !== undefined && form !== last.form)
             write(
               saver.put(slot.id, { kind: "values", payload: savedValuesOf(form) }, files),
@@ -2422,7 +2488,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                   : saver.drop(slot.id, "run"),
               mark({ submitted: submitState }),
             )
-          const run = runs.get(slot.index)
+          const run = runAt(slot.index)
           const state = run?.state ?? null
           if (slot.node.class === "task" && state !== last.run)
             write(
@@ -2530,7 +2596,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /** The fields of the block's form that are empty or invalid. None for a block without a form. */
   const needsInput = (index: number): ReadonlyArray<string> => {
-    const form = forms.get(index)
+    const form = formNowAt(index)
     return form === undefined ? [] : fieldErrors(form, formSourcesOf(index)).map(([name]) => name)
   }
 
@@ -2541,7 +2607,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * form, and a form nested in a task, have no Submit: they are always live.
    */
   const readFormAt = (index: number): Form | undefined =>
-    readsLive(index) ? forms.get(index) : starts.get(index)
+    readsLive(index) ? formNowAt(index) : records.get(index)?.form?.start
 
   /**
    * The form at `index` as a credential block reads it: as of its latest
@@ -2550,10 +2616,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * in the block contract). Until the first Submit, and for a form with no
    * Submit, as `readFormAt` gives it.
    */
-  const signInFormAt = (index: number): Form | undefined =>
-    options.formValues === "live"
+  const signInFormAt = (index: number): Form | undefined => {
+    const submit = records.get(index)?.form?.submit
+    return options.formValues === "live" || submit === undefined || submit.state === "never"
       ? readFormAt(index)
-      : (lastSubmits.get(index) ?? readFormAt(index))
+      : submit.last
+  }
 
   /** How a block of `kind` reads a form: a credential block as of its latest Submit, any other as `readFormAt`. */
   const formReaderOf = (kind: BlockNode["class"]): ((index: number) => Form | undefined) =>
@@ -2566,7 +2634,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       options.formValues === "live" ||
       node?.class !== "form" ||
       node.nestedIn !== undefined ||
-      submits.has(index)
+      submitStateOf(index) !== "never"
     )
   }
 
@@ -2668,8 +2736,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const exclusiveOf = (slot: Slot): ReadonlyArray<Blocker> => {
     if (Option.isNone(slot.runnable)) return []
     const self = slot.runnable.value
-    return Array.from(runs.values())
-      .filter((run) => run.state._tag === "Running")
+    return Array.from(records.values())
+      .flatMap(({ run }) => (run?.state._tag === "Running" ? [run] : []))
       .sort((a, b) => a.slot.index - b.slot.index)
       .flatMap((run) => {
         if (Option.isNone(run.slot.runnable)) return []
@@ -2696,7 +2764,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * field is asked for, and so does an output any other part of it reads.
    */
   const waitsOnlyForFields = (slot: Slot, { target, blocker }: Wait): boolean => {
-    const form = forms.get(slot.index)
+    const form = formNowAt(slot.index)
     const read = slot.readsOutputs.find(({ index }) => index === target)
     if (slot.node.class !== "form" || blocker.capability !== "run") return false
     if (form === undefined || read === undefined) return false
@@ -2744,7 +2812,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         break
     }
     for (const { index, id: form } of [...slot.reads, slot]) {
-      const held = forms.get(index)
+      const held = formNowAt(index)
       const sources = formSourcesOf(index)
       const [first, ...rest] = held === undefined ? [] : unreviewedOf(held, sources)
       if (held !== undefined && first !== undefined)
@@ -2761,7 +2829,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** The repository a task names with `repository`, as the task that made it registered it. */
   const repositoryFor = (slot: Slot): Option.Option<RepositoryRef> => {
     const wait = slot.waits.find(({ blocker }) => blocker.capability === "repository")
-    const state = wait === undefined ? undefined : runs.get(wait.target)?.state
+    const state = wait === undefined ? undefined : runAt(wait.target)?.state
     return state?._tag === "Done" ? state.repository : Option.none()
   }
 
@@ -3136,7 +3204,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   const linkedFieldChanges = (): ReadonlyArray<EngineEvent> =>
     slots.flatMap((slot): ReadonlyArray<EngineEvent> => {
-      const form = forms.get(slot.index)
+      const form = formNowAt(slot.index)
       if (form === undefined || !readsOthers(form)) return []
       const fields = fieldViews(form, formSourcesOf(slot.index))
       const before = fieldsLogged.get(slot.id)
@@ -3235,7 +3303,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       : undefined
     return (
       field !== undefined &&
-      (forms.get(target.index) ?? []).some(
+      (formNowAt(target.index) ?? []).some(
         (entry) => entry.field.name === field && entry.field.sensitive,
       )
     )
@@ -3447,9 +3515,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     }
     if (slot.node._tag === "Misconfigured") return { _tag: "Misconfigured" }
     // A task's own form has no Submit: it counts as submitted, as today's app has it.
-    if (submits.get(slot.index) === "submitted" || slot.node.nestedIn !== undefined)
+    if (submitStateOf(slot.index) === "submitted" || slot.node.nestedIn !== undefined)
       return notReady(slot) ?? { _tag: "Done", outcome: "success" }
-    const run = runs.get(slot.index)
+    const run = runAt(slot.index)
     if (run !== undefined) {
       switch (run.state._tag) {
         case "Running":
@@ -3489,7 +3557,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const derivedOutputs = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined => {
     switch (slot.node.class) {
       case "form": {
-        const form = forms.get(slot.index)
+        const form = formNowAt(slot.index)
         return form === undefined
           ? undefined
           : outputsOf(form, slot.formOutputs, formSourcesOf(slot.index))
@@ -3648,7 +3716,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       root.root === "repository"
         ? Option.getOrUndefined(Option.map(repositoryFor(slot), (ref) => ref.path))
         : roots[root.root]
-    const entry = forms.get(slot.index)?.find((held) => held.field.name === field)
+    const entry = formNowAt(slot.index)?.find((held) => held.field.name === field)
     if (base === undefined || entry === undefined || entry.field.sensitive) return undefined
     const value = entry.value === undefined ? undefined : reveal(entry.value)
     return {
@@ -4043,7 +4111,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     resuming: resume?.credentials ?? new Map(),
   })
 
-  const isCurrent = (run: Run) => runs.get(run.slot.index) === run
+  const isCurrent = (run: Run) => runAt(run.slot.index) === run
 
   /**
    * The block whose run `run` is now: none once the block ran or was reset,
@@ -4051,7 +4119,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * block moves the run to its new place, which `Run.slot` does not say.
    */
   const holderOf = (run: Run): Slot | undefined => {
-    for (const [index, held] of runs) if (held === run) return slotAt.get(index)
+    for (const [index, held] of records) if (held.run === run) return slotAt.get(index)
     return undefined
   }
 
@@ -4080,21 +4148,24 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const holder = holderOf(run)
         if (holder === undefined) return
         emit({ _tag: "OutputsWithdrawn", block: holder.id })
-        runs.delete(holder.index)
+        recordAt(holder.index).run = undefined
         gone.set(holder.id, found)
       })
     })
 
   /**
    * Checks each done run the session took back whose block checks one, once
-   * the session is trusted (`unchecked`): each in a fiber of its own in the
+   * the session is trusted (`Run.awaitsCheck`): each in a fiber of its own in the
    * session's scope, apart from the step that trusted it, so a slow check
    * holds up no other command, and closing the session stops it.
    */
   const checkResumed = (runner: Runner): Effect.Effect<void> =>
     Effect.suspend(() => {
-      const runsToCheck = unchecked.splice(0)
+      const runsToCheck = Array.from(records.values()).flatMap(({ run }) =>
+        run?.awaitsCheck === true ? [run] : [],
+      )
       if (runsToCheck.length === 0) return Effect.void
+      for (const run of runsToCheck) run.awaitsCheck = false
       return Effect.flatMap(baseEnvironment, (base) => {
         const env: RunEnv = Object.fromEntries(base)
         return Effect.forEach(
@@ -4152,7 +4223,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const runHolds = (slot: Slot, asked: RunAsked): boolean => {
     const reads = formsReadBy(slot)
     return (
-      runs.get(slot.index) === asked.run &&
+      runAt(slot.index) === asked.run &&
       reads.every((form, i) => form === asked.reads[i]) &&
       upstreamOf(slot).every(
         (now, i) =>
@@ -4171,7 +4242,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   ): RunAsked => ({
     _tag: "run",
     runnable,
-    run: runs.get(slot.index),
+    run: runAt(slot.index),
     reads: formsReadBy(slot),
     upstream: upstreamOf(slot),
     existingFolder,
@@ -4380,11 +4451,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * published.
    */
   const outputsPublished = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined =>
-    outputsOfRun(runs.get(slot.index)) ?? published.get(slot.index)
+    outputsOfRun(runAt(slot.index)) ?? published.get(slot.index)
 
   /** The outputs the task at `index` kept of its done run when a rerun was cancelled. */
   const keptAt = (index: number): ReadonlyMap<string, Held<string>> | undefined => {
-    const state = runs.get(index)?.state
+    const state = runAt(index)?.state
     return state?._tag === "Failed" ? Option.getOrUndefined(state.kept) : undefined
   }
 
@@ -4560,7 +4631,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         return Effect.succeed(
           credentialSource(block, credential.block.envNames, credentials.handle(target.index)),
         )
-      const state = target === undefined ? undefined : runs.get(target.index)?.state
+      const state = target === undefined ? undefined : runAt(target.index)?.state
       // `notReady` waits for every source to be done; a credential's handle
       // checks that it still is when the run reads it.
       return state?._tag === "Done"
@@ -4758,14 +4829,18 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * only when none was: a read asks for its renders (`renderOfValue`), and
    * a value no longer held needs none.
    */
-  const changeForm = (slot: Slot, form: Form, emit: (event: EngineEvent) => void) => {
-    const before = forms.get(slot.index)
-    forms.set(slot.index, form)
+  const changeForm = (
+    slot: Slot,
+    held: BlockForm,
+    form: Form,
+    emit: (event: EngineEvent) => void,
+  ) => {
+    const before = held.now
+    held.now = form
     const sources = formSourcesOf(slot.index)
     const fields = fieldViews(form, sources)
-    const shown =
-      fieldsLogged.get(slot.id) ?? (before === undefined ? undefined : fieldViews(before, sources))
-    if (shown === undefined || !sameFields(shown, fields)) logFields(slot, fields, emit)
+    const shown = fieldsLogged.get(slot.id) ?? fieldViews(before, sources)
+    if (!sameFields(shown, fields)) logFields(slot, fields, emit)
   }
 
   /**
@@ -4782,7 +4857,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       if (trust._tag === "Untrusted")
         return yield* Effect.die(new Error("A block was ready in an untrusted session."))
       const { runner } = trust
-      const previous = runs.get(slot.index)
+      const previous = runAt(slot.index)
       const at: RunRoots = { roots, repository: repositoryFor(slot) }
       const reads = readsFor(slot)
       // The names in its `env` that read a sensitive value, as its next run shows them `Hidden`.
@@ -4802,6 +4877,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             files: new Map(),
             filesTruncated: false,
             findings: undefined,
+            awaitsCheck: false,
             state: {
               _tag: "Running",
               scope: runScope,
@@ -4816,7 +4892,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           yield* update((emit) => {
             if (outputsOfRun(previous) !== undefined)
               emit({ _tag: "OutputsWithdrawn", block: slot.id })
-            runs.set(slot.index, run)
+            recordAt(slot.index).run = run
             gone.delete(slot.id)
           })
           // Started at once, so a cancel that comes before the run's first step still ends it.
@@ -4845,8 +4921,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         nextRunChanged(slot, nextRunVersion)
       if (reason !== undefined) return { _tag: "Refused", reason } as const
       yield* update(() => {
-        submits.set(slot.index, "submitted")
-        lastSubmitted(slot.index)
+        const { form } = recordAt(slot.index)
+        if (form !== undefined) form.submit = { state: "submitted", last: form.now }
       })
       return { _tag: "Submitted" } as const
     })
@@ -4869,16 +4945,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * the moment before the reset withdraws them.
    */
   const stop = (slot: Slot, outputs: "keep" | "drop") => {
-    const run = runs.get(slot.index)
+    const run = runAt(slot.index)
     if (run?.state._tag !== "Running") return Effect.succeed(false)
     if (outputs === "drop") run.state.kept = Option.none()
     return Effect.as(Scope.close(run.state.scope, Exit.void), true)
   }
 
   const actionsOf = (slot: Slot, status: BlockStatus | undefined): ReadonlyArray<BlockAction> => {
-    const values: ReadonlyArray<BlockAction> = forms.has(slot.index)
-      ? ["setValues", "confirmValues"]
-      : []
+    const values: ReadonlyArray<BlockAction> =
+      formNowAt(slot.index) !== undefined ? ["setValues", "confirmValues"] : []
     switch (slot.node.class) {
       case "display":
         return []
@@ -5032,8 +5107,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     logOffset = 0,
     logLimit: number = LIMITS.defaultLogLimit,
   ): BlockView => {
-    const run = runs.get(slot.index)
-    const form = forms.get(slot.index)
+    const run = runAt(slot.index)
+    const form = formNowAt(slot.index)
     const outputs = outputsPublished(slot)
     // A block whose detection waits for a source's block shows no state: its status says what it waits for.
     const credential =
@@ -5084,14 +5159,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     previews: previews.size,
     previewAsked: previewAsked.size,
     previewStarts: previewStarts.size,
-    runs: runs.size,
-    unchecked: unchecked.length,
+    records: records.size,
     approvals: approvals.size,
     askings: askings.size,
-    forms: forms.size,
-    starts: starts.size,
-    submits: submits.size,
-    lastSubmits: lastSubmits.size,
     published: published.size,
     statuses: statuses.size,
     actionsLogged: actionsLogged.size,
@@ -5182,39 +5252,32 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           // own as its status moves, as every update derives.
           for (const slot of slots) {
             if (isKept(slot.id)) continue
-            const ran = outputsOfRun(runs.get(slot.index)) !== undefined
+            const ran = outputsOfRun(runAt(slot.index)) !== undefined
             if (ran || (!still.has(slot.id) && published.has(slot.index)))
               emit({ _tag: "OutputsWithdrawn", block: slot.id })
           }
-          const nextForms = new Map<number, Form>()
           const formsChanged: Slot[] = []
           const nextSlotAt = new Map(nextSlots.map((slot) => [slot.index, slot]))
-          for (const [index, fresh] of read.forms) {
-            const slot = nextSlotAt.get(index)
+          /** What the block in `slot` held before: its id's first block's record, if the document had it. */
+          const beforeOf = (slot: Slot | undefined): Before => {
             const was = slot === undefined ? undefined : before.get(slot.id)
-            const held = was === undefined ? undefined : forms.get(was.index)
-            const form =
-              held === undefined
-                ? fresh
-                : slot !== undefined && isKept(slot.id)
-                  ? held
-                  : restoreValues(fresh, savedValuesOf(held))
-            nextForms.set(index, form)
-            if (slot !== undefined && form !== held) formsChanged.push(slot)
+            const had = was === undefined ? undefined : records.get(was.index)
+            if (slot === undefined || had === undefined) return { _tag: "New" }
+            return { _tag: isKept(slot.id) ? "Kept" : "StartsOver", record: had }
           }
-          moveTo(runs, before, nextSlots, isKept)
-          // A run the reload took from its block is not checked once the session is trusted.
-          const held = new Set(runs.values())
-          unchecked.splice(0, unchecked.length, ...unchecked.filter((run) => held.has(run)))
+          const nextRecords = read.document.blocks.map((node) => {
+            const slot = nextSlotAt.get(node.index)
+            const was = beforeOf(slot)
+            const made = reloadedRecord(was, read.forms.get(node.index))
+            const held = was._tag === "New" ? undefined : was.record.form?.now
+            if (slot !== undefined && made.form !== undefined && made.form.now !== held)
+              formsChanged.push(slot)
+            return [node.index, made] as const
+          })
+          records.clear()
+          for (const [index, made] of nextRecords) records.set(index, made)
           for (const block of gone.keys()) if (!isKept(block)) gone.delete(block)
           moveTo(fieldRenders, before, nextSlots, isKept)
-          forms.clear()
-          for (const [index, form] of nextForms) forms.set(index, form)
-          starts.clear()
-          for (const [index, fresh] of read.forms) starts.set(index, fresh)
-          // A form that changed is a new form: it has had no Submit.
-          moveTo(submits, before, nextSlots, isKept)
-          moveTo(lastSubmits, before, nextSlots, isKept)
           // Moved for every block the document still has, so the derived changes compare against them.
           moveTo(published, before, nextSlots, () => true)
           moveTo(statuses, before, nextSlots, () => true)
@@ -5282,7 +5345,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           emit({ _tag: "DocumentChanged", hash })
           emit({ _tag: "TrustChanged", trust: { trusted: trust._tag === "Trusted", hash } })
           for (const slot of formsChanged) {
-            const form = forms.get(slot.index)
+            const form = formNowAt(slot.index)
             if (form !== undefined)
               logFields(slot, fieldViews(form, formSourcesOf(slot.index)), emit)
           }
@@ -5591,7 +5654,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             if (Option.isNone(slot.runnable))
               return { _tag: "Refused", reason: { _tag: "Misconfigured" } } as const
             const runnable = slot.runnable.value
-            const previous = runs.get(slot.index)
+            const previous = runAt(slot.index)
             if (previous?.state._tag === "Running")
               return { _tag: "Refused", reason: { _tag: "AlreadyRunning" } } as const
             if (inOnePass(() => hiddenAt(slot.index)))
@@ -5637,8 +5700,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             yield* notClosing
             const slot = yield* formOrTaskSlot(block)
             const { result, ...logged } = yield* updateLogged((emit): SetValuesResult => {
-              const form = forms.get(slot.index)
-              if (form === undefined) {
+              const held = recordAt(slot.index).form
+              if (held === undefined) {
                 const reason = noForm(slot)
                 const rejected = Object.fromEntries(
                   [...Object.keys(values), ...Object.keys(parts)].map((key) => [key, reason]),
@@ -5646,17 +5709,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
                 return { errors: {}, rejected, unreviewed: [] }
               }
               const sources = formSourcesOf(slot.index)
-              const entered = enter(form, values, origin, sources, parts)
+              const entered = enter(held.now, values, origin, sources, parts)
               // Equal values or not: a next run that reads the form renews its version.
               movePlace(slot.index)
-              changeForm(slot, entered.form, emit)
+              changeForm(slot, held, entered.form, emit)
               return {
                 errors: Object.fromEntries(fieldErrors(entered.form, sources)),
                 rejected: entered.rejected,
                 unreviewed: unreviewedOf(entered.form, sources),
               }
             })
-            const form = forms.get(slot.index)
+            const form = formNowAt(slot.index)
             const set = [...Object.keys(values), ...Object.keys(parts)].filter(
               (name) => !(name in result.rejected),
             )
@@ -5668,7 +5731,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         .pipe(
           Effect.tap(({ slot, awaited }) => rendersEnd(() => rendersAmong(slot.index, awaited))),
           Effect.map(({ slot, result }) => {
-            const form = forms.get(slot.index)
+            const form = formNowAt(slot.index)
             if (form === undefined) return result
             const sources = formSourcesOf(slot.index)
             const rendering = renderingFieldsOf(form, sources)
@@ -5687,10 +5750,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           yield* notClosing
           const slot = yield* formOrTaskSlot(block)
           return yield* update((emit) => {
-            const form = forms.get(slot.index)
-            if (form === undefined) return []
-            const confirmed = confirmedBy(slot, form, origin)
-            changeForm(slot, confirmed, emit)
+            const held = recordAt(slot.index).form
+            if (held === undefined) return []
+            const confirmed = confirmedBy(slot, held.now, origin)
+            changeForm(slot, held, confirmed, emit)
             return fieldViews(confirmed, formSourcesOf(slot.index))
           })
         }),
@@ -5721,12 +5784,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           yield* withdrawAsking(slot)
           yield* stop(slot, "drop")
           yield* update((emit) => {
-            if (submits.has(slot.index)) submits.set(slot.index, "reset")
+            const held = recordAt(slot.index)
+            const submitted = held.form?.submit
+            if (held.form !== undefined && submitted !== undefined && submitted.state !== "never")
+              held.form.submit = { state: "reset", last: submitted.last }
             gone.delete(slot.id)
-            const run = runs.get(slot.index)
+            const { run } = held
             if (run === undefined) return
             if (outputsOfRun(run) !== undefined) emit({ _tag: "OutputsWithdrawn", block: slot.id })
-            runs.delete(slot.index)
+            held.run = undefined
           })
         }),
       ),
@@ -5835,7 +5901,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
     repositories: () =>
       slots.flatMap((slot) => {
-        const state = runs.get(slot.index)?.state
+        const state = runAt(slot.index)?.state
         return state?._tag === "Done" ? Option.toArray(state.repository) : []
       }),
 
@@ -5869,9 +5935,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   // client every block's state.
   yield* update((emit) => {
     for (const slot of slots) {
-      const form = forms.get(slot.index)
+      const form = formNowAt(slot.index)
       if (form !== undefined) logFields(slot, fieldViews(form, formSourcesOf(slot.index)), emit)
-      const run = runs.get(slot.index)
+      const run = runAt(slot.index)
       if (run === undefined) continue
       flush(run, emit)
       if (run.state._tag === "Done")
