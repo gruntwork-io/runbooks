@@ -773,7 +773,9 @@ describe("the MCP tools", () => {
           "Reading",
           "Read",
           "TooLarge",
+          "SessionFull",
           "Unencodable",
+          "ReadFailed",
           "TookTooLong",
         ])
           expect(schema).toContain(`"${state}"`)
@@ -819,7 +821,16 @@ describe("the MCP tools", () => {
     await withTools(AGENTS, async ({ mcp }) => {
       const { tools } = await mcp.listTools()
       const toolOf = (name: string) => tools.find((tool) => tool.name === name)
-      const STATES = ["Waiting", "Reading", "Read", "TooLarge", "Unencodable", "TookTooLong"]
+      const STATES = [
+        "Waiting",
+        "Reading",
+        "Read",
+        "TooLarge",
+        "SessionFull",
+        "Unencodable",
+        "ReadFailed",
+        "TookTooLong",
+      ]
       for (const [name, id] of [
         ["open_session", "ViewDataState"],
         ["get_session", "ViewDataState"],

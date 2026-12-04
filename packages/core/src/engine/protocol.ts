@@ -244,6 +244,13 @@ export const LIMITS = {
    */
   maxViewDataChars: 524_288,
   /**
+   * The characters of every block's view data in a session together, each
+   * `Read` as JSON as `maxViewDataChars` counts it: 8 MiB, sixteen blocks
+   * at their most. A read whose data would take the session past it is
+   * not kept (`SessionFull`), and no other block's is dropped for it.
+   */
+  maxSessionViewDataChars: 8_388_608,
+  /**
    * How long one read of a block's view data may take, from its start to
    * its result: one that takes longer is stopped (`TookTooLong`). A block
    * bounds its own work tighter where it can.
@@ -977,12 +984,22 @@ const ViewDataJson = Schema.Json.check(
 )
 
 /**
+ * What a block's latest read for its view gave, encoded with its block's
+ * schema, which its view decodes: JSON of at most `LIMITS.maxViewDataChars`
+ * characters. An agent's session view and events give it without its
+ * `data` (platform-node's mcp/agentViews.ts).
+ */
+export const ViewDataRead = Schema.TaggedStruct("Read", { data: ViewDataJson })
+
+/**
  * What a display, form or task block reads for its view (`ViewData` in the
  * block contract), as the engine has it now: only in a trusted session, for
  * a block that declares it and has no configuration errors. A reset of the
  * block drops it, and the engine reads it again; a reload keeps it, by the
  * block's id, until the read after it ends. Not saved. Every client is sent
- * it, so it holds no sensitive value. `ShownChanged` says when it changes.
+ * it as the block gave it, nothing in it redacted: a block is compiled in,
+ * and what it gives is trusted, so it gives no secret (a read gets each
+ * sensitive value `<redacted>`). `ShownChanged` says when it changes.
  */
 export const ViewDataView = Schema.Union([
   /**
@@ -996,18 +1013,26 @@ export const ViewDataView = Schema.Union([
    * it gave until it ends.
    */
   Schema.TaggedStruct("Reading", {}),
-  /**
-   * What its latest read gave, encoded with its block's schema, which its
-   * view decodes: JSON of at most `LIMITS.maxViewDataChars` characters.
-   */
-  Schema.TaggedStruct("Read", { data: ViewDataJson }),
+  ViewDataRead,
   /** Its latest read gave more than `LIMITS.maxViewDataChars` characters of JSON, which the engine did not keep. */
   Schema.TaggedStruct("TooLarge", {}),
   /**
-   * Its latest read died, or gave what its block's schema cannot encode as
-   * JSON: a fault in the block, of which the engine kept nothing.
+   * Its latest read gave data that would take the session's view data,
+   * every block's `Read` together, past `LIMITS.maxSessionViewDataChars`
+   * characters as JSON: the engine did not keep it, and dropped no other
+   * block's for it. Its next read is kept if it fits.
+   */
+  Schema.TaggedStruct("SessionFull", {}),
+  /**
+   * Its latest read gave what its block's schema cannot encode as JSON: a
+   * fault in the block, of which the engine kept nothing.
    */
   Schema.TaggedStruct("Unencodable", {}),
+  /**
+   * Its latest read died or threw, before or after it made its effect: a
+   * fault in the block, of which the engine kept nothing.
+   */
+  Schema.TaggedStruct("ReadFailed", {}),
   /** Its latest read took over `LIMITS.viewDataTimeLimitMillis`, and was stopped. */
   Schema.TaggedStruct("TookTooLong", {}),
 ]).annotate({ identifier: "ViewDataView" })

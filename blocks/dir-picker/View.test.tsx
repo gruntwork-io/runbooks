@@ -192,7 +192,7 @@ describe("DirPicker's view", () => {
     }
   })
 
-  it("says so when the engine kept no listing: too large, too slow, or a fault in the read", () => {
+  it("says so when the engine kept no listing: too large, past the session's bound, too slow, or a fault in the read", () => {
     const alerts = (viewData: ViewDataDecoded<DirPickerFolders>) =>
       Array.from(
         drawnWith({}, viewData).matchAll(/<p role="alert"[^>]*>([^<]*)<\/p>/g),
@@ -206,6 +206,12 @@ describe("DirPicker's view", () => {
     ])
     expect(alerts({ _tag: "Unencodable" })).toEqual([
       "The folders could not be listed: type the path.",
+    ])
+    expect(alerts({ _tag: "SessionFull" })).toEqual([
+      "The folders aren&#x27;t listed: the runbook&#x27;s other blocks hold all the data Runbooks keeps for them, 8,388,608 characters. Type the path.",
+    ])
+    expect(alerts({ _tag: "ReadFailed" })).toEqual([
+      "Listing the folders failed, a fault in the block: type the path.",
     ])
   })
 })

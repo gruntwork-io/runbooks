@@ -27,22 +27,19 @@ import {
   SessionView,
   ShownChanged,
   ShownView,
+  ViewDataRead,
   ViewDataView,
 } from "@runbooks/core/protocol"
 import type { AgentCommand } from "./contract.ts"
 
 /** `ViewDataView` as a session's view and its events give it to an agent: a `Read` says only that it read. */
-const ViewDataState = ViewDataView.mapMembers(
-  ([waiting, reading, _read, tooLarge, unencodable, tookTooLong]) =>
-    [
-      waiting,
-      reading,
-      /** Its latest read gave data, which get_block gives. */
-      Schema.TaggedStruct("Read", {}),
-      tooLarge,
-      unencodable,
-      tookTooLong,
-    ] as const,
+const ViewDataState = ViewDataView.mapMembers((members) =>
+  members.map((member) =>
+    member === ViewDataRead
+      ? /** Its latest read gave data, which get_block gives. */
+        Schema.TaggedStruct("Read", {})
+      : member,
+  ),
 ).annotate({ identifier: "ViewDataState" })
 
 /** `ShownView` with its view data's state only (`ViewDataState`). */

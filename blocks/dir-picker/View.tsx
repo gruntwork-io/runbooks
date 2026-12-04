@@ -141,8 +141,14 @@ function NoLevels({
       return alert(
         `Listing the folders took over ${LIMITS.viewDataTimeLimitMillis / 1000} seconds, so it was stopped: type the path.`,
       )
+    case "SessionFull":
+      return alert(
+        `The folders aren't listed: the runbook's other blocks hold all the data Runbooks keeps for them, ${LIMITS.maxSessionViewDataChars.toLocaleString("en-US")} characters. Type the path.`,
+      )
     case "Unencodable":
       return alert("The folders could not be listed: type the path.")
+    case "ReadFailed":
+      return alert("Listing the folders failed, a fault in the block: type the path.")
     default: {
       const unhandled: never = viewData
       return unhandled

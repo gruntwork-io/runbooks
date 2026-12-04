@@ -152,7 +152,18 @@ function ShownFile({
           details={`Runbooks shows a block's data of up to ${LIMITS.maxViewDataChars.toLocaleString("en-US")} characters as JSON, which writes a quote, a backslash, a line break or a tab as two.`}
         />
       )
+    case "SessionFull":
+      return (
+        <Failure
+          message="The rendered file isn't shown: the runbook's other blocks hold all the data Runbooks keeps for them."
+          details={`Runbooks keeps up to ${LIMITS.maxSessionViewDataChars.toLocaleString("en-US")} characters of the blocks' data, as JSON, in one session.`}
+        />
+      )
     case "Unencodable":
+      return (
+        <Failure message="The rendered file could not be shown: its data could not be encoded." />
+      )
+    case "ReadFailed":
       return <Failure message="The template could not be rendered: its render failed." />
     default: {
       const unhandled: never = viewData
