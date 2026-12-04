@@ -1904,6 +1904,49 @@ describe("parseRunbook", () => {
       expect(doc.warnings).toEqual([])
     })
   })
+
+  describe("an `env` value that reads a field", () => {
+    const form = (formId: string, ...fields: ReadonlyArray<string>) =>
+      [
+        `<Form id="${formId}">`,
+        "```yaml",
+        ...fields.flatMap((name) => [`- name: ${name}`, "  type: string"]),
+        "```",
+        "</Form>",
+      ].join("\n")
+
+    // Its run fails before it starts, naming the variable.
+    it("warns at a field no form the block reads has, with the nearest field, and the block still runs", () => {
+      const doc = parsed(
+        [
+          form("config", "region", "bucket"),
+          '<Run id="deploy" command="ls" inputsId="config" env={{ REGION: "{{ .inputs.regoin }}", BUCKET: "{{ .inputs.bucket }}" }} />',
+          '<Run id="alone" command="ls" env={{ NAME: "{{ .inputs.name }}" }} />',
+        ].join("\n\n"),
+      )
+      expect(doc.blocks.map((node) => node._tag)).toEqual([
+        "Configured",
+        "Configured",
+        "Configured",
+      ])
+      expect(
+        doc.warnings.map(({ code, location: { span, block, prop }, suggestion }) => [
+          code,
+          span.start.line,
+          block?.id,
+          prop,
+          suggestion,
+        ]),
+      ).toEqual([
+        ["unknownField", 10, "deploy", "env", "region"],
+        ["unknownField", 12, "alone", "env", undefined],
+      ])
+      // What the author acts on: the variable, the field, and where a field comes from.
+      expect(doc.warnings[0]?.message).toContain("REGION")
+      expect(doc.warnings[0]?.message).toContain("regoin")
+      expect(doc.warnings[1]?.message).toContain("inputsId")
+    })
+  })
 })
 
 describe("writtenProps", () => {
