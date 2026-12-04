@@ -8,7 +8,8 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { act, cleanup, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
-const { useState } = await import("react")
+const { useRef, useState } = await import("react")
+const { flushSync } = await import("react-dom")
 const { AppModal } = await import("./app-modal.tsx")
 const { DialogTitle } = await import("./dialog.tsx")
 afterEach(cleanup)
@@ -17,12 +18,15 @@ const BACKDROP = "modal-backdrop"
 
 function Page({ onFocusBack }: { readonly onFocusBack?: () => void }) {
   const [open, setOpen] = useState(false)
+  const elsewhere = useRef<HTMLButtonElement>(null)
   return (
     <>
       <button type="button" onClick={() => setOpen(true)}>
         Open
       </button>
-      <button type="button">Elsewhere</button>
+      <button type="button" ref={elsewhere}>
+        Elsewhere
+      </button>
       <AppModal
         open={open}
         onClose={() => setOpen(false)}
@@ -33,6 +37,16 @@ function Page({ onFocusBack }: { readonly onFocusBack?: () => void }) {
       >
         <DialogTitle>Settings</DialogTitle>
         <button type="button">First</button>
+        {/* As the palette's Find in page… does: it closes the dialog, then the find bar takes focus. */}
+        <button
+          type="button"
+          onClick={() => {
+            flushSync(() => setOpen(false))
+            elsewhere.current?.focus()
+          }}
+        >
+          Go elsewhere
+        </button>
         <button type="button">Last</button>
       </AppModal>
     </>
@@ -113,6 +127,14 @@ describe("the window's dialog", () => {
     expect(dialog()).toBeNull()
     await settle()
     expect(document.activeElement).toBe(button("Open"))
+  })
+
+  it("leaves focus where a control in it put it once it had closed it", async () => {
+    const user = await opened()
+    await user.click(button("Go elsewhere"))
+    expect(dialog()).toBeNull()
+    await settle()
+    expect(document.activeElement).toBe(button("Elsewhere"))
   })
 
   it("closes when another dialog takes focus, and leaves focus there", async () => {
