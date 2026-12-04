@@ -61,7 +61,7 @@ const FinishProps = Schema.Struct({
   runningMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        'What the status line says while the final check runs, in place of "Running the final check". Inline markdown.',
+        'What the status line says while the final check runs, in place of "Running the final check...". Inline markdown.',
     }),
   ),
 }).check(atMostOneScript)

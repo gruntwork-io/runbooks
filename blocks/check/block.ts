@@ -44,7 +44,7 @@ const CheckProps = Schema.Struct({
   runningMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        'What the status line says while the check runs, in place of "Checking". Inline markdown.',
+        'What the status line says while the check runs, in place of "Checking...". Inline markdown.',
     }),
   ),
 }).check(oneScript)

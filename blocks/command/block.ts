@@ -35,7 +35,7 @@ const CommandProps = Schema.Struct({
   runningMessage: Schema.optionalKey(
     Schema.String.annotate({
       description:
-        'What the status line says while the script runs, in place of "Running". Inline markdown.',
+        'What the status line says while the script runs, in place of "Running...". Inline markdown.',
     }),
   ),
 }).check(oneScript)
