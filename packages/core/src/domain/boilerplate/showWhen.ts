@@ -8,7 +8,7 @@
  * this module, and the boilerplate reader checks the conditions with it.
  */
 
-import type { Field } from "@runbooks/blocks-core/form"
+import { type Field, optionsOf } from "@runbooks/blocks-core/form"
 
 /** The values each variable a field depends on must have for it to show, by variable name. */
 type ShowWhen = Record<string, string[]>
@@ -21,12 +21,7 @@ export interface ShowWhenVariable {
 
 /** The values a field lists in its config, an enum's or a multi-select list's; none from an output. */
 const listedValues = (field: Field): ReadonlyArray<string> | undefined => {
-  const options =
-    field.type === "enum"
-      ? field.options
-      : field.type === "list" && field.items?._tag === "Choices"
-        ? field.items.options
-        : undefined
+  const options = optionsOf(field)
   return options?._tag === "Listed" ? options.values : undefined
 }
 
