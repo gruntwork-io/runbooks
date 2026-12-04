@@ -436,6 +436,21 @@ Only an `<Inputs>` block's `boilerplate.yml` can use this form. Boilerplate itse
 
 The form and [`runbooks test`](/authoring/testing/) don't check `length(...)` and `regex(...)` rules. Boilerplate checks them when a `<Template>` renders, so a value that breaks one fails generation there, and in an `<Inputs>` block the rules have no effect.
 
+In an `<Inputs>` block's `boilerplate.yml`, the object form of either is checked by the form and by `runbooks test`:
+
+```yaml
+  - name: ProjectSlug
+    type: string
+    validations:
+      - type: regex
+        regex: ^[a-z][a-z0-9-]+$
+      - type: length
+        min: 3
+        max: 40
+```
+
+A `length` needs both `min` and `max`, finite numbers with `min` at most `max`. A `regex` pattern is a JavaScript regular expression with no flags, and matches anywhere in the value unless it is anchored with `^` and `$`. Either written another way is a [configuration error](/authoring/blocks/inputs/#configuration-errors).
+
 ## Template syntax
 
 Template files use Go template syntax. In the files a `<Template>` renders, reference a variable from `boilerplate.yml` with dot notation, as in `{{ .BucketName }}`, or as `{{ .inputs.BucketName }}`. Everywhere else in a runbook, such as a `<TemplateInline>` template, a `<Command>` or `<Check>` script, or a block's props, only `{{ .inputs.BucketName }}` works. See [Inputs and outputs](/authoring/inputs-and-outputs/#template-syntax).
@@ -725,9 +740,11 @@ On a `list` variable, `x-schema` makes the list a fixed-length tuple. Its keys a
 
 The form renders one input per element, in position order.
 
+A list is either a multi-select or a tuple, so an `x-schema` beside [`x-options`](#x-options) does nothing, and Runbooks shows a warning at its line: remove one of them. An `x-schema` on a variable that isn't a `list` or a `map`, or one with no keys on a `list`, does nothing either, with a warning.
+
 ### `x-schema-instance-label`
 
-Sets the label for each entry of a schema-based map. It defaults to "Entry name":
+Sets the label for each entry of a schema-based map. It defaults to "Entry name". On a variable that isn't a `map` it does nothing, and Runbooks shows a warning at its line:
 
 ```yaml
 - name: AWSAccounts

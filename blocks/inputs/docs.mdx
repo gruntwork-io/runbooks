@@ -124,6 +124,8 @@ Each setting in the YAML is checked when Runbooks opens the runbook. A malformed
 
 Two settings are read leniently, and are not errors: a `type` Runbooks doesn't know, or none, is `string`, and a type in another case is read in lowercase (`Enum` is `enum`); a validation Runbooks doesn't know is never checked. A config with no `variables` is a form with no fields.
 
+Settings that do nothing where they're written are warnings, not errors: the runbook shows each at its line, saying which key to remove, and the form works without it. These are an `x-schema` on a variable that isn't a `list` or a `map`, on a `list` with `x-options`, whose picker its options draw, or with no keys on a `list`; and an `x-schema-instance-label` on a variable that isn't a `map`.
+
 A [default that uses other values](#defaults-that-use-other-values) is a configuration error, naming the variable and the character it goes wrong at, when it can never render: it holds an `if`, `range` or `with` without its `end`, an `end` or `else` outside one, or a `{{` without its `}}` beside a whole `{{ }}`, uses itself, or uses a variable whose `x-show-when` depends on it. So is one with more than 256 parts, naming how many, and one that uses an output of a block id no block in the runbook has, naming the id. A string with a `{{` but no whole `{{ }}`, such as `x{{ .B`, uses nothing: the default is that text.
 
 ## Defaults that use other values

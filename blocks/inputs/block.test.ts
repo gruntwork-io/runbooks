@@ -324,6 +324,70 @@ describe("Inputs", () => {
     ])
   })
 
+  it("warns of a setting that does nothing, in its YAML or the file its `path` names, at its line, and shows its form without it", async () => {
+    const warned = (runbook: string, files: Record<string, string> = {}) =>
+      withSession(
+        runbook,
+        (s) =>
+          Effect.map(s.fields("config"), (fields) => ({
+            warnings: s.warnings.map(({ code, location: { file, span, prop }, message }) => [
+              code,
+              file,
+              span.start.line,
+              span.start.column,
+              prop,
+              message,
+            ]),
+            blocks: s.blocks.map((block) => block._tag),
+            fields,
+          })),
+        files,
+      )
+    const inline = [
+      '<Inputs id="config">',
+      "",
+      "```yaml",
+      "variables:",
+      "  - name: Name",
+      "    x-schema: { first: string }",
+      "```",
+      "",
+      "</Inputs>",
+    ].join("\n")
+    expect(await warned(inline)).toEqual({
+      warnings: [
+        [
+          "ignoredSetting",
+          RUNBOOK,
+          6,
+          5,
+          "yaml",
+          'The YAML in <Inputs> has a setting that does nothing: `x-schema` is only for a list or map field, and "Name" has the type string: remove it.',
+        ],
+      ],
+      blocks: ["Configured"],
+      fields: [["Name", null]],
+    })
+    expect(
+      await warned('<Inputs id="config" path="vpc" />', {
+        "vpc/boilerplate.yml": "variables:\n  - name: a\n    x-schema-instance-label: Tag\n",
+      }),
+    ).toEqual({
+      warnings: [
+        [
+          "ignoredSetting",
+          "/rb/vpc/boilerplate.yml",
+          3,
+          5,
+          "path",
+          'The YAML in vpc/boilerplate.yml has a setting that does nothing: `x-schema-instance-label` is only for a map field, and "a" has the type string: remove it.',
+        ],
+      ],
+      blocks: ["Configured"],
+      fields: [["a", null]],
+    })
+  })
+
   it("starts each field `prefilledVariables` names with its value, from the YAML or a file", async () => {
     const prefilled = 'prefilledVariables={{ Region: "eu-west-1", Count: 5 }}'
     expect(
@@ -651,8 +715,10 @@ describe("Inputs", () => {
         ])
         yield* s.run("list_regions")
         const listed = yield* region()
-        expect(listed?.options).toEqual(["eastus", "westus2"])
-        expect(listed?.optionLabels).toEqual({ eastus: "East US", westus2: "westus2" })
+        expect(listed).toMatchObject({
+          options: ["eastus", "westus2"],
+          optionLabels: { eastus: "East US", westus2: "westus2" },
+        })
         expect(yield* s.status("config")).toEqual({ _tag: "Idle" })
         yield* s.set("config", { Region: "mars" })
         expect((yield* region())?.error).toBe("Expected one of: eastus, westus2.")

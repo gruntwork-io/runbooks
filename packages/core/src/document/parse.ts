@@ -495,6 +495,7 @@ class Parse {
       if (!script) this.fileReads(named, fact.texts)
     }
     const blocks = this.blocks.filter((block) => block !== undefined)
+    for (const walked of blocks) this.ignoredSettings(walked, texts.get(walked.index))
     /** Where each *AuthId the graph refused is written: its warning would say it still works. */
     const refused = new Set<string>()
     const edges = referenceGraph(
@@ -577,6 +578,49 @@ class Parse {
           )
         }
       }
+    }
+  }
+
+  /**
+   * A warning for each setting a block whose props decode ignores
+   * (`ignoredSettings`): in the YAML inside it, at its line there, worded
+   * as an error there is; or in a file it names, at its place there.
+   */
+  private ignoredSettings(walked: Walked, texts: RunbookTexts | undefined): void {
+    const settingsOf = walked.block.ignoredSettings
+    if (settingsOf === undefined || walked.props === undefined) return
+    const where = {
+      tag: walked.tag,
+      ...(walked.idAsWritten === undefined ? {} : { id: walked.idAsWritten }),
+    }
+    const children = walked.block.children
+    const childrenProp = children.kind === "yaml" ? children.prop : undefined
+    const yaml = this.yamlRead.get(walked.index)
+    for (const setting of settingsOf(walked.props, texts ?? new Map())) {
+      if (setting._tag === "InFile") {
+        this.warn(
+          "ignoredSetting",
+          setting.message,
+          pointSpan(setting.at.line, setting.at.column),
+          where,
+          setting.prop,
+          undefined,
+          namedFileLocation(this.options.file, setting.at.file),
+        )
+        continue
+      }
+      const offset =
+        yaml === undefined ? undefined : nodeAt(yaml.doc.contents, setting.path)?.range?.[0]
+      const at = yaml === undefined || offset === undefined ? undefined : yaml.lines.linePos(offset)
+      this.warn(
+        "ignoredSetting",
+        `The YAML in <${walked.tag}> has a setting that does nothing: ${setting.message}.`,
+        yaml === undefined || at === undefined
+          ? walked.span
+          : pointSpan(yaml.start.line + at.line, yaml.start.column - 1 + at.col),
+        where,
+        childrenProp ?? "",
+      )
     }
   }
 
@@ -672,12 +716,14 @@ class Parse {
     block: { readonly tag: string; readonly id?: string },
     prop: string,
     suggestion?: string,
+    /** A file the runbook's blocks name, when the warning is in it. */
+    file?: string,
   ): void {
     this.warnings.push(
       new ConfigWarning({
         code,
         message,
-        location: { file: this.options.file, span, block, prop },
+        location: { file: file ?? this.options.file, span, block, prop },
         ...(suggestion !== undefined ? { suggestion } : {}),
       }),
     )

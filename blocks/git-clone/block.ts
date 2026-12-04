@@ -46,7 +46,7 @@
  *   checkout there (`checkResumed`): one that is gone starts the block
  *   over, and the block says so, as today's does.
  */
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import {
   BlockId,
   defineTask,
@@ -56,7 +56,7 @@ import {
   requiredTitle,
   type TaskValues,
 } from "@runbooks/blocks-core/contract"
-import type { Field, FormSpec } from "@runbooks/blocks-core/form"
+import { type FormSpec, regexRule, type TextField } from "@runbooks/blocks-core/form"
 import { normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
 import { gitFolderPart } from "@runbooks/core/domain/git/git-folder"
 import { gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
@@ -127,7 +127,12 @@ const CheckoutFolderPath = Schema.String.check(
  * fails here, in GitClone's words, which say to adopt the checkout, before
  * a run would fail on a path outside the working folder.
  */
-const NOT_ABSOLUTE = "^(?![/\\\\]|[A-Za-z]:)"
+const NOT_ABSOLUTE = Option.toArray(
+  regexRule(
+    "^(?![/\\\\]|[A-Za-z]:)",
+    `Local Checkout is a folder in the session's working folder, relative to it, such as infra-live. ${ADOPT_INSTEAD}`,
+  ),
+)
 
 const GitCloneProps = Schema.Struct({
   /** Today's default title, "Clone Repository", is gone: every GitClone names itself. */
@@ -216,8 +221,8 @@ const textField = (
   name: string,
   description: string,
   start: string | undefined,
-  more: Partial<Field>,
-): Field => ({
+  more: Partial<TextField>,
+): TextField => ({
   name,
   type: "string",
   description,
@@ -239,8 +244,11 @@ const formOf = (p: GitCloneProps): FormSpec => ({
       type: "enum",
       description: "Clone a repository, or use a checkout already in the session's working folder.",
       default: startingSource(p),
-      options: [...SOURCES],
-      optionLabels: { clone: "Clone from remote", local: "Use local checkout" },
+      options: {
+        _tag: "Listed",
+        values: SOURCES,
+        labels: { clone: "Clone from remote", local: "Use local checkout" },
+      },
       required: true,
       validations: [],
       sensitive: false,
@@ -283,13 +291,7 @@ const formOf = (p: GitCloneProps): FormSpec => ({
       p.prefilledRepoDir,
       {
         required: true,
-        validations: [
-          {
-            kind: "regex",
-            message: `Local Checkout is a folder in the session's working folder, relative to it, such as infra-live. ${ADOPT_INSTEAD}`,
-            args: [NOT_ABSOLUTE],
-          },
-        ],
+        validations: NOT_ABSOLUTE,
         ...onlyFor("local"),
       },
     ),
