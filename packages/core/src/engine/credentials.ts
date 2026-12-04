@@ -783,6 +783,8 @@ export interface Credentials {
     next: ReadonlyArray<CredentialSlot>,
     kept: ReadonlySet<BlockId>,
   ) => Effect.Effect<void>
+  /** How many entries each store of per-block state holds, by its name (`SessionWork.reloaded`). */
+  readonly storeSizes: () => Readonly<Record<string, number>>
 }
 
 export function makeCredentials(
@@ -2022,6 +2024,8 @@ export function makeCredentials(
       )
       return Effect.all(stopped, { discard: true })
     },
+
+    storeSizes: () => ({ credentials: credentials.size, resuming: resuming.size }),
 
     outputs: (index) => {
       const { slot } = at(index)

@@ -2086,4 +2086,45 @@ describe("a reload that starts every block over", () => {
       ),
     ).then(() => expect(over).toEqual({}))
   })
+
+  it("holds no login of a block it dropped that started over while it waited, after 100 reloads", () => {
+    const over: Record<string, string> = {}
+    const providers = providersOf({ cloud: finds })
+    /** A form whose fields hold `version`, and a login to `account` that reads it. */
+    const loginAt = (version: number, suffix: string, account = "111") =>
+      runbookOf(
+        formOf(`form${suffix}`, ["region", `zone${version}`]),
+        `<CloudLogin id="cloud${suffix}" account="${account}" region="{{ .inputs.region }}" inputsId="form${suffix}" />`,
+      )
+    return withEngine(
+      loginAt(0, "-0"),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        let suffix = "-0"
+        for (let version = 1; version <= 100; version++) {
+          yield* rb.set(`form${suffix}`, { region: "eu-west-1" })
+          yield* rb.run(`form${suffix}`)
+          const signedIn = yield* rb.wait(`cloud${suffix}`)
+          expect(signedIn.block.status).toEqual(DONE)
+          // Both start over: the login keeps its sign-in for when it detects
+          // again, and waits for the form, which no one submits.
+          expect(yield* rb.save(loginAt(version, suffix, "222"))).toEqual({ _tag: "Reloaded" })
+          // Then both go, for blocks of other ids.
+          suffix = `-${version}`
+          expect(yield* rb.save(loginAt(version, suffix))).toEqual({ _tag: "Reloaded" })
+        }
+      }).pipe(
+        Effect.provideService(SessionWork, {
+          decided: () => {},
+          read: () => {},
+          reloaded: ({ blocks, stores }) => {
+            for (const [store, size] of Object.entries(stores))
+              if (size > blocks) over[store] = `${size} entries for ${blocks} blocks`
+          },
+        }),
+      ),
+      { providers },
+    ).then(() => expect(over).toEqual({}))
+  })
 })

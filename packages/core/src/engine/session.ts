@@ -5086,6 +5086,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     previewStarts: previewStarts.size,
     runs: runs.size,
     unchecked: unchecked.length,
+    ...credentials.storeSizes(),
     approvals: approvals.size,
     askings: askings.size,
     forms: forms.size,
