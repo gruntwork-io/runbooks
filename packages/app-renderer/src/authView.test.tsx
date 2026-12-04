@@ -250,6 +250,44 @@ describe("the common auth view", () => {
     expect(document.body.innerHTML).not.toContain("typed-secret-9c2e")
   })
 
+  it("names its button Authenticate, or the method's own words, and keeps it off until each required field and one field of each oneOf group holds a value", async () => {
+    const user = userEvent.setup()
+    const block = lived({ _tag: "SignedOut", methods: [CREDENTIALS], defaultMethod: "credentials" })
+    const button = () => screen.getByRole("button", { name: "Authenticate" })
+    expect(button()).toHaveProperty("disabled", true)
+    await user.type(screen.getByLabelText(/Access Key ID/), "AKIAEXAMPLE")
+    expect(button()).toHaveProperty("disabled", true)
+    await user.type(screen.getByLabelText(/Secret Access Key/), "typed-secret-9c2e")
+    expect(button()).toHaveProperty("disabled", false)
+    await user.clear(screen.getByLabelText(/Access Key ID/))
+    expect(button()).toHaveProperty("disabled", true)
+    // A required field the block fills in counts as filled.
+    cleanup()
+    lived({ _tag: "SignedOut", methods: [SSO], defaultMethod: "sso" })
+    expect(button()).toHaveProperty("disabled", false)
+    // One field of a oneOf group will do; a method of its own words names its button so.
+    cleanup()
+    const principal = {
+      name: "service_principal",
+      label: "Service Principal",
+      fields: [
+        { name: "clientId", label: "Client ID", required: true, secret: false },
+        { name: "clientSecret", label: "Client Secret", required: false, secret: true },
+        { name: "certificate", label: "Certificate", required: false, secret: false },
+      ],
+      oneOf: [["clientSecret", "certificate"]],
+      defaults: {},
+      look: { submit: "Sign in", help: [], fields: {} },
+    }
+    lived({ _tag: "SignedOut", methods: [principal] })
+    const signIn = () => screen.getByRole("button", { name: "Sign in" })
+    await user.type(screen.getByLabelText(/Client ID/), "00000000")
+    expect(signIn()).toHaveProperty("disabled", true)
+    await user.type(screen.getByLabelText("Certificate"), "/tmp/sp.pem")
+    expect(signIn()).toHaveProperty("disabled", false)
+    expect(block.sent).toEqual([])
+  })
+
   it("marks a field the method signs in without as optional, and no required field or field of a oneOf group", () => {
     const key = {
       name: "key",
