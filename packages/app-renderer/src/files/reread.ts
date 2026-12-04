@@ -6,7 +6,7 @@
  */
 import { Effect } from "effect"
 import type { BlockView } from "@runbooks/core/protocol"
-import type { BlockStatus } from "../byClass.ts"
+import type { BlockStatus } from "@runbooks/core/protocol"
 import type { LiveStore } from "../live.ts"
 import { makeStore, type Store } from "../store.ts"
 

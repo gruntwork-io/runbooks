@@ -125,6 +125,7 @@ import {
   views,
 } from "@runbooks/blocks/viewMap"
 import {
+  type BlockStatus,
   assetUrl,
   type BlockAction,
   type BlockView,
@@ -141,7 +142,7 @@ import { Button } from "@runbooks/ui/button"
 import { ApprovalRequest } from "./approvalRequest.tsx"
 import { AuthView } from "./authView.tsx"
 import { BlockLink, frameId } from "./blockLink.tsx"
-import { approvalOf, type BlockStatus, instructionOf, statusOf, viewDataDoesOf } from "./byClass.ts"
+import { approvalOf, instructionOf, statusOf, viewDataDoesOf } from "./byClass.ts"
 import {
   FollowingContext,
   useBlockView,

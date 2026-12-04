@@ -37,7 +37,7 @@ import { AlertTriangle, Link2 } from "lucide-react"
 import { Fragment, type ReactNode, useId } from "react"
 import { codePointName, type DocumentBlock, type NextRun } from "@runbooks/core/protocol"
 import { BlockLink } from "./blockLink.tsx"
-import type { BlockStatus } from "./byClass.ts"
+import type { BlockStatus } from "@runbooks/core/protocol"
 import { ScriptText } from "./scriptText.tsx"
 import { SourceView } from "./sourceView.tsx"
 

@@ -1,6 +1,13 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
-import { BlockView, LIMITS, LogPage, SessionId } from "@runbooks/core/protocol"
+import {
+  BlockId,
+  BlockStatus,
+  BlockView,
+  LIMITS,
+  LogPage,
+  SessionId,
+} from "@runbooks/core/protocol"
 import { makeEngineClient } from "../engine.ts"
 import { fails, fakeMain } from "../fakeMain.ts"
 import { makeLiveStore } from "../live.ts"
@@ -61,11 +68,9 @@ const revealedLine = () => revealed.at(-1)?.textContent
 
 const SESSION = Schema.decodeSync(SessionId)("3fa85f64-5717-4562-b3fc-2c963f66afa6")
 const RUNBOOK = "/work/runbooks/setup/runbook.mdx"
-// A block's id, as every class's view (`BlockView`) has it: the window's tests import the protocol only.
 // The id decodes normalized (blocks/core/contract.ts BlockId): apply_vpc.
-const BLOCK = Schema.decodeSync(BlockView.members[0].fields.block)("apply-vpc")
-// A task's status, as its view (`BlockView`) has it.
-const decodeStatus = Schema.decodeUnknownSync(BlockView.members[2].fields.status)
+const BLOCK = Schema.decodeSync(BlockId)("apply-vpc")
+const decodeStatus = Schema.decodeUnknownSync(BlockStatus)
 
 /** A failed apply: three NAT gateway lines. */
 const APPLY = [

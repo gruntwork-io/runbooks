@@ -62,6 +62,14 @@ export { CliInstallError } from "../errors/index.ts"
 export { MarkdownPart } from "../document/tree.ts"
 
 /**
+ * A block's id, as a summary or view names it, and the status of a block
+ * with a lifecycle (`BlockSummary.status`), which a window reads by name:
+ * it reaches the block contract through this module only.
+ */
+export { BlockId } from "@runbooks/blocks-core/contract"
+export { BlockStatus } from "@runbooks/blocks-core/status"
+
+/**
  * The window makes the URL of a file in a runbook's assets/ folder with the
  * core's rule, the one a block checks a path it takes with, for a walked
  * image and for a block's view (`ViewProps.assetUrl`).

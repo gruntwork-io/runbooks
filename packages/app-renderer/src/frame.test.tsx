@@ -6,14 +6,15 @@ import type { View, ViewRequest } from "@runbooks/blocks/viewMap"
 import { cn } from "@runbooks/ui/cn"
 import {
   ApprovalId,
+  BlockId,
   BlockView,
   DocumentBlock,
   DocumentView,
   NextRunVersion,
-  ViewDataView,
   SessionId,
   Settings,
   type ShownView,
+  ViewDataView,
 } from "@runbooks/core/protocol"
 import { makeEngineClient } from "./engine.ts"
 import { dies, fails, fakeMain } from "./fakeMain.ts"
@@ -79,8 +80,7 @@ const OPENED_JSON = {
   warnings: [],
 }
 const OPENED = Schema.decodeUnknownSync(DocumentView)(OPENED_JSON)
-// A block's id, as every class's view (`BlockView`) has it: the window's tests import the protocol only.
-const blockId = Schema.decodeSync(BlockView.members[0].fields.block)
+const blockId = Schema.decodeSync(BlockId)
 
 const placed = (fields: Record<string, unknown>): DocumentBlock =>
   Schema.decodeUnknownSync(DocumentBlock)({

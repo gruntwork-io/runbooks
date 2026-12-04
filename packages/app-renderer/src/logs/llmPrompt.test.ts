@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
-import { BlockView } from "@runbooks/core/protocol"
+import { BlockStatus } from "@runbooks/core/protocol"
 import { llmPrompt } from "./llmPrompt.ts"
 
 // The prompt behind a log's Copy prompt for LLM (llmPrompt.ts), as today's
@@ -8,8 +8,7 @@ import { llmPrompt } from "./llmPrompt.ts"
 // log the prompt holds: the rebuild has no log file to point at.
 
 const RUNBOOK = "/work/runbooks/setup/runbook.mdx"
-// A task's status, as its view (`BlockView`) has it: the window's tests import the protocol only.
-const decodeStatus = Schema.decodeUnknownSync(BlockView.members[2].fields.status)
+const decodeStatus = Schema.decodeUnknownSync(BlockStatus)
 /** A block's status as the engine sends it; absent for none. */
 const status = (shown: unknown) => (shown === undefined ? undefined : decodeStatus(shown))
 

@@ -73,7 +73,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@runbooks/ui/dropdown-menu"
-import type { BlockStatus } from "../byClass.ts"
+import type { BlockStatus } from "@runbooks/core/protocol"
 import { stripAnsi } from "./ansi.ts"
 import { CopyButton } from "./copyButton.tsx"
 import { download, type LogFormat, logFile, logFileName } from "./download.ts"

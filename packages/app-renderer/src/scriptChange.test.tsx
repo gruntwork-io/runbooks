@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
-import { BlockView, DocumentBlock, DocumentView, Settings } from "@runbooks/core/protocol"
+import { BlockId, BlockView, DocumentBlock, DocumentView, Settings } from "@runbooks/core/protocol"
 import { cn } from "@runbooks/ui/cn"
 import { type Following, FollowingContext } from "./following.ts"
 import { makeLiveStore } from "./live.ts"
@@ -28,8 +28,7 @@ const RUNBOOK = "/work/demo/runbook.mdx"
 const SESSION = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
 const HASH = `sha256:${"4".repeat(64)}`
 const DRAWN = `sha256:${"7".repeat(64)}`
-// A block's id, as every class's view (`BlockView`) has it: the window's tests import the protocol only.
-const blockId = Schema.decodeSync(BlockView.members[0].fields.block)
+const blockId = Schema.decodeSync(BlockId)
 const SPAN = { start: { line: 3, column: 1 }, end: { line: 3, column: 30 } }
 
 const SETTINGS = {

@@ -11,6 +11,7 @@
  */
 import type {
   Approval,
+  BlockStatus,
   BlockSummary,
   BlockView,
   DocumentBlock,
@@ -21,9 +22,6 @@ import type {
 
 type Shown = BlockSummary | BlockView
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
-
-/** Where a form, task or credential block is in its lifecycle. A display block has none. */
-export type BlockStatus = Exclude<Shown, { readonly class: "display" }>["status"]
 
 /**
  * The status of the block `shown` is of. None for a display block, which

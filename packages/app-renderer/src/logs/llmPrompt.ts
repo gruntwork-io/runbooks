@@ -4,7 +4,7 @@
  * an assistant that names the block and the runbook file the log comes
  * from, holds the log's last lines, and asks what the block's status asks.
  */
-import type { BlockStatus } from "../byClass.ts"
+import type { BlockStatus } from "@runbooks/core/protocol"
 
 /** How many of the log's last lines the prompt holds: errors are usually near the end. */
 const INLINE_LINES = 200

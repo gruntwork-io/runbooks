@@ -5,7 +5,7 @@
  * Finish is not. The frame's step mark and Contents' count both read it.
  */
 import type { DocumentBlock } from "@runbooks/core/protocol"
-import type { BlockStatus } from "./byClass.ts"
+import type { BlockStatus } from "@runbooks/core/protocol"
 
 export function stepDone(block: DocumentBlock, status: BlockStatus | undefined): boolean {
   if (status?._tag !== "Done") return false
