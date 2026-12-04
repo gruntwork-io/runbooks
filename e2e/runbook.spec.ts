@@ -26,12 +26,12 @@ const MAX_NESTING = 100
 const quoted = (quotes: number, text: string) => `${"> ".repeat(quotes)}${text}\n`
 
 test.describe("a runbook given on the command line", () => {
-  test("shows its title, headings, a list, a code block, a link and a block's frame", async ({
+  test("shows its name in the title bar, headings, a list, a code block, a link and a block's frame", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [runbook("walk")] })
     await expectCleanRunbook(page)
-    await expect(page.getByRole("heading", { level: 1, name: "Walk the document" })).toBeVisible()
+    await expect(page.getByTestId("runbook-name")).toHaveText("walk")
     await expect(runbookHeading(page, "Set up the network")).toBeVisible()
     // The body's list: the trust prompt above it lists the Command.
     await expect(page.locator(".runbook-body").getByRole("listitem")).toHaveText([

@@ -158,7 +158,9 @@ test.describe("The theme", () => {
     const { page } = await launch({ settings: { theme: "dark" } })
     await expect.poll(() => isDark(page)).toBe(true)
     await page.emulateMedia({ colorScheme: "light" })
-    await expect(page.getByRole("banner").locator(".app-title")).toHaveText("Runbooks")
+    await expect(
+      page.getByRole("banner").getByRole("img", { name: "Gruntwork Runbooks" }),
+    ).toBeVisible()
     expect(await isDark(page)).toBe(true)
   })
 })

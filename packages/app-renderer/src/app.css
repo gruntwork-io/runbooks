@@ -24,19 +24,64 @@
 @layer components {
   /*
    * The window as today's app draws it (web/src/App.tsx, Header.tsx,
-   * MDXContainer.tsx): a header bar, then a pane that scrolls, holding the
+   * MDXContainer.tsx): the title bar, then a pane that scrolls, holding the
    * runbook in a card as tall as the pane at least. The card is
    * `markdown-body` (runbook.tsx), so github-markdown.css draws its prose.
    */
   .app {
     @apply flex h-full flex-col;
   }
+  /*
+   * The title bar (titleBar.tsx), as today's Header.tsx draws it. The window
+   * has no frame, so it is dragged by the header, and by nothing in it a
+   * click or a hover is for: its buttons, a field, the runbook's name.
+   */
   .app-header {
-    @apply flex min-h-16 flex-none items-center border-b border-border bg-bg-default p-4 pl-20 text-xl font-bold text-foreground select-none;
+    @apply relative z-10 flex min-h-16 w-full flex-none border-b border-border bg-bg-default p-4 font-semibold text-muted-foreground select-none;
+    -webkit-app-region: drag;
   }
-  /* The Header menu's button, at the header's right (palette/headerMenu.tsx). */
+  .app-header :is(button, input, .title-bar-runbook-name),
+  /* The Header menu, and a tooltip, open over the header's bottom edge: the window takes no drag there. */
+  [data-radix-popper-content-wrapper] {
+    -webkit-app-region: no-drag;
+  }
+  /* Past macOS's traffic lights, which sit inset in the header. Light on dark in the dark theme (logo.tsx). */
+  .app-logo {
+    @apply absolute top-1/2 left-20 h-8 w-auto -translate-y-1/2 text-[#160C56] dark:text-white;
+  }
+  /*
+   * Between the logo and the Header menu, which on Windows and Linux sits
+   * beside the window's controls: a long runbook name fills the room
+   * between them, and is cut short.
+   */
+  .title-bar-center {
+    @apply mr-4 ml-24 flex min-w-0 flex-1 items-center justify-end gap-1.5 md:mx-60 md:justify-center;
+  }
+  .title-bar-runbook {
+    @apply hidden min-w-0 items-center gap-1.5 md:flex;
+  }
+  .title-bar-runbook-name {
+    @apply truncate text-sm text-foreground;
+  }
+  .title-bar-divider {
+    @apply mx-2 h-4 border-l border-border;
+  }
+  .title-bar-session-label {
+    @apply hidden shrink-0 text-xs font-normal lg:inline;
+  }
+  /*
+   * The Header menu (palette/headerMenu.tsx), at the header's right: on
+   * Windows and Linux clear of the window's controls, which Electron draws
+   * there, about 140px wide.
+   */
+  .title-bar-menu {
+    @apply hidden font-normal md:absolute md:top-1/2 md:right-40 md:block md:-translate-y-1/2;
+  }
+  .title-bar-menu[data-mac] {
+    @apply md:right-5;
+  }
   .header-menu {
-    @apply ml-auto flex cursor-pointer items-center gap-1 text-base font-normal transition-colors hover:text-foreground;
+    @apply flex cursor-pointer items-center gap-1 transition-colors hover:text-foreground;
   }
   /* What dims the page under the command palette, as today's overlay does (palette/palette.tsx). */
   .palette-backdrop {
@@ -67,16 +112,6 @@
   }
   .runbook {
     @apply shrink-0 grow rounded-lg border border-border p-6 shadow-md lg:p-8;
-  }
-  /* The runbook's name, as today's header bar shows it. */
-  .runbook-name {
-    @apply mb-4 flex items-center gap-1.5;
-  }
-  .runbook-name > svg {
-    @apply size-4 shrink-0 text-muted-foreground;
-  }
-  .markdown-body .runbook-name > h1 {
-    @apply m-0 border-b-0 p-0 text-sm font-semibold text-foreground;
   }
   .asking {
     @apply text-muted-foreground;
@@ -1456,27 +1491,26 @@
   }
 
   /*
-   * The open session (sessions/sessionBar.tsx), above its runbook: its name
-   * as today's title bar draws it, a pill that a click turns into a field
-   * (web/src/components/layout/SessionName.tsx), and the notice of how it
+   * The open session's name in the title bar, a pill that a click turns
+   * into a field, as today's SessionName.tsx draws it (sessions/
+   * sessionName.tsx), and above the runbook the notice of how the session
    * opened, as today's SessionResumedNotice.tsx.
    */
-  .session-bar,
   .session-notice {
     @apply mx-auto w-full max-w-[55rem];
-  }
-  .session-bar {
-    @apply mb-2 flex items-center gap-1.5 text-xs text-muted-foreground;
   }
   .session-name,
   .session-name-field {
     @apply rounded-full border px-2 py-0.5 font-mono text-xs font-normal text-foreground;
   }
   .session-name {
-    @apply flex shrink-0 cursor-text items-center gap-1 border-border bg-muted transition-colors hover:border-ring focus-visible:border-ring;
+    @apply flex shrink-0 cursor-default items-center gap-1 border-border bg-muted transition-colors hover:cursor-text hover:border-ring focus-visible:border-ring;
   }
   .session-name > svg {
-    @apply size-3 text-muted-foreground;
+    @apply size-3 text-muted-foreground transition-colors;
+  }
+  .session-name:is(:hover, :focus-visible) > svg {
+    @apply text-foreground;
   }
   .session-name-form {
     @apply relative shrink-0;
@@ -1484,7 +1518,7 @@
   .session-name-field {
     @apply w-56 border-border bg-bg-default outline-none focus:ring-1 focus:ring-ring aria-invalid:border-destructive;
   }
-  /* The bar's copy buttons and what they say (sessions/copyButton.tsx), as today's title bar's. */
+  /* The title bar's copy buttons and what they say (sessions/copyButton.tsx), as today's. */
   .session-copy {
     @apply shrink-0 cursor-pointer rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground;
   }
@@ -1501,7 +1535,7 @@
     @apply text-destructive;
   }
   .session-name-problem {
-    @apply absolute top-full left-0 z-10 mt-2 w-72 rounded-md border border-border bg-popover p-2 text-xs text-destructive shadow-md;
+    @apply absolute top-full left-1/2 z-10 mt-2 w-72 -translate-x-1/2 rounded-md border border-border bg-popover p-2 text-xs font-normal text-destructive shadow-md;
   }
   .session-notice {
     @apply mb-3 flex items-start gap-3 rounded-md border border-info/40 bg-info-muted px-4 py-3 text-sm;

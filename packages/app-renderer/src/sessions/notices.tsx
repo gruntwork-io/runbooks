@@ -15,10 +15,13 @@
  */
 import { DateTime } from "effect"
 import { Flag, History, X } from "lucide-react"
+import { useState } from "react"
 import type { ResumeProblem } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import type { Opened } from "../live.ts"
 import { ago } from "./ago.ts"
+import { useOpened, useSessionName } from "./following.ts"
+import type { SessionRequests } from "./requests.ts"
 
 const list = new Intl.ListFormat("en", { type: "conjunction" })
 
@@ -37,6 +40,36 @@ export function problemText(problem: ResumeProblem): string {
     case "Unreadable":
       return `What ${blocks} held could not be decrypted, so they start over.`
   }
+}
+
+/**
+ * The notice of how the session the window follows opened, once the window
+ * has read it, until the person dismisses it.
+ */
+export function OpenedNotice({
+  name: opening,
+  requests,
+}: {
+  /** The session's name as the window opened it, which shows until the window reads it. */
+  readonly name: string
+  /** The window's: what its menus ask of the sessions. */
+  readonly requests: SessionRequests
+}) {
+  const name = useSessionName() ?? opening
+  const opened = useOpened()
+  const [dismissed, setDismissed] = useState(false)
+  // Read once: a notice says how long ago as of when it showed.
+  const [now] = useState(() => Date.now())
+  return opened === undefined || dismissed ? null : (
+    <SessionNotice
+      name={name}
+      opened={opened}
+      now={now}
+      onDismiss={() => setDismissed(true)}
+      onStartOver={requests.resetSession}
+      onSwitch={requests.switchSession}
+    />
+  )
 }
 
 export function SessionNotice({

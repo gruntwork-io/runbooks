@@ -334,7 +334,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/window.spec.ts",
         test: "shows the renderer's page",
-        asserts: 'await expect(page).toHaveTitle("Runbooks")',
+        asserts: 'await expect(page).toHaveTitle("Gruntwork Runbooks")',
       },
       {
         file: "e2e/window.spec.ts",
@@ -628,9 +628,8 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/runbook.spec.ts",
-        test: "shows its title, headings, a list, a code block, a link and a block's frame",
-        asserts:
-          'await expect(page.getByRole("heading", { level: 1, name: "Walk the document" })).toBeVisible()',
+        test: "shows its name in the title bar, headings, a list, a code block, a link and a block's frame",
+        asserts: 'await expect(page.getByTestId("runbook-name")).toHaveText("walk")',
       },
       {
         file: "e2e/template-inline.spec.ts",
@@ -917,11 +916,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/launch.spec.ts",
         test: "again with a runbook's path, from another folder, shows that runbook in the first window",
-        asserts: [
-          "await expect(",
-          'page.getByRole("heading", { level: 1, name: "Command, end to end" }),',
-          ").toBeVisible()",
-        ].join("\n"),
+        asserts: 'await expect(page.getByTestId("runbook-name")).toHaveText("end-to-end")',
       },
     ],
     uncovered: [

@@ -124,7 +124,7 @@ test.describe("launching the rebuilt app", () => {
       const runbook = path.join(WALK, "runbook.mdx")
       const { page } = await launch({ args: [runbook] })
       await expectCleanRunbook(page)
-      await expect(page.getByRole("heading", { level: 1, name: "Walk the document" })).toBeVisible()
+      await expect(page.getByTestId("runbook-name")).toHaveText("walk")
       expect(await openRunbooks(page)).toEqual([runbook])
     },
   )
@@ -134,7 +134,7 @@ test.describe("launching the rebuilt app", () => {
     { tag: "@packaged" },
     async ({ launch }) => {
       const { page } = await launch({ args: ["walk"], cwd: RUNBOOKS })
-      await expect(page.getByRole("heading", { level: 1, name: "Walk the document" })).toBeVisible()
+      await expect(page.getByTestId("runbook-name")).toHaveText("walk")
       expect(await openRunbooks(page)).toEqual([path.join(WALK, "runbook.mdx")])
     },
   )
@@ -158,7 +158,7 @@ test.describe("launching the rebuilt app", () => {
       env,
       args: ["https://github.com/acme/runbooks/tree/main/walk"],
     })
-    await expect(page.getByRole("heading", { level: 1, name: "Walk the document" })).toBeVisible()
+    await expect(page.getByTestId("runbook-name")).toHaveText("walk")
     const [clone] = leftInClones(userDataDir)
     expect(await openRunbooks(page)).toEqual([
       path.join(userDataDir, "v1", "clones", String(clone), "runbooks", "walk", "runbook.mdx"),
@@ -219,7 +219,7 @@ test.describe("launching the rebuilt app", () => {
       env,
       args: ["https://github.com/acme/runbooks/tree/main/walk"],
     })
-    await expect(page.getByRole("heading", { level: 1, name: "Walk the document" })).toBeVisible()
+    await expect(page.getByTestId("runbook-name")).toHaveText("walk")
     const cloned = leftInClones(userDataDir)
     expect(cloned).toHaveLength(1)
     expect(cloned).not.toContain("left-by-a-crash")
@@ -233,14 +233,12 @@ test.describe("launching the rebuilt app", () => {
     { tag: "@packaged" },
     async ({ launch, launchAgain }) => {
       const { app, page } = await launch({ args: [RUNBOOK_FOLDER] })
-      await expect(
-        page.getByRole("heading", { level: 1, name: "Command, end to end" }),
-      ).toBeVisible()
+      await expect(page.getByTestId("runbook-name")).toHaveText("end-to-end")
 
       const second = await launchAgain(["walk"], { cwd: RUNBOOKS })
 
       expect(second.code, second.output).toBe(0)
-      await expect(page.getByRole("heading", { level: 1, name: "Walk the document" })).toBeVisible()
+      await expect(page.getByTestId("runbook-name")).toHaveText("walk")
       expect(app.windows()).toHaveLength(1)
       expect(await openRunbooks(page)).toEqual([
         path.join(RUNBOOK_FOLDER, "runbook.mdx"),

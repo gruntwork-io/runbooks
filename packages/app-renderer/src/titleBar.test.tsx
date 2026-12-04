@@ -1,27 +1,31 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Exit, Schema, Scope } from "effect"
-import { type EngineClient, SessionId, SessionSummary, SessionView } from "@runbooks/core/protocol"
-import { makeEngineClient } from "../engine.ts"
-import { fails, fakeMain, type FakeMain } from "../fakeMain.ts"
-import { type Following, FollowingContext } from "../following.ts"
-import { type Live, makeLiveStore, type Opened } from "../live.ts"
-import { makeReloadingStore } from "../reload.ts"
-import { NO_SCRIPT_FILES } from "../scriptFiles.ts"
-import { makeSettingsStore } from "../settings.ts"
-import { makeTrustingStore } from "../trust.ts"
-import type { SessionRequests } from "./requests.ts"
-import { installDom } from "../testDom.ts"
+import { type EngineClient, SessionId, SessionSummary } from "@runbooks/core/protocol"
+import { makeEngineClient } from "./engine.ts"
+import { fails, fakeMain, type FakeMain } from "./fakeMain.ts"
+import { type Following, FollowingContext } from "./following.ts"
+import { type Live, makeLiveStore } from "./live.ts"
+import { makeReloadingStore } from "./reload.ts"
+import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
+import { makeSettingsStore } from "./settings.ts"
+import { makeTrustingStore } from "./trust.ts"
+import { installDom } from "./testDom.ts"
 
 // The window's modules load in a page, as in the app (testDom.ts).
 const uninstall = installDom()
 afterAll(uninstall)
-const { SessionBar } = await import("./sessionBar.tsx")
-const { makeSessionRequests } = await import("./requests.ts")
-const { act, cleanup, render, screen, waitFor } = await import("@testing-library/react")
+const { RunbookTitle, TitleBar } = await import("./titleBar.tsx")
+const { makeSessionRequests } = await import("./sessions/requests.ts")
+const { agentAccessOf } = await import("./agentAccess/control.ts")
+const { pageSources } = await import("./pageSources.ts")
+const { makeWindowCommands } = await import("./palette/windowCommands.ts")
+const { makeDialogOpener } = await import("./system/customCaDialog.tsx")
+const { act, cleanup, render, screen, waitFor, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 
-// The open session's bar, over a main that answers the engine's commands
-// as JSON, and the session as the window follows it (`live`).
+// The title bar with an open runbook's part, over a main that answers the
+// engine's commands as JSON, and the session as the window follows it
+// (`live`).
 
 const SESSION = Schema.decodeSync(SessionId)("0199a5c2-7e3b-7c4d-9a1f-3b2c4d5e6f70")
 const summary = Schema.decodeUnknownSync(SessionSummary)({
@@ -44,8 +48,11 @@ const clientOf = async (main: FakeMain): Promise<EngineClient> => {
   return Effect.runPromise(Scope.provide(makeEngineClient(main.bridge), scope))
 }
 
-/** The bar over `main`, the window following a session it shows as `live`, with its own requests. */
-const barOf = async (main: FakeMain, live: Partial<Live> = {}) => {
+/**
+ * The title bar over `main`, the window following a session of the runbook
+ * at `path` it shows as `live`, with its own requests.
+ */
+const barOf = async (main: FakeMain, live: Partial<Live> = {}, path = summary.path) => {
   const store = makeLiveStore()
   store.set({ blocks: new Map(), ...live })
   const following: Following = {
@@ -64,9 +71,19 @@ const barOf = async (main: FakeMain, live: Partial<Live> = {}) => {
   }
   const engine = await clientOf(main)
   const requests = makeSessionRequests()
+  const commands = makeWindowCommands(
+    engine,
+    pageSources({
+      customCa: makeDialogOpener(),
+      agentAccess: agentAccessOf(engine),
+      version: "0.31.0",
+    }),
+  )
   const shown = render(
     <FollowingContext value={following}>
-      <SessionBar engine={engine} session={summary} requests={requests} />
+      <TitleBar commands={commands}>
+        <RunbookTitle engine={engine} session={{ ...summary, path }} requests={requests} />
+      </TitleBar>
     </FollowingContext>,
   )
   return { store, shown, requests }
@@ -84,28 +101,66 @@ const renames = (main: FakeMain) =>
 const field = () => screen.getByRole("textbox", { name: "Session name" })
 const nameButton = () => screen.getByTestId("session-name")
 
-/** `opened` as the engine sends it in a session's view. */
-const openedFrom = (fields: Record<string, unknown>): Opened => {
-  const view = Schema.decodeUnknownSync(Schema.toCodecJson(SessionView))({
-    session: SESSION,
-    name: "brave-badger",
-    path: summary.path,
-    trust: { trusted: true, hash: `sha256:${"0".repeat(64)}` },
-    blocks: [],
-    shown: [],
-    warnings: [],
-    ...fields,
+describe("the title bar", () => {
+  /** What the title bar shows, left to right: each control's name, and the text between them. */
+  const shown = () =>
+    Array.from(
+      screen
+        .getByRole("banner")
+        .querySelectorAll(
+          "[role='img'], button, [data-testid='runbook-name'], span:not([aria-hidden])",
+        ),
+      (each) => each.getAttribute("aria-label") ?? each.textContent,
+    )
+
+  it("shows, left to right, the logo, the runbook's name, the session's, and the Menu", async () => {
+    await barOf(renaming(), { name: "brave-badger" })
+    expect(shown()).toEqual([
+      "Gruntwork Runbooks",
+      "Copy runbook path",
+      "deploy",
+      "Session",
+      "Copy session name",
+      "Rename session brave-badger",
+      "Copy session directory",
+      "Menu",
+    ])
   })
-  return {
-    ...(view.resumed === undefined ? {} : { resumed: view.resumed }),
-    ...(view.previousFinished === undefined ? {} : { previousFinished: view.previousFinished }),
-    ...(view.finished === undefined ? {} : { finished: view.finished }),
-  }
-}
+
+  it("names the runbook by its folder, which a name cut short shows whole in its tooltip, on Windows too", async () => {
+    await barOf(renaming(), {}, "C:\\work\\deploy-the-vpc\\runbook.mdx")
+    const name = screen.getByTestId("runbook-name")
+    expect(name.textContent).toBe("deploy-the-vpc")
+    expect(name.getAttribute("title")).toBe("deploy-the-vpc")
+  })
+
+  it("shows only the logo and the Menu with no runbook open", async () => {
+    const engine = await clientOf(renaming())
+    render(
+      <TitleBar
+        commands={makeWindowCommands(
+          engine,
+          pageSources({
+            customCa: makeDialogOpener(),
+            agentAccess: agentAccessOf(engine),
+            version: "0.31.0",
+          }),
+        )}
+      />,
+    )
+    const banner = screen.getByRole("banner")
+    expect(within(banner).getByRole("img", { name: "Gruntwork Runbooks" })).toBeDefined()
+    expect(
+      within(banner)
+        .getAllByRole("button")
+        .map((each) => each.textContent),
+    ).toEqual(["Menu"])
+  })
+})
 
 describe("the session's name", () => {
   it("shows the name the window opened with, then the engine's, and titles the window with it", async () => {
-    document.title = "Runbooks"
+    document.title = "Gruntwork Runbooks"
     const { store, shown } = await barOf(renaming())
     expect(nameButton().textContent).toBe("brave-badger")
     expect(nameButton().getAttribute("aria-label")).toBe("Rename session brave-badger")
@@ -114,7 +169,14 @@ describe("the session's name", () => {
     expect(nameButton().textContent).toBe("prod-deploy")
     expect(document.title).toBe("prod-deploy - Gruntwork Runbooks")
     shown.unmount()
-    expect(document.title).toBe("Runbooks")
+    expect(document.title).toBe("Gruntwork Runbooks")
+  })
+
+  it("says it renames the session, on hover", async () => {
+    const user = userEvent.setup()
+    await barOf(renaming(), { name: "brave-badger" })
+    await user.hover(nameButton())
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Rename session")
   })
 
   it("turns into a field on a click, lowercases what is typed, and refuses a name it can check without asking", async () => {
@@ -221,138 +283,9 @@ describe("the session's name", () => {
     expect(document.activeElement).toBe(field())
     expect(field()).toHaveProperty("value", "brave-badger")
     shown.unmount()
-    // No session's bar is listening: nothing happens.
+    // No session's title is listening: nothing happens.
     act(() => requests.renameSession())
     expect(screen.queryByRole("textbox")).toBeNull()
-  })
-})
-
-describe("the notice of how the session opened", () => {
-  const notice = () => screen.queryByRole("status")
-
-  it("says the engine resumed a session, when it was last used and finished, and what it did not take back", async () => {
-    const lastUsed = new Date(Date.now() - 3 * 60 * 60_000).toISOString()
-    await barOf(renaming(), {
-      name: "brave-badger",
-      opened: openedFrom({
-        resumed: {
-          lastUsed,
-          problems: [
-            { _tag: "RunbookChanged", blocks: ["greet", "deploy"] },
-            { _tag: "OlderVersion", version: 1, blocks: ["greet"] },
-            { _tag: "NewerVersion", version: 9, blocks: ["login"] },
-            { _tag: "Unreadable", blocks: ["form", "login", "deploy"] },
-            { _tag: "RunbookChanged", blocks: [] },
-          ],
-        },
-        finished: { at: new Date(Date.now() - 2 * 60 * 60_000).toISOString(), block: "done" },
-      }),
-    })
-    expect(screen.getByText("Resumed session brave-badger")).toBeDefined()
-    expect(notice()?.textContent).toContain(
-      "Last used 3 hours ago. Its blocks, files and environment are as you left them. You finished this runbook in it (2 hours ago), so opening the runbook again won't resume it.",
-    )
-    expect(
-      Array.from(
-        screen.getByRole("list", { name: "Not resumed" }).querySelectorAll("li"),
-        (item) => item.textContent,
-      ),
-    ).toEqual([
-      "The runbook changed since then, so the runs of greet and deploy were not kept.",
-      "An older Runbooks saved the runs of greet, so they were not kept. Their values and sign-ins were.",
-      "A newer Runbooks saved what login held, which this one can't read, so they start over.",
-      "What form, login, and deploy held could not be decrypted, so they start over.",
-      "The runbook changed since then.",
-    ])
-  })
-
-  it("names the resumed session by its name now, and says nothing of a finish or problems it does not have", async () => {
-    const { store } = await barOf(renaming(), {
-      name: "brave-badger",
-      opened: openedFrom({ resumed: { lastUsed: new Date().toISOString(), problems: [] } }),
-    })
-    expect(notice()?.textContent).not.toContain("You finished")
-    expect(screen.queryByRole("list")).toBeNull()
-    act(() => store.set({ ...store.get(), name: "prod-deploy" }))
-    expect(screen.getByText("Resumed session prod-deploy")).toBeDefined()
-    expect(notice()?.textContent).toContain("Last used just now.")
-  })
-
-  it("says the runbook opened in a new session in place of a finished one, naming both", async () => {
-    await barOf(renaming(), {
-      name: "calm-cedar",
-      opened: openedFrom({
-        previousFinished: {
-          at: new Date(Date.now() - 2 * 86_400_000).toISOString(),
-          name: "brave-badger",
-        },
-      }),
-    })
-    expect(screen.getByText("New session calm-cedar")).toBeDefined()
-    expect(notice()?.textContent).toContain(
-      "You finished this runbook in session brave-badger (2 days ago), so it opened in a new one. The finished session is still saved.",
-    )
-  })
-
-  it("says a resumed session was finished when it was saved so, with no run of it since", async () => {
-    await barOf(renaming(), {
-      name: "brave-badger",
-      opened: openedFrom({
-        resumed: {
-          lastUsed: new Date(Date.now() - 3 * 60 * 60_000).toISOString(),
-          problems: [],
-          finishedAt: new Date(Date.now() - 4 * 86_400_000).toISOString(),
-        },
-      }),
-    })
-    expect(notice()?.textContent).toContain(
-      "You finished this runbook in it (4 days ago), so opening the runbook again won't resume it.",
-    )
-  })
-
-  it("starts the runbook over from a resumed session's notice, and opens the Sessions dialog from a new one's", async () => {
-    const user = userEvent.setup()
-    const heard: string[] = []
-    const listen = ({ requests }: { readonly requests: SessionRequests }) => {
-      requests.onResetSession(() => heard.push("reset"))
-      requests.onSwitchSession(() => heard.push("switch"))
-    }
-    listen(
-      await barOf(renaming(), {
-        name: "brave-badger",
-        opened: openedFrom({ resumed: { lastUsed: new Date().toISOString(), problems: [] } }),
-      }),
-    )
-    expect(screen.queryByRole("button", { name: "Switch session…" })).toBeNull()
-    await user.click(screen.getByRole("button", { name: "Start new session" }))
-    expect(heard).toEqual(["reset"])
-    cleanup()
-    listen(
-      await barOf(renaming(), {
-        name: "calm-cedar",
-        opened: openedFrom({
-          previousFinished: { at: new Date().toISOString(), name: "brave-badger" },
-        }),
-      }),
-    )
-    expect(screen.queryByRole("button", { name: "Start new session" })).toBeNull()
-    await user.click(screen.getByRole("button", { name: "Switch session…" }))
-    expect(heard).toEqual(["reset", "switch"])
-  })
-
-  it("goes when dismissed, and is not there for a session that opened new, or before the window read it", async () => {
-    const user = userEvent.setup()
-    await barOf(renaming(), {
-      opened: openedFrom({ resumed: { lastUsed: new Date().toISOString(), problems: [] } }),
-    })
-    await user.click(screen.getByRole("button", { name: "Dismiss" }))
-    expect(notice()).toBeNull()
-    cleanup()
-    await barOf(renaming(), { name: "brave-badger", opened: {} })
-    expect(notice()).toBeNull()
-    cleanup()
-    await barOf(renaming())
-    expect(notice()).toBeNull()
   })
 })
 
@@ -408,6 +341,15 @@ describe("the copy buttons", () => {
     // Then each says nothing until asked again.
     act(() => button("Copy session directory").blur())
     await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull(), { timeout: 3_000 })
+  })
+
+  it("copies the runbook's path, saying so for a moment", async () => {
+    const user = userEvent.setup()
+    const written = clipboardOf()
+    await barOf(folderMain())
+    await user.click(button("Copy runbook path"))
+    await says("Copy runbook path", "Runbook path copied")
+    expect(written).toEqual(["/work/deploy/runbook.mdx"])
   })
 
   it("says why the folder was not copied when the session closed, writing nothing", async () => {
