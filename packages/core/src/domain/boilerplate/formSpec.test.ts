@@ -793,3 +793,106 @@ describe("a boilerplate file", () => {
     )
   })
 })
+
+describe("a message that quotes what a config wrote", () => {
+  // Long, with a terminal's escape and a right-to-left override in its first 60 characters.
+  const odd = (fill: string) => `a\u001b[2Jb\u202Ec${fill.repeat(250_000)}`
+  const ODD = odd("x")
+  /** `ODD` as each message quotes it: cut at 60 characters, each such character named. */
+  const QUOTED = `a<U+001B>[2Jb<U+202E>c${"x".repeat(52)}…`
+  const messages = (config: unknown) => {
+    const { problems, warnings } = readBoilerplateForm(config)
+    return [...problems, ...warnings].map(({ message }) => message)
+  }
+  /** Each place a message quotes a config's text, and a config that puts `ODD` there. */
+  const SITES: ReadonlyArray<readonly [string, () => ReadonlyArray<string>]> = [
+    ["a variable's name", () => messages({ variables: [{ name: ODD, order: "first" }] })],
+    [
+      "a type as written",
+      () => messages({ variables: [{ name: "a", type: ODD, "x-schema": { b: "string" } }] }),
+    ],
+    ["a name given twice", () => messages({ variables: [{ name: ODD }, { name: ODD }] })],
+    [
+      "an `x-sections` name no field is in",
+      () => messages({ variables: [{ name: "a" }], "x-sections": [{ name: ODD }] }),
+    ],
+    [
+      "a section's `collapsed`",
+      () =>
+        messages({
+          variables: [{ name: "a", "x-section": ODD }],
+          "x-sections": [{ name: ODD, collapsed: "maybe" }],
+        }),
+    ],
+    [
+      "an `x-show-when` name no field has",
+      () => messages({ variables: [{ name: "a", "x-show-when": { [ODD]: "b" } }] }),
+    ],
+    [
+      "the field an `x-show-when` is on",
+      () => messages({ variables: [{ name: ODD, "x-show-when": { b: "1" } }] }),
+    ],
+    [
+      "the field an `x-show-when` value is for",
+      () =>
+        messages({
+          variables: [
+            { name: ODD, type: "enum", options: ["p"] },
+            { name: "a", "x-show-when": { [ODD]: "z" } },
+          ],
+        }),
+    ],
+    [
+      "an `x-show-when` name given no value",
+      () => messages({ variables: [{ name: "a", "x-show-when": { [ODD]: {} } }] }),
+    ],
+    [
+      "an `x-show-when` value no option is",
+      () =>
+        messages({
+          variables: [
+            { name: "e", type: "enum", options: ["p"] },
+            { name: "a", "x-show-when": { e: ODD } },
+          ],
+        }),
+    ],
+    [
+      "the options an `x-show-when` value is not one of",
+      () =>
+        messages({
+          variables: [
+            { name: "e", type: "enum", options: [ODD] },
+            { name: "a", "x-show-when": { e: "z" } },
+          ],
+        }),
+    ],
+    [
+      "the fields of an `x-show-when` cycle",
+      () =>
+        messages({
+          variables: [
+            { name: ODD, "x-show-when": { b: "1" } },
+            { name: "b", "x-show-when": { [ODD]: "1" } },
+          ],
+        }),
+    ],
+    [
+      "a `prefilledVariables` key, and the field nearest it",
+      () =>
+        prefilledProblems(
+          { fields: [{ ...common(odd("X")), type: "string" }], sections: [] },
+          { [ODD]: "v" },
+        ).map(({ message }) => message),
+    ],
+  ]
+
+  for (const [site, quoting] of SITES)
+    it(`quotes ${site} cut at 60 characters, with each control or invisible character named`, () => {
+      const said = quoting()
+      expect(said.join("\n")).toContain(QUOTED)
+      for (const message of said) {
+        expect(message.length).toBeLessThan(1_000)
+        for (const character of ["\u001b", "\u202E"]) expect(message).not.toContain(character)
+      }
+    })
+})
