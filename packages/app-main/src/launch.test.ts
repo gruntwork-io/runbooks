@@ -14,9 +14,11 @@ import {
   findLaunchRunbook,
   type Launch,
   launchArgument,
+  type LaunchNotice,
   launchOf,
   laterLaunch,
   makeLaterLaunches,
+  oneBoxAtATime,
   openDropped,
   openFromUrl,
   watchModeOf,
@@ -368,5 +370,65 @@ describe("openDropped", () => {
         [file],
       ),
     ).toEqual({ waiting: [], lines: [] })
+  })
+})
+
+describe("oneBoxAtATime", () => {
+  const failed = (n: number): LaunchNotice => ({
+    type: "error",
+    message: `Runbooks could not open /work/r${n}.mdx`,
+    detail: "There is no file or folder there.",
+  })
+  /** A window's boxes: each shown one, and a way to close the one up. */
+  const boxes = (
+    shows: (notice: LaunchNotice) => Promise<unknown> = () => new Promise(() => {}),
+  ) => {
+    const shown: LaunchNotice[] = []
+    const closes: Array<() => void> = []
+    const tell = oneBoxAtATime((notice) => {
+      shown.push(notice)
+      return Promise.race([shows(notice), new Promise<void>((close) => closes.push(close))])
+    })
+    const close = async () => {
+      closes.at(-1)?.()
+      // The box's promise settles, then the next shows.
+      await new Promise((settled) => setTimeout(settled, 0))
+    }
+    return { shown, tell, close }
+  }
+  const more = (count: number): LaunchNotice => ({
+    type: "error",
+    message: `${count} more ${count === 1 ? "runbook" : "runbooks"} could not open`,
+    detail: "They came while the last box was up. Runbooks shows one box at a time.",
+  })
+
+  it("shows one box at a time: those that fail while one is up are counted, and one box says how many once it closes", async () => {
+    const { shown, tell, close } = boxes()
+    for (let n = 0; n < 40; n++) tell(failed(n))
+    expect(shown).toEqual([failed(0)])
+    await close()
+    expect(shown).toEqual([failed(0), more(39)])
+    tell(failed(40))
+    await close()
+    expect(shown).toEqual([failed(0), more(39), more(1)])
+    await close()
+    tell(failed(41))
+    expect(shown).toEqual([failed(0), more(39), more(1), failed(41)])
+  })
+
+  it("leaves out, and doesn't count, that a drop opened its first file while a box is up: the window shows the runbook", async () => {
+    const { shown, tell, close } = boxes()
+    tell(failed(0))
+    tell({ type: "info", message: "3 files dropped; opened the first", detail: "…" })
+    await close()
+    expect(shown).toEqual([failed(0)])
+  })
+
+  it("shows the next box once one could not be shown", async () => {
+    const { shown, tell } = boxes(() => Promise.reject(new Error("no window")))
+    tell(failed(0))
+    await new Promise((settled) => setTimeout(settled, 0))
+    tell(failed(1))
+    expect(shown).toEqual([failed(0), failed(1)])
   })
 })

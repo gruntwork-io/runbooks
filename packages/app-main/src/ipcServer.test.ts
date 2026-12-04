@@ -1006,6 +1006,39 @@ describe("a runbook a later launch names", () => {
     expect(logged.filter((line) => line.startsWith(`  ${refused}:`))).toHaveLength(links)
   })
 
+  it("tells the window each line cut to its first 300 characters, and how many it cut, while the log has it whole", async () => {
+    const refused = path.join(folder, "refused.mdx")
+    const tag = "A".repeat(100_000)
+    writeFileSync(refused, `# Refused\n\n<${tag} />\n`)
+    await serveLater(
+      FIXTURE,
+      [{ argument: refused, startedIn: folder, inPlace: true }],
+      () => told.length === 1,
+    )
+    const [line, ...rest] = told[0]?.detail.split("\n") ?? []
+    expect(rest).toEqual([])
+    expect(line).toStartWith(`${refused}:3:1: `)
+    expect(line).toMatch(/^[^]{300}… \([\d,]+ characters cut\)$/)
+    const whole = logged.find((logged) => logged.startsWith(`  ${refused}:3:1: `)) ?? ""
+    expect(whole).toContain(tag)
+    const cut = Number(/\(([\d,]+) characters cut\)$/.exec(line ?? "")?.[1]?.replaceAll(",", ""))
+    expect(300 + cut).toBe(whole.length - "  ".length)
+  })
+
+  it("tells the window a path and its errors with each invisible character, tab and line break marked", async () => {
+    const refused = path.join(folder, "re\u202Efused\tbook.mdx")
+    writeFileSync(refused, "# Refused\n\n[click](javascript:alert(1))\n")
+    await serveLater(
+      FIXTURE,
+      [{ argument: refused, startedIn: folder, inPlace: true }],
+      () => told.length === 1,
+    )
+    const marked = path.join(folder, "re[U+202E]fused[U+0009]book.mdx")
+    expect(told[0]?.message).toBe(`Runbooks could not open ${marked}`)
+    expect(told[0]?.detail).toStartWith(`${marked}:3:1: `)
+    expect(`${told[0]?.message}${told[0]?.detail}`).not.toMatch(/[\u202E\t]/u)
+  })
+
   it("refuses a dropped file that isn't a runbook by its name, as File > Open Runbook…'s dialog offers none, and tells the window", async () => {
     const notes = path.join(folder, "notes.txt")
     writeFileSync(notes, "# Notes\n")
