@@ -113,6 +113,8 @@ A reset replaces the session with a new one, so the name in the title bar change
 
 Nothing is deleted. The session that was replaced keeps its directory, files and history on disk. [Switch to it](#switching-sessions) to pick it up again, or [delete it](#deleting-sessions).
 
+If the session is already being reset or switched from, Runbooks does nothing and says the session is being opened or closed elsewhere. Try again in a moment.
+
 ## Finishing a session
 
 A runbook can end with a [\<Finish\>](/authoring/blocks/finish/) block. When you click **Finish**, and its final check passes if it has one, you have finished the runbook, and Runbooks marks the session finished. In [instruction mode](/intro/instruction-mode/), ticking **Mark as done** on the \<Finish\> block does the same. A session is marked finished once: finishing the runbook again in it, or a later failed final check, changes nothing.
@@ -130,6 +132,8 @@ Choose **File > Switch Session…**, or **Switch Session…** in the app's menu,
 Click a session to open its runbook in it. Its blocks, environment and working directory come back as [Resuming a session](#resuming-a-session) describes. A session whose runbook file has been deleted is listed but can't be opened. So is a session of a remote runbook once Runbooks has quit, since it deletes its clones then. An open session, labelled **Open**, can't be switched to either: it is the one you have open, or one an agent opened.
 
 If a script is running, Runbooks asks before switching, since the switch stops it.
+
+If the session you click is being opened right now, as when an agent opens its runbook, or the open session is being reset or switched from, Runbooks does nothing and says that session is being opened or closed elsewhere. Try again in a moment.
 
 ## The session's history
 
