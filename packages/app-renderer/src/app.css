@@ -835,8 +835,9 @@
   .block .next-run-code > code {
     @apply bg-transparent p-0 whitespace-pre-wrap wrap-anywhere;
   }
-  /* An invisible character, by its code point (scriptText.tsx): amber, on the dark box and the light one alike. */
-  .block .next-run-invisible {
+  /* An invisible character, by its code point (scriptText.tsx): amber, on the dark box and the light one alike, and in the runbook's name in the title bar. */
+  .block .next-run-invisible,
+  .app-header .next-run-invisible {
     @apply mx-px rounded-sm bg-amber-300 px-0.5 font-sans text-[10px] font-semibold text-black;
   }
   /* Where a text stops past its marks (scriptText.tsx), on the dark box and the light one alike. */
