@@ -141,7 +141,7 @@ describe("DirPicker's view", () => {
       )
     const none = levelWith([])
     expect(none).toContain(
-      "None of its folders are listed, as the dropdowns above list as many names as Runbooks lists: type a path for one.",
+      "None of its folders are listed: the folders above use up the names Runbooks lists. Type a path for one.",
     )
     expect(none).not.toContain("Only the first")
     expect(levelWith(["us-east-1"])).toContain(
