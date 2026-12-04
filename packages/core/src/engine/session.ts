@@ -62,14 +62,15 @@ import {
 import type {
   BlockId,
   BlockOutputs,
+  Choice,
   CredentialRequest,
-  ExistingFolderChoice,
   FormOutputDecls,
   GitCredentialRef,
-  Gone,
+  Notice,
   OutputDecls,
-  PathNotRead,
   PathOutsideRoot,
+  Question,
+  QuestionInput,
   RepositoryRef,
   RootedPath,
   Roots,
@@ -127,7 +128,7 @@ import {
   jsonHoldsReference,
 } from "../document/fill.ts"
 import { cutText } from "../cut-text.ts"
-import { labelInside } from "../relative-path.ts"
+import { cutTo, noticesWith, shownQuestion } from "./blockWords.ts"
 import { TEMPLATE_EXPR_RE } from "../domain/boilerplate/templateString.ts"
 import { markdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
@@ -150,14 +151,14 @@ import {
   type BlockSummary,
   type BlockView,
   type CancelResult,
+  type Answer,
+  type ChoiceView,
   type DocumentBlock,
   type MarkdownTrees,
   type DocumentView,
   type EngineEvent,
   EventEnvelope,
   type EventPage,
-  type ExistingFolder,
-  type ExistingFolderAnswer,
   FieldView,
   type FilesOnDisk,
   type FolderLevel,
@@ -174,6 +175,7 @@ import {
   type NextRunVersion,
   NEVER_WAITING_CREDENTIAL_ACTIONS,
   type Origin,
+  type QuestionView,
   type OutputView,
   type PreviewView,
   type PreviousFinished,
@@ -243,6 +245,7 @@ import {
   type EnvConflict,
   type EnvSource,
   ownEnv,
+  type PathNotRead,
   taskSource,
   withReserved,
 } from "./env.ts"
@@ -352,12 +355,12 @@ function logLine(at: DateTime.Utc, stream: LogLine["stream"], text: string, cut 
 const LOG_FLUSH_INTERVAL: Duration.Input = "250 millis"
 
 /**
- * How long RunBlock looks, under the session's lock, for a folder in a
- * run's way (`folderInTheWay`). A file system that answers no sooner
- * counts as no folder there: the run looks again, and with no answer it
- * deletes nothing.
+ * How long RunBlock waits, under the session's lock, for a block to say
+ * whether a run meets its question (`questionMet`). A block that answers
+ * no sooner counts as asking nothing: the run starts with no answer, and
+ * must look again itself (`TaskQuestion.ask`).
  */
-const FOLDER_IN_THE_WAY_TIMEOUT: Duration.Input = "2 seconds"
+const QUESTION_TIMEOUT: Duration.Input = "2 seconds"
 
 /** The task blocks among `B`. */
 type TaskOf<B> = Extract<B, { readonly class: "task" }>
@@ -385,7 +388,7 @@ export interface Runner {
     block: TaskOf<AnyBlock>,
     props: unknown,
     resumed: ResumedRun,
-  ) => Effect.Effect<Option.Option<Gone>>
+  ) => Effect.Effect<Option.Option<Notice>>
   /** Makes the working folder and resolves each path a run names inside its root (`resolvePaths`). */
   readonly resolve: (
     at: RunRoots,
@@ -393,11 +396,15 @@ export interface Runner {
     repository: string | undefined,
   ) => Effect.Effect<Record<string, string>, PathOutsideRoot | TaskFailed>
   /**
-   * Whether anything is at `path`, a folder a run would make
-   * (`TaskBlock.makesRepository`): false when it can't tell, and the run
-   * looks again.
+   * Asks a task's block whether a run with this input meets its question
+   * now (`TaskQuestion.ask`), with the block's services, as `start` runs
+   * it: None for a block that asks none.
    */
-  readonly exists: (path: string) => Effect.Effect<boolean>
+  readonly ask: (
+    block: TaskOf<AnyBlock>,
+    props: unknown,
+    input: QuestionInput<string>,
+  ) => Effect.Effect<Option.Option<Question>>
   /** Makes the files a process task's script writes to, in a folder that goes when the scope closes. */
   readonly makeRunFiles: Effect.Effect<RunFiles, TaskFailed, Scope.Scope>
   /** Reads, within bounds, what the script wrote to them. */
@@ -726,11 +733,10 @@ interface BlockRecord {
   /** Its form: none for a block without one. */
   form: BlockForm | undefined
   /**
-   * What is gone of a task a resumed session started over, as its check
-   * said (`BlockView.gone`), until the task runs again or is reset. Not
-   * saved.
+   * The warnings under it (`BlockView.notices`), oldest first, at most
+   * `LIMITS.maxNotices`: none while it has none (`postNotice`). Not saved.
    */
-  gone: Gone | undefined
+  notices: Notices | undefined
   /**
    * Each of its form's fields' renders, by the field's name
    * (`fieldRendersOf`). A field's renders wait for no other field's, nor
@@ -792,7 +798,7 @@ type Before =
  * block of a document just opened, from nothing.
  *
  * A block the reload keeps keeps what it did: its run, its form and its
- * Submit, what is gone of it, and its fields' renders. One that starts
+ * Submit, its notices, and its fields' renders. One that starts
  * over has done nothing, and its form keeps the values of the fields it
  * still has, unreviewed, as a resumed session's form does.
  *
@@ -823,7 +829,7 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
             start: fresh,
             submit: kept?.form?.submit ?? NEVER_SUBMITTED,
           },
-    gone: kept?.gone,
+    notices: kept?.notices,
     fieldRenders: kept?.fieldRenders ?? new Map(),
     published: had?.published,
     status: had?.status,
@@ -893,17 +899,17 @@ const repoFiles = (at: RunRoots): { readonly REPO_FILES?: string } =>
  * What a task reads when it runs: what it reads from the session (`reads`);
  * its environment; the session's roots and the repository it names, and
  * each path it names, resolved; the git credential its `git-credential`
- * prop names (`gitCredentialFor`); and what to do with its folder if it is
- * there (`existingFolder`). It starts in the repository, or else the
+ * prop names (`gitCredentialFor`); and the choice its RunBlock made of
+ * its question's (`answer`). It starts in the repository, or else the
  * working folder.
  */
 const taskInput = (
   at: RunRoots,
   reads: TaskReads,
-  { env, envSources, pathNotRead }: RunEnvBuilt,
+  { env, envSources }: RunEnvBuilt,
   paths: Readonly<Record<string, string>>,
   gitCredential: Option.Option<GitCredentialRef>,
-  existingFolder: ExistingFolderChoice | undefined,
+  answer: string | undefined,
 ): TaskInput<string> => ({
   ...reads,
   env,
@@ -913,12 +919,79 @@ const taskInput = (
   repository: at.repository,
   gitCredential,
   envSources,
-  pathNotRead,
-  existingFolder: Option.fromUndefinedOr(existingFolder),
+  answer: Option.fromUndefinedOr(answer),
 })
 
-/** A run's environment, which block gave each variable, and why its PATH is the one from before, if it is. */
-type RunEnvBuilt = Pick<TaskInput, "env" | "envSources" | "pathNotRead">
+/** A run's environment, and which block gave each variable. */
+type RunEnvBuilt = Pick<TaskInput, "env" | "envSources">
+
+/** A block's notices (`BlockRecord.notices`). */
+type Notices = Arr.NonEmptyReadonlyArray<Notice>
+
+/**
+ * What the engine says under the block of a run whose PATH wasn't read
+ * again (`TaskBlock.freshPath`): that the run went on with the PATH it
+ * had, over the entry point's reason. Its heading isn't the window's
+ * notice's, "PATH wasn't read again", which says the same of every read.
+ */
+const pathNotReadNotice = ({ message }: PathNotRead): Notice => ({
+  heading: "The run used the PATH from before",
+  message,
+})
+
+/**
+ * The question a run meets (`TaskQuestion.ask`), as every client gets it
+ * (`shownQuestion`), with the choices its block offers.
+ */
+interface Met {
+  readonly question: Question
+  readonly choices: Arr.NonEmptyReadonlyArray<Choice<string>>
+}
+
+/** A choice as a window draws it (`ChoiceView`): only one the person alone gives is destructive. */
+const choiceView = (choice: Choice<string>): ChoiceView => {
+  const { key, label } = choice
+  if (choice.personOnly !== true) return { key, label, does: choice.does }
+  return choice.destructive === true
+    ? { key, label, personOnly: true, destructive: true }
+    : { key, label, personOnly: true }
+}
+
+/** A question's subject label, heading or message, cut to `LIMITS.maxQuestionChars`. */
+const cutQuestionText = (text: string): string => cutTo(LIMITS.maxQuestionChars, text)
+
+/** Whether a window would show `a` and `b` alike: the choices are the block's, so the same. */
+const sameQuestion = (a: QuestionView, b: QuestionView): boolean =>
+  a.subject === b.subject &&
+  a.subjectLabel === b.subjectLabel &&
+  a.heading === b.heading &&
+  a.message === b.message &&
+  a.origin === b.origin
+
+/**
+ * Why a run fails whose block asked about a subject past
+ * `LIMITS.maxQuestionChars`: the block's fault. A subject is never cut,
+ * as a reply names it, so a cut one could let a reply meant for one
+ * question be taken for another.
+ */
+const subjectTooLong = (length: number): TaskFailed =>
+  new TaskFailed({
+    message: `The block asked a question about a subject of ${length.toLocaleString("en-US")} characters, more than the ${LIMITS.maxQuestionChars.toLocaleString("en-US")} a question's subject may have, so nothing of the block's ran. A subject is never cut, as an answer names it.`,
+  })
+
+/** Whether `choice` is one of the block's that only the person gives (`Choice.personOnly`). */
+const personOnly = (slot: Slot, choice: string): boolean =>
+  Option.exists(
+    slot.runnable,
+    ({ node }) =>
+      node.block.question?.choices.some(
+        (offered) => offered.key === choice && offered.personOnly === true,
+      ) === true,
+  )
+
+/** The keys of the choices a task's question offers: none for one that asks none. */
+const offeredBy = (runnable: Runnable): ReadonlyArray<string> =>
+  runnable.node.block.question?.choices.map(({ key }) => key) ?? []
 
 /** What the session reads of one block when it opens. */
 interface BlockRead {
@@ -1799,8 +1872,13 @@ interface RunAsked {
   readonly reads: ReadonlyArray<Form | undefined>
   /** Each other block the run takes env or outputs from, as it was then. */
   readonly upstream: ReadonlyArray<Upstream>
-  /** What the run was asked to do with its folder if it is there (`RunBlock.existingFolder`). */
-  readonly existingFolder: ExistingFolderAnswer | undefined
+  /** The answer to the block's question the run was asked with (`RunBlock.answer`). */
+  readonly answer: Answer | undefined
+  /**
+   * Why the run fails as it starts, running nothing of the block's: a
+   * question it met about a subject past the limit (`subjectTooLong`).
+   */
+  readonly fails?: TaskFailed
 }
 
 /** What an agent asked for that waits for the person (`Approval`), with what it was asked against. */
@@ -1818,12 +1896,12 @@ interface Pending {
 }
 
 /**
- * A run that found the folder it makes already there, which waits for the
- * person to say what to do with it (`BlockSummary.existingFolder`), with
- * what it was asked against, as an approval's run is.
+ * A run that met its block's question, which waits for the person to
+ * answer it (`BlockSummary.question`), with what it was asked against, as
+ * an approval's run is.
  */
 interface Asking {
-  readonly existingFolder: ExistingFolder
+  readonly question: QuestionView
   /** The block it was asked about. */
   readonly slot: Slot
   readonly asked: RunAsked
@@ -1831,10 +1909,9 @@ interface Asking {
 
 /**
  * What waits for the person about a block (`BlockSummary.approval` or
- * `existingFolder`): one request at a time, so a block never holds both.
+ * `question`): one request at a time, so a block never holds both.
  * `order` is when it was asked: the session goes through its requests in
- * that order, and a question about a folder asked again in its place keeps
- * its own.
+ * that order, and a question asked again in its place keeps its own.
  */
 type PersonRequest =
   | { readonly _tag: "Approval"; readonly order: number; readonly pending: Pending }
@@ -1850,7 +1927,7 @@ const approvalIn = (request: PersonRequest): ReadonlyArray<Pending> => {
   }
 }
 
-/** The question about a folder `request` asks, if it is one. */
+/** The question `request` asks, if it is one. */
 const askingIn = (request: PersonRequest): ReadonlyArray<Asking> => {
   switch (request._tag) {
     case "Approval":
@@ -1950,7 +2027,7 @@ export interface Session {
     block: BlockId,
     origin: Origin,
     nextRunVersion?: NextRunVersion,
-    existingFolder?: ExistingFolderAnswer,
+    answer?: Answer,
   ) => Effect.Effect<RunResult, UnknownSession | UnknownBlock | WrongClass | Forbidden>
   /**
    * Enters values in a form, or a task's own form, as if typed, then
@@ -1967,10 +2044,10 @@ export interface Session {
     block: BlockId,
     origin: Origin,
   ) => Effect.Effect<ReadonlyArray<FieldView>, UnknownSession | UnknownBlock | WrongClass>
-  /** With `existingFolder`, withdraws only the block's question about that folder (`CancelBlock`). */
+  /** With `subject`, withdraws only the block's question about that subject (`CancelBlock`). */
   readonly cancelBlock: (
     block: BlockId,
-    existingFolder?: string,
+    subject?: string,
   ) => Effect.Effect<CancelResult, UnknownSession | UnknownBlock | WrongClass>
   readonly resetBlock: (
     block: BlockId,
@@ -2438,7 +2515,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       .sort((a, b) => a.order - b.order)
   /** Each pending approval, in the order asked. */
   const approvalsAsked = (): ReadonlyArray<Pending> => requestsAsked().flatMap(approvalIn)
-  /** Each task that asks what to do with its existing folder, in the order asked. */
+  /** Each task's question that waits for the person, in the order asked. */
   const askingsAsked = (): ReadonlyArray<Asking> => requestsAsked().flatMap(askingIn)
   /** What waits for the person about the block `block` names now, if anything. */
   const requestOf = (block: BlockId): PersonRequest | undefined => {
@@ -2456,7 +2533,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         return undefined
     }
   }
-  /** The block's question about its existing folder, if it asks one. */
+  /** The block's question, if it asks one now. */
   const askingOf = (block: BlockId): Asking | undefined => {
     const request = requestOf(block)
     switch (request?._tag) {
@@ -4329,6 +4406,36 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   }
 
   /**
+   * Posts `notice` under the block, after the ones it holds: past
+   * `LIMITS.maxNotices`, the oldest goes (`noticesWith`).
+   */
+  const postNotice = (slot: Slot, notice: Notice, emit: (event: EngineEvent) => void) => {
+    const blockRecord = recordAt(slot.index)
+    blockRecord.notices = noticesWith(blockRecord.notices ?? [], notice)
+    emit({ _tag: "NoticesChanged", block: slot.id })
+  }
+
+  /** Takes the block's notices away, as its next run starts or a reset does. */
+  const clearNotices = (slot: Slot, emit: (event: EngineEvent) => void) => {
+    const blockRecord = recordAt(slot.index)
+    if (blockRecord.notices === undefined) return
+    blockRecord.notices = undefined
+    emit({ _tag: "NoticesChanged", block: slot.id })
+  }
+
+  /**
+   * Says that `run`'s PATH wasn't read again (`TaskBlock.freshPath`), as
+   * it starts: in its log, and under its block while the block holds it.
+   */
+  const sayPathNotRead = (run: Run, why: PathNotRead) =>
+    update((emit, at) => {
+      if (run.state._tag !== "Running") return
+      run.log.push([logLine(at, "stderr", `${why.message} The run used the PATH from before.`)])
+      const holder = holderOf(run)
+      if (holder !== undefined) postNotice(holder, pathNotReadNotice(why), emit)
+    })
+
+  /**
    * Asks `run`'s block whether what the run left is still there
    * (`TaskBlock.checkResumed`). One that is gone starts the block over, as a
    * reset does, and the block's view says what is gone, unless the block
@@ -4353,9 +4460,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const holder = holderOf(run)
         if (holder === undefined) return
         emit({ _tag: "OutputsWithdrawn", block: holder.id })
-        const blockRecord = recordAt(holder.index)
-        blockRecord.run = undefined
-        blockRecord.gone = found
+        recordAt(holder.index).run = undefined
+        postNotice(holder, found, emit)
       })
     })
 
@@ -4444,29 +4550,25 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   }
 
   /** The run `slot`'s RunBlock asks for now, with what it is asked against. */
-  const runAsked = (
-    slot: Slot,
-    runnable: Runnable,
-    existingFolder: ExistingFolderAnswer | undefined,
-  ): RunAsked => ({
+  const runAsked = (slot: Slot, runnable: Runnable, answer: Answer | undefined): RunAsked => ({
     _tag: "run",
     runnable,
     run: runAt(slot.index),
     reads: formsReadBy(slot),
     upstream: upstreamOf(slot),
-    existingFolder,
+    answer,
   })
 
-  /** Withdraws `held`, its block's `existingFolder`, in the caller's step. */
+  /** Withdraws `held`, its block's `question`, in the caller's step. */
   const unasked = (held: Asking): EngineEvent => {
     settle(held)
-    return { _tag: "ExistingFolderChanged", block: held.slot.id }
+    return { _tag: "QuestionChanged", block: held.slot.id }
   }
 
   /**
-   * `ExistingFolderChanged`, gone, for each block whose run, asking what to
-   * do with its folder, no longer holds: one a reload withdrew, or one that
-   * would not start now (`runHolds`).
+   * `QuestionChanged`, gone, for each block whose run, asking its
+   * question, no longer holds: one a reload withdrew, or one that would
+   * not start now (`runHolds`).
    */
   const askingChanges = (): ReadonlyArray<EngineEvent> => {
     const dropped = withdrawnByReload.flatMap(askingIn)
@@ -4484,7 +4586,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     ]
   }
 
-  /** Withdraws the block's `existingFolder`, if it has one: whether it had. */
+  /** Withdraws the block's `question`, if it has one: whether it had. */
   const withdrawAsking = (slot: Slot): Effect.Effect<boolean> =>
     update((emit) => {
       const held = askingOf(slot.id)
@@ -4492,50 +4594,60 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       return held !== undefined
     })
 
-  /** Withdraws the block's `existingFolder` if it is about the folder at `path`: whether it was. */
-  const withdrawAsked = (slot: Slot, path: string): Effect.Effect<boolean> =>
+  /** Withdraws the block's `question` if it is about `subject`: whether it was. */
+  const withdrawAsked = (slot: Slot, subject: string): Effect.Effect<boolean> =>
     update((emit) => {
       const held = askingOf(slot.id)
-      const asked = held?.existingFolder.path === path
+      const asked = held?.question.subject === subject
       if (held !== undefined && asked) emit(unasked(held))
       return asked
     })
 
   /**
-   * The folder a run of `slot` would make, if it is already there: for a
-   * task that makes its repository's folder with these values
-   * (`TaskBlock.makesRepository`), that path, resolved as the run resolves
-   * it. None when it isn't there, or doesn't resolve: the run then fails
-   * as it would have, before it deletes anything. `unchecked` when the
-   * file system doesn't answer in `FOLDER_IN_THE_WAY_TIMEOUT`, as this
-   * holds the session's lock: a run with no reply looks again.
+   * The question a run of `slot` meets now, if its block asks one
+   * (`TaskBlock.question`): asked with the values the run reads and its
+   * paths resolved as the run resolves them. None when it doesn't, or
+   * when the paths don't resolve: the run then fails as it would have,
+   * before it does anything. `unchecked` when the block doesn't answer in
+   * `QUESTION_TIMEOUT`, as this holds the session's lock, or its check
+   * dies, as a resumed run's check that dies says nothing (`checkRun`): a
+   * run started with no answer looks again.
    */
-  const folderInTheWay = (slot: Slot, runnable: Runnable, runner: Runner) =>
+  const questionMet = (slot: Slot, runnable: Runnable, runner: Runner) =>
     Effect.gen(function* () {
       const { block, props } = runnable.node
+      const choices = block.question?.choices
+      if (choices === undefined) return Option.none<Met>()
       const values = readsFor(slot).values
-      const name = block.repository
-      if (name === undefined || block.makesRepository?.(props, values) !== true)
-        return Option.none<string>()
-      const named = block.paths?.(props, values)[name]
-      if (named === undefined) return Option.none<string>()
       const resolved = yield* Effect.option(
-        runner.resolve({ roots, repository: repositoryFor(slot) }, { [name]: named }, name),
+        runner.resolve(
+          { roots, repository: repositoryFor(slot) },
+          block.paths?.(props, values) ?? {},
+          block.repository,
+        ),
       )
-      const path = Option.getOrUndefined(resolved)?.[name]
-      if (path === undefined || !(yield* runner.exists(path))) return Option.none<string>()
-      return Option.some(path)
+      if (Option.isNone(resolved)) return Option.none<Met>()
+      const asked = yield* Effect.exit(
+        runner.ask(block, props, { values, paths: resolved.value, roots }),
+      )
+      if (Exit.isFailure(asked)) return "unchecked" as const
+      // As every client gets it, so a reply names the subject a view shows.
+      return Option.map(asked.value, (question): Met => ({
+        question: shownQuestion(question),
+        choices,
+      }))
     }).pipe(
-      Effect.timeoutOption(FOLDER_IN_THE_WAY_TIMEOUT),
+      Effect.timeoutOption(QUESTION_TIMEOUT),
       Effect.map(Option.getOrElse(() => "unchecked" as const)),
     )
 
   /**
-   * Asks the person what to do with the folder at `path` for the block's
-   * run (`asked`), which `origin` asked for: the run starts nothing until
-   * they answer.
+   * Asks the person the block's `question` for its run (`asked`), which
+   * `origin` asked for: the run starts nothing until they answer. The
+   * window shows it as it is logged, so a question asked again is logged
+   * again only when what it shows changed.
    */
-  const askExistingFolder = (slot: Slot, path: string, origin: Origin, asked: RunAsked) =>
+  const askQuestion = (slot: Slot, { question, choices }: Met, origin: Origin, asked: RunAsked) =>
     update((emit): RunResult => {
       // One request waits for the person at a time: this one, in place of an approval.
       const blockRecord = recordAt(slot.index)
@@ -4553,38 +4665,38 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         default:
           Function.absurd(request)
       }
-      const inWorkingFolder = labelInside(roots.working, path)
-      const existingFolder: ExistingFolder = {
-        path,
-        ...(inWorkingFolder === undefined ? {} : { inWorkingFolder }),
+      const shown: QuestionView = {
+        subject: question.subject,
+        ...(question.subjectLabel === undefined
+          ? {}
+          : { subjectLabel: cutQuestionText(question.subjectLabel) }),
+        heading: cutQuestionText(question.heading),
+        message: cutQuestionText(question.message),
+        choices: Arr.map(choices, choiceView),
         origin,
       }
       blockRecord.request = {
         _tag: "Asking",
         order: held?.order ?? nextRequestOrder++,
-        asking: { existingFolder, slot, asked },
+        asking: { question: shown, slot, asked },
       }
-      if (held?.asking.existingFolder.path !== path || held.asking.existingFolder.origin !== origin)
-        emit({ _tag: "ExistingFolderChanged", block: slot.id, existingFolder })
-      return { _tag: "ExistingFolder", path }
+      if (held === undefined || !sameQuestion(held.asking.question, shown))
+        emit({ _tag: "QuestionChanged", block: slot.id, question: shown })
+      return { _tag: "Asked", subject: question.subject }
     })
 
   /**
    * Whether `answer` holds for the block's run now: one its sender sent
    * ahead (`ahead: true`) always does; a reply answers the question the
-   * block asks now, about its `path`, which is the folder in the run's way
-   * now (`inTheWay`). A stale reply, to a question about another folder or
-   * one withdrawn (cancelled, reset, answered, or gone with a change),
-   * never deletes or uses a folder nobody was asked about.
+   * block asks now, about its `subject`, which is the question the run
+   * meets now (`met`). A stale reply, to a question about another subject
+   * or one withdrawn (cancelled, reset, answered, or gone with a change),
+   * never does anything nobody was asked about.
    */
-  const answers = (
-    slot: Slot,
-    answer: ExistingFolderAnswer,
-    inTheWay: Option.Option<string>,
-  ): boolean =>
+  const answers = (slot: Slot, answer: Answer, met: Option.Option<Met>): boolean =>
     "ahead" in answer ||
-    (askingOf(slot.id)?.existingFolder.path === answer.path &&
-      Option.contains(inTheWay, answer.path))
+    (askingOf(slot.id)?.question.subject === answer.subject &&
+      Option.exists(met, ({ question }) => question.subject === answer.subject))
 
   /** Withdraws `held`, as the person denying it would, in the caller's step. */
   const withdrawn = (held: Pending): EngineEvent => {
@@ -4639,8 +4751,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   const denyAll = (emit: (event: EngineEvent) => void) => {
     for (const held of approvalsAsked()) emit(withdrawn(held))
-    for (const held of askingsAsked())
-      if (held.existingFolder.origin === "agent") emit(unasked(held))
+    for (const held of askingsAsked()) if (held.question.origin === "agent") emit(unasked(held))
   }
 
   /**
@@ -4657,14 +4768,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             const held = request.pending
             const same =
               held.asked._tag === "run"
-                ? asked._tag === "run" &&
-                  asked.existingFolder?.choice === held.asked.existingFolder?.choice
+                ? asked._tag === "run" && asked.answer?.choice === held.asked.answer?.choice
                 : asked._tag === "act" && sameAction(held.asked.action, asked.action)
             if (same) return held.approval.approval
             emit(withdrawn(held))
             break
           }
-          // One request waits for the person at a time: this one, in place of a question about a folder.
+          // One request waits for the person at a time: this one, in place of a question.
           case "Asking":
             emit(unasked(request.asking))
             break
@@ -4676,14 +4786,22 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         // A run's names the version of its block's next run it was asked against.
         const nextRunVersion =
           asked._tag === "run" ? records.get(slot.index)?.nextRun?.version : undefined
-        // Only an agent's request is approved, and an agent's delete is Forbidden before this.
-        const uses = asked._tag === "run" && asked.existingFolder?.choice === "use"
+        // Only an agent's request is approved, and an agent's choice only the person gives is
+        // Forbidden before this, so the choice says what it does.
+        const choice =
+          asked._tag === "run" && asked.answer !== undefined
+            ? asked.runnable.node.block.question?.choices.find(
+                ({ key }) => key === asked.answer?.choice,
+              )
+            : undefined
         const approval: Approval = {
           approval: decodeApprovalId(crypto.randomUUID()),
           block: slot.id,
           action,
           ...(nextRunVersion === undefined ? {} : { nextRunVersion }),
-          ...(uses ? { existingFolder: "use" as const } : {}),
+          ...(choice?.does === undefined
+            ? {}
+            : { answer: { choice: choice.key, does: choice.does } }),
         }
         blockRecord.request = {
           _tag: "Approval",
@@ -4966,8 +5084,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /**
    * A process task's environment, with a warning for each variable two of
    * its sources set. For a block that asks (`TaskBlock.freshPath`), PATH is
-   * read again first, so the base holds what the read found. Any other task
-   * starts no process, so it gets none.
+   * read again first, so the base holds what the read found; a read that
+   * fails is said under the block and in the run's log, and the run goes
+   * on with the PATH it had. Any other task starts no process, so it gets
+   * none.
    */
   const runEnv = (
     run: Run,
@@ -4977,26 +5097,22 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     sensitive: ReadonlySet<string>,
   ) =>
     runnable.node.block.effects.includes("process")
-      ? Effect.flatMap(
-          runnable.node.block.freshPath === true ? freshPath : Effect.succeedNone,
-          (pathNotRead) =>
-            Effect.flatMap(ownEnv(run.slot.node.shared.env ?? {}, reads), (own) =>
-              Effect.flatMap(baseEnvironment, (base) =>
-                buildRunEnv({ base, sources, own, sensitive }),
-              ),
-            ).pipe(
-              Effect.tap(({ conflicts }) =>
-                conflicts.length === 0
-                  ? Effect.void
-                  : update((emit) => {
-                      for (const conflict of conflicts)
-                        emit({ _tag: "Warning", warning: conflictWarning(run.slot, conflict) })
-                    }),
-              ),
-              Effect.map(({ env, givenBy }) => ({ env, envSources: givenBy, pathNotRead })),
-            ),
-        )
-      : Effect.succeed<RunEnvBuilt>({ env: {}, envSources: new Map(), pathNotRead: Option.none() })
+      ? Effect.gen(function* () {
+          const notRead = yield* runnable.node.block.freshPath === true
+            ? freshPath
+            : Effect.succeedNone
+          if (Option.isSome(notRead)) yield* sayPathNotRead(run, notRead.value)
+          const own = yield* ownEnv(run.slot.node.shared.env ?? {}, reads)
+          const base = yield* baseEnvironment
+          const { env, givenBy, conflicts } = yield* buildRunEnv({ base, sources, own, sensitive })
+          if (conflicts.length > 0)
+            yield* update((emit) => {
+              for (const conflict of conflicts)
+                emit({ _tag: "Warning", warning: conflictWarning(run.slot, conflict) })
+            })
+          return { env, envSources: givenBy }
+        })
+      : Effect.succeed<RunEnvBuilt>({ env: {}, envSources: new Map() })
 
   /**
    * The run itself: its environment built and its paths resolved inside
@@ -5004,7 +5120,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * task, the files its script writes to; then its events recorded as they
    * come, its log flushed now and then. Only a run whose events end well
    * (exit 0 or 2) has its files read; then its end is recorded, and the
-   * folder holding the files goes.
+   * folder holding the files goes. A run that `fails` fails with it before
+   * any of that.
    */
   const task = (
     run: Run,
@@ -5015,7 +5132,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     sensitive: ReadonlySet<string>,
     sources: ReadonlyArray<EnvSource>,
     runner: Runner,
-    existingFolder: ExistingFolderChoice | undefined,
+    answer: string | undefined,
+    fails: TaskFailed | undefined,
   ) => {
     const flushEvery = Effect.forever(
       Effect.andThen(
@@ -5028,6 +5146,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     // and files are done with, before its end is recorded.
     return Effect.scopedWith((held) =>
       Effect.gen(function* () {
+        if (fails !== undefined) return yield* fails
         yield* Effect.forkChild(flushEvery)
         const built = yield* runEnv(run, runnable, sources, reads, sensitive)
         const gitCredential = yield* gitCredentialFor(run.slot)
@@ -5046,7 +5165,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             : { ...built, env: withReserved(built.env, { ...files, ...repoFiles(at) }) },
           paths,
           gitCredential,
-          existingFolder,
+          answer,
         )
         yield* Stream.runForEachArray(runner.start(block, props, input, held), (batch) =>
           record(run, runnable, batch),
@@ -5124,13 +5243,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /**
    * Starts the task's run, which nothing refuses now, or nothing changes.
-   * `existingFolder` is what to do with its folder if it is there.
+   * `answer` is the choice it was asked with of its question's; a run
+   * that `fails` runs nothing of the block's.
    */
-  const start = (
-    slot: Slot,
-    runnable: Runnable,
-    existingFolder: ExistingFolderChoice | undefined,
-  ) =>
+  const start = (slot: Slot, runnable: Runnable, answer: string | undefined, fails?: TaskFailed) =>
     Effect.gen(function* () {
       // `notReady` refuses an untrusted session's block, so this holds the runner.
       if (trust._tag === "Untrusted")
@@ -5172,13 +5288,12 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           yield* update((emit) => {
             if (outputsOfRun(previous) !== undefined)
               emit({ _tag: "OutputsWithdrawn", block: slot.id })
-            const blockRecord = recordAt(slot.index)
-            blockRecord.run = run
-            blockRecord.gone = undefined
+            recordAt(slot.index).run = run
+            clearNotices(slot, emit)
           })
           // Started at once, so a cancel that comes before the run's first step still ends it.
           yield* Effect.forkIn(
-            task(run, runnable, runScope, at, reads, sensitive, sources, runner, existingFolder),
+            task(run, runnable, runScope, at, reads, sensitive, sources, runner, answer, fails),
             runScope,
             {
               startImmediately: true,
@@ -5247,7 +5362,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         return slot.node.nestedIn === undefined
           ? [...runActionsOf(slot, status), ...values]
           : values
-      // A run awaiting approval, or asking about its folder, is withdrawn as a run is stopped (`CancelBlock`).
+      // A run awaiting approval, or asking its question, is withdrawn as a run is stopped (`CancelBlock`).
       // A hidden task can't start (`Refusal`'s `Hidden`): it keeps cancel and reset.
       case "task":
         return [
@@ -5321,7 +5436,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ...(title === undefined ? {} : { title }),
       ...(status === undefined ? {} : { status }),
       ...(awaiting === undefined ? {} : { approval: awaiting.approval }),
-      ...(asking === undefined ? {} : { existingFolder: asking.existingFolder }),
+      ...(asking === undefined ? {} : { question: asking.question }),
       actions: actionsOf(slot, status),
       ...(runNeedsInput(slot, status) ? { runNeedsInput: true } : {}),
       ...(mayHide(slot.node) && hiddenAt(slot.index) ? { hidden: true } : {}),
@@ -5408,7 +5523,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     logOffset = 0,
     logLimit: number = LIMITS.defaultLogLimit,
   ): BlockView => {
-    const { run, form: blockForm, onDisk: shown, gone: lost, folders: asked } = recordAt(slot.index)
+    const { run, form: blockForm, onDisk: shown, notices, folders: asked } = recordAt(slot.index)
     const form = blockForm?.now
     const outputs = outputsPublished(slot)
     // A block whose detection waits for a source's block shows no state: its status says what it waits for.
@@ -5445,7 +5560,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         : { findings: run.findings }),
       ...(shown === undefined ? {} : { filesOnDisk: shown }),
       ...(folders === undefined ? {} : { folders }),
-      ...(lost === undefined ? {} : { gone: lost }),
+      ...(notices === undefined ? {} : { notices }),
     }
   }
 
@@ -5905,12 +6020,18 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       ),
 
     // A render takes a moment: a run asked for while a form its block reads renders waits for it, `LIMITS.maxRenderWaitMillis` at most, not refused at once.
-    // What refuses an agent whatever the session holds comes before the wait: agent access off, and a Delete & Clone, which is the person's.
-    runBlock: (block, origin, nextRunVersion, existingFolder) =>
+    // What refuses an agent whatever the session holds comes before the wait: agent access off,
+    // and a choice only the person gives, looked for again in the block the lock then finds.
+    runBlock: (block, origin, nextRunVersion, answer) =>
       Effect.gen(function* () {
         yield* asksApproval(origin, "RunBlock")
-        if (origin === "agent" && existingFolder?.choice === "delete")
-          return yield* new Forbidden({ command: "RunBlock", origin, reason: "deletesFolder" })
+        const forbidsChoice = (slot: Slot) =>
+          origin === "agent" && answer !== undefined && personOnly(slot, answer.choice)
+            ? Effect.fail(
+                new Forbidden({ command: "RunBlock", origin, reason: "personOnlyChoice" }),
+              )
+            : Effect.void
+        yield* forbidsChoice(yield* byId(block))
         yield* rendersEnd(() => readsRendering(block))
         return yield* lock.withPermit(
           Effect.gen(function* () {
@@ -5918,10 +6039,18 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             // Read again: the settings may have changed during the wait.
             const asks = yield* asksApproval(origin, "RunBlock")
             const slot = yield* formOrTaskSlot(block)
-            if (slot.node.class === "form") return yield* submit(slot, origin, nextRunVersion)
+            yield* forbidsChoice(slot)
+            // A form asks no question, so it takes no answer.
+            if (slot.node.class === "form")
+              return answer === undefined
+                ? yield* submit(slot, origin, nextRunVersion)
+                : ({ _tag: "Refused", reason: { _tag: "NotOffered", offered: [] } } as const)
             if (Option.isNone(slot.runnable))
               return { _tag: "Refused", reason: { _tag: "Misconfigured" } } as const
             const runnable = slot.runnable.value
+            const offered = offeredBy(runnable)
+            if (answer !== undefined && !offered.includes(answer.choice))
+              return { _tag: "Refused", reason: { _tag: "NotOffered", offered } } as const
             const previous = runAt(slot.index)
             if (previous?.state._tag === "Running")
               return { _tag: "Refused", reason: { _tag: "AlreadyRunning" } } as const
@@ -5936,26 +6065,36 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               reviewFor(slot, origin) ??
               nextRunChanged(slot, nextRunVersion)
             if (reason !== undefined) return { _tag: "Refused", reason } as const
-            const asked = runAsked(slot, runnable, existingFolder)
+            const asked = runAsked(slot, runnable, answer)
             // `notReady` refuses an untrusted session's block, so this holds the runner.
             if (trust._tag === "Trusted") {
-              const looked = yield* folderInTheWay(slot, runnable, trust.runner)
-              const inTheWay = looked === "unchecked" ? Option.none<string>() : looked
-              if (existingFolder === undefined || !answers(slot, existingFolder, inTheWay)) {
-                if (Option.isSome(inTheWay))
-                  return yield* askExistingFolder(slot, inTheWay.value, origin, asked)
-                // A reply the file system couldn't check: the folder may be there still, so may its question.
-                if (existingFolder !== undefined && looked === "unchecked")
-                  return { _tag: "Refused", reason: { _tag: "ExistingFolderUnchecked" } } as const
-                // A stale answer, with no folder in the way: it ran against what changed.
-                if (existingFolder !== undefined) {
+              const looked = yield* questionMet(slot, runnable, trust.runner)
+              const met = looked === "unchecked" ? Option.none<Met>() : looked
+              // The block's fault: never asked, and no answer taken for it, so nothing of it runs.
+              // An agent's run still waits for the person's approval first, as any other does,
+              // which says nothing of an answer.
+              if (
+                Option.isSome(met) &&
+                met.value.question.subject.length > LIMITS.maxQuestionChars
+              ) {
+                const fails = subjectTooLong(met.value.question.subject.length)
+                if (asks) return yield* ask(slot, "run", { ...asked, answer: undefined, fails })
+                return yield* start(slot, runnable, undefined, fails)
+              }
+              if (answer === undefined || !answers(slot, answer, met)) {
+                if (Option.isSome(met)) return yield* askQuestion(slot, met.value, origin, asked)
+                // A reply the block couldn't check: its question may hold still.
+                if (answer !== undefined && looked === "unchecked")
+                  return { _tag: "Refused", reason: { _tag: "QuestionUnchecked" } } as const
+                // A stale reply, with no question met: it ran against what changed.
+                if (answer !== undefined) {
                   yield* withdrawAsking(slot)
-                  return { _tag: "Refused", reason: { _tag: "ExistingFolderGone" } } as const
+                  return { _tag: "Refused", reason: { _tag: "QuestionGone" } } as const
                 }
               }
             }
             if (asks) return yield* ask(slot, "run", asked)
-            return yield* start(slot, runnable, existingFolder?.choice)
+            return yield* start(slot, runnable, answer?.choice)
           }),
         )
       }),
@@ -6027,15 +6166,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         }),
       ),
 
-    cancelBlock: (block, existingFolder) =>
+    cancelBlock: (block, subject) =>
       lock.withPermit(
         Effect.gen(function* () {
           yield* notClosing
           const slot = yield* taskSlot(block)
           // A question's own Cancel: that question only, never the run an answer to it started.
-          if (existingFolder !== undefined)
-            return (yield* withdrawAsked(slot, existingFolder)) ? "cancelled" : "notAsked"
-          // A run awaiting approval, or asking about its folder, is not running, so neither meets a run.
+          if (subject !== undefined)
+            return (yield* withdrawAsked(slot, subject)) ? "cancelled" : "notAsked"
+          // A run awaiting approval, or asking its question, is not running, so neither meets a run.
           if (yield* withdraw(slot)) return "cancelled"
           if (yield* withdrawAsking(slot)) return "cancelled"
           return (yield* stop(slot, "keep")) ? "cancelled" : "notRunning"
@@ -6056,7 +6195,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             const { form, run } = blockRecord
             if (form !== undefined && form.submit.state !== "never")
               form.submit = { state: "reset", last: form.submit.last }
-            blockRecord.gone = undefined
+            clearNotices(slot, emit)
             if (run === undefined) return
             if (outputsOfRun(run) !== undefined) emit({ _tag: "OutputsWithdrawn", block: slot.id })
             blockRecord.run = undefined
@@ -6133,7 +6272,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               // The approval held, so the block starts now as it would have then (`holds`).
               switch (asked._tag) {
                 case "run":
-                  yield* start(slot, asked.runnable, asked.existingFolder?.choice)
+                  yield* start(slot, asked.runnable, asked.answer?.choice, asked.fails)
                   return
                 case "act":
                   if (trust._tag === "Untrusted")

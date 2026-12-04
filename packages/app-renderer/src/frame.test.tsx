@@ -486,6 +486,24 @@ const view = (
     ...fields,
   })
 
+/**
+ * GitClone's question about its folder, as the engine shows it, but for its
+ * subject, the subject's label and its asker.
+ */
+const FOLDER_QUESTION = {
+  heading: "Local path already exists",
+  message:
+    "The local path is not empty. Delete it and clone? Any changes you've made to files in this directory will be lost. Use existing keeps it as it is.",
+  choices: [
+    { key: "delete", label: "Delete & Clone", personOnly: true, destructive: true },
+    {
+      key: "use",
+      label: "Use existing",
+      does: "If the folder it makes is already there, it uses that folder as it is, and doesn't make it again.",
+    },
+  ],
+} as const
+
 /** A form's field, as the engine sends it. */
 const REGION = {
   name: "region",
@@ -1405,16 +1423,23 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown()).toEqual(folded)
   })
 
-  it("says what a resumed session found gone of a block's run, its heading over its message, as a warning in the block", () => {
-    const gone = {
-      heading: "This block's repository is gone",
-      message:
-        "The repository at /work/infra is gone: there is no folder there. Clone it again, or select another checkout.",
-    }
+  it("says each notice the engine posted under the block's description, its heading over its message, as a warning, oldest first", () => {
+    const notices = [
+      {
+        heading: "This block's repository is gone",
+        message:
+          "The repository at /work/infra is gone: there is no folder there. Clone it again, or select another checkout.",
+      },
+      {
+        heading: "The run used the PATH from before",
+        message:
+          "Runbooks couldn't read PATH again from your login shell: /bin/zsh didn't finish within 10 seconds.",
+      },
+    ] as const
     render(
       <FollowingContext
         value={followingViews(
-          view("repo", { _tag: "Failed", error: { _tag: "TaskCancelled" } }, { gone }),
+          view("repo", { _tag: "Failed", error: { _tag: "TaskCancelled" } }, { notices }),
         )}
       >
         <Markdown
@@ -1427,23 +1452,26 @@ describe("a block's frame, as the engine has the block", () => {
         />
       </FollowingContext>,
     )
-    const notice = screen.getByRole("region", { name: gone.heading })
-    expect(notice.className).toBe("block-gone")
-    expect(notice.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
-    expect([...notice.querySelectorAll("p")].map((line) => line.textContent)).toEqual([
-      gone.heading,
-      gone.message,
-    ])
-    // Under the block's description, over its status.
+    for (const notice of notices) {
+      const said = screen.getByRole("status", { name: notice.heading })
+      expect(said.className).toBe("block-notice")
+      expect(said.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
+      expect([...said.querySelectorAll("p")].map((line) => line.textContent)).toEqual([
+        notice.heading,
+        notice.message,
+      ])
+    }
+    // Under the block's description, oldest first, over its status.
     const frame = screen.getByRole("region", { name: "<Example> block" })
     const said = frame.textContent ?? ""
-    expect(said.indexOf("Clones it.")).toBeLessThan(said.indexOf(gone.heading))
-    expect(said.indexOf(gone.message)).toBeLessThan(said.indexOf("Cancelled"))
+    expect(said.indexOf("Clones it.")).toBeLessThan(said.indexOf(notices[0].heading))
+    expect(said.indexOf(notices[0].message)).toBeLessThan(said.indexOf(notices[1].heading))
+    expect(said.indexOf(notices[1].message)).toBeLessThan(said.indexOf("Cancelled"))
   })
 
-  it("says nothing gone of a block whose view has nothing gone", () => {
+  it("says nothing under a block whose view has no notices", () => {
     const shown = page(followingViews(view("repo", { _tag: "Idle" })), placed({ id: "repo" }))
-    expect(shown).not.toContain("block-gone")
+    expect(shown).not.toContain("block-notice")
   })
 
   it("does not fold a block that is not done, one that doesn't ask to, or a form", () => {
@@ -2210,10 +2238,11 @@ describe("a task's default view", () => {
   })
 
   /**
-   * The window of one GitClone block that asks about /work/s/infra, for
-   * `origin`, with each request it sends. `answer` is what the engine
-   * answers each: by default, that it took it. `asked.again` has the block
-   * ask about `path` instead, for `origin` if given.
+   * The window of one GitClone block that asks its question about
+   * /work/s/infra, for `origin`, with each request it sends. `answer` is
+   * what the engine answers each: by default, that it took it.
+   * `asked.again` has the block ask about `path` instead, for `origin` if
+   * given.
    */
   const askingAbout = (
     origin: "person" | "agent",
@@ -2227,10 +2256,12 @@ describe("a task's default view", () => {
         {
           actions: ["run", "cancel", "reset"],
           labels: { run: "Clone", running: "Cloning", again: "Clone again" },
-          // The tests' working folder is /work/s. A \\ in a folder's name there gives no label.
-          existingFolder: {
-            path,
-            ...(path.includes("\\") ? {} : { inWorkingFolder: path.replace("/work/s/", "") }),
+          question: {
+            ...FOLDER_QUESTION,
+            subject: path,
+            // GitClone labels its folder in the working folder, /work/s here. A \\ in a folder's
+            // name there gives no label.
+            ...(path.includes("\\") ? {} : { subjectLabel: path.replace("/work/s/", "session/") }),
             origin: by,
           },
         },
@@ -2270,32 +2301,33 @@ describe("a task's default view", () => {
     return asked
   }
 
+  const region = () => screen.getByRole("status", { name: "Local path already exists" })
+
   /** The question's buttons, as the person reaches them. */
   const answers = () => {
     const named = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name })
     return [named("Delete & Clone"), named("Use existing"), named("Cancel")] as const
   }
 
-  it("asks what to do with a folder already there in place of its buttons, in its run's word, and sends each answer, naming the folder", async () => {
+  it("asks its block's question in place of its buttons, in its block's words, a button for each choice, and sends each answer, naming the subject", async () => {
     for (const [name, request] of [
-      ["Delete & Clone", { choice: "delete", path: "/work/s/infra" }],
-      ["Use existing", { choice: "use", path: "/work/s/infra" }],
+      ["Delete & Clone", { choice: "delete", subject: "/work/s/infra" }],
+      ["Use existing", { choice: "use", subject: "/work/s/infra" }],
       ["Cancel", undefined],
     ] as const) {
       const asked = askingAbout("person")
-      const question = screen.getByRole("region", { name: "A folder already there" })
-      // Today's: a warning icon, its title, and the folder in the session's working folder.
-      expect(question.querySelector("svg")).not.toBeNull()
-      expect(question.querySelector("strong")?.textContent).toBe("Local path already exists")
-      expect(question.querySelector("code")?.textContent).toBe("session/infra")
-      expect(question.querySelector("code")?.getAttribute("title")).toBe("/work/s/infra")
-      // Today's words, in the block's word for its run, and what Use existing does.
-      for (const part of [
-        "The local path (session/infra) is not empty.",
-        "Delete it and clone? Any changes you've made to files in this directory will be lost.",
-        "Use existing keeps it as it is.",
+      const question = region()
+      // Today's warning icon, the heading, the subject's label on its own line, then the block's
+      // message.
+      expect(question.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
+      expect(Array.from(question.querySelectorAll("p"), (p) => p.textContent)).toEqual([
+        "Local path already exists",
+        "session/infra",
+        FOLDER_QUESTION.message,
       ])
-        expect(question.textContent).toContain(part)
+      expect(question.querySelector("strong")?.textContent).toBe("Local path already exists")
+      // The whole subject on hover.
+      expect(question.querySelector("code")?.getAttribute("title")).toBe("/work/s/infra")
       expect(question.textContent).not.toContain("AI agent")
       // Its buttons stand in for the block's own: no Clone again or Reset beside them.
       const buttons = screen.getAllByRole("button").filter((b) => b.className !== "block-id")
@@ -2310,7 +2342,7 @@ describe("a task's default view", () => {
       await userEvent.setup().click(screen.getByRole("button", { name }))
       cleanup()
       expect([...asked]).toEqual([
-        `clone ${JSON.stringify(request === undefined ? { _tag: "CancelBlock", existingFolder: "/work/s/infra" } : { _tag: "RunBlock", existingFolder: request })}`,
+        `clone ${JSON.stringify(request === undefined ? { _tag: "CancelBlock", subject: "/work/s/infra" } : { _tag: "RunBlock", answer: request })}`,
       ])
     }
   })
@@ -2341,46 +2373,32 @@ describe("a task's default view", () => {
     // Taken: the engine withdraws the question, and until then its buttons stay off.
     expect(offs()).toEqual([true, true, true])
     await user.click(screen.getByRole("button", { name: "Delete & Clone" }))
-    // A question about another folder is open again.
+    // A question about another subject is open again.
     await asked.again("/work/s/other")
-    expect(
-      screen.getByRole("region", { name: "A folder already there" }).querySelector("code")
-        ?.textContent,
-    ).toBe("session/other")
+    expect(region().querySelector("code")?.textContent).toBe("session/other")
     expect(offs()).toEqual([false, false, false])
     expect([...asked]).toEqual([
-      'clone {"_tag":"RunBlock","existingFolder":{"choice":"delete","path":"/work/s/infra"}}',
-      'clone {"_tag":"RunBlock","existingFolder":{"choice":"use","path":"/work/s/infra"}}',
+      'clone {"_tag":"RunBlock","answer":{"choice":"delete","subject":"/work/s/infra"}}',
+      'clone {"_tag":"RunBlock","answer":{"choice":"use","subject":"/work/s/infra"}}',
     ])
   })
 
-  it("marks each invisible character, tab and line break in the folder's label, its whole path and its tooltip", async () => {
+  it("shows the subject's label and, on hover, the whole subject as the engine marked them, each mark as its text", async () => {
     const asked = askingAbout("person")
-    for (const [path, shown] of [
-      ["/work/s/in\u202Efra\tx\ny", "session/inU+202EfraU+0009xU+000Ay"],
-      ["/work/s/a\\b\u202E", "/work/s/a\\bU+202E"],
-    ] as const) {
-      await asked.again(path)
-      const code = screen
-        .getByRole("region", { name: "A folder already there" })
-        .querySelector("code")
-      expect(code?.textContent).toBe(shown)
-      expect(code?.querySelectorAll("mark.next-run-invisible").length).toBe(
-        path.endsWith("y") ? 3 : 1,
-      )
-      expect(code?.getAttribute("title")).toBe(
-        path.replace("\u202E", "[U+202E]").replace("\t", "[U+0009]").replace("\n", "[U+000A]"),
-      )
-    }
+    // As the engine sends a folder named with U+202E, a tab and a line break (`shownQuestion`).
+    await asked.again("/work/s/in[U+202E]fra[U+0009]x[U+000A]y")
+    const code = region().querySelector("code")
+    expect(code?.textContent).toBe("session/in[U+202E]fra[U+0009]x[U+000A]y")
+    expect(code?.getAttribute("title")).toBe("/work/s/in[U+202E]fra[U+0009]x[U+000A]y")
+    expect(code?.querySelectorAll("mark")).toHaveLength(0)
   })
 
-  it("shows the folder's whole path when the engine gives it no label in the working folder", async () => {
+  it("shows the whole subject when the question gives it no label", async () => {
     const asked = askingAbout("person")
     await asked.again("/work/s/a\\b")
-    const code = screen
-      .getByRole("region", { name: "A folder already there" })
-      .querySelector("code")
+    const code = region().querySelector("code")
     expect(code?.textContent).toBe("/work/s/a\\b")
+    expect(code?.getAttribute("title")).toBe("/work/s/a\\b")
   })
 
   it("starts with the focus on Cancel when the person's run asked, which Escape presses, Tab going back to Use existing and then Delete; an agent's question takes no focus", async () => {
@@ -2393,7 +2411,7 @@ describe("a task's default view", () => {
     await user.tab({ shift: true })
     expect(document.activeElement).toBe(remove)
     await user.keyboard("{Escape}")
-    expect([...asked]).toEqual(['clone {"_tag":"CancelBlock","existingFolder":"/work/s/infra"}'])
+    expect([...asked]).toEqual(['clone {"_tag":"CancelBlock","subject":"/work/s/infra"}'])
     cleanup()
     askingAbout("agent")
     expect(answers() as ReadonlyArray<Element | null>).not.toContain(document.activeElement)
@@ -2408,7 +2426,7 @@ describe("a task's default view", () => {
       expect(fireEvent.keyDown(pressed, { key: "Escape" })).toBe(false)
       expect(fireEvent.keyDown(pressed, { key: "Enter" })).toBe(true)
       cleanup()
-      expect([...asked]).toEqual(['clone {"_tag":"CancelBlock","existingFolder":"/work/s/infra"}'])
+      expect([...asked]).toEqual(['clone {"_tag":"CancelBlock","subject":"/work/s/infra"}'])
     }
   })
 
@@ -2420,25 +2438,68 @@ describe("a task's default view", () => {
     expect(document.querySelector(".block-said")?.textContent).toBe(again)
   })
 
-  it("opens again for the same folder asked by another: an agent's run meeting the person's question", async () => {
+  it("opens again for the same subject asked by another: an agent's run meeting the person's question", async () => {
     const asked = askingAbout("person")
     await userEvent.setup().click(screen.getByRole("button", { name: "Use existing" }))
     expect(answers().map((answer) => answer.disabled)).toEqual([true, true, true])
     await asked.again("/work/s/infra", "agent")
     expect(answers().map((answer) => answer.disabled)).toEqual([false, false, false])
-    expect(screen.getByRole("region", { name: "A folder already there" }).textContent).toContain(
-      "An AI agent asks to run this block.",
-    )
+    expect(region().textContent).toContain("An AI agent asks to run this block.")
   })
 
-  it("says an agent asked for the run when its run met the folder, as the person's answer approves it", () => {
+  it("says an agent asked for the run when its run met the question, naming each choice, as the person's answer approves it", () => {
     askingAbout("agent")
-    const question = screen.getByRole("region", { name: "A folder already there" })
-    expect(Array.from(question.querySelectorAll("p"), (p) => p.textContent)).toEqual([
+    expect(Array.from(region().querySelectorAll("p"), (p) => p.textContent)).toEqual([
       "Local path already exists",
       "An AI agent asks to run this block. Delete & Clone or Use existing approves its run, which runs on this machine with your credentials. Cancel denies it.",
-      "The local path (session/infra) is not empty. Delete it and clone? Any changes you've made to files in this directory will be lost. Use existing keeps it as it is.",
+      "session/infra",
+      FOLDER_QUESTION.message,
     ])
+  })
+
+  it("draws a button for each choice in the block's order, only a destructive one in red, and names three or more in a list", () => {
+    const go = (key: string, label: string) => ({ key, label, does: `It ${key}s.` })
+    const host = document.createElement("div")
+    host.innerHTML = page(
+      followingViews(
+        view(
+          "pick",
+          { _tag: "Idle" },
+          {
+            actions: ["run"],
+            question: {
+              subject: "the pick",
+              heading: "Pick one",
+              message: "Each does its own thing.",
+              choices: [
+                go("keep", "Keep"),
+                { key: "drop", label: "Drop", personOnly: true, destructive: true },
+                go("merge", "Merge"),
+              ],
+              origin: "agent",
+            },
+          },
+        ),
+      ),
+      placed({ id: "pick" }),
+    )
+    const question = host.querySelector('section[aria-label="Pick one"]')
+    if (question === null) throw new Error("no question drawn")
+    expect(Array.from(question.querySelectorAll("button"), (b) => b.textContent)).toEqual([
+      "Keep",
+      "Drop",
+      "Merge",
+      "Cancel",
+    ])
+    expect(
+      Array.from(
+        question.querySelectorAll("button"),
+        (b) => b.className === cn(buttonVariants({ variant: "destructive", size: "sm" })),
+      ),
+    ).toEqual([false, true, false, false])
+    expect(question.textContent).toContain(
+      "An AI agent asks to run this block. Keep, Drop or Merge approves its run",
+    )
   })
 
   it("asks the engine for each action as the view asks for it", () => {
@@ -3020,36 +3081,31 @@ describe("the window asking the engine for a block", () => {
     expect(said).toBeUndefined()
   })
 
-  it("sends what the person said to do with a folder already there with the run", async () => {
+  it("sends the person's answer to the block's question with the run", async () => {
     for (const choice of ["delete", "use"] as const) {
-      const existingFolder = { choice, path: "/work/s/infra" }
+      const answer = { choice, subject: "/work/s/infra" }
       expect(
-        (await asking({ _tag: "Started", run: "r-1" }, { _tag: "RunBlock", existingFolder })).asked,
-      ).toEqual([
-        { tag: "RunBlock", payload: { session: SESSION, block: "setup", existingFolder } },
-      ])
+        (await asking({ _tag: "Started", run: "r-1" }, { _tag: "RunBlock", answer })).asked,
+      ).toEqual([{ tag: "RunBlock", payload: { session: SESSION, block: "setup", answer } }])
     }
   })
 
-  it("sends a Cancel for the question about a folder naming it", async () => {
-    const { asked } = await asking("notAsked", {
-      _tag: "CancelBlock",
-      existingFolder: "/work/s/infra",
-    })
+  it("sends a Cancel for the block's question naming its subject", async () => {
+    const { asked } = await asking("notAsked", { _tag: "CancelBlock", subject: "/work/s/infra" })
     expect(asked).toEqual([
       {
         tag: "CancelBlock",
-        payload: { session: SESSION, block: "setup", existingFolder: "/work/s/infra" },
+        payload: { session: SESSION, block: "setup", subject: "/work/s/infra" },
       },
     ])
   })
 
-  it("never sends a view's answer ahead, for a folder no one saw: only a reply naming its folder", async () => {
+  it("never sends a view's answer ahead, for a question no one saw: only a reply naming its subject", async () => {
     // @ts-expect-error A view's request has no answer sent ahead.
-    const ahead: ViewRequest = { _tag: "RunBlock", existingFolder: { choice: "use", ahead: true } }
-    // @ts-expect-error Nor one that left out the folder's path.
-    const pathless: ViewRequest = { _tag: "RunBlock", existingFolder: { choice: "use" } }
-    for (const request of [ahead, pathless]) {
+    const ahead: ViewRequest = { _tag: "RunBlock", answer: { choice: "use", ahead: true } }
+    // @ts-expect-error Nor one that left out the subject.
+    const subjectless: ViewRequest = { _tag: "RunBlock", answer: { choice: "use" } }
+    for (const request of [ahead, subjectless]) {
       const { said, asked } = await asking({ _tag: "Started", run: "r-1" }, request)
       expect(asked).toEqual([])
       expect(said).toBeDefined()
@@ -3119,39 +3175,45 @@ describe("the window asking the engine for a block", () => {
       { _tag: "RunBlock" },
       "It didn't run: what it runs was drawn again before your click reached it. Read it, then run it again.",
     ],
-    // The folder the person answered about went from the run's way before the answer reached it.
+    // The question the person answered stopped holding before the answer reached it.
     [
-      { _tag: "Refused", reason: { _tag: "ExistingFolderGone" } },
+      { _tag: "Refused", reason: { _tag: "QuestionGone" } },
       { _tag: "RunBlock" },
-      "It didn't run: the folder it asked about isn't in its way any more. Run it again.",
+      "It didn't run: the question it asked doesn't hold any more. Run it again.",
+    ],
+    // The block changed since the window drew its question.
+    [
+      { _tag: "Refused", reason: { _tag: "NotOffered", offered: ["use"] } },
+      { _tag: "RunBlock", answer: { choice: "delete", subject: "/work/s/infra" } },
+      "It didn't run: its question doesn't offer that answer any more. Run it again.",
     ],
     [
       { _tag: "AwaitingApproval", approval: "a-1" },
       { _tag: "RunBlock" },
       "It runs once you approve it.",
     ],
-    // The disk didn't say in time whether the folder the reply names is still there.
+    // The block couldn't say in time whether the question the reply names still holds.
     [
-      { _tag: "Refused", reason: { _tag: "ExistingFolderUnchecked" } },
-      { _tag: "RunBlock", existingFolder: { choice: "use", path: "/work/s/infra" } },
-      "It didn't run: Runbooks couldn't tell in time whether the folder is still there. Answer again.",
+      { _tag: "Refused", reason: { _tag: "QuestionUnchecked" } },
+      { _tag: "RunBlock", answer: { choice: "use", subject: "/work/s/infra" } },
+      "It didn't run: Runbooks couldn't tell in time whether its question still holds. Answer again.",
     ],
-    // The block asks what to do with the folder, in place of its buttons.
-    [{ _tag: "ExistingFolder", path: "/work/s/infra" }, { _tag: "RunBlock" }, undefined],
-    // An answer about a folder the block no longer asked about: it asks again.
+    // The block asks its question, in place of its buttons.
+    [{ _tag: "Asked", subject: "/work/s/infra" }, { _tag: "RunBlock" }, undefined],
+    // An answer about a subject the block no longer asked about: it asks again.
     [
-      { _tag: "ExistingFolder", path: "/work/s/infra" },
-      { _tag: "RunBlock", existingFolder: { choice: "delete", path: "/work/s/infra" } },
+      { _tag: "Asked", subject: "/work/s/infra" },
+      { _tag: "RunBlock", answer: { choice: "delete", subject: "/work/s/infra" } },
       "It didn't run: the question you answered had changed or gone by then, so it asks again.",
     ],
     ["notRunning", { _tag: "CancelBlock" }, "It wasn't running, so nothing was cancelled."],
     // The question's Cancel came after another answer took the question.
     [
       "notAsked",
-      { _tag: "CancelBlock", existingFolder: "/work/s/infra" },
-      "It no longer asked about that folder, so nothing was cancelled.",
+      { _tag: "CancelBlock", subject: "/work/s/infra" },
+      "It no longer asked that question, so nothing was cancelled.",
     ],
-    ["cancelled", { _tag: "CancelBlock", existingFolder: "/work/s/infra" }, undefined],
+    ["cancelled", { _tag: "CancelBlock", subject: "/work/s/infra" }, undefined],
     // A field's error shows on the field; a value not entered, here.
     [
       { errors: { region: "Region is required." }, rejected: {}, unreviewed: [] },

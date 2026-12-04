@@ -3,6 +3,7 @@ import { Context, Effect, Option, type Redacted, Schema, Stream } from "effect"
 import {
   type Alias,
   BlockId,
+  type Choice,
   defineChooser,
   defineCredential,
   defineDisplay,
@@ -235,14 +236,13 @@ describe("registryProblems", () => {
     ])
   })
 
-  it("names a task that provides a repository without naming its path, or the reverse, or says when it makes one it names no path for", () => {
+  it("names a task that provides a repository without naming its path, or the reverse", () => {
     const clone = {
       ...shell,
       name: "Clone",
       provides: ["run", "repository"],
       paths: () => ({ target: { root: "working", path: "repo" } }),
       repository: "target",
-      makesRepository: () => true,
     } satisfies TaskBlock<typeof ShellProps.Type, "at", Clock, "target">
     const broken = {
       Clone: clone,
@@ -251,8 +251,42 @@ describe("registryProblems", () => {
     } satisfies Registry
     expect(registryProblems(broken)).toEqual([
       "Lost: provides repository, so it names the path it makes it in",
-      "Lost: says when it makes its repository, but names no repository path",
       "Stray: names a repository path, but does not provide repository",
+    ])
+  })
+
+  it("names a task whose question offers one choice twice, each choice once", () => {
+    const keep = { key: "keep", label: "Keep", does: "It keeps what is there." } as const
+    const wipe = { key: "wipe", label: "Wipe", personOnly: true, destructive: true } as const
+    const asks = (choices: readonly [Choice<string>, ...Array<Choice<string>>]) => ({
+      ...shell,
+      question: { choices, ask: () => Effect.succeedNone },
+    })
+    const broken = {
+      Asks: { ...asks([wipe, keep]), name: "Asks" },
+      Twice: { ...asks([wipe, keep, { ...keep, label: "Keep it" }, wipe, wipe]), name: "Twice" },
+    } satisfies Registry
+    expect(registryProblems(broken)).toEqual([
+      "Twice: its question offers keep more than once",
+      "Twice: its question offers wipe more than once",
+    ])
+  })
+
+  it("names a task whose question offers a choice longer than an answer may name, 64 characters", () => {
+    const keyed = (name: string, key: string) => ({
+      ...shell,
+      name,
+      question: {
+        choices: [{ key, label: "Go", does: "It goes." }] as const,
+        ask: () => Effect.succeedNone,
+      },
+    })
+    const blocks = {
+      Fits: keyed("Fits", "k".repeat(64)),
+      Long: keyed("Long", "k".repeat(65)),
+    } satisfies Registry
+    expect(registryProblems(blocks)).toEqual([
+      `Long: its question's choice ${"k".repeat(20)}… is longer than 64 characters, the most an answer names`,
     ])
   })
 

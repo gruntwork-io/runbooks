@@ -395,9 +395,9 @@ describe("the MCP tools", () => {
     })
   })
 
-  // Beside the window, the person's answer to GitClone's folder question approves the agent's run.
+  // Beside the window, the person's answer to a block's question approves the agent's run.
   // Headless, no person is there to confirm, so the agent answers it itself.
-  it("says where no window is open that nothing awaits approval and the agent answers a folder's question itself, and beside the window that the person answers there, with the same tools either way", async () => {
+  it("says where no window is open that nothing awaits approval and the agent answers a block's question itself, and beside the window that the person answers there, with the same tools either way", async () => {
     const listed = async (where: ToolsServed) => {
       let said = {
         tools: [] as Awaited<ReturnType<Client["listTools"]>>["tools"],
@@ -420,10 +420,10 @@ describe("the MCP tools", () => {
     )
     const NO_WINDOW = /no window is open/i
     const NO_APPROVAL = /nothing awaits the person's approval/i
-    const USE_IT = 'existingFolder: { choice: "use", path }'
+    const ANSWER_IT = "`answer: { choice, subject }`"
 
     // Headless: no window, nothing awaits approval, and the agent answers
-    // a folder's question itself, the answer bound to that folder first.
+    // a block's question itself, the answer bound to its subject first.
     for (const text of [
       headless.instructions,
       headless.of("run_block"),
@@ -436,19 +436,21 @@ describe("the MCP tools", () => {
     expect(headless.of("open_session")).toMatch(NO_WINDOW)
     expect(headless.instructions).toMatch(/you answer a block's question yourself/i)
     const run = headless.of("run_block")
-    expect(run).toContain(USE_IT)
+    expect(run).toContain(ANSWER_IT)
     expect(run).toContain("cancel_block")
-    expect(run.indexOf(USE_IT)).toBeLessThan(run.indexOf("ahead: true"))
+    expect(run.indexOf(ANSWER_IT)).toBeLessThan(run.indexOf("ahead: true"))
     expect(headless.of("wait_for_block")).toMatch(NO_WINDOW)
     expect(headless.of("wait_for_block")).toMatch(/don't wait/i)
     // What each sentence must still say.
-    // Headless, no one but the agent answers the folder's question.
+    // Headless, no one but the agent answers the block's question.
     expect(run).toMatch(/no window is open to answer, so you do/i)
-    // `ahead: true` only as the agent's own answer, for any folder there.
-    expect(run).toMatch(/`ahead: true`[^]*only as your own explicit answer for any folder there/)
+    // `ahead: true` only as the agent's own answer, to any question the block may ask.
+    expect(run).toMatch(
+      /`ahead: true`[^]*only as your own explicit answer to any question the block may ask/,
+    )
     // Headless, a credential action awaits no approval.
     expect(headless.of("act_on_block")).not.toMatch(/may await/i)
-    // Beside the window, the person may answer the folder's question there: the agent waits.
+    // Beside the window, the person may answer the block's question there: the agent waits.
     expect(window.of("run_block")).toMatch(
       /The person may answer in the window: follow with wait_for_block\./,
     )
@@ -468,9 +470,14 @@ describe("the MCP tools", () => {
       expect(text).toMatch(/window/)
       expect(text).toContain("wait_for_block")
     }
-    // Wherever served, an agent never deletes a folder.
-    for (const said of [headless, window])
-      expect(said.of("run_block")).toMatch(/only the person deletes a folder/i)
+    // Wherever served, an agent never gives a choice only the person gives, and the words name no block.
+    for (const said of [headless, window]) {
+      expect(said.of("run_block")).toContain(
+        "Only the person gives a `personOnly` choice: yours is Forbidden.",
+      )
+      for (const name of ["run_block", "cancel_block", "reset_block", "wait_for_block"])
+        expect(said.of(name)).not.toMatch(/folder/i)
+    }
   })
 
   it("answers a success as { result }, its text the same JSON, and a typed error as { error }", async () => {
@@ -521,12 +528,12 @@ describe("the MCP tools", () => {
     })
   })
 
-  it("describes what to do with an existing folder, saying an agent's delete is Forbidden, the folder a reply names, and what an answer ahead skips", async () => {
+  it("describes an answer to a block's question, saying an agent's personOnly choice is Forbidden, the subject a reply names, and what an answer ahead skips", async () => {
     await withTools(AGENTS, async ({ mcp }) => {
       const { tools } = await mcp.listTools()
       const run = tools.find((tool) => tool.name === "run_block")
       type Described = { readonly description?: string }
-      const answer = run?.inputSchema.properties?.["existingFolder"] as
+      const answer = run?.inputSchema.properties?.["answer"] as
         | (Described & {
             readonly anyOf?: ReadonlyArray<{
               readonly properties?: Record<string, Described>
@@ -534,48 +541,94 @@ describe("the MCP tools", () => {
             }>
           })
         | undefined
-      expect(answer?.description).toContain("an agent's delete is Forbidden")
-      // A reply, with the folder's path, or an answer ahead, saying so: each needs its key.
+      expect(answer?.description).toContain("get_block's question")
+      // A reply, with the question's subject, or an answer ahead, saying so: each needs its key.
       const [reply, ahead] = answer?.anyOf ?? []
       expect([reply?.required, ahead?.required]).toEqual([
-        ["choice", "path"],
+        ["choice", "subject"],
         ["choice", "ahead"],
       ])
       for (const variant of [reply, ahead])
         expect(variant?.properties?.["choice"]?.description).toContain(
-          "an agent's is Forbidden, deletesFolder",
+          "An agent's choice that is personOnly is Forbidden; one the block doesn't offer is Refused NotOffered.",
         )
-      expect(reply?.properties?.["path"]?.description).toContain("existingFolder.path")
+      expect(reply?.properties?.["subject"]?.description).toContain("get_block's question.subject")
       expect(ahead?.properties?.["ahead"]?.description).toContain(
         "It skips the question and its checks",
       )
-      expect(run?.description).toContain("`ahead: true` in place of `path`")
+      expect(run?.description).toContain("`ahead: true` in place of `subject`")
     })
   })
 
-  it("refuses an agent's delete of an existing folder as Forbidden, whatever the block", async () => {
+  it("holds a question's choice and a block's notice once each, in its `$defs`, though a non-empty list names its element twice", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const held = {
+        open_session: ["ChoiceView"],
+        get_session: ["ChoiceView"],
+        get_block: ["ChoiceView", "NoticeView"],
+        wait_for_block: ["ChoiceView", "NoticeView"],
+        read_events: ["ChoiceView"],
+      }
+      for (const [name, ids] of Object.entries(held)) {
+        const schema = tools.find((tool) => tool.name === name)?.outputSchema
+        const text = JSON.stringify(schema)
+        const defs: Record<string, unknown> = Object.assign({}, schema?.["$defs"])
+        const times = (part: string) => text.split(part).length - 1
+        for (const id of ids) {
+          expect([name, id, defs[id] === undefined ? 0 : times(JSON.stringify(defs[id]))]).toEqual([
+            name,
+            id,
+            1,
+          ])
+          // The list's first element and the rest each refer to it.
+          expect([name, id, times(`"$ref":"#/$defs/${id}"`)]).toEqual([name, id, 2])
+        }
+      }
+    })
+  })
+
+  it("says what a block's question and notices are where an agent reads them: get_block, get_session and read_events, wherever served", async () => {
+    for (const where of ["window", "headless"] as const)
+      await withTools(
+        AGENTS,
+        async ({ mcp }) => {
+          const { tools } = await mcp.listTools()
+          const of = (name: string) => tools.find((tool) => tool.name === name)?.description ?? ""
+          expect(of("get_block")).toContain(
+            "Present only while it holds: `question`, the question it asks before its run, which run_block answers and cancel_block withdraws; and `notices`, the warnings under its description, each a heading and a message, such as that its run used the PATH from before, until its next run starts or it is reset.",
+          )
+          expect(of("get_session")).toContain(
+            "A block's `question` is the question it asks before its run, which run_block answers and cancel_block withdraws; the warnings under its description, its `notices`, show in get_block.",
+          )
+          expect(of("read_events")).toContain(
+            "QuestionChanged gives a block's `question` as it is now, or none once it went, and NoticesChanged says its `notices` changed: get_block reads them.",
+          )
+        },
+        where,
+      )
+  })
+
+  it("refuses an agent's answer to a block that asks no question as NotOffered, naming no choice, and runs nothing", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const session = await person(openTrusted)
       const run = await call(mcp, "run_block", {
         session,
         block: "greet",
-        existingFolder: { choice: "delete", ahead: true },
+        answer: { choice: "delete", ahead: true },
       })
-      expect(run).toMatchObject({
-        isError: true,
-        structured: {
-          error: { _tag: "Forbidden", command: "RunBlock", reason: "deletesFolder" },
-        },
+      expect(run.structured).toEqual({
+        result: { _tag: "Refused", reason: { _tag: "NotOffered", offered: [] } },
       })
-      // An answer that left out its folder's path is no answer ahead: it doesn't decode.
-      const pathless = await call(mcp, "run_block", {
+      // An answer that left out its subject is no answer ahead: it doesn't decode.
+      const subjectless = await call(mcp, "run_block", {
         session,
         block: "greet",
-        existingFolder: { choice: "use" },
+        answer: { choice: "use" },
       })
-      expect(pathless.isError).toBe(true)
-      expect(pathless.text).toContain("Input validation error")
-      expect(pathless.text).toContain("existingFolder")
+      expect(subjectless.isError).toBe(true)
+      expect(subjectless.text).toContain("Input validation error")
+      expect(subjectless.text).toContain("answer")
       const view = await call(mcp, "get_block", { session, block: "greet" })
       expect(view.structured?.result.approval).toBeUndefined()
       expect(view.structured?.result.log).toBeUndefined()
@@ -790,11 +843,11 @@ describe("the MCP tools", () => {
     })
   })
 
-  it("shows an agent a folder already there relative to the session's working folder, beside its path, in get_block's answer", async () => {
+  it("shows an agent a question's shorter name for its subject, such as a folder in the session's working folder, beside the subject, in get_block's answer", async () => {
     await withTools(AGENTS, async ({ mcp }) => {
       const { tools } = await mcp.listTools()
       const answer = JSON.stringify(tools.find((tool) => tool.name === "get_block")?.outputSchema)
-      expect(answer).toContain('"inWorkingFolder"')
+      expect(answer).toContain('"subjectLabel"')
     })
   })
 

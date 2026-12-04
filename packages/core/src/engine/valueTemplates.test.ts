@@ -6,8 +6,8 @@
  * by the test; the app's engine tests render with the real one.
  */
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Fiber, Latch, Layer, Schema, Stream } from "effect"
-import { BlockId } from "@runbooks/blocks-core/contract"
+import { Deferred, Effect, Fiber, Latch, Layer, Option, Schema, Stream } from "effect"
+import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import { RenderError } from "../errors/index.ts"
 import type { RenderBounds, RenderedText } from "../services/WasmRuntime.ts"
@@ -73,9 +73,33 @@ const UPPER_NAME: Answer = ({ variables }) => {
 }
 
 /**
+ * A task that reads a form (`inputsId`) and whose question offers `delete`
+ * to the person only, as GitClone's Delete & Clone. It runs nothing.
+ */
+const Wipe = defineTask({
+  name: "Wipe",
+  since: "0.1.0",
+  class: "task",
+  props: Schema.Struct({}),
+  children: { kind: "none" },
+  references: {},
+  runbookFiles: () => [],
+  provides: ["run"],
+  effects: ["files"],
+  outputs: () => ({}),
+  question: {
+    choices: [{ key: "delete", label: "Delete", personOnly: true, destructive: true }],
+    ask: () => Effect.succeed(Option.none()),
+  },
+  run: () => Stream.empty,
+  instruction: () => [],
+})
+
+/**
  * Runs `program` against an engine over `runbook`, `FORM` unless given,
  * whose renderer waits for `open` before it answers (`answer`, the Name
  * upper case unless given), each call noted in `calls`, with `settings`.
+ * Its blocks are the toy ones and `Wipe`.
  */
 const withRenderer = <A, E>(
   program: (tools: {
@@ -106,7 +130,7 @@ const withRenderer = <A, E>(
       return yield* program({ calls, open: Effect.asVoid(Deferred.succeed(gate, undefined)) }).pipe(
         Effect.provide(
           Engine.layer({
-            registry: TOY_REGISTRY,
+            registry: { ...TOY_REGISTRY, Wipe },
             appVersion: "0.31.0",
             workingFolders: "/work",
             stateFolders: "/state",
@@ -1291,9 +1315,17 @@ describe("a call's wait for renders", () => {
     })
   }, 20_000)
 
-  it("of a run comes after what refuses an agent whatever the session holds: agent access off, and a Delete & Clone", async () => {
-    /** An agent's run of say_config, whose form renders the agent's slow value: its answer, and whether it came while that rendered. */
-    const refusedWhileRendering = (settings: SettingsChange) => {
+  it("of a run comes after what refuses an agent whatever the session holds: agent access off, and a choice only the person gives", async () => {
+    /**
+     * An agent's run of `block`, which reads the form that renders the
+     * agent's slow value, with `answer` sent ahead: its answer, and whether
+     * it came while that rendered.
+     */
+    const refusedWhileRendering = (
+      settings: SettingsChange,
+      block = "say_config",
+      answer?: string,
+    ) => {
       const release = Latch.makeUnsafe(false)
       return withRenderer(
         ({ calls, open: let_ }) =>
@@ -1316,8 +1348,8 @@ describe("a call's wait for renders", () => {
                 asAgent(
                   engine.runBlock({
                     session,
-                    block: Schema.decodeSync(BlockId)("say_config"),
-                    existingFolder: { choice: "delete", ahead: true },
+                    block: Schema.decodeSync(BlockId)(block),
+                    ...(answer === undefined ? {} : { answer: { choice: answer, ahead: true } }),
                   }),
                 ),
               ),
@@ -1330,16 +1362,20 @@ describe("a call's wait for renders", () => {
             yield* engine.closeSession({ session })
             return { whileRendering, refused }
           }),
-        { answer: slowUntil(release), runbook: [SHARED, OTHER_FORM].join("\n\n"), settings },
+        {
+          answer: slowUntil(release),
+          runbook: [SHARED, OTHER_FORM, '<Wipe id="wipe" inputsId="config" />'].join("\n\n"),
+          settings,
+        },
       )
     }
     expect(await refusedWhileRendering({})).toMatchObject({
       whileRendering: true,
       refused: { _tag: "Forbidden", reason: "agentAccessOff" },
     })
-    expect(await refusedWhileRendering({ agentAccess: true })).toMatchObject({
+    expect(await refusedWhileRendering({ agentAccess: true }, "wipe", "delete")).toMatchObject({
       whileRendering: true,
-      refused: { _tag: "Forbidden", reason: "deletesFolder" },
+      refused: { _tag: "Forbidden", reason: "personOnlyChoice" },
     })
   }, 20_000)
 })

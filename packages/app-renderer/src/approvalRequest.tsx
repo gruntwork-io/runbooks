@@ -69,12 +69,8 @@ export function ApprovalRequest({
         <strong>{asked(approval.action)}</strong>
       </p>
       <p>{consequence(approval.action)}</p>
-      {approval.existingFolder === "use" ? (
-        <p>
-          If the folder it makes is already there, it uses that folder as it is, and doesn't make it
-          again.
-        </p>
-      ) : null}
+      {/* The answer the agent's run names to its block's question, in the block's words. */}
+      {approval.answer === undefined ? null : <p>{approval.answer.does}</p>}
       {approval.nextRunVersion === undefined ? null : changed ? (
         <p id={changedId} role="status">
           What it would run changed since the agent asked, so it can't be approved. The request

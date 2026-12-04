@@ -4201,20 +4201,26 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     return made
   })
 
-  /** Waits until the session withdraws `block`'s outputs. */
-  const withdrawn = (session: SessionId, block: string) =>
+  /** Waits until the session sends `tag` about `block`. */
+  const eventAbout = (
+    session: SessionId,
+    tag: "OutputsWithdrawn" | "NoticesChanged",
+    block: string,
+  ) =>
     Effect.flatMap(Engine, (engine) =>
       engine.events({ session }).pipe(
-        Stream.filter(
-          ({ event }) => event._tag === "OutputsWithdrawn" && event.block === blockId(block),
-        ),
+        Stream.filter(({ event }) => event._tag === tag && event.block === blockId(block)),
         Stream.runHead,
         Effect.timeoutOrElse({
           duration: Duration.seconds(5),
-          orElse: () => Effect.die(new Error(`${block}'s outputs were not withdrawn`)),
+          orElse: () => Effect.die(new Error(`no ${tag} about ${block}`)),
         }),
       ),
     )
+
+  /** Waits until the session withdraws `block`'s outputs. */
+  const withdrawn = (session: SessionId, block: string) =>
+    eventAbout(session, "OutputsWithdrawn", block)
 
   it("starts over a done run whose check finds what it left gone, and says what until the block runs again; keeps one still there, and one whose check broke", async () => {
     const { on, disk } = machineWithDisk(RUNBOOK_CHECKED)
@@ -4230,6 +4236,8 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
       Effect.gen(function* () {
         const rb = yield* open
         yield* withdrawn(rb.view.session, "lost")
+        // Clients hear that it says something.
+        yield* eventAbout(rb.view.session, "NoticesChanged", "lost")
         const views = {
           broken: yield* rb.block("broken"),
           kept: yield* rb.block("kept"),
@@ -4245,10 +4253,12 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     expect(views.lost.status).toEqual({ _tag: "Idle" })
     expect(views.lost.actions).toEqual(["run"])
     expect(views.lost.outputs).toEqual({})
-    expect(views.lost.gone).toEqual({
-      heading: "This block's repository is gone",
-      message: `Nothing is at ${made.lost}.`,
-    })
+    expect(views.lost.notices).toEqual([
+      {
+        heading: "This block's repository is gone",
+        message: `Nothing is at ${made.lost}.`,
+      },
+    ])
     // The block that waits for it waits again, and its repository is no longer the session's.
     expect(views.after.status).toMatchObject({ _tag: "Blocked" })
     expect(resumed.repositories.map(({ block }) => block)).toEqual([
@@ -4257,10 +4267,10 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     ])
     for (const view of [views.broken, views.kept]) {
       expect(view.status).toEqual({ _tag: "Done", outcome: "success" })
-      expect(view.gone).toBeUndefined()
+      expect(view.notices).toBeUndefined()
     }
     expect(resumed.ran.status).toEqual({ _tag: "Done", outcome: "success" })
-    expect(resumed.ran.gone).toBeUndefined()
+    expect(resumed.ran.notices).toBeUndefined()
   })
 
   it("says what is gone until the block is reset, and saves it as started over with nothing said of it: the next resume has it not done, and checks nothing of it", async () => {
@@ -4277,8 +4287,8 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
         return [said, yield* rb.block("lost")] as const
       }),
     )
-    expect(before.gone).toBeDefined()
-    expect(after.gone).toBeUndefined()
+    expect(before.notices).toBeDefined()
+    expect(after.notices).toBeUndefined()
     const lost = await start(
       on,
       Effect.gen(function* () {
@@ -4287,7 +4297,7 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
       }),
     )
     expect(lost.status).toEqual({ _tag: "Idle" })
-    expect(lost.gone).toBeUndefined()
+    expect(lost.notices).toBeUndefined()
   })
 
   it("says what is gone of a block a reload keeps, at its new place, and nothing of a block of that id the reload changed, replaced, or dropped and brought back", async () => {
@@ -4346,12 +4356,12 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
       }),
     )
     expect([seen.reloaded, seen.back]).toEqual([{ _tag: "Reloaded" }, { _tag: "Reloaded" }])
-    expect(seen.said.gone).toBeDefined()
-    expect(seen.after.kept.gone).toEqual(seen.said.gone)
+    expect(seen.said.notices).toBeDefined()
+    expect(seen.after.kept.notices).toEqual(seen.said.notices)
     expect(seen.after.replaced.tag).toBe("Run")
-    expect(seen.after.replaced.gone).toBeUndefined()
-    expect(seen.after.changed.gone).toBeUndefined()
-    expect(seen.dropped.gone).toBeUndefined()
+    expect(seen.after.replaced.notices).toBeUndefined()
+    expect(seen.after.changed.notices).toBeUndefined()
+    expect(seen.dropped.notices).toBeUndefined()
   })
 
   /**
@@ -4422,13 +4432,13 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     expect(resumed.untrusted.trusted).toBe(false)
     expect(resumed.untrusted.asked).toEqual([])
     expect(resumed.untrusted.lost.status).toEqual({ _tag: "Done", outcome: "success" })
-    expect(resumed.untrusted.lost.gone).toBeUndefined()
+    expect(resumed.untrusted.lost.notices).toBeUndefined()
     expect([...resumed.asked].sort()).toEqual([
       "https://example.com/acme/kept.git",
       "https://example.com/acme/lost.git",
     ])
     expect(resumed.lost.status).toEqual({ _tag: "Idle" })
-    expect(resumed.lost.gone).toBeDefined()
+    expect(resumed.lost.notices).toBeDefined()
   })
 
   it("checks each run once: trusting the session again checks nothing more", async () => {
@@ -4514,10 +4524,12 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     expect(seen.kept.status).toEqual({ _tag: "Done", outcome: "success" })
     expect(seen.asked).toEqual(["https://example.com/acme/lost.git"])
     expect(seen.lost.status).toEqual({ _tag: "Idle" })
-    expect(seen.lost.gone).toEqual({
-      heading: "This block's repository is gone",
-      message: `Nothing is at ${made}.`,
-    })
+    expect(seen.lost.notices).toEqual([
+      {
+        heading: "This block's repository is gone",
+        message: `Nothing is at ${made}.`,
+      },
+    ])
   })
 
   it("checks no run of a block a reload started over or dropped before the person trusted the session", async () => {
@@ -4564,7 +4576,7 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     expect(seen.reloaded).toEqual({ _tag: "Reloaded" })
     expect(seen.asked).toEqual([])
     expect(seen.changed.status).toEqual({ _tag: "Idle" })
-    expect(seen.changed.gone).toBeUndefined()
+    expect(seen.changed.notices).toBeUndefined()
   })
 
   it("checks a run once though a reload before trust adds a second block of its id", async () => {
@@ -4684,7 +4696,7 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     )
     expect(seen.asked).toEqual(["https://example.com/acme/kept.git"])
     expect(seen.reset.status).toEqual({ _tag: "Idle" })
-    expect(seen.reset.gone).toBeUndefined()
+    expect(seen.reset.notices).toBeUndefined()
   })
 
   it("keeps a run that started, or a reset, before the check answered: the answer is about a run the block no longer has", async () => {
@@ -4720,8 +4732,8 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
       }),
     )
     expect(after.ran.status).toEqual({ _tag: "Done", outcome: "success" })
-    expect(after.ran.gone).toBeUndefined()
+    expect(after.ran.notices).toBeUndefined()
     expect(after.reset.status).toEqual({ _tag: "Idle" })
-    expect(after.reset.gone).toBeUndefined()
+    expect(after.reset.notices).toBeUndefined()
   })
 })

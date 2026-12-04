@@ -168,7 +168,7 @@ describe("runbooks mcp, headless", () => {
       const { tools } = await mcp.listTools()
       const runBlock = tools.find((tool) => tool.name === "run_block")?.description
       expect(runBlock).toMatch(/no window is open/i)
-      expect(runBlock).toContain('existingFolder: { choice: "use", path }')
+      expect(runBlock).toContain("`answer: { choice, subject }`")
       expect(runBlock).not.toContain("wait_for_block")
       expect(mcp.getInstructions()).toMatch(/no window is open/i)
       expect(mcp.getInstructions()).toMatch(/nothing awaits the person's approval/i)

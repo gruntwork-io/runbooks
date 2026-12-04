@@ -18,6 +18,7 @@ import type {
   FormBlock,
   TaskBlock,
 } from "./contract.ts"
+import { MAX_CHOICE_KEY_CHARS } from "./contract.ts"
 
 /*
  * `any` stands for each block's own props, output keys and services. A
@@ -28,7 +29,7 @@ import type {
 export type AnyBlock =
   | DisplayBlock<any>
   | FormBlock<any, any>
-  | TaskBlock<any, any, any, any, any, any>
+  | TaskBlock<any, any, any, any, any, any, any>
   | CredentialBlock<any>
 
 /** A chooser of blocks of any class (`Chooser`). */
@@ -65,7 +66,7 @@ export type ViewPropsOf<B> = B extends { readonly variants: ReadonlyArray<infer 
 /** What a block's runs find for its view (`TaskBlock.findings`): never for a block that finds nothing; any of a chooser's variants'. */
 export type FindingsOf<B> = B extends { readonly variants: ReadonlyArray<infer V> }
   ? FindingsOf<V>
-  : B extends TaskBlock<any, any, any, any, any, infer F>
+  : B extends TaskBlock<any, any, any, any, any, infer F, any>
     ? F
     : never
 
@@ -86,14 +87,14 @@ export type TagsOfClass<R extends Registry, C extends BlockClass> = {
 }[BlockTags<R>]
 
 /**
- * The services every block in `R` needs. Only a task's `run` and
- * `checkResumed` get any (`BEFORE_TRUST`). The app's and the CLI's layers must provide all of them,
- * so a block that needs a new service fails the build of each client until
- * it does.
+ * The services every block in `R` needs. Only a task's `run`,
+ * `checkResumed` and its question's `ask` get any (`BEFORE_TRUST`). The
+ * app's and the CLI's layers must provide all of them, so a block that
+ * needs a new service fails the build of each client until it does.
  */
 export type ServicesOf<R extends Registry> = {
   [T in BlockTags<R>]: VariantsOf<R[T]> extends infer V
-    ? V extends TaskBlock<any, any, infer S, any, any, any>
+    ? V extends TaskBlock<any, any, infer S, any, any, any, any>
       ? S
       : never
     : never
@@ -225,8 +226,13 @@ function blockProblems(tag: string, block: AnyBlock): ReadonlyArray<string> {
       problems.push(`${tag}: provides repository, so it names the path it makes it in`)
     if (!provides && block.repository !== undefined)
       problems.push(`${tag}: names a repository path, but does not provide repository`)
-    if (block.makesRepository !== undefined && block.repository === undefined)
-      problems.push(`${tag}: says when it makes its repository, but names no repository path`)
+    const keys = (block.question?.choices ?? []).map((choice) => choice.key)
+    for (const twice of new Set(keys.filter((key, i) => keys.indexOf(key) !== i)))
+      problems.push(`${tag}: its question offers ${twice} more than once`)
+    for (const long of keys.filter((key) => key.length > MAX_CHOICE_KEY_CHARS))
+      problems.push(
+        `${tag}: its question's choice ${long.slice(0, 20)}… is longer than ${MAX_CHOICE_KEY_CHARS} characters, the most an answer names`,
+      )
   } else if (block.class === "credential") {
     const provides = block.provides.includes("git-credential")
     if (provides && block.gitCredential === undefined)

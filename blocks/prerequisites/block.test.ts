@@ -623,12 +623,12 @@ describe("PATH read again before each check", () => {
     expect(asks).toBe(2)
   })
 
-  it("looks on the PATH from before when PATH couldn't be read again, and says so in its log and its view; the tools decide how it ends", async () => {
+  it("looks on the PATH from before when PATH couldn't be read again, which the engine says under the block and in its log; the tools decide how it ends", async () => {
     const live: LiveEnvironment = {
       now: Effect.succeed({}),
       freshPath: Effect.succeed(Option.some({ message: WORDS })),
     }
-    const said = `${WORDS} The check used the PATH from before.`
+    const said = `${WORDS} The run used the PATH from before.`
     const [passed, passedView] = await withSession(
       block('id="tools" title="Tools"', "tools:\n  - git"),
       (s) => Effect.all([s.run("tools"), s.block("tools")]),
@@ -637,13 +637,15 @@ describe("PATH read again before each check", () => {
     )
     expect(passed).toEqual({ _tag: "Done", outcome: "success" })
     expect(logOf(passedView)).toEqual([
-      ["stderr", `[WARN]  ${said}`],
+      ["stderr", said],
       ["stdout", "[INFO]  git: found at /usr/bin/git"],
       ["stdout", "[INFO]  git is installed."],
     ])
+    expect(passedView.notices).toEqual([
+      { heading: "The run used the PATH from before", message: WORDS },
+    ])
     expect(passedView.findings).toEqual({
       tools: { git: { status: "found", path: "/usr/bin/git" } },
-      pathNotRead: said,
     })
     // gh is in a folder the PATH from before doesn't have.
     const [warned, warnedView] = await withSession(
@@ -653,10 +655,8 @@ describe("PATH read again before each check", () => {
       live,
     )
     expect(warned).toEqual({ _tag: "Done", outcome: "warning" })
-    expect(warnedView.findings).toMatchObject({
-      tools: { gh: { status: "missing" } },
-      pathNotRead: said,
-    })
+    expect(warnedView.findings).toMatchObject({ tools: { gh: { status: "missing" } } })
+    expect(warnedView.notices).toEqual(passedView.notices)
   })
 
   it("looks on the PATH it has, with nothing to say, where the entry point reads none, as the CLI's", async () => {
@@ -668,6 +668,7 @@ describe("PATH read again before each check", () => {
     expect(status).toEqual({ _tag: "Done", outcome: "success" })
     expect(view.findings).toEqual({ tools: { git: { status: "found", path: "/usr/bin/git" } } })
     expect(logOf(view)[0]).toEqual(["stdout", "[INFO]  git: found at /usr/bin/git"])
+    expect(view.notices).toBeUndefined()
   })
 })
 
@@ -874,7 +875,6 @@ describe("its time limits", () => {
     cwd: "/work/s",
     env: { PATH: Redacted.make("/usr/bin") },
     envSources: new Map(),
-    pathNotRead: Option.none(),
   }
   const timed = <A, E>(run: Effect.Effect<A, E, ProcessSpawner>, on: Computer, after: number) =>
     Effect.runPromise(

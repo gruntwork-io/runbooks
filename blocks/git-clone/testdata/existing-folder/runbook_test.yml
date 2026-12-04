@@ -9,7 +9,7 @@ tests:
       - block: clone
       - block: mark
       - block: again
-        existing_folder: use
+        answer: use
         assertions:
           - type: file_exists
             path: ../infra/marker.txt
@@ -31,7 +31,7 @@ tests:
       - block: clone
       - block: mark
       - block: again
-        existing_folder: delete
+        answer: delete
         assertions:
           - type: file_not_exists
             path: ../infra/marker.txt
@@ -53,7 +53,7 @@ tests:
       - block: clone
       - block: mark
       - block: other
-        existing_folder: use
+        answer: use
         expect: fail
         assertions:
           - type: file_exists
@@ -64,7 +64,7 @@ tests:
       - block: clone
       - block: hostile
       - block: again
-        existing_folder: use
+        answer: use
         assertions:
           - type: file_contains
             path: ../infra/main.tf

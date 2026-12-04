@@ -1,5 +1,5 @@
 /**
- * The thirty-three behaviour changes the rebuild makes on purpose
+ * The thirty-four behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -50,6 +50,7 @@ export type BehaviourChange =
   | "windowTitle"
   | "leastWidth"
   | "stepCountButton"
+  | "pathNotice"
 
 interface Change {
   readonly before: string
@@ -264,8 +265,8 @@ export const CHANGES: Record<BehaviourChange, Change> = {
    * With a folder of its own for each session, a clone into a folder already
    * there offers three answers: delete it and clone, to start over; use it as
    * it is; or cancel. Only the person deletes the folder (an agent's delete
-   * is Forbidden, `deletesFolder`), and a runbook test's step answers with
-   * `existing_folder`. Today's agent clone deleted it with `overwrite: true`
+   * is Forbidden, `personOnlyChoice`), and a runbook test's step answers with
+   * `answer`. Today's agent clone deleted it with `overwrite: true`
    * (web/src/components/mdx/GitClone/GitClone.tsx:702), after the person's
    * approval while confirmRuns is on, its default; today's test CLI ran git
    * clone into it (cli/test/executor.ts:2458), which git refuses unless the
@@ -275,9 +276,9 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     before:
       "A clone into a folder already there asks to Delete & Clone or Cancel; an agent's clone deletes it with overwrite: true; runbooks test clones into it, which git refuses unless it is empty",
     after:
-      "It asks to Delete & Clone, Use existing or Cancel; only the person deletes it, as an agent's delete is Forbidden; a runbook test's step that meets it fails unless its existing_folder says delete or use",
+      "It asks to Delete & Clone, Use existing or Cancel; only the person deletes it, as an agent's delete is Forbidden; a runbook test's step that meets it fails unless its answer says delete or use",
     unpinned:
-      "No fixture clones into a folder already there, or into an empty one an earlier step made, and no old e2e spec has an agent clone. dual-clone's overwrite dialog (web/e2e/test-sample-runbooks.spec.ts:686) asks Delete & Clone or Cancel, which still do as they did: the gate maps it to e2e/git-clone.spec.ts, which tests the three answers, as blocks/git-clone/testdata/existing-folder's runbook test and packages/core/src/engine/existingFolder.test.ts do the test CLI's and an agent's",
+      "No fixture clones into a folder already there, or into an empty one an earlier step made, and no old e2e spec has an agent clone. dual-clone's overwrite dialog (web/e2e/test-sample-runbooks.spec.ts:686) asks Delete & Clone or Cancel, which still do as they did: the gate maps it to e2e/git-clone.spec.ts, which tests the three answers, as blocks/git-clone/testdata/existing-folder's runbook test and packages/core/src/engine/question.test.ts do the test CLI's and an agent's",
   },
   /**
    * A token sent over http:// goes unencrypted, so the runbook has to opt in.
@@ -386,6 +387,24 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "While a step is left, it is a button that scrolls to the next step not done, each click to the one after the last it went to, showing the chapter that holds it",
     unpinned:
       "No baseline fixture or old e2e spec reads or clicks the count. packages/app-renderer/src/titleBar.test.tsx tests the button, and e2e/title-bar.spec.ts clicks it through a runbook's chapters.",
+  },
+  /**
+   * Prerequisites' "What changed" (blocks/prerequisites/docs.mdx). Today's
+   * check read PATH again only for a tool it didn't find, and when it
+   * couldn't, said so in a warning in its logs, which stay closed, at the
+   * check's end (src/domain/prerequisites/check.ts:117). The engine reads
+   * PATH again before every check (`TaskBlock.freshPath`), and when it
+   * can't, says so as the run starts, in a notice under the block's
+   * description, which goes when the block runs again or is reset; its log
+   * says so too.
+   */
+  pathNotice: {
+    before:
+      "A check that didn't find a tool read PATH again, and when it couldn't, said so in a warning in its closed logs, at the check's end",
+    after:
+      "Every check reads PATH again first, and when it can't, a notice under the block's description says the run used the PATH from before, from the run's start until the block runs again or is reset; the log says so too",
+    unpinned:
+      "No baseline fixture or old e2e spec makes a read of PATH fail: a fixture's checks find their tools on the PATH the app has. e2e/system.spec.ts tests the notice, with a login shell that fails, and packages/core/src/engine/env.test.ts when the engine posts it and takes it away.",
   },
 }
 

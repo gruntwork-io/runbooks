@@ -850,29 +850,33 @@
     @apply mb-0;
   }
 
-  /* A run's question about a folder already there (frame.tsx's ExistingFolderQuestion), as today's
-     GitClone overwrite box: a warning icon, a title, its words, then the answers. */
-  .block-existing-folder {
+  /* The question a run asks before it starts (frame.tsx's BlockQuestion), as today's GitClone
+     overwrite box: a warning icon, a title, what it is about, its words, then the answers. */
+  .block-question {
     @apply mb-3 flex items-start gap-2 rounded-md border border-warning/30 bg-warning-muted p-3 text-sm text-warning-foreground;
   }
-  .block-existing-folder > svg {
+  .block-question > svg {
     @apply mt-0.5 size-4 shrink-0 text-warning;
   }
-  .block-existing-folder > div {
+  .block-question > div {
     @apply min-w-0 flex-1 space-y-1;
   }
-  .block .block-existing-folder p {
+  .block .block-question p {
     @apply m-0;
   }
-  .block-existing-folder strong {
+  .block-question strong {
     @apply text-sm font-medium;
   }
-  .block-existing-folder .block-actions {
+  .block-question .block-actions {
     @apply mt-2;
   }
-  /* A long path with no spaces breaks anywhere rather than widen the block. */
-  .block-existing-folder code {
+  /* A long subject with no spaces, such as a path, breaks anywhere rather than widen the block. */
+  .block-question code {
     @apply [overflow-wrap:anywhere];
+  }
+  /* The engine keeps a message's tabs and line breaks, marking only what draws as nothing. */
+  .block-question-message {
+    @apply whitespace-pre-wrap;
   }
 
   /* A block's "Script changed" notice (scriptChange.tsx): today's warning Admonition (ScriptChangeNotice.tsx). */
@@ -1166,21 +1170,21 @@
     @apply border-info/40;
   }
   /* A login's warning, as today's region warning: amber, with its triangle. */
-  /* What a resumed session found gone of a block's run (frame.tsx GoneNotice): a warning, as today's GitClone said its repository was gone. */
-  .block-gone {
+  /* A notice under a block's description (frame.tsx BlockNotice): a warning, as today's GitClone said its repository was gone. */
+  .block-notice {
     @apply mb-4 flex items-start gap-2 rounded-md border border-warning/30 bg-warning-muted p-3;
   }
-  .block-gone > svg {
+  .block-notice > svg {
     @apply mt-0.5 size-4 shrink-0 text-warning;
   }
-  .block-gone > div {
+  .block-notice > div {
     @apply min-w-0;
   }
-  .block .block-gone-heading {
+  .block .block-notice-heading {
     @apply m-0 text-sm font-medium text-warning-foreground;
   }
-  .block .block-gone-message {
-    @apply m-0 mt-0.5 text-xs break-words text-warning-foreground;
+  .block .block-notice-message {
+    @apply m-0 mt-0.5 text-xs break-words whitespace-pre-wrap text-warning-foreground;
   }
 
   .block .auth-warning {

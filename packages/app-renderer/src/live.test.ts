@@ -643,31 +643,58 @@ describe("the window following a session", () => {
     )
   })
 
-  it("re-reads a block that asks, or no longer asks, what to do with a folder already there", async () => {
+  it("re-reads a block that asks, or no longer asks, its question", async () => {
     const engine: Engine = { clone: task("clone"), other: task("other") }
     const main = fakeMain(answering(engine))
-    const existingFolder = {
-      path: "/work/s/infra",
-      inWorkingFolder: "infra",
+    const question = {
+      subject: "/work/s/infra",
+      subjectLabel: "session/infra",
+      heading: "The folder is already there",
+      message: "Delete it, or use it as it is.",
+      choices: [{ key: "use", label: "Use existing", does: "It uses the folder as it is." }],
       origin: "person",
     } as const
     await following(main, (next) =>
       Effect.gen(function* () {
-        expect((yield* next).blocks.get("clone")?.existingFolder).toBeUndefined()
-        engine.clone = task("clone", { existingFolder, actions: ["run", "cancel"] })
-        main.stream("Events", [
-          event({ _tag: "ExistingFolderChanged", block: "clone", existingFolder }),
-        ])
-        expect((yield* next).blocks.get("clone")?.existingFolder).toEqual(existingFolder)
+        expect((yield* next).blocks.get("clone")?.question).toBeUndefined()
+        engine.clone = task("clone", { question, actions: ["run", "cancel"] })
+        main.stream("Events", [event({ _tag: "QuestionChanged", block: "clone", question })])
+        expect((yield* next).blocks.get("clone")?.question).toEqual(question)
         engine.clone = task("clone")
-        main.stream("Events", [event({ _tag: "ExistingFolderChanged", block: "clone" })])
-        expect((yield* next).blocks.get("clone")?.existingFolder).toBeUndefined()
+        main.stream("Events", [event({ _tag: "QuestionChanged", block: "clone" })])
+        expect((yield* next).blocks.get("clone")?.question).toBeUndefined()
         const reads = main.asked.filter(({ tag }) => tag === "GetBlock")
         expect(reads.map(({ payload }) => (payload as { block: string }).block)).toEqual([
           "clone",
           "other",
           "clone",
           "clone",
+        ])
+      }),
+    )
+  })
+
+  it("re-reads a block whose notices changed, and shows them", async () => {
+    const engine: Engine = { checks: task("checks"), other: task("other") }
+    const main = fakeMain(answering(engine))
+    const notices = [
+      { heading: "The run used the PATH from before", message: "zsh exited." },
+    ] as const
+    await following(main, (next) =>
+      Effect.gen(function* () {
+        expect((yield* next).blocks.get("checks")?.notices).toBeUndefined()
+        engine.checks = task("checks", { notices })
+        main.stream("Events", [event({ _tag: "NoticesChanged", block: "checks" })])
+        expect((yield* next).blocks.get("checks")?.notices).toEqual(notices)
+        engine.checks = task("checks")
+        main.stream("Events", [event({ _tag: "NoticesChanged", block: "checks" })])
+        expect((yield* next).blocks.get("checks")?.notices).toBeUndefined()
+        const reads = main.asked.filter(({ tag }) => tag === "GetBlock")
+        expect(reads.map(({ payload }) => (payload as { block: string }).block)).toEqual([
+          "checks",
+          "other",
+          "checks",
+          "checks",
         ])
       }),
     )

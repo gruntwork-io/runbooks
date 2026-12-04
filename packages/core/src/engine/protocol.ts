@@ -22,9 +22,8 @@ import { Rpc, type RpcClient, type RpcClientError, RpcGroup, RpcMiddleware } fro
 import {
   BlockClass,
   BlockId,
-  ExistingFolderChoice,
-  Gone,
   MachineEffect,
+  MAX_CHOICE_KEY_CHARS,
   RunbookPath,
   ShowCondition,
   TaskLabels,
@@ -177,6 +176,31 @@ export const LIMITS = {
    * as JSON. The engine keeps none over it, and says so in the run's log.
    */
   maxFindingsChars: 65_536,
+  /**
+   * The notices a block's view holds at once (`BlockView.notices`), the
+   * newest: past it, the oldest goes. The engine posts two kinds, a
+   * resumed run's gone, as the session is trusted, and a run's PATH not
+   * read again, as the run starts, after it clears the ones the block
+   * held: so a block holds one at a time.
+   */
+  maxNotices: 4,
+  /**
+   * The characters of a notice's heading and of its message (`NoticeView`),
+   * as of a question's texts (`maxQuestionChars`). The engine cuts a longer
+   * one, with an ellipsis.
+   */
+  maxNoticeChars: 4_096,
+  /**
+   * The characters of each text of a block's question (`QuestionView`):
+   * its subject, heading and message. The engine cuts a longer heading or
+   * message. It never cuts a subject, which a reply names: a question
+   * whose subject is longer is its block's fault, so the run that met it
+   * runs nothing of the block's and fails, naming this limit, and no
+   * answer is taken for it. 4,096 is Linux's longest path.
+   */
+  maxQuestionChars: 4_096,
+  /** The characters of a choice's key (`ChoiceView.key`, `Answer.choice`): the block contract's own limit. */
+  maxChoiceKeyChars: MAX_CHOICE_KEY_CHARS,
   /** The events a session keeps for `Events` to replay. Older ones are dropped. */
   keptEvents: 10_000,
   /**
@@ -750,22 +774,23 @@ export const Approval = Schema.Struct({
    */
   nextRunVersion: Schema.optionalKey(NextRunVersion),
   /**
-   * For a run the agent said to `use` its folder for, if it is already
-   * there (`RunBlock`'s `existingFolder`), so the person approves that. An
-   * agent's `delete` is `Forbidden`, so no approval says it. Absent for
-   * any other approval.
+   * For a run whose RunBlock answered the block's question
+   * (`RunBlock.answer`), in reply or sent ahead: the choice, and what it
+   * does in its block's words (`Choice.does` in the block contract), so
+   * the person approves that. A choice only a person gives is `Forbidden`
+   * to an agent, so no approval names one. Absent for any other approval.
    */
-  existingFolder: Schema.optionalKey(Schema.Literal("use")),
+  answer: Schema.optionalKey(Schema.Struct({ choice: Schema.String, does: Schema.String })),
 }).check(
   Schema.makeFilter(
     (approval: {
       readonly action: string
       readonly nextRunVersion?: string
-      readonly existingFolder?: string
+      readonly answer?: object
     }) =>
-      (approval.nextRunVersion !== undefined || approval.existingFolder !== undefined) &&
+      (approval.nextRunVersion !== undefined || approval.answer !== undefined) &&
       approval.action !== "run"
-        ? "Expected a next run's version, or what to do with an existing folder, on a run's approval only."
+        ? "Expected a next run's version, or an answer to the block's question, on a run's approval only."
         : undefined,
   ),
 )
@@ -782,73 +807,125 @@ export const BlockAction = Schema.Literals([
 ])
 export type BlockAction = typeof BlockAction.Type
 
+/** A text of a block's question (`QuestionView`), at most `LIMITS.maxQuestionChars`. */
+const QuestionText = Schema.String.check(Schema.isMaxLength(LIMITS.maxQuestionChars))
+
+/** What an answer, or a Cancel, names its question by: a question's subject, never empty. */
+const Subject = QuestionText.check(Schema.isMinLength(1))
+
+/** A text of a notice (`NoticeView`), at most `LIMITS.maxNoticeChars`. */
+const NoticeText = Schema.String.check(Schema.isMaxLength(LIMITS.maxNoticeChars))
+
 /**
- * The folder a task's run would make that is already there
- * (`TaskBlock.makesRepository` in the block contract), as the block asks
- * the person what to do with it (`BlockSummary.existingFolder`).
+ * A warning under a block's description (`BlockView.notices`; `Notice` in
+ * the block contract), its heading over its message, each of which the
+ * engine cuts to `LIMITS.maxNoticeChars`. The engine redacts each, then
+ * writes each invisible character as a mark, `[U+202E]`: the heading's
+ * tabs and line breaks too, as it is one line; the message keeps them. A
+ * client shows them as they are.
  */
-export const ExistingFolder = Schema.Struct({
-  path: AbsolutePath,
+const NoticeView = Schema.Struct({ heading: NoticeText, message: NoticeText }).annotate({
+  identifier: "NoticeView",
+})
+
+/** A choice's key, as a block's question offers it and an answer names it. */
+const ChoiceKey = Schema.String.check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(LIMITS.maxChoiceKeyChars),
+)
+
+/**
+ * One answer a block's question offers (`Choice` in the block contract), in
+ * its words: a button, drawn red when `destructive`. An answer names its
+ * `key` (`Answer.choice`). Either only the person gives it, and only such
+ * a choice may be destructive, or it says what it does, the words an
+ * agent's run that names it is approved with.
+ */
+export const ChoiceView = Schema.Union([
+  Schema.Struct({
+    key: ChoiceKey,
+    label: Schema.String,
+    /** Only the person gives it: an agent's answer that names it is Forbidden, `personOnlyChoice`. */
+    personOnly: Schema.Literal(true),
+    destructive: Schema.optionalKey(Schema.Literal(true)),
+  }),
+  Schema.Struct({
+    key: ChoiceKey,
+    label: Schema.String,
+    /** What it does, in its block's words, whatever the question is about. Never destructive. */
+    does: Schema.String,
+  }),
+]).annotate({ identifier: "ChoiceView" })
+export type ChoiceView = typeof ChoiceView.Type
+
+/**
+ * What a task asks before its run starts (`TaskBlock.question` in the block
+ * contract), in its words, as the block asks it
+ * (`BlockSummary.question`): GitClone's, when the folder its clone makes
+ * is already there. `subject` is what it is about, such as that folder's
+ * absolute path: a reply names it as it is here. Each text is at most
+ * `LIMITS.maxQuestionChars`, and a subject is never cut. The engine
+ * redacts each, then writes each invisible character as a mark,
+ * `[U+202E]`: the subject's, its label's and the heading's tabs and line
+ * breaks too, as each is one line; the message keeps them. A client shows
+ * them as they are.
+ */
+export const QuestionView = Schema.Struct({
+  subject: QuestionText,
   /**
-   * The folder's label in the session's working folder, which a run's
-   * folder is always in (`labelInside`): `infra-live`. A window shows it
-   * as today's did, `session/infra-live`, the whole `path` on hover.
-   * Absent where the path's text can't give one, as a `\` in a folder's
-   * name on macOS or Linux, and for the working folder itself: a window
-   * then shows the whole `path`.
+   * A shorter name for `subject`, which a window shows in its place, the
+   * whole `subject` on hover: GitClone's folder in the session's working
+   * folder, `session/infra-live`. Cut as `heading` is. Absent: a window
+   * shows `subject`.
    */
-  inWorkingFolder: Schema.optionalKey(Schema.String),
+  subjectLabel: Schema.optionalKey(QuestionText),
+  heading: QuestionText,
+  /** Plain text. A window draws `subject` above it. */
+  message: QuestionText,
+  /** In the order a window draws them, each `key` once. */
+  choices: Schema.NonEmptyArray(ChoiceView),
   /**
-   * Who asked for the run that met the folder. An agent's question is
+   * Who asked for the run that met the question. An agent's question is
    * also its approval: the person's answer starts the run the agent asked
    * for, so a window says an agent asked. It goes when agent access is
    * turned off, as an approval does.
    */
   origin: Origin,
 })
-export type ExistingFolder = typeof ExistingFolder.Type
+export type QuestionView = typeof QuestionView.Type
 
-const choice = ExistingFolderChoice.annotate({
+const choice = ChoiceKey.annotate({
   description:
-    "delete: delete the folder and run (the person's only: an agent's is Forbidden, deletesFolder). use: use the folder as it is, as the run's result.",
+    "The key of one of the choices the block's question offers (get_block's question.choices). An agent's choice that is personOnly is Forbidden; one the block doesn't offer is Refused NotOffered.",
 })
 
 /**
- * An answer to the question the block asks (`ExistingFolder.path`): `path`
- * is the folder the question the client answers showed, as a run's
- * `nextRunVersion` is the next run it showed. It holds only while the block
- * asks about that folder, and the run would make it now.
+ * What a run says to the block's question (`RunBlock.answer`): a reply to
+ * the question it asks now, naming its `subject` as a run's
+ * `nextRunVersion` names the next run it showed; or an answer sent ahead,
+ * `ahead: true`, for whatever the run meets, as the test CLI sends a test
+ * step's `answer:`. An ahead answer skips the question and every check a
+ * reply gets: it is the sender's own explicit answer, given before
+ * anything was seen. So it is spelled out, never what a reply that left
+ * out its `subject` means: one with neither fails to decode.
  */
-export const ExistingFolderReply = Schema.Struct({
-  choice,
-  path: AbsolutePath.annotate({
-    description:
-      "The folder the block asks about (get_block's existingFolder.path): the answer is to that question only. If the block no longer asks it, the block asks again about the folder in the run's way, or, with none in the way, the run is Refused ExistingFolderGone.",
+export const Answer = Schema.Union([
+  Schema.Struct({
+    choice,
+    subject: Subject.annotate({
+      description:
+        "What the question the block asks is about (get_block's question.subject): the answer is to that question only. If the block no longer asks it, the block asks again about what the run meets, or, with nothing to ask, the run is Refused QuestionGone.",
+    }),
   }),
-})
-export type ExistingFolderReply = typeof ExistingFolderReply.Type
-
-/**
- * What a run says to do with the folder it makes, if it is already there
- * (`RunBlock`'s `existingFolder`): a reply to the block's question
- * (`ExistingFolderReply`), or an answer sent ahead, `ahead: true`, for
- * whatever folder the run meets, as the test CLI sends its
- * `existing_folder`. An ahead answer skips the question and every check a
- * reply gets: it is the sender's own explicit answer, given before any
- * folder was seen. So it is spelled out, never what a reply that left out
- * its `path` means: one with neither fails to decode.
- */
-export const ExistingFolderAnswer = Schema.Union([
-  ExistingFolderReply,
   Schema.Struct({
     choice,
     ahead: Schema.Literal(true).annotate({
       description:
-        "Answer ahead, with no question asked: for whatever folder the run meets, unseen. It skips the question and its checks, so send it only as your own explicit answer for any folder there; to answer the question the block asks, send its path instead.",
+        "Answer ahead, with no question asked: for whatever the run meets, unseen. It skips the question and its checks, so send it only as your own explicit answer to any question the block may ask; to answer the question the block asks, send its subject instead.",
     }),
   }),
 ])
-export type ExistingFolderAnswer = typeof ExistingFolderAnswer.Type
+export type Answer = typeof Answer.Type
 
 export const BlockSummary = Schema.Struct({
   /** Normalized: hyphens become underscores. */
@@ -862,17 +939,17 @@ export const BlockSummary = Schema.Struct({
   status: Schema.optionalKey(BlockStatus),
   approval: Schema.optionalKey(Approval),
   /**
-   * Present while a task waits for the person to say what to do with the
-   * folder its run makes, which is already there. A RunBlock whose
-   * `existingFolder` names this `path` answers it: `delete` (a person's
-   * only) or `use`. CancelBlock withdraws it, and the block is as it was
-   * before. It goes too, as an approval does, once the block would no
-   * longer start as it was asked: it ran, was reset or reloaded, a value
-   * or an output it reads changed, or it is blocked or hidden. An agent's
-   * goes when agent access is turned off. While it is here, the block's
-   * actions hold `cancel`. A session saves none.
+   * Present while a task waits for the person to answer the question its
+   * run asked before it started. A RunBlock whose `answer` names this
+   * `subject` and one of its `choices` answers it, and starts the run.
+   * CancelBlock withdraws it, and the block is as it was before. It goes
+   * too, as an approval does, once the block would no longer start as it
+   * was asked: it ran, was reset or reloaded, a value or an output it
+   * reads changed, or it is blocked or hidden. An agent's goes when agent
+   * access is turned off. While it is here, the block's actions hold
+   * `cancel`. A session saves none.
    */
-  existingFolder: Schema.optionalKey(ExistingFolder),
+  question: Schema.optionalKey(QuestionView),
   actions: Schema.Array(BlockAction),
   /**
    * Present while the block's own fields, empty or invalid, are all that
@@ -1177,14 +1254,20 @@ export const BlockView = Schema.Struct({
    */
   folders: Schema.optionalKey(FolderView),
   /**
-   * Present once a resumed session started the task over because what its
-   * done run left is gone, as its block's check found
-   * (`TaskBlock.checkResumed` in the block contract): a GitClone's
-   * repository, gone from disk. It says what, in the block's words, until
-   * the block runs again or is reset. Not saved: the session's next resume
-   * has the block as it was left, not done.
+   * The warnings under the block's description, oldest first, at most
+   * `LIMITS.maxNotices` (`Notice` in the block contract). The engine posts
+   * them, for any block: what a resumed run's check found gone, in the
+   * block's words, as it starts the block over (`TaskBlock.checkResumed`:
+   * a GitClone's repository, gone from disk); and, in the engine's words,
+   * that a run's PATH is the one from before, as the run starts
+   * (`TaskBlock.freshPath`). They go when the block's next run starts, it
+   * is reset, or a reload starts it over. Not saved: the session's next
+   * resume shows none. Absent when it has none. `NoticesChanged` says when
+   * they change.
    */
-  gone: Schema.optionalKey(Gone),
+  notices: Schema.optionalKey(
+    Schema.NonEmptyArray(NoticeView).check(Schema.isMaxLength(LIMITS.maxNotices)),
+  ),
 }).check(
   Schema.makeFilter((view: { readonly class: BlockClass; readonly labels?: TaskLabels }) =>
     view.labels !== undefined && !carriedBy(view.class).labels
@@ -2023,20 +2106,25 @@ export const Refusal = Schema.Union([
    */
   Schema.TaggedStruct("NextRunChanged", {}),
   /**
-   * The run answered the question about a folder (`existingFolder.path`)
-   * when no folder is in its way now: that folder is gone, or the run now
-   * makes another folder, which isn't there. Nothing started, and the
-   * block's question, if it had one, goes. Run it again: it asks about
-   * any folder in its way then.
+   * The run replied to the block's question (`Answer.subject`) when the
+   * run would meet no question now: what it was about changed, as a
+   * GitClone's folder that is gone. Nothing started, and the block's
+   * question, if it had one, goes. Run it again: it asks whatever the run
+   * meets then.
    */
-  Schema.TaggedStruct("ExistingFolderGone", {}),
+  Schema.TaggedStruct("QuestionGone", {}),
   /**
-   * The run answered the question about a folder (`existingFolder.path`),
-   * and the file system didn't say in time whether that folder is still
-   * in the run's way. Nothing started, and the block's question stays:
-   * answer it again.
+   * The run replied to the block's question (`Answer.subject`), and the
+   * block's check didn't say in time whether the question still holds.
+   * Nothing started, and the block's question stays: answer it again.
    */
-  Schema.TaggedStruct("ExistingFolderUnchecked", {}),
+  Schema.TaggedStruct("QuestionUnchecked", {}),
+  /**
+   * The run's answer names a choice the block's question doesn't offer.
+   * `offered` lists the keys it does, empty for a block that asks none.
+   * Nothing started, and the block's question, if it has one, stays.
+   */
+  Schema.TaggedStruct("NotOffered", { offered: Schema.Array(Schema.String) }),
 ])
 export type Refusal = typeof Refusal.Type
 
@@ -2052,15 +2140,14 @@ export const RunResult = Schema.Union([
   Schema.TaggedStruct("AwaitingApproval", { approval: ApprovalId }),
   Schema.TaggedStruct("Refused", { reason: Refusal }),
   /**
-   * Nothing started: the folder the run makes is already there, and the
-   * RunBlock didn't say what to do with it (`existingFolder`), or answered
-   * a question the block no longer asks about it: one about another
-   * folder, or one cancelled, reset, or answered by another client. The
-   * block asks the person (`BlockSummary.existingFolder`). Answered only
-   * once nothing refuses the run, and before an agent's run is asked
-   * approval.
+   * Nothing started: the run meets the block's question, about `subject`,
+   * and the RunBlock didn't answer it (`answer`), or replied to a question
+   * the block no longer asks: one about another subject, or one cancelled,
+   * reset, or answered by another client. The block asks the person
+   * (`BlockSummary.question`). Answered only once nothing refuses the run,
+   * and before an agent's run is asked approval.
    */
-  Schema.TaggedStruct("ExistingFolder", { path: AbsolutePath }),
+  Schema.TaggedStruct("Asked", { subject: QuestionText }),
 ])
 export type RunResult = typeof RunResult.Type
 
@@ -2158,9 +2245,9 @@ export type SetValuesResult = typeof SetValuesResult.Type
 
 /**
  * What CancelBlock did: `cancelled` what it names, or, with nothing to
- * cancel, `notRunning`; or, sent for a question about a folder
- * (`CancelBlock.existingFolder`), `notAsked`: the block asks no question
- * about that folder now, and nothing changed.
+ * cancel, `notRunning`; or, sent for a question about a subject
+ * (`CancelBlock.subject`), `notAsked`: the block asks no question about
+ * that subject now, and nothing changed.
  */
 export const CancelResult = Schema.Literals(["cancelled", "notRunning", "notAsked"])
 export type CancelResult = typeof CancelResult.Type
@@ -2506,8 +2593,8 @@ export const ForbiddenReason = Schema.Literals([
   "watchReloads",
   /** `CloseSession` of a session a person opened: an agent closes only one an agent opened. */
   "openedByPerson",
-  /** `RunBlock` with `existingFolder.choice` `delete`: only a person deletes a folder. */
-  "deletesFolder",
+  /** `RunBlock` with an answer whose choice only a person gives (`ChoiceView`'s `personOnly`). */
+  "personOnlyChoice",
 ])
 export type ForbiddenReason = typeof ForbiddenReason.Type
 
@@ -2596,8 +2683,8 @@ export const EngineEvent = Schema.Union([
    * what the session takes. A done or failed task can't run while a block
    * it waits for runs, or an `exclusive` block, and can again once that
    * block ends; a task hidden or shown again loses or gains `run`, and one
-   * an agent's run awaits approval for, or that asks what to do with an
-   * existing folder (`existingFolder`), gains `cancel`. It comes too when
+   * an agent's run awaits approval for, or that asks a question before its
+   * run (`question`), gains `cancel`. It comes too when
    * `BlockSummary.runNeedsInput` comes or goes while the actions stay, as
    * a done task's whose field is empty once a block it waits for is not
    * done. A change that moves the status too comes as that
@@ -2640,6 +2727,12 @@ export const EngineEvent = Schema.Union([
    */
   Schema.TaggedStruct("FoldersChanged", { block: BlockId }),
   /**
+   * The block's notices changed (`BlockView.notices`): one was posted, or
+   * they went. Its view has them. A reload that starts the block over
+   * says so with its `DocumentChanged` alone.
+   */
+  Schema.TaggedStruct("NoticesChanged", { block: BlockId }),
+  /**
    * The credential block's lifecycle moved, as lifecycle.ts `TRANSITIONS`
    * allows; its first move is to Detecting.
    */
@@ -2656,15 +2749,15 @@ export const EngineEvent = Schema.Union([
   Schema.TaggedStruct("ApprovalRequested", { approval: Approval }),
   Schema.TaggedStruct("ApprovalResolved", { approval: ApprovalId, approved: Schema.Boolean }),
   /**
-   * The block's `existingFolder` (`BlockSummary.existingFolder`) came,
-   * changed, or, absent here, went: answered with a run, withdrawn with
-   * CancelBlock, or no longer holding. It changes when a run meets another
-   * folder in its way, or the same folder for another asker (`origin`), as
-   * an agent's run meets the person's question.
+   * The block's question (`BlockSummary.question`) came, changed, or,
+   * absent here, went: answered with a run, withdrawn with CancelBlock, or
+   * no longer holding. It changes when a run meets another subject, or the
+   * same one for another asker (`origin`), as an agent's run meets the
+   * person's question.
    */
-  Schema.TaggedStruct("ExistingFolderChanged", {
+  Schema.TaggedStruct("QuestionChanged", {
     block: BlockId,
-    existingFolder: Schema.optionalKey(ExistingFolder),
+    question: Schema.optionalKey(QuestionView),
   }),
   Schema.TaggedStruct("Warning", { warning: ConfigWarning }),
   /**
@@ -3524,24 +3617,24 @@ export class RunBlock extends Rpc.make("RunBlock", {
     ...block,
     nextRunVersion: Schema.optionalKey(NextRunVersion),
     /**
-     * For a task that makes its repository's folder: what to do with that
-     * folder if it is already there, `delete` it and run, or `use` it as
-     * the run's result (`ExistingFolderAnswer`). With a `path`, it answers
-     * the block's `existingFolder` about that folder, and only while the
-     * block asks it and the run would make that folder now; otherwise the
-     * block asks again (`RunResult.ExistingFolder`), or, with no folder in
-     * the way, the run is refused `ExistingFolderGone`. With `ahead: true`
-     * in place of a `path`, it is sent ahead, with no question and none of
-     * its checks, and done only if the run finds a folder there: the
-     * sender's own explicit answer, as the test CLI's `existing_folder` is.
-     * Without `existingFolder`, a run that meets the folder starts nothing
-     * (`RunResult.ExistingFolder`). An agent's `delete` is `Forbidden`
-     * (`deletesFolder`), whatever the block: only a person deletes a folder.
+     * For a task that asks a question before its run (`TaskBlock.question`
+     * in the block contract): one of the choices it offers (`Answer`).
+     * With a `subject`, it replies to the block's question about that
+     * subject, and only while the block asks it and the run would meet it
+     * now; otherwise the block asks again (`RunResult.Asked`), or, with
+     * nothing to ask, the run is refused `QuestionGone`. With `ahead: true`
+     * in place of a `subject`, it is sent ahead, with no question and none
+     * of its checks, and done only if the run meets what the question is
+     * about: the sender's own explicit answer, as a test step's `answer:`
+     * is. Without `answer`, a run that meets the question starts nothing
+     * (`RunResult.Asked`). A choice the block doesn't offer is refused
+     * `NotOffered`; an agent's choice only a person gives is `Forbidden`
+     * (`personOnlyChoice`).
      */
-    existingFolder: Schema.optionalKey(
-      ExistingFolderAnswer.annotate({
+    answer: Schema.optionalKey(
+      Answer.annotate({
         description:
-          "What to do with the folder the run makes if it is already there. Only the person deletes a folder: an agent's delete is Forbidden.",
+          "An answer to the question the block asks before its run (get_block's question): a reply naming its subject, or one sent ahead.",
       }),
     ),
   },
@@ -3552,8 +3645,8 @@ export class RunBlock extends Rpc.make("RunBlock", {
 /**
  * Stops a task's run, and answers once what it started has ended or had its
  * grace. A run awaiting approval is withdrawn: `cancelled`. So is the
- * block's `existingFolder`, which leaves the block as it was: `cancelled`;
- * with `existingFolder`, only that question goes. A stopped run
+ * block's question, which leaves the block as it was: `cancelled`; with
+ * `subject`, only that question goes. A stopped run
  * fails with `TaskCancelled`: the block is no longer done, whatever it was
  * before, and its view has the cancelled run's log, files and findings. A
  * run that replaced a done one keeps that run's outputs published
@@ -3565,19 +3658,18 @@ export class CancelBlock extends Rpc.make("CancelBlock", {
   payload: {
     ...block,
     /**
-     * The folder of the question the client withdraws
-     * (`BlockSummary.existingFolder.path`), as a run's answer names it:
-     * then it withdraws that question only, and nothing else. When the
-     * block asks no question about that folder now, as once another
-     * client answered it and the run started, nothing changes:
-     * `notAsked`. A window's Cancel on the question sends it, so a Cancel
-     * pressed on a question that went never stops the run that took its
-     * place.
+     * The subject of the question the client withdraws
+     * (`BlockSummary.question.subject`), as a reply names it: then it
+     * withdraws that question only, and nothing else. When the block asks
+     * no question about that subject now, as once another client answered
+     * it and the run started, nothing changes: `notAsked`. A window's
+     * Cancel on the question sends it, so a Cancel pressed on a question
+     * that went never stops the run that took its place.
      */
-    existingFolder: Schema.optionalKey(
-      AbsolutePath.annotate({
+    subject: Schema.optionalKey(
+      Subject.annotate({
         description:
-          "Withdraw only the block's question about this folder (get_block's existingFolder.path), and nothing else: notAsked if the block no longer asks it.",
+          "Withdraw only the block's question about this subject (get_block's question.subject), and nothing else: notAsked if the block no longer asks it.",
       }),
     ),
   },
@@ -3587,7 +3679,7 @@ export class CancelBlock extends Rpc.make("CancelBlock", {
 
 /**
  * Back to idle: start over, create another. Withdraws the block's outputs,
- * a run awaiting approval, and its `existingFolder`.
+ * a run awaiting approval, and its question.
  */
 export class ResetBlock extends Rpc.make("ResetBlock", {
   payload: block,
@@ -3613,8 +3705,8 @@ export class ReloadFiles extends Rpc.make("ReloadFiles", {
 
 /**
  * Returns once the block is not running, awaiting approval or waiting for
- * the person to say what to do with an existing folder
- * (`BlockSummary.existingFolder`), or after `timeoutMillis`.
+ * the person to answer its question (`BlockSummary.question`), or after
+ * `timeoutMillis`.
  */
 export class WaitForBlock extends Rpc.make("WaitForBlock", {
   payload: {
@@ -3754,8 +3846,8 @@ export const LoginPathState = Schema.Union([
    * a read that fails, after one that ended well or as the first, until a
    * read ends well; main counts them from 1 (`failure`), so the window
    * tells a read that fails again, in the same failure, from a new one.
-   * `message` says why the latest read failed, in the words a block whose
-   * run waited for it gives (`PathNotRead`).
+   * `message` says why the latest read failed, in the words the notice
+   * under a block whose run waited for it gives (`BlockView.notices`).
    */
   Schema.TaggedStruct("NotRead", {
     failure: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),

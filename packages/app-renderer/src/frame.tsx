@@ -138,13 +138,12 @@ import {
   type BlockAction,
   type BlockView,
   type DocumentBlock,
-  type ExistingFolder,
   fieldLabel,
   type IconName,
   type Instruction,
-  markedOneLine,
   type NextRun,
   type OutputView,
+  type QuestionView,
   type ShownView,
   describeShowCondition,
 } from "@runbooks/core/protocol"
@@ -567,7 +566,9 @@ export function BlockFrame({
           {view?.filesOnDisk === undefined ? null : (
             <ScriptChange block={view.block} onDisk={view.filesOnDisk} onPage={onPage} />
           )}
-          {view?.gone === undefined ? null : <GoneNotice gone={view.gone} />}
+          {view?.notices?.map((notice, index) => (
+            <BlockNotice key={index} notice={notice} />
+          ))}
           {block._tag === "Misconfigured" ? (
             <>
               <ul className={BLOCK_ERRORS_CLASS} aria-label="Configuration errors">
@@ -927,19 +928,21 @@ function alone(runsAlone: Extract<Blocker, { readonly _tag: "Exclusive" }>["runs
 }
 
 /**
- * What a resumed session found gone of a block's done run, in its block's
- * words (`BlockView.gone`): a warning under the block's description, its
- * heading over its message, as today's GitClone says "This block's
- * repository is gone" (GitClone.tsx). The engine started the block over,
- * and the notice goes when it runs again or is reset.
+ * A warning the engine posted under a block's description
+ * (`BlockView.notices`), its heading over its message: what a resumed
+ * session found gone of the block's run, in the block's words, as today's
+ * GitClone says "This block's repository is gone" (GitClone.tsx); or that
+ * its run used the PATH from before. Each goes when the block runs again
+ * or is reset.
  */
-function GoneNotice({ gone }: { readonly gone: NonNullable<BlockView["gone"]> }) {
+function BlockNotice({ notice }: { readonly notice: NonNullable<BlockView["notices"]>[number] }) {
   return (
-    <section className="block-gone" aria-label={gone.heading}>
+    // A status, so a notice posted mid-run, as a PATH not read again is, is announced.
+    <section className="block-notice" role="status" aria-label={notice.heading}>
       <AlertTriangle aria-hidden="true" />
       <div>
-        <p className="block-gone-heading">{gone.heading}</p>
-        <p className="block-gone-message">{gone.message}</p>
+        <p className="block-notice-heading">{notice.heading}</p>
+        <p className="block-notice-message">{notice.message}</p>
       </div>
     </section>
   )
@@ -1541,8 +1544,8 @@ interface ButtonLook {
 
 /**
  * A task's default view: what it waits for, and its buttons, or the
- * question its run asks about a folder already there in their place. Its
- * log and outputs are at the block's foot (`Foot`).
+ * question its run asks in their place (`BlockView.question`). Its log
+ * and outputs are at the block's foot (`Foot`).
  */
 function TaskView({
   view,
@@ -1558,7 +1561,7 @@ function TaskView({
   /** Which of today's action rows it draws (`ActionRow`). */
   readonly row: ActionRow
   readonly act: (request: ViewRequest) => void
-  /** As `act`, ending with what the frame said of the answer, for the question about a folder. */
+  /** As `act`, ending with what the frame said of the answer, for the block's question. */
   readonly tell: (request: ViewRequest) => Effect.Effect<string | undefined>
   /** Its run button's label (`runLabel`). */
   readonly run: string
@@ -1567,14 +1570,13 @@ function TaskView({
     <>
       {/* Until the engine says which it takes, none. */}
       {blockers}
-      {view === undefined ? null : view.existingFolder === undefined ? (
+      {view === undefined ? null : view.question === undefined ? (
         <Actions buttons={buttonsFor(view, row, { ...LABELS.task, run })} act={act} />
       ) : (
-        // A question about another folder, or from another asker, starts over: open, and focused anew.
-        <ExistingFolderQuestion
-          key={`${view.existingFolder.origin} ${view.existingFolder.path}`}
-          folder={view.existingFolder}
-          run={runWords(view).run}
+        // A question about another subject, or from another asker, starts over: open, and focused anew.
+        <BlockQuestion
+          key={`${view.question.origin} ${view.question.subject}`}
+          question={view.question}
           tell={tell}
         />
       )}
@@ -1582,34 +1584,35 @@ function TaskView({
   )
 }
 
+/** Labels as a sentence says them: "A", "A or B", "A, B or C". */
+const orList = (labels: ReadonlyArray<string>) =>
+  labels.length < 2 ? labels.join("") : `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}`
+
 /**
- * What the person does with the folder a task's run makes anew, which is
- * already there (`BlockView.existingFolder`), as today's GitClone asks
- * before it clones over a folder: a warning icon, "Local path already
- * exists", and the folder shortened to the session's working folder, the
- * whole path on hover. Delete & Clone deletes it and runs, in
- * today's destructive red; Use existing runs with the folder as it is; and
- * Cancel withdraws the question, leaving the folder and the block as they
- * were. Each is the engine's, naming the folder: a run with
- * `existingFolder`, or CancelBlock with it, which stops no run another
- * window's answer started.
+ * The question a task's run asks before it starts (`BlockView.question`),
+ * in its block's words, as today's GitClone asks before it clones over a
+ * folder: a warning icon, its heading, what it is about on a line of its
+ * own (its `subjectLabel`, such as the folder in the session's working
+ * folder, or else its `subject`, the whole `subject` on hover), its
+ * message, and a button for each of its choices, in the block's order, a
+ * destructive one in today's red, then Cancel, which withdraws the
+ * question and leaves the block as it was. Each answer is the engine's,
+ * naming the subject: a run with `answer`, or CancelBlock with it, which
+ * stops no run another window's answer started.
  *
  * It takes one answer at a time, as ApprovalRequest does: its buttons are
  * off from a press until the engine answers, and stay off once the engine
  * took the answer, until the question goes or another is asked. Escape is
  * Cancel. The person's own question puts the focus on Cancel, the one
  * answer that changes nothing; an agent's takes no focus, as the person
- * may be typing elsewhere. The buttons keep today's order, which Tab
- * follows, so from Cancel the destructive one is the furthest back.
+ * may be typing elsewhere. Tab follows the block's order, so from Cancel
+ * the first choice is the furthest back.
  */
-function ExistingFolderQuestion({
-  folder: { path, inWorkingFolder, origin },
-  run,
+function BlockQuestion({
+  question: { subject, subjectLabel, heading, message, choices, origin },
   tell,
 }: {
-  readonly folder: ExistingFolder
-  /** The block's word for its run, after Delete &. */
-  readonly run: string
+  readonly question: QuestionView
   readonly tell: (request: ViewRequest) => Effect.Effect<string | undefined>
 }) {
   const [answering, setAnswering] = useState<"open" | "asking" | "taken">("open")
@@ -1623,58 +1626,49 @@ function ExistingFolderQuestion({
     )
   }
   // Bound to this question, as the answers are: once another answer took it, it stops nothing.
-  const cancel = () => send({ _tag: "CancelBlock", existingFolder: path })
+  const cancel = () => send({ _tag: "CancelBlock", subject })
   const escape = (event: KeyboardEvent) => {
     if (event.key !== "Escape") return
     event.preventDefault()
     cancel()
   }
   return (
-    <section className="block-existing-folder" aria-label="A folder already there">
+    // A status, so a question asked as the person or an agent asks for the run is announced.
+    <section className="block-question" role="status" aria-label={heading}>
       <AlertTriangle aria-hidden="true" />
       <div>
         <p>
-          <strong>Local path already exists</strong>
+          <strong>{heading}</strong>
         </p>
         {origin === "agent" ? (
           <p>
-            An AI agent asks to run this block. Delete &amp; {run} or Use existing approves its run,
-            which runs on this machine with your credentials. Cancel denies it.
+            An AI agent asks to run this block. {orList(choices.map(({ label }) => label))} approves
+            its run, which runs on this machine with your credentials. Cancel denies it.
           </p>
         ) : null}
         <p>
-          The local path (
-          <code title={markedOneLine(path)}>
-            <ScriptText
-              text={inWorkingFolder === undefined ? path : `session/${inWorkingFolder}`}
-              oneLine
-            />
-          </code>
-          ) is not empty. Delete it and {run.toLowerCase()}? Any changes you've made to files in
-          this directory will be lost. Use existing keeps it as it is.
+          {/* The engine marked each invisible character in both, so each shows as it is. */}
+          <code title={subject}>{subjectLabel ?? subject}</code>
         </p>
+        <p className="block-question-message">{message}</p>
         <div className="block-actions">
-          {/* Each answer names the folder it was given for: the engine asks again if that changed. */}
-          <Button
-            type="button"
-            variant="destructive"
-            size="sm"
-            disabled={off}
-            onKeyDown={escape}
-            onClick={() => send({ _tag: "RunBlock", existingFolder: { choice: "delete", path } })}
-          >
-            Delete &amp; {run}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={off}
-            onKeyDown={escape}
-            onClick={() => send({ _tag: "RunBlock", existingFolder: { choice: "use", path } })}
-          >
-            Use existing
-          </Button>
+          {/* Each answer names the subject it was given for: the engine asks again if that changed. */}
+          {choices.map((choice) => (
+            <Button
+              key={choice.key}
+              type="button"
+              // Only a choice the person alone gives is destructive.
+              variant={
+                "destructive" in choice && choice.destructive === true ? "destructive" : "outline"
+              }
+              size="sm"
+              disabled={off}
+              onKeyDown={escape}
+              onClick={() => send({ _tag: "RunBlock", answer: { choice: choice.key, subject } })}
+            >
+              {choice.label}
+            </Button>
+          ))}
           <Button
             type="button"
             variant="outline"
