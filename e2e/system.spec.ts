@@ -516,16 +516,20 @@ tools:
     await expect(tool).toContainText(`Found at ${path.join(bin, "runbooks-e2e-profile-tool")}`)
 
     // A profile that ends the shell before it prints PATH: the check looks on
-    // the PATH from before, which still has the tool, and says so.
+    // the PATH from before, which still has the tool, and the block says so
+    // under its description and in its log.
     fs.writeFileSync(path.join(home, ".bash_profile"), "exit 3\n")
-    const words =
-      "Runbooks couldn't read PATH again from your login shell: /bin/bash printed no PATH. The check used the PATH from before."
+    const why =
+      "Runbooks couldn't read PATH again from your login shell: /bin/bash printed no PATH."
+    const notice = block.getByRole("region", { name: "The run used the PATH from before" })
     await again.click()
-    await expect(block.getByText(words, { exact: true })).toBeVisible({ timeout: 30_000 })
+    await expect(notice.getByText(why, { exact: true })).toBeVisible({ timeout: 30_000 })
     await expect(block).toHaveAttribute("data-status", "Done")
     await expect(block).toHaveAttribute("data-outcome", "success")
     await expect(tool).toHaveAttribute("data-status", "found")
-    await expect(block.getByLabel("Log output", { exact: true })).toContainText(`[WARN]  ${words}`)
+    await expect(block.getByLabel("Log output", { exact: true })).toContainText(
+      `${why} The run used the PATH from before.`,
+    )
   })
 
   test("a read of PATH that fails says so in a notice in the window, once for each failure, until a read ends well", async ({
@@ -564,10 +568,11 @@ tools:
     const block = page.locator("#runbook-block-tools")
     const notice = page.getByRole("status", { name: "PATH wasn't read again" })
     const said = (why: string) =>
-      block.getByText(
-        `Runbooks couldn't read PATH again from your login shell: /bin/bash ${why} The check used the PATH from before.`,
-        { exact: true },
-      )
+      block
+        .getByRole("region", { name: "The run used the PATH from before" })
+        .getByText(`Runbooks couldn't read PATH again from your login shell: /bin/bash ${why}`, {
+          exact: true,
+        })
     const noPath = "printed no PATH."
     const tooMuch = "printed more than 1048576 bytes, the most a read of PATH takes."
 
@@ -593,7 +598,7 @@ tools:
 
     // A new failure shows it again. Dismissed, it stays hidden while the
     // reads fail, another way too: main says so before the block's run
-    // ends, so once the block says why, the window has heard it.
+    // starts, so once the run has ended, the window has heard it.
     fs.writeFileSync(profile, broken)
     await again.click()
     await expect(said(noPath)).toBeVisible({ timeout: 30_000 })
@@ -603,6 +608,7 @@ tools:
     fs.writeFileSync(profile, loud)
     await again.click()
     await expect(said(tooMuch)).toBeVisible({ timeout: 30_000 })
+    await expect(block).toHaveAttribute("data-status", "Done")
     await expect(notice).toHaveCount(0)
 
     // Nor does a reload of the page bring it back while the failure lasts.
@@ -613,6 +619,7 @@ tools:
     fs.writeFileSync(profile, broken)
     await again.click()
     await expect(said(noPath)).toBeVisible({ timeout: 30_000 })
+    await expect(block).toHaveAttribute("data-status", "Done")
     await expect(notice).toHaveCount(0)
   })
 
