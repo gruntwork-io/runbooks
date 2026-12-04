@@ -946,7 +946,7 @@ describe("the palette in the window, over a runbook in chapters", () => {
     })
   })
 
-  it("leaves its rows out of find in page", async () => {
+  it("leaves its rows, title and description out of find in page", async () => {
     const user = userEvent.setup()
     await chaptersWindow()
     await user.keyboard("{Control>}k{/Control}")
@@ -954,6 +954,10 @@ describe("the palette in the window, over a runbook in chapters", () => {
     expect(options()).toContain("Jump to section…2 sections")
     expect(findTextRanges(globalThis.document.body, "Jump to section")).toEqual([])
     expect(findTextRanges(globalThis.document.body, "Find in page")).toEqual([])
+    // Its name and description, which only assistive technology reads.
+    expect(palette()?.getAttribute("aria-describedby")).not.toBeNull()
+    expect(findTextRanges(globalThis.document.body, "Command Palette").length).toBe(0)
+    expect(findTextRanges(globalThis.document.body, "Search for a command").length).toBe(0)
   })
 })
 
