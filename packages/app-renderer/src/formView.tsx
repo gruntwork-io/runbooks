@@ -35,9 +35,17 @@
  * Field types are a closed set: the switch over them names every one.
  */
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from "@radix-ui/react-popover"
+import {
+  Tooltip,
+  TooltipArrow,
+  TooltipContent,
+  TooltipPortal,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@radix-ui/react-tooltip"
 import { CommandEmpty, CommandInput, CommandItem, CommandList, CommandRoot } from "cmdk"
 import { Effect, Equal, Exit, Function } from "effect"
-import { ChevronDown, ChevronRight, ChevronsUpDown, RotateCcw, X } from "lucide-react"
+import { ChevronDown, ChevronRight, ChevronsUpDown, Info, RotateCcw, X } from "lucide-react"
 import { type ReactNode, useId, useState } from "react"
 import { flushSync } from "react-dom"
 import {
@@ -534,6 +542,18 @@ function FormField({
         Reset
       </button>
     )
+  const description =
+    (field.description.children ?? []).length === 0 ? null : (
+      <Markdown
+        document={{ tree: field.description, blocks: [] }}
+        runbook={runbook}
+        session={session}
+      />
+    )
+  const tip =
+    description === null || field.descriptionAsTip !== true ? null : (
+      <FieldTip label={fieldLabel(field.name)}>{description}</FieldTip>
+    )
   const box = field.type === "bool" && !field.sensitive
   return (
     <div className="form-field" data-testid={`field-${field.name}`}>
@@ -541,28 +561,49 @@ function FormField({
         <div className="form-check">
           {control}
           {label}
+          {tip}
           {reset}
         </div>
       ) : (
         <>
           <div className="form-label-row">
             {label}
+            {tip}
             {reset}
           </div>
           {control}
         </>
       )}
-      {(field.description.children ?? []).length === 0 ? null : (
-        <div className="form-description">
-          <Markdown
-            document={{ tree: field.description, blocks: [] }}
-            runbook={runbook}
-            session={session}
-          />
-        </div>
+      {description === null || tip !== null ? null : (
+        <div className="form-description">{description}</div>
       )}
       {field.error === undefined ? null : <p className="form-error">{field.error}</p>}
     </div>
+  )
+}
+
+/**
+ * A field's description behind today's (i) (InfoTooltip.tsx): a small
+ * muted button beside the label, outside it so the control's name stays
+ * the label, whose tooltip holds the description, on hover or focus.
+ */
+function FieldTip({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+  return (
+    <TooltipProvider delayDuration={0}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button type="button" className="form-tip" aria-label={`More information about ${label}`}>
+            <Info aria-hidden="true" />
+          </button>
+        </TooltipTrigger>
+        <TooltipPortal>
+          <TooltipContent side="top" className="form-tip-content">
+            {children}
+            <TooltipArrow className="form-tip-arrow" />
+          </TooltipContent>
+        </TooltipPortal>
+      </Tooltip>
+    </TooltipProvider>
   )
 }
 

@@ -973,6 +973,22 @@
   .form-label-row {
     @apply flex items-baseline gap-2;
   }
+  /* Today's InfoTooltip: a small muted (i) beside the label, and a dark tooltip holding the field's help. */
+  .form-tip {
+    @apply inline-flex cursor-help items-center self-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring;
+  }
+  .form-tip > svg {
+    @apply size-3.5;
+  }
+  .form-tip-content {
+    @apply z-50 max-w-[280px] rounded-md bg-foreground px-4 py-3 text-sm text-background;
+  }
+  .form-tip-content p {
+    @apply m-0;
+  }
+  .form-tip-arrow {
+    @apply fill-foreground;
+  }
   /* Today's field reset: small, muted, with its arrow. */
   .form-reset {
     @apply inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring;

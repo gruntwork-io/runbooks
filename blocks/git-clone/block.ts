@@ -211,7 +211,7 @@ const startingSource = (p: GitCloneProps): Source =>
   p.source ??
   (p.prefilledRepoDir !== undefined && p.prefilledRepoDir.trim() !== "" ? "local" : "clone")
 
-/** A text field with no default unless `start` holds text. */
+/** A text field with no default unless `start` holds text, its help behind an (i), as today's. */
 const textField = (
   name: string,
   description: string,
@@ -222,6 +222,7 @@ const textField = (
   type: "string",
   description,
   ...(start !== undefined && start !== "" ? { default: start } : {}),
+  descriptionAsTip: true,
   required: false,
   validations: [],
   sensitive: false,
@@ -238,6 +239,7 @@ const formOf = (p: GitCloneProps): FormSpec => ({
       name: FIELD.source,
       type: "enum",
       description: "Clone a repository, or use a checkout already in the session's working folder.",
+      descriptionAsTip: true,
       default: startingSource(p),
       options: {
         _tag: "Listed",
