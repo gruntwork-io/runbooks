@@ -2432,12 +2432,24 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** The block's pending approval, if it has one. */
   const approvalOf = (block: BlockId): Pending | undefined => {
     const request = requestOf(block)
-    return request?._tag === "Approval" ? request.pending : undefined
+    switch (request?._tag) {
+      case "Approval":
+        return request.pending
+      case "Asking":
+      case undefined:
+        return undefined
+    }
   }
   /** The block's question about its existing folder, if it asks one. */
   const askingOf = (block: BlockId): Asking | undefined => {
     const request = requestOf(block)
-    return request?._tag === "Asking" ? request.asking : undefined
+    switch (request?._tag) {
+      case "Approval":
+      case undefined:
+        return undefined
+      case "Asking":
+        return request.asking
+    }
   }
   /**
    * Takes `held` from what waits for the person. It is what its block's
@@ -4437,7 +4449,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   const askingChanges = (): ReadonlyArray<EngineEvent> => {
     const dropped = withdrawnByReload.flatMap(askingIn)
-    withdrawnByReload = withdrawnByReload.filter((request) => request._tag !== "Asking")
+    withdrawnByReload = withdrawnByReload.filter((request) => {
+      switch (request._tag) {
+        case "Approval":
+          return true
+        case "Asking":
+          return false
+      }
+    })
     return [
       ...dropped.map(unasked),
       ...askingsAsked().flatMap((held) => (runHolds(held.slot, held.asked) ? [] : [unasked(held)])),
@@ -4539,7 +4558,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** `ApprovalResolved`, denied, for each approval that no longer holds: one a reload withdrew, or one `holds` says. */
   const approvalChanges = (): ReadonlyArray<EngineEvent> => {
     const dropped = withdrawnByReload.flatMap(approvalIn)
-    withdrawnByReload = withdrawnByReload.filter((request) => request._tag !== "Approval")
+    withdrawnByReload = withdrawnByReload.filter((request) => {
+      switch (request._tag) {
+        case "Approval":
+          return false
+        case "Asking":
+          return true
+      }
+    })
     return [
       ...dropped.map(withdrawn),
       ...approvalsAsked().flatMap((held) => (holds(held) ? [] : [withdrawn(held)])),
