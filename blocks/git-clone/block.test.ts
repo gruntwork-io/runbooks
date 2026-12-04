@@ -817,7 +817,7 @@ describe("GitClone's instruction", () => {
 })
 
 describe("GitClone's form", () => {
-  it("asks for a clone's URL, with the prefilled values as defaults, and folds the rest", async () => {
+  it("asks for a clone's URL, with the prefilled values as defaults, the rest in Additional Settings", async () => {
     const view = await withSession(
       `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledRef="v1.2.0" prefilledRepoPath="modules/vpc" prefilledLocalPath="infra-live" />`,
       (s) => s.client.GetBlock({ session: s.session, block: blockId("c") }),
@@ -834,7 +834,7 @@ describe("GitClone's form", () => {
       options: ["clone", "local"],
       optionLabels: { clone: "Clone from remote", local: "Use local checkout" },
     })
-    expect(view.sections).toEqual([{ name: "Additional Settings", collapsed: true }])
+    expect(view.sections).toEqual([{ name: "Additional Settings", collapsed: false }])
     expect(view.status).toEqual({ _tag: "Idle" })
   })
 

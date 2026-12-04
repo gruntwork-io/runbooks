@@ -305,7 +305,15 @@ const formOf = (p: GitCloneProps): FormSpec => ({
       },
     ),
   ],
-  sections: [{ name: SETTINGS, collapsed: true }],
+  // Open when a prefilled setting is in it, as today's, so the runbook's values show.
+  sections: [
+    {
+      name: SETTINGS,
+      collapsed: [p.prefilledRef, p.prefilledRepoPath, p.prefilledLocalPath].every(
+        (start) => start === undefined || start === "",
+      ),
+    },
+  ],
 })
 
 /**

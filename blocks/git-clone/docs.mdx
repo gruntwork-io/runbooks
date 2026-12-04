@@ -37,7 +37,7 @@ The block's form has these fields. The `prefilled*` props set their starting val
 
 - **Source**: **Clone from remote**, or **Use local checkout**. See [Using a local checkout](#using-a-local-checkout).
 - **Git URL**: the repository to clone. Required.
-- In **Additional Settings**, folded until the user opens it:
+- In **Additional Settings**, folded until the user opens it, or open from the start when `prefilledRef`, `prefilledRepoPath` or `prefilledLocalPath` gives a value:
   - **Ref**: the branch or tag to clone. Empty: the repository's default branch.
   - **Repo Path**: one folder of the repository to check out, such as `modules/vpc`. Empty: all of it. See [Cloning one folder](#cloning-one-folder).
   - **Local Path**: where the clone goes, in the session's working folder, such as `infra-live`. Empty: a folder named for the repository.

@@ -107,7 +107,11 @@ test.describe("GitClone in the window", () => {
       "Adopt Checkout",
     ])
 
-    await vpc.getByRole("button", { name: "Additional Settings" }).click()
+    // Its prefilled settings start open, as today's do.
+    await expect(vpc.getByRole("button", { name: "Additional Settings" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    )
     await expect(vpc.getByRole("textbox", { name: "Repo Path" })).toHaveValue("modules/vpc")
     await expect(vpc.getByRole("textbox", { name: "Local Path" })).toHaveValue("infra-vpc")
     await vpc.getByRole("button", { name: "Clone", exact: true }).click()
