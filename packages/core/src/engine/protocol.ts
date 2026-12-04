@@ -412,7 +412,7 @@ export class CallerMiddleware extends RpcMiddleware.Service<
 const Visible = <S extends Schema.Top>(value: S) =>
   Schema.Union([Schema.TaggedStruct("Shown", { value }), Schema.TaggedStruct("Hidden", {})])
 
-export const OutputView = Visible(Schema.String)
+export const OutputView = Visible(Schema.String).annotate({ identifier: "OutputView" })
 export type OutputView = typeof OutputView.Type
 
 /**
@@ -600,7 +600,7 @@ export const FieldView = Schema.Struct({
    * `error` says so.
    */
   parts: Schema.optionalKey(Schema.Array(ValueLine)),
-})
+}).annotate({ identifier: "FieldView" })
 export type FieldView = typeof FieldView.Type
 
 export const LogLine = Schema.Struct({
@@ -929,7 +929,7 @@ export const InstructionStep = Schema.Union([
 ])
 
 /** What instruction mode shows in place of running a block: the contract's `Instruction`. */
-export const Instruction = Schema.Array(InstructionStep)
+export const Instruction = Schema.Array(InstructionStep).annotate({ identifier: "Instruction" })
 export type Instruction = typeof Instruction.Type
 
 /** One line of a file, without its line ending, in a diff of the text the session holds against the text on disk. */
@@ -994,13 +994,15 @@ export const FilesOnDisk = Schema.Struct({
   files: Schema.NonEmptyArray(FileOnDisk),
   /** Present when the diff passed `LIMITS.maxDiffChars`: the lines and files after it are left out. */
   truncated: Schema.optionalKey(Schema.Literal(true)),
-}).check(
-  Schema.makeFilter((onDisk: { readonly files: ReadonlyArray<FileOnDisk> }) =>
-    diffChars(onDisk.files) <= LIMITS.maxDiffChars
-      ? undefined
-      : `Expected at most ${LIMITS.maxDiffChars} characters of paths, reasons and lines.`,
-  ),
-)
+})
+  .check(
+    Schema.makeFilter((onDisk: { readonly files: ReadonlyArray<FileOnDisk> }) =>
+      diffChars(onDisk.files) <= LIMITS.maxDiffChars
+        ? undefined
+        : `Expected at most ${LIMITS.maxDiffChars} characters of paths, reasons and lines.`,
+    ),
+  )
+  .annotate({ identifier: "FilesOnDisk" })
 export type FilesOnDisk = typeof FilesOnDisk.Type
 
 /** A block's view data's JSON: at most `LIMITS.maxViewDataChars` characters. */
@@ -1046,7 +1048,7 @@ export const ViewDataView = Schema.Union([
   Schema.TaggedStruct("Unencodable", {}),
   /** Its latest read took over `LIMITS.viewDataTimeLimitMillis`, and was stopped. */
   Schema.TaggedStruct("TookTooLong", {}),
-])
+]).annotate({ identifier: "ViewDataView" })
 export type ViewDataView = typeof ViewDataView.Type
 
 /**

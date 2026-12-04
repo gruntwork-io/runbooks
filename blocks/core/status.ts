@@ -56,5 +56,5 @@ export const BlockStatus = Schema.Union([
   Schema.TaggedStruct("Failed", { error: Schema.Union([TaskError, CredentialError]) }),
   /** Its configuration has errors, which its document node holds. It never runs; the others do. */
   Schema.TaggedStruct("Misconfigured", {}),
-])
+]).annotate({ identifier: "BlockStatus" })
 export type BlockStatus = typeof BlockStatus.Type
