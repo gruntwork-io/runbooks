@@ -849,7 +849,7 @@ describe("the MCP tools", () => {
     })
   })
 
-  it("marks each string of a block's view data in get_block, and gives TooLarge once marks take it past the bound, where a window gets it as read", async () => {
+  it("marks each string of a block's view data in get_block and wait_for_block, and gives TooLarge once marks take it past the bound, where a window gets it as read", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const session = await person((client) => openTrusted(client, GAUGES))
       const read = async (block: string) => {
@@ -866,6 +866,15 @@ describe("the MCP tools", () => {
         data: { value: 1, text: "a[U+202E]a[U+202E]" },
       })
       expect(await read("large")).toEqual({ _tag: "TooLarge" })
+      // wait_for_block gives the block as get_block does, marks and all.
+      const waited = await call(mcp, "wait_for_block", { session, block: "small" })
+      expect(waited.structured?.result.timedOut).toBe(false)
+      expect(waited.structured?.result.block.viewData).toEqual({
+        _tag: "Read",
+        data: { value: 1, text: "a[U+202E]a[U+202E]" },
+      })
+      expect(waited.text).not.toContain("\u202e")
+      expect(waited.text).not.toContain("\\u202e")
       const { shown } = await person((client) => client.GetSession({ session }))
       expect(shown.map(({ viewData }) => viewData)).toEqual([
         { _tag: "Read", data: { value: 1, text: "a\u202ea\u202e" } },
