@@ -26,6 +26,8 @@ just app-dev
 
 It keeps its settings and sessions in `runbooks-app-dev` in the temp folder (`$TMPDIR`, else `/tmp`), not in the installed app's [user data folder](/commands/mcp/), `runbooks`. There it would write into the installed app's data, and while the installed app runs, it would hand that app its arguments and quit. To use another folder, pass `--user-data-dir=<folder>`, with the `=`.
 
+Before it starts the app, it fetches what a release ships beside it into `resources/`: the boilerplate CLI and its WASM build, which Template and TemplateInline render with, and the credential plugins `resources/plugins.lock` pins, which AwsAuth, GoogleAuth and AzureAuth sign in through. Each file is checked against its pinned SHA-256, and one already there with that hash isn't downloaded again, so only the first start needs the network.
+
 This runs `electron-vite` in dev mode with hot module replacement (HMR) for the renderer process.
 
 It first runs `just fetch-boilerplate`, which downloads the pinned [Boilerplate](https://github.com/gruntwork-io/boilerplate) release (CLI + WASM build) into `resources/`. The app renders templates with this vendored copy and ignores any `boilerplate` on your `PATH`, so you develop against the version that ships in the packaged app. [Boilerplate's pins](#boilerplate-pins) say how it is checked and bumped.
