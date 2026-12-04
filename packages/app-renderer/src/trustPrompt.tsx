@@ -135,7 +135,18 @@ function ChangedSince({ changes }: { readonly changes: TrustChanges }) {
   )
 }
 
-export function TrustPrompt({ document }: { readonly document: DocumentView }) {
+/**
+ * The trust prompt over `document`. On a `remote` runbook (`SessionSummary`'s
+ * `remote`) it offers no trust until it changes: its next open is another
+ * clone, which that trust would never match.
+ */
+export function TrustPrompt({
+  document,
+  remote,
+}: {
+  readonly document: DocumentView
+  readonly remote: boolean
+}) {
   const [remember, setRemember] = useState(false)
   const trust = useTrust()
   const trusting = useTrusting()
@@ -187,17 +198,19 @@ export function TrustPrompt({ document }: { readonly document: DocumentView }) {
         )}
         <p>Trust it only if you trust its author and have reviewed its code.</p>
         {failed === undefined ? null : <p className="trust-failed">{failed}</p>}
-        <button type="button" onClick={() => Effect.runFork(following.trust(remember))}>
+        <button type="button" onClick={() => Effect.runFork(following.trust(remember && !remote))}>
           I trust this runbook
         </button>
-        <label className="trust-remember">
-          <input
-            type="checkbox"
-            checked={remember}
-            onChange={(event) => setRemember(event.target.checked)}
-          />
-          <span>Trust this runbook until it changes</span>
-        </label>
+        {remote ? null : (
+          <label className="trust-remember">
+            <input
+              type="checkbox"
+              checked={remember}
+              onChange={(event) => setRemember(event.target.checked)}
+            />
+            <span>Trust this runbook until it changes</span>
+          </label>
+        )}
       </div>
     </section>
   )

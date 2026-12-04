@@ -72,7 +72,7 @@ export function Runbook({
           </p>
         ) : null}
         <WatchNotes document={document} runbook={session.path} />
-        <TrustPrompt document={document} />
+        <TrustPrompt document={document} remote={session.remote === true} />
         {document.warnings.length === 0 ? null : (
           <ul className={WARNINGS_CLASS} aria-label="Warnings">
             {document.warnings.map((warning, index) => (

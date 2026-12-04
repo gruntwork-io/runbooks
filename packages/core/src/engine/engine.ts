@@ -593,6 +593,14 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             entry._tag === "Open" || entry._tag === "Replacing" ? [entry.open] : [],
           )
         /**
+         * The runbook files launched as a remote source's clone
+         * (`LaunchRunbook`'s `remote`): each in a folder main made for that
+         * open and removes as it starts and quits, so a file stays remote
+         * while the engine runs, and each session on it is
+         * (`SessionSummary`'s `remote`).
+         */
+        const remoteRunbooks = new Set<string>()
+        /**
          * Why a command can't take `session`, whose entry `entry` another
          * holds: SessionBusy while it is opening or being replaced, which
          * ends, and UnknownSession otherwise.
@@ -1121,10 +1129,14 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           }),
 
           listSessions: Effect.sync(() =>
-            openEntries().map(({ session, opener }) => ({
-              ...session.summary(),
-              openedBy: opener,
-            })),
+            openEntries().map(({ session, opener }) => {
+              const summary = session.summary()
+              return {
+                ...summary,
+                openedBy: opener,
+                ...(remoteRunbooks.has(summary.path) ? { remote: true as const } : {}),
+              }
+            }),
           ),
 
           getSession: Effect.fn("Engine.getSession")(function* ({ session }) {
@@ -1146,10 +1158,12 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             const found = yield* lookup(session)
             const trusted = yield* found.trust(hash, runner)
             if (trusted._tag !== "Trusted" || !remember) return trusted
+            const file = found.summary().path
+            // Its next open is of another clone, which this trust would never match.
+            if (remoteRunbooks.has(file)) return trusted
             const hashes = found.documentHash()
             // A reload since took what the person did not read: that stays theirs to trust.
             if (hashes.combined !== hash) return trusted
-            const file = found.summary().path
             // A refusal is logged, and leaves the session trusted, its trust not remembered.
             if (yield* store.rememberTrust(file, hashes))
               yield* Effect.forEach(
@@ -1199,12 +1213,17 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
 
           launchRunbook: Effect.fn("Engine.launchRunbook")(function* ({
             path: file,
+            remote,
             launchedFrom,
             watch,
           }) {
             yield* personOnly("LaunchRunbook")
             const from = Option.fromUndefinedOr(launchedFrom)
-            if (file !== undefined) return yield* openRunbook(file, watch, "person", from)
+            if (file !== undefined) {
+              // Before it opens, so its session is remote from the first.
+              if (remote === true) remoteRunbooks.add(file)
+              return yield* openRunbook(file, watch, "person", from)
+            }
             const nothing = { _tag: "NothingToResume" } as const
             return yield* Effect.gen(function* () {
               const last = yield* store.lastLaunched(from).pipe(Effect.mapError(sessionsUnreadable))

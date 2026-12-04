@@ -241,16 +241,22 @@ describe("the trust prompt", () => {
   it("offers no trust until it changes for a remote runbook, whose next open is another clone", async () => {
     const user = userEvent.setup()
     const asked: boolean[] = []
-    render(
-      pageOf([COMMAND], { remote: true }, (remember) =>
-        Effect.sync(() => {
-          asked.push(remember)
-        }),
-      ),
-    )
+    const onTrust = (remember: boolean) =>
+      Effect.sync(() => {
+        asked.push(remember)
+      })
+    render(pageOf([COMMAND], { remote: true }, onTrust))
     expect(screen.queryByRole("checkbox")).toBeNull()
     await user.click(screen.getByRole("button", { name: "I trust this runbook" }))
     expect(asked).toEqual([false])
+    cleanup()
+
+    // Checked on a runbook on the disk, the box asks nothing once the page shows a remote one.
+    const { rerender } = render(pageOf([COMMAND], {}, onTrust))
+    await user.click(screen.getByRole("checkbox", { name: "Trust this runbook until it changes" }))
+    rerender(pageOf([COMMAND], { remote: true }, onTrust))
+    await user.click(screen.getByRole("button", { name: "I trust this runbook" }))
+    expect(asked).toEqual([false, false])
   })
 
   it("names each file that changed since the person trusted the runbook until it changed, the runbook first, and counts the rest", () => {
