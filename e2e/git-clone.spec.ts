@@ -47,7 +47,7 @@ test.describe("GitClone in the window", () => {
     await trust(page)
 
     // The form: the source as today's tabs, the URL, then the folded settings.
-    const source = clone.getByRole("tablist", { name: "Source" })
+    const source = clone.getByRole("tablist", { name: "Repository source" })
     await expect(source.getByRole("tab")).toHaveText(["Clone from remote", "Use local checkout"])
     await expect(source.getByRole("tab", { name: "Clone from remote" })).toHaveAttribute(
       "aria-selected",

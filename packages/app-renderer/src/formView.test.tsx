@@ -609,13 +609,13 @@ describe("FormView", () => {
     expect(size.value).toBe("m")
   })
 
-  it("draws an enum as tabs when its view asks: a tab per option with its icon, the chosen one selected, no label or Reset over them, and sends the one clicked", async () => {
+  it("draws an enum as tabs when its view asks: a tab per option with its icon, the chosen one selected, no label or Reset over them, named as the view says, and sends the one clicked", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([
       field("source", "enum", {
         options: ["clone", "local"],
         optionLabels: { clone: "Clone from remote", local: "Use local checkout" },
-        tabs: { icons: { clone: "cloud" } },
+        tabs: { icons: { clone: "cloud" }, label: "Repository source" },
         required: true,
         default: "local",
         value: shown("clone"),
@@ -624,7 +624,7 @@ describe("FormView", () => {
       }),
     ])
     engine.page()
-    const tabs = screen.getByRole("tablist", { name: "Source" })
+    const tabs = screen.getByRole("tablist", { name: "Repository source" })
     expect(
       inside(tabs)
         .getAllByRole("tab")
@@ -647,6 +647,10 @@ describe("FormView", () => {
       "ariaSelected",
       "true",
     )
+    cleanup()
+    // A view that names no tablist: the field's label names it.
+    lateEngine([field("source", "enum", { options: ["clone"], tabs: { icons: {} } })]).page()
+    expect(screen.getByRole("tablist", { name: "Source" })).toBeDefined()
   })
 })
 

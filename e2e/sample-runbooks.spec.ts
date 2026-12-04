@@ -504,7 +504,7 @@ test.describe("the sample runbooks in the window", () => {
     const clone = block(page, "clone-repo")
     await expect(
       clone
-        .getByRole("tablist", { name: "Source" })
+        .getByRole("tablist", { name: "Repository source" })
         .getByRole("tab", { name: "Clone from remote" }),
     ).toHaveAttribute("aria-selected", "true")
     await expect(clone.getByRole("textbox", { name: "Git URL" })).toHaveValue(EMPTY_REPO)

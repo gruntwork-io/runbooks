@@ -72,7 +72,7 @@ describe("AwsAuth's request", () => {
       credentials: ["key-round", undefined],
       sso: [
         "external-link",
-        "Sign in with AWS IAM Identity Center (formerly AWS SSO) in your browser, then choose an account and a role here.",
+        "Click the button below to open AWS IAM Identity Center (formerly AWS SSO) in your browser. After authenticating, you'll be redirected back here.",
       ],
       profile: ["user", undefined],
     })

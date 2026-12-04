@@ -93,7 +93,7 @@ describe("GitAuth's request", () => {
       )
     const oauth = [
       "external-link",
-      "Sign in with GitHub in your browser, with a code the block shows you.",
+      "Click the button below to sign in with GitHub. You'll be redirected to authorize this app.",
     ]
     expect(drawn(request(props({})).methodLooks)).toEqual({
       oauth,

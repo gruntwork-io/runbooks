@@ -434,6 +434,22 @@ describe("the common auth view", () => {
     expect(answer?.split(" ")).toEqual(expect.arrayContaining(["bg-muted", "text-help-foreground"]))
   })
 
+  it("shows a secret field's text while the person asks, with today's eye button beside it, which sends nothing", async () => {
+    const user = userEvent.setup()
+    const block = lived({ _tag: "SignedOut", methods: [CREDENTIALS] })
+    const secret = screen.getByLabelText(/Secret Access Key/) as HTMLInputElement
+    await user.type(secret, "typed-secret-9c2e")
+    expect(secret.type).toBe("password")
+    await user.click(screen.getByRole("button", { name: "Show Secret Access Key" }))
+    expect(secret.type).toBe("text")
+    expect(secret.value).toBe("typed-secret-9c2e")
+    await user.click(screen.getByRole("button", { name: "Hide Secret Access Key" }))
+    expect(secret.type).toBe("password")
+    // A field that isn't secret has no such button.
+    expect(screen.queryByRole("button", { name: /Access Key ID/ })).toBeNull()
+    expect(block.sent).toEqual([])
+  })
+
   it("marks a field the method signs in without as optional, and no required field or field of a oneOf group", () => {
     const key = {
       name: "key",
