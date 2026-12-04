@@ -39,6 +39,7 @@ export function FileCard({
   review,
   onDismiss,
   fold,
+  colour = true,
 }: {
   readonly id: string
   readonly file: GeneratedFile | RepositoryFile
@@ -48,6 +49,8 @@ export function FileCard({
   readonly onDismiss?: () => void
   /** Folds it, by its header's chevron: a card without shows its text. */
   readonly fold?: Fold
+  /** Whether it may colour its text: the page's total says (syntax.tsx). */
+  readonly colour?: boolean
 }) {
   const { content } = file
   return (
@@ -107,6 +110,7 @@ export function FileCard({
           file={file}
           lines={review?._tag === "Modified" ? review.lines : undefined}
           cardId={id}
+          colour={colour}
         />
       )}
     </article>
@@ -161,11 +165,13 @@ function NumberedText({
   path,
   lines,
   cardId,
+  colour,
 }: {
   readonly text: string
   readonly path: string
   readonly lines: ReviewLines
   readonly cardId: string
+  readonly colour: boolean
 }) {
   const numbers = Array.from({ length: lineCount(text) }, (_, i) => i + 1).join("\n")
   return (
@@ -202,7 +208,7 @@ function NumberedText({
           />
         ))}
         <span className="files-text">
-          <SyntaxText text={text} path={path} />
+          <SyntaxText text={text} path={path} colour={colour} />
         </span>
       </code>
     </pre>
@@ -213,10 +219,12 @@ function FileText({
   file,
   lines,
   cardId,
+  colour,
 }: {
   readonly file: GeneratedFile | RepositoryFile
   readonly lines: ReviewLines | undefined
   readonly cardId: string
+  readonly colour: boolean
 }) {
   const { content } = file
   switch (content._tag) {
@@ -227,6 +235,7 @@ function FileText({
           path={file.path}
           lines={lines ?? UNCHANGED}
           cardId={cardId}
+          colour={colour}
         />
       )
     case "Binary":

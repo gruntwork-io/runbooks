@@ -7,6 +7,11 @@
  * groups of tokens, keyed off the app's `.dark` class on <html>
  * (system/colorScheme.ts), as github-markdown.css's colours are.
  *
+ * A colour under 4.5:1 on the panel or a changed line's mark is its hue
+ * at a lightness that reaches 4.6 (syntax.test.ts checks 4.5). Light:
+ * comment #7d8b99, string #2f9c0a, operator #a67f59, keyword #1990b8 and
+ * regex #e90 are darker; dark: comment #6a9955 and regex #d16969 lighter.
+ *
  * The highlighter gives a token inside another one span with the classes
  * of both, as it does a token and its alias, and its inline styles let the
  * last class win. Here, rules of equal weight, the later one wins, so each
@@ -16,22 +21,22 @@
 @layer components {
   html:not(.dark) .files-text .token {
     &:is(.comment, .prolog, .doctype, .cdata) {
-      color: #7d8b99;
+      color: #63717e;
     }
     &:is(.selector, .attr-name, .string, .char, .function, .builtin, .inserted) {
-      color: #2f9c0a;
+      color: #018200;
     }
     &:is(.operator, .entity, .url, .variable) {
-      color: #a67f59;
+      color: #8e6843;
     }
     &:is(.property, .tag, .boolean, .number, .function-name, .constant, .symbol, .deleted) {
       color: #c92c2c;
     }
     &:is(.atrule, .attr-value, .keyword, .class-name) {
-      color: #1990b8;
+      color: #00789f;
     }
     &:is(.regex, .important) {
-      color: #e90;
+      color: #ab5a00;
     }
     &.punctuation {
       color: #5f6364;
@@ -61,10 +66,10 @@
       color: #4ec9b0;
     }
     &.regex {
-      color: #d16969;
+      color: #d97070;
     }
     &:is(.comment, .prolog) {
-      color: #6a9955;
+      color: #6d9c58;
     }
     &:is(.punctuation, .operator) {
       color: #d4d4d4;

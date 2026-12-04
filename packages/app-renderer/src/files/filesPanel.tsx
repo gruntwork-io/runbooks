@@ -70,6 +70,7 @@ import { FileCard, lineId } from "./fileCard.tsx"
 import { useUserScrolls } from "./userScrolls.ts"
 import { FOLD_CARDS_OVER } from "./changedFiles.tsx"
 import { FileTree } from "./fileTree.tsx"
+import { colouredFiles } from "./syntax.tsx"
 import { filesInTreeOrder, type TreeNode, treeOf } from "./tree.ts"
 import { clampWidth, DRAG_THRESHOLD, type Held, keyedWidth, shownWidth } from "./width.ts"
 
@@ -461,6 +462,14 @@ function Generated({
   const folded = (path: string) => cards.get(path) ?? generated.files.length > FOLD_CARDS_OVER
   const tree = treeOf(generated.files.map(({ path }) => path))
   const byPath = new Map(generated.files.map((file) => [file.path, file]))
+  const order = filesInTreeOrder(tree)
+  // The cards that colour their text, within the page's total (syntax.tsx).
+  const coloured = colouredFiles(
+    order.flatMap((path) => {
+      const content = byPath.get(path)?.content
+      return content?._tag === "Text" ? [{ path, text: content.text }] : []
+    }),
+  )
   const marks = marked(generated.files)
   const badges = new Map([
     ...Array.from(
@@ -556,13 +565,14 @@ function Generated({
           descriptions={descriptionsOf(marks)}
           badges={badges}
         />
-        {filesInTreeOrder(tree).map((path) => {
+        {order.map((path) => {
           const file = byPath.get(path)
           return file === undefined ? null : (
             <FileCard
               key={path}
               id={cardId(path)}
               file={file}
+              colour={coloured.has(path)}
               fold={{
                 folded: folded(path),
                 onFold: () => setCards(new Map(cards).set(path, !folded(path))),
