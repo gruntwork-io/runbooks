@@ -467,6 +467,33 @@ describe("bun baseline/gate/toyBlock.ts run", () => {
     TEST_WITHIN,
   )
 
+  // ToyAuth goes in. ToyDisplay can't, as blocks/views.ts can't be read,
+  // and so can't be taken out: the tree may hold its line there.
+  it(
+    "exits 3 when a toy that can't go in can't be taken out either, naming it as still in, and takes out the toys it put in",
+    async () => {
+      const root = treeRunning({ lint: "exit 1" })
+      const before = registryOf(root)
+      const views = path.join(root, "blocks/views.ts")
+      chmodSync(views, 0o000)
+      const ran = await run(root, GATE, "run", "--no-window")
+      chmodSync(views, 0o644)
+      expect({
+        exit: ran.exit,
+        summary: ran.lines.filter((line) => /^(?:PASS|FAIL) /u.test(line)),
+        stillIn: ran.stderr.split("\n").filter((line) => line.startsWith("Still in the tree")),
+        ...leftIn(root, before),
+      }).toEqual({
+        exit: 3,
+        summary: ["FAIL toys put in"],
+        stillIn: [expect.stringContaining("blocks/toy-display/")],
+        changed: [],
+        left: [],
+      })
+    },
+    TEST_WITHIN,
+  )
+
   // With no credential toy, covered fails. Each step after it fails in the
   // copy too, so a run that went on would print each one's `== <step>: exit`.
   it(
