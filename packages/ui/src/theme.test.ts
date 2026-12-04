@@ -53,6 +53,13 @@ const PAIRS = [
   ["success-muted-foreground", "success-muted", "GitClone's Clone complete"],
   // A sign-in block waits on warning-muted, at half strength over the page or whole while it runs: whole is the darker in light and the lighter in dark.
   ["warning-foreground", "warning-muted", "the chosen sign-in tab, on a sign-in block"],
+  ["tab-foreground", "warning-muted", "an unselected sign-in tab, on a sign-in block"],
+  // A block that shows errors of its own is drawn on destructive-muted (app.css).
+  [
+    "tab-foreground",
+    "destructive-muted",
+    "an unselected sign-in tab, on a sign-in block with errors",
+  ],
 ] as const
 
 describe("the theme's text colours", () => {
