@@ -13,7 +13,12 @@ import { unified } from "unified"
 import { MarkdownPart, type TreeNode } from "./tree.ts"
 import { type MdxNode, refuseTooDeep, TooDeep } from "./mdx.ts"
 
-const processor = unified().use(remarkParse).use(remarkGfm).use(refuseTooDeep)
+/**
+ * Frozen here, so its plugins attach as the module loads: left to the first
+ * parse, a parse that runs out of stack while they attach leaves the
+ * processor without a parser for every later call.
+ */
+const processor = unified().use(remarkParse).use(remarkGfm).use(refuseTooDeep).freeze()
 
 const decodePart = Schema.decodeUnknownOption(MarkdownPart)
 

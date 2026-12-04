@@ -110,7 +110,17 @@ export function refuseTooDeep(this: Processor): void {
   })
 }
 
-const processor = unified().use(remarkParse).use(remarkMdx).use(remarkGfm).use(refuseTooDeep)
+/**
+ * Frozen here, so its plugins attach as the module loads: left to the first
+ * parse, a parse that runs out of stack while they attach leaves the
+ * processor without a parser for every later call.
+ */
+const processor = unified()
+  .use(remarkParse)
+  .use(remarkMdx)
+  .use(remarkGfm)
+  .use(refuseTooDeep)
+  .freeze()
 
 /**
  * The first part of `tree`, in document order, more than `MAX_NESTING`
