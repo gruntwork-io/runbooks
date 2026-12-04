@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Deferred, Effect, Fiber, Option, Redacted, Schema, Stream } from "effect"
+import { DateTime, Deferred, Effect, Fiber, Option, Redacted, Schema, Stream } from "effect"
 import {
   BlockId,
   defineForm,
@@ -37,6 +37,7 @@ import {
   type FieldView,
   Forbidden,
   LIMITS,
+  type LogLine,
   type Origin,
   type OutputView,
   type RunResult,
@@ -90,6 +91,22 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
       ),
     run: (p, input) => scripts[p.command ?? ""]?.(input) ?? Stream.empty,
   })
+  /** A task with a form of its own, from its YAML children, that runs commands, so it takes `env`. */
+  const ask = defineTask({
+    name: "Ask",
+    since: "0.1.0",
+    class: "task",
+    props: Schema.Struct({ command: Schema.String, variables: Schema.Array(ToyField) }),
+    children: { kind: "yaml", prop: "variables" },
+    references: {},
+    runbookFiles: () => [],
+    provides: ["run"],
+    effects: ["process"],
+    outputs: (): OutputDecls<string> => ({}),
+    fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
+    run: (p, input) => scripts[p.command]?.(input) ?? Stream.empty,
+    instruction: () => [],
+  })
   return {
     ...TOY_REGISTRY,
     Run: scripted,
@@ -126,22 +143,12 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => {
         },
       ],
     }),
-    /** A task with a form of its own, from its YAML children, that runs commands, so it takes `env`. */
-    Ask: defineTask({
-      name: "Ask",
-      since: "0.1.0",
-      class: "task",
-      props: Schema.Struct({ command: Schema.String, variables: Schema.Array(ToyField) }),
-      children: { kind: "yaml", prop: "variables" },
-      references: {},
-      runbookFiles: () => [],
-      provides: ["run"],
-      effects: ["process"],
-      outputs: (): OutputDecls<string> => ({}),
-      fields: (p) => Effect.succeed(toyFormSpec(p.variables)),
-      run: (p, input) => scripts[p.command]?.(input) ?? Stream.empty,
-      instruction: () => [],
-    }),
+    Ask: ask,
+    /**
+     * An `<Ask>` that stays done once a run passes (`TaskBlock.staysDone`),
+     * as `<Kept>` does: a task with fields of its own that stays done.
+     */
+    KeptAsk: defineTask({ ...ask, name: "KeptAsk", staysDone: () => true }),
     /**
      * A task that shows a list of steps, the markdown note of each by its
      * place (`ShownProps.nestedMarkdown`), as Prerequisites shows each
@@ -1387,13 +1394,13 @@ describe("Engine", () => {
         expect(lines.map((l) => l.text).slice(0, 2)).toEqual(["one", "two"])
         expect(lines[2]?.text).toContain('"undeclared"')
         expect(lines[3]?.text).toContain('"toString"')
-        expect(lines[4]).toEqual({ stream: "stderr", text: "careful" })
+        expect(lines[4]).toEqual({ stream: "stderr", text: "careful", at: expect.anything() })
         if (started._tag !== "Started") throw new Error(`not started: ${started._tag}`)
         expect((yield* rb.block("a", { logOffset: 1, logLimit: 1 })).log).toEqual({
           run: started.run,
           offset: 1,
           total: 5,
-          lines: [{ stream: "stderr", text: "two" }],
+          lines: [{ stream: "stderr", text: "two", at: expect.anything() }],
         })
 
         yield* rb.close
@@ -1404,6 +1411,41 @@ describe("Engine", () => {
         expect(logged[0]?.offset).toBe(0)
         // A page names the run its events name.
         expect(new Set(logged.map((e) => e.run))).toEqual(new Set([started.run]))
+      }),
+    )
+  })
+
+  it("stamps each line of a run's log with the time the engine took it, as the log's page and events give it", async () => {
+    const noisy: Script = () =>
+      Stream.make(
+        { _tag: "Log", stream: "stdout", line: "one" },
+        { _tag: "Output", key: "undeclared", value: "x" },
+        { _tag: "Warning", message: "careful" },
+      )
+    const before = Date.now()
+    await withEngine(
+      '<Run id="a" command="noisy" />',
+      { noisy },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const recording = yield* rb.record
+        yield* rb.trust
+        yield* rb.run("a")
+        yield* rb.wait("a")
+        const after = Date.now()
+        const lines = (yield* rb.block("a")).log?.lines ?? []
+        /** When a line was taken, in milliseconds. */
+        const stamped = (line: LogLine) => DateTime.toEpochMillis(line.at)
+        expect(lines).toHaveLength(3)
+        for (const line of lines) {
+          expect(stamped(line)).toBeGreaterThanOrEqual(before)
+          expect(stamped(line)).toBeLessThanOrEqual(after)
+        }
+        yield* rb.close
+        const logged = (yield* Fiber.join(recording)).flatMap(({ event }) =>
+          event._tag === "LogLines" ? event.lines : [],
+        )
+        expect(logged.map(stamped)).toEqual(lines.map(stamped))
       }),
     )
   })
@@ -2731,6 +2773,107 @@ describe("Engine values", () => {
         yield* rb.set("ask", { target: "prod" })
         expect((yield* rb.block("ask")).actions).toEqual(["run", "setValues", "confirmValues"])
         expect((yield* rb.run("ask"))._tag).toBe("Started")
+      }),
+    )
+  })
+
+  it("says while only a block's own fields hold its run, a done task's too, and logs when that changes though its status and actions stay", async () => {
+    const runbook = [
+      withFields('<Form id="config">', ["- name: name", "  type: string", "  required: true"]),
+      withFields(
+        '<Ask id="ask" command="ok" inputsId={["config"]}>',
+        ["- name: target", "  type: string", "  required: true"],
+        "</Ask>",
+      ),
+    ].join("\n\n")
+    await withEngine(
+      runbook,
+      { ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        const held = (block: string) => Effect.map(rb.block(block), (view) => view.runNeedsInput)
+        // config's own empty field is all that holds its Submit; ask waits for config as well.
+        expect(yield* held("config")).toBe(true)
+        expect((yield* rb.status("ask"))?._tag).toBe("Blocked")
+        expect(yield* held("ask")).toBeUndefined()
+
+        yield* rb.set("config", { name: "ada" })
+        expect(yield* held("config")).toBeUndefined()
+        expect(yield* rb.run("config")).toEqual({ _tag: "Submitted" })
+        expect(yield* rb.status("ask")).toEqual({ _tag: "NeedsInput", fields: ["target"] })
+        expect(yield* held("ask")).toBe(true)
+        yield* rb.set("ask", { target: "prod" })
+        expect(yield* held("ask")).toBeUndefined()
+        yield* rb.run("ask")
+        yield* rb.wait("ask")
+
+        // Done, its field emptied: its status stays the run's, and the field alone holds another run.
+        yield* rb.set("ask", { target: "" })
+        const done = yield* rb.block("ask")
+        expect([done.status, done.actions, done.runNeedsInput]).toEqual([
+          { _tag: "Done", outcome: "success" },
+          ["reset", "setValues", "confirmValues"],
+          true,
+        ])
+
+        // config emptied blocks it as well: its status and actions stay, so an event says the view moved.
+        const before = done.sequence
+        if (before === undefined) throw new Error("The session logged no event before the change.")
+        const recording = yield* rb.record
+        yield* rb.set("config", { name: "" })
+        expect(yield* held("ask")).toBeUndefined()
+        yield* rb.close
+        const events = yield* Fiber.join(recording)
+        expect(
+          events.flatMap(({ sequence, event }) =>
+            sequence > before &&
+            event._tag === "BlockActionsChanged" &&
+            event.block === blockId("ask")
+              ? [event.actions]
+              : [],
+          ),
+        ).toEqual([["reset", "setValues", "confirmValues"]])
+      }),
+    )
+  })
+
+  it("says nothing of its own fields holding a done task that stays done: a reset is all it takes, as for a task with no fields", async () => {
+    const fields = ["- name: target", "  type: string", "  required: true"]
+    const runbook = [
+      withFields('<Ask id="ask" command="ok">', fields, "</Ask>"),
+      withFields('<KeptAsk id="kept" command="ok">', fields, "</KeptAsk>"),
+    ].join("\n\n")
+    await withEngine(
+      runbook,
+      { ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        for (const block of ["ask", "kept"]) {
+          expect([block, (yield* rb.block(block)).runNeedsInput]).toEqual([block, true])
+          yield* rb.set(block, { target: "prod" })
+          yield* rb.run(block)
+          yield* rb.wait(block)
+          // Done, its field emptied.
+          yield* rb.set(block, { target: "" })
+        }
+        const [ask, kept] = [yield* rb.block("ask"), yield* rb.block("kept")]
+        // A task that runs again: the field alone holds another run.
+        expect([ask.status, ask.runNeedsInput]).toEqual([
+          { _tag: "Done", outcome: "success" },
+          true,
+        ])
+        // One that stays done: its reset holds it, whatever its fields hold.
+        expect([kept.status, kept.actions, kept.runNeedsInput]).toEqual([
+          { _tag: "Done", outcome: "success" },
+          ["reset", "setValues", "confirmValues"],
+          undefined,
+        ])
+        expect(yield* rb.run("kept")).toEqual({
+          _tag: "Refused",
+          reason: { _tag: "AlreadyDone" },
+        })
       }),
     )
   })
@@ -5237,7 +5380,7 @@ describe("a run's lines", () => {
           page.events.map(({ event }) =>
             event._tag === "LogLines" ? [event.offset, event.lines] : event._tag,
           ),
-        ).toEqual([[0, [{ stream: "stdout", text: "first" }]]])
+        ).toEqual([[0, [{ stream: "stdout", text: "first", at: expect.anything() }]]])
         yield* rb.wait("slow")
       }),
     )
@@ -5269,8 +5412,8 @@ describe("a run's lines", () => {
           offset: 5,
           total: MAX_RUN_LOG_LINES + 5,
           lines: [
-            { stream: "stdout", text: "5 xxxxxx" },
-            { stream: "stdout", text: "6 xxxxxx" },
+            { stream: "stdout", text: "5 xxxxxx", at: expect.anything() },
+            { stream: "stdout", text: "6 xxxxxx", at: expect.anything() },
           ],
         })
       }),

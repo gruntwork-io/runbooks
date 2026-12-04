@@ -53,7 +53,7 @@ const render = () => {
   rendered = true
   createRoot(root).render(
     <StrictMode>
-      <App engine={client} commands={commands} />
+      <App engine={client} commands={commands} version={__RUNBOOKS_VERSION__} />
       <CustomCaDialog engine={client} opener={customCa} />
       <AgentAccess control={agentAccess} />
     </StrictMode>,

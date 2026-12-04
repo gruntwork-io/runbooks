@@ -24,6 +24,7 @@ import { TestClock } from "effect/testing"
 import {
   BlockId,
   defineTask,
+  endWithExitCode,
   TaskCancelled,
   type TaskError,
   type TaskEvent,
@@ -107,6 +108,7 @@ const SCRIPTS: Readonly<Record<string, Stream.Stream<TaskEvent<string>, TaskErro
   wide: Stream.fromIterable(["a", "b", "c", "d", "e"].map((c) => line(c.repeat(16_384)))),
   hang: Stream.never,
   warns: Stream.make({ _tag: "Warning", message: "one service is still starting" }),
+  exits2: Stream.concat(Stream.make(line("starting")), endWithExitCode(2)),
   writes: Stream.make(
     { _tag: "File", path: "/work/out/main.tf", change: "created" },
     { _tag: "File", path: "/work/out/old.tf", change: "deleted" },
@@ -881,6 +883,36 @@ describe("resuming a session", () => {
     ])
   })
 
+  it("says an older version saved the runs of a session saved before log lines had a time, not that they could not be decrypted", async () => {
+    const on = machine(FORM_AND_DEPLOY)
+    await start(on, fillAndDeploy)
+    // As Runbooks saved a run before each log line took `at`: version 1.
+    let untimed = 0
+    for (const row of on.database.events()) {
+      if (row.kind !== "run") continue
+      const json = Option.getOrThrow(testPlaintext(row.payload))
+      const without = json.replace(/,"at":"[^"]*"/g, "")
+      if (without !== json) untimed++
+      on.database.put({ ...row, version: 1, payload: testCiphertext(without) })
+    }
+    // The deploy's, which logged a line; the form's submit logged none.
+    expect(untimed).toBe(1)
+
+    const resumed = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        return { view: rb.view, form: yield* rb.block("form"), deploy: yield* rb.block("deploy") }
+      }),
+    )
+    expect(resumed.view.resumed?.problems).toEqual([
+      { _tag: "OlderVersion", version: 1, blocks: [blockId("form"), blockId("deploy")] },
+    ])
+    expect(valuesOf(resumed.form.fields).region).toEqual({ _tag: "Shown", value: "eu-west-1" })
+    expect(resumed.form.status).toEqual({ _tag: "Idle" })
+    expect(resumed.deploy.status).toEqual({ _tag: "Idle" })
+  })
+
   it("opens a session a newer version saved with nothing of it taken back", async () => {
     const on = machine(FORM_AND_DEPLOY)
     await start(on, fillAndDeploy)
@@ -972,7 +1004,11 @@ describe("resuming a session", () => {
       run: expect.any(String),
       offset: 1,
       total: 5,
-      lines: ["b", "c", "d", "e"].map((c) => ({ stream: "stdout", text: c.repeat(16_384) })),
+      lines: ["b", "c", "d", "e"].map((c) => ({
+        stream: "stdout",
+        text: c.repeat(16_384),
+        at: expect.anything(),
+      })),
     })
   })
 
@@ -3430,6 +3466,27 @@ describe("a finished session", () => {
     expect(again.view.resumed?.problems).toEqual([])
     expect(again.view.previousFinished).toBeUndefined()
     expect(again.done.status).toEqual({ _tag: "Done", outcome: "warning" })
+  })
+
+  it("keeps the exit code that made a run a warning, which the window explains", async () => {
+    const on = machine('<Wrap id="done" command="exits2" />')
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("done")
+      }),
+    )
+    const again = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        return yield* rb.block("done")
+      }),
+    )
+    expect(again.status).toEqual({ _tag: "Done", outcome: "warning", exitCode: 2 })
+    expect(again.log?.lines.map(({ text }) => text)).toEqual(["starting"])
   })
 })
 

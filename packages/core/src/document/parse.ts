@@ -714,8 +714,9 @@ class Parse {
     code: ConfigWarning["code"],
     message: string,
     span: Span,
-    block: { readonly tag: string; readonly id?: string },
-    prop: string,
+    /** The block the warning is in, and its prop; neither for the front matter. */
+    block: { readonly tag: string; readonly id?: string } | undefined,
+    prop: string | undefined,
     suggestion?: string,
     /** A file the runbook's blocks name, when the warning is in it. */
     file?: string,
@@ -724,7 +725,12 @@ class Parse {
       new ConfigWarning({
         code,
         message,
-        location: { file: file ?? this.options.file, span, block, prop },
+        location: {
+          file: file ?? this.options.file,
+          span,
+          ...(block === undefined ? {} : { block }),
+          ...(prop === undefined ? {} : { prop }),
+        },
         ...(suggestion !== undefined ? { suggestion } : {}),
       }),
     )
@@ -764,6 +770,14 @@ class Parse {
 
     const frontMatter: { runbooks?: string; title?: string } = {}
     if (typeof record.title === "string") frontMatter.title = record.title
+    else if ("title" in record)
+      this.warn(
+        "ignoredSetting",
+        `The front matter's \`title\` is ${kindOf(record.title)}, not text, so it is ignored. Quote it, as in title: "2024".`,
+        lineSpan(1 + lineIn(yaml, keyOffset(doc, "title"))),
+        undefined,
+        undefined,
+      )
     if (REQUIREMENT_KEY in record) {
       const requirement = record[REQUIREMENT_KEY]
       const unmet = versionProblem(requirement, this.options.appVersion)

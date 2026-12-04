@@ -53,6 +53,23 @@ export function focusFrame(frame: HTMLElement) {
 }
 
 /**
+ * Brings the frame of `block` to the middle of the window, as a link to it
+ * does: `show` shows the hidden page that holds it first (`Pages.show`),
+ * and the frame takes focus when `focus` says so.
+ */
+export function goToBlock(
+  show: Pages["show"],
+  document: Document,
+  block: string,
+  focus: boolean,
+): void {
+  if (show(frameId(block), "center", focus)) return
+  scrollToBlock(document, block)
+  const frame = document.getElementById(frameId(block))
+  if (focus && frame !== null) focusFrame(frame)
+}
+
+/**
  * A block's id: a link that scrolls to its frame, and focuses it when
  * `focus` says so, or its text when the page draws no frame for it, or
  * hides the one it draws (`onPage`). A caller may draw it as its own: what
@@ -92,11 +109,7 @@ export function BlockLink({
       aria-label={label}
       onClick={(event) => {
         event.preventDefault()
-        if (pages.show(frameId(block), "center", focus)) return
-        const document = event.currentTarget.ownerDocument
-        scrollToBlock(document, block)
-        const frame = document.getElementById(frameId(block))
-        if (focus && frame !== null) focusFrame(frame)
+        goToBlock(pages.show, event.currentTarget.ownerDocument, block, focus)
       }}
     >
       {children ?? block}

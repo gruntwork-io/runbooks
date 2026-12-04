@@ -878,17 +878,23 @@ describe("an answer and the choices the block offers", () => {
 })
 
 describe("a question's words, as the view shows them", () => {
-  it("mark each invisible character, tab and line break of its subject and heading, and a reply names the subject so marked: one naming the subject as the block wrote it is asked again", async () => {
+  it("mark each invisible character, tab and line break of its subject, its label and heading, and a reply names the subject so marked: one naming the subject as the block wrote it is asked again", async () => {
     const written = "ok\u202eevil"
     const shown = "ok[U+202E]evil"
     await withSession(
-      `<Asks id="asks" label="asks" subject="${written}" heading={"One\\ttwo"} message={"Line\\u200b one\\nline two"} />`,
+      `<Asks id="asks" label="asks" subject="${written}" subjectLabel={"Its\\u202e\\nlabel"} heading={"One\\ttwo"} message={"Line\\u200b one\\nline two"} />`,
       (rb) =>
         Effect.gen(function* () {
           expect(yield* rb.ask("asks")).toEqual(asked(shown))
           const question = (yield* rb.view("asks")).question
-          expect([question?.subject, question?.heading, question?.message]).toEqual([
+          expect([
+            question?.subject,
+            question?.subjectLabel,
+            question?.heading,
+            question?.message,
+          ]).toEqual([
             shown,
+            "Its[U+202E][U+000A]label",
             "One[U+0009]two",
             "Line[U+200B] one\nline two",
           ])
@@ -982,16 +988,19 @@ describe("a question whose subject is past the limit", () => {
     )
   })
 
-  it("cuts a heading or message past the limit, ending each with an ellipsis", async () => {
+  it("cuts a subject's label, a heading or a message past the limit, ending each with an ellipsis", async () => {
     const long = "y".repeat(LIMITS.maxQuestionChars + 10)
-    await withSession(ASKS(1, ` heading="${long}" message="${long}"`), (rb) =>
-      Effect.gen(function* () {
-        expect(yield* rb.ask("asks")).toEqual(asked("x"))
-        const question = (yield* rb.view("asks")).question
-        const cut = `${"y".repeat(LIMITS.maxQuestionChars - 1)}…`
-        expect(question?.heading).toBe(cut)
-        expect(question?.message).toBe(cut)
-      }),
+    await withSession(
+      ASKS(1, ` subjectLabel="${long}" heading="${long}" message="${long}"`),
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.ask("asks")).toEqual(asked("x"))
+          const question = (yield* rb.view("asks")).question
+          const cut = `${"y".repeat(LIMITS.maxQuestionChars - 1)}…`
+          expect(question?.subjectLabel).toBe(cut)
+          expect(question?.heading).toBe(cut)
+          expect(question?.message).toBe(cut)
+        }),
     )
   })
 })

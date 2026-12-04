@@ -84,7 +84,7 @@ const changes = (main: FakeMain) =>
 async function windowOver(main: FakeMain, sources?: ReadonlyArray<CommandSource>) {
   const engine = engineOf(main)
   const commands = makeWindowCommands(engine, sources)
-  render(<App engine={engine} commands={commands} />)
+  render(<App engine={engine} commands={commands} version="0.31.0" />)
   await screen.findByRole("heading", { name: "Open a runbook to get started." })
   return commands
 }
@@ -431,6 +431,7 @@ describe("the window's commands", () => {
       sections: () => [{ id: "runbook-section-0", level: 1, text: "Intro" }],
       jump: () => {},
       pages: { noun: "part", names: ["One", "Two"], current: 0, shown: 0, goTo: () => {} },
+      showHidden: () => false,
     }
     const ids = commands.commands({ ...commands.now(), navigation }).map((command) => command.id)
     expect(ids).toContain("commandPalette")
@@ -452,6 +453,7 @@ describe("the window's commands", () => {
         shown: 0,
         goTo: (page) => calls.push(`go to ${page}`),
       },
+      showHidden: () => false,
     }
     // The Files split's, as filesPanel.tsx publishes it.
     const files: GeneratedFilesShown = {
@@ -515,15 +517,16 @@ describe("the window commands main sends", () => {
     await windowOver(main)
     await send(main, "find")
     await waitFor(() => expect(globalThis.document.activeElement).toBe(findBox()))
-    // The welcome screen's heading, its line, the command it shows, and
-    // its Open Runbook, Open from URL and Install command line tool buttons.
+    // The welcome screen's heading, its Open Runbook, Open from URL and
+    // Install command line tool buttons, its Drag & drop card, and its
+    // version.
     await user.keyboard("runbook")
-    await waitFor(() => expect(findStatus()).toBe("1 of 11"))
+    await waitFor(() => expect(findStatus()).toBe("1 of 8"))
     await send(main, "findNext")
-    await waitFor(() => expect(findStatus()).toBe("2 of 11"))
+    await waitFor(() => expect(findStatus()).toBe("2 of 8"))
     await send(main, "findPrevious")
     await send(main, "findPrevious")
-    await waitFor(() => expect(findStatus()).toBe("11 of 11"))
+    await waitFor(() => expect(findStatus()).toBe("8 of 8"))
   })
 })
 
@@ -874,7 +877,7 @@ async function chaptersWindow() {
   const engine = engineOf(main)
   render(
     <ViewsContext value={{ Part: PartView }}>
-      <App engine={engine} commands={makeWindowCommands(engine)} />
+      <App engine={engine} commands={makeWindowCommands(engine)} version="0.31.0" />
     </ViewsContext>,
   )
   await screen.findByRole("heading", { name: "Name the app" })

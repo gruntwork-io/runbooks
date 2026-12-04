@@ -29,7 +29,7 @@ test.describe("the trust prompt", () => {
 
     await prompt.getByRole("button", { name: "I trust this runbook" }).click()
     await expect(prompt).toHaveCount(0)
-    await expect(block.locator(".block-status")).toHaveText("Ready")
+    await expect(block).toHaveAttribute("data-status", "Idle")
     await expect(block.getByRole("button", { name: "Run" })).toBeVisible()
     await expect(block.getByText("Waiting for you to trust this runbook.")).toHaveCount(0)
 

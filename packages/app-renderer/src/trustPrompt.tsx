@@ -136,7 +136,7 @@ export function TrustPrompt({ document }: { readonly document: DocumentView }) {
             {listed.map((block) => (
               <li key={block.index}>
                 <code>{`<${block.tag}>`}</code>
-                {block.id === undefined ? "" : ` ${block.id}`}
+                {block.id === undefined ? "" : ` ${block.idAsWritten ?? block.id}`}
                 {block.title === undefined ? "" : ` (${block.title})`}
                 {` may ${joined(allowsOf(block))}.`}
               </li>

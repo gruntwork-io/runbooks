@@ -789,6 +789,25 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("says, through get_block's schema, the exit code that made a run a warning, on a Done status", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      /** Every object schema in `schema` whose `_tag` is `tag`. */
+      const tagged = (schema: unknown, tag: string): ReadonlyArray<Record<string, unknown>> => {
+        if (typeof schema !== "object" || schema === null) return []
+        const parts = Object.values(schema).flatMap((part) => tagged(part, tag))
+        const props = (schema as { properties?: { _tag?: { enum?: unknown; const?: unknown } } })
+          .properties
+        const named =
+          props?._tag?.const === tag || JSON.stringify(props?._tag?.enum) === `["${tag}"]`
+        return named ? [props as Record<string, unknown>, ...parts] : parts
+      }
+      const done = tagged(tools.find((tool) => tool.name === "get_block")?.outputSchema, "Done")
+      expect(done.length).toBeGreaterThan(0)
+      for (const props of done) expect(Object.keys(props)).toContain("exitCode")
+    })
+  })
+
   it("says, through each tool's schema, that the session is not being saved, and why: get_session's `notSaved` and read_events' NotSavedChanged", async () => {
     const database = memorySessionDatabase()
     await withTools(
@@ -933,6 +952,54 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("shows an agent a field's placeholder, a description shown as a tip, an enum's tabs and their icons, and a section that folds though it starts open, in get_block's answer", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const answer = JSON.stringify(tools.find((tool) => tool.name === "get_block")?.outputSchema)
+      for (const key of ["placeholder", "descriptionAsTip", "tabs", "folder-git-2", "foldable"])
+        expect([key, answer.includes(`"${key}"`)]).toEqual([key, true])
+    })
+  })
+
+  it("tells an agent, through get_session's and get_block's schema, what runNeedsInput means: only the block's own fields hold its run, `run` is still not offered, and a run is refused NeedsInput", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      /** The `runNeedsInput` property of each object schema in `schema`, however deep. */
+      const found = (schema: unknown): ReadonlyArray<{ readonly description?: unknown }> => {
+        if (typeof schema !== "object" || schema === null) return []
+        const own = (schema as { properties?: { runNeedsInput?: { description?: unknown } } })
+          .properties?.runNeedsInput
+        return [...(own === undefined ? [] : [own]), ...Object.values(schema).flatMap(found)]
+      }
+      for (const name of ["get_session", "get_block"]) {
+        const properties = found(tools.find((tool) => tool.name === name)?.outputSchema)
+        expect([name, properties.length > 0]).toEqual([name, true])
+        for (const { description } of properties) {
+          expect(description).toEqual(expect.stringContaining("own fields"))
+          expect(description).toEqual(expect.stringContaining("`actions` still lack `run`"))
+          expect(description).toEqual(expect.stringContaining("NeedsInput"))
+        }
+      }
+    })
+  })
+
+  it("shows an agent a question's shorter name for its subject, such as a folder in the session's working folder, beside the subject, in get_block's answer", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const answer = JSON.stringify(tools.find((tool) => tool.name === "get_block")?.outputSchema)
+      expect(answer).toContain('"subjectLabel"')
+    })
+  })
+
+  it("shows an agent a sign-in method's look in get_block's answer: its icon, words, help and fields' placeholders, and that detection found nothing", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const answer = JSON.stringify(tools.find((tool) => tool.name === "get_block")?.outputSchema)
+      for (const key of ["look", "submit", "question", "answer", "key-round", "nothingFound"])
+        expect([key, answer.includes(`"${key}"`)]).toEqual([key, true])
+    })
+  })
+
   it("shows an agent a level that takes a typed target, in get_block and act_on_block's description, and takes only an id it lists from it", async () => {
     await withTools(AGENTS, async ({ mcp, person }) => {
       const { tools } = await mcp.listTools()
@@ -1037,6 +1104,10 @@ describe("the MCP tools", () => {
       expect(whole.structured?.error.chars).toBeGreaterThan(MCP_LIMITS.maxResultChars)
       const page = await call(mcp, "get_block", { session, block: "loud", logLimit: 10 })
       expect(page.structured?.result.log.lines).toHaveLength(10)
+      // An agent reads when each line was taken, as ISO text.
+      expect(page.structured?.result.log.lines[0]?.at).toMatch(
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+      )
     })
   })
 

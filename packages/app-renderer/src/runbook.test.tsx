@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "bun:test"
+import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Queue, Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import { DocumentView, SessionSummary, Settings } from "@runbooks/core/protocol"
@@ -17,6 +17,9 @@ import { installDom } from "./testDom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { Runbook } = await import("./runbook.tsx")
+const { cleanup, render, screen } = await import("@testing-library/react")
+const { userEvent } = await import("@testing-library/user-event")
+afterEach(cleanup)
 
 // The runbook page over a document and session as the engine sends them.
 
@@ -41,6 +44,8 @@ const document = (fields: Record<string, unknown>) =>
     warnings: [],
     ...fields,
   })
+
+const paragraph = (value: string) => ({ type: "paragraph", children: [{ type: "text", value }] })
 
 const page = (fields: Record<string, unknown> = {}) =>
   renderToStaticMarkup(<Runbook session={session} document={document(fields)} />)
@@ -93,26 +98,61 @@ const followingWith = (live: Live): Following => {
 }
 
 describe("the runbook page", () => {
-  it("is headed by the front matter's title, and holds the walked body", () => {
+  // Its name is in the title bar (titleBar.tsx), as today's, which shows no front matter.
+  it("holds the walked body, with no heading of its own, nor the front matter's title", () => {
     const shown = page({ title: "Deploy the VPC" })
-    expect(shown).toContain("<h1>Deploy the VPC</h1>")
     expect(shown).toContain(
       '<div class="runbook-body" style="display:flow-root;overflow-y:clip">' +
         '<div style="transform:translate(0)"><p>Body.</p></div></div>',
     )
+    expect(shown).not.toContain("Deploy the VPC")
+    expect(shown).not.toContain("<h1")
   })
 
-  it("keeps its title and warnings outside the body's box", () => {
-    const shown = page({ title: "Deploy the VPC" })
-    expect(shown.indexOf("<h1>")).toBeLessThan(shown.indexOf('class="runbook-body"'))
-  })
-
-  it("is headed by its folder's name when the front matter has no title, on Windows too", () => {
-    expect(page()).toContain("<h1>demo</h1>")
-    const onWindows = { ...session, path: "C:\\work\\deploy-vpc\\runbook.mdx" }
-    expect(renderToStaticMarkup(<Runbook session={onWindows} document={document({})} />)).toContain(
-      "<h1>deploy-vpc</h1>",
+  it("keeps its warnings outside the body's box", () => {
+    const shown = page({
+      warnings: [
+        {
+          _tag: "ConfigWarning",
+          code: "unknownProp",
+          message: "<Example> has no `colour` prop, so it is ignored.",
+          location: {
+            file: RUNBOOK,
+            span: { start: { line: 4, column: 2 }, end: { line: 4, column: 9 } },
+          },
+        },
+      ],
+    })
+    expect(shown.indexOf('aria-label="Warnings"')).toBeGreaterThan(-1)
+    expect(shown.indexOf('aria-label="Warnings"')).toBeLessThan(
+      shown.indexOf('class="runbook-body"'),
     )
+  })
+
+  it("draws its warnings where the issues bar goes to them", async () => {
+    render(
+      <Runbook
+        session={session}
+        document={document({
+          warnings: [
+            {
+              _tag: "ConfigWarning",
+              code: "unknownProp",
+              message: "<Example> has no `colour` prop, so it is ignored.",
+              location: {
+                file: RUNBOOK,
+                span: { start: { line: 4, column: 2 }, end: { line: 4, column: 9 } },
+              },
+            },
+          ],
+        })}
+      />,
+    )
+    const list = screen.getByRole("list", { name: "Warnings" })
+    const scrolled: string[] = []
+    Reflect.set(list, "scrollIntoView", () => scrolled.push("warnings"))
+    await userEvent.setup().click(screen.getByRole("button", { name: "Show details" }))
+    expect(scrolled).toEqual(["warnings"])
   })
 
   it("shows each warning with its line", () => {
@@ -134,14 +174,18 @@ describe("the runbook page", () => {
 
   it("draws the runbook the window follows, once the session reloaded it, in place of the one it opened with", () => {
     const opened = document({
-      title: "Before",
-      tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+      tree: {
+        type: "root",
+        children: [paragraph("Before"), { type: "block", index: 0, children: [] }],
+      },
       blocks: [taskAt(0, "removed")],
     })
     const reloaded = document({
       hash: `sha256:${"1".repeat(64)}`,
-      title: "After",
-      tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+      tree: {
+        type: "root",
+        children: [paragraph("After"), { type: "block", index: 0, children: [] }],
+      },
       blocks: [taskAt(0, "added")],
       warnings: [
         {
@@ -160,7 +204,7 @@ describe("the runbook page", () => {
         <Runbook session={session} document={opened} />
       </FollowingContext>,
     )
-    expect(shown).toContain("<h1>After</h1>")
+    expect(shown).toContain("<p>After</p>")
     expect(shown).toContain('id="runbook-block-added"')
     expect(shown).toContain("Line 4: &lt;Example&gt; has no `colour` prop")
     expect(shown).not.toContain("Before")
@@ -170,10 +214,13 @@ describe("the runbook page", () => {
   it("draws the runbook it opened with until the window has read the session", () => {
     const shown = renderToStaticMarkup(
       <FollowingContext value={followingWith({ blocks: new Map() })}>
-        <Runbook session={session} document={document({ title: "Before" })} />
+        <Runbook
+          session={session}
+          document={document({ tree: { type: "root", children: [paragraph("Before")] } })}
+        />
       </FollowingContext>,
     )
-    expect(shown).toContain("<h1>Before</h1>")
+    expect(shown).toContain("<p>Before</p>")
   })
 
   // The e2e specs wait for a frame's `data-status` to know the window has

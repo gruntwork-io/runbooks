@@ -288,10 +288,16 @@ interface Walk {
   readonly blocks: DocumentView["blocks"]
   /** Link definitions, by identifier, for references. */
   readonly definitions: ReadonlyMap<string, Definition>
-  /** The runbook file, which a block's errors are located in. */
-  readonly runbook: string
-  /** The id of the session that has the runbook open: the host of its assets' URLs. */
-  readonly session: string
+  /**
+   * The runbook file, which a block's errors are located in. Absent in a
+   * block's own words (`CodeMarkdown`), which hold no block.
+   */
+  readonly runbook: string | undefined
+  /**
+   * The id of the session that has the runbook open: the host of its
+   * assets' URLs. Absent in a block's own words, which name no asset.
+   */
+  readonly session: string | undefined
   /** The ids of the blocks the walk draws a frame for. */
   readonly framed: ReadonlySet<string>
   /** The key of each block's frame, by the block's index, for a block with an id. */
@@ -466,6 +472,38 @@ export function InlineMarkdown({
   return render(tree, 0, walk)
 }
 
+/**
+ * Words a block's code gives in markdown, such as a sign-in method's help
+ * (`MethodLookView`): `tree`, as `Markdown` draws a runbook's, and with
+ * `inline` its paragraphs unwrapped, as `InlineMarkdown` draws them. They
+ * are no runbook's: they hold no block, and an image in them is drawn as
+ * its alt text and URL, as one outside a runbook's assets/ folder is.
+ */
+export function CodeMarkdown({
+  tree,
+  inline = false,
+}: {
+  readonly tree: TreeNode
+  readonly inline?: boolean
+}) {
+  const walk: Walk = {
+    blocks: [],
+    definitions: definitionsIn(tree),
+    runbook: undefined,
+    session: undefined,
+    framed: new Set(),
+    frameKeys: new Map(),
+    inline,
+    sections: new Map(),
+  }
+  return render(tree, 0, walk)
+}
+
+/** `url`'s runbook-asset URL in the walk's session: undefined when it names no asset, or the walk has no session. */
+function assetOf(url: string, walk: Walk): string | undefined {
+  return walk.session === undefined ? undefined : assetUrl(url, walk.session)
+}
+
 function children(tree: TreeNode, walk: Walk): ReactNode[] {
   return (tree.children ?? []).map((child, index) => render(child, index, walk))
 }
@@ -556,7 +594,8 @@ function render(tree: TreeNode, key: number, walk: Walk): ReactNode {
       return element(tree, part.name, part.props, key, walk)
     case "block": {
       const block = walk.blocks[part.index]
-      if (block === undefined) return <Fragment key={key}>{children(tree, walk)}</Fragment>
+      if (block === undefined || walk.runbook === undefined || walk.session === undefined)
+        return <Fragment key={key}>{children(tree, walk)}</Fragment>
       return (
         <BlockFrame
           key={walk.frameKeys.get(part.index) ?? key}
@@ -715,7 +754,7 @@ function media(kind: string, alt: string | null | undefined, url: string, key: n
 
 /** An image the markdown names: created from its asset URL, or else its alt text and URL. */
 function image(alt: string | null | undefined, url: string, key: number, walk: Walk): ReactNode {
-  const src = assetUrl(url, walk.session)
+  const src = assetOf(url, walk)
   if (src === undefined) return media("Image", alt, url, key)
   return <img key={key} src={src} alt={alt ?? undefined} />
 }
@@ -725,7 +764,7 @@ function isAssetSource(tree: TreeNode, walk: Walk): boolean {
   const part = read(tree)
   if (part.type !== "mdxJsxFlowElement" && part.type !== "mdxJsxTextElement") return false
   const src = part.name === "source" ? stringProp(part.props, "src") : undefined
-  return src !== undefined && assetUrl(src, walk.session) !== undefined
+  return src !== undefined && assetOf(src, walk) !== undefined
 }
 
 /** An element the author wrote, named `name`. */
@@ -755,7 +794,7 @@ function mediaElement(
   walk: Walk,
 ): ReactNode {
   const written = stringProp(props, "src")
-  const src = written === undefined ? undefined : assetUrl(written, walk.session)
+  const src = written === undefined ? undefined : assetOf(written, walk)
   const playable = name === "video" || name === "audio"
   const holding = playable && holdsBlock(tree)
   const inside = (child: TreeNode): boolean =>
@@ -777,7 +816,7 @@ function mediaElement(
   for (const [writtenName, value] of Object.entries(props)) {
     const lower = writtenName.toLowerCase()
     if (name === "video" && lower === "poster") {
-      const poster = typeof value === "string" ? assetUrl(value, walk.session) : undefined
+      const poster = typeof value === "string" ? assetOf(value, walk) : undefined
       if (poster !== undefined) kept["poster"] = poster
       continue
     }

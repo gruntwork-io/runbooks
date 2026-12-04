@@ -150,7 +150,8 @@ export const ConfigWarningCode = Schema.Literals([
   /**
    * A setting in a block's YAML, or in a file it names, that does nothing
    * where it is written, such as a boilerplate.yml's `x-schema` on a
-   * string (`BlockBase.ignoredSettings`). It is ignored, as today.
+   * string (`BlockBase.ignoredSettings`). It is ignored, as today. Also a
+   * front matter `title` that isn't text, which the title bar can't show.
    */
   "ignoredSetting",
 ])

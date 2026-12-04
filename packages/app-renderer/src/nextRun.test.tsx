@@ -310,7 +310,7 @@ describe("a task's next run, in its frame", () => {
     ])
   })
 
-  it("draws an inline script as the runbook has it, a {{ }} as text, with its language and lines, and no env list for a block with none", () => {
+  it("draws an inline script as the runbook has it, a {{ }} as text, with only its code, as today's, and no env list for a block with none", () => {
     drawn(
       following([view("greet", READY)], [shownAt(0, { scripts: [inline(2)] })]),
       placed({ id: "greet", props: { command: 'echo "{{ .inputs.Name }}"\nexit 0' } }),
@@ -318,9 +318,8 @@ describe("a task's next run, in its frame", () => {
     const script = screen.getByLabelText("Script")
     expect(script.textContent).toBe('echo "{{ .inputs.Name }}"\nexit 0')
     expect(script.querySelector("code")?.className).toBe("language-bash")
-    expect(frameOf("greet").querySelector(".next-run-facts")?.textContent).toBe(
-      "Language:bashLines:2",
-    )
+    // No "Language: bash  Lines: 2" over it: the box says it all.
+    expect(frameOf("greet").querySelector(".next-run-facts")).toBeNull()
     expect(screen.queryByRole("region", { name: "Environment variables" })).toBeNull()
   })
 
@@ -340,7 +339,7 @@ describe("a task's next run, in its frame", () => {
     expect(screen.getByLabelText("Script").textContent).toBe("echo hi")
   })
 
-  it("draws a file script's source view above Run, closed, its language and lines from the next run, and no second one under the body", () => {
+  it("draws a file script's language, lines and path above Run, as today's metadata line, and its source view, closed, at the block's foot", () => {
     drawn(
       following(
         [view("consume", READY, { actions: ["run"] })],
@@ -362,13 +361,17 @@ describe("a task's next run, in its frame", () => {
     const sources = Array.from(frameOf("consume").querySelectorAll(".source-view"), (one) =>
       one.getAttribute("aria-label"),
     )
-    // The file its next run runs above Run, and one it names but doesn't run under the body.
+    // Each file it names at its foot, the one its next run runs too.
     expect(sources).toEqual(["Source of scripts/consume.sh", "Source of scripts/lib.sh"])
     const source = screen.getByRole("region", { name: "Source of scripts/consume.sh" })
     const run = screen.getByRole("button", { name: "Run" })
-    expect(source.compareDocumentPosition(run) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(run.compareDocumentPosition(source) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(source.closest(".block-foot")).not.toBeNull()
     expect(source.querySelector(".source-view-head")?.textContent).toBe(
-      "View Source CodePath: scripts/consume.shLanguage:bashLines:6",
+      "View Source CodePath: scripts/consume.sh",
+    )
+    expect(frameOf("consume").querySelector(".next-run-script")?.textContent).toBe(
+      "Language:bashLines:6Path:scripts/consume.sh",
     )
     expect(
       screen.getAllByRole("button", { name: "View Source Code" })[0]?.getAttribute("aria-expanded"),
@@ -565,7 +568,7 @@ describe("a Run of the next run its frame drew", () => {
     drawn(
       following(
         [
-          view("greet", READY, { actions: ["run", "reset"] }),
+          view("greet", { _tag: "Done", outcome: "success" }, { actions: ["run", "reset"] }),
           view("later", READY, { actions: ["run"] }),
           view("plain", READY, { actions: ["run"] }),
           view("who", READY, { class: "form", actions: ["run"] }),
@@ -622,6 +625,7 @@ describe("a Run of the next run its frame drew", () => {
                 actions: ["run", "cancel", "reset"],
                 question: {
                   subject: "/work/s/infra",
+                  subjectLabel: "session/infra",
                   heading: "The folder is already there",
                   message: "Delete it and run, or use it as it is.",
                   choices: [

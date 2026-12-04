@@ -103,6 +103,7 @@ import {
   type CredentialErrorKind,
   type CredentialRequest,
   type DetectSource,
+  type MethodLook,
   type OutputDecls,
 } from "@runbooks/blocks-core/contract"
 import {
@@ -111,6 +112,7 @@ import {
   EXPIRY_WARNING_MILLIS,
   type CredentialState,
   type CredentialStateTag,
+  type MethodLookView,
   type MethodView,
   providerWords,
   TRANSITIONS,
@@ -139,6 +141,8 @@ import type { SavedCredential } from "./sessionStore.ts"
 import type { CredentialHandle } from "./env.ts"
 import { redactSecrets, secretValues } from "../domain/vcs/redact.ts"
 import { markedInvisible } from "../document/invisible.ts"
+import { markdownTree } from "../document/markdown.ts"
+import type { TreeNode } from "../document/tree.ts"
 import { type Held, hold, redacted } from "./held.ts"
 import type { ActResult, EngineEvent, Origin } from "./protocol.ts"
 
@@ -303,16 +307,51 @@ const offeredOf = (info: ProviderInfo, request: CredentialRequest): ReadonlyArra
       Arr.dedupe(names).flatMap((name) => info.methods.filter((method) => method.name === name)),
   })
 
-/** The sign-in methods the block offers, as the view draws them: the block's defaults filled in, never a secret field's. */
+/** A block's markdown as the window walks it: the block's own words, which nest no deeper than a runbook may. */
+const treeOf = (markdown: string): TreeNode =>
+  markdownTree(markdown) ?? { type: "root", children: [{ type: "text", value: markdown }] }
+
+/** A method's look as the view draws it, its markdown parsed, for the fields the method has. */
+const lookView = (look: MethodLook, method: Method): MethodLookView => ({
+  ...(look.icon === undefined ? {} : { icon: look.icon }),
+  ...(look.description === undefined ? {} : { description: treeOf(look.description) }),
+  ...(look.submit === undefined ? {} : { submit: look.submit }),
+  help: (look.help ?? []).map(({ question, answer }) => ({ question, answer: treeOf(answer) })),
+  fields: Object.fromEntries(
+    method.fields.flatMap((field) => {
+      const given = Object.hasOwn(look.fields ?? {}, field.name)
+        ? look.fields?.[field.name]
+        : undefined
+      return given === undefined
+        ? []
+        : [
+            [
+              field.name,
+              {
+                ...(given.placeholder === undefined ? {} : { placeholder: given.placeholder }),
+                ...(given.help === undefined ? {} : { help: treeOf(given.help) }),
+              },
+            ] as const,
+          ]
+    }),
+  ),
+})
+
+/** The sign-in methods the block offers, as the view draws them: the block's defaults filled in, never a secret field's, and its look. */
 const methodViews = (info: ProviderInfo, request: CredentialRequest): ReadonlyArray<MethodView> =>
   offeredOf(info, request).map((method) => {
     const shown = new Set(method.fields.filter((field) => !field.secret).map((field) => field.name))
     const given = Object.hasOwn(request.methodDefaults, method.name)
       ? request.methodDefaults[method.name]
       : undefined
+    const look =
+      request.methodLooks !== undefined && Object.hasOwn(request.methodLooks, method.name)
+        ? request.methodLooks[method.name]
+        : undefined
     return {
       ...method,
       defaults: Object.fromEntries(Object.entries(given ?? {}).filter(([name]) => shown.has(name))),
+      ...(look === undefined ? {} : { look: lookView(look, method) }),
     }
   })
 
@@ -1305,7 +1344,10 @@ export function makeCredentials(
         if (Option.isSome(login)) return login.value
         const found = yield* walk(credential, opening, turn)
         const opened = yield* opening
-        if (Option.isNone(found)) return signedOut(credential, opened)
+        if (Option.isNone(found))
+          return requestOf(credential).detect.length === 0
+            ? signedOut(credential, opened)
+            : { ...signedOut(credential, opened), nothingFound: true }
         const { identity, source } = found.value
         if (confirmsDetected(requestOf(credential))) return { _tag: "Found", identity, source }
         return yield* accept(credential, opened, identity, source)

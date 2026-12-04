@@ -8,7 +8,7 @@
  */
 import type { Array as Arr, Effect, Option, Redacted, SchemaAST } from "effect"
 import { Predicate, Schema, SchemaGetter, Stream } from "effect"
-import type { FieldValue, FormSpec } from "./form.ts"
+import type { FieldValue, FormSpec, IconName } from "./form.ts"
 
 // ---------------------------------------------------------------------------
 // Closed sets
@@ -719,6 +719,13 @@ export interface Question {
    */
   readonly subject: string
   /**
+   * A shorter name for `subject`, which the window shows in its place, the
+   * whole `subject` on hover: GitClone's folder in the session's working
+   * folder, `session/infra-live`. Cut as `heading` is, and marked as
+   * `subject` is. Absent: the window shows `subject`.
+   */
+  readonly subjectLabel?: string
+  /**
    * The engine cuts one longer than the protocol's
    * `LIMITS.maxQuestionChars`, and redacts and marks it as `subject`.
    */
@@ -732,12 +739,13 @@ export interface Question {
 
 /**
  * What a question's check reads (`TaskQuestion.ask`): the run's values, its
- * own form's, and each path the task names, resolved as the run gets them
- * (`TaskInput.paths`).
+ * own form's, each path the task names, resolved as the run gets them
+ * (`TaskInput.paths`), and the session's roots (`TaskInput.roots`).
  */
 export interface QuestionInput<N extends string> {
   readonly values: TaskValues
   readonly paths: { readonly [Name in N]: string }
+  readonly roots: Roots
 }
 
 /**
@@ -841,8 +849,18 @@ export type TaskEvent<K extends string, F = never> =
       readonly path: string
       readonly change: "created" | "modified" | "deleted"
     }
-  /** The run ends as a warning (exit 2): outputs are still published and later blocks still run. */
+  /**
+   * The run ends as a warning: outputs are still published and later
+   * blocks still run. `message` says why, which the engine adds to the log.
+   */
   | { readonly _tag: "Warning"; readonly message: string }
+  /**
+   * The run ends as a warning by its script's exit code (2), as `Warning`
+   * does. The engine keeps the code on the block's status (`Done.exitCode`),
+   * whose status line says what it means, and adds nothing to the log, which
+   * holds only what the script printed.
+   */
+  | { readonly _tag: "ExitWarning"; readonly exitCode: number }
   /**
    * What the run found, for its block's view (`TaskBlock.findings`). A
    * later one replaces it. The engine holds the latest until the run ends,
@@ -878,10 +896,7 @@ export const endWithExitCode = (exitCode: number): Stream.Stream<TaskEvent<never
     case 0:
       return Stream.empty
     case WARNING_EXIT_CODE:
-      return Stream.make({
-        _tag: "Warning",
-        message: `The script exited with code ${WARNING_EXIT_CODE}, a warning: its outputs are kept, and the blocks after it can run.`,
-      })
+      return Stream.make({ _tag: "ExitWarning", exitCode: WARNING_EXIT_CODE })
     default:
       return Stream.fail(
         new TaskFailed({ message: `The script exited with code ${exitCode}.`, exitCode }),
@@ -1266,6 +1281,13 @@ export interface TaskBlock<
   readonly class: "task"
   readonly provides: readonly ["run", ...ReadonlyArray<TaskCapability>]
   readonly effects: ReadonlyArray<MachineEffect>
+  /**
+   * The picture the window draws in the task's left column while it hasn't
+   * run; a spinner, a tick, a warning or a cross takes its place once it
+   * has. An alias has its block's. Absent: the task has no such column, as
+   * a block that only writes files has none.
+   */
+  readonly icon?: IconName
   readonly outputs: (p: P) => OutputDecls<K>
   /** As a form block's: read when the runbook opens, before trust. */
   readonly fields?: (p: P, files: RunbookTexts) => Effect.Effect<FormSpec, PropErrors>
@@ -1459,6 +1481,32 @@ export interface CredentialRequest {
   readonly defaultMethod: Option.Option<string>
   /** Field defaults per sign-in method: sso: { startUrl, region }. */
   readonly methodDefaults: { readonly [method: string]: { readonly [field: string]: string } }
+  /**
+   * How the auth view draws each sign-in method, by method name: the
+   * block's words, which the provider's `describe` doesn't give. Never
+   * sent to the provider. Absent, or a method it doesn't name: the
+   * provider's labels alone.
+   */
+  readonly methodLooks?: { readonly [method: string]: MethodLook }
+}
+
+/**
+ * How the auth view draws one sign-in method, as today's sign-in blocks
+ * did. Markdown is the block's own, drawn as a runbook's is.
+ */
+export interface MethodLook {
+  /** Its tab's icon. */
+  readonly icon?: IconName
+  /** Markdown under the tabs, saying what the method does. */
+  readonly description?: string
+  /** The sign-in button's words. Absent: "Authenticate". */
+  readonly submit?: string
+  /** Disclosures under the button: the question each opens on, and its answer, in markdown. */
+  readonly help?: ReadonlyArray<{ readonly question: string; readonly answer: string }>
+  /** By the provider's field name: an example of what to type, and markdown under the field. */
+  readonly fields?: {
+    readonly [field: string]: { readonly placeholder?: string; readonly help?: string }
+  }
 }
 
 export type DetectSource =

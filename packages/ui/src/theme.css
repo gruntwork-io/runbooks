@@ -35,6 +35,7 @@
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
+  --color-help-foreground: var(--help-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
@@ -43,6 +44,7 @@
   --color-success: var(--success);
   --color-success-foreground: var(--success-foreground);
   --color-success-muted: var(--success-muted);
+  --color-success-muted-foreground: var(--success-muted-foreground);
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
   --color-warning-muted: var(--warning-muted);
@@ -83,6 +85,9 @@
   --secondary-foreground: oklch(0.145 0 0);
   --muted: oklch(0.97 0 0);
   --muted-foreground: oklch(0.556 0 0);
+  --help-foreground: oklch(
+    0.5 0 0
+  ); /* A help answer's text on muted: muted-foreground reads at 4.34:1 there */
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
@@ -91,6 +96,9 @@
   --success: oklch(0.627 0.17 150); /* Green (text-green-600) */
   --success-foreground: oklch(0.985 0 0); /* White text */
   --success-muted: oklch(0.97 0.03 150); /* Subtle green surface (bg-green-50) */
+  --success-muted-foreground: oklch(
+    0.48 0.13 150
+  ); /* Green text on success-muted: success reads at 3.05:1 there */
   --warning: oklch(0.69 0.16 70); /* Amber (text-amber-600) */
   --warning-foreground: oklch(0.41 0.11 60); /* Dark amber text (text-amber-800) */
   --warning-muted: oklch(0.96 0.05 90); /* Subtle amber surface (bg-amber-50) */
@@ -130,6 +138,7 @@
   --secondary-foreground: oklch(0.985 0 0);
   --muted: oklch(0.269 0 0);
   --muted-foreground: oklch(0.708 0 0);
+  --help-foreground: oklch(0.708 0 0); /* As muted-foreground, which reads at 5.83:1 on muted */
   --accent: oklch(0.269 0 0);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
@@ -137,6 +146,9 @@
   --success: oklch(0.77 0.16 150); /* Green */
   --success-foreground: oklch(0.205 0 0); /* Dark text */
   --success-muted: oklch(0.27 0.05 150); /* Subtle green surface */
+  --success-muted-foreground: oklch(
+    0.77 0.16 150
+  ); /* As success, which reads at 7.59:1 on success-muted */
   --warning: oklch(0.83 0.15 80); /* Amber */
   --warning-foreground: oklch(0.92 0.09 90); /* Light amber text */
   --warning-muted: oklch(0.3 0.06 70); /* Subtle amber surface */

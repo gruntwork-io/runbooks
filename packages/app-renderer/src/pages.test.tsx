@@ -546,6 +546,7 @@ describe("a runbook's pages", () => {
           viewOf("second", {
             question: {
               subject: "/work/s/infra",
+              subjectLabel: "session/infra",
               heading: "The folder is already there",
               message: "Delete it, or use it as it is.",
               choices: [{ key: "use", label: "Use existing", does: "It uses it as it is." }],

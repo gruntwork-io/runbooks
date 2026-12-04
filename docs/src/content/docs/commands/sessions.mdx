@@ -18,9 +18,9 @@ If Runbooks can't save the session, as when the disk is full or another program 
 
 ## Session names
 
-Every session has a name made of an adjective and a noun, such as `elegant-elephant`. The title bar shows it after the runbook's name, labelled **Session**, along with [how far through the runbook you are](/authoring/blocks/#progress). The window title starts with the session's name too.
+Every session has a name made of an adjective and a noun, such as `elegant-elephant`. The title bar shows it after the runbook's name. In a window at least 1250 pixels wide, the name is labelled **Session**, and a count after it says [how far through the runbook you are](/authoring/blocks/#progress). A narrower window shows neither the label nor the count, only the progress bar along the title bar's bottom edge. The window title starts with the session's name too, then the runbook's, as in `elegant-elephant - Deploy the service - Gruntwork Runbooks`.
 
-A runbook's name is the name of the folder its `runbook.mdx` is in. A remote runbook at the root of its repository is named after the repository. The button before the runbook's name copies the full path of its file, or for a remote runbook the URL you opened it from.
+A runbook's name is the `title` in its [front matter](/authoring/runbook-structure/#front-matter), if it sets one, and otherwise the name of the folder its `runbook.mdx` is in. A remote runbook at the root of its repository, with no title, is named after the repository. Hover over a title to see the folder's name and the runbook's path. A name with an invisible character in it, a line break or a tab shows each one as a mark that names it, such as `U+200B`, so none can hide or reorder what the name says. The button before the runbook's name copies the full path of its file: for a remote runbook, the file in its temporary clone. A window zoomed in until the page is narrower than 768 pixels shows only the session's part of the title bar, and no **Menu**. To reach the **Menu** again, widen the window or choose **View > Actual Size**.
 
 The copy button before the session's name copies it. The folder button after the name copies the path of the session's directory. It is the session's directory for every runbook, including a remote one, whose temporary clone it does not point to. Each button says when it has copied, and if it couldn't, why not.
 
@@ -52,7 +52,7 @@ A notice at the top of the runbook names the session it resumed and says when yo
 The notice also lists what the session couldn't take back, and why:
 
 - The runbook, or a file it names, changed since the session was saved. The blocks whose runbook or files changed start over, and the session waits for you to trust the runbook again.
-- An older version of Runbooks saved a block's run. Its values and sign-in come back, and its run doesn't.
+- An older version of Runbooks saved a block's run. Its values and sign-in come back, and its run doesn't: opening the session drops the run from what it saves.
 - A newer version of Runbooks saved a block, in a form this one can't read. The block starts over.
 - A block's saved state couldn't be decrypted, as when the operating system's credential store changed. The block starts over.
 

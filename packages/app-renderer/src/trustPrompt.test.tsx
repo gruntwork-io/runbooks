@@ -209,6 +209,15 @@ describe("the trust prompt", () => {
     expect(shown).toContain('<button type="button">I trust this runbook</button>')
   })
 
+  it("names each block it lists by its id as the author wrote it", () => {
+    const shown = page([
+      { tag: "Shell", id: "set_up", idAsWritten: "set-up", effects: ["process"] },
+    ])
+    expect(listedIn(shown)).toEqual([
+      "<Shell> set-up may run commands and scripts on this computer.",
+    ])
+  })
+
   it("puts every effect a block may declare in words", () => {
     const shown = page([
       {
