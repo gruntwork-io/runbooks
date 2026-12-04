@@ -27,6 +27,7 @@ import {
   MachineEffect,
   RunbookPath,
   ShowCondition,
+  TaskIcon,
   TaskLabels,
   TaskMessages,
 } from "@runbooks/blocks-core/contract"
@@ -924,7 +925,7 @@ export type FolderView = typeof FolderView.Type
 /**
  * What a block of each class may carry beside what every block does: a
  * page (`DocumentBlock.page`), a place in a task as its own form
- * (`nestedIn`), previews, `finishesSession`, `messages` and labels
+ * (`nestedIn`), previews, `finishesSession`, `messages`, an icon and labels
  * (`BlockView.labels`). A block that carries more is refused.
  */
 function carriedBy(blockClass: BlockClass): {
@@ -933,6 +934,7 @@ function carriedBy(blockClass: BlockClass): {
   readonly previews: boolean
   readonly finishesSession: boolean
   readonly messages: boolean
+  readonly icon: boolean
   readonly labels: boolean
 } {
   const none = {
@@ -941,6 +943,7 @@ function carriedBy(blockClass: BlockClass): {
     previews: false,
     finishesSession: false,
     messages: false,
+    icon: false,
     labels: false,
   }
   switch (blockClass) {
@@ -949,7 +952,14 @@ function carriedBy(blockClass: BlockClass): {
     case "form":
       return { ...none, nested: true }
     case "task":
-      return { ...none, previews: true, finishesSession: true, messages: true, labels: true }
+      return {
+        ...none,
+        previews: true,
+        finishesSession: true,
+        messages: true,
+        icon: true,
+        labels: true,
+      }
     case "credential":
       return none
   }
@@ -1641,6 +1651,13 @@ const placedBlock = {
    * written. Absent: `id` is as written.
    */
   idAsWritten: Schema.optionalKey(Schema.String),
+  /**
+   * For a task whose block names one, for an alias its block's
+   * (`TaskBlock.icon`): the picture its frame draws while it hasn't run, a
+   * misconfigured one's too, as what is wrong is its props, not its block.
+   * Absent for every other block.
+   */
+  icon: Schema.optionalKey(TaskIcon),
   /** Where the block is written in the runbook. */
   span: Span,
   /**
@@ -1668,13 +1685,16 @@ const placedProblem = (block: {
   readonly class: BlockClass
   readonly id?: BlockId
   readonly idAsWritten?: string
+  readonly icon?: TaskIcon
   readonly page?: Page
 }) =>
   block.idAsWritten !== undefined && (block.id === undefined || block.idAsWritten === block.id)
     ? "Expected idAsWritten only beside an id it differs from."
-    : block.page !== undefined && !carriedBy(block.class).page
-      ? "Expected a page to be a display block."
-      : undefined
+    : block.icon !== undefined && !carriedBy(block.class).icon
+      ? "Expected an icon on a task only."
+      : block.page !== undefined && !carriedBy(block.class).page
+        ? "Expected a page to be a display block."
+        : undefined
 
 export const DocumentBlock = Schema.Union([
   Schema.TaggedStruct("Configured", {
@@ -1757,6 +1777,7 @@ export const DocumentBlock = Schema.Union([
         readonly class: BlockClass
         readonly id?: BlockId
         readonly idAsWritten?: string
+        readonly icon?: TaskIcon
         readonly step: boolean
         readonly nestedIn?: number
         readonly props?: Schema.Json

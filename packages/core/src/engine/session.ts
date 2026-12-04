@@ -1096,6 +1096,7 @@ function documentViewOf(
         ...(node.idAsWritten === undefined || node.idAsWritten === node.id
           ? {}
           : { idAsWritten: node.idAsWritten }),
+        ...(block.class === "task" && block.icon !== undefined ? { icon: block.icon } : {}),
         span: node.span,
         ...(title === undefined ? {} : { title }),
         ...(description === undefined ? {} : { description }),
