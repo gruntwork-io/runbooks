@@ -277,16 +277,20 @@ jobs:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ steps.pw-version.outputs.version }}
 
+      # The browser's libraries and Xvfb come from the runner's apt mirror, in
+      # bounded tries (.github/scripts/ci/apt-tries.sh); the browser comes from
+      # Playwright's own download, as the runner user.
+      - name: Install Playwright system deps
+        timeout-minutes: 10
+        run: .github/scripts/ci/apt-tries.sh bunx playwright install-deps chromium
+
       - name: Install Playwright browsers
         if: steps.pw-cache.outputs.cache-hit != 'true'
-        run: bunx playwright install --with-deps chromium
-
-      - name: Install Playwright system deps
-        if: steps.pw-cache.outputs.cache-hit == 'true'
-        run: bunx playwright install-deps chromium
+        run: bunx playwright install chromium
 
       - name: Install Xvfb
-        run: sudo apt-get install -y xvfb
+        timeout-minutes: 10
+        run: .github/scripts/ci/apt-tries.sh apt-get install -y xvfb
 
       - name: Run the rebuilt app's E2E tests
         # Without -noreset, Xvfb resets when its last client leaves and closes
@@ -320,7 +324,8 @@ jobs:
     # to 4 times, 5 minutes a try. electron-builder asks for Electron up to
     # 4 times, 10 minutes a try, again on a 5xx or the CDN's 618, so the job
     # needs no retry of its own as E2E Tests' install.js does. apt has no
-    # time limit of its own.
+    # time limit of its own, so its installs run in bounded tries
+    # (.github/scripts/ci/apt-tries.sh).
     timeout-minutes: 40
     steps:
       - name: Checkout code
@@ -341,14 +346,15 @@ jobs:
           sudo chown root:root out/linux-unpacked/chrome-sandbox
           sudo chmod 4755 out/linux-unpacked/chrome-sandbox
 
-      # The libraries Chromium needs, which Electron needs too.
+      # The libraries Chromium needs, which Electron needs too, in bounded
+      # tries (.github/scripts/ci/apt-tries.sh).
       - name: Install Playwright system deps
         timeout-minutes: 10
-        run: bunx playwright install-deps chromium
+        run: .github/scripts/ci/apt-tries.sh bunx playwright install-deps chromium
 
       - name: Install Xvfb
-        timeout-minutes: 5
-        run: sudo apt-get install -y xvfb
+        timeout-minutes: 10
+        run: .github/scripts/ci/apt-tries.sh apt-get install -y xvfb
 
       - name: Run the specs tagged @packaged against the package
         # As E2E Tests runs them: without -noreset, Xvfb resets when its last
@@ -466,10 +472,11 @@ jobs:
     if: needs.stack-tip.outputs.run == 'true'
     runs-on: ubuntu-latest
     # fetch-boilerplate's curls, Electron's installer and apt have no time
-    # limit, so each of those steps has its own: 10, 10 and 5 minutes. The
-    # job took 78 s in run 46902805737, 49 s of it the toy block's step, so
-    # 30 is those 25 minutes and room for the rest.
-    timeout-minutes: 30
+    # limit, so each of those steps has its own: 10 minutes each, apt's in
+    # three tries of 2 minutes (.github/scripts/ci/apt-tries.sh). The job
+    # took 78 s in run 46902805737, 49 s of it the toy block's step, so 35
+    # is those 30 minutes and room for the rest.
+    timeout-minutes: 35
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -513,8 +520,8 @@ jobs:
           sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
 
       - name: Install Xvfb
-        timeout-minutes: 5
-        run: sudo apt-get install -y xvfb
+        timeout-minutes: 10
+        run: .github/scripts/ci/apt-tries.sh apt-get install -y xvfb
 
       # Each gate runs unless the run was cancelled, even after a step before
       # it failed (a gate, or a setup step only the window needs), so one run
