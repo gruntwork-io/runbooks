@@ -1560,6 +1560,8 @@ describe("a card's syntax colours", () => {
     "",
   ].join("\n")
   const YAML = "# The app's settings\nname: main\nport: 8080\ndebug: false\n"
+  /** The most characters a card colours, as the docs say. */
+  const MAX_CHARS = 32 * 1024
   /** The text of each token of `kind` in a file's card, in order. */
   const tokens = (path: string, kind = "token") =>
     Array.from(
@@ -1588,30 +1590,53 @@ describe("a card's syntax colours", () => {
     const code = screen.getByTestId("code-file-live/terragrunt.hcl").querySelector("code")
     expect(code?.dataset.numbers?.split("\n")).toHaveLength(10)
     expect(code?.textContent).toBe(HCL)
+    // Each element is a token, by its classes, with no style of its own: the
+    // stylesheet colours it. The text between tokens is no element.
+    const shownText = code?.querySelector(".files-text")
+    expect(
+      Array.from(shownText?.querySelectorAll("*") ?? [], (element) => element.className).filter(
+        (name) => !name.startsWith("token "),
+      ),
+    ).toEqual([])
+    expect(shownText?.querySelectorAll("[style]")).toHaveLength(0)
+    expect(
+      Array.from(shownText?.childNodes ?? [], (node) => [node.nodeName, node.textContent]).slice(
+        0,
+        4,
+      ),
+    ).toEqual([
+      ["SPAN", "# The VPC module, pinned"],
+      ["#text", "\n"],
+      ["SPAN", "terraform"],
+      ["#text", " "],
+    ])
   })
 
   it("colours each language runbooks generate, by the file's extension as today's reads it", async () => {
-    const coloured = {
-      "main.tf": 'variable "region" {}\n',
-      "prod.tfvars": 'region = "us-east-1"\n',
-      "state.tfstate": '{"version": 4}\n',
-      "data.json": '{"a": 1}\n',
-      "k8s/deploy.yaml": "replicas: 2\n",
-      "run.sh": 'echo "hi"\n',
-      "NOTES.MD": "# Notes\n",
-      "index.ts": "const a = 1\n",
-      "main.go": "func main() {}\n",
-      "app.py": "def f(): pass\n",
+    // Each file, and a token only its language's grammar gives it.
+    const coloured: Record<string, readonly [string, string, ReadonlyArray<string>]> = {
+      "main.tf": ["terraform {}\n", "keyword", ["terraform"]],
+      "prod.tfvars": ['region = "us-east-1"\n', "property", ["region"]],
+      "state.tfstate": ['{"version": 4}\n', "property", ['"version"']],
+      "data.json": ['{"a": 1}\n', "property", ['"a"']],
+      "k8s/deploy.yaml": ["replicas: 2\n", "key", ["replicas"]],
+      "run.sh": ['echo "hi"\n', "builtin", ["echo"]],
+      // Today's reads `prod.env`'s extension as `.env`; a bare `.env` has none.
+      "prod.env": ['export A="1"\n', "assign-left", ["A"]],
+      "NOTES.MD": ["# Notes\n", "title", ["#", " Notes"]],
+      "index.ts": ["let a: string = 1\n", "builtin", ["string"]],
+      "main.go": ["package main\n", "keyword", ["package"]],
+      "app.py": ["def f(): pass\n", "keyword", ["def", "pass"]],
     }
     await shown({
       generated: {
         folder: FOLDER,
-        files: Object.entries(coloured).map(([path, body]) => text(path, body)),
+        files: Object.entries(coloured).map(([path, [body]]) => text(path, body)),
       },
     })
     await screen.findByTestId("code-file-main.tf")
-    for (const path of Object.keys(coloured))
-      expect([path, tokens(path).length > 0]).toEqual([path, true])
+    for (const [path, [, kind, want]] of Object.entries(coloured))
+      expect([path, tokens(path, kind)]).toEqual([path, [...want]])
   })
 
   it("shows a file in no language it colours as plain text, as one text", async () => {
@@ -1622,6 +1647,10 @@ describe("a card's syntax colours", () => {
       "app.tsx": "const a = <b />\n",
       "page.mdx": "# Page\n",
       ".env": "A=1\n",
+      // The extension is the file name's, not the path's.
+      "config/.env": "A=1\n",
+      "config/.json": '{"a": 1}\n',
+      "dir.json/file": '{"a": 1}\n',
     }
     await shown({
       generated: {
@@ -1636,18 +1665,26 @@ describe("a card's syntax colours", () => {
     }
   })
 
-  it("colours a text of 32 KB, and shows a longer one plain, as the docs say", async () => {
-    const limit = 32 * 1024
+  it("colours a text at its limit, and shows a longer one plain, as the docs say", async () => {
     const of = (length: number) => HCL.repeat(Math.ceil(length / HCL.length)).slice(0, length)
     await shown({
       generated: {
         folder: FOLDER,
-        files: [text("at.tf", of(limit)), text("past.tf", of(limit + 1))],
+        files: [text("at.tf", of(MAX_CHARS)), text("past.tf", of(MAX_CHARS + 1))],
       },
     })
     await screen.findByTestId("code-file-past.tf")
     expect(tokens("at.tf").length).toBeGreaterThan(0)
     expect(tokens("past.tf")).toEqual([])
+  })
+
+  it("counts its limit in characters, as the docs do, not bytes", async () => {
+    const line = "# café, naïve, über\n"
+    const atLimit = line.repeat(Math.ceil(MAX_CHARS / line.length)).slice(0, MAX_CHARS)
+    expect(new TextEncoder().encode(atLimit).length).toBeGreaterThan(MAX_CHARS)
+    await shown({ generated: { folder: FOLDER, files: [text("accents.tf", atLimit)] } })
+    await screen.findByTestId("code-file-accents.tf")
+    expect(tokens("accents.tf", "comment").length).toBeGreaterThan(0)
   })
 
   it("shows the largest file the engine gives as plain text", async () => {
