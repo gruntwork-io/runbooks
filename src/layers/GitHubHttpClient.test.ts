@@ -261,6 +261,56 @@ describe("GitHubHttpClient pull requests", () => {
     ])
   })
 
+  describe("findOpenPullRequest", () => {
+    const lookup = { owner: "o", repo: "r", baseBranch: "main", headBranch: "feat" }
+    const pull = (over: Record<string, unknown> = {}) => ({
+      html_url: "https://github.com/o/r/pull/20",
+      number: 20,
+      state: "open",
+      head: { ref: "feat", repo: { id: 1 } },
+      base: { ref: "main", repo: { id: 1 } },
+      ...over,
+    })
+    const find = () =>
+      Effect.runPromise(
+        withClient(Effect.flatMap(GitHubClient, (c) => c.findOpenPullRequest("ghp_test", lookup))),
+      )
+
+    it("asks for open PRs from owner:branch into the base, and returns the match", async () => {
+      const urls: string[] = []
+      mockFetch((url) => {
+        urls.push(url)
+        return json([pull()])
+      })
+
+      expect(await find()).toEqual({
+        url: "https://github.com/o/r/pull/20",
+        number: 20,
+        branch: "feat",
+      })
+      expect(urls).toEqual([
+        "https://api.github.com/repos/o/r/pulls?head=o%3Afeat&base=main&state=open",
+      ])
+    })
+
+    it("skips a PR from a fork's branch of the same name, and one whose fork was deleted", async () => {
+      mockFetch(() =>
+        json([
+          pull({ head: { ref: "feat", repo: { id: 2 } } }),
+          pull({ head: { ref: "feat", repo: null } }),
+        ]),
+      )
+      expect(await find()).toBeUndefined()
+    })
+
+    it("skips a closed PR, and one into another base", async () => {
+      mockFetch(() =>
+        json([pull({ state: "closed" }), pull({ base: { ref: "develop", repo: { id: 1 } } })]),
+      )
+      expect(await find()).toBeUndefined()
+    })
+  })
+
   it("addLabels POSTs the labels to the PR's issue", async () => {
     const calls: Array<{ url: string; method?: string | undefined; body?: unknown }> = []
     mockFetch((url, init) => {
@@ -495,6 +545,13 @@ describe("GitHubHttpClient host routing", () => {
           c.createPullRequest(
             "t",
             { owner: "o", repo: "r", title: "x", body: "", baseBranch: "main", headBranch: "f" },
+            bad,
+          ),
+        ),
+        runResult((c) =>
+          c.findOpenPullRequest(
+            "t",
+            { owner: "o", repo: "r", baseBranch: "main", headBranch: "f" },
             bad,
           ),
         ),

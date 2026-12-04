@@ -7,9 +7,9 @@ import { GitClient } from "../../services/GitClient.ts"
 import type { GitIdentity } from "../../services/GitClient.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import { GitHubClient } from "../../services/GitHubClient.ts"
-import type { CreatePRParams } from "../../services/GitHubClient.ts"
+import type { CreatePRParams, PullRequestResult } from "../../services/GitHubClient.ts"
 import { GitLabClient } from "../../services/GitLabClient.ts"
-import type { CreateMRParams } from "../../services/GitLabClient.ts"
+import type { CreateMRParams, MergeRequestResult } from "../../services/GitLabClient.ts"
 import { ProcessSpawner } from "../../services/ProcessSpawner.ts"
 import { GitError, GitHubApiError, GitLabApiError } from "../../errors/index.ts"
 import { gitSpawnEnv } from "./env.ts"
@@ -250,10 +250,42 @@ export const commitsAheadOfBase = (repoPath: string, baseBranch: string) =>
  * The provider's "already exists" rejection of a PR/MR (GitHub's 422, GitLab's
  * 409), restated for where runGitSteps has left things: the push to the head
  * branch landed first, so the commits are on the open PR/MR now. The
- * provider's own text follows, since GitLab's names the open MR.
+ * provider's own text follows, since GitLab's names the open MR. Used only
+ * when the open PR/MR can't be found to adopt (see adoptOpenRequest).
  */
 const alreadyOpenMessage = (noun: string, headBranch: string, providerMessage: string) =>
   `A ${noun} for ${headBranch} already exists. The commits were pushed to its branch, so they are part of it now. (${providerMessage})`
+
+/** A PR/MR the create step ended with: one it opened, or one already open from the head branch. */
+export type OpenedRequest<R> = R & {
+  /** True when the head branch already had an open PR/MR, which the push updated. */
+  readonly alreadyOpen: boolean
+}
+
+/**
+ * Recover from the provider's "already exists" rejection: the push has
+ * already put the commits on the open PR/MR, so hand that one back instead of
+ * failing, and the block's outputs still get set. `find` must match only an
+ * open PR/MR whose head is `headBranch` in the same repository and whose base
+ * is the requested one; when it finds none (or fails), `rejection` stands.
+ */
+const adoptOpenRequest = <R extends { url: string; number: number }, E>(
+  noun: string,
+  refSymbol: string,
+  headBranch: string,
+  rejection: E,
+  find: Effect.Effect<R | undefined, unknown>,
+  onProgress?: (line: string) => void,
+) =>
+  Effect.gen(function* () {
+    const open = yield* find.pipe(Effect.orElseSucceed(() => undefined))
+    if (!open) return yield* Effect.fail(rejection)
+    yield* makeReport(onProgress)(
+      `A ${noun} from ${headBranch} is already open (${refSymbol}${open.number}), so the pushed commits updated it instead of opening a new one. Its title, description and labels were left as they are.`,
+    )
+    const adopted: OpenedRequest<R> = { ...open, alreadyOpen: true }
+    return adopted
+  })
 
 /**
  * Why runGitSteps refuses a new head branch name when nothing is staged and
@@ -302,8 +334,8 @@ const makeReport = (onProgress?: (line: string) => void) => (line: string) =>
  *
  * Resuming keys on HEAD alone, and HEAD also stays on the head branch after a
  * PR/MR was opened from it. Running again with that name then pushes to the
- * open PR/MR's branch before the provider rejects the duplicate, which the
- * callers report as such (see alreadyOpenMessage).
+ * open PR/MR's branch before the provider rejects the duplicate, and the
+ * callers then hand back the open PR/MR (see adoptOpenRequest).
  */
 const runGitSteps = (
   token: string,
@@ -412,7 +444,9 @@ const runGitSteps = (
  * Create a pull request by orchestrating: the shared git steps (branch, stage,
  * commit, push), then create the PR via the GitHub API and optionally add
  * labels. Labels are best-effort: once the PR exists, a labeling failure is
- * reported as a progress warning and the PR is still returned.
+ * reported as a progress warning and the PR is still returned. When the head
+ * branch already has an open PR, that PR is returned, unlabeled (see
+ * adoptOpenRequest).
  */
 export const createPullRequest = (
   token: string,
@@ -444,15 +478,24 @@ export const createPullRequest = (
     }
 
     const pr = yield* ghClient.createPullRequest(token, prParams, params.host).pipe(
-      Effect.mapError((e) =>
-        e.status === 422 && /pull request already exists/i.test(e.message)
-          ? new GitHubApiError({
+      Effect.map((opened): OpenedRequest<PullRequestResult> => ({ ...opened, alreadyOpen: false })),
+      Effect.catchIf(
+        (e) => e.status === 422 && /pull request already exists/i.test(e.message),
+        (e) =>
+          adoptOpenRequest(
+            "pull request",
+            "#",
+            params.headBranch,
+            new GitHubApiError({
               status: e.status,
               message: alreadyOpenMessage("pull request", params.headBranch, e.message),
-            })
-          : e,
+            }),
+            ghClient.findOpenPullRequest(token, prParams, params.host),
+            onProgress,
+          ),
       ),
     )
+    if (pr.alreadyOpen) return pr
 
     if (params.labels && params.labels.length > 0) {
       yield* report("Adding labels…")
@@ -512,13 +555,21 @@ export const createMergeRequest = (
     }
 
     return yield* glClient.createMergeRequest(token, mrParams).pipe(
-      Effect.mapError((e) =>
-        e.status === 409
-          ? new GitLabApiError({
+      Effect.map((mr): OpenedRequest<MergeRequestResult> => ({ ...mr, alreadyOpen: false })),
+      Effect.catchIf(
+        (e) => e.status === 409,
+        (e) =>
+          adoptOpenRequest(
+            "merge request",
+            "!",
+            params.headBranch,
+            new GitLabApiError({
               status: e.status,
               message: alreadyOpenMessage("merge request", params.headBranch, e.message),
-            })
-          : e,
+            }),
+            glClient.findOpenMergeRequest(token, mrParams),
+            onProgress,
+          ),
       ),
     )
   })

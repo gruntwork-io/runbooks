@@ -87,7 +87,13 @@ function fail(requestId: string, message: string, code?: string) {
 
 /** Main's answer to a create whose request has `requestId`: the PR it opened. */
 function succeed(requestId: string) {
-  testApi.emit("git:pr-result", { prUrl: PR_URL, prNumber: 42, branchName: "runbook/1", requestId })
+  testApi.emit("git:pr-result", {
+    prUrl: PR_URL,
+    prNumber: 42,
+    branchName: "runbook/1",
+    alreadyOpen: false,
+    requestId,
+  })
   testApi.emit("git:outputs", { outputs: { PR_ID: "42", PR_URL }, requestId })
   testApi.emit("git:status", { status: "success", exitCode: 0, requestId })
   return { url: PR_URL, number: 42 }

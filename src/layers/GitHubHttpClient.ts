@@ -12,6 +12,7 @@ import type {
   GitHubRepo,
   GitHubRef,
   CreatePRParams,
+  FindOpenPRParams,
   PullRequestResult,
 } from "../services/GitHubClient.ts"
 import { GitHubApiError } from "../errors/index.ts"
@@ -411,6 +412,39 @@ const impl: GitHubClientShape = {
           number: data.number,
           branch: data.head.ref,
         }
+      },
+      catch: toGitHubApiError,
+    }),
+
+  findOpenPullRequest: (token: string, params: FindOpenPRParams, host?: string) =>
+    Effect.tryPromise({
+      try: async (): Promise<PullRequestResult | undefined> => {
+        const API_BASE = apiBaseFor(host)
+        const query = new URLSearchParams({
+          head: `${params.owner}:${params.headBranch}`,
+          base: params.baseBranch,
+          state: "open",
+        })
+        const pulls = await githubJson<
+          Array<{
+            html_url: string
+            number: number
+            state: string
+            head: { ref: string; repo: { id: number } | null }
+            base: { ref: string; repo: { id: number } }
+          }>
+        >(`${API_BASE}/repos/${params.owner}/${params.repo}/pulls?${query.toString()}`, { token })
+        // Compared by repo id, not owner/name, so a renamed or transferred repo
+        // (whose old name GitHub redirects) still matches itself. A deleted
+        // fork leaves `head.repo` null.
+        const pr = pulls.find(
+          (p) =>
+            p.state === "open" &&
+            p.head.ref === params.headBranch &&
+            p.base.ref === params.baseBranch &&
+            p.head.repo?.id === p.base.repo.id,
+        )
+        return pr && { url: pr.html_url, number: pr.number, branch: pr.head.ref }
       },
       catch: toGitHubApiError,
     }),

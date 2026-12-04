@@ -27,7 +27,7 @@ const str = (claims: Claims, key: string): string | undefined => {
 
 const tenantOfIssuer = (issuer: string | undefined): string | undefined =>
   issuer
-    ? /^https:\/\/(?:sts\.windows\.net|login\.microsoftonline\.com)\/([0-9a-f-]{36})(?:\/|$)/i
+    ? /^https:\/\/(?:sts\.windows\.net|login\.microsoftonline\.(?:com|us))\/([0-9a-f-]{36})(?:\/|$)/i
         .exec(issuer)?.[1]
         ?.toLowerCase()
     : undefined

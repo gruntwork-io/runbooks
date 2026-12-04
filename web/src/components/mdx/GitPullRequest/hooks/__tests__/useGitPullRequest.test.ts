@@ -85,6 +85,7 @@ function createEmittingApi(cfg: PRProviderConfig) {
         prUrl: pr.url,
         prNumber: pr.number,
         branchName: pr.branch,
+        alreadyOpen: pr.alreadyOpen ?? false,
         ...request,
       })
       emit("git:outputs", { outputs: pr.outputs, ...request })
@@ -120,6 +121,8 @@ interface TestPR {
   number: number
   branch: string
   outputs: Record<string, string>
+  /** The head branch already had it open; see git:pr-result. */
+  alreadyOpen?: boolean
 }
 
 // The hook registers whatever git:outputs carries; the key names are the main
@@ -216,6 +219,26 @@ describe.each([PR_PROVIDERS.github, PR_PROVIDERS.gitlab])("useGitPullRequest ($l
       expect(state().errorMessage).toBeNull()
       expect(outputs()).toEqual(pr.outputs)
       expect(logLines()).toEqual([`Opened ${pr.url}`])
+    })
+
+    it("ends in success with the outputs of a PR/MR that was already open, marked as such", async () => {
+      const { fake, state, outputs, create } = renderPR(cfg)
+      const pr = { ...testPR(20, CREATE_PARAMS.headBranch), alreadyOpen: true }
+
+      const done = create()
+      await act(async () => {
+        fake.createSucceeds(0, pr)
+        await done
+      })
+
+      expect(state().status).toBe("success")
+      expect(state().prResult).toEqual({
+        prUrl: pr.url,
+        prNumber: 20,
+        branchName: pr.branch,
+        alreadyOpen: true,
+      })
+      expect(outputs()).toEqual(pr.outputs)
     })
 
     it("surfaces branch_exists and the conflicting branch from the git:error event", async () => {
@@ -638,6 +661,7 @@ describe.each([PR_PROVIDERS.github, PR_PROVIDERS.gitlab])("useGitPullRequest ($l
           prUrl: pr.url,
           prNumber: pr.number,
           branchName: pr.branch,
+          alreadyOpen: false,
           ...fake.ofCreate(0),
         })
         fake.emit("git:outputs", { outputs: pr.outputs, ...fake.ofCreate(0) })

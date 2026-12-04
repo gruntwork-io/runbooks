@@ -102,6 +102,7 @@ describe.each([PR_PROVIDERS.github, PR_PROVIDERS.gitlab])(
           prUrl: URL_A,
           prNumber: 1,
           branchName: "runbook/a",
+          alreadyOpen: false,
           ...requestA,
         })
         testApi.emit("git:outputs", { outputs: { PR_URL: URL_A }, ...requestA })

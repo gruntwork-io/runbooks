@@ -11,6 +11,7 @@ import type { File } from "@/components/artifacts/code/FileTree"
 import type { ExecState, LogEntry } from "@/hooks/useApiExec"
 import { reviewAll, type FileChange, type ReviewedFiles } from "@/lib/fileReview"
 import { decodeOutputs, encodeOutputs } from "@/lib/outputValues"
+import { PlanSummarySchema } from "@/lib/planSummary"
 import type { TemplateOutputs } from "@/lib/templateUtils"
 import { createAppError } from "@/types/error"
 
@@ -22,6 +23,13 @@ const SavedFormSchema = z.object({
   values: z.record(z.string(), z.unknown()),
   /** Whether the user had submitted the form (Inputs) or generated its files (Template) */
   submitted: z.boolean(),
+  /**
+   * The default each field had when `values` was saved. A field whose value
+   * is still its default was never changed, so it follows the runbook's
+   * default when the form is restored. Absent from forms saved before it was
+   * added: their values are restored as saved.
+   */
+  defaults: z.record(z.string(), z.unknown()).optional(),
 })
 
 export type SavedForm = z.infer<typeof SavedFormSchema>
@@ -35,14 +43,22 @@ export function parseSavedForm(payload: unknown): SavedForm | undefined {
  * The value the saved form has for a variable, or undefined when it has none.
  * A locked variable has none: nobody could change it, so it starts from what
  * the runbook says now, which may not be what it said when the form was saved.
+ * Nor does one whose saved value was its default then: the user never changed
+ * it, so it starts from the runbook's default now.
  */
 export function savedFormValue(
   saved: SavedForm | undefined,
   variable: { name: string; locked?: boolean | undefined },
 ): unknown {
-  return saved !== undefined && !variable.locked && Object.hasOwn(saved.values, variable.name)
-    ? saved.values[variable.name]
-    : undefined
+  if (saved === undefined || variable.locked || !Object.hasOwn(saved.values, variable.name)) {
+    return undefined
+  }
+  const value = saved.values[variable.name]
+  const unchanged =
+    saved.defaults !== undefined &&
+    Object.hasOwn(saved.defaults, variable.name) &&
+    JSON.stringify(saved.defaults[variable.name]) === JSON.stringify(value)
+  return unchanged ? undefined : value
 }
 
 // ---------------------------------------------------------------------------
@@ -119,7 +135,12 @@ const SavedPullRequestSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("none") }),
   z.object({
     status: z.literal("created"),
-    result: z.object({ prUrl: z.string(), prNumber: z.number(), branchName: z.string() }),
+    result: z.object({
+      prUrl: z.string(),
+      prNumber: z.number(),
+      branchName: z.string(),
+      alreadyOpen: z.boolean().optional(),
+    }),
     /** What the main process registered as the block's outputs for it */
     outputs: z.record(z.string(), z.string()),
   }),
@@ -326,6 +347,10 @@ const MAX_SAVED_LOG_CHARS = 64 * 1024
 // This leaves room for the log, whose JSON can be several times its text.
 const MAX_SAVED_OUTPUTS_CHARS = 512 * 1024
 
+// The most JSON a run's plan summary may be for its event to keep it, within
+// the same limit. A plan too large to keep is only in the run's log.
+const MAX_SAVED_PLAN_CHARS = 128 * 1024
+
 const SavedRunSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("running") }),
   z.object({
@@ -341,6 +366,8 @@ const SavedRunSchema = z.discriminatedUnion("status", [
       .nullable(),
     /** Whether the run had outputs that were too large to keep */
     outputsOmitted: z.boolean(),
+    /** What the run's plans will change. Absent from runs saved before plans were, and when too large. */
+    plan: PlanSummarySchema.optional(),
     error: z.object({ message: z.string(), details: z.string() }).nullable(),
   }),
 ])
@@ -368,6 +395,9 @@ export function runEnded(state: ExecState): SavedRun {
     logFile: state.logFilePath,
     outputs: outputsOmitted ? null : outputs,
     outputsOmitted,
+    ...(state.plan && JSON.stringify(state.plan).length <= MAX_SAVED_PLAN_CHARS
+      ? { plan: state.plan }
+      : {}),
     error: state.error,
   }
 }
@@ -388,6 +418,7 @@ export function restoreRun(payload: unknown): ExecState | undefined {
     exitCode: null,
     error: null,
     outputs: null,
+    plan: null,
     logFilePath: null,
   }
 
@@ -421,6 +452,7 @@ export function restoreRun(payload: unknown): ExecState | undefined {
     logs: [...omitted, ...run.logs],
     logFilePath: run.logFile,
     outputs: run.outputs === null ? null : decodeOutputs(run.outputs),
+    plan: run.plan ?? null,
     // Blocks that read the outputs wait for them, so say why they are missing.
     error:
       run.error ??

@@ -27,6 +27,7 @@ import type {
 } from "../../src/types.ts"
 export type { ExecRequest, ScriptFileChange, Section, SessionMetadata }
 import type { EncodedOutputValues } from "../../src/domain/exec/outputValues.ts"
+import type { PlanSummary } from "../../src/domain/exec/planSummary.ts"
 import type { SavedBlockState, SessionEventKind } from "../../src/domain/session/history.ts"
 import type { ListedSession } from "../../src/domain/session/store.ts"
 import type { CustomCaStatus } from "../../src/domain/tls/customCa.ts"
@@ -41,7 +42,9 @@ export type { AgentRequestEvent, AgentResponse, AgentServerStatus }
 import type { AzurePrincipal } from "../../src/domain/azure/claims.ts"
 import type { AzureSubscription, AzureTenant, RequiredRole } from "../../src/domain/azure/auth.ts"
 import type { AzureAuthType } from "../../src/domain/azure/env.ts"
+import type { AzureCloud } from "../../src/domain/azure/cloud.ts"
 export type {
+  AzureCloud as AzureCloudIpc,
   AzurePrincipal as AzurePrincipalIpc,
   AzureSubscription as AzureSubscriptionIpc,
   AzureTenant as AzureTenantIpc,
@@ -235,11 +238,16 @@ export interface IpcChannelMap {
     params: ExecRequest
     /**
      * A run that finished has a status and its outputs, encoded since a
-     * sensitive output's `Redacted` can't cross IPC (see encodeOutputs). A run
-     * stopped before it finished has neither.
+     * sensitive output's `Redacted` can't cross IPC (see encodeOutputs), and
+     * the summary of the plans it wrote to RUNBOOK_PLAN_DIR, if any. A run
+     * stopped before it finished has none of them.
      */
     result:
-      | { status: { status: string; exitCode: number }; outputs: EncodedOutputValues }
+      | {
+          status: { status: string; exitCode: number }
+          outputs: EncodedOutputValues
+          plan?: PlanSummary
+        }
       | { status: null; cancelled?: boolean }
   }
   // `executionId` targets a specific run; when omitted, the most-recent active
@@ -690,7 +698,7 @@ export interface IpcChannelMap {
   }
 
   "azure:detect": {
-    params: { prefix?: string; sources: AzureDetectionSourceIpc[] }
+    params: { prefix?: string; sources: AzureDetectionSourceIpc[]; cloud?: AzureCloud }
     result: {
       found: boolean
       source?: AzureDetectionSourceIpc
@@ -708,11 +716,12 @@ export interface IpcChannelMap {
       blockId: string
       source: AzureDetectionSourceIpc
       prefix?: string
+      cloud?: AzureCloud
     }
     result: AzureSignInResultIpc
   }
   "azure:login-start": {
-    params: { blockId: string; deviceCode: boolean; tenantId?: string }
+    params: { blockId: string; deviceCode: boolean; tenantId?: string; cloud?: AzureCloud }
     result: { flowId?: string; error?: string; cliMissing?: boolean }
   }
   "azure:login-poll": {
@@ -729,6 +738,7 @@ export interface IpcChannelMap {
       tenantId: string
       clientSecret?: string
       certificatePath?: string
+      cloud?: AzureCloud
     }
     result: AzureSignInResultIpc
   }
@@ -1213,7 +1223,14 @@ export interface IpcEventMap {
   // that sent it, since several PR/MR blocks can be running at once.
   "git:log": { requestId: string; line: string; timestamp: string; replace?: boolean }
   "git:status": { requestId: string; status: string; exitCode: number }
-  "git:pr-result": { requestId: string; prUrl: string; prNumber: number; branchName: string }
+  "git:pr-result": {
+    requestId: string
+    prUrl: string
+    prNumber: number
+    branchName: string
+    /** The head branch already had this PR/MR open, and the push updated it. */
+    alreadyOpen: boolean
+  }
   "git:outputs": { requestId: string; outputs: Record<string, string> }
   "git:error": { requestId: string; message?: string; code?: string; branchName?: string }
   "file:open-runbook": { path: string; remoteSource?: string }
@@ -1384,6 +1401,8 @@ export type GitLabCliRefreshResult =
       expiresAt?: string | undefined
     }
   | { outcome: "unreachable"; host: string; errorKind: VcsErrorKind; error?: string | undefined }
+  // glab reports a sign-in but gave no working token; main left the session credential as it was.
+  | { outcome: "transient"; host: string; error: string }
   | { outcome: "failed"; host: string; error: string }
 
 /** Tri-state metadata carried by detection/validation results. */

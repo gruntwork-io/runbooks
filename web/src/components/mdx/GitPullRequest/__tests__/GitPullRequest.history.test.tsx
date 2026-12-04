@@ -90,11 +90,13 @@ vi.mock("../components/PRResult", () => ({
     result,
     onCreateAnother,
   }: {
-    result: { prUrl: string }
+    result: { prUrl: string; alreadyOpen?: boolean }
     onCreateAnother: () => void
   }) => (
     <div>
-      <div>Opened {result.prUrl}</div>
+      <div>
+        {result.alreadyOpen ? "Updated" : "Opened"} {result.prUrl}
+      </div>
       <button type="button" onClick={onCreateAnother}>
         Create another
       </button>
@@ -158,7 +160,7 @@ function renderBlock(
 ) {
   testApi = makeTestApi({
     "git:pull-request": ({ requestId }) => {
-      testApi.emit("git:pr-result", { ...RESULT, requestId })
+      testApi.emit("git:pr-result", { ...RESULT, alreadyOpen: false, requestId })
       if (!withholdOutputs) testApi.emit("git:outputs", { outputs: OUTPUTS, requestId })
       testApi.emit("git:status", { status: "success", exitCode: 0, requestId })
       return { url: PR_URL, number: 42 }
@@ -219,6 +221,14 @@ describe("GitPullRequest in a session", () => {
     await settle()
     expect(recorded("pull-request")).toEqual([])
     expect(recorded("inputs")).toEqual([])
+  })
+
+  it("starts on a request that was already open from the branch, still marked as such", async () => {
+    const adopted = { ...CREATED, result: { ...RESULT, alreadyOpen: true } }
+    renderBlock([{ blockId: "pr", kind: "pull-request", payload: adopted }])
+
+    expect(await screen.findByText(`Updated ${PR_URL}`)).toBeInTheDocument()
+    await waitFor(() => expect(runbook?.blockOutputs.pr?.values).toEqual(OUTPUTS))
   })
 
   it("counts as a step of the runbook, done while it shows the request it opened", async () => {

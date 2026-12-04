@@ -81,6 +81,13 @@ export interface CreatePRParams {
   readonly headBranch: string
 }
 
+export interface FindOpenPRParams {
+  readonly owner: string
+  readonly repo: string
+  readonly baseBranch: string
+  readonly headBranch: string
+}
+
 export interface PullRequestResult {
   readonly url: string
   readonly number: number
@@ -147,6 +154,16 @@ export interface GitHubClientShape {
     params: CreatePRParams,
     host?: string,
   ) => Effect.Effect<PullRequestResult, GitHubApiError>
+  /**
+   * The open PR from `headBranch` into `baseBranch` of owner/repo, or
+   * undefined when there is none. A PR from a fork's branch of the same name
+   * does not count: its head is in another repository.
+   */
+  readonly findOpenPullRequest: (
+    token: string,
+    params: FindOpenPRParams,
+    host?: string,
+  ) => Effect.Effect<PullRequestResult | undefined, GitHubApiError>
   readonly addLabels: (
     token: string,
     owner: string,

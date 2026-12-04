@@ -38,6 +38,7 @@ import {
   orderLogChannelLines,
   tagLogLine,
 } from "../../src/domain/exec/logChannels.ts"
+import { PLAN_DIR_ENV_VAR } from "../../src/domain/exec/planSummary.ts"
 import { extractToolList, parsePrerequisitesSpec } from "../../src/domain/prerequisites/spec.ts"
 import {
   LOOKUP_TIMEOUT_MS,
@@ -105,6 +106,7 @@ import {
 } from "./validation.ts"
 import { AUTH_BLOCK_TYPES, PR_BLOCK_TYPES } from "./blockTypes.ts"
 import { AZURE_AUTH_ENV_VARS } from "../../src/domain/exec/authEnv.ts"
+import { AZURE_CLOUDS, isAzureCloud } from "../../src/domain/azure/cloud.ts"
 import { unknownBlocksError } from "../../src/runbooks-version.ts"
 import type { ParsedComponent } from "../../src/domain/registry/executable.ts"
 import { errorMessage } from "../../src/errors/message.ts"
@@ -1417,6 +1419,8 @@ export class TestExecutor {
     )
     fs.writeFileSync(outputFile, "")
     const filesDir = fs.mkdtempSync(path.join(os.tmpdir(), "runbook-files-"))
+    // Where the script writes plans as JSON, as in the app
+    const planDir = fs.mkdtempSync(path.join(os.tmpdir(), "runbook-plans-"))
     // The log files, as in the app: RUNBOOK_LOG, which the log_* helpers
     // append to, and one per level (RUNBOOK_INFO_LOG etc.)
     const logChannelDir = fs.mkdtempSync(path.join(os.tmpdir(), "runbook-log-channels-"))
@@ -1458,6 +1462,7 @@ export class TestExecutor {
       const env = this.sessionEnvWithTestEnv()
       env["RUNBOOK_OUTPUT"] = outputFile
       env["GENERATED_FILES"] = filesDir
+      env[PLAN_DIR_ENV_VAR] = planDir
       if (this.activeWorkTreePath) env["REPO_FILES"] = this.activeWorkTreePath
       env["RUNBOOK_SOURCE_FILES"] = path.resolve(path.dirname(this.runbookPath))
       for (const { envVar, path: logFile } of [scriptLog, ...levelLogs]) env[envVar] = logFile
@@ -1573,6 +1578,7 @@ export class TestExecutor {
       for (const dir of [
         path.dirname(outputFile),
         filesDir,
+        planDir,
         logChannelDir,
         envDir,
         pwdDir,
@@ -2283,6 +2289,15 @@ export class TestExecutor {
     const prefix = step.env_prefix ?? ""
     const creds: Record<string, string> = {}
 
+    const cloud = stringProp(block.props, "cloud")
+    if (cloud && !isAzureCloud(cloud)) {
+      result.passed = this.matchesExpectedStatus(step.expect, "fail")
+      result.actualStatus = "fail"
+      result.error = `cloud must be one of ${AZURE_CLOUDS.join(", ")}`
+      result.duration = Date.now() - start
+      return result
+    }
+
     const sp =
       this.findAzureServicePrincipal(prefix) ?? (prefix ? this.findAzureServicePrincipal("") : null)
     const cliDir = sp ? null : this.resolveAzureCliDir()
@@ -2336,6 +2351,7 @@ export class TestExecutor {
       creds["ARM_SUBSCRIPTION_ID"] = subscriptionId
       creds["AZURE_SUBSCRIPTION_ID"] = subscriptionId
     }
+    if (cloud) creds["ARM_ENVIRONMENT"] = cloud
 
     this.authBlockCredentials.set(block.id, creds)
 

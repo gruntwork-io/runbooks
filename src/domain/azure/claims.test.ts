@@ -48,6 +48,17 @@ describe("principalFromClaims", () => {
     ).toBe("user")
   })
 
+  it("reads the home tenant from an Azure Government idp", () => {
+    expect(
+      principalFromClaims({
+        oid: "guest-oid",
+        tid: GUEST_TENANT,
+        upn: "a@b.com",
+        idp: `https://login.microsoftonline.us/${HOME}/`,
+      }),
+    ).toMatchObject({ type: "guest", homeTenantId: HOME })
+  })
+
   it("reads a B2B guest from its idp, with its home tenant", () => {
     expect(
       principalFromClaims({
