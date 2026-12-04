@@ -2405,7 +2405,8 @@ describe("Engine values", () => {
         })
       }),
     )
-  })
+    // Parsing 60,000 quotes takes about 1.5 s here and over 5 s on a busy CI runner.
+  }, 30_000)
 
   it("marks a value reviewed once an agent sets or confirms it, and logs each change once", async () => {
     await withEngine(

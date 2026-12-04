@@ -121,7 +121,8 @@ describe("markdownTree", () => {
     expect(markdownTree(quoted(MAX_NESTING - 1))).toBeUndefined()
     // Past where a walk that takes a stack frame a level runs out of stack, in every runtime.
     expect(markdownTree(quoted(60_000))).toBeUndefined()
-  })
+    // Parsing 60,000 quotes takes 1 to 2 s here, and can pass 5 s on a busy CI runner.
+  }, 30_000)
 
   it("throws an error that isn't nesting, such as running out of stack, where too deep is undefined", async () => {
     // markdown.ts loaded anew (no other import names this query), so the
