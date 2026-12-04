@@ -785,7 +785,8 @@ export const ExistingFolder = Schema.Struct({
    * folder is always in (`labelInside`): `infra-live`. A window shows it
    * as today's did, `session/infra-live`, the whole `path` on hover.
    * Absent where the path's text can't give one, as a `\` in a folder's
-   * name on macOS or Linux: a window then shows the whole `path`.
+   * name on macOS or Linux, and for the working folder itself: a window
+   * then shows the whole `path`.
    */
   inWorkingFolder: Schema.optionalKey(Schema.String),
   /**
