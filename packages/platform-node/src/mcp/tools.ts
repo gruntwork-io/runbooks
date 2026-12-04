@@ -143,7 +143,7 @@ function callOf(client: EngineClient, rpc: Schemas, tag: AgentCommand) {
   // Each method of the client is the command of its name, as RpcClient makes them.
   const send = client[tag] as (payload: unknown) => Effect.Effect<unknown, unknown>
   const noPayload = rpc.payloadSchema.ast._tag === "Void"
-  const given = AGENT_RESULTS[tag]
+  const project = AGENT_RESULTS[tag]?.project ?? ((success: unknown) => success)
   const encodeSuccess = Schema.encodeUnknownEffect(Schema.toCodecJson(resultSchemaOf(tag, rpc)))
   const encodeError = Schema.encodeUnknownEffect(Schema.toCodecJson(rpc.errorSchema))
   const isTypedError = Schema.is(rpc.errorSchema)
@@ -152,9 +152,8 @@ function callOf(client: EngineClient, rpc: Schemas, tag: AgentCommand) {
       Effect.exit(send(noPayload ? undefined : args)).pipe(
         Effect.flatMap((exit) => {
           if (Exit.isSuccess(exit))
-            return Effect.map(
-              encodeSuccess(given === undefined ? exit.value : given.project(exit.value)),
-              (result) => answer({ result }, false),
+            return Effect.map(encodeSuccess(project(exit.value)), (result) =>
+              answer({ result }, false),
             )
           const error = Cause.findErrorOption(exit.cause)
           if (error._tag === "Some" && isTypedError(error.value))
