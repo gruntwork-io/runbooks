@@ -552,6 +552,7 @@ describe("git-outside-owner", () => {
         'export const g = () => Bun.spawn(["env", "GIT_DIR=/x", "node", "x.js"])',
         'export const h = (say: any) => say("git status failed")',
         "export const i = (say: any) => say`git status failed`",
+        "export const j = (suffix: string) => $`git${suffix} version`",
       ].join("\n"),
     })
     expect(brief(found)).toEqual([])

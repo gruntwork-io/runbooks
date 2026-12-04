@@ -169,6 +169,8 @@ interface Node {
   readonly elements?: ReadonlyArray<Node | null>
   readonly expressions?: ReadonlyArray<Node>
   readonly quasis?: ReadonlyArray<Node>
+  readonly tag?: Node
+  readonly quasi?: Node
 }
 
 interface Context {
@@ -508,19 +510,81 @@ const GIT_OWNER = "packages/core/src/domain/git/gitCliClient.ts"
 /** git as a command: its name, or a path ending in it, `.exe` or not. */
 const GIT_COMMAND = /(?:^|[\\/])git(?:\.exe)?$/i
 
+/** env as a command: its name, or a path ending in it. */
+const ENV_COMMAND = /(?:^|[\\/])env$/
+/** A word env passes over before its command: an option, or a NAME=value setting. */
+const ENV_WORD = /^(?:-|[A-Za-z_]\w*=)/
+
+/** The text a template's piece stands for. */
+const quasiText = (quasi: Node | undefined): string | undefined => {
+  const value = quasi?.value as
+    | { readonly cooked?: string | null; readonly raw: string }
+    | undefined
+  return value === undefined ? undefined : (value.cooked ?? value.raw)
+}
+
 /** The string `node` is, a plain string or a template with nothing in it, or undefined. */
 function plainText(node: Node | undefined): string | undefined {
   if (node === undefined) return undefined
   if (node.type === "Literal") return typeof node.value === "string" ? node.value : undefined
-  if (node.type === "TemplateLiteral" && node.expressions?.length === 0) {
-    const [quasi] = node.quasis ?? []
-    const value = quasi?.value as
-      | { readonly cooked?: string | null; readonly raw: string }
-      | undefined
-    return value === undefined ? undefined : (value.cooked ?? value.raw)
-  }
+  if (node.type === "TemplateLiteral" && node.expressions?.length === 0)
+    return quasiText(node.quasis?.[0])
   return undefined
 }
+
+/** The command of `words`, a command and its arguments, past env and the words it passes over. */
+function commandOf(words: ReadonlyArray<string | undefined>): string | undefined {
+  const [first, ...rest] = words
+  if (first === undefined || !ENV_COMMAND.test(first)) return first
+  return rest.find((word) => word === undefined || !ENV_WORD.test(word))
+}
+
+/** The command a call starts with its arguments: a command and an array, or one array. */
+function commandOfCall(args: ReadonlyArray<Node>): string | undefined {
+  const [first, second] = args
+  const words = (array: Node | undefined) =>
+    array?.type === "ArrayExpression"
+      ? (array.elements ?? []).map((element) => plainText(element ?? undefined))
+      : []
+  return commandOf(
+    first?.type === "ArrayExpression" ? words(first) : [plainText(first), ...words(second)],
+  )
+}
+
+/**
+ * The command of the shell command line `node` is, a string or a template:
+ * its words up to the first `${}`, where a word that runs into one is
+ * unknown.
+ */
+function commandOfLine(node: Node | undefined): string | undefined {
+  if (node === undefined) return undefined
+  const template = node.type === "TemplateLiteral"
+  const text = template ? quasiText(node.quasis?.[0]) : plainText(node)
+  if (text === undefined) return undefined
+  const words = text.trim() === "" ? [] : text.trim().split(/\s+/)
+  // A last word that a `${}` follows at once is unknown.
+  const open = template && (node.expressions?.length ?? 0) > 0 && !/\s$/.test(text)
+  return commandOf(open ? [...words.slice(0, -1), undefined] : words)
+}
+
+/** The name `node` calls, a function or a method, or undefined. */
+const calleeName = (node: Node | undefined): string | undefined =>
+  node?.type === "Identifier"
+    ? node.name
+    : node?.type === "MemberExpression" && node.computed !== true
+      ? node.property?.name
+      : undefined
+
+/** Node's functions that run a shell command line. */
+const SHELL_LINE_CALLS: ReadonlySet<string> = new Set(["exec", "execSync"])
+
+/** Whether `tag` is Bun's shell: `$` or `Bun.$`. */
+const isBunShell = (tag: Node | undefined): boolean =>
+  (tag?.type === "Identifier" && tag.name === "$") ||
+  (tag?.type === "MemberExpression" &&
+    tag.object?.type === "Identifier" &&
+    tag.object.name === "Bun" &&
+    calleeName(tag) === "$")
 
 const gitOutsideOwner = {
   meta: {
@@ -535,16 +599,20 @@ const gitOutsideOwner = {
   create(context: Context) {
     const { file } = fileOf(context)
     if (packageOf(file) === undefined || isTest(file) || file === GIT_OWNER) return {}
+    const report = (node: Node, command: string | undefined) => {
+      if (command !== undefined && GIT_COMMAND.test(command))
+        context.report({ node, messageId: "started", data: { command, owner: GIT_OWNER } })
+    }
     return {
       CallExpression: (node: Node) => {
-        const [first] = node.arguments ?? []
-        const command =
-          first?.type === "ArrayExpression"
-            ? plainText(first.elements?.[0] ?? undefined)
-            : plainText(first)
-        if (command !== undefined && GIT_COMMAND.test(command)) {
-          context.report({ node, messageId: "started", data: { command, owner: GIT_OWNER } })
-        }
+        const args = node.arguments ?? []
+        const line = SHELL_LINE_CALLS.has(calleeName(node.callee) ?? "")
+          ? commandOfLine(args[0])
+          : undefined
+        report(node, line ?? commandOfCall(args))
+      },
+      TaggedTemplateExpression: (node: Node) => {
+        if (isBunShell(node.tag)) report(node, commandOfLine(node.quasi))
       },
     }
   },
