@@ -50,6 +50,16 @@ describe("the welcome screen", () => {
     ])
   })
 
+  it("says, in a card after Install command line tool, that a runbook dropped onto the window opens", () => {
+    const region = welcome()
+    const card = within(region).getByText("Drag & drop").closest(".welcome-way")
+    if (card === null) throw new Error("Drag & drop is in no card.")
+    expect(card.textContent).toBe("Drag & dropDrop a runbook file or directory onto this window")
+    expect(card.tagName).not.toBe("BUTTON")
+    const install = within(region).getByRole("button", { name: /^Install command line tool/ })
+    expect(install.compareDocumentPosition(card)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  })
+
   it("says the app's version under the ways", () => {
     const region = welcome()
     const version = within(region).getByText("Runbooks v0.34.0")
