@@ -16,10 +16,7 @@
  * whatever a script holds, and nothing past it is drawn raw.
  */
 import type { ReactNode } from "react"
-import { codePointName, INVISIBLE_CHARACTER } from "@runbooks/core/protocol"
-
-/** The marks one text draws, at most: past them the text stops, saying so. */
-export const MAX_MARKS = 1_000
+import { codePointName, INVISIBLE_CHARACTER, MAX_MARKS } from "@runbooks/core/protocol"
 
 const COUNT = new Intl.NumberFormat("en-US")
 

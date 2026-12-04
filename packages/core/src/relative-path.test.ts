@@ -123,6 +123,15 @@ describe("labelInside", () => {
       expect([root, path, labelInside(root, path)]).toEqual([root, path, undefined])
   })
 
+  it("decides whether a root uses / from the root alone: under a Windows root that ends in \\, a path that uses / has a label", () => {
+    // Windows takes / as a separator too. Read from the path, its / would make the root's \ part of a name, and the path's \ too.
+    for (const [root, path, rest] of [
+      ["C:\\work\\", "C:\\work/infra", "infra"],
+      ["C:\\work\\", "C:\\work\\envs/dev", "envs/dev"],
+    ] as const)
+      expect([root, path, labelInside(root, path)]).toEqual([root, path, rest])
+  })
+
   it("gives nothing for a path outside its root: a sibling whose name starts with the root's, one as long as the root, or one that differs only in case", () => {
     for (const [root, path] of [
       ["/work", "/workshop/x"],

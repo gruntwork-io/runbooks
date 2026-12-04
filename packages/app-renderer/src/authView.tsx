@@ -266,7 +266,7 @@ function FoundIn({
  * AzureAuth's and GitAuth's sign-in), with the text colour that reads on it
  * at 4.5:1 light and dark, where today's white reads at 2.68:1 in dark
  * (theme.test.ts). Its fill stays on hover, where today's lightens, which
- * would read at 4.05:1 in light; a deeper shadow says it is under the pointer.
+ * would read at 4.14:1 in light; a deeper shadow says it is under the pointer.
  */
 const FILLED = "bg-info text-info-foreground hover:bg-info hover:shadow-md"
 

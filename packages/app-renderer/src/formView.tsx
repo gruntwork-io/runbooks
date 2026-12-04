@@ -56,12 +56,15 @@ import {
   type BlockView,
   type FieldView,
   fieldLabel,
+  markedInvisible,
+  markedOneLine,
   type SetValuesResult,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import { holdsEnteredPart, holdsLinkedDefault, TemplateValue } from "./templateValue.tsx"
 import { ICONS } from "./icons.ts"
 import { Markdown } from "./markdown.tsx"
+import { ScriptText } from "./scriptText.tsx"
 
 /** A form value: what a field holds, and what `SetValues` takes. */
 export type FieldValue = NonNullable<FieldView["default"]>
@@ -492,10 +495,10 @@ function FormSection({
         {folds ? (
           <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
             {open ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
-            {name}
+            <ScriptText text={name} oneLine />
           </button>
         ) : (
-          name
+          <ScriptText text={name} oneLine />
         )}
         {folds && !open && erred ? (
           <span className="form-section-error"> A field in it has an error.</span>
@@ -581,6 +584,8 @@ function FormField({
 }) {
   const id = useId()
   const labelId = `${id}-label`
+  // As a name or a tooltip says the label: no mark can be drawn there.
+  const named = markedOneLine(fieldLabel(field.name))
   // Focus moving within the field, as from its box to its Reset, doesn't leave it.
   const leave = (event: FocusEvent<HTMLDivElement>) => {
     if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)))
@@ -588,7 +593,7 @@ function FormField({
   }
   const label = (
     <label htmlFor={id} id={labelId} className="form-label">
-      {fieldLabel(field.name)}
+      <ScriptText text={fieldLabel(field.name)} oneLine />
       {field.required && !isReadOnly(field) ? <span className="form-required">*</span> : null}
       {field.readOnly === undefined ? null : (
         <>
@@ -614,7 +619,7 @@ function FormField({
       <button
         type="button"
         className="form-reset"
-        aria-label={`Reset ${fieldLabel(field.name)} to its default`}
+        aria-label={`Reset ${named} to its default`}
         onClick={onReset}
       >
         <RotateCcw aria-hidden="true" />
@@ -631,7 +636,7 @@ function FormField({
     )
   const tip =
     description === null || field.descriptionAsTip !== true ? null : (
-      <FieldTip label={fieldLabel(field.name)}>{description}</FieldTip>
+      <FieldTip label={named}>{description}</FieldTip>
     )
   // Today's tabs stand alone: no label, Reset or help over them; the tab list is named for the field.
   if (field.type === "enum" && field.tabs !== undefined && !field.sensitive)
@@ -767,7 +772,10 @@ function Control(props: ControlProps) {
         <textarea
           id={id}
           value={textOf(value)}
-          placeholder={field.placeholder}
+          // A box of several lines keeps its placeholder's line breaks, as it keeps its value's.
+          placeholder={
+            field.placeholder === undefined ? undefined : markedInvisible(field.placeholder)
+          }
           rows={6}
           disabled={disabled}
           aria-invalid={invalid}
@@ -779,7 +787,9 @@ function Control(props: ControlProps) {
           type="text"
           id={id}
           value={textOf(value)}
-          placeholder={field.placeholder}
+          placeholder={
+            field.placeholder === undefined ? undefined : markedOneLine(field.placeholder)
+          }
           disabled={disabled}
           aria-invalid={invalid}
           onChange={(event) => typed(event.target.value)}
@@ -962,12 +972,12 @@ function EnumControl({ id, field, value, onChange }: ControlProps<ViewOf<"enum">
       ) : null}
       {current !== "" && !options.includes(current) ? (
         <option value={current} disabled>
-          {current}
+          {markedOneLine(current)}
         </option>
       ) : null}
       {options.map((option) => (
         <option key={option} value={option}>
-          {field.optionLabels?.[option] ?? option}
+          {markedOneLine(field.optionLabels?.[option] ?? option)}
         </option>
       ))}
     </select>
@@ -993,7 +1003,7 @@ function TabsControl({
     <div
       id={id}
       role="tablist"
-      aria-label={tabs.label ?? fieldLabel(field.name)}
+      aria-label={markedOneLine(tabs.label ?? fieldLabel(field.name))}
       className="form-tabs"
     >
       {(field.options ?? []).map((option) => {
@@ -1009,7 +1019,7 @@ function TabsControl({
             onClick={() => onChange(option)}
           >
             {Icon === undefined ? null : <Icon aria-hidden="true" />}
-            {field.optionLabels?.[option] ?? option}
+            <ScriptText text={field.optionLabels?.[option] ?? option} oneLine />
           </button>
         )
       })}
@@ -1051,7 +1061,7 @@ function ChoicesControl({
       ...options.filter((each) => (each === option) !== chosen.includes(each)),
       ...unlisted,
     ])
-  const name = fieldLabel(field.name)
+  const name = markedOneLine(fieldLabel(field.name))
   return (
     <div className="form-choices" role="group" aria-labelledby={labelId}>
       {isReadOnly(field) ? null : (
@@ -1094,7 +1104,7 @@ function ChoicesControl({
                       <span className="form-choices-mark" aria-hidden="true">
                         {chosen.includes(option) ? "✓" : ""}
                       </span>
-                      {labelOf(option)}
+                      <ScriptText text={labelOf(option)} oneLine />
                     </CommandItem>
                   ))}
                 </CommandList>
@@ -1153,9 +1163,15 @@ function EntryList({
       <ul className={chips ? "form-entry-list form-chips" : "form-entry-list"}>
         {entries.map(({ name, shown }, index) => (
           <li key={index}>
-            <span>{shown}</span>
+            <span>
+              <ScriptText text={shown} oneLine />
+            </span>
             {readOnly ? null : chips ? (
-              <button type="button" aria-label={`Remove ${name}`} onClick={() => onRemove(index)}>
+              <button
+                type="button"
+                aria-label={`Remove ${markedOneLine(name)}`}
+                onClick={() => onRemove(index)}
+              >
                 <X aria-hidden="true" />
               </button>
             ) : (
@@ -1164,7 +1180,7 @@ function EntryList({
                 variant="ghost"
                 size="icon"
                 className={REMOVE}
-                aria-label={`Remove ${name}`}
+                aria-label={`Remove ${markedOneLine(name)}`}
                 onClick={() => onRemove(index)}
               >
                 <X aria-hidden="true" />
@@ -1304,7 +1320,8 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<Vi
         <fieldset className="form-entry-new">
           <legend>New Entry</legend>
           <label htmlFor={`${id}-key`}>
-            {field.schemaInstanceLabel ?? "Entry name"} <span className="form-required">*</span>
+            <ScriptText text={field.schemaInstanceLabel ?? "Entry name"} oneLine />{" "}
+            <span className="form-required">*</span>
           </label>
           <input
             type="text"
@@ -1318,7 +1335,10 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<Vi
               setAdding({ ...adding, values: { ...adding.values, [name]: text } })
             return (
               <div key={name} className="form-entry-field">
-                <label htmlFor={`${id}-${name}`}>{`${name} (${type})`}</label>
+                <label htmlFor={`${id}-${name}`}>
+                  <ScriptText text={name} oneLine />
+                  {` (${type})`}
+                </label>
                 {type === "bool" ? (
                   <select
                     id={`${id}-${name}`}

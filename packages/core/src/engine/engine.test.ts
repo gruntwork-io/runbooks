@@ -2873,6 +2873,34 @@ describe("Engine values", () => {
     )
   })
 
+  it("says nothing of a form nested in a task holding a run, as the form has no Submit of its own", async () => {
+    const runbook = [
+      '<Run id="deploy" command="ok">',
+      withFields('<Form id="nested">', ["- name: region", "  type: string", "  required: true"]),
+      "</Run>",
+    ].join("\n")
+    await withEngine(
+      runbook,
+      { ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        const held = (block: string) => Effect.map(rb.block(block), (view) => view.runNeedsInput)
+        // The nested form's empty field holds the task, which waits for it; neither has a Submit to offer.
+        expect((yield* rb.status("nested"))?._tag).toBe("NeedsInput")
+        expect(yield* held("nested")).toBeUndefined()
+        expect(yield* rb.status("deploy")).toEqual({
+          _tag: "Blocked",
+          by: [{ _tag: "WaitingFor", block: blockId("nested"), capability: "values" }],
+        })
+        expect(yield* held("deploy")).toBeUndefined()
+        yield* rb.set("nested", { region: "eu-west-1" })
+        expect(yield* held("nested")).toBeUndefined()
+        expect((yield* rb.run("deploy"))._tag).toBe("Started")
+      }),
+    )
+  })
+
   it("gives a task the values of the forms it reads, in order, then its own", async () => {
     const { script, seen } = recorder()
     const runbook = [
