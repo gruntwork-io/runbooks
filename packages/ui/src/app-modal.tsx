@@ -20,9 +20,12 @@
  * from its first to its last.
  *
  * Closed, it gives focus back to what had it as it opened, or as
- * `onFocusBack` says, unless focus went into another dialog: Radix's
- * non-modal dialog gives it back only to a DialogTrigger, and these open
- * from state.
+ * `onFocusBack` says, unless focus went into another dialog, or a control
+ * in it closed it and then put focus on the page, as the palette's Find in
+ * page… puts it in the find bar. Focus that left for the page while it was
+ * open, as Shift+Tab from the dialog itself sends it, comes back: the
+ * backdrop hid that page. Radix's non-modal dialog gives it back only to a
+ * DialogTrigger, and these open from state.
  */
 import * as React from "react"
 
@@ -31,6 +34,10 @@ import { Dialog, DialogContent, DialogPortal } from "./dialog.tsx"
 /** Whether `element` is in a dialog: not the one that closed, which is off the page. */
 const inDialog = (element: Element | null): boolean =>
   element?.closest('[role="dialog"], [role="alertdialog"]') != null
+
+/** Whether focus is on `element` on the page: not on its body, nor on what left with the dialog. */
+const onThePage = (element: Element | null): boolean =>
+  element !== null && element !== document.body && element.isConnected
 
 function AppModal({
   open = true,
@@ -41,7 +48,7 @@ function AppModal({
   ...props
 }: Omit<
   React.ComponentProps<typeof DialogContent>,
-  "aria-modal" | "onCloseAutoFocus" | "onInteractOutside"
+  "aria-modal" | "onCloseAutoFocus" | "onFocusOutside" | "onInteractOutside"
 > & {
   /** Whether it is open; else it is open while it is on the page. */
   readonly open?: boolean
@@ -53,10 +60,17 @@ function AppModal({
   readonly onFocusBack?: () => void
 }) {
   const opener = React.useRef<Element | null>(null)
+  // Whether it is open as last drawn, and whether focus left it then.
+  const drawnOpen = React.useRef(open)
+  const focusLeft = React.useRef(false)
   // As it opens, before Radix's focus scope, a render later in its portal,
   // moves focus in.
   React.useLayoutEffect(() => {
-    if (open) opener.current = document.activeElement
+    drawnOpen.current = open
+    if (open) {
+      opener.current = document.activeElement
+      focusLeft.current = false
+    }
   }, [open])
   return (
     <Dialog
@@ -72,9 +86,14 @@ function AppModal({
       <DialogContent
         aria-modal="true"
         {...props}
+        // Radix tells of focus leaving as it closes, too, while it fades out.
+        onFocusOutside={() => {
+          if (drawnOpen.current) focusLeft.current = true
+        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
-          if (inDialog(document.activeElement)) return
+          const focused = document.activeElement
+          if (inDialog(focused) || (onThePage(focused) && !focusLeft.current)) return
           if (onFocusBack !== undefined) onFocusBack()
           else if (opener.current instanceof HTMLElement) opener.current.focus()
         }}
