@@ -178,5 +178,6 @@ When fixing a bug caused by a repeated pattern, search for all instances before 
 - **Don't use npm/yarn**: use bun.
 - **Don't name a block outside its folder** and its registry lines.
 - **Don't add a block without its docs page, fixtures and tests.**
+- **Don't return a secret from a block's `viewData` read**: what it returns isn't redacted, and every client gets it, an agent and the window alike. A read gets each sensitive value as `<redacted>`; a secret it reads some other way, such as from a file, stays out of what it returns.
 - **Don't skip pre-commit hooks**: fix spelling or update `docs/cspell.json`.
 - On feature branches, don't preserve backward compatibility with earlier versions of the same feature branch.
