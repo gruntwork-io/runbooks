@@ -170,7 +170,7 @@ A clone goes in the session's working folder, in Runbooks' own data, and a remot
 - **10 minutes**, for the whole run: a sparse clone's steps and an [adopted checkout](#adopting-a-checkout)'s clone included. The block says only that it timed out: the ways round below fit a slow clone too. In a [runbook test](#testing), the test's `timeout` limits the run instead.
 - **2 GiB** in the clone's folder, `.git` included, counted as the sum of its files' sizes.
 - **100,000 files and folders** in the clone's folder, `.git` included.
-- **A path longer than the system opens** in the clone's folder: 1,024 bytes on macOS, 4,096 on Linux. Runbooks opens each folder by its whole path, so it can't measure what is under a longer one. The message names the start of the path, from the clone's folder.
+- **A path longer than the system opens** in the clone's folder: 1,024 bytes on macOS, 4,096 on Linux. Runbooks opens each folder by its whole path, so it can't measure what is under a longer one. The message names the start of the path, from the clone's folder, with each control or invisible character in it written as its code point, such as `<U+202E>`.
 
 An adopted checkout's clone has only the time limit: you picked the checkout and can see its size. Its clone can be as large as the checkout, in Runbooks' data.
 
@@ -284,7 +284,7 @@ A test runs as the user, so it may [adopt a checkout](#adopting-a-checkout): the
 - `prefilledLocalPath` and `prefilledRepoDir` that leave the working folder, and a `prefilledRepoPath` that leaves the repository, are configuration errors. Before, they failed when the user clicked.
 - A Local Path, `prefilledLocalPath` or `prefilledRepoDir` that names a `.git` folder is refused, and a repository named `.git` clones into `repo`. Before, the block cloned into such a folder.
 - A repository with no commits fails the run. Before, the block offered **Create default branch**, which pushed an empty commit to the remote.
-- A run stops at 10 minutes, and a clone from **Git URL** at 2 GiB or 100,000 files and folders; an adopted checkout's clone has only the time limit (see [Limits](#limits)). Before, a clone had no limit.
+- A run stops at 10 minutes, and a clone from **Git URL** at 2 GiB, 100,000 files and folders, or a path longer than the system opens; an adopted checkout's clone has only the time limit (see [Limits](#limits)). Before, a clone had no limit.
 - A credential `gitAuthId` names is sent only when it signed in to the clone URL's host. For another host, the block uses a `GITHUB_TOKEN` or `GITLAB_TOKEN` among its variables, as for a block that names none. Before, the named block's token was used.
 - Git runs without the token variables gh and glab read (see [Private repositories](#private-repositories)). Before, git ran with them, so a credential helper that reads one could send it to any host.
 - `org_id` and `repo_id` are always given, and always empty: the block can't ask GitHub for them yet. Before, a GitHub clone with a token gave them.

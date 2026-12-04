@@ -410,7 +410,7 @@ See [GitAuth](/authoring/blocks/gitauth/).
 - An AI agent can't delete a folder already there: its run asks you in the window, or it answers `use`. Earlier versions' `clone` action deleted it with `overwrite: true`. See [A folder that is already there](/commands/mcp/#a-folder-that-is-already-there).
 - A local checkout must be the top folder of a repository inside the session's working folder, named relative to it. A `prefilledRepoDir` outside it is a configuration error. A checkout anywhere else is adopted instead: the user sets **Adopt Checkout**, in a clone's **Additional Settings**, to its full path, and the block clones it into the working folder with no network. A runbook can't set it. See [Adopting a checkout](/authoring/blocks/gitclone/#adopting-a-checkout).
 - A repository with no commits fails the run.
-- A run stops, and fails, at 10 minutes, and a clone from **Git URL** at 2 GiB or 100,000 files and folders. An adopted checkout's clone has only the time limit, as the person picked the checkout and can see its size. Earlier versions set no limit. See [Limits](/authoring/blocks/gitclone/#limits).
+- A run stops, and fails, at 10 minutes, and a clone from **Git URL** at 2 GiB, 100,000 files and folders, or a path longer than the system opens. An adopted checkout's clone has only the time limit, as the person picked the checkout and can see its size. Earlier versions set no limit. See [Limits](/authoring/blocks/gitclone/#limits).
 
 See [GitClone](/authoring/blocks/gitclone/).
 
@@ -498,5 +498,6 @@ See [Admonition](/authoring/blocks/admonition/).
 
 - A runbook file over 256 KiB is refused. Move long scripts and templates into files its blocks name, or split the runbook.
 - A file a block names can hold at most 1 MiB. A folder a block names can hold at most 8 MiB, 2,000 files and folders, and 16 levels.
+- A remote runbook's repository doesn't open when its clone takes over 10 minutes, or holds over 2 GiB, over 100,000 files and folders, or a path longer than the system opens. Earlier versions set no limit.
 - A prop a block doesn't take shows a warning. Earlier versions ignored it without one.
 - Earlier versions let you enter by hand an output a block's environment variable waits for, in place of its chip, and reset it. This version doesn't yet.
