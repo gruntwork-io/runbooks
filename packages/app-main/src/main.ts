@@ -198,6 +198,7 @@ const RemoteLive = Layer.mergeAll(
         NodeFileSystemLive,
         ChildProcessSpawnerLive,
         ProcessEnvironmentLive,
+        GitCliClientLive.pipe(Layer.provide(ChildProcessSpawnerLive)),
         GitHubHttpClientLive,
         GitLabHttpClientLive,
       ),

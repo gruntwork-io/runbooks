@@ -2,7 +2,8 @@ import { describe, it, expect } from "bun:test"
 import { Effect, Fiber, Layer, Result } from "effect"
 import { TestClock } from "effect/testing"
 import path from "node:path"
-import { GITLINK_CONCURRENCY, gitSpawnEnvIn, MAX_GITLINK_DEPTH, MAX_GITLINKS } from "./env.ts"
+import { GITLINK_CONCURRENCY, gitSpawnEnv, MAX_GITLINK_DEPTH, MAX_GITLINKS } from "./env.ts"
+import { gitSpawnEnvIn } from "./gitCliClient.ts"
 import { GitError } from "../../errors/index.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
 import {
@@ -870,5 +871,43 @@ describe("gitSpawnEnvIn", () => {
     } else {
       expect(result).toMatchObject({ failure: { _tag: "GitError" } })
     }
+  })
+})
+
+describe("gitSpawnEnv's locale", () => {
+  /** The locale variables of gitSpawnEnv of `inherited`. */
+  const localeOf = (inherited: Record<string, string>) =>
+    Object.fromEntries(
+      Object.entries(gitSpawnEnv(inherited)).filter(
+        ([name, value]) => /^(LANG|LANGUAGE|LC_.*)$/.test(name) && value !== undefined,
+      ),
+    )
+
+  it("has git say its messages in English, which gitFailureOf reads, and keeps the person's language for the rest", () => {
+    expect(localeOf({ LANG: "de_DE.UTF-8", LANGUAGE: "de:en", LC_CTYPE: "ja_JP.UTF-8" })).toEqual({
+      LANG: "de_DE.UTF-8",
+      LC_CTYPE: "ja_JP.UTF-8",
+      LC_MESSAGES: "C",
+    })
+  })
+
+  it("moves an LC_ALL the person set to each other category, since it outranks LC_MESSAGES", () => {
+    expect(
+      localeOf({ LC_ALL: "fr_FR.UTF-8", LC_MESSAGES: "fr_FR.UTF-8", LC_TIME: "de_DE" }),
+    ).toEqual({
+      LC_CTYPE: "fr_FR.UTF-8",
+      LC_COLLATE: "fr_FR.UTF-8",
+      LC_NUMERIC: "fr_FR.UTF-8",
+      LC_TIME: "fr_FR.UTF-8",
+      LC_MONETARY: "fr_FR.UTF-8",
+      LC_MESSAGES: "C",
+    })
+  })
+
+  it("leaves an empty LC_ALL out, as setlocale ignores it", () => {
+    expect(localeOf({ LC_ALL: "", LANG: "pt_BR.UTF-8" })).toEqual({
+      LANG: "pt_BR.UTF-8",
+      LC_MESSAGES: "C",
+    })
   })
 })
