@@ -4545,6 +4545,45 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     expect(asked).toEqual(["https://example.com/acme/kept.git"])
   })
 
+  it("starts the checks in the places a reload before trust gives the blocks", async () => {
+    const first = '<Checked id="first" url="https://example.com/acme/first.git" />'
+    const second = '<Checked id="second" url="https://example.com/acme/second.git" />'
+    const deploy = '<Run id="deploy" command="deploy" path="deploy.sh" />'
+    const { on, disk } = machineWithDisk([first, second, deploy].join("\n\n"), {
+      "/rb/deploy.sh": "echo 1",
+    })
+    await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        yield* rb.run("first")
+        yield* rb.run("second")
+      }),
+    )
+    // A script one block names changed: the session comes back untrusted, and checks nothing yet.
+    on.files["/rb/deploy.sh"] = "echo 2"
+    checksAsked.length = 0
+    const asked = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* open
+        const { session } = rb.view
+        // Both stay as they were, in each other's places.
+        yield* disk.writeFile(RUNBOOK, [second, first, deploy].join("\n\n"))
+        expect(yield* engine.reloadRunbook(session, "read")).toEqual({ _tag: "Reloaded" })
+        const { trust } = yield* engine.getSession({ session })
+        yield* engine.trustSession({ session, hash: trust.hash })
+        return yield* askedAtLeast(2)
+      }),
+    )
+    expect(asked).toEqual([
+      "https://example.com/acme/second.git",
+      "https://example.com/acme/first.git",
+    ])
+  })
+
   it("checks no run of a block the person reset before trusting the session", async () => {
     const checkedOf = (id: string) =>
       `<Checked id="${id}" url="https://example.com/acme/${id}.git" />`
