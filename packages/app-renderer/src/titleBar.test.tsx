@@ -169,6 +169,45 @@ describe("the title bar", () => {
     expect(name.getAttribute("title")).toBe("deploy-the-vpc")
   })
 
+  it("marks each invisible character, line break and tab in the name, where it is and in its tooltip, and draws none", async () => {
+    // Right-to-left override and pop, a left-to-right isolate, a zero-width space, a newline, a tab.
+    await barOf(
+      renaming(),
+      {},
+      { path: "/work/a\u202Eb\u202C\u2066c\u200B\u200Bd\ne\tf/runbook.mdx" },
+    )
+    const name = screen.getByTestId("runbook-name")
+    const marks = Array.from(name.querySelectorAll("mark"), (mark) => [
+      mark.textContent,
+      mark.getAttribute("title"),
+    ])
+    expect(marks).toEqual([
+      ["U+202E", "An invisible character, U+202E, at column 2"],
+      ["U+202C", "An invisible character, U+202C, at column 4"],
+      ["U+2066", "An invisible character, U+2066, at column 5"],
+      ["U+200B ×2", "2 invisible characters, each U+200B, from column 7"],
+      ["U+000A", "An invisible character, U+000A, at column 10"],
+      ["U+0009", "An invisible character, U+0009, at column 12"],
+    ])
+    expect(name.textContent).toBe("aU+202EbU+202CU+2066cU+200B ×2dU+000AeU+0009f")
+    expect(name.getAttribute("title")).toBe(
+      "a[U+202E]b[U+202C][U+2066]c[U+200B ×2]d[U+000A]e[U+0009]f",
+    )
+  })
+
+  it("shows no runbook name, copy button or divider for a runbook at the root, as today's", async () => {
+    await barOf(renaming(), { name: "brave-badger" }, { path: "/runbook.mdx" })
+    expect(screen.queryByTestId("runbook-name")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Copy runbook path" })).toBeNull()
+    expect(screen.getByRole("banner").querySelector(".title-bar-divider")).toBeNull()
+    // The session's part shows as ever.
+    expect(screen.getByTestId("session-name").textContent).toBe("brave-badger")
+    cleanup()
+    // On Windows, a drive's root names the drive, as today's.
+    await barOf(renaming(), {}, { path: "C:\\runbook.mdx" })
+    expect(screen.getByTestId("runbook-name").textContent).toBe("C:")
+  })
+
   it("shows only the logo and the Menu with no runbook open", async () => {
     const engine = await clientOf(renaming())
     render(

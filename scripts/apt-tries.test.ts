@@ -43,16 +43,35 @@ const stub = (dir: string, name: string, body: string) => {
 }
 
 /**
- * Runs the script on `install-packages` with `args`, which exits with
- * `exits` in turn, one per try. Gives the script's exit and stderr, and
- * the log of each stub's call, one per line.
+ * The runner image's apt mirror list: each mirror, a tab, its priority.
+ * The script drops its first line before each later try.
  */
-const runTries = (exits: ReadonlyArray<number>, args: ReadonlyArray<string> = []) => {
+const AZURE = "http://azure.archive.ubuntu.com/ubuntu/\tpriority:1"
+const ARCHIVE = "https://archive.ubuntu.com/ubuntu/\tpriority:2"
+const SECURITY = "https://security.ubuntu.com/ubuntu/\tpriority:3"
+const IMAGE_MIRRORS = [AZURE, ARCHIVE, SECURITY]
+
+/**
+ * Runs the script on `install-packages` with `args`, which exits with
+ * `exits` in turn, one per try, and with `mirrors` as its mirror list
+ * (none: no list there, as on a machine that isn't GitHub's runner).
+ * Gives the script's exit, stdout and stderr, the log of each stub's call,
+ * one per line, the list each try saw, and the list after.
+ */
+const runTries = (
+  exits: ReadonlyArray<number>,
+  args: ReadonlyArray<string> = [],
+  mirrors?: ReadonlyArray<string>,
+) => {
   const bin = path.join(scratch, "bin")
   const log = path.join(scratch, "log")
   const count = path.join(scratch, "count")
+  const list = path.join(scratch, "apt-mirrors.txt")
+  const seen = path.join(scratch, "seen")
   mkdirSync(bin)
   writeFileSync(log, "")
+  writeFileSync(seen, "")
+  if (mirrors !== undefined) writeFileSync(list, mirrors.map((line) => `${line}\n`).join(""))
   stub(bin, "sudo", `echo "sudo $1" >> "${log}"\nexec "$@"`)
   stub(bin, "dpkg", `echo "dpkg $*" >> "${log}"`)
   // timeout --kill-after=N SECONDS command...: logs its bounds, then runs the command.
@@ -63,18 +82,27 @@ const runTries = (exits: ReadonlyArray<number>, args: ReadonlyArray<string> = []
     [
       `n=$(( $(cat "${count}" 2>/dev/null || echo 0) + 1 ))`,
       `echo "$n" > "${count}"`,
+      `if [ -f "${list}" ]; then { cat "${list}"; echo "--"; } >> "${seen}"; else echo "--" >> "${seen}"; fi`,
       `printf 'install-packages' >> "${log}"; if [ $# -gt 0 ]; then printf ' [%s]' "$@" >> "${log}"; fi; echo >> "${log}"`,
       `exits=(${exits.join(" ")})`,
       `exit "\${exits[$((n - 1))]}"`,
     ].join("\n"),
   )
   const result = Bun.spawnSync(["bash", SCRIPT, "install-packages", ...args], {
-    env: { PATH: `${bin}:${process.env["PATH"] ?? "/usr/bin:/bin"}`, HOME: scratch },
+    env: {
+      PATH: `${bin}:${process.env["PATH"] ?? "/usr/bin:/bin"}`,
+      HOME: scratch,
+      APT_MIRRORS_FILE: list,
+    },
   })
+  const lines = (text: string) => text.split("\n").filter(Boolean)
   return {
     code: result.exitCode,
+    stdout: result.stdout.toString(),
     stderr: result.stderr.toString(),
-    calls: readFileSync(log, "utf8").split("\n").filter(Boolean),
+    calls: lines(readFileSync(log, "utf8")),
+    tried: readFileSync(seen, "utf8").split("--\n").slice(0, -1).map(lines),
+    after: existsSync(list) ? lines(readFileSync(list, "utf8")) : undefined,
   }
 }
 
@@ -98,6 +126,30 @@ describe("apt-tries.sh", () => {
     expect(stderr).toBe(
       "::warning::install-packages failed or ran past 120 seconds (exit 100, try 1 of 3).\n",
     )
+  })
+
+  it("goes to the next mirror for each later try, keeping each line as it is, and prints the list", () => {
+    const { code, stdout, tried, after } = runTries([124, 124, 0], [], IMAGE_MIRRORS)
+    expect(code).toBe(0)
+    expect(tried).toEqual([IMAGE_MIRRORS, [ARCHIVE, SECURITY], [SECURITY]])
+    expect(after).toEqual([SECURITY])
+    expect(stdout).toContain(`The next try uses these:\n${ARCHIVE}\n${SECURITY}\n`)
+    expect(stdout).toContain(`apt's mirrors, in order:\n${AZURE}\n`)
+  })
+
+  it("keeps the last mirror when only one is left, and says so", () => {
+    const { code, stdout, tried, after } = runTries([124, 124, 124], [], [AZURE])
+    expect(code).toBe(1)
+    expect(tried).toEqual([[AZURE], [AZURE], [AZURE]])
+    expect(after).toEqual([AZURE])
+    expect(stdout).toContain("One mirror is left, so the next try uses it again.")
+  })
+
+  it("tries again as before where there is no mirror list, and says so", () => {
+    const { code, stdout, after } = runTries([100, 0])
+    expect(code).toBe(0)
+    expect(after).toBeUndefined()
+    expect(stdout).toContain("No mirror list at ")
   })
 
   it("stops after 3 tries stopped by their time limit, warning of each, and fails", () => {

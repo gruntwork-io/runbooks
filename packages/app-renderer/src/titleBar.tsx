@@ -24,13 +24,21 @@
 import { Cause, Effect } from "effect"
 import { Copy, FileText, FolderOpen } from "lucide-react"
 import { type ReactNode, useEffect } from "react"
-import type { DocumentView, EngineClient, SessionId, SessionSummary } from "@runbooks/core/protocol"
+import {
+  codePointName,
+  type DocumentView,
+  type EngineClient,
+  markedInvisible,
+  type SessionId,
+  type SessionSummary,
+} from "@runbooks/core/protocol"
 import { failureLines } from "./defect.ts"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { Logo } from "./logo.tsx"
 import { HeaderMenu } from "./palette/headerMenu.tsx"
 import { onMac } from "./palette/shortcut.ts"
 import { ProgressBar, ProgressCount, useProgress } from "./progress.tsx"
+import { ScriptText } from "./scriptText.tsx"
 import type { WindowCommands } from "./palette/windowCommands.ts"
 import { CopyButton } from "./sessions/copyButton.tsx"
 import { useSessionName } from "./sessions/following.ts"
@@ -62,10 +70,22 @@ export function TitleBar({
 
 /**
  * The name of the folder that holds the runbook: the runbook's name, as
- * today's title bar shows it. The engine's path is the system's: on
- * Windows its separator is `\`.
+ * today's title bar shows it. None for a runbook at the root, which shows
+ * no name, as in today's. The engine's path is the system's: on Windows
+ * its separator is `\`.
  */
-const runbookName = (file: string) => file.split(/[\\/]/).at(-2) ?? file
+const runbookName = (file: string): string | undefined => file.split(/[\\/]/).at(-2) || undefined
+
+/**
+ * The name as its tooltip says it: each invisible character, line break
+ * and tab written as a mark that names it, as the name draws it
+ * (`ScriptText`), so none can reorder or hide what the tooltip shows.
+ */
+const tooltipOf = (name: string) =>
+  markedInvisible(name).replace(
+    /[\t\n\r]/gu,
+    (found) => `[${codePointName(found.codePointAt(0) ?? 0)}]`,
+  )
 
 const NOT_COPIED = failureLines(", so the session directory was not copied")
 
@@ -109,14 +129,20 @@ export function RunbookTitle({
   return (
     <>
       <div className="title-bar-center">
-        <div className="title-bar-runbook">
-          <CopyButton what="runbook path" icon={FileText} text={Effect.succeed(session.path)} />
-          {/* Out of the drag region, which gets no hover: a cut-off name shows whole in its tooltip. */}
-          <span className="title-bar-runbook-name" title={runbook} data-testid="runbook-name">
-            {runbook}
-          </span>
-          <span aria-hidden className="title-bar-divider" />
-        </div>
+        {runbook === undefined ? null : (
+          <div className="title-bar-runbook">
+            <CopyButton what="runbook path" icon={FileText} text={Effect.succeed(session.path)} />
+            {/* Out of the drag region, which gets no hover: a cut-off name shows whole in its tooltip. */}
+            <span
+              className="title-bar-runbook-name"
+              title={tooltipOf(runbook)}
+              data-testid="runbook-name"
+            >
+              <ScriptText text={runbook} oneLine />
+            </span>
+            <span aria-hidden className="title-bar-divider" />
+          </div>
+        )}
         {/* Says what the second name is: both are short slugs. */}
         <span className="title-bar-session-label">Session</span>
         <CopyButton what="session name" icon={Copy} text={Effect.succeed(name)} />
