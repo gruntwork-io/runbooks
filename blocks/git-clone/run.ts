@@ -11,10 +11,10 @@
  *
  * - A clone: the URL is checked first, then the folder it goes in, which
  *   the engine resolved inside the working folder. For a folder already
- *   there the run does what the person chose (`TaskInput.existingFolder`):
- *   delete it and clone in its place, or use it as it is, when it is a
- *   checkout of the same repository (`useExisting`). With no choice, it
- *   fails, deleting nothing. The clone is one `git clone`, or a sparse
+ *   there the run does what its answer to the block's question says
+ *   (`TaskInput.answer`): delete it and clone in its place, or use it as
+ *   it is, when it is a checkout of the same repository (`useExisting`).
+ *   With no answer, it fails, deleting nothing. The clone is one `git clone`, or a sparse
  *   clone of one folder in several steps (`buildCloneSteps`), each
  *   streaming git's progress to the log.
  * - A local checkout: Git 2.38 or later, before any git runs in the
@@ -385,6 +385,9 @@ const isCloneUrl = (url: string): boolean => {
  * `GITLAB_TOKEN` for `GITLAB_HOST` (gitlab.com when unset), from the run's
  * environment. The provider decides the user name, never the host.
  */
+/** The keys of GitClone's question's choices (`gitClone.question`). */
+type CloneAnswer = "delete" | "use"
+
 const tokenFor = (url: string, input: TaskInput<"clone">) => {
   const remote = parseGitRemoteUrl(url)
   if (remote === undefined || remote.scpLike || remote.scheme !== "https") return undefined
@@ -570,7 +573,7 @@ const removedAfter = (
   )
 
 const clone = (
-  input: TaskInput<"clone">,
+  input: TaskInput<"clone", CloneAnswer>,
 ): Stream.Stream<Event, TaskFailed, FileSystem | ProcessSpawner> =>
   Stream.unwrap(
     Effect.gen(function* () {
@@ -593,7 +596,7 @@ const clone = (
       const fs = yield* FileSystem
       const there = yield* fs.exists(folder)
       if (there) {
-        const choice = Option.getOrUndefined(input.existingFolder)
+        const choice = Option.getOrUndefined(input.answer)
         if (choice === undefined)
           return yield* failed(
             `${folder} is already there. Run the block again and choose Delete & Clone, to delete it and clone in its place, or Use existing, to use it as it is; or set Local Path to another folder.`,
@@ -1264,6 +1267,6 @@ export const checkResumed = (
 
 /** A clone, or a local checkout, as the form's source says. */
 export const runGitClone = (
-  input: TaskInput<"clone">,
+  input: TaskInput<"clone", CloneAnswer>,
 ): Stream.Stream<Event, TaskFailed, FileSystem | ProcessSpawner> =>
   sourceOf(input.values) === "local" ? checkout(input) : clone(input)

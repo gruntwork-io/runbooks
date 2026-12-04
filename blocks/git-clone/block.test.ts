@@ -496,8 +496,10 @@ const withSession = <A>(
               ...(choice === undefined
                 ? {}
                 : {
-                    existingFolder:
-                      path === undefined ? { choice, ahead: true as const } : { choice, path },
+                    answer:
+                      path === undefined
+                        ? { choice, ahead: true as const }
+                        : { choice, subject: path },
                   }),
             }),
           wait,
@@ -1177,7 +1179,7 @@ describe("a clone", () => {
           yield* s.client.CancelBlock({ session: s.session, block: blockId("c") })
           return [
             { answer, path: `${s.working}/infra` },
-            { existingFolder: view.existingFolder, status: view.status, actions: view.actions },
+            { question: view.question, status: view.status, actions: view.actions },
             s.spawns.length,
             yield* s.fs.readFile(`${s.working}/infra/old.txt`),
             yield* s.view("c"),
@@ -1185,15 +1187,29 @@ describe("a clone", () => {
         }),
       REMOTE,
     )
-    expect(asked.answer).toEqual({ _tag: "ExistingFolder", path: asked.path })
+    expect(asked.answer).toEqual({ _tag: "Asked", subject: asked.path })
     expect(question).toEqual({
-      existingFolder: { path: asked.path, origin: "person" },
+      question: {
+        subject: asked.path,
+        heading: "The folder is already there",
+        message:
+          "Delete & Clone deletes it, and any changes made to its files are lost. Use existing keeps it as it is, as the run's result. Cancel leaves the folder and the block as they are.",
+        choices: [
+          { key: "delete", label: "Delete & Clone", personOnly: true, destructive: true },
+          {
+            key: "use",
+            label: "Use existing",
+            does: "If the folder it makes is already there, it uses that folder as it is, and doesn't make it again.",
+          },
+        ],
+        origin: "person",
+      },
       status: { _tag: "Idle" },
       actions: ["run", "cancel", "setValues", "confirmValues"],
     })
     expect(spawns).toBe(0)
     expect(kept).toBe("old")
-    expect(after.existingFolder).toBeUndefined()
+    expect(after.question).toBeUndefined()
     expect(after.status).toEqual({ _tag: "Idle" })
     expect(after.actions).toEqual(["run", "setValues", "confirmValues"])
   })
@@ -1209,7 +1225,7 @@ describe("a clone", () => {
               yield* s.fs.mkdir(folder, { recursive: true })
               yield* s.fs.writeFile(`${folder}/precious.txt`, "precious")
             }
-            expect(yield* s.ask("c")).toEqual({ _tag: "ExistingFolder", path: infra })
+            expect(yield* s.ask("c")).toEqual({ _tag: "Asked", subject: infra })
             const target = { session: s.session, block: blockId("c") }
             switch (late) {
               case "cancel":
@@ -1236,14 +1252,17 @@ describe("a clone", () => {
             for (const folder of ["infra", "keep", "keepme"])
               if (yield* s.fs.exists(`${s.working}/${folder}/precious.txt`)) there.push(folder)
             return [
-              { ...asked, path: "path" in asked ? asked.path.slice(s.working.length) : "" },
+              {
+                ...asked,
+                subject: "subject" in asked ? asked.subject.slice(s.working.length) : "",
+              },
               there,
             ] as const
           }),
         REMOTE,
       )
       const asks = { localPath: "/keep", gitUrl: "/keepme" }[late as string] ?? "/infra"
-      expect({ late, answer }).toEqual({ late, answer: { _tag: "ExistingFolder", path: asks } })
+      expect({ late, answer }).toEqual({ late, answer: { _tag: "Asked", subject: asks } })
       expect({ late, kept }).toEqual({ late, kept: ["infra", "keep", "keepme"] })
     }
   })
@@ -1257,7 +1276,7 @@ describe("a clone", () => {
         Effect.gen(function* () {
           yield* s.fs.mkdir(`${s.working}/a/infra`, { recursive: true })
           yield* s.fs.writeFile(`${s.working}/a/infra/old.txt`, "old")
-          expect((yield* s.ask("c"))._tag).toBe("ExistingFolder")
+          expect((yield* s.ask("c"))._tag).toBe("Asked")
           swapped = true
           expect((yield* s.ask("c", "delete", `${s.working}/a/infra`))._tag).toBe("Started")
           return [yield* s.wait("c"), yield* s.fs.exists(`${s.working}/a/infra/old.txt`), s.working]
@@ -1431,7 +1450,7 @@ describe("a clone", () => {
         Effect.gen(function* () {
           yield* s.fs.mkdir(`${s.working}/infra/.git`, { recursive: true })
           yield* s.fs.writeFile(`${s.working}/infra/.git/HEAD`, "ref: refs/heads/main\n")
-          expect((yield* s.ask("c"))._tag).toBe("ExistingFolder")
+          expect((yield* s.ask("c"))._tag).toBe("Asked")
           expect((yield* s.ask("c", "delete", `${s.working}/infra`))._tag).toBe("Started")
           const status = yield* s.wait("c")
           const left = {
@@ -1474,7 +1493,7 @@ describe("a clone", () => {
           yield* s.fs.mkdir(`${s.working}/infra/.git`, { recursive: true })
           yield* s.fs.writeFile(`${s.working}/infra/.git/HEAD`, "ref: refs/heads/main\n")
           yield* s.fs.writeFile(`${s.working}/infra/main.tf`, "kept")
-          expect((yield* s.ask("c"))._tag).toBe("ExistingFolder")
+          expect((yield* s.ask("c"))._tag).toBe("Asked")
           expect((yield* s.ask("c", "delete", `${s.working}/infra`))._tag).toBe("Started")
           return [yield* s.wait("c"), yield* s.fs.readFile(`${s.working}/infra/main.tf`)] as const
         }),
@@ -1505,7 +1524,7 @@ describe("a clone", () => {
         Effect.gen(function* () {
           yield* s.fs.mkdir(`${s.working}/infra`, { recursive: true })
           yield* s.fs.writeFile(`${s.working}/infra/old.txt`, "old")
-          expect((yield* s.ask("c"))._tag).toBe("ExistingFolder")
+          expect((yield* s.ask("c"))._tag).toBe("Asked")
           expect((yield* s.ask("c", "delete", `${s.working}/infra`))._tag).toBe("Started")
           return [
             yield* s.wait("c"),
@@ -1677,7 +1696,7 @@ describe("a clone", () => {
   it("never deletes a folder already there without the person's choice: a run told nothing fails, saying how to choose", async () => {
     const fs = testFileSystem({ "/work/s/infra/old.txt": "old" }, ["/work/s", "/work/s/infra"])
     const git = fakeGit(fs, REMOTE)
-    const input: TaskInput<"clone"> = {
+    const input: TaskInput<"clone", "delete" | "use"> = {
       env: {},
       cwd: "/work/s",
       roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
@@ -1688,7 +1707,7 @@ describe("a clone", () => {
       outputs: new Map(),
       files: new Map(),
       envSources: new Map(),
-      existingFolder: Option.none(),
+      answer: Option.none(),
     }
     const exit = await Effect.runPromiseExit(
       Stream.runCollect(runGitClone(input)).pipe(
@@ -3278,7 +3297,7 @@ describe("the token a clone sends", () => {
   ) => {
     const fs = testFileSystem({}, ["/work/s"])
     const git = fakeGit(fs, { remotes: { [url]: {} } })
-    const input: TaskInput<"clone"> = {
+    const input: TaskInput<"clone", "delete" | "use"> = {
       env: Object.fromEntries(Object.entries(env).map(([k, v]) => [k, Redacted.make(v)])),
       cwd: "/work/s",
       roots: { runbook: "/rb", working: "/work/s", generated: "/work/s/generated" },
@@ -3292,7 +3311,7 @@ describe("the token a clone sends", () => {
       outputs: new Map(),
       files: new Map(),
       envSources: new Map(),
-      existingFolder: Option.none(),
+      answer: Option.none(),
     }
     return Effect.runPromise(
       Stream.runCollect(runGitClone(input)).pipe(

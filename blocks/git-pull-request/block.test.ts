@@ -667,7 +667,7 @@ const run = async (
     envSources: new Map(
       Object.entries(options.envSources ?? {}).map(([name, block]) => [name, blockId(block)]),
     ),
-    existingFolder: Option.none(),
+    answer: Option.none(),
   }
   const p = decodeProps({ title: "Open", repository: "infra", ...props })
   const exit = await Effect.runPromiseExit(

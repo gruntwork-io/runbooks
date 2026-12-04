@@ -16,10 +16,11 @@
  *   folder itself (`repository`), and a `prefilledLocalPath` or
  *   `prefilledRepoDir` that does is a configuration error, found when the
  *   runbook opens.
- * - A clone makes its folder anew (`makesRepository`): when the folder is
- *   already there, the engine asks the person to delete it and clone, use
- *   it as it is, or cancel, before the run starts. A local checkout takes
- *   the folder that is there, and asks nothing.
+ * - A clone makes its folder anew. When the folder is already there, it
+ *   asks (`question`) before the run starts: Delete & Clone, which only
+ *   the person gives, deletes it and clones in its place; Use existing
+ *   uses it as it is; the window's Cancel leaves both. A local checkout
+ *   takes the folder that is there, and asks nothing.
  * - A clone may adopt a checkout anywhere on the person's machine
  *   (`adoptCheckout`): it clones the checkout's commits into its folder in
  *   the working folder, with no network, and points the clone's origin
@@ -46,7 +47,7 @@
  *   checkout there (`checkResumed`): one that is gone starts the block
  *   over, and the block says so, as today's does.
  */
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import {
   BlockId,
   defineTask,
@@ -60,6 +61,7 @@ import type { Field, FormSpec } from "@runbooks/blocks-core/form"
 import { normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
 import { gitFolderPart } from "@runbooks/core/domain/git/git-folder"
 import { gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { CLONE_DEADLINE_MS } from "@runbooks/core/services/GitClient"
 import { shellPath, shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { FIELD, SOURCES, type Source, sourceOf, textOf } from "./fields.ts"
@@ -378,6 +380,21 @@ const instructionOf = (p: GitCloneProps): Instruction => {
   ]
 }
 
+/**
+ * The question a clone asks when its folder is already there, about that
+ * folder. The window shows the folder above the message.
+ */
+const folderThere = (folder: string) =>
+  Effect.gen(function* () {
+    if (!(yield* (yield* FileSystem).exists(folder))) return Option.none()
+    return Option.some({
+      subject: folder,
+      heading: "The folder is already there",
+      message:
+        "Delete & Clone deletes it, and any changes made to its files are lost. Use existing keeps it as it is, as the run's result. Cancel leaves the folder and the block as they are.",
+    })
+  })
+
 export const gitClone = defineTask({
   name: "GitClone",
   // It first shipped in v0.5.0 (9a47e6f4).
@@ -393,7 +410,18 @@ export const gitClone = defineTask({
   fields: (p) => Effect.succeed(formOf(p)),
   paths: (_p, values) => ({ clone: folderOf(values) }),
   repository: "clone",
-  makesRepository: (_p, values) => sourceOf(values) === "clone",
+  question: {
+    choices: [
+      { key: "delete", label: "Delete & Clone", personOnly: true, destructive: true },
+      {
+        key: "use",
+        label: "Use existing",
+        does: "If the folder it makes is already there, it uses that folder as it is, and doesn't make it again.",
+      },
+    ],
+    ask: (_p, { values, paths }) =>
+      sourceOf(values) === "clone" ? folderThere(paths.clone) : Effect.succeedNone,
+  },
   run: (_p, input) => runGitClone(input),
   // The whole run, a sparse clone's steps and an adoption's clone included. A local checkout's
   // run asks git a few questions, each stopped at 30 seconds, so it ends long before.

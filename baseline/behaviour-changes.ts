@@ -259,8 +259,8 @@ export const CHANGES: Record<BehaviourChange, Change> = {
    * With a folder of its own for each session, a clone into a folder already
    * there offers three answers: delete it and clone, to start over; use it as
    * it is; or cancel. Only the person deletes the folder (an agent's delete
-   * is Forbidden, `deletesFolder`), and a runbook test's step answers with
-   * `existing_folder`. Today's agent clone deleted it with `overwrite: true`
+   * is Forbidden, `personOnlyChoice`), and a runbook test's step answers with
+   * `answer`. Today's agent clone deleted it with `overwrite: true`
    * (web/src/components/mdx/GitClone/GitClone.tsx:702), after the person's
    * approval while confirmRuns is on, its default; today's test CLI ran git
    * clone into it (cli/test/executor.ts:2458), which git refuses unless the
@@ -270,9 +270,9 @@ export const CHANGES: Record<BehaviourChange, Change> = {
     before:
       "A clone into a folder already there asks to Delete & Clone or Cancel; an agent's clone deletes it with overwrite: true; runbooks test clones into it, which git refuses unless it is empty",
     after:
-      "It asks to Delete & Clone, Use existing or Cancel; only the person deletes it, as an agent's delete is Forbidden; a runbook test's step that meets it fails unless its existing_folder says delete or use",
+      "It asks to Delete & Clone, Use existing or Cancel; only the person deletes it, as an agent's delete is Forbidden; a runbook test's step that meets it fails unless its answer says delete or use",
     unpinned:
-      "No fixture clones into a folder already there, or into an empty one an earlier step made, and no old e2e spec has an agent clone. dual-clone's overwrite dialog (web/e2e/test-sample-runbooks.spec.ts:686) asks Delete & Clone or Cancel, which still do as they did: the gate maps it to e2e/git-clone.spec.ts, which tests the three answers, as blocks/git-clone/testdata/existing-folder's runbook test and packages/core/src/engine/existingFolder.test.ts do the test CLI's and an agent's",
+      "No fixture clones into a folder already there, or into an empty one an earlier step made, and no old e2e spec has an agent clone. dual-clone's overwrite dialog (web/e2e/test-sample-runbooks.spec.ts:686) asks Delete & Clone or Cancel, which still do as they did: the gate maps it to e2e/git-clone.spec.ts, which tests the three answers, as blocks/git-clone/testdata/existing-folder's runbook test and packages/core/src/engine/question.test.ts do the test CLI's and an agent's",
   },
   /**
    * A token sent over http:// goes unencrypted, so the runbook has to opt in.
