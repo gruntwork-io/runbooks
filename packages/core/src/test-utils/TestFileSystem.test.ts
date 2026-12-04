@@ -65,7 +65,14 @@ describe("the in-memory file system's watch, as chokidar's", () => {
   })
 })
 
-fileSystemContract("in memory", () => ({ fs: testFileSystem({}, ["/rb"]), root: "/rb" }))
+fileSystemContract("in memory", (links = {}) => ({
+  fs: testFileSystem(
+    {},
+    ["/rb"],
+    Object.fromEntries(Object.entries(links).map(([at, to]) => [`/rb/${at}`, `/rb/${to}`])),
+  ),
+  root: "/rb",
+}))
 
 describe("the in-memory file system's canonicalPath, as the kernel walks links", () => {
   const canonical = (links: Record<string, string>, path: string) =>

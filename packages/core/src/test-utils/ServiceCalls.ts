@@ -58,6 +58,7 @@ export function recordFileSystem(inner: FileSystemShape, calls: ServiceCall[]): 
     isContainedInReal: (...args) =>
       effect("isContainedInReal", args, () => inner.isContainedInReal(...args)),
     walk: (...args) => stream("walk", args, () => inner.walk(...args)),
+    folderUse: (...args) => effect("folderUse", args, () => inner.folderUse(...args)),
     watch: (...args) => stream("watch", args, () => inner.watch(...args)),
   }
 }
