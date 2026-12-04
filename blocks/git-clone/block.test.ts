@@ -833,6 +833,8 @@ describe("GitClone's form", () => {
     expect(view.fields?.[0]).toMatchObject({
       options: ["clone", "local"],
       optionLabels: { clone: "Clone from remote", local: "Use local checkout" },
+      // Today's tabs, each with its icon (SourceSelect.tsx).
+      tabs: { icons: { clone: "cloud", local: "folder-git-2" } },
     })
     expect(view.sections).toEqual([{ name: "Additional Settings", collapsed: false }])
     expect(view.status).toEqual({ _tag: "Idle" })

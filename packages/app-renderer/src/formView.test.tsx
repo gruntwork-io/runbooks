@@ -565,6 +565,46 @@ describe("FormView", () => {
     expect(engine.sent).toEqual([{ Size: "m" }])
     expect(size.value).toBe("m")
   })
+
+  it("draws an enum as tabs when its view asks: a tab per option with its icon, the chosen one selected, no label or Reset over them, and sends the one clicked", async () => {
+    const user = userEvent.setup()
+    const engine = lateEngine([
+      field("source", "enum", {
+        options: ["clone", "local"],
+        optionLabels: { clone: "Clone from remote", local: "Use local checkout" },
+        tabs: { icons: { clone: "cloud" } },
+        required: true,
+        default: "local",
+        value: shown("clone"),
+        description: described("Where the repository comes from."),
+        descriptionAsTip: true,
+      }),
+    ])
+    engine.page()
+    const tabs = screen.getByRole("tablist", { name: "Source" })
+    expect(
+      inside(tabs)
+        .getAllByRole("tab")
+        .map((tab) => [
+          tab.textContent,
+          tab.getAttribute("aria-selected"),
+          tab.querySelector("svg") !== null,
+        ]),
+    ).toEqual([
+      ["Clone from remote", "true", true],
+      ["Use local checkout", "false", false],
+    ])
+    expect(screen.queryByRole("combobox")).toBeNull()
+    const drawn = screen.getByTestId("field-source")
+    expect(drawn.querySelector("label")).toBeNull()
+    expect(inside(drawn).queryByRole("button")).toBeNull()
+    await user.click(inside(tabs).getByRole("tab", { name: "Use local checkout" }))
+    expect(engine.sent).toEqual([{ source: "local" }])
+    expect(inside(tabs).getByRole("tab", { name: "Use local checkout" })).toHaveProperty(
+      "ariaSelected",
+      "true",
+    )
+  })
 })
 
 describe("FormView's lists and maps", () => {

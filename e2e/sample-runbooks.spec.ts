@@ -502,7 +502,11 @@ test.describe("the sample runbooks in the window", () => {
     await expect(createRepo.getByRole("textbox", { name: "GitHub Org Name" })).toHaveValue("")
     await expect(createRepo.getByRole("textbox", { name: "Repo Name" })).toHaveValue("my-next-app")
     const clone = block(page, "clone-repo")
-    await expect(clone.getByRole("combobox", { name: "Source" })).toHaveValue("clone")
+    await expect(
+      clone
+        .getByRole("tablist", { name: "Source" })
+        .getByRole("tab", { name: "Clone from remote" }),
+    ).toHaveAttribute("aria-selected", "true")
     await expect(clone.getByRole("textbox", { name: "Git URL" })).toHaveValue(EMPTY_REPO)
     const scaffold = block(page, "create-next-app")
     await expect(scaffold.getByRole("combobox", { name: "Language" })).toHaveValue("TypeScript")
