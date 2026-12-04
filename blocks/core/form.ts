@@ -3,7 +3,7 @@
  * variables, or a task's own parameters. It is data, so every client draws
  * the same form and the engine validates it once.
  */
-import { Option, Schema } from "effect"
+import { Function, Option, Schema } from "effect"
 
 /** A field's value type, as boilerplate.yml spells it. */
 export const FieldType = Schema.Literals(["string", "int", "float", "bool", "list", "map", "enum"])
@@ -312,13 +312,40 @@ export type Field = typeof Field.Type
 /** A text field: a `Field` whose type is `string`. */
 export type TextField = Extract<Field, { readonly type: "string" }>
 
-/** A field's options: an enum's, or a list's when its items are chosen from them. */
-export const optionsOf = (field: Field): Options | undefined =>
-  field.type === "enum"
-    ? field.options
-    : field.type === "list" && field.items?._tag === "Choices"
-      ? field.items.options
-      : undefined
+/** A list's options: its items' when they are chosen from them. */
+const listOptions = (items: ListItems | undefined): Options | undefined => {
+  switch (items?._tag) {
+    case "Choices":
+      return items.options
+    case "Tuple":
+    case undefined:
+      return undefined
+    default:
+      return Function.absurd(items)
+  }
+}
+
+/**
+ * A field's options: an enum's, or a list's when its items are chosen from
+ * them. A new type, or a new shape of a list's items, must say here
+ * whether it has any.
+ */
+export const optionsOf = (field: Field): Options | undefined => {
+  switch (field.type) {
+    case "enum":
+      return field.options
+    case "list":
+      return listOptions(field.items)
+    case "string":
+    case "int":
+    case "float":
+    case "bool":
+    case "map":
+      return undefined
+    default:
+      return Function.absurd(field)
+  }
+}
 
 /** A section a form's fields name (`Field.section`), which lists none of them itself. */
 export const Section = Schema.Struct({
