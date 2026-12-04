@@ -738,6 +738,8 @@ interface BlockRecord {
   nextRunScripts: { readonly scripts: NextRunScripts | undefined } | undefined
   /** The places whose values or outputs its next run reads (`readPlacesOf`), once read. */
   readPlaces: ReadonlySet<number> | undefined
+  /** What waits for the person about it, if anything. */
+  request: PersonRequest | undefined
 }
 
 /**
@@ -772,6 +774,9 @@ type Before =
  *
  * What the session read of the document for a block (its folders' listing,
  * what it shows, its next run) is read again: every place is new.
+ *
+ * What waited for the person about a block is withdrawn: it was asked
+ * about the block as it was (`withdrawnByReload`).
  */
 const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord => {
   const kept = before._tag === "Kept" ? before.record : undefined
@@ -812,6 +817,7 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
     nextRun: undefined,
     nextRunScripts: undefined,
     readPlaces: undefined,
+    request: undefined,
   }
 }
 
@@ -1759,7 +1765,7 @@ interface RunAsked {
 /** What an agent asked for that waits for the person (`Approval`), with what it was asked against. */
 interface Pending {
   readonly approval: Approval
-  /** The block as it was asked about: a reload makes every slot anew. */
+  /** The block it was asked about. */
   readonly slot: Slot
   readonly asked:
     | RunAsked
@@ -1777,10 +1783,21 @@ interface Pending {
  */
 interface Asking {
   readonly existingFolder: ExistingFolder
-  /** The block as it was asked about: a reload makes every slot anew. */
+  /** The block it was asked about. */
   readonly slot: Slot
   readonly asked: RunAsked
 }
+
+/**
+ * What waits for the person about a block (`BlockSummary.approval` or
+ * `existingFolder`): one request at a time, so a block never holds both.
+ * `order` is when it was asked: the session goes through its requests in
+ * that order, and a question about a folder asked again in its place keeps
+ * its own.
+ */
+type PersonRequest =
+  | { readonly _tag: "Approval"; readonly order: number; readonly pending: Pending }
+  | { readonly _tag: "Asking"; readonly order: number; readonly asking: Asking }
 
 /**
  * A block a run takes env or outputs from (`envFrom`, or its templates'
@@ -2330,10 +2347,51 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const runAt = (index: number): Run | undefined => records.get(index)?.run
   /** The form of the block at `index` as it is now: none for a block without one. */
   const formNowAt = (index: number): Form | undefined => records.get(index)?.form?.now
-  /** Each block's pending approval, by block id: at most one. */
-  const approvals = new Map<BlockId, Pending>()
-  /** Each task that asks what to do with its existing folder, by block id (`Asking`). */
-  const askings = new Map<BlockId, Asking>()
+  /** The `order` the next request asked of the person takes (`PersonRequest`). */
+  let nextRequestOrder = 0
+  /**
+   * The requests the last reload withdrew, in the order they were asked,
+   * until its step's derived changes say so (`approvalChanges`,
+   * `askingChanges`).
+   */
+  let withdrawnByReload: ReadonlyArray<PersonRequest> = []
+  /** Each request that waits for the person, in the order asked. */
+  const requestsAsked = (): ReadonlyArray<PersonRequest> =>
+    Array.from(records.values())
+      .flatMap(({ request }) => (request === undefined ? [] : [request]))
+      .sort((a, b) => a.order - b.order)
+  /** Each pending approval, in the order asked. */
+  const approvalsAsked = (): ReadonlyArray<Pending> =>
+    requestsAsked().flatMap((request) => (request._tag === "Approval" ? [request.pending] : []))
+  /** Each task that asks what to do with its existing folder, in the order asked. */
+  const askingsAsked = (): ReadonlyArray<Asking> =>
+    requestsAsked().flatMap((request) => (request._tag === "Asking" ? [request.asking] : []))
+  /** What waits for the person about the block `block` names now, if anything. */
+  const requestOf = (block: BlockId): PersonRequest | undefined => {
+    const slot = slots.find((candidate) => candidate.id === block)
+    return slot === undefined ? undefined : records.get(slot.index)?.request
+  }
+  /** The block's pending approval, if it has one. */
+  const approvalOf = (block: BlockId): Pending | undefined => {
+    const request = requestOf(block)
+    return request?._tag === "Approval" ? request.pending : undefined
+  }
+  /** The block's question about its existing folder, if it asks one. */
+  const askingOf = (block: BlockId): Asking | undefined => {
+    const request = requestOf(block)
+    return request?._tag === "Asking" ? request.asking : undefined
+  }
+  /** Takes `held` from what waits for the person, if it still waits: one a reload withdrew no longer does. */
+  const settle = (held: Pending | Asking) => {
+    const blockRecord = records.get(held.slot.index)
+    const request = blockRecord?.request
+    if (
+      blockRecord !== undefined &&
+      request !== undefined &&
+      (request._tag === "Approval" ? request.pending : request.asking) === held
+    )
+      blockRecord.request = undefined
+  }
   const log = makeWindow(EVENT_LOG, options.firstSequence)
   /** The last event the session has logged, as a view's `sequence`: none while it has logged none. */
   const lastLogged = (): { readonly sequence?: number } =>
@@ -4265,7 +4323,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * the same state, which took the action when it was asked.
    */
   const holds = ({ slot, asked }: Pending): boolean => {
-    if (slotAt.get(slot.index) !== slot) return false
     switch (asked._tag) {
       case "run":
         return runHolds(slot, asked)
@@ -4307,37 +4364,42 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     existingFolder,
   })
 
-  /** Withdraws the block's `existingFolder`, in the caller's step. */
-  const unasked = (block: BlockId): EngineEvent => {
-    askings.delete(block)
-    return { _tag: "ExistingFolderChanged", block }
+  /** Withdraws `held`, its block's `existingFolder`, in the caller's step. */
+  const unasked = (held: Asking): EngineEvent => {
+    settle(held)
+    return { _tag: "ExistingFolderChanged", block: held.slot.id }
   }
 
   /**
    * `ExistingFolderChanged`, gone, for each block whose run, asking what to
-   * do with its folder, no longer holds: the block is not as it was asked
-   * about, or would not start now (`runHolds`).
+   * do with its folder, no longer holds: one a reload withdrew, or one that
+   * would not start now (`runHolds`).
    */
-  const askingChanges = (): ReadonlyArray<EngineEvent> =>
-    Array.from(askings.values()).flatMap((held) =>
-      slotAt.get(held.slot.index) === held.slot && runHolds(held.slot, held.asked)
-        ? []
-        : [unasked(held.slot.id)],
+  const askingChanges = (): ReadonlyArray<EngineEvent> => {
+    const dropped = withdrawnByReload.flatMap((request) =>
+      request._tag === "Asking" ? [request.asking] : [],
     )
+    withdrawnByReload = withdrawnByReload.filter((request) => request._tag !== "Asking")
+    return [
+      ...dropped.map(unasked),
+      ...askingsAsked().flatMap((held) => (runHolds(held.slot, held.asked) ? [] : [unasked(held)])),
+    ]
+  }
 
   /** Withdraws the block's `existingFolder`, if it has one: whether it had. */
   const withdrawAsking = (slot: Slot): Effect.Effect<boolean> =>
     update((emit) => {
-      const had = askings.has(slot.id)
-      if (had) emit(unasked(slot.id))
-      return had
+      const held = askingOf(slot.id)
+      if (held !== undefined) emit(unasked(held))
+      return held !== undefined
     })
 
   /** Withdraws the block's `existingFolder` if it is about the folder at `path`: whether it was. */
   const withdrawAsked = (slot: Slot, path: string): Effect.Effect<boolean> =>
     update((emit) => {
-      const asked = askings.get(slot.id)?.existingFolder.path === path
-      if (asked) emit(unasked(slot.id))
+      const held = askingOf(slot.id)
+      const asked = held?.existingFolder.path === path
+      if (held !== undefined && asked) emit(unasked(held))
       return asked
     })
 
@@ -4378,12 +4440,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const askExistingFolder = (slot: Slot, path: string, origin: Origin, asked: RunAsked) =>
     update((emit): RunResult => {
       // One request waits for the person at a time: this one, in place of an approval.
-      const approval = approvals.get(slot.id)
-      if (approval !== undefined) emit(withdrawn(approval))
-      const held = askings.get(slot.id)
+      const blockRecord = recordAt(slot.index)
+      const request = blockRecord.request
+      if (request?._tag === "Approval") emit(withdrawn(request.pending))
+      const held = request?._tag === "Asking" ? request : undefined
       const existingFolder: ExistingFolder = { path, origin }
-      askings.set(slot.id, { existingFolder, slot, asked })
-      if (held?.existingFolder.path !== path || held.existingFolder.origin !== origin)
+      blockRecord.request = {
+        _tag: "Asking",
+        order: held?.order ?? nextRequestOrder++,
+        asking: { existingFolder, slot, asked },
+      }
+      if (held?.asking.existingFolder.path !== path || held.asking.existingFolder.origin !== origin)
         emit({ _tag: "ExistingFolderChanged", block: slot.id, existingFolder })
       return { _tag: "ExistingFolder", path }
     })
@@ -4402,18 +4469,26 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     inTheWay: Option.Option<string>,
   ): boolean =>
     "ahead" in answer ||
-    (askings.get(slot.id)?.existingFolder.path === answer.path &&
+    (askingOf(slot.id)?.existingFolder.path === answer.path &&
       Option.contains(inTheWay, answer.path))
 
   /** Withdraws `held`, as the person denying it would, in the caller's step. */
   const withdrawn = (held: Pending): EngineEvent => {
-    approvals.delete(held.approval.block)
+    settle(held)
     return { _tag: "ApprovalResolved", approval: held.approval.approval, approved: false }
   }
 
-  /** `ApprovalResolved`, denied, for each approval that no longer holds. */
-  const approvalChanges = (): ReadonlyArray<EngineEvent> =>
-    Array.from(approvals.values()).flatMap((held) => (holds(held) ? [] : [withdrawn(held)]))
+  /** `ApprovalResolved`, denied, for each approval that no longer holds: one a reload withdrew, or one `holds` says. */
+  const approvalChanges = (): ReadonlyArray<EngineEvent> => {
+    const dropped = withdrawnByReload.flatMap((request) =>
+      request._tag === "Approval" ? [request.pending] : [],
+    )
+    withdrawnByReload = withdrawnByReload.filter((request) => request._tag !== "Approval")
+    return [
+      ...dropped.map(withdrawn),
+      ...approvalsAsked().flatMap((held) => (holds(held) ? [] : [withdrawn(held)])),
+    ]
+  }
 
   /**
    * `ApprovalResolved`, denied, for each run's approval asked against a
@@ -4423,7 +4498,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * version the approval names.
    */
   const renewedApprovals = (): ReadonlyArray<EngineEvent> =>
-    Array.from(approvals.values()).flatMap((held) =>
+    approvalsAsked().flatMap((held) =>
       held.approval.nextRunVersion === undefined ||
       records.get(held.slot.index)?.nextRun?.version === held.approval.nextRunVersion
         ? []
@@ -4433,7 +4508,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** Withdraws the block's approval, if it has one: whether it had. */
   const withdraw = (slot: Slot): Effect.Effect<boolean> =>
     update((emit) => {
-      const held = approvals.get(slot.id)
+      const held = approvalOf(slot.id)
       if (held !== undefined) emit(withdrawn(held))
       return held !== undefined
     })
@@ -4444,9 +4519,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * caller's step.
    */
   const denyAll = (emit: (event: EngineEvent) => void) => {
-    for (const held of Array.from(approvals.values())) emit(withdrawn(held))
-    for (const held of Array.from(askings.values()))
-      if (held.existingFolder.origin === "agent") emit(unasked(held.slot.id))
+    for (const held of approvalsAsked()) emit(withdrawn(held))
+    for (const held of askingsAsked())
+      if (held.existingFolder.origin === "agent") emit(unasked(held))
   }
 
   /**
@@ -4456,7 +4531,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const ask = (slot: Slot, action: Approval["action"], asked: Pending["asked"]) =>
     Effect.map(
       update((emit) => {
-        const held = approvals.get(slot.id)
+        const blockRecord = recordAt(slot.index)
+        const request = blockRecord.request
+        const held = request?._tag === "Approval" ? request.pending : undefined
         const same =
           held !== undefined &&
           (held.asked._tag === "run"
@@ -4466,7 +4543,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         if (same) return held.approval.approval
         if (held !== undefined) emit(withdrawn(held))
         // One request waits for the person at a time: this one, in place of a question about a folder.
-        if (askings.has(slot.id)) emit(unasked(slot.id))
+        if (request?._tag === "Asking") emit(unasked(request.asking))
         // A run's names the version of its block's next run it was asked against.
         const nextRunVersion =
           asked._tag === "run" ? records.get(slot.index)?.nextRun?.version : undefined
@@ -4479,7 +4556,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           ...(nextRunVersion === undefined ? {} : { nextRunVersion }),
           ...(uses ? { existingFolder: "use" as const } : {}),
         }
-        approvals.set(slot.id, { approval, slot, asked })
+        blockRecord.request = {
+          _tag: "Approval",
+          order: nextRequestOrder++,
+          pending: { approval, slot, asked },
+        }
         emit({ _tag: "ApprovalRequested", approval })
         return approval.approval
       }),
@@ -5034,7 +5115,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           ...runActionsOf(slot, status).filter(
             (action) => action !== "run" || !hiddenAt(slot.index),
           ),
-          ...(approvals.has(slot.id) || askings.has(slot.id) ? (["cancel"] as const) : []),
+          ...(requestOf(slot.id) === undefined ? [] : (["cancel"] as const)),
           ...values,
         ]
     }
@@ -5071,8 +5152,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const summaryOf = (slot: Slot): BlockSummary => {
     const status = statusOf(slot)
     const title = records.get(slot.index)?.shownLogged?.title ?? slot.node.shared.title
-    const awaiting = approvals.get(slot.id)
-    const asking = askings.get(slot.id)
+    const awaiting = approvalOf(slot.id)
+    const asking = askingOf(slot.id)
     return {
       block: slot.id,
       tag: slot.node.tag,
@@ -5210,8 +5291,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** How many entries each store of per-block state holds (`SessionWork.reloaded`). */
   const storeSizes = (): Readonly<Record<string, number>> => ({
     records: records.size,
-    approvals: approvals.size,
-    askings: askings.size,
     savedBlocks: saved.blocks.size,
     startingOver: startingOver.size,
   })
@@ -5320,6 +5399,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               formsChanged.push(slot)
             return [node.index, made] as const
           })
+          withdrawnByReload = requestsAsked()
           records.clear()
           for (const [index, made] of nextRecords) records.set(index, made)
           // What blocks hold is saved again, against the new runbook and its
@@ -5808,11 +5888,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const settled = Effect.scoped(
           Effect.gen(function* () {
             const wake = yield* PubSub.subscribe(changed)
-            while (
-              statusOf(slot)?._tag === "Running" ||
-              approvals.has(slot.id) ||
-              askings.has(slot.id)
-            )
+            while (statusOf(slot)?._tag === "Running" || requestOf(slot.id) !== undefined)
               yield* PubSub.take(wake)
           }),
         )
@@ -5859,7 +5935,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       lock.withPermit(
         Effect.gen(function* () {
           yield* notClosing
-          const held = Array.from(approvals.values()).find(
+          const held = approvalsAsked().find(
             (candidate) => candidate.approval.approval === approval,
           )
           if (held === undefined) return yield* new UnknownApproval({ approval })
@@ -5868,7 +5944,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           yield* Effect.uninterruptible(
             Effect.gen(function* () {
               yield* update((emit) => {
-                approvals.delete(slot.id)
+                settle(held)
                 emit({ _tag: "ApprovalResolved", approval, approved: approve })
               })
               if (!approve) return
