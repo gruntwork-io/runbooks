@@ -184,7 +184,7 @@ describe("the Files panel", () => {
     expect(split.dataset.files).toBe("shown")
     expect(screen.getByRole("button", { name: `Copy full path: ${FOLDER}` })).toBeDefined()
     // The folder as today's panel shows it, its full path on hover.
-    expect(screen.getByTitle(FOLDER).textContent).toBe("./generated")
+    expect(screen.getByTitle(FOLDER).textContent).toBe("session/generated")
     expect(items()).toEqual(["config@1", "README.md@1"])
 
     // A folder opens to its files and closes again, by click or key.
@@ -215,6 +215,63 @@ describe("the Files panel", () => {
     expect(card.textContent).toBe("README.md3 lines# alpha\n\nThis line stays the same.\n")
     expect(within(tree()).queryByText("app.yaml")).toBeNull()
     expect(screen.getByTestId("filetree-generated").contains(card)).toBe(true)
+  })
+
+  it("heads each file's card as today's: a chevron that folds it, a file icon, its path, a button that copies the path, its line count", async () => {
+    const written: string[] = []
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: (copied: string) => (written.push(copied), Promise.resolve()) },
+    })
+    await shown({ generated: { folder: FOLDER, files: TEMPLATE } })
+    const card = await screen.findByTestId("code-file-README.md")
+    const fold = within(card).getByRole("button", { name: "README.md" })
+    expect(fold.getAttribute("aria-expanded")).toBe("true")
+    expect(Array.from(fold.querySelectorAll("svg"), (icon) => icon.classList[1])).toEqual([
+      "lucide-chevron-right",
+      "lucide-file-code",
+    ])
+    await userEvent.click(within(card).getByRole("button", { name: "Copy file path" }))
+    expect(written).toEqual(["README.md"])
+    expect(card.querySelector("header")?.textContent).toContain("3 lines")
+
+    // Folded, it is its header alone, as long as the person leaves it so.
+    await userEvent.click(fold)
+    expect(fold.getAttribute("aria-expanded")).toBe("false")
+    expect(card.querySelector("pre")).toBeNull()
+    await userEvent.click(fold)
+    expect(card.querySelector("pre")).not.toBeNull()
+    Reflect.deleteProperty(navigator, "clipboard")
+  })
+
+  it("numbers each line of a file's text, in a gutter as wide as its last number", async () => {
+    const long = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join("\n")
+    await shown({ generated: { folder: FOLDER, files: [...TEMPLATE, text("long.txt", long)] } })
+    const card = await screen.findByTestId("code-file-README.md")
+    const lines = Array.from(card.querySelectorAll(".files-line"), (line) => line.textContent)
+    expect(lines).toEqual(["# alpha", "", "This line stays the same."])
+    const code = (path: string) => screen.getByTestId(`code-file-${path}`).querySelector("code")
+    expect(code("README.md")?.style.getPropertyValue("--files-gutter")).toBe("1ch")
+    expect(code("long.txt")?.style.getPropertyValue("--files-gutter")).toBe("2ch")
+  })
+
+  it("starts each card folded past 25 files, as today's, and opens the one picked in the tree", async () => {
+    const many = Array.from({ length: 26 }, (_, i) =>
+      text(`f${String(i).padStart(2, "0")}.txt`, "x\n"),
+    )
+    await shown({ generated: { folder: FOLDER, files: many } })
+    const card = await screen.findByTestId("code-file-f07.txt")
+    expect(card.querySelector("pre")).toBeNull()
+    await userEvent.click(screen.getByRole("treeitem", { name: "f07.txt" }))
+    expect(card.querySelector("pre")).not.toBeNull()
+    expect(screen.getByTestId("code-file-f08.txt").querySelector("pre")).toBeNull()
+  })
+
+  it("says the generated folder is in the session's own, with a folder icon, as today's", async () => {
+    await shown({ generated: { folder: FOLDER, files: TEMPLATE } })
+    const folder = await screen.findByTitle(FOLDER)
+    expect(folder.textContent).toBe("session/generated")
+    expect(folder.previousElementSibling?.classList.contains("lucide-folder")).toBe(true)
   })
 
   it("says why a file shows no text, and that the folder holds more than it lists", async () => {
