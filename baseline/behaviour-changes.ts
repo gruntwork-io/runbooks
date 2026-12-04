@@ -1,5 +1,5 @@
 /**
- * The twenty-eight behaviour changes the rebuild makes on purpose
+ * The twenty-nine behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -45,6 +45,7 @@ export type BehaviourChange =
   | "commandPreview"
   | "waitingChipLinks"
   | "cloneLimits"
+  | "dirPickerAfterTrust"
 
 interface Change {
   readonly before: string
@@ -337,6 +338,21 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "A run stops, and fails, at 10 minutes, an adopted checkout's among them, and a clone from Git URL at 2 GiB, 100,000 files and folders, or a path longer than the system opens; an adopted checkout's clone and a folder Use existing takes aren't measured. A remote runbook's clone stops at all four",
     unpinned:
       "No baseline fixture or old e2e spec clones a repository that takes 10 minutes, 2 GiB or 100,000 files and folders, or holds a path longer than the system opens: the largest they clone is gruntwork-io/runbooks, 1,581 files and a 167 MiB pack. blocks/git-clone/block.test.ts and cli.test.ts test the new behaviour, and packages/platform-node/src/layers/GitCliClient.test.ts a remote runbook's clone.",
+  },
+  /**
+   * DirPicker's folders are its view data (blocks/dir-picker/block.ts,
+   * `viewData`), which the engine reads for any block only once the session
+   * is trusted, since a read reaches the person's machine as a run does.
+   * The trust prompt lists the block by what its read does. Today's
+   * DirPicker listed as the runbook opened, with no trust
+   * (web/src/components/mdx/DirPicker/hooks/useDirPicker.ts, `fetchDirs`).
+   */
+  dirPickerAfterTrust: {
+    before: "DirPicker's dropdowns list the folders under its root as the runbook opens",
+    after:
+      "They list them once the runbook is trusted, and the trust prompt says the block may list the folders under its root folder; until then the block says so, with no dropdown, and the path can be typed",
+    unpinned:
+      "No baseline fixture or old e2e spec reads DirPicker's dropdowns before trust: kitchen-sink.spec.ts checks only that its DirPicker shows its title and no error, which it still does. blocks/dir-picker/View.test.tsx, packages/core/src/engine/formViewData.test.ts and packages/app-renderer/src/trustPrompt.test.tsx test the new behaviour, and e2e/dir-picker.spec.ts drives it.",
   },
 }
 
