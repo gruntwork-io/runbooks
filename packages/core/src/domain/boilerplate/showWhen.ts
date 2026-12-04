@@ -155,7 +155,7 @@ export function showWhenProblems(variables: ReadonlyArray<Field>): ShowWhenProbl
       const cycle = [...path.slice(start), name]
       problems.push({
         variable: cycle[0]!,
-        message: `the \`x-show-when\` conditions of these fields depend on each other in a cycle: ${cycle.join(" → ")}`,
+        message: `the \`x-show-when\` conditions of these fields depend on each other in a cycle: ${cycle.map(said).join(" → ")}`,
       })
       return
     }
