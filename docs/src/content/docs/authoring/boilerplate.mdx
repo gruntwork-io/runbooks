@@ -740,11 +740,11 @@ On a `list` variable, `x-schema` makes the list a fixed-length tuple. Its keys a
 
 The form renders one input per element, in position order.
 
-A list is either a multi-select or a tuple, so an `x-schema` beside [`x-options`](#x-options) is a configuration error: remove one of them. So is an `x-schema` on a variable that isn't a `list` or a `map`.
+A list is either a multi-select or a tuple, so an `x-schema` beside [`x-options`](#x-options) does nothing, and Runbooks shows a warning at its line: remove one of them. An `x-schema` on a variable that isn't a `list` or a `map`, or one with no keys on a `list`, does nothing either, with a warning.
 
 ### `x-schema-instance-label`
 
-Sets the label for each entry of a schema-based map. It defaults to "Entry name". On a variable that isn't a `map` it is a configuration error:
+Sets the label for each entry of a schema-based map. It defaults to "Entry name". On a variable that isn't a `map` it does nothing, and Runbooks shows a warning at its line:
 
 ```yaml
 - name: AWSAccounts

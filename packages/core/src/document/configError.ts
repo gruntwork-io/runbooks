@@ -147,6 +147,12 @@ export const ConfigWarningCode = Schema.Literals([
   "envConflict",
   /** A prop the block does not take. It is ignored, as today. */
   "unknownProp",
+  /**
+   * A setting in a block's YAML, or in a file it names, that does nothing
+   * where it is written, such as a boilerplate.yml's `x-schema` on a
+   * string (`BlockBase.ignoredSettings`). It is ignored, as today.
+   */
+  "ignoredSetting",
 ])
 export type ConfigWarningCode = typeof ConfigWarningCode.Type
 
