@@ -364,6 +364,8 @@ export function BlockFrame({
   const instructed = instructionMode && instructedIn(block.class)
   const hidden = useHidden(runbook)
   const [said, setSaid] = useState<string>()
+  // The person pressed the block's run since it last reset, for the form's required errors.
+  const [asked, setAsked] = useState(false)
   // The next run the frame draws above Run, which instruction mode doesn't.
   const drawn = instructed ? undefined : shown?.nextRun
   // A run of what the person read: the engine refuses it once the block's next run is another (`NextRunChanged`).
@@ -379,6 +381,10 @@ export function BlockFrame({
           Effect.sync(() => setSaid(line)),
         )
   const act = (request: ViewRequest) => {
+    // A press of the block's run shows the form's required errors from then, as today's; a reset
+    // holds them back again.
+    if (request._tag === "RunBlock") setAsked(true)
+    else if (request._tag === "ResetBlock") setAsked(false)
     Effect.runFork(ask(request))
   }
   // As `ask`, ending with what the frame says of the answer: undefined when the engine took the
@@ -421,6 +427,7 @@ export function BlockFrame({
   const fields =
     view?.fields === undefined ? null : (
       <FormView
+        asked={asked}
         fields={view.fields}
         sections={view.sections ?? []}
         sequence={view.sequence}

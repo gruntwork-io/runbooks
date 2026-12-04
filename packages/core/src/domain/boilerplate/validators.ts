@@ -135,6 +135,9 @@ export const applyValidationRule = (value: string, rule: Validation): string | u
   }
 }
 
+/** The error for a required value left empty, naming it by `label`. */
+export const requiredMessage = (label: string): string => `${label} is required`
+
 /**
  * Validates a value against a variable's definition: the required check
  * first, then each validation rule against the value's string form.
@@ -166,7 +169,7 @@ export const validateVariableValue = (
         !Array.isArray(value) &&
         Object.keys(value).length === 0)
     if (isEmpty) {
-      return `${label} is required`
+      return requiredMessage(label)
     }
   }
 

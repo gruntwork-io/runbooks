@@ -80,7 +80,7 @@ export { describeShowCondition } from "../document/showCondition.ts"
  * A field's label, from its name: the window draws it, and the engine's
  * messages about a field name it the same way.
  */
-export { fieldLabel } from "./label.ts"
+export { fieldLabel, requiredError } from "./label.ts"
 
 /** The icons a field's tabs name (`FieldView`'s `tabs`), which the window maps to its own. */
 export type { IconName } from "@runbooks/blocks-core/form"

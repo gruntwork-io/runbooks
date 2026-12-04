@@ -22,7 +22,7 @@ import {
 } from "./form.ts"
 import { hold } from "./held.ts"
 import { linkedValue } from "./linked.ts"
-import { LIMITS } from "./protocol.ts"
+import { LIMITS, requiredError } from "./protocol.ts"
 
 /**
  * The boilerplate renderer as these tests have it: text with actions
@@ -245,6 +245,11 @@ describe("a required field's message", () => {
     expect(fieldViews(form, NONE).map((view) => view.error)).toEqual([
       "MR Title is required",
       "AWS Account Name is required",
+    ])
+    // The window knows it by the protocol's `requiredError`, which it holds back until the person acts.
+    expect(fieldViews(form, NONE).map((view) => view.error === requiredError(view.name))).toEqual([
+      true,
+      true,
     ])
   })
 })

@@ -47,12 +47,13 @@ import {
 import { CommandEmpty, CommandInput, CommandItem, CommandList, CommandRoot } from "cmdk"
 import { Effect, Equal, Exit, Function } from "effect"
 import { ChevronDown, ChevronRight, ChevronsUpDown, Info, RotateCcw, X } from "lucide-react"
-import { type ReactNode, useId, useState } from "react"
+import { type FocusEvent, type ReactNode, useId, useState } from "react"
 import { flushSync } from "react-dom"
 import {
   type BlockView,
   type FieldView,
   fieldLabel,
+  requiredError,
   type SetValuesResult,
 } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
@@ -269,6 +270,7 @@ function withPartDrafts(field: FieldView, drafts: ReadonlyMap<string, PartDraft>
 }
 
 export function FormView({
+  asked = false,
   fields,
   sections,
   sequence,
@@ -277,6 +279,12 @@ export function FormView({
   session,
   onPage,
 }: {
+  /**
+   * The person pressed the block's run (Submit, Clone or Run): from then
+   * the form shows an empty required field's error, which it holds back
+   * until then, or until the person leaves the field, as today's does.
+   */
+  readonly asked?: boolean
   readonly fields: ReadonlyArray<FieldView>
   readonly sections: ReadonlyArray<Section>
   /** The last event the view of the fields reflects (`BlockView.sequence`). */
@@ -297,6 +305,8 @@ export function FormView({
   readonly onPage: ReadonlySet<string>
 }) {
   const [drafts, setDrafts] = useState<ReadonlyMap<string, Draft>>(new Map())
+  // The fields the person has left, whose required error shows from then.
+  const [left, setLeft] = useState<ReadonlySet<string>>(new Set())
   const current = settled(drafts, fields, sequence)
   if (current !== drafts) setDrafts(current)
   const [partDrafts, setPartDrafts] = useState<ReadonlyMap<string, PartDraft>>(new Map())
@@ -380,14 +390,23 @@ export function FormView({
         onPart={(key, next) => changePart(field.name, key, next)}
         onPage={onPage}
         onReset={resettable(field, value) ? () => change(field.name, field.default) : undefined}
+        onLeave={() =>
+          setLeft((before) => (before.has(field.name) ? before : new Set(before).add(field.name)))
+        }
         runbook={runbook}
         session={session}
       />
     )
   }
+  // An empty required field's error waits for the person, as today's: every other shows at once.
+  const shown = fields.map((field) =>
+    !asked && !left.has(field.name) && field.required && field.error === requiredError(field.name)
+      ? withoutError(field)
+      : field,
+  )
   return (
     <div className="form">
-      {runsOf(fields).map(({ section, fields: inRun }, index) =>
+      {runsOf(shown).map(({ section, fields: inRun }, index) =>
         section === undefined ? (
           inRun.map(drawn)
         ) : (
@@ -501,16 +520,24 @@ function FormField({
   onPart,
   onPage,
   onReset,
+  onLeave,
   runbook,
   session,
 }: Omit<ControlProps, "id" | "labelId"> & {
   /** Puts the field's default back, when it holds another value the person can change. */
   readonly onReset: (() => void) | undefined
+  /** The focus left the field, from a control or a button in it. */
+  readonly onLeave: () => void
   readonly runbook: string
   readonly session: string
 }) {
   const id = useId()
   const labelId = `${id}-label`
+  // Focus moving within the field, as from its box to its Reset, doesn't leave it.
+  const leave = (event: FocusEvent<HTMLDivElement>) => {
+    if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)))
+      onLeave()
+  }
   const label = (
     <label htmlFor={id} id={labelId} className="form-label">
       {fieldLabel(field.name)}
@@ -561,14 +588,14 @@ function FormField({
   // Today's tabs stand alone: no label, Reset or help over them; the tab list is named for the field.
   if (field.type === "enum" && field.tabs !== undefined && !field.sensitive)
     return (
-      <div className="form-field" data-testid={`field-${field.name}`}>
+      <div className="form-field" data-testid={`field-${field.name}`} onBlur={leave}>
         <TabsControl id={id} field={field} tabs={field.tabs} value={value} onChange={onChange} />
         {field.error === undefined ? null : <p className="form-error">{field.error}</p>}
       </div>
     )
   const box = field.type === "bool" && !field.sensitive
   return (
-    <div className="form-field" data-testid={`field-${field.name}`}>
+    <div className="form-field" data-testid={`field-${field.name}`} onBlur={leave}>
       {box ? (
         <div className="form-check">
           {control}
@@ -617,6 +644,12 @@ function FieldTip({ label, children }: { readonly label: string; readonly childr
       </Tooltip>
     </TooltipProvider>
   )
+}
+
+/** `field` without its error, for one the form holds back. */
+function withoutError<F extends FieldView>(field: F): F {
+  const { error: _held, ...rest } = field
+  return rest as F
 }
 
 /** What a person types in or presses in a control. */
