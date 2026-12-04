@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import { BlockStatus } from "@runbooks/blocks-core/status"
+import { codePointName } from "@runbooks/core/protocol"
 import type { CloneFindings } from "./findings.ts"
 import { GitCloneView } from "./View.tsx"
 
@@ -13,9 +14,17 @@ const DONE = status({ _tag: "Done", outcome: "success" })
 const FOUND = { files: 13, path: "/work/s1/target-repo", inWorkingFolder: "target-repo" }
 const MARKDOWN = "<p>Clone the repository.</p>"
 
+/** The frame's one-line drawing (`ViewProps.oneLine`) as these tests see it: U+202E, a tab and a line break each as ‹U+XXXX›. */
+const oneLine = (text: string) =>
+  text.replace(/[\u202E\t\n]/gu, (found) => `‹${codePointName(found.codePointAt(0) ?? 0)}›`)
+
 const drawn = (shown: BlockStatus | undefined, findings: CloneFindings | undefined) =>
   renderToStaticMarkup(
-    <GitCloneView status={shown} {...(findings === undefined ? {} : { findings })}>
+    <GitCloneView
+      status={shown}
+      oneLine={oneLine}
+      {...(findings === undefined ? {} : { findings })}
+    >
       <p>Clone the repository.</p>
     </GitCloneView>,
   )
@@ -48,6 +57,24 @@ describe("GitClone's view", () => {
   it("shows the clone's whole path when it has no label in the working folder", () => {
     const { inWorkingFolder: _, ...unlabelled } = FOUND
     expect(lines(drawn(DONE, unlabelled))).toContain("Local path:/work/s1/target-repo")
+  })
+
+  it("draws the clone's path, labelled or whole, as the frame draws one line, and marks it in each tooltip", () => {
+    const path = "/work/s1/ta\u202Erget\trepo\nx"
+    const marked = "/work/s1/ta[U+202E]rget[U+0009]repo[U+000A]x"
+    for (const [found, shown] of [
+      [
+        { path, inWorkingFolder: "ta\u202Erget\trepo\nx" },
+        "session/ta‹U+202E›rget‹U+0009›repo‹U+000A›x",
+      ],
+      [{ path }, "/work/s1/ta‹U+202E›rget‹U+0009›repo‹U+000A›x"],
+    ] as const) {
+      const markup = drawn(DONE, found)
+      expect(markup).not.toMatch(/[\u202E\t\n]/u)
+      expect(lines(markup)).toContain(`Local path:${shown}`)
+      expect(markup).toContain(`title="${marked}"`)
+      expect(markup).toContain(`title="Copy full path: ${marked}"`)
+    }
   })
 
   it("says one file as one, and leaves out a count git didn't give", () => {

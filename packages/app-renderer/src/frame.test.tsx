@@ -191,6 +191,28 @@ describe("a block's frame", () => {
     expect(shown).not.toContain("can&#x27;t show")
   })
 
+  it("gives a view the window's one-line drawing: each invisible character, tab and line break a mark", () => {
+    const Named: View<Schema.Json, Schema.Json> = ({ oneLine }) => (
+      <p className="named">{oneLine("a\u202Eb\tc\nd")}</p>
+    )
+    const shown = renderToStaticMarkup(
+      <ViewsContext value={{ Example: Named }}>
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [placed({ class: "display", step: false, props: {} })],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </ViewsContext>,
+    )
+    const named = shown.match(/<p class="named">.*?<\/p>/)?.[0] ?? ""
+    expect(named).not.toMatch(/[\u202E\t\n]/u)
+    expect(named.replace(/<[^>]+>/g, "")).toBe("aU+202EbU+0009cU+000Ad")
+    expect(named.match(/<mark class="next-run-invisible"/g)).toHaveLength(3)
+  })
+
   /** The page with one display block drawn by a view that shows its props, or nothing. */
   const displayed = (block: DocumentBlock) => {
     const Note: View<Schema.Json, Schema.Json> = ({ props, children }) =>
@@ -2282,6 +2304,26 @@ describe("a task's default view", () => {
       'clone {"_tag":"RunBlock","existingFolder":{"choice":"delete","path":"/work/s/infra"}}',
       'clone {"_tag":"RunBlock","existingFolder":{"choice":"use","path":"/work/s/infra"}}',
     ])
+  })
+
+  it("marks each invisible character, tab and line break in the folder's label, its whole path and its tooltip", async () => {
+    const asked = askingAbout("person")
+    for (const [path, shown] of [
+      ["/work/s/in\u202Efra\tx\ny", "session/inU+202EfraU+0009xU+000Ay"],
+      ["/work/s/a\\b\u202E", "/work/s/a\\bU+202E"],
+    ] as const) {
+      await asked.again(path)
+      const code = screen
+        .getByRole("region", { name: "A folder already there" })
+        .querySelector("code")
+      expect(code?.textContent).toBe(shown)
+      expect(code?.querySelectorAll("mark.next-run-invisible").length).toBe(
+        path.endsWith("y") ? 3 : 1,
+      )
+      expect(code?.getAttribute("title")).toBe(
+        path.replace("\u202E", "[U+202E]").replace("\t", "[U+0009]").replace("\n", "[U+000A]"),
+      )
+    }
   })
 
   it("shows the folder's whole path when the engine gives it no label in the working folder", async () => {

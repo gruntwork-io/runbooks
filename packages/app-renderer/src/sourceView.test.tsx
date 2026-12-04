@@ -3,7 +3,7 @@ import { Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
 import { ScriptFiles } from "@runbooks/core/protocol"
 import type { ScriptFilesShown } from "./scriptFiles.ts"
-import { linesIn, SourceCode } from "./sourceView.tsx"
+import { linesIn, ScriptFacts, SourceCode } from "./sourceView.tsx"
 
 // A block's source view, "View Source Code", rendered to the markup the
 // page would hold: closed, and open with what the window read.
@@ -22,6 +22,16 @@ const READ = Schema.decodeUnknownSync(ScriptFiles)({
 const [UTIL, GREET] = READ.files
 if (GREET === undefined || UTIL === undefined) throw new Error("READ names two files")
 const GREET_SH = GREET.path
+
+/** A script's path that holds a right-to-left override, a tab and a line break. */
+const TRICKY = Schema.decodeUnknownSync(ScriptFiles)({
+  document: `sha256:${"1".repeat(64)}`,
+  files: [{ path: "de\u202Eploy\tit\nnow.sh", language: "bash", text: "echo\n" }],
+}).files[0]?.path
+if (TRICKY === undefined) throw new Error("TRICKY names a file")
+
+/** The text of `markup`, its tags left out: a mark's code point name stands where its character was. */
+const textOf = (markup: string) => markup.replace(/<[^>]+>/g, "")
 
 const drawn = (open: boolean, shown: ScriptFilesShown | undefined, path = GREET_SH) =>
   renderToStaticMarkup(<SourceCode path={path} open={open} shown={shown} onToggle={() => {}} />)
@@ -70,6 +80,22 @@ describe("a block's source view", () => {
   it("says the block no longer names the file when what the window read lacks it", () => {
     const shown = drawn(true, { _tag: "Read", files: [UTIL] })
     expect(shown).toContain('<p class="source-view-note">The block no longer names this file.</p>')
+  })
+
+  it("marks each invisible character, tab and line break in the file's path, in its bar and in its label", () => {
+    const shown = drawn(false, undefined, TRICKY)
+    expect(shown).not.toMatch(/[\u202E\t\n]/u)
+    expect(shown).toContain('aria-label="Source of de[U+202E]ploy[U+0009]it[U+000A]now.sh"')
+    const bar = shown.match(/<span class="source-view-path">.*?<\/span>/)?.[0] ?? ""
+    expect(textOf(bar)).toBe("Path: deU+202EployU+0009itU+000Anow.sh")
+    expect(bar.match(/<mark class="next-run-invisible"/g)).toHaveLength(3)
+  })
+
+  it("marks each invisible character, tab and line break in the path a next run says over its buttons", () => {
+    const shown = renderToStaticMarkup(<ScriptFacts path={TRICKY} language="bash" lines={1} />)
+    expect(shown).not.toMatch(/[\u202E\t\n]/u)
+    expect(textOf(shown)).toBe("Language:bashLines:1Path:deU+202EployU+0009itU+000Anow.sh")
+    expect(shown.match(/<mark class="next-run-invisible"/g)).toHaveLength(3)
   })
 
   it.each([
