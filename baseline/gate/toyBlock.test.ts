@@ -533,11 +533,30 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     },
   )
 
-  it("heals what a killed run left, its folder, its lines or both, then adds the toy once", () => {
+  /** Whether the toy's whole folder is in the tree under `root`, as its patch adds it. */
+  const wholeIn = (root: string) =>
+    Bun.spawnSync(["git", "apply", "--reverse", "--check", `--include=${FOLDER}*`, PATCH], {
+      cwd: root,
+    }).exitCode === 0
+
+  /** Takes `files` of the toy's folder out of the tree under `root`, as a take-out stopped part way leaves it. */
+  const removeFrom = (root: string, files: ReadonlyArray<string>) => {
+    for (const file of files) rmSync(path.join(root, FOLDER, file))
+  }
+
+  it("heals what a killed run left, its folder or part of it, its lines, or both, then adds the toy once", () => {
     const left: Record<string, (root: string) => void> = {
       "folder and lines": (root) => addToy(root, TASK_TOY),
       "folder only": (root) => {
         Bun.spawnSync(["git", "apply", `--include=${FOLDER}*`, PATCH], { cwd: root })
+      },
+      "part of its folder and its lines": (root) => {
+        addToy(root, TASK_TOY)
+        removeFrom(root, ["docs.mdx", "testdata/says/runbook_test.yml"])
+      },
+      "part of its folder only": (root) => {
+        Bun.spawnSync(["git", "apply", `--include=${FOLDER}*`, PATCH], { cwd: root })
+        removeFrom(root, ["block.ts", "View.tsx"])
       },
       "lines only": (root) => {
         for (const { file, line } of LINES) {
@@ -552,6 +571,7 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
       leave(root)
       expect({ name, in: toyIn(root, TASK_TOY) }).toEqual({ name, in: true })
       expect({ name, refused: putToyIn(root, TASK_TOY) }).toEqual({ name, refused: undefined })
+      expect({ name, whole: wholeIn(root) }).toEqual({ name, whole: true })
       expect({ name, counts: LINES.map((each) => countOf(root, each)) }).toEqual({
         name,
         counts: [1, 1],
@@ -591,16 +611,30 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     )
   })
 
-  it("refuses a tree with a blocks/toy/ of its own, and changes nothing", () => {
+  it("refuses a tree with a blocks/toy/ of its own, changes nothing, and names the command that removes it if a run left it", () => {
     const root = copyWith((_file, text) => text)
     mkdirSync(path.join(root, "blocks/toy"))
     writeFileSync(path.join(root, "blocks/toy/block.ts"), "export const mine = 1\n")
     const before = bytesOf(root)
-    expect(putToyIn(root, TASK_TOY)).toContain("blocks/toy/ is the gate's own")
+    const refused = putToyIn(root, TASK_TOY)
+    expect(refused).toContain("blocks/toy/ is the gate's own")
+    expect(refused).toContain("`rm -rf blocks/toy/`")
     expect(bytesOf(root)).toEqual(before)
     expect(readFileSync(path.join(root, "blocks/toy/block.ts"), "utf8")).toBe(
       "export const mine = 1\n",
     )
+  })
+
+  it("refuses part of the toy's folder with a file changed since it went in, and keeps it", () => {
+    const root = copyWith((_file, text) => text)
+    Bun.spawnSync(["git", "apply", `--include=${FOLDER}*`, PATCH], { cwd: root })
+    removeFrom(root, ["docs.mdx"])
+    const block = path.join(root, FOLDER, "block.ts")
+    const changed = `${readFileSync(block, "utf8")}// changed\n`
+    writeFileSync(block, changed)
+    expect(toyIn(root, TASK_TOY)).toBe(false)
+    expect(putToyIn(root, TASK_TOY)).toContain("`rm -rf blocks/toy/`")
+    expect(readFileSync(block, "utf8")).toBe(changed)
   })
 
   /** The toy whose patch is `name`.patch. */
