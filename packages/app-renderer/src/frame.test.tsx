@@ -950,6 +950,37 @@ describe("a block's frame, as the engine has the block", () => {
     )
   })
 
+  it("marks each invisible character in a field it waits for, as the frame marks other author text", () => {
+    const box = globalThis.document.createElement("div")
+    box.innerHTML = page(
+      followingViews(
+        view("deploy", {
+          _tag: "Blocked",
+          by: [
+            { _tag: "WaitingFor", block: "project", capability: "values" },
+            { _tag: "EmptyInput", block: "config", input: "tags\u200B\u200B.env" },
+          ],
+        }),
+        view(
+          "project",
+          { _tag: "NeedsInput", fields: ["region\u202Ename"] },
+          { class: "form", actions: ["setValues"] },
+        ),
+      ),
+      placed({ id: "deploy" }),
+      placed({ id: "project", class: "form" }),
+      placed({ id: "config", class: "form" }),
+    )
+    const names = Array.from(
+      box.querySelectorAll("#runbook-block-deploy .block-blockers li > code"),
+      (code) => [code.textContent, code.querySelectorAll("mark.next-run-invisible").length],
+    )
+    expect(names).toEqual([
+      ["RegionU+202Ename", 1],
+      ["TagsU+200B ×2.env", 1],
+    ])
+  })
+
   it("names each running block it waits for, and says which of the two runs alone", () => {
     const shown = page(
       followingViews(
@@ -3062,6 +3093,20 @@ describe("the window asking the engine for a block", () => {
       { _tag: "RunBlock" },
       "It didn't run: AWS Region in config are not reviewed.",
     ],
+    // A field's name with its invisible characters marked, as the frame marks author text.
+    [
+      { _tag: "Refused", reason: { _tag: "NeedsInput", fields: ["region\u202Ename"] } },
+      { _tag: "RunBlock" },
+      "It didn't run: it needs Region[U+202E]name.",
+    ],
+    [
+      {
+        _tag: "Refused",
+        reason: { _tag: "NeedsReview", form: "config", fields: [], unreviewed: ["tags\u200B"] },
+      },
+      { _tag: "RunBlock" },
+      "It didn't run: Tags[U+200B] in config are not reviewed.",
+    ],
     // It hid between the click and the run: its frame is hidden, until it shows again.
     [
       { _tag: "Refused", reason: { _tag: "Hidden" } },
@@ -3117,6 +3162,11 @@ describe("the window asking the engine for a block", () => {
       { errors: {}, rejected: { owner: "It is read-only." }, unreviewed: [] },
       { _tag: "SetValues", values: { owner: "me" } },
       "owner: It is read-only.",
+    ],
+    [
+      { errors: {}, rejected: { "own\u202Eer": "It is read-only." }, unreviewed: [] },
+      { _tag: "SetValues", values: { "own\u202Eer": "me" } },
+      "own[U+202E]er: It is read-only.",
     ],
     [
       { _tag: "NotOffered", field: "id", value: "Nope", offered: ["Admin", "ReadOnly"] },
