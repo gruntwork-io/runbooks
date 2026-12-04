@@ -1,7 +1,8 @@
 import { describe, expect, it } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
-import type { FolderView } from "@runbooks/core/protocol"
-import { DirPickerView, pickedPath, pickOf, shownOf, waiting } from "./View.tsx"
+import type { ViewDataDecoded } from "@runbooks/core/protocol"
+import type { DirPickerFolders } from "./block.ts"
+import { DirPickerView, type Listing, pickedPath, pickOf, shownOf, waiting } from "./View.tsx"
 
 // What DirPicker's view draws from the levels the engine listed, and what
 // a pick asks for. Picking in a page, and the engine listing again for it,
@@ -12,15 +13,33 @@ type Markdown = Parameters<typeof DirPickerView>[0]["markdown"]
 
 const listed = (...folders: string[]) => ({ _tag: "Listed", folders }) as const
 
-/** The view, as the window draws it, for `folders`. */
-const drawn = (props: Props, folders?: FolderView, markdown: Markdown = {}) =>
+/** `listing` as the engine sends it, read: the view data of a block that listed it. */
+function read(listing: Listing): ViewDataDecoded<DirPickerFolders> {
+  const [first, ...rest] = listing.levels
+  if (first === undefined) throw new Error("A listing has a level, the root's.")
+  return { _tag: "Read", data: { _tag: "Folders", path: listing.path, levels: [first, ...rest] } }
+}
+
+/** The view, as the window draws it, with `viewData`, or none, as before trust. */
+const drawnWith = (
+  props: Props,
+  viewData: ViewDataDecoded<DirPickerFolders> | undefined,
+  instructionMode = false,
+) =>
   renderToStaticMarkup(
     <DirPickerView
       props={props}
-      markdown={markdown}
+      markdown={{}}
       act={() => {}}
-      {...(folders === undefined ? {} : { folders })}
+      instructionMode={instructionMode}
+      {...(viewData === undefined ? {} : { viewData })}
     />,
+  )
+
+/** The view, as the window draws it, for the levels the engine listed. */
+const drawn = (props: Props, folders: Listing, markdown: Markdown = {}) =>
+  renderToStaticMarkup(
+    <DirPickerView props={props} markdown={markdown} act={() => {}} viewData={read(folders)} />,
   )
 
 /** What the dropdowns say: each one's label, and its selected option's text. */
@@ -38,7 +57,7 @@ const paragraphs = (markup: string) =>
     inner.replace(/<[^>]+>/g, ""),
   )
 
-const PROD: FolderView = {
+const PROD: Listing = {
   path: "prod/us-east-1",
   levels: [listed("dev", "prod"), listed("us-east-1", "us-west-2"), listed("vpc")],
 }
@@ -64,7 +83,7 @@ describe("DirPicker's view", () => {
   })
 
   it("shows Select at a level whose folder the path names is not listed, as a typed path's may be", () => {
-    const typed: FolderView = {
+    const typed: Listing = {
       path: "prod/nowhere",
       levels: [listed("dev", "prod"), listed("us-east-1")],
     }
@@ -123,9 +142,45 @@ describe("DirPicker's view", () => {
     }
   })
 
-  it("draws no dropdown before the engine lists any: untrusted, or waiting for the repository", () => {
-    expect(drawn({ dirLabels: ["Environment"] })).not.toContain("<select")
-    expect(drawn({ pathLabel: "Target Path" })).toContain("Target Path")
+  it("says before trust that it lists folders once the runbook is trusted, and draws no dropdown, so no empty list", () => {
+    const untrusted = drawnWith({ dirLabels: ["Environment"], pathLabel: "Target Path" }, undefined)
+    expect(untrusted).not.toContain("<select")
+    expect(paragraphs(untrusted)).toEqual([
+      "Lists folders to pick from once you trust this runbook.",
+      "Target Path",
+    ])
+    // Instruction mode asks for no trust: folders come only from a session trusted before.
+    expect(paragraphs(drawnWith({}, undefined, true))).toEqual([
+      "Instruction mode lists folders only in a session you trusted before: type the path.",
+    ])
+  })
+
+  it("draws only its caption while its first listing is under way, or while the repository it lists is not made", () => {
+    for (const viewData of [
+      { _tag: "Reading" },
+      { _tag: "Read", data: { _tag: "NoRepository" } },
+    ] as const) {
+      const markup = drawnWith({ dirLabels: ["Environment"], pathLabel: "Target Path" }, viewData)
+      expect(markup).not.toContain("<select")
+      expect(paragraphs(markup)).toEqual(["Target Path"])
+    }
+  })
+
+  it("says so when the engine kept no listing: too large, too slow, or a fault in the read", () => {
+    const alerts = (viewData: ViewDataDecoded<DirPickerFolders>) =>
+      Array.from(
+        drawnWith({}, viewData).matchAll(/<p role="alert"[^>]*>([^<]*)<\/p>/g),
+        ([, a]) => a,
+      )
+    expect(alerts({ _tag: "TooLarge" })).toEqual([
+      "The folders are too many to list: type the path.",
+    ])
+    expect(alerts({ _tag: "TookTooLong" })).toEqual([
+      "Listing the folders took over 10 seconds, so it was stopped: type the path.",
+    ])
+    expect(alerts({ _tag: "Unencodable" })).toEqual([
+      "The folders could not be listed: type the path.",
+    ])
   })
 })
 
@@ -150,12 +205,12 @@ describe("a pick", () => {
   })
 
   it("made while another waits, waits through the listing the other asked for, for its own", () => {
-    const root: FolderView = { path: "", levels: [listed("prod", "staging")] }
+    const root: Listing = { path: "", levels: [listed("prod", "staging")] }
     const first = pickOf("prod", root, undefined)
     // Staging is picked before prod's listing comes, and then prod's comes.
     const second = pickOf("staging", root, first)
     expect(waiting(second, root)).toBe(true)
-    const prod: FolderView = { path: "prod", levels: [listed("prod", "staging"), listed("vpc")] }
+    const prod: Listing = { path: "prod", levels: [listed("prod", "staging"), listed("vpc")] }
     expect(waiting(second, prod)).toBe(true)
     expect(shownOf(prod, second)).toEqual({
       names: ["staging"],

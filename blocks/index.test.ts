@@ -269,7 +269,7 @@ function givenFor(block: Holding, p: unknown, files: ReadonlyMap<string, string>
       return {
         ...common,
         fields: Effect.runSyncExit(block.fields(p, files)),
-        folders: block.folders?.(p),
+        viewDataTemplates: block.viewData?.templates?.(p),
         viewValues: block.viewValues?.(p),
       }
     case "task":
@@ -280,7 +280,7 @@ function givenFor(block: Holding, p: unknown, files: ReadonlyMap<string, string>
         scripts: block.scripts?.(p),
         timeLimit: block.timeLimit?.(p),
         exclusive: block.exclusive?.(p),
-        preview: block.preview?.(p),
+        viewDataTemplates: block.viewData?.templates?.(p),
         labels: labelsOf(block, p, new Map()),
         instruction: block.instruction(p, { values: new Map(), outputs: new Map(), files }),
       }

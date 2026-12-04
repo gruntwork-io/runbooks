@@ -1,24 +1,35 @@
 import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
 import { renderToStaticMarkup } from "react-dom/server"
-import { LIMITS, PreviewView } from "@runbooks/core/protocol"
+import { LIMITS, ViewDataView } from "@runbooks/core/protocol"
+import { MAX_PREVIEW_CHARS, RenderedFile } from "./block.ts"
 import { TemplateInlineView } from "./View.tsx"
 
-// What TemplateInline's view draws of each preview the engine sends. The
-// frame's part, the blockers' links and drawing the view in instruction
-// mode, is frame.test.tsx's; the engine's, what it renders when, is
-// block.test.ts's.
+// What TemplateInline's view draws of each state of its view data the
+// engine sends. The frame's part, the blockers' links and drawing the view
+// in instruction mode, is frame.test.tsx's; the engine's, what it renders
+// when, is block.test.ts's.
 
-const decode = Schema.decodeUnknownSync(PreviewView)
+const decodeView = Schema.decodeUnknownSync(ViewDataView)
+const decodeFile = Schema.decodeUnknownSync(RenderedFile)
 
-/** The view of `preview`, as the engine sends it, with the frame's blockers when `blockers` is. */
-const drawn = (preview: unknown, blockers?: (by: ReadonlyArray<unknown>) => string) =>
-  renderToStaticMarkup(
+/** The view of `viewData`, as the engine sends it, with the frame's blockers when `blockers` is. */
+const drawnWith = (viewData: unknown, blockers?: (by: ReadonlyArray<unknown>) => string) => {
+  const sent = viewData === undefined ? undefined : decodeView(viewData)
+  return renderToStaticMarkup(
     <TemplateInlineView
-      {...(preview === undefined ? {} : { preview: decode(preview) })}
+      {...(sent === undefined
+        ? {}
+        : {
+            viewData: sent._tag === "Read" ? { _tag: "Read", data: decodeFile(sent.data) } : sent,
+          })}
       {...(blockers === undefined ? {} : { blockers })}
     />,
   )
+}
+
+/** The view of the file the engine rendered, `file`. */
+const drawn = (file: unknown) => drawnWith({ _tag: "Read", data: file })
 
 /** The text of each line the view numbers, as its number and its text. */
 const linesOf = (html: string) =>
@@ -30,12 +41,12 @@ const linesOf = (html: string) =>
   )
 
 describe("TemplateInline's view", () => {
-  it("says the file renders once the runbook is trusted, before the engine sends any preview", () => {
-    expect(drawn(undefined)).toContain("Trust this runbook to see this file rendered.")
+  it("says the file renders once the runbook is trusted, before the engine sends any view data", () => {
+    expect(drawnWith(undefined)).toContain("Trust this runbook to see this file rendered.")
   })
 
   // Instruction mode asks for no trust: no prompt on the page offers it.
-  it("in instruction mode, before any preview, says the file renders only in a session trusted before, and draws its template as written", () => {
+  it("in instruction mode, before any view data, says the file renders only in a session trusted before, and draws its template as written", () => {
     const html = renderToStaticMarkup(
       <TemplateInlineView
         props={{ template: "name: {{ .inputs.Name }}\nport: 80" }}
@@ -56,7 +67,10 @@ describe("TemplateInline's view", () => {
     const html = renderToStaticMarkup(
       <TemplateInlineView
         props={{ template: "name: {{ .inputs.Name }}" }}
-        preview={decode({ _tag: "Rendered", file: "app.yaml", text: "name: edge" })}
+        viewData={{
+          _tag: "Read",
+          data: { _tag: "Rendered", file: "app.yaml", text: "name: edge" },
+        }}
         instructionMode
       />,
     )
@@ -102,18 +116,15 @@ describe("TemplateInline's view", () => {
       { _tag: "EmptyInput", block: "app", input: "Name" },
       { _tag: "WaitingFor", block: "account", capability: "run" },
     ]
-    const linked = drawn(
-      { _tag: "Waiting", file: "a.txt", by },
-      (got) => `[${got.length} blockers]`,
-    )
+    const linked = drawnWith({ _tag: "Waiting", by }, (got) => `[${got.length} blockers]`)
     expect(linked).toContain("[2 blockers]")
     expect(linked).toContain("Waiting for template to render...")
-    const plain = drawn({ _tag: "Waiting", file: "a.txt", by })
+    const plain = drawnWith({ _tag: "Waiting", by })
     expect(plain).toContain("Waiting for: app, account")
   })
 
   it("says a render is under way, failed with the template's error, took too long, or had too large a template", () => {
-    expect(drawn({ _tag: "Rendering", file: "a.txt" })).toContain("Rendering template...")
+    expect(drawnWith({ _tag: "Reading" })).toContain("Rendering template...")
     const failed = drawn({
       _tag: "Failed",
       file: "a.txt",
@@ -130,15 +141,27 @@ describe("TemplateInline's view", () => {
     )
   })
 
-  // The engine's bounds (`LIMITS`), as the engine holds them: a time, and
-  // a length in characters, not bytes.
+  it("says the engine kept no file: one too large to show, a render past the engine's time, or a fault in it", () => {
+    expect(drawnWith({ _tag: "TooLarge" })).toContain(
+      `Error: The rendered file is too large to show.</div><div class="mb-3 text-sm whitespace-pre-wrap text-destructive">Runbooks shows up to ${LIMITS.maxViewDataChars.toLocaleString("en-US")} characters of a block&#x27;s data.`,
+    )
+    expect(drawnWith({ _tag: "TookTooLong" })).toContain(
+      `Runbooks stops a render that takes over ${LIMITS.viewDataTimeLimitMillis / 1000} seconds.`,
+    )
+    expect(drawnWith({ _tag: "Unencodable" })).toContain(
+      "Error: The template could not be rendered: its render failed.",
+    )
+  })
+
+  // The bounds of its render: the engine's time for one (`LIMITS`), and its
+  // own length in characters, not bytes.
   it("says the engine's time limit for a render, and its limit for a template in characters", () => {
     expect(LIMITS.previewTimeLimitMillis % 1000).toBe(0)
     expect(drawn({ _tag: "TookTooLong", file: "a.txt" })).toContain(
       `Runbooks stops a template that takes over ${LIMITS.previewTimeLimitMillis / 1000} seconds.`,
     )
     expect(drawn({ _tag: "TooLarge", file: "a.txt" })).toContain(
-      `Runbooks renders a template of up to ${LIMITS.maxPreviewChars.toLocaleString("en-US")} characters.`,
+      `Runbooks renders a template of up to ${MAX_PREVIEW_CHARS.toLocaleString("en-US")} characters.`,
     )
   })
 })

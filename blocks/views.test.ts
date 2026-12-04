@@ -117,7 +117,10 @@ describe("a view map drawing from the props the engine sends", () => {
   /** Count's view, drawing one more than its decoded count. */
   const CountView: View<typeof CountProps.Type> = ({ props, status, children }) =>
     createElement("p", null, `${props.count + 1} ${status?._tag ?? "no status"}`, children)
-  const drawnFrom = (Drawn: View<Schema.Json, Schema.Json> | undefined, props: Schema.Json) => {
+  const drawnFrom = (
+    Drawn: View<Schema.Json, Schema.Json, Schema.Json> | undefined,
+    props: Schema.Json,
+  ) => {
     if (Drawn === undefined) throw new Error("no view")
     return renderToStaticMarkup(
       createElement(

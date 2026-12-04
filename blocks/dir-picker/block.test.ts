@@ -3,17 +3,17 @@ import { Effect, Layer, Redacted, Schema, Stream } from "effect"
 import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ConfigError } from "@runbooks/core/document/configError"
+import { FileReadError } from "@runbooks/core/errors"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type {
   DocumentBlock,
   EngineClient,
   FieldView,
-  FolderView,
   SessionId,
   ShownView,
 } from "@runbooks/core/protocol"
-import { FileSystem } from "@runbooks/core/services/FileSystem"
+import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
 import { testSessionStore } from "@runbooks/core/test-utils/TestSessionStore"
@@ -21,7 +21,13 @@ import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestBoilerplate, makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { dirPicker } from "./block.ts"
+import {
+  dirPicker,
+  DirPickerFolders,
+  MAX_FOLDERS_PER_LEVEL,
+  MAX_LEVELS,
+  MAX_LISTED_CHARS,
+} from "./block.ts"
 
 // DirPicker through the engine, as a client drives it: the real parser and
 // the real session, over an in-memory file system. A toy task, `Show`,
@@ -31,6 +37,7 @@ import { dirPicker } from "./block.ts"
 
 const RUNBOOK = "/rb/runbook.mdx"
 const blockId = Schema.decodeSync(BlockId)
+const decodeFolders = Schema.decodeUnknownSync(DirPickerFolders)
 
 const show = defineTask({
   name: "Show",
@@ -69,19 +76,34 @@ interface Session {
   readonly shown: (block: string) => Effect.Effect<string | undefined, unknown>
   /** What the block at `index` shows filled, when it shows any (`SessionView.shown`). */
   readonly filled: (index: number) => Effect.Effect<ShownView | undefined, unknown>
-  /** The form's folders once they are listed for `path`. */
-  readonly listed: (block: string, path: string) => Effect.Effect<FolderView, unknown>
+  /** The form's folders once they are listed for `path` (its view data's `Folders`). */
+  readonly listed: (
+    block: string,
+    path: string,
+  ) => Effect.Effect<Extract<DirPickerFolders, { readonly _tag: "Folders" }>, unknown>
+  /** The form's view data, as the engine has it now, its `Read` decoded. */
+  readonly viewData: (block: string) => Effect.Effect<unknown, unknown>
   /** Writes a file in the session's file system, as a run would. */
   readonly write: (file: string) => Effect.Effect<void, unknown>
 }
 
-/** A trusted session of `runbook`, in `/rb`, beside `files`. */
+/** What else a session's file system holds, and how a test changes it. */
+interface Disk {
+  /** Each symbolic link, to the path it leads to. */
+  readonly links?: Readonly<Record<string, string>>
+  /** The file system the session reads, from the in-memory one: it as it is unless given. */
+  readonly through?: (fs: FileSystemShape) => FileSystemShape
+}
+
+/** A trusted session of `runbook`, in `/rb`, beside `files` and what `disk` adds. */
 const withSession = <A>(
   runbook: string,
   use: (s: Session) => Effect.Effect<A, unknown>,
   files: Readonly<Record<string, string>> = {},
+  disk: Disk = {},
 ) => {
-  const fs = testFileSystem({ [RUNBOOK]: runbook, ...files }, ["/rb"])
+  const memory = testFileSystem({ [RUNBOOK]: runbook, ...files }, ["/rb"], disk.links)
+  const fs = disk.through?.(memory) ?? memory
   return Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -123,12 +145,21 @@ const withSession = <A>(
           listed: (block, path) =>
             Effect.gen(function* () {
               for (let tries = 0; tries < 5000; tries++) {
-                const { folders } = yield* view(block)
-                if (folders?.path === path) return folders
+                const { viewData } = yield* view(block)
+                if (viewData?._tag === "Read") {
+                  const data = decodeFolders(viewData.data)
+                  if (data._tag === "Folders" && data.path === path) return data
+                }
                 yield* Effect.sleep("1 millis")
               }
               return yield* Effect.die(new Error(`${block}'s folders for ${path} never came.`))
             }),
+          viewData: (block) =>
+            Effect.map(view(block), ({ viewData }) =>
+              viewData?._tag === "Read"
+                ? { ...viewData, data: decodeFolders(viewData.data) }
+                : viewData,
+            ),
           write: (file) => Effect.orDie(fs.writeFile(file, "")),
         })
       }).pipe(
@@ -489,13 +520,156 @@ describe("DirPicker", () => {
     await withSession(runbook, (s) =>
       Effect.gen(function* () {
         yield* s.write(`/work/${s.session}/live/modules/vpc/main.tf`)
+        // No repository yet: the read says so, and lists nothing.
+        for (let tries = 0; tries < 5000; tries++) {
+          if ((yield* s.viewData("target")) !== undefined) break
+          yield* Effect.sleep("1 millis")
+        }
+        expect(yield* s.viewData("target")).toEqual({
+          _tag: "Read",
+          data: { _tag: "NoRepository" },
+        })
         yield* s.run("repo")
         expect(yield* s.listed("target", "")).toEqual({
+          _tag: "Folders",
           path: "",
           levels: [{ _tag: "Listed", folders: ["modules"] }],
         })
       }),
     )
+  })
+
+  it("names what its read does, for the trust prompt: it lists the folders under its root", async () => {
+    await withSession(PICKER, (s) =>
+      Effect.sync(() => {
+        const [picker] = s.blocks
+        expect(picker?._tag === "Configured" ? picker.viewDataDoes : undefined).toBe(
+          "list the folders under its root folder",
+        )
+      }),
+    )
+  })
+
+  it("lists no symbolic link, walks no path through one, and refuses a root whose real path leaves the runbook's folder", async () => {
+    const files = {
+      "/rb/envs/prod/main.tf": "",
+      "/outside/Documents/notes.txt": "",
+    }
+    const links = {
+      // A link to a folder in the runbook's: not listed, as today's app lists none.
+      "/rb/envs/inside": "/rb/envs/prod",
+      "/rb/envs/prod/away": "/outside/Documents",
+      // A link out of the runbook's folder.
+      "/rb/linked": "/outside",
+    }
+    // The in-memory file system's containment check follows no link: this
+    // one follows each, as the real one does, by each path's real path.
+    const following = (fs: FileSystemShape): FileSystemShape => ({
+      ...fs,
+      isContainedInReal: (at, container) =>
+        Effect.all([fs.canonicalPath(at), fs.canonicalPath(container)]).pipe(
+          Effect.map(([real, base]) => real === base || real.startsWith(`${base}/`)),
+          Effect.orElseSucceed(() => false),
+        ),
+    })
+    const levels = (props: string, path = "") =>
+      withSession(
+        `<DirPicker title="Pick the environment folder" id="target" ${props} />`,
+        (s) =>
+          Effect.gen(function* () {
+            if (path !== "") yield* s.set("target", path)
+            return (yield* s.listed("target", path)).levels
+          }),
+        files,
+        { links, through: following },
+      )
+    expect(await levels('rootDir="envs"')).toEqual([{ _tag: "Listed", folders: ["prod"] }])
+    // A path through a link is no path through a listed folder: the walk stops there.
+    expect(await levels('rootDir="envs"', "prod/away")).toEqual([
+      { _tag: "Listed", folders: ["prod"] },
+    ])
+    // Nothing in the folder the link leads to is read.
+    expect(await levels('rootDir="linked"')).toEqual([
+      { _tag: "Outside", message: "linked leads outside /rb." },
+    ])
+    expect(await levels('rootDir="linked/Documents"')).toEqual([
+      { _tag: "Outside", message: "linked/Documents leads outside /rb." },
+    ])
+  })
+
+  it("says a folder it could not read could not be read, and lists nothing below it", async () => {
+    const files = { "/rb/envs/prod/main.tf": "", "/rb/envs/locked/main.tf": "" }
+    const locked = (fs: FileSystemShape): FileSystemShape => ({
+      ...fs,
+      readdirWithTypes: (at) =>
+        at === "/rb/envs/locked"
+          ? Effect.fail(new FileReadError({ path: at, cause: "permission denied" }))
+          : fs.readdirWithTypes(at),
+    })
+    const levels = await withSession(
+      '<DirPicker title="Pick the environment folder" id="target" rootDir="envs" />',
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.set("target", "locked")
+          return (yield* s.listed("target", "locked")).levels
+        }),
+      files,
+      { through: locked },
+    )
+    expect(levels).toEqual([
+      { _tag: "Listed", folders: ["locked", "prod"] },
+      { _tag: "Unreadable", message: "envs/locked could not be read." },
+    ])
+  })
+
+  it("bounds what it lists: the first folders of a level, the names' length, and how many levels", async () => {
+    const levelsOf = (files: Readonly<Record<string, string>>, path = "") =>
+      withSession(
+        '<DirPicker title="Pick the environment folder" id="target" rootDir="envs" />',
+        (s) =>
+          Effect.gen(function* () {
+            if (path !== "") yield* s.set("target", path)
+            return (yield* s.listed("target", path)).levels
+          }),
+        files,
+      )
+    const named = (count: number, name: (index: number) => string) =>
+      Object.fromEntries(
+        Array.from({ length: count }, (_, index) => [`/rb/envs/${name(index)}/main.tf`, ""]),
+      )
+    const many = named(
+      MAX_FOLDERS_PER_LEVEL + 1,
+      (index) => `env-${String(index).padStart(4, "0")}`,
+    )
+    const [first] = await levelsOf(many)
+    expect(first).toEqual({
+      _tag: "Listed",
+      folders: Array.from(
+        { length: MAX_FOLDERS_PER_LEVEL },
+        (_, index) => `env-${String(index).padStart(4, "0")}`,
+      ),
+      truncated: true,
+    })
+    // A path that names a folder past the cut still lists the level inside it.
+    const past = `env-${MAX_FOLDERS_PER_LEVEL}`
+    const [, inPast] = await levelsOf({ ...many, [`/rb/envs/${past}/inner/main.tf`]: "" }, past)
+    expect(inPast).toEqual({ _tag: "Listed", folders: ["inner"] })
+    // Long names: no more than MAX_LISTED_CHARS of them in all.
+    const long = (index: number) => `${String(index).padStart(3, "0")}${"x".repeat(1_997)}`
+    const [longFirst] = await levelsOf(named(200, long))
+    const kept = Math.floor(MAX_LISTED_CHARS / 2_000)
+    expect(longFirst).toEqual({
+      _tag: "Listed",
+      folders: Array.from({ length: kept }, (_, index) => long(index)),
+      truncated: true,
+    })
+    // A path deeper than MAX_LEVELS lists MAX_LEVELS levels.
+    const deep = Array.from({ length: MAX_LEVELS + 2 }, (_, index) => `d${index}`)
+    const deepLevels = await levelsOf(
+      { [`/rb/envs/${deep.join("/")}/main.tf`]: "" },
+      deep.join("/"),
+    )
+    expect(deepLevels.length).toBe(MAX_LEVELS)
   })
 
   it("shows its labels and caption, filled, and waits for nothing they read: its path is its only input", async () => {

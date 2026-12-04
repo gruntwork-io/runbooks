@@ -1,19 +1,20 @@
 import { describe, expect, it } from "bun:test"
 import path from "node:path"
-import { Effect, Layer, Schema, Stream } from "effect"
-import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
+import { Effect, Layer, Option, Schema, Stream } from "effect"
+import { BlockId, defineTask, type ViewInput } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import type { ConfigError } from "@runbooks/core/document/configError"
 import { FileWriteError, RenderError } from "@runbooks/core/errors"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import type {
-  BlockView,
-  DocumentBlock,
-  EngineClient,
-  PreviewView,
-  SessionId,
+import {
+  type BlockView,
+  type DocumentBlock,
+  type EngineClient,
+  LIMITS,
+  type SessionId,
+  type ViewDataDecoded,
 } from "@runbooks/core/protocol"
 import {
   BoilerplateRenderer,
@@ -28,7 +29,16 @@ import { testSettingsStore } from "@runbooks/core/test-utils/TestSettingsFile"
 import { makeTestGitClient } from "@runbooks/core/test-utils/TestLayer"
 import { makeTestSpawner } from "@runbooks/core/test-utils/TestSpawner"
 import { TOY_REGISTRY } from "@runbooks/core/test-utils/toyRegistry"
-import { DEFAULT_FILE, filePathProblem, templateInline } from "./block.ts"
+import type { RenderBounds } from "@runbooks/core/services/WasmRuntime"
+import {
+  cutPreview,
+  DEFAULT_FILE,
+  filePathProblem,
+  MAX_PREVIEW_CHARS,
+  RenderedFile,
+  renderFile,
+  templateInline,
+} from "./block.ts"
 
 // TemplateInline through the engine, as a client drives it: the real
 // parser, the real session and its previews, over an in-memory file
@@ -124,11 +134,16 @@ interface Session {
     values: Record<string, FieldValue>,
   ) => Effect.Effect<BlockStatus | undefined, unknown>
   readonly run: (block: string) => Effect.Effect<BlockStatus | undefined, unknown>
-  /** The preview of the block at `index` in the document, as the session sends it now. */
-  readonly preview: (index: number) => Effect.Effect<PreviewView | undefined, unknown>
-  /** The preview of the block at `index` once it is no longer on its way. */
-  readonly settled: (index: number) => Effect.Effect<PreviewView | undefined, unknown>
+  /** The view data of the block at `index` in the document, as the session sends it now, a `Read`'s decoded. */
+  readonly viewData: (index: number) => Effect.Effect<Shown | undefined, unknown>
+  /** The view data of the block at `index` once its first read ended. */
+  readonly settled: (index: number) => Effect.Effect<Shown | undefined, unknown>
 }
+
+/** The file TemplateInline shows, as its view gets it. */
+type Shown = ViewDataDecoded<RenderedFile>
+
+const decodeFile = Schema.decodeUnknownSync(RenderedFile)
 
 interface Options {
   /** Whether the person trusts the session once it opens. */
@@ -167,11 +182,11 @@ const withSession = <A>(
         if (options.trust !== false) yield* trusting
         const document = yield* client.GetDocument({ session })
         const target = (block: string) => ({ session, block: blockId(block) })
-        const preview = (index: number) =>
-          Effect.map(
-            client.GetSession({ session }),
-            (got) => got.shown.find((shown) => shown.index === index)?.preview,
-          )
+        const viewData = (index: number) =>
+          Effect.map(client.GetSession({ session }), (got): Shown | undefined => {
+            const now = got.shown.find((shown) => shown.index === index)?.viewData
+            return now?._tag === "Read" ? { _tag: "Read", data: decodeFile(now.data) } : now
+          })
         const run = (block: string) =>
           Effect.andThen(
             client.RunBlock(target(block)),
@@ -183,11 +198,11 @@ const withSession = <A>(
         const settled = (index: number) =>
           Effect.gen(function* () {
             for (let tries = 0; tries < 5000; tries++) {
-              const got = yield* preview(index)
-              if (got !== undefined && got._tag !== "Rendering") return got
+              const got = yield* viewData(index)
+              if (got !== undefined && got._tag !== "Reading") return got
               yield* Effect.sleep("1 millis")
             }
-            return yield* preview(index)
+            return yield* viewData(index)
           })
         return yield* use({
           client,
@@ -200,7 +215,7 @@ const withSession = <A>(
           enter: (block, values) =>
             Effect.andThen(client.SetValues({ ...target(block), values }), run(block)),
           run,
-          preview,
+          viewData,
           settled,
         })
       }).pipe(
@@ -378,7 +393,10 @@ describe("a file's path in its folder", () => {
   })
 })
 
-describe("TemplateInline's preview", () => {
+/** The view data of a read that rendered `file`. */
+const read = (file: RenderedFile) => ({ _tag: "Read", data: file }) as const
+
+describe("TemplateInline's rendered file", () => {
   const PREVIEW = [
     APP,
     inline(
@@ -392,7 +410,7 @@ describe("TemplateInline's preview", () => {
       PREVIEW,
       (s) =>
         Effect.gen(function* () {
-          const untrusted = yield* s.preview(1)
+          const untrusted = yield* s.viewData(1)
           const rendered = s.renders.length
           yield* s.trust
           return [untrusted, rendered, yield* s.settled(1)] as const
@@ -401,11 +419,13 @@ describe("TemplateInline's preview", () => {
     )
     expect(before).toBeUndefined()
     expect(renders).toBe(0)
-    expect(after).toEqual({
-      _tag: "Rendered",
-      file: "edge/app.yaml",
-      text: "name: edge\nport: 8080\npassword: <redacted>\n",
-    })
+    expect(after).toEqual(
+      read({
+        _tag: "Rendered",
+        file: "edge/app.yaml",
+        text: "name: edge\nport: 8080\npassword: <redacted>\n",
+      }),
+    )
   })
 
   // Instruction mode asks for no trust: in a session never trusted, the
@@ -445,18 +465,20 @@ describe("TemplateInline's preview", () => {
         yield* s.settled(1)
         yield* s.enter("app", { Name: "core" })
         for (let tries = 0; tries < 5000; tries++) {
-          const got = yield* s.preview(1)
-          if (got?._tag === "Rendered" && got.file === "core/app.yaml") return got
+          const got = yield* s.viewData(1)
+          if (got?._tag === "Read" && got.data.file === "core/app.yaml") return got
           yield* Effect.sleep("1 millis")
         }
-        return yield* s.preview(1)
+        return yield* s.viewData(1)
       }),
     )
-    expect(after).toEqual({
-      _tag: "Rendered",
-      file: "core/app.yaml",
-      text: "name: core\nport: 8080\npassword: <redacted>\n",
-    })
+    expect(after).toEqual(
+      read({
+        _tag: "Rendered",
+        file: "core/app.yaml",
+        text: "name: core\nport: 8080\npassword: <redacted>\n",
+      }),
+    )
   })
 
   it("waits while a field it reads is empty, and holds up nothing else: a display block's reads hold nothing", async () => {
@@ -471,13 +493,12 @@ describe("TemplateInline's preview", () => {
     )
     expect(preview).toEqual({
       _tag: "Waiting",
-      file: DEFAULT_FILE,
       by: [{ _tag: "EmptyInput", block: blockId("app"), input: "Name" }],
     })
     expect(renders).toBe(0)
   })
 
-  it("is a task's too, before a run, and the task waits for what its preview waits for", async () => {
+  it("is a task's too, before a run, and the task waits for what its file waits for", async () => {
     const runbook = [
       '<Form id="app">\n```yaml\n- name: Name\n  type: string\n```\n</Form>',
       inline('id="gen" inputsId="app" generateFile', "name: {{ .inputs.Name }}"),
@@ -488,19 +509,124 @@ describe("TemplateInline's preview", () => {
         const blocked = (yield* s.view("gen")).status
         yield* s.enter("app", { Name: "edge" })
         for (let tries = 0; tries < 5000; tries++) {
-          const got = yield* s.preview(1)
-          if (got?._tag === "Rendered") return [before, blocked, got] as const
+          const got = yield* s.viewData(1)
+          if (got?._tag === "Read") return [before, blocked, got] as const
           yield* Effect.sleep("1 millis")
         }
-        return [before, blocked, yield* s.preview(1)] as const
+        return [before, blocked, yield* s.viewData(1)] as const
       }),
     )
-    expect(waiting).toMatchObject({ _tag: "Waiting", file: DEFAULT_FILE })
+    expect(waiting).toMatchObject({ _tag: "Waiting" })
     expect(status).toEqual({
       _tag: "Blocked",
       by: [{ _tag: "EmptyInput", block: blockId("app"), input: "Name" }],
     })
-    expect(rendered).toEqual({ _tag: "Rendered", file: DEFAULT_FILE, text: "name: edge\n" })
+    expect(rendered).toEqual(read({ _tag: "Rendered", file: DEFAULT_FILE, text: "name: edge\n" }))
+  })
+
+  it("names what its read does, for the trust prompt: it renders its file", async () => {
+    const does = await withSession(PREVIEW, (s) =>
+      Effect.succeed(
+        s.blocks.map((block) => (block._tag === "Configured" ? block.viewDataDoes : undefined)),
+      ),
+    )
+    expect(does).toEqual([undefined, "render the file its template shows"])
+  })
+})
+
+describe("TemplateInline's render of its file", () => {
+  const NO_INPUT: ViewInput = {
+    values: new Map(),
+    outputs: new Map(),
+    roots: { runbook: "/rb", working: "/work", generated: "/work/generated" },
+    repository: Option.none(),
+  }
+  /** `renderFile` of `template` with a renderer that answers `render`, and the bounds each render asked for. */
+  const rendered = async (
+    template: string,
+    render: BoilerplateRendererShape["renderPreview"],
+  ): Promise<readonly [RenderedFile, ReadonlyArray<RenderBounds>]> => {
+    const asked: RenderBounds[] = []
+    const file = await Effect.runPromise(
+      renderFile({ template, outputPath: "f.txt" }, NO_INPUT).pipe(
+        Effect.provide(
+          Layer.succeed(BoilerplateRenderer, {
+            renderFile: () => Effect.die("no file"),
+            renderFileStrict: () => Effect.die("no file"),
+            renderTemplate: () => Effect.die("no folder"),
+            renderPreview: (t, variables, bounds) =>
+              Effect.suspend(() => {
+                asked.push(bounds)
+                return render(t, variables, bounds)
+              }),
+          }),
+        ),
+      ),
+    )
+    return [file, asked]
+  }
+
+  it("shows the text the renderer cut to `MAX_PREVIEW_CHARS`, saying how many characters of its whole length it left out", async () => {
+    const cut = "y".repeat(MAX_PREVIEW_CHARS)
+    const [file] = await rendered("t", () =>
+      Effect.succeed({ text: cut, length: MAX_PREVIEW_CHARS + 10, millis: 1 }),
+    )
+    expect(file).toEqual({ _tag: "Rendered", file: "f.txt", text: cut, cut: 10 })
+  })
+
+  it("shows a text of exactly `MAX_PREVIEW_CHARS` whole, with no cut", async () => {
+    const full = "y".repeat(MAX_PREVIEW_CHARS)
+    const [file] = await rendered("t", () =>
+      Effect.succeed({ text: full, length: full.length, millis: 1 }),
+    )
+    expect(file).toEqual({ _tag: "Rendered", file: "f.txt", text: full })
+  })
+
+  it("never cuts inside a character: an emoji, two UTF-16 units, that straddles the bound goes whole", () => {
+    const straddles = "y".repeat(MAX_PREVIEW_CHARS - 1) + "\u{1F600}" + "z"
+    const left = { text: "y".repeat(MAX_PREVIEW_CHARS - 1), cut: 3 }
+    expect(cutPreview(straddles)).toEqual(left)
+    // As the renderer gives it: cut at the bound, inside the emoji, with the whole length.
+    expect(cutPreview(straddles.slice(0, MAX_PREVIEW_CHARS), straddles.length)).toEqual(left)
+    expect(cutPreview("short")).toEqual({ text: "short" })
+  })
+
+  it("asks the renderer to stop at `previewTimeLimitMillis` and cut at `MAX_PREVIEW_CHARS`, and shows one it stopped as one that took too long", async () => {
+    const [file, asked] = await rendered("t", () =>
+      Effect.fail(new RenderError({ message: "stopped", tookTooLong: true })),
+    )
+    expect(file).toEqual({ _tag: "TookTooLong", file: "f.txt" })
+    expect(asked).toEqual([
+      { timeLimitMillis: LIMITS.previewTimeLimitMillis, maxChars: MAX_PREVIEW_CHARS },
+    ])
+  })
+
+  it("shows any other failure as the renderer's message, cut as a text is, rendering once", async () => {
+    const [file, asked] = await rendered("t", () =>
+      Effect.fail(new RenderError({ message: "could not load the WASM: reinstall" })),
+    )
+    expect(file).toEqual({
+      _tag: "Failed",
+      file: "f.txt",
+      message: "could not load the WASM: reinstall",
+    })
+    expect(asked.length).toBe(1)
+    const [long] = await rendered("t", () =>
+      Effect.fail(new RenderError({ message: "e".repeat(MAX_PREVIEW_CHARS + 5) })),
+    )
+    expect(long).toEqual({ _tag: "Failed", file: "f.txt", message: "e".repeat(MAX_PREVIEW_CHARS) })
+  })
+
+  // The template it renders is its code fence's text and a line break.
+  it("renders a template of `MAX_PREVIEW_CHARS`, its line break counted, and none longer", async () => {
+    const at = await rendered("z".repeat(MAX_PREVIEW_CHARS - 1), (template) =>
+      Effect.succeed({ text: template.slice(0, 3), length: 3, millis: 1 }),
+    )
+    expect(at).toEqual([{ _tag: "Rendered", file: "f.txt", text: "zzz" }, [expect.anything()]])
+    const over = await rendered("z".repeat(MAX_PREVIEW_CHARS), () =>
+      Effect.die("a template over the bound is not rendered"),
+    )
+    expect(over).toEqual([{ _tag: "TooLarge", file: "f.txt" }, []])
   })
 })
 
@@ -934,7 +1060,7 @@ describe("TemplateInline's instruction", () => {
   })
 
   // Instruction mode asks for no trust: in a session never trusted, no file is drawn above.
-  it("gives the template to fill in, and its path as written, when the session renders no preview", async () => {
+  it("gives the template to fill in, and its path as written, when the session reads no view data", async () => {
     const instruction = await withSession(
       [
         APP,
