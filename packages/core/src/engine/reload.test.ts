@@ -42,6 +42,7 @@ import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
 import { Engine } from "./engine.ts"
+import { SessionWork } from "./session.ts"
 import {
   Caller,
   type EventEnvelope,
@@ -1989,5 +1990,141 @@ describe("a block's files on disk", () => {
       }),
       { scripts: { ...FILE_SCRIPTS, check: gated(gate) }, files: FILES },
     )
+  })
+})
+
+describe("a reload that starts every block over", () => {
+  /**
+   * A runbook whose every block's props hold `version`, so a reload from one
+   * version to another starts each block over: a form, a task that gives
+   * outputs, a task that reads both and waits for the first, a display
+   * block, and a snippet with no id. `suffix` follows each id.
+   */
+  const everyBlockAt = (version: number, suffix = "") =>
+    runbookOf(
+      formOf(`form${suffix}`, [`region${version}`]),
+      `<Run id="task${suffix}" command="task${version}" outputs={["out"]} />`,
+      `<Run id="reader${suffix}" command="reader${version}" inputsId="form${suffix}" dependsOn="task${suffix}" outputs={["out"]} />`,
+      `<Note id="note${suffix}" confirmationText="Version ${version}">Read this.</Note>`,
+      ["```", `version ${version}`, "```"].join("\n"),
+      [
+        `<Snippet file="v.txt">`,
+        "```",
+        `{{ .outputs.task${suffix}.out }}`,
+        "```",
+        "</Snippet>",
+      ].join("\n"),
+    )
+  const IDS = ["form", "task", "reader", "note"]
+  const STARTED: Readonly<Record<string, Script>> = {
+    task1: says("task ran", "t"),
+    reader1: says("reader ran", "r"),
+  }
+
+  /** Each block's view, and the session's summary of each, as a client reads them: the sequence aside. */
+  const viewsOf = (rb: Effect.Success<typeof opened>, ids: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const blocks: Record<string, unknown> = {}
+      for (const id of ids) blocks[id] = { ...(yield* rb.block(id)), sequence: undefined }
+      return { blocks, summaries: (yield* rb.session).blocks }
+    })
+
+  it("shows each block as a fresh open of the runbook shows it", async () => {
+    const fresh = await withEngine(
+      everyBlockAt(2),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        return yield* viewsOf(rb, IDS)
+      }),
+    )
+    const reloaded = await withEngine(
+      everyBlockAt(1),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.run("form")
+        yield* rb.run("task")
+        yield* rb.run("reader")
+        const before = yield* viewsOf(rb, ["task", "reader"])
+        expect(before.blocks).toMatchObject({ task: { status: DONE }, reader: { status: DONE } })
+        expect(yield* rb.save(everyBlockAt(2))).toEqual({ _tag: "Reloaded" })
+        return yield* viewsOf(rb, IDS)
+      }),
+      { scripts: STARTED },
+    )
+    expect(reloaded).toEqual(fresh)
+  })
+
+  it("holds no more entries in any store of per-block state than the document has blocks, after 100 reloads", () => {
+    /** Each store that held more entries than blocks after a reload, with what it held after its last. */
+    const over: Record<string, string> = {}
+    return withEngine(
+      everyBlockAt(0, "-0"),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        let suffix = "-0"
+        for (let version = 1; version <= 100; version++) {
+          yield* rb.set(`form${suffix}`, { [`region${version - 1}`]: "eu-west-1" })
+          yield* rb.run(`form${suffix}`)
+          yield* rb.run(`task${suffix}`)
+          yield* rb.run(`reader${suffix}`)
+          // Every other reload keeps the ids, so each block starts over; the rest drop every block for new ones.
+          if (version % 2 === 1) suffix = `-${version}`
+          expect(yield* rb.save(everyBlockAt(version, suffix))).toEqual({ _tag: "Reloaded" })
+        }
+      }).pipe(
+        Effect.provideService(SessionWork, {
+          decided: () => {},
+          read: () => {},
+          reloaded: ({ blocks, stores }) => {
+            for (const [store, size] of Object.entries(stores))
+              if (size > blocks) over[store] = `${size} entries for ${blocks} blocks`
+          },
+        }),
+      ),
+    ).then(() => expect(over).toEqual({}))
+  })
+
+  it("holds no login of a block it dropped that started over while it waited, after 100 reloads", () => {
+    const over: Record<string, string> = {}
+    const providers = providersOf({ cloud: finds })
+    /** A form whose fields hold `version`, and a login to `account` that reads it. */
+    const loginAt = (version: number, suffix: string, account = "111") =>
+      runbookOf(
+        formOf(`form${suffix}`, ["region", `zone${version}`]),
+        `<CloudLogin id="cloud${suffix}" account="${account}" region="{{ .inputs.region }}" inputsId="form${suffix}" />`,
+      )
+    return withEngine(
+      loginAt(0, "-0"),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        let suffix = "-0"
+        for (let version = 1; version <= 100; version++) {
+          yield* rb.set(`form${suffix}`, { region: "eu-west-1" })
+          yield* rb.run(`form${suffix}`)
+          const signedIn = yield* rb.wait(`cloud${suffix}`)
+          expect(signedIn.block.status).toEqual(DONE)
+          // Both start over: the login keeps its sign-in for when it detects
+          // again, and waits for the form, which no one submits.
+          expect(yield* rb.save(loginAt(version, suffix, "222"))).toEqual({ _tag: "Reloaded" })
+          // Then both go, for blocks of other ids.
+          suffix = `-${version}`
+          expect(yield* rb.save(loginAt(version, suffix))).toEqual({ _tag: "Reloaded" })
+        }
+      }).pipe(
+        Effect.provideService(SessionWork, {
+          decided: () => {},
+          read: () => {},
+          reloaded: ({ blocks, stores }) => {
+            for (const [store, size] of Object.entries(stores))
+              if (size > blocks) over[store] = `${size} entries for ${blocks} blocks`
+          },
+        }),
+      ),
+      { providers },
+    ).then(() => expect(over).toEqual({}))
   })
 })

@@ -430,6 +430,7 @@ const openAndAsk = async (length: number, views = 0) => {
           decided++
         },
         read: () => {},
+        reloaded: () => {},
       }),
     ),
   )
@@ -3556,6 +3557,7 @@ describe("Engine values", () => {
           read: () => {
             read++
           },
+          reloaded: () => {},
         }),
       ),
     )

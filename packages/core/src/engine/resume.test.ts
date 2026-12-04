@@ -4431,6 +4431,99 @@ describe("a resumed run its block checks (TaskBlock.checkResumed)", () => {
     })
   })
 
+  it("checks no run of a block a reload started over or dropped before the person trusted the session", async () => {
+    const checkedOf = (id: string, repo = id) =>
+      `<Checked id="${id}" url="https://example.com/acme/${repo}.git" />`
+    const deploy = '<Run id="deploy" command="deploy" path="deploy.sh" />'
+    const { on, disk } = machineWithDisk(
+      [checkedOf("changed"), checkedOf("dropped"), deploy].join("\n\n"),
+      { "/rb/deploy.sh": "echo 1" },
+    )
+    const made = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        const paths: string[] = []
+        for (const block of ["changed", "dropped"]) {
+          yield* rb.run(block)
+          const path = (yield* rb.block(block)).outputs.path
+          if (path?._tag !== "Shown") throw new Error(`${block} gave no path`)
+          paths.push(path.value)
+        }
+        return paths
+      }),
+    )
+    await Effect.runPromise(Effect.forEach(made, (path) => disk.rm(path, { recursive: true })))
+    // A script one block names changed: the session comes back untrusted, and checks nothing yet.
+    on.files["/rb/deploy.sh"] = "echo 2"
+    checksAsked.length = 0
+    const seen = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* open
+        const { session } = rb.view
+        // `changed` names another repository, so it starts over; `dropped` goes.
+        yield* disk.writeFile(RUNBOOK, [checkedOf("changed", "elsewhere"), deploy].join("\n\n"))
+        const reloaded = yield* engine.reloadRunbook(session, "read")
+        const { trust } = yield* engine.getSession({ session })
+        yield* engine.trustSession({ session, hash: trust.hash })
+        return { reloaded, asked: yield* askedSoFar, changed: yield* rb.block("changed") }
+      }),
+    )
+    expect(seen.reloaded).toEqual({ _tag: "Reloaded" })
+    expect(seen.asked).toEqual([])
+    expect(seen.changed.status).toEqual({ _tag: "Idle" })
+    expect(seen.changed.gone).toBeUndefined()
+  })
+
+  it("checks no run of a block the person reset before trusting the session", async () => {
+    const checkedOf = (id: string) =>
+      `<Checked id="${id}" url="https://example.com/acme/${id}.git" />`
+    const deploy = '<Run id="deploy" command="deploy" path="deploy.sh" />'
+    const { on, disk } = machineWithDisk(
+      [checkedOf("reset"), checkedOf("kept"), deploy].join("\n\n"),
+      { "/rb/deploy.sh": "echo 1" },
+    )
+    const made = await start(
+      on,
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        const paths: string[] = []
+        for (const block of ["reset", "kept"]) {
+          yield* rb.run(block)
+          const path = (yield* rb.block(block)).outputs.path
+          if (path?._tag !== "Shown") throw new Error(`${block} gave no path`)
+          paths.push(path.value)
+        }
+        return paths
+      }),
+    )
+    await Effect.runPromise(Effect.forEach(made, (path) => disk.rm(path, { recursive: true })))
+    // A script one block names changed: the session comes back untrusted, and checks nothing yet.
+    on.files["/rb/deploy.sh"] = "echo 2"
+    checksAsked.length = 0
+    const seen = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const rb = yield* open
+        const { session } = rb.view
+        yield* rb.reset("reset")
+        const { trust } = yield* engine.getSession({ session })
+        yield* engine.trustSession({ session, hash: trust.hash })
+        // `kept` is checked: by then, any check of `reset` has started too.
+        yield* askedAtLeast(1)
+        return { asked: yield* askedSoFar, reset: yield* rb.block("reset") }
+      }),
+    )
+    expect(seen.asked).toEqual(["https://example.com/acme/kept.git"])
+    expect(seen.reset.status).toEqual({ _tag: "Idle" })
+    expect(seen.reset.gone).toBeUndefined()
+  })
+
   it("keeps a run that started, or a reset, before the check answered: the answer is about a run the block no longer has", async () => {
     const { on } = machineWithDisk(
       [
