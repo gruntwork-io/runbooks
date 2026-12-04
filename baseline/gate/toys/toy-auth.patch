@@ -18,7 +18,7 @@ index 23ef028354c977acf63f02c689895bfd5fac81ba..83d37c6f3207036c862af98be1539108
 +export { toyAuth as ToyAuth } from "./toy-auth/block.ts"
 diff --git a/blocks/toy-auth/block.ts b/blocks/toy-auth/block.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..c9cb8f8d186e016f75672097b1a42fde50fb3ccb
+index 0000000000000000000000000000000000000000..6bf8087d3c8cfeaaa77593fac4d682608ef54d48
 --- /dev/null
 +++ b/blocks/toy-auth/block.ts
 @@ -0,0 +1,41 @@
@@ -26,12 +26,14 @@ index 0000000000000000000000000000000000000000..c9cb8f8d186e016f75672097b1a42fde
 + * ToyAuth: the baseline gate's credential block (baseline/gate/toyBlock.ts),
 + * added in this folder, its registry line and its provider's line in
 + * blocks/inProcess.ts, then taken out again, to show that a credential
-+ * block needs nothing else to run in the app, `runbooks test` and
-+ * `runbooks mcp`. It names the in-process provider `toy` (./inProcess.ts),
++ * block whose provider is served in process needs nothing else to run in
++ * the app, `runbooks test` and `runbooks mcp`. A provider a plugin serves
++ * needs a pin in plugins.lock and a line in blocks/fakes.ts too, which no
++ * toy shows. It names the in-process provider `toy` (./inProcess.ts),
 + * which reaches no network and holds no real credential: it takes a token
-+ * from TOY_TOKEN, or one typed into its Token tab, at face value, and gives
-+ * it to a block that names this one in `envFrom` as TOY_TOKEN. It has no
-+ * view of its own: the credential class's view draws it.
++ * from TOY_TOKEN at face value, and gives it to a block that names this
++ * one in `envFrom` as TOY_TOKEN. It has no view of its own: the credential
++ * class's view draws it.
 + */
 +import { Option, Schema } from "effect"
 +import { defineCredential } from "@runbooks/blocks-core/contract"
@@ -59,13 +61,11 @@ index 0000000000000000000000000000000000000000..c9cb8f8d186e016f75672097b1a42fde
 +    defaultMethod: Option.none(),
 +    methodDefaults: {},
 +  }),
-+  instruction: () => [
-+    { kind: "text", markdown: "Set `TOY_TOKEN`, or type a token into the **Token** tab." },
-+  ],
++  instruction: () => [{ kind: "text", markdown: "Set `TOY_TOKEN` in the app's environment." }],
 +})
 diff --git a/blocks/toy-auth/docs.mdx b/blocks/toy-auth/docs.mdx
 new file mode 100644
-index 0000000000000000000000000000000000000000..31278b275d994dc4e67451ffccb5d860d567a162
+index 0000000000000000000000000000000000000000..c285ea106766d4995795d4aa3ab3b7575482a69a
 --- /dev/null
 +++ b/blocks/toy-auth/docs.mdx
 @@ -0,0 +1,29 @@
@@ -81,7 +81,7 @@ index 0000000000000000000000000000000000000000..31278b275d994dc4e67451ffccb5d860
 +<Command id="use" envFrom={["toy"]} command={`test -n "$TOY_TOKEN"`} />
 +```
 +
-+Its provider, `toy`, runs in the app and reaches no network. It finds a token in `TOY_TOKEN`, or takes one typed into its **Token** tab, as it is. A block that names it in `envFrom` gets the token as `TOY_TOKEN`.
++Its provider, `toy`, runs in the app and reaches no network. It finds a token in `TOY_TOKEN` and takes it as it is. It offers no way to sign in: with no token found, the block waits. A block that names it in `envFrom` gets the token as `TOY_TOKEN`.
 +
 +## Props
 +
@@ -100,16 +100,16 @@ index 0000000000000000000000000000000000000000..31278b275d994dc4e67451ffccb5d860
 +{/* End of the props table. */}
 diff --git a/blocks/toy-auth/inProcess.ts b/blocks/toy-auth/inProcess.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..279db94b76c1c330d8165a29dfe521f625a15874
+index 0000000000000000000000000000000000000000..5e547e99c97779c84bf4850c4e62361dbd194311
 --- /dev/null
 +++ b/blocks/toy-auth/inProcess.ts
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,86 @@
 +/**
 + * ToyAuth's `toy` provider, served in process (`blocks/inProcess.ts`). It
-+ * reaches no network and holds no real credential, so its live form and
-+ * its face-value form are one: it finds a token in TOY_TOKEN, or in a
-+ * block's values under that name, or takes one typed into its Token
-+ * method, at face value, and gives it to a run as TOY_TOKEN.
++ * reaches no network and holds no real credential: it finds a token in
++ * TOY_TOKEN, takes it at face value, and gives it to a run as TOY_TOKEN.
++ * It offers no sign-in method, which the engine and the view take: with no
++ * token found, the block waits.
 + */
 +import { Effect, Option, type Redacted, Ref, Stream } from "effect"
 +import { CredentialError } from "@runbooks/blocks-core/contract"
@@ -119,71 +119,48 @@ index 0000000000000000000000000000000000000000..279db94b76c1c330d8165a29dfe521f6
 +/** The variable it reads and the run gets. */
 +const NAME = "TOY_TOKEN"
 +
-+/** Who a toy token signs in as, by the method or source that found it. */
-+const identityBy = (method: string): Identity => ({
-+  principal: "toy",
-+  kind: "user",
-+  method,
-+  targets: {},
-+})
++/** Who a toy token signs in as, found in the environment. */
++const IDENTITY: Identity = { principal: "toy", kind: "user", method: "env", targets: {} }
 +
 +const notSignedIn = new CredentialError({ kind: "notSignedIn", message: "Not signed in." })
 +
 +const toyProvider: InProcessProvider = (config) =>
 +  Effect.gen(function* () {
 +    const token = yield* Ref.make(Option.none<Redacted.Redacted<string>>())
-+    const found = (value: Redacted.Redacted<string>, method: string, source: string) =>
-+      Ref.set(token, Option.some(value)).pipe(
-+        Effect.as(Option.some({ identity: identityBy(method), source })),
-+      )
 +    const provider: CredentialProvider = {
 +      describe: Effect.succeed({
-+        methods: [
-+          {
-+            name: "token",
-+            label: "Token",
-+            fields: [{ name: "token", label: "Token", required: true, secret: true }],
-+          },
-+        ],
++        methods: [],
 +        levels: [],
 +        sources: [],
 +        requirements: [],
 +        names: [NAME],
 +      }),
++      // An env source only: the engine gives a block's values only to resume
++      // a login, and detects afresh when they find none.
 +      detect: (sources) =>
 +        Effect.gen(function* () {
 +          for (const source of sources) {
-+            const value =
-+              source.kind === "env"
-+                ? config.environment.get(`${Option.getOrElse(source.prefix, () => "")}${NAME}`)
-+                : source.kind === "values"
-+                  ? source.values[NAME]?.value
-+                  : undefined
-+            if (value !== undefined)
-+              return yield* found(value, "token", source.kind === "values" ? source.from : "env")
++            if (source.kind !== "env") continue
++            const prefix = Option.getOrElse(source.prefix, () => "")
++            const value = config.environment.get(`${prefix}${NAME}`)
++            if (value === undefined) continue
++            yield* Ref.set(token, Option.some(value))
++            return Option.some({ identity: IDENTITY, source: "env" })
 +          }
 +          return Option.none()
 +        }),
-+      signIn: (method, fields) => {
-+        const typed = fields["token"]
-+        return method !== "token" || typed === undefined
-+          ? Stream.fail(
-+              new CredentialError({
-+                kind: "invalidParams",
-+                message: "Sign in with the Token method, and type a token.",
-+              }),
-+            )
-+          : Stream.fromEffect(
-+              Ref.set(token, Option.some(typed)).pipe(
-+                Effect.as({ _tag: "SignedIn", identity: identityBy("token") } as const),
-+              ),
-+            )
-+      },
++      signIn: (method) =>
++        Stream.fail(
++          new CredentialError({
++            kind: "invalidParams",
++            message: `The toy has no sign-in method ${method}: set ${NAME}.`,
++          }),
++        ),
 +      targets: () => Effect.succeed([]),
 +      select: () =>
 +        Ref.get(token).pipe(
 +          Effect.flatMap((held) =>
-+            Option.isSome(held) ? Effect.succeed(identityBy("token")) : Effect.fail(notSignedIn),
++            Option.isSome(held) ? Effect.succeed(IDENTITY) : Effect.fail(notSignedIn),
 +          ),
 +        ),
 +      env: Ref.get(token).pipe(
@@ -203,6 +180,12 @@ index 0000000000000000000000000000000000000000..279db94b76c1c330d8165a29dfe521f6
 +    return provider
 +  })
 +
++/**
++ * One form for both: `runbooks test` serves the face-value form, and so do
++ * `runbooks mcp` and the window in the gate, which run with the fake
++ * providers on. No gate step serves the live form, so a live form that
++ * differed would be checked by nothing.
++ */
 +export const TOY_IN_PROCESS = {
 +  live: Effect.succeed(toyProvider),
 +  faceValue: Effect.succeed(toyProvider),
