@@ -1865,6 +1865,11 @@ interface RunAsked {
   readonly upstream: ReadonlyArray<Upstream>
   /** The answer to the block's question the run was asked with (`RunBlock.answer`). */
   readonly answer: Answer | undefined
+  /**
+   * Why the run fails as it starts, running nothing of the block's: a
+   * question it met about a subject past the limit (`subjectTooLong`).
+   */
+  readonly fails?: TaskFailed
 }
 
 /** What an agent asked for that waits for the person (`Approval`), with what it was asked against. */
@@ -6013,13 +6018,16 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               const looked = yield* questionMet(slot, runnable, trust.runner)
               const met = looked === "unchecked" ? Option.none<Met>() : looked
               // The block's fault: never asked, and no answer taken for it, so nothing of it runs.
-              if (Option.isSome(met) && met.value.question.subject.length > LIMITS.maxQuestionChars)
-                return yield* start(
-                  slot,
-                  runnable,
-                  undefined,
-                  subjectTooLong(met.value.question.subject.length),
-                )
+              // An agent's run still waits for the person's approval first, as any other does,
+              // which says nothing of an answer.
+              if (
+                Option.isSome(met) &&
+                met.value.question.subject.length > LIMITS.maxQuestionChars
+              ) {
+                const fails = subjectTooLong(met.value.question.subject.length)
+                if (asks) return yield* ask(slot, "run", { ...asked, answer: undefined, fails })
+                return yield* start(slot, runnable, undefined, fails)
+              }
               if (answer === undefined || !answers(slot, answer, met)) {
                 if (Option.isSome(met)) return yield* askQuestion(slot, met.value, origin, asked)
                 // A reply the block couldn't check: its question may hold still.
@@ -6211,7 +6219,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               // The approval held, so the block starts now as it would have then (`holds`).
               switch (asked._tag) {
                 case "run":
-                  yield* start(slot, asked.runnable, asked.answer?.choice)
+                  yield* start(slot, asked.runnable, asked.answer?.choice, asked.fails)
                   return
                 case "act":
                   if (trust._tag === "Untrusted")

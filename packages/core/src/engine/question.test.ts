@@ -790,9 +790,11 @@ describe("an answer and the choices the block offers", () => {
 describe("a question whose subject is past the limit", () => {
   const ASKS = (repeat: number, more = "") =>
     `<Asks id="asks" label="asks" subject="x" repeat={${repeat}}${more} />`
-  const tooLong = new TaskFailed({
-    message: `The block asked a question about a subject of 4,097 characters, more than the ${LIMITS.maxQuestionChars.toLocaleString("en-US")} a question's subject may have, so nothing of the block's ran. A subject is never cut, as an answer names it.`,
-  })
+  const tooLongOf = (length: string) =>
+    new TaskFailed({
+      message: `The block asked a question about a subject of ${length} characters, more than the ${LIMITS.maxQuestionChars.toLocaleString("en-US")} a question's subject may have, so nothing of the block's ran. A subject is never cut, as an answer names it.`,
+    })
+  const tooLong = tooLongOf("4,097")
 
   it("asks a question whose subject is at the limit, whole", async () => {
     await withSession(ASKS(LIMITS.maxQuestionChars), (rb) =>
@@ -820,6 +822,48 @@ describe("a question whose subject is past the limit", () => {
         expect(yield* questionsOf(rb, "asks")).toEqual([])
         expect(rb.seen.size).toBe(0)
       }),
+    )
+  })
+
+  it("waits for the person's approval of an agent's run first, with confirmAgentRuns on: nothing starts until then; denied, nothing ever does, and approved, the run fails so", async () => {
+    await withSession(
+      ASKS(5_000),
+      (rb) =>
+        Effect.gen(function* () {
+          /** Each status the block's view went through, in order. */
+          const statuses = Effect.map(rb.events, (events) =>
+            events.flatMap(({ event }) =>
+              event._tag === "BlockStatusChanged" && event.block === blockId("asks")
+                ? [event.status._tag]
+                : [],
+            ),
+          )
+          const before = yield* statuses
+          for (const approve of [false, true]) {
+            const awaiting = yield* asAgent(rb.ask("asks", "go"))
+            if (awaiting._tag !== "AwaitingApproval")
+              throw new Error(`Expected an approval: ${awaiting._tag}`)
+            // It says nothing of the answer: none is taken for this question.
+            expect((yield* rb.view("asks")).approval).toEqual({
+              approval: awaiting.approval,
+              block: blockId("asks"),
+              action: "run",
+            })
+            expect((yield* statuses).filter((status) => status === "Running")).toEqual([])
+            yield* rb.resolve(awaiting.approval, approve)
+          }
+          expect((yield* rb.wait("asks")).block.status).toEqual({
+            _tag: "Failed",
+            error: tooLongOf("5,000"),
+          })
+          // The denied request started nothing: the one run is the approved one.
+          expect((yield* statuses).slice(before.length).filter((s) => s === "Running")).toEqual([
+            "Running",
+          ])
+          expect(yield* questionsOf(rb, "asks")).toEqual([])
+          expect(rb.seen.size).toBe(0)
+        }),
+      { confirmAgentRuns: true },
     )
   })
 
