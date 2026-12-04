@@ -73,6 +73,21 @@ const methods: Record<string, (id: number, params: Params) => void> = {
       write({ jsonrpc: "2.0", method: "count.tick", params: { request: id, i } })
     answer(id, { n })
   },
+  /**
+   * Notifications `padded.tick` 1 to `n`, each with a `pad` of `bytes`
+   * characters, `millis` apart (none by default), then the result.
+   */
+  padded: (id, params) => {
+    const n = Number(params.n)
+    const pad = "x".repeat(Number(params.bytes))
+    const millis = Number(params.millis ?? 0)
+    const tick = (i: number): unknown => {
+      if (i > n) return answer(id, { n })
+      write({ jsonrpc: "2.0", method: "padded.tick", params: { request: id, i, pad } })
+      return millis === 0 ? tick(i + 1) : setTimeout(() => tick(i + 1), millis)
+    }
+    tick(1)
+  },
   /** A result line of exactly `bytes` bytes, without its newline. */
   line: (id, params) => {
     const empty = JSON.stringify({ jsonrpc: "2.0", id, result: { pad: "" } }).length

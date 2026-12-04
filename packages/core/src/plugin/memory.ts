@@ -12,7 +12,8 @@
  * session; a stream's notifications are bounded; a remote error ends only
  * its call; giving up a call, or closing the scope, ends the session, and
  * every later call fails with `PluginExited`. What it leaves out: the
- * binary, its hash, its pipes and their line limit.
+ * binary, its hash, its pipes, their line limit and the bytes a stream
+ * holds.
  */
 import { Deferred, Effect, Exit, Layer, Queue, Redacted, Schema, Scope, Stream } from "effect"
 import { bugInRunbooks } from "../errors/bug.ts"
@@ -63,7 +64,11 @@ export type PluginFactory<R = never> = (env: {
   readonly [name: string]: string
 }) => Effect.Effect<PluginHandler<R>, never, R>
 
-/** Notifications a stream holds before the handler's `notify` waits, as the owner's `STREAM_BUFFER`. */
+/**
+ * Notifications a stream holds before the handler's `notify` waits. Here
+ * that stops only the handler's own call; the owner, whose one reader serves
+ * every call, holds up to `LIMITS.maxStreamBytes` instead.
+ */
 const STREAM_BUFFER = 16
 
 const isConfigureParams = Schema.is(ConfigureParams)

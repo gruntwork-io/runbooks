@@ -24,6 +24,7 @@ import * as Wire from "../plugin/generated/credential.ts"
 import { memoryPluginProcess, type PluginHandler, type PluginRefusal } from "../plugin/memory.ts"
 import {
   PluginExited,
+  PluginTooLarge,
   PluginProcess,
   PluginProtocolViolation,
   type PluginTransportError,
@@ -405,6 +406,29 @@ describe("the plugin's process", () => {
     )
     expect((await stopped("\n")).message).toBe(
       "The cloud credential plugin stopped with exit code 2.",
+    )
+  })
+
+  it("says which limit a plugin passed: one line, its prompts, or the bytes of prompts it sent before Runbooks took them", async () => {
+    const tooLarge = (limit: PluginTooLarge["limit"], max: number) =>
+      withProvider(
+        {},
+        (provider) => failureOf(provider.targets("account", Option.none(), Option.none())),
+        {
+          transportFails: {
+            method: "targets",
+            error: new PluginTooLarge({ plugin: "test", limit, max }),
+          },
+        },
+      )
+    expect((await tooLarge("line", 1024)).message).toBe(
+      "The cloud credential plugin sent more than 1024 bytes in one line.",
+    )
+    expect((await tooLarge("streamItems", 10)).message).toBe(
+      "The cloud credential plugin sent more than 10 sign-in prompts.",
+    )
+    expect((await tooLarge("streamBytes", 4096)).message).toBe(
+      "The cloud credential plugin sent more than 4096 bytes of sign-in prompts before Runbooks took them.",
     )
   })
 

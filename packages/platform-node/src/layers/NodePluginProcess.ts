@@ -17,7 +17,11 @@
  *   request's stream. Every message is parsed against its schema.
  * - Every call has the timeout `configure` named for its method, and a
  *   method the protocol does not list cannot be called. `LIMITS` caps a
- *   line either way, the standard error kept, and a stream's items.
+ *   line either way, the standard error kept, a stream's items, and the
+ *   bytes a stream holds for its reader.
+ * - One reader takes standard output for every call, and never waits on a
+ *   stream's reader: a stream holds what its reader has not taken, up to
+ *   `LIMITS.maxStreamBytes`, and past that the session ends.
  * - Ending a session closes standard input, waits `LIMITS.exitGraceMillis`
  *   for the plugin to exit, then kills its process group: the plugin and
  *   whatever it started. On Windows only the plugin itself is killed.
@@ -78,12 +82,6 @@ import {
   type StreamMethod,
 } from "@runbooks/core/plugin/transport"
 import { bugInRunbooks } from "@runbooks/core/errors/bug"
-
-/**
- * Notifications a stream holds before its reader takes them. When it is
- * full, reading the plugin's output waits, so the plugin's writes block.
- */
-const STREAM_BUFFER = 16
 
 export interface PluginProcessConfig {
   /** The folder the binaries are in: `resources/bin`. */
@@ -307,11 +305,12 @@ const start = <K extends string, P, C>(
       readonly timer: Fiber.Fiber<void>
       /** Delivers the result. A failure has failed the request's caller, and ends the session. */
       readonly result: (raw: unknown) => Effect.Effect<void, PluginTransportError>
-      /** The notification method of a stream, and how its params reach the stream. */
+      /** The notification method of a stream, and how its params, from a line of `bytes`, reach the stream. */
       readonly notification: Option.Option<{
         readonly method: string
         readonly deliver: (
           params: unknown,
+          bytes: number,
         ) => Effect.Effect<void, PluginProtocolViolation | PluginTooLarge>
       }>
       readonly fail: (error: SessionError) => Effect.Effect<void>
@@ -430,8 +429,8 @@ const start = <K extends string, P, C>(
         violation(`${what} does not match its schema`),
       )
 
-    /** One line of the plugin's standard output. A failure ends the session. */
-    const handle = (line: string): Effect.Effect<void, PluginTransportError> =>
+    /** One line of the plugin's standard output, `bytes` long. A failure ends the session. */
+    const handle = (line: string, bytes: number): Effect.Effect<void, PluginTransportError> =>
       Effect.gen(function* () {
         if (closing) return
         let message: unknown
@@ -460,7 +459,7 @@ const start = <K extends string, P, C>(
           if (entry.notification.value.method !== notification.method) {
             return yield* violation(`a notification is not one ${entry.method} streams`)
           }
-          return yield* entry.notification.value.deliver(notification.params)
+          return yield* entry.notification.value.deliver(notification.params, bytes)
         }
         if ("result" in message && "error" in message) {
           return yield* violation("a response holds both a result and an error")
@@ -560,14 +559,18 @@ const start = <K extends string, P, C>(
         Effect.gen(function* () {
           const timeoutMillis = yield* limitOf(method.name)
           const encoded = yield* encode(method, params)
-          const items = yield* Queue.bounded<StreamItem<N, R>, SessionError | Cause.Done>(
-            STREAM_BUFFER,
-          )
+          // Unbounded in items, so an offer never waits: `held` bounds it in bytes.
+          const items = yield* Queue.unbounded<
+            { readonly item: StreamItem<N, R>; readonly bytes: number },
+            SessionError | Cause.Done
+          >()
           let count = 0
+          /** Bytes of the notifications in `items`, each counted as its line. */
+          let held = 0
           const id = yield* send(method.name, encoded, timeoutMillis, {
             notification: Option.some({
               method: method.notification.method,
-              deliver: (raw) =>
+              deliver: (raw, bytes) =>
                 Effect.gen(function* () {
                   count++
                   if (count > LIMITS.maxStreamItems) {
@@ -577,24 +580,41 @@ const start = <K extends string, P, C>(
                       max: LIMITS.maxStreamItems,
                     })
                   }
+                  held += bytes
+                  if (held > LIMITS.maxStreamBytes) {
+                    return yield* new PluginTooLarge({
+                      plugin,
+                      limit: "streamBytes",
+                      max: LIMITS.maxStreamBytes,
+                    })
+                  }
                   const notification = yield* decodeOr(
                     method.notification.params,
                     raw,
                     `a ${method.notification.method} notification`,
                   )
-                  yield* Queue.offer(items, { _tag: "Notification", params: notification })
+                  yield* Queue.offer(items, {
+                    item: { _tag: "Notification", params: notification },
+                    bytes,
+                  })
                 }),
             }),
             result: (raw) =>
               decodeOr(method.result, raw, `the result of ${method.name}`).pipe(
                 Effect.tapError((error) => Queue.fail(items, error)),
-                Effect.flatMap((result) => Queue.offer(items, { _tag: "Result", result })),
+                Effect.flatMap((result) =>
+                  Queue.offer(items, { item: { _tag: "Result", result }, bytes: 0 }),
+                ),
                 Effect.andThen(Queue.end(items)),
               ),
             fail: (error) => Effect.asVoid(Queue.fail(items, error)),
           })
-          // Shut down first: reading the plugin's output may be waiting to offer to it.
-          return Stream.fromQueue(items).pipe(
+          // One item a pull, so `held` drops only as the reader takes each.
+          const take = Effect.map(Queue.take(items), ({ item, bytes }) => {
+            held -= bytes
+            return item
+          })
+          return Stream.fromEffectRepeat(take).pipe(
             Stream.ensuring(Effect.andThen(Queue.shutdown(items), cancel(id))),
           )
         }),
@@ -615,10 +635,10 @@ const start = <K extends string, P, C>(
           }
           line.push(piece)
           if (newline === -1) return
-          const text = Buffer.concat(line).toString("utf8")
+          const whole = Buffer.concat(line)
           line = []
           lineBytes = 0
-          yield* handle(text)
+          yield* handle(whole.toString("utf8"), whole.length)
           from = newline + 1
         }
       })

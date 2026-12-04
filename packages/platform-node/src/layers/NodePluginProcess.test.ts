@@ -23,6 +23,7 @@ import path from "node:path"
 import {
   Cause,
   Clock,
+  Deferred,
   Duration,
   Effect,
   Exit,
@@ -43,6 +44,7 @@ import {
   PluginProcess,
   type PluginProtocol,
   Sha256,
+  type StreamItem,
   type StreamMethod,
 } from "@runbooks/core/plugin/transport"
 import { binaryName, nodePluginProcess } from "./NodePluginProcess.ts"
@@ -54,7 +56,7 @@ const STUB = path.join(import.meta.dirname, "..", "fixtures", "pluginStub.ts")
  * `shasum -a 256 packages/platform-node/src/fixtures/pluginStub.ts`.
  */
 const STUB_SHA256 = Schema.decodeUnknownSync(Sha256)(
-  "e2d6af242a4c96bc2c3f96d23124949f58f0bbd5d1555e752eeee23c4aca8cc6",
+  "d23c8f01c87133214efa86486a131c6d55a7bf1fb56359757bc725eef38ce708",
 )
 
 const PLATFORM = Schema.decodeUnknownSync(Platform)(
@@ -145,6 +147,22 @@ const count: StreamMethod<{ readonly n: number }, { readonly i: number }, { read
     notification: { method: "count.tick", params: Schema.Struct({ i: Schema.Int }) },
   }
 
+/** `count` with each tick padded by `bytes` characters, and `millis` between ticks. */
+const padded: StreamMethod<
+  { readonly n: number; readonly bytes: number; readonly millis?: number },
+  { readonly i: number },
+  { readonly n: number }
+> = {
+  ...method(
+    "padded",
+    Schema.Struct({ n: Schema.Int, bytes: Schema.Int, millis: Schema.optionalKey(Schema.Int) }),
+    Schema.Struct({ n: Schema.Int }),
+  ),
+  notification: { method: "padded.tick", params: Schema.Struct({ i: Schema.Int }) },
+}
+/** A tick's pad: half the longest line, so eight ticks pass `LIMITS.maxStreamBytes`. */
+const HALF_LINE = LIMITS.maxLineBytes / 2
+
 /** Methods whose answer breaks the protocol, by name (`protocol violations`). */
 const VIOLATIONS = [
   "unknownId",
@@ -196,6 +214,7 @@ const stubProtocol = (
     remoteError,
     budget,
     count,
+    padded,
     notifyWrong,
     ...VIOLATIONS.map(violating),
   ],
@@ -307,6 +326,7 @@ describe("starting a plugin", () => {
       budget: 1_500,
       echo: LIMITS.callTimeoutMillis,
       count: LIMITS.callTimeoutMillis,
+      padded: LIMITS.callTimeoutMillis,
     })
   })
 
@@ -986,6 +1006,63 @@ describe("a stream", () => {
       }),
     )
     expect(answered).toEqual(Option.some({ word: "meanwhile" }))
+  }, 20_000)
+
+  type Tick = StreamItem<{ readonly i: number }, { readonly n: number }>
+  /** The ticks 1 to `n`, then the result, as a stream gives them. */
+  const ticks = (n: number): Array<Tick> => [
+    ...Array.from({ length: n }, (_, i): Tick => ({ _tag: "Notification", params: { i: i + 1 } })),
+    { _tag: "Result", result: { n } },
+  ]
+
+  it("holding more than maxStreamBytes its reader has not taken ends the session with PluginTooLarge", async () => {
+    const [ended, stillOpen] = await run(
+      Effect.gen(function* () {
+        const session = yield* open()
+        // Ten ticks of half a line, 5 MiB; the reader takes the first and no other.
+        const tookFirst = yield* Deferred.make<void>()
+        yield* Effect.forkScoped(
+          Stream.runForEach(session.stream(padded, { n: 10, bytes: HALF_LINE }), () =>
+            Effect.andThen(Deferred.succeed(tookFirst, undefined), Effect.never),
+          ),
+        )
+        // The stream's request is out before echo's.
+        yield* Deferred.await(tookFirst)
+        const after = yield* Effect.flip(session.call(echo, { word: "after" }))
+        return [after, yield* session.isOpen] as const
+      }),
+    )
+    expect(ended).toMatchObject({
+      _tag: "PluginTooLarge",
+      limit: "streamBytes",
+      max: LIMITS.maxStreamBytes,
+    })
+    expect(stillOpen).toBe(false)
+  }, 20_000)
+
+  it("holds up to maxStreamBytes its reader has not taken, and gives it all in order", async () => {
+    const items = await run(
+      Effect.gen(function* () {
+        const session = yield* open()
+        // Seven ticks of half a line, 3.5 MiB, all read while the reader waits on the first.
+        const stream = session.stream(padded, { n: 7, bytes: HALF_LINE })
+        let taken = 0
+        return yield* Stream.runCollect(
+          Stream.tap(stream, () => (taken++ === 0 ? Effect.sleep(1_000) : Effect.void)),
+        )
+      }),
+    )
+    expect(items).toEqual(ticks(7))
+  }, 20_000)
+
+  it("counts only what its reader has not taken: one that keeps up takes more than maxStreamBytes in all", async () => {
+    const items = await run(
+      Effect.flatMap(open(), (session) =>
+        // Twelve ticks of half a line, 6 MiB, 50 ms apart.
+        Stream.runCollect(session.stream(padded, { n: 12, bytes: HALF_LINE, millis: 50 })),
+      ),
+    )
+    expect(items).toEqual(ticks(12))
   }, 20_000)
 
   it("closed before its result cancels the call: standard input closes and the plugin exits", async () => {

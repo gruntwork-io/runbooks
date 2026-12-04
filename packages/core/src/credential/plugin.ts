@@ -219,7 +219,14 @@ const transportMessage = (plugin: string, error: PluginTransportError): string =
     case "PluginTimedOut":
       return `${name} did not answer ${error.method} within ${Math.round(error.afterMillis / 1000)} seconds.`
     case "PluginTooLarge":
-      return `${name} sent more than ${error.max} ${error.limit === "line" ? "bytes in one line" : "sign-in prompts"}.`
+      switch (error.limit) {
+        case "line":
+          return `${name} sent more than ${error.max} bytes in one line.`
+        case "streamItems":
+          return `${name} sent more than ${error.max} sign-in prompts.`
+        case "streamBytes":
+          return `${name} sent more than ${error.max} bytes of sign-in prompts before Runbooks took them.`
+      }
   }
 }
 
