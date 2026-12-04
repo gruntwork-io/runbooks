@@ -657,6 +657,27 @@ describe("what the compiler rejects", () => {
       readonly repository?: RepositoryRef
     }>()
     expectTypeOf<"gitCredential">().not.toExtend<keyof FetchInput>()
+    // A task whose props name no repository and no git credential block gets neither: not even an optional key.
+    defineTask({
+      name: "Say",
+      since: "0.31.0",
+      class: "task",
+      props: Schema.Struct({ after: Schema.optionalKey(BlockId) }),
+      children: none,
+      references: { after: "run" },
+      runbookFiles: () => [],
+      provides: ["run"],
+      effects: [],
+      outputs: () => ({}),
+      run: (_p, input) => {
+        // @ts-expect-error A task that names no repository block gets no repository.
+        expectTypeOf(input.repository).not.toBeNever()
+        // @ts-expect-error A task that names no git credential block gets no git credential.
+        expectTypeOf(input.gitCredential).not.toBeNever()
+        return Stream.empty
+      },
+      instruction: () => [],
+    })
     // A task that names no block gets none.
     expectTypeOf<"repository" | "gitCredential">().not.toExtend<keyof TaskInput>()
     expectTypeOf<"repository">().not.toExtend<keyof TaskInput<"target">>()
