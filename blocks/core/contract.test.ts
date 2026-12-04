@@ -662,6 +662,35 @@ describe("what the compiler rejects", () => {
     expectTypeOf<"repository">().not.toExtend<keyof TaskInput<"target">>()
   })
 
+  it("a required prop that names a git credential block", () => {
+    const PushProps = Schema.Struct({ gitAuthId: BlockId })
+    const push = {
+      name: "Push",
+      since: "0.31.0",
+      class: "task",
+      props: PushProps,
+      children: none,
+      references: { gitAuthId: "git-credential" },
+      runbookFiles: () => [],
+      provides: ["run"],
+      effects: ["network"],
+      outputs: () => ({}),
+      run: () => Stream.empty,
+      instruction: () => [],
+    } as const
+    // Its block's values may hold no credential, and the run then uses the environment's tokens.
+    // @ts-expect-error A required prop can't name a git credential block.
+    defineTask(push)
+    // The same prop, optional, gives the credential while it is written and its block's values hold one.
+    const optional = defineTask({
+      ...push,
+      props: Schema.Struct({ gitAuthId: Schema.optionalKey(BlockId) }),
+    })
+    expectTypeOf<Pick<Parameters<typeof optional.run>[1], "gitCredential">>().toEqualTypeOf<{
+      readonly gitCredential?: GitCredentialRef
+    }>()
+  })
+
   it("a repository or a git credential named by a list of blocks, or inside a prop", () => {
     // A run gets one block of each, so only a prop that names one block names it.
     const ListProps = Schema.Struct({ after: Schema.optionalKey(Schema.Array(BlockId)) })

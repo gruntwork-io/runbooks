@@ -800,28 +800,52 @@ type PropsNaming<X, Cap extends Capability> = {
   readonly [K in keyof X]-?: X[K] extends Cap ? K : never
 }[keyof X]
 
-/**
- * What a run gets for capability `Cap`, from the prop of `P` its references
- * `X` name it in: no key when none does; the value when that prop is
- * required, as the parser refuses a block without it; and when it is
- * optional, the value while it is written.
- */
-type ResolvedBy<P, X, Cap extends ResolvedCapability> = [PropsNaming<X, Cap>] extends [never]
-  ? {}
+/** Whether a prop of `P` its references `X` name a block of capability `Cap` in is required. */
+type RequiredNaming<P, X, Cap extends Capability> = [PropsNaming<X, Cap>] extends [never]
+  ? false
   : {} extends Pick<P, PropsNaming<X, Cap> & keyof P>
-    ? { readonly [Key in Resolved[Cap]["key"]]?: Resolved[Cap]["value"] }
-    : { readonly [Key in Resolved[Cap]["key"]]: Resolved[Cap]["value"] }
+    ? false
+    : true
+
+/** What a run gets for capability `Cap`: the value, under its key, optional or not. */
+type Given<Cap extends ResolvedCapability, Required extends boolean> = Required extends true
+  ? { readonly [Key in Resolved[Cap]["key"]]: Resolved[Cap]["value"] }
+  : { readonly [Key in Resolved[Cap]["key"]]?: Resolved[Cap]["value"] }
 
 /**
  * What a task's run gets of the blocks its reference props `X` name, for
- * props `P`, each as optional as the prop that names it: the repository a
- * `repository` prop names, once its block made it (`repository`), and the
- * git credential a `git-credential` prop names (`gitCredential`). A task
- * waits for each block it names, so a written prop always gives its
- * value, or the run fails; a task with no prop of a capability has no key
- * for it.
+ * props `P`. A task with no prop of a capability has no key for it.
+ *
+ * - `repository`: the repository a `repository` prop names, once its block
+ *   made it. A task waits for the block it names, so a written prop gives
+ *   it, or the run fails: the value when the prop is required, as the
+ *   parser refuses a block without it, and while it is written when the
+ *   prop is optional.
+ * - `gitCredential`: the git credential a `git-credential` prop names,
+ *   while the prop is written and its block's values hold one. Always
+ *   optional: a credential block's values may hold none, and the run then
+ *   uses the environment's tokens. `defineTask` refuses a required prop
+ *   that names one (`RequiredGitCredential`).
  */
-export type ReferencedBy<P, X> = ResolvedBy<P, X, "repository"> & ResolvedBy<P, X, "git-credential">
+export type ReferencedBy<P, X> = ([PropsNaming<X, "repository">] extends [never]
+  ? {}
+  : Given<"repository", RequiredNaming<P, X, "repository">>) &
+  ([PropsNaming<X, "git-credential">] extends [never] ? {} : Given<"git-credential", false>)
+
+/**
+ * Why `defineTask` refuses a task whose required prop names a git
+ * credential block: the block's values may hold no credential, and a run
+ * then uses the environment's tokens, so a required prop couldn't give its
+ * run a credential each time. No block needs one; a block that does needs
+ * the engine to fail its run when the values hold none.
+ */
+interface RequiredGitCredential {
+  readonly "A required prop can't name a git credential block: when its values hold none, a run uses the environment's tokens. Make the prop optional.": never
+}
+
+/** `RequiredGitCredential` when a required prop of `P` names a git credential block. */
+type Refused<P, X> =
+  RequiredNaming<P, X, "git-credential"> extends true ? RequiredGitCredential : {}
 
 /**
  * What the engine resolves before a task runs. `N` names the task's
@@ -1794,7 +1818,9 @@ export const defineTask = <
   V = never,
   const X extends References<P> = References<P>,
 >(
-  block: TaskBlock<P, K, R, N, S, F, C, V, ReferencedBy<P, X>> & { readonly references: X },
+  block: TaskBlock<P, K, R, N, S, F, C, V, ReferencedBy<P, X>> & {
+    readonly references: X
+  } & Refused<P, X>,
 ): NoInfer<TaskBlock<P, K, R, N, S, F, C, V, ReferencedBy<P, X>>> => block
 export const defineCredential = <P>(block: CredentialBlock<P>): CredentialBlock<P> => block
 
