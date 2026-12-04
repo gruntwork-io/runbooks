@@ -235,6 +235,8 @@ Both reports give each runbook's configuration errors and warnings the same way.
 | `received` | The kind of value that was given, for an error: text, a number, a list, an object, true, false or null. Never the value itself, as a prop may hold a secret. |
 | `suggestion` | The likely fix, such as the nearest block id or prop name. |
 
+A runbook lists its first 100 warnings, in file order. With more, one more warning, at the first of the rest, counts them: `And 50 more ignored settings from here on, not listed one by one.`
+
 ### Failures
 
 `failure` names why a command couldn't do what was asked. Its `_tag` is one of these.

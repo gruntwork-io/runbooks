@@ -169,3 +169,33 @@ export class ConfigWarning extends Schema.TaggedClass<ConfigWarning>()("ConfigWa
   location: Location,
   suggestion: Schema.optionalKey(Schema.String),
 }) {}
+
+/** What the warning that counts the rest calls them, when they are all of one kind. */
+const MORE_OF: Readonly<Record<ConfigWarningCode, string>> = {
+  deprecatedProp: "props `envFrom` replaces",
+  envConflict: "variables two `envFrom` sources set",
+  unknownProp: "props a block doesn't take",
+  ignoredSetting: "ignored settings",
+}
+
+/**
+ * The first `MAX_WARNINGS` of `warnings`, which are in file order, and, when
+ * there are more, one at the first of the rest that counts them, of its
+ * code: "And 50 more ignored settings from here on", or "warnings" when
+ * they are of more than one kind.
+ */
+export function firstWarnings(
+  warnings: ReadonlyArray<ConfigWarning>,
+): ReadonlyArray<ConfigWarning> {
+  const [next, ...after] = warnings.slice(MAX_WARNINGS)
+  if (next === undefined) return warnings
+  const kind = after.every(({ code }) => code === next.code) ? MORE_OF[next.code] : "warnings"
+  return [
+    ...warnings.slice(0, MAX_WARNINGS),
+    new ConfigWarning({
+      code: next.code,
+      message: `And ${after.length + 1} more ${kind} from here on, not listed one by one.`,
+      location: next.location,
+    }),
+  ]
+}
