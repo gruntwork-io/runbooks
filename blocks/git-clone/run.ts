@@ -44,7 +44,7 @@
  */
 import { Effect, Option, Predicate, Redacted, Ref, Stream } from "effect"
 import {
-  type Gone,
+  type Notice,
   type ResumedRun,
   type RunEnv,
   type TaskEvent,
@@ -1232,7 +1232,7 @@ const GONE_HEADING = "This block's repository is gone"
  */
 export const checkResumed = (
   resumed: ResumedRun,
-): Effect.Effect<Option.Option<Gone>, never, FileSystem | ProcessSpawner> =>
+): Effect.Effect<Option.Option<Notice>, never, FileSystem | ProcessSpawner> =>
   Effect.gen(function* () {
     if (Option.isNone(resumed.repository)) return Option.none()
     const folder = resumed.repository.value.path

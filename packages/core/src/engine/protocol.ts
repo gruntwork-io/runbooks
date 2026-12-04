@@ -23,8 +23,8 @@ import {
   BlockClass,
   BlockId,
   ExistingFolderChoice,
-  Gone,
   MachineEffect,
+  Notice,
   RunbookPath,
   ShowCondition,
   TaskLabels,
@@ -157,6 +157,13 @@ export const LIMITS = {
    * as JSON. The engine keeps none over it, and says so in the run's log.
    */
   maxFindingsChars: 65_536,
+  /**
+   * The notices a block's view holds at once (`BlockView.notices`). The
+   * engine posts two kinds, a resumed run's gone and a run's PATH not
+   * read again, and clears both as the block's next run starts, so a
+   * block holds at most one of each. Past it, the oldest goes.
+   */
+  maxNotices: 4,
   /** The events a session keeps for `Events` to replay. Older ones are dropped. */
   keptEvents: 10_000,
   /**
@@ -1052,14 +1059,20 @@ export const BlockView = Schema.Struct({
    */
   folders: Schema.optionalKey(FolderView),
   /**
-   * Present once a resumed session started the task over because what its
-   * done run left is gone, as its block's check found
-   * (`TaskBlock.checkResumed` in the block contract): a GitClone's
-   * repository, gone from disk. It says what, in the block's words, until
-   * the block runs again or is reset. Not saved: the session's next resume
-   * has the block as it was left, not done.
+   * The warnings under the block's description, oldest first, at most
+   * `LIMITS.maxNotices` (`Notice` in the block contract). The engine posts
+   * them, for any block: what a resumed run's check found gone, in the
+   * block's words, as it starts the block over (`TaskBlock.checkResumed`:
+   * a GitClone's repository, gone from disk); and, in the engine's words,
+   * that a run's PATH is the one from before, as the run starts
+   * (`TaskBlock.freshPath`). They go when the block's next run starts, it
+   * is reset, or a reload starts it over. Not saved: the session's next
+   * resume shows none. Absent when it has none. `NoticesChanged` says when
+   * they change.
    */
-  gone: Schema.optionalKey(Gone),
+  notices: Schema.optionalKey(
+    Schema.NonEmptyArray(Notice).check(Schema.isMaxLength(LIMITS.maxNotices)),
+  ),
 }).check(
   Schema.makeFilter((view: { readonly class: BlockClass; readonly labels?: TaskLabels }) =>
     view.labels !== undefined && !carriedBy(view.class).labels
@@ -2487,6 +2500,12 @@ export const EngineEvent = Schema.Union([
    */
   Schema.TaggedStruct("FoldersChanged", { block: BlockId }),
   /**
+   * The block's notices changed (`BlockView.notices`): one was posted, or
+   * they went. Its view has them. A reload that starts the block over
+   * says so with its `DocumentChanged` alone.
+   */
+  Schema.TaggedStruct("NoticesChanged", { block: BlockId }),
+  /**
    * The credential block's lifecycle moved, as lifecycle.ts `TRANSITIONS`
    * allows; its first move is to Detecting.
    */
@@ -3601,8 +3620,8 @@ export const LoginPathState = Schema.Union([
    * a read that fails, after one that ended well or as the first, until a
    * read ends well; main counts them from 1 (`failure`), so the window
    * tells a read that fails again, in the same failure, from a new one.
-   * `message` says why the latest read failed, in the words a block whose
-   * run waited for it gives (`PathNotRead`).
+   * `message` says why the latest read failed, in the words the notice
+   * under a block whose run waited for it gives (`BlockView.notices`).
    */
   Schema.TaggedStruct("NotRead", {
     failure: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),

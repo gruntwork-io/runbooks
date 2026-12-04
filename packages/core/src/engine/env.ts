@@ -90,6 +90,19 @@ export function withLiveEnvironment(
 }
 
 /**
+ * Why PATH is the one from before, as the entry point's read of it for a
+ * run says (`LiveEnvironment.freshPath`): the read failed or didn't finish
+ * within its time limit. `message` says what wasn't read and why, in the
+ * entry point's words, as a sentence, such as "Runbooks couldn't read PATH
+ * again from your login shell: /bin/zsh didn't finish within 10
+ * seconds.". The engine posts it under the run's block, as a notice in its
+ * own words (the block contract's `TaskBlock.freshPath`).
+ */
+export interface PathNotRead {
+  readonly message: string
+}
+
+/**
  * What a credential block's provider runs with: the base environment, and
  * the names the block itself declares (`envNames`) taken back from the
  * app's process environment, so an `env` detection source finds a login

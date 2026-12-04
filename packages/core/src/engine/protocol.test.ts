@@ -36,7 +36,7 @@ import {
   DocumentBlock,
   DocumentView,
   type EngineCommand,
-  type EngineEvent,
+  EngineEvent,
   EngineProtocol,
   EventEnvelope,
   EnvVariable,
@@ -616,6 +616,28 @@ describe("engine protocol", () => {
     expect(() =>
       Schema.decodeUnknownSync(json)({ ...base, findings: note(LIMITS.maxFindingsChars + 1) }),
     ).toThrow(/at \["findings"\]/)
+  })
+
+  it("carries a block's notices, oldest first, at most its limit, and says when they change, through JSON", () => {
+    const json = Schema.toCodecJson(BlockView)
+    const base = { block: "greet", tag: "Run", class: "task", actions: [], outputs: {} }
+    const notice = (n: number) => ({ heading: `Heading ${n}`, message: `Message ${n}.` })
+    const notices = Array.from({ length: LIMITS.maxNotices }, (_, n) => notice(n))
+    const view = Schema.decodeUnknownSync(json)({ ...base, notices })
+    expect([...(view.notices ?? [])]).toEqual(notices)
+    expect(Schema.encodeSync(json)(view)).toEqual({ ...base, notices })
+    // None is no key, not an empty list; one past the limit, or one without its message, is no view.
+    expect(Schema.decodeUnknownSync(json)(base).notices).toBeUndefined()
+    for (const wrong of [[], [...notices, notice(LIMITS.maxNotices)], [{ heading: "Gone" }]])
+      expect(() => Schema.decodeUnknownSync(json)({ ...base, notices: wrong })).toThrow(
+        /at \["notices"\]/,
+      )
+
+    const event = Schema.toCodecJson(EngineEvent)
+    const changed: EngineEvent = { _tag: "NoticesChanged", block: greet }
+    const sent = JSON.parse(JSON.stringify(Schema.encodeSync(event)(changed)))
+    expect(sent).toEqual({ _tag: "NoticesChanged", block: "greet" })
+    expect(Schema.decodeUnknownSync(event)(sent)).toEqual(changed)
   })
 
   it("says how the files a block names changed on disk, within a limit it says it reached, through JSON", () => {

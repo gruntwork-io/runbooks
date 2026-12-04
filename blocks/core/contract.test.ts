@@ -21,6 +21,7 @@ import {
   requiredTitle,
   type FormBlock,
   type NestedReference,
+  type Notice,
   type Preview,
   type PropError,
   type PropErrors,
@@ -515,6 +516,16 @@ describe("what the compiler rejects", () => {
     expectTypeOf<Parameters<NonNullable<Refs["sources"]>["ids"]>[0]>().toEqualTypeOf<Sources>()
     type DependsOn = Extract<NonNullable<Refs["dependsOn"]>, NestedReference<BlockId>>
     expectTypeOf<Parameters<DependsOn["ids"]>[0]>().toEqualTypeOf<BlockId>()
+  })
+
+  it("a run told that its PATH is the one from before, or a resumed run's check that says anything but a notice", () => {
+    // The engine says it, under the block and in the run's log, in its own words: the run is told nothing.
+    expectTypeOf<"pathNotRead">().not.toExtend<keyof TaskInput>()
+    type Check = NonNullable<TaskBlock<object, never, never>["checkResumed"]>
+    expectTypeOf<ReturnType<Check>>().toEqualTypeOf<
+      Effect.Effect<Option.Option<Notice>, never, never>
+    >()
+    expectTypeOf<Notice>().toEqualTypeOf<{ readonly heading: string; readonly message: string }>()
   })
 
   it("a shown prop the block does not have, and a markdown one it does not show or that is not text", () => {

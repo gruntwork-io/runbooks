@@ -66,9 +66,8 @@ import type {
   ExistingFolderChoice,
   FormOutputDecls,
   GitCredentialRef,
-  Gone,
+  Notice,
   OutputDecls,
-  PathNotRead,
   PathOutsideRoot,
   RepositoryRef,
   RootedPath,
@@ -242,6 +241,7 @@ import {
   type EnvConflict,
   type EnvSource,
   ownEnv,
+  type PathNotRead,
   taskSource,
   withReserved,
 } from "./env.ts"
@@ -383,7 +383,7 @@ export interface Runner {
     block: TaskOf<AnyBlock>,
     props: unknown,
     resumed: ResumedRun,
-  ) => Effect.Effect<Option.Option<Gone>>
+  ) => Effect.Effect<Option.Option<Notice>>
   /** Makes the working folder and resolves each path a run names inside its root (`resolvePaths`). */
   readonly resolve: (
     at: RunRoots,
@@ -724,7 +724,7 @@ interface BlockRecord {
    * said (`BlockView.gone`), until the task runs again or is reset. Not
    * saved.
    */
-  gone: Gone | undefined
+  gone: Notice | undefined
   /**
    * Each of its form's fields' renders, by the field's name
    * (`fieldRendersOf`). A field's renders wait for no other field's, nor

@@ -52,16 +52,24 @@ export const TaskLabels = Schema.Struct({
 export type TaskLabels = typeof TaskLabels.Type
 
 /**
- * What is gone of a task's done run, in its block's words, as the block's
- * check finds once a resumed session takes the run back
- * (`TaskBlock.checkResumed`): a GitClone's repository, gone from disk since
- * the session closed. The window draws `heading` over `message`.
+ * A warning under a block's description (the protocol's
+ * `BlockView.notices`). The window draws `heading` over `message`. Only
+ * the engine posts one, for any block:
+ *
+ * - in the block's words, when a resumed run's check finds what the run
+ *   left gone (`TaskBlock.checkResumed`), which also starts the block over:
+ *   a GitClone's repository, gone from disk since the session closed;
+ * - in the engine's, when a `freshPath` run's PATH is the one from before
+ *   (`TaskBlock.freshPath`), as the run starts.
+ *
+ * It goes when the block's next run starts, it is reset, or a reload
+ * starts it over. A session saves none.
  */
-export const Gone = Schema.Struct({
+export const Notice = Schema.Struct({
   heading: Schema.String,
   message: Schema.String,
 })
-export type Gone = typeof Gone.Type
+export type Notice = typeof Notice.Type
 
 /**
  * A task's words for its run (`TaskBlock.labels`): the same for every
@@ -632,18 +640,6 @@ export interface InstructionView {
 }
 
 /**
- * Why a run's PATH is the one from before: its block asked for PATH to be
- * read again (`TaskBlock.freshPath`), and the entry point's read failed or
- * didn't finish within its time limit. `message` says what wasn't read and
- * why, in the entry point's words, as a sentence, such as "Runbooks couldn't
- * read PATH again from your login shell: /bin/zsh didn't finish within 10
- * seconds.". The block says what that meant for its run.
- */
-export interface PathNotRead {
-  readonly message: string
-}
-
-/**
  * What the person chose to do with the folder a run makes when it is
  * already there (`TaskBlock.makesRepository`): `delete` it, then run as if
  * it never was; or `use` it as it is, as the run's result. Cancel starts no
@@ -670,13 +666,6 @@ export interface TaskInput<N extends string = never> extends TaskReads {
    * it came from (`TaskFailed.credential`).
    */
   readonly envSources: ReadonlyMap<string, BlockId>
-  /**
-   * Why `env`'s PATH is the one from before, when the block asks for PATH
-   * to be read again (`TaskBlock.freshPath`) and the read failed or didn't
-   * finish in time. None when the read ended well, when the entry point
-   * reads no PATH again, and for a block that doesn't ask.
-   */
-  readonly pathNotRead: Option.Option<PathNotRead>
   /**
    * For a task that makes its repository's folder (`TaskBlock.makesRepository`):
    * what to do with that folder if it is there as the run starts, as the
@@ -1173,9 +1162,11 @@ export interface TaskBlock<
    * - The run's environment is then built from what that read found, so
    *   the folders it added to PATH are on the run's.
    * - A read that fails, or doesn't finish within the entry point's time
-   *   limit, leaves PATH as it was. The run goes on with that PATH, and its
-   *   input says why (`TaskInput.pathNotRead`), so the block can tell the
-   *   person what wasn't read and that the run used the PATH from before.
+   *   limit, leaves PATH as it was. The run goes on with that PATH, and the
+   *   engine says so, in its own words, as the run starts: a notice under
+   *   the block (`Notice`) and a line in the run's log, each saying what
+   *   wasn't read, why, and that the run used the PATH from before. The
+   *   block's run is told nothing of it.
    * - An entry point that reads no PATH again (the CLI and its MCP server,
    *   whose PATH is the terminal's) gives the run the PATH it has, at once.
    *
@@ -1254,9 +1245,9 @@ export interface TaskBlock<
    * asks as a resumed session takes the run back, once the session is
    * trusted: a GitClone's repository may have gone from disk while the
    * session was closed. Only a run that ended Done is asked about. Some
-   * says what is gone: the engine starts the block over, as a reset does
-   * (its outputs and repository withdrawn, and the blocks that wait for it
-   * waiting again), and its view says so (the protocol's `BlockView.gone`)
+   * says what is gone, as a notice: the engine starts the block over, as a
+   * reset does (its outputs and repository withdrawn, and the blocks that
+   * wait for it waiting again), and posts the notice under it (`Notice`)
    * until it runs again or is reset. None keeps the run, and so does a
    * check that fails, or answers once the block ran or was reset since.
    * It gets its block's services, as `run` does, so it says None when it
@@ -1266,7 +1257,7 @@ export interface TaskBlock<
   readonly checkResumed?: (
     p: P,
     resumed: ResumedRun,
-  ) => Effect.Effect<Option.Option<Gone>, never, R>
+  ) => Effect.Effect<Option.Option<Notice>, never, R>
   readonly shown?: ShownProps<P, S>
   /** Which of the props it shows are its messages (`TaskMessages`). Absent: none, so the window says its own words. */
   readonly messages?: TaskMessagesOf<P, NoInfer<S>>

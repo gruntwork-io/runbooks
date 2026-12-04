@@ -33,8 +33,8 @@ import {
 } from "node:child_process"
 import nodePath from "node:path"
 import { Effect, Option, type Stream, SubscriptionRef } from "effect"
-import type { PathNotRead } from "@runbooks/blocks-core/contract"
 import { errorMessage } from "@runbooks/core/errors/message"
+import type { PathNotRead } from "@runbooks/core/handlers"
 import type { LoginPathState } from "@runbooks/core/protocol"
 import { oneReadAtATime } from "./oneReadAtATime.ts"
 

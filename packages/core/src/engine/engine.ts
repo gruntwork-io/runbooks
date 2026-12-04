@@ -23,8 +23,7 @@ import {
 import type { Rpc } from "effect/rpc"
 import {
   type BlockId,
-  type Gone,
-  type PathNotRead,
+  type Notice,
   type RunbookPath,
   type TaskError,
   type TaskEvent,
@@ -91,7 +90,13 @@ import {
   type WaitForBlock,
   type WatchMode,
 } from "./protocol.ts"
-import { baseEnvironment, leftOutOfBase, providerEnvironment, withLiveEnvironment } from "./env.ts"
+import {
+  baseEnvironment,
+  leftOutOfBase,
+  type PathNotRead,
+  providerEnvironment,
+  withLiveEnvironment,
+} from "./env.ts"
 import { readRepositoryChanges } from "../domain/files/changes.ts"
 import {
   readRepositoryFile,
@@ -528,7 +533,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
           checkResumed: (block, props, resumed) => {
             // As `start`'s run: the block is one of `registry`'s.
             const check: Effect.Effect<
-              Option.Option<Gone>,
+              Option.Option<Notice>,
               never,
               ServicesOf<R>
             > = block.checkResumed?.(props, resumed) ?? Effect.succeedNone
