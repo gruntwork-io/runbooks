@@ -7,7 +7,7 @@
  *
  * - the logo, past macOS's traffic lights (`logo.tsx`);
  * - for an open runbook (`RunbookTitle`): a button that copies the path
- *   of its file, its name, which is its folder's, and the session's name,
+ *   of its file, its name (`runbookNameOf`), and the session's name,
  *   which a click renames (`sessions/sessionName.tsx`), between a button
  *   that copies it and one that copies the session's folder
  *   (`sessions/copyButton.tsx`), then how many of the runbook's steps are
@@ -34,6 +34,7 @@ import {
 } from "@runbooks/core/protocol"
 import { failureLines } from "./defect.ts"
 import { FIND_IGNORE } from "./find/matches.ts"
+import { useDocument } from "./following.ts"
 import { Logo } from "./logo.tsx"
 import { HeaderMenu } from "./palette/headerMenu.tsx"
 import { onMac } from "./palette/shortcut.ts"
@@ -69,23 +70,50 @@ export function TitleBar({
 }
 
 /**
- * The name of the folder that holds the runbook: the runbook's name, as
- * today's title bar shows it. None for a runbook at the root, which shows
- * no name, as in today's. The engine's path is the system's: on Windows
- * its separator is `\`.
+ * The name of the folder that holds the runbook, as today's title bar names
+ * the runbook. None for a runbook at the root, as in today's. The engine's
+ * path is the system's: on Windows its separator is `\`.
  */
-const runbookName = (file: string): string | undefined => file.split(/[\\/]/).at(-2) || undefined
+const folderName = (file: string): string | undefined => file.split(/[\\/]/).at(-2) || undefined
 
 /**
- * The name as its tooltip says it: each invisible character, line break
- * and tab written as a mark that names it, as the name draws it
- * (`ScriptText`), so none can reorder or hide what the tooltip shows.
+ * Text as a tooltip or the window's title says it: each invisible
+ * character, line break and tab written as a mark that names it, as the
+ * title bar draws it (`ScriptText`), so none can reorder or hide what it
+ * shows.
  */
-const tooltipOf = (name: string) =>
-  markedInvisible(name).replace(
+const tooltipOf = (text: string) =>
+  markedInvisible(text).replace(
     /[\t\n\r]/gu,
     (found) => `[${codePointName(found.codePointAt(0) ?? 0)}]`,
   )
+
+/** The runbook's name as the title bar shows it, and what its tooltip says. */
+interface RunbookName {
+  readonly name: string
+  readonly tooltip: string
+}
+
+/**
+ * The runbook's name, for the runbook at `file` whose front matter has
+ * `title`: the title, when it sets one, with the folder's name and the
+ * file's path in its tooltip, so a reader can tell two runbooks of one
+ * title apart; else the folder's name, whole in its tooltip, as today's.
+ * None for a runbook at the root with no title.
+ */
+function runbookNameOf(title: string | undefined, file: string): RunbookName | undefined {
+  const folder = folderName(file)
+  if (title !== undefined && title.trim() !== "")
+    return {
+      name: title,
+      tooltip: [
+        tooltipOf(title),
+        ...(folder === undefined ? [] : [`Folder: ${tooltipOf(folder)}`]),
+        `Path: ${tooltipOf(file)}`,
+      ].join("\n"),
+    }
+  return folder === undefined ? undefined : { name: folder, tooltip: tooltipOf(folder) }
+}
 
 const NOT_COPIED = failureLines(", so the session directory was not copied")
 
@@ -111,13 +139,17 @@ export function RunbookTitle({
   readonly engine: EngineClient
   /** The session as the window opened it, whose name shows until the window reads it. */
   readonly session: SessionSummary
-  /** The runbook as the window opened it, whose steps count until the window reads the session. */
+  /**
+   * The runbook as the window opened it, whose title names it and whose
+   * steps count until the window reads the session.
+   */
   readonly document: DocumentView
   /** The window's: what its menus ask of the sessions. */
   readonly requests: SessionRequests
 }) {
   const name = useSessionName() ?? session.name
   const progress = useProgress(opened)
+  const runbook = runbookNameOf((useDocument() ?? opened).title, session.path)
   useEffect(() => {
     const before = document.title
     document.title = `${name} - ${APP_TITLE}`
@@ -125,7 +157,6 @@ export function RunbookTitle({
       document.title = before
     }
   }, [name])
-  const runbook = runbookName(session.path)
   return (
     <>
       <div className="title-bar-center">
@@ -135,10 +166,10 @@ export function RunbookTitle({
             {/* Out of the drag region, which gets no hover: a cut-off name shows whole in its tooltip. */}
             <span
               className="title-bar-runbook-name"
-              title={tooltipOf(runbook)}
+              title={runbook.tooltip}
               data-testid="runbook-name"
             >
-              <ScriptText text={runbook} oneLine />
+              <ScriptText text={runbook.name} oneLine />
             </span>
             <span aria-hidden className="title-bar-divider" />
           </div>

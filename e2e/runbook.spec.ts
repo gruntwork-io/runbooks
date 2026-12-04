@@ -31,7 +31,7 @@ test.describe("a runbook given on the command line", () => {
   }) => {
     const { page } = await launch({ args: [runbook("walk")] })
     await expectCleanRunbook(page)
-    await expect(page.getByTestId("runbook-name")).toHaveText("walk")
+    await expect(page.getByTestId("runbook-name")).toHaveText("Walk the document")
     await expect(runbookHeading(page, "Set up the network")).toBeVisible()
     // The body's list: the trust prompt above it lists the Command.
     await expect(page.locator(".runbook-body").getByRole("listitem")).toHaveText([

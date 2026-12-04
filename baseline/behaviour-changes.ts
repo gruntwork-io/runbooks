@@ -1,5 +1,5 @@
 /**
- * The twenty-nine behaviour changes the rebuild makes on purpose
+ * The thirty behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -46,6 +46,7 @@ export type BehaviourChange =
   | "waitingChipLinks"
   | "cloneLimits"
   | "producingSteps"
+  | "runbookTitle"
 
 interface Change {
   readonly before: string
@@ -355,6 +356,13 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "Each is a step, done once Generate wrote its file or its outputs were submitted, as every block with a Generate or Submit is",
     unpinned:
       "No baseline fixture or old e2e spec reads a step count. blocks/template-inline/block.test.ts and blocks/iframe/block.test.ts test that each is a step, and packages/app-renderer/src/titleBar.test.tsx and pages.test.tsx what a step counts for.",
+  },
+  runbookTitle: {
+    before: "The title bar names the runbook by its folder, and shows nothing of its front matter",
+    after:
+      "The front matter's title, when it sets one, names it, with the folder's name and the file's path in its tooltip; a runbook with none is named by its folder, as before",
+    unpinned:
+      "No baseline fixture or old e2e spec reads the runbook's name in the title bar. packages/app-renderer/src/titleBar.test.tsx tests the title and its tooltip, and e2e/runbook.spec.ts and launch.spec.ts read the walk runbook's title there.",
   },
 }
 

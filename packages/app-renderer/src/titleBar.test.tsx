@@ -195,7 +195,45 @@ describe("the title bar", () => {
     )
   })
 
-  it("shows no runbook name, copy button or divider for a runbook at the root, as today's", async () => {
+  it("names the runbook by its front matter's title, with its folder and path in the tooltip, as the session's runbook changes", async () => {
+    const titled = (title: string) => ({ ...documentOf(), title })
+    const { store } = await barOf(renaming(), {}, { document: titled("Deploy the VPC") })
+    const name = screen.getByTestId("runbook-name")
+    expect(name.textContent).toBe("Deploy the VPC")
+    expect(name.getAttribute("title")).toBe(
+      "Deploy the VPC\nFolder: deploy\nPath: /work/deploy/runbook.mdx",
+    )
+    // A runbook edited to a new title, or to none, as the window reads it.
+    act(() => store.set({ blocks: new Map(), document: titled("Tear down the VPC") }))
+    expect(name.textContent).toBe("Tear down the VPC")
+    act(() => store.set({ blocks: new Map(), document: titled(" \t") }))
+    expect(name.textContent).toBe("deploy")
+    expect(name.getAttribute("title")).toBe("deploy")
+    act(() => store.set({ blocks: new Map(), document: documentOf() }))
+    expect(name.textContent).toBe("deploy")
+  })
+
+  it("marks each invisible character, line break and tab in a title, where it is and in its tooltip", async () => {
+    await barOf(
+      renaming(),
+      {},
+      {
+        path: "/work/a\u200Bb/runbook.mdx",
+        document: { ...documentOf(), title: "Up\u202Edown\nnext" },
+      },
+    )
+    const name = screen.getByTestId("runbook-name")
+    expect(Array.from(name.querySelectorAll("mark"), (mark) => mark.textContent)).toEqual([
+      "U+202E",
+      "U+000A",
+    ])
+    expect(name.textContent).toBe("UpU+202EdownU+000Anext")
+    expect(name.getAttribute("title")).toBe(
+      "Up[U+202E]down[U+000A]next\nFolder: a[U+200B]b\nPath: /work/a[U+200B]b/runbook.mdx",
+    )
+  })
+
+  it("shows no runbook name, copy button or divider for a runbook at the root with no title, as today's", async () => {
     await barOf(renaming(), { name: "brave-badger" }, { path: "/runbook.mdx" })
     expect(screen.queryByTestId("runbook-name")).toBeNull()
     expect(screen.queryByRole("button", { name: "Copy runbook path" })).toBeNull()
@@ -206,6 +244,17 @@ describe("the title bar", () => {
     // On Windows, a drive's root names the drive, as today's.
     await barOf(renaming(), {}, { path: "C:\\runbook.mdx" })
     expect(screen.getByTestId("runbook-name").textContent).toBe("C:")
+    cleanup()
+    // A title names it, with no folder in its tooltip.
+    await barOf(
+      renaming(),
+      {},
+      { path: "/runbook.mdx", document: { ...documentOf(), title: "Root" } },
+    )
+    expect(screen.getByTestId("runbook-name").textContent).toBe("Root")
+    expect(screen.getByTestId("runbook-name").getAttribute("title")).toBe(
+      "Root\nPath: /runbook.mdx",
+    )
   })
 
   it("shows only the logo and the Menu with no runbook open", async () => {

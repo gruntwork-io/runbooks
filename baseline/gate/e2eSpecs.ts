@@ -629,7 +629,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/runbook.spec.ts",
         test: "shows its name in the title bar, headings, a list, a code block, a link and a block's frame",
-        asserts: 'await expect(page.getByTestId("runbook-name")).toHaveText("walk")',
+        asserts: 'await expect(page.getByTestId("runbook-name")).toHaveText("Walk the document")',
       },
       {
         file: "e2e/template-inline.spec.ts",

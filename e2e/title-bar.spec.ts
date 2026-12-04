@@ -114,7 +114,7 @@ test.describe("the window's title bar", () => {
       header: "drag",
       controls: [
         "Copy runbook path: no-drag",
-        "walk: no-drag",
+        "Walk the document: no-drag",
         "Copy session name: no-drag",
         expect.stringMatching(/^Rename session [a-z-]+: no-drag$/),
         "Copy session directory: no-drag",
