@@ -414,6 +414,32 @@ describe("what changed since a person trusted a runbook until it changed", () =>
     )
   })
 
+  it(`names each path as one line, each invisible character, tab and line break marked, cut to ${LIMITS.maxTrustChangePathChars} characters but never inside a mark`, () => {
+    const max = LIMITS.maxTrustChangePathChars
+    const files = {
+      "a\u200bb.sh": "1",
+      "deploy\u202efdp.sh": "1",
+      "two\tparts\n.sh": "1",
+      [`${"x".repeat(100_000)}.sh`]: "1",
+      // Its mark would end past the cut, so the cut comes before it.
+      [`${"y".repeat(max - 5)}\u202e${"y".repeat(10)}.sh`]: "1",
+    }
+    const then = hashes("a", files, "c")
+    const now = hashes("b", Object.fromEntries(Object.keys(files).map((key) => [key, "2"])), "d")
+    expect(trustChangesOf("/rb/run\u202ebook.mdx", then, now)).toEqual({
+      _tag: "Named",
+      files: [
+        { path: "run[U+202E]book.mdx", change: "changed" },
+        { path: "a[U+200B]b.sh", change: "changed" },
+        { path: "deploy[U+202E]fdp.sh", change: "changed" },
+        { path: "two[U+0009]parts[U+000A].sh", change: "changed" },
+        { path: `${"x".repeat(max - 1)}…`, change: "changed" },
+        { path: `${"y".repeat(max - 5)}…`, change: "changed" },
+      ],
+      more: 0,
+    })
+  })
+
   it("can't name a file when only the hash of them all changed", () => {
     const then = hashes("a", { "deploy.sh": "1" }, "c")
     expect(trustChangesOf(RUNBOOK, then, { ...then, combined: hashOf("f") })).toEqual({

@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import {
   DocumentBlock,
   DocumentView,
+  LIMITS,
   SessionSummary,
   Settings,
   TrustState,
@@ -263,6 +264,30 @@ describe("the trust prompt", () => {
     expect(listedIn(shown)).toEqual([
       "<Shell> setup (Set up) may run commands and scripts on this computer.",
     ])
+  })
+
+  it(`draws each path the engine names as it names it, marks and all, and takes none longer than ${LIMITS.maxTrustChangePathChars} characters`, () => {
+    const max = LIMITS.maxTrustChangePathChars
+    const cut = `${"x".repeat(max - 1)}…`
+    const changedOf = (paths: ReadonlyArray<string>) => ({
+      trust: {
+        trusted: false,
+        changed: {
+          _tag: "Named",
+          files: paths.map((path) => ({ path, change: "changed" })),
+          more: 0,
+        },
+      },
+    })
+    render(pageOf([COMMAND], changedOf(["deploy[U+202E]fdp.sh", "a[U+200B]b.sh", cut])))
+    expect(
+      screen
+        .getAllByRole("listitem")
+        .filter((item) => item.closest('[aria-label="What changed since you trusted it"]'))
+        .map((item) => item.textContent),
+    ).toEqual(["deploy[U+202E]fdp.sh changed", "a[U+200B]b.sh changed", `${cut} changed`])
+    // The window takes the trust as the engine's client decodes it.
+    expect(() => pageOf([COMMAND], changedOf(["x".repeat(max + 1)]))).toThrow()
   })
 
   it("says the runbook changed since, when it can't name a file, and says nothing of it for a runbook never trusted so", () => {

@@ -391,6 +391,11 @@ export const LIMITS = {
    * order it lists them. It counts the rest.
    */
   maxTrustChanges: 20,
+  /**
+   * A path a session's trust names as changed (`TrustChange.path`), once
+   * marked: the engine cuts a longer one to fit, with an ellipsis.
+   */
+  maxTrustChangePathChars: 1_024,
 } as const
 
 /**
