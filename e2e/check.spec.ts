@@ -44,9 +44,9 @@ test.describe("Check in the window", () => {
     await expect(disk).toHaveAttribute("data-outcome", "warning")
     // Its warnMessage, in place of "Done, with warnings".
     await expect(disk.locator(".block-status")).toHaveText("Low on disk space")
-    // The log_warn line, then why a warning still gives its outputs.
+    // The log_warn line alone: the log holds only what the script printed.
     await expect(disk.getByLabel("Log output", { exact: true })).toHaveText(
-      /^\[[\dTZ:-]+\] \[WARN\] +less than 5GB free\nThe script exited with code 2, a warning: its outputs are kept, and the blocks after it can run\.\n$/,
+      /^\[[\dTZ:-]+\] \[WARN\] +less than 5GB free\n$/,
     )
     await expect(disk.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText(["4GB"])
 

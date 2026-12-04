@@ -292,7 +292,7 @@ To update, write `generateFile` or `generateFile={true}` on a block that should 
 
 ## Exit code 2 is a warning
 
-Earlier versions showed a Command that exited 2 as failed, and the blocks that named it in `dependsOn` kept waiting. Now exit code 2 is a warning for every block that runs a script: Runbooks keeps its outputs, its `$RUNBOOK_ENV` and its generated files, and the blocks that name it in `dependsOn` or `envFrom` can run. Its status line says: "The script exited with code 2, a warning: its outputs are kept, and the blocks after it can run."
+Earlier versions showed a Command that exited 2 as failed, and the blocks that named it in `dependsOn` kept waiting. Now exit code 2 is a warning for every block that runs a script: Runbooks keeps its outputs, its `$RUNBOOK_ENV` and its generated files, and the blocks that name it in `dependsOn` or `envFrom` can run. Its status line says: "Done, with warnings: exit code 2 keeps the outputs, and the blocks after it can run."
 
 To update, if a script exits 2 to stop the blocks after it, make it exit 1, or any code but 0 and 2:
 

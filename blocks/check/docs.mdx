@@ -41,7 +41,7 @@ Write exactly one of `command` and `path`: both, or neither, is a configuration 
 | `successMessage` | `string` | No |  | Yes | What the block's status line says once the check exits 0, in place of "Done". Inline markdown. |
 | `warnMessage` | `string` | No |  | Yes | What the status line says once the check exits 2, a warning, in place of "Done, with warnings". Inline markdown. |
 | `failMessage` | `string` | No |  | Yes | What the status line says once the check exits with any other code, in place of "Failed:" and the exit code. Inline markdown. |
-| `runningMessage` | `string` | No |  | Yes | What the status line says while the check runs, in place of "Checking". Inline markdown. |
+| `runningMessage` | `string` | No |  | Yes | What the status line says while the check runs, in place of "Checking...". Inline markdown. |
 | `title` | `string` | No |  | Yes | The block's heading, which also names the block to an agent. It can read inputs and outputs, as `{{ .inputs.name }}`. |
 | `description` | `string` | No |  | Yes | Text under the block's heading. It can read inputs and outputs, as `title` can. |
 | `autoCollapse` | `boolean` | No | `false` | No | Whether the block folds down to its heading once it's done. Click it to show the block in full again. |
@@ -160,7 +160,7 @@ A script that runs past `timeoutMs` fails too.
 
 ### Messages
 
-The block's status line says how the check stands: "Checking", "Done", "Done, with warnings", or "Failed:" and why. `runningMessage`, `successMessage`, `warnMessage` and `failMessage` put your own words in its place, in the same line:
+The block's status line says how the check stands: "Checking...", "Done", "Done, with warnings" and what exit code 2 means, or "Failed:" and why. The log holds only what the check printed. `runningMessage`, `successMessage`, `warnMessage` and `failMessage` put your own words in its place, in the same line:
 
 ```mdx
 <Check

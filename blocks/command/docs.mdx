@@ -167,7 +167,7 @@ A script that runs past `timeoutMs` fails too.
 
 ### Messages
 
-The block's status line says how its run stands: "Running...", "Done", "Done, with warnings", or "Failed:" and why. `runningMessage`, `successMessage` and `failMessage` put your own words in its place, in the same line:
+The block's status line says how its run stands: "Running...", "Done", "Done, with warnings" and what exit code 2 means, or "Failed:" and why. `runningMessage`, `successMessage` and `failMessage` put your own words in its place, in the same line:
 
 ```mdx
 <Command
@@ -182,7 +182,7 @@ The block's status line says how its run stands: "Running...", "Done", "Done, wi
 
 - **A message can read values, and waits for none.** It reads inputs and outputs as `env` does, such as `{{ .inputs.Environment }}`, and shows each value as text. A [sensitive](/authoring/boilerplate/#variable-properties) field or output shows `<redacted>`. A value that isn't there yet, such as an output of a block that hasn't run, shows as written, and an empty one as empty. The block doesn't wait for a value a message reads: it can run with the field empty.
 - **`failMessage` is for the script's failure.** A block that is stopped, that runs past `timeoutMs`, or that fails before its script starts says what happened in Runbooks' own words. A block stopped while it runs again after a success also says that the blocks that read it still use its earlier outputs: see [Run order](#run-order).
-- **An empty message keeps Runbooks' words.** So does a block with no message for its status. A script that exits 2 says "Done, with warnings".
+- **An empty message keeps Runbooks' words.** So does a block with no message for its status. A script that exits 2 says "Done, with warnings: exit code 2 keeps the outputs, and the blocks after it can run." The log holds only what the script printed.
 
 ### Logging
 

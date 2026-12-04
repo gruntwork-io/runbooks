@@ -83,9 +83,9 @@ test.describe("Finish in the window", () => {
     await expect(warned).toHaveAttribute("data-outcome", "warning")
     // Its warnMessage, in place of "Done, with warnings".
     await expect(warned.locator(".block-status")).toHaveText("Finished, with something to look at")
-    // The log_warn line, then why a warning still gives its outputs.
+    // The log_warn line alone: the log holds only what the script printed.
     await expect(warned.getByLabel("Log output", { exact: true })).toHaveText(
-      /^\[[\dTZ:-]+\] \[WARN\] +one service is still starting\nThe script exited with code 2, a warning: its outputs are kept, and the blocks after it can run\.\n$/,
+      /^\[[\dTZ:-]+\] \[WARN\] +one service is still starting\n$/,
     )
 
     await failed.getByRole("button", { name: "Finish", exact: true }).click()

@@ -692,6 +692,18 @@ function pictureOf(icon: TaskIcon): LucideIcon {
 }
 
 /**
+ * What a done block says without words of its own: a warning its script's
+ * exit code gave says what that code means here, where the state shows,
+ * as the log holds only what the script printed.
+ */
+function doneWords(status: Extract<BlockStatus, { readonly _tag: "Done" }>): string {
+  if (status.outcome === "success") return "Done"
+  return status.exitCode === undefined
+    ? "Done, with warnings"
+    : `Done, with warnings: exit code ${status.exitCode} keeps the outputs, and the blocks after it can run.`
+}
+
+/**
  * The prop that holds a task's own words for `status`, of its `messages`
  * (`TaskMessages` in the block contract): while it runs, once done with a
  * pass or a warning, and once what it ran failed by its exit code. None
@@ -781,11 +793,7 @@ function Status({
     case "Running":
       return <p className="block-status">{message ?? `${running}...`}</p>
     case "Done":
-      return (
-        <p className="block-status">
-          {message ?? (status.outcome === "success" ? "Done" : "Done, with warnings")}
-        </p>
-      )
+      return <p className="block-status">{message ?? doneWords(status)}</p>
     case "Failed":
       return <p className="block-status">{message ?? failure(status.error, kept, onPage)}</p>
     case "Misconfigured":
