@@ -51,7 +51,7 @@ export function TitleBar({
   return (
     // Always on screen: find in page leaves it out (find/matches.ts).
     <header className="app-header" {...FIND_IGNORE}>
-      <Logo />
+      <Logo className="app-logo" />
       {children}
       <div className="title-bar-menu" data-mac={onMac() ? "" : undefined}>
         <HeaderMenu commands={commands} />

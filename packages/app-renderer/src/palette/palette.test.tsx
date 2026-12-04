@@ -84,7 +84,7 @@ const changes = (main: FakeMain) =>
 async function windowOver(main: FakeMain, sources?: ReadonlyArray<CommandSource>) {
   const engine = engineOf(main)
   const commands = makeWindowCommands(engine, sources)
-  render(<App engine={engine} commands={commands} />)
+  render(<App engine={engine} commands={commands} version="0.31.0" />)
   await screen.findByRole("heading", { name: "Open a runbook to get started." })
   return commands
 }
@@ -515,15 +515,15 @@ describe("the window commands main sends", () => {
     await windowOver(main)
     await send(main, "find")
     await waitFor(() => expect(globalThis.document.activeElement).toBe(findBox()))
-    // The welcome screen's heading, its line, the command it shows, and
-    // its Open Runbook, Open from URL and Install command line tool buttons.
+    // The welcome screen's heading, its Open Runbook, Open from URL and
+    // Install command line tool buttons, and its version.
     await user.keyboard("runbook")
-    await waitFor(() => expect(findStatus()).toBe("1 of 11"))
+    await waitFor(() => expect(findStatus()).toBe("1 of 7"))
     await send(main, "findNext")
-    await waitFor(() => expect(findStatus()).toBe("2 of 11"))
+    await waitFor(() => expect(findStatus()).toBe("2 of 7"))
     await send(main, "findPrevious")
     await send(main, "findPrevious")
-    await waitFor(() => expect(findStatus()).toBe("11 of 11"))
+    await waitFor(() => expect(findStatus()).toBe("7 of 7"))
   })
 })
 
@@ -874,7 +874,7 @@ async function chaptersWindow() {
   const engine = engineOf(main)
   render(
     <ViewsContext value={{ Part: PartView }}>
-      <App engine={engine} commands={makeWindowCommands(engine)} />
+      <App engine={engine} commands={makeWindowCommands(engine)} version="0.31.0" />
     </ViewsContext>,
   )
   await screen.findByRole("heading", { name: "Name the app" })

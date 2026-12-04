@@ -114,7 +114,7 @@ async function windowOver(main: FakeMain) {
   const engine = await engineOf(main)
   const Window = () => {
     const [commands] = useState(() => makeWindowCommands(engine))
-    return <App engine={engine} commands={commands} />
+    return <App engine={engine} commands={commands} version="0.31.0" />
   }
   render(<Window />)
 }

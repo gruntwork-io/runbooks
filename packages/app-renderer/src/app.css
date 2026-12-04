@@ -137,8 +137,9 @@
   }
 
   /*
-   * The welcome (welcome.tsx), as today's WelcomeScreen.tsx: a line in the
-   * middle of the pane, over a card for each way to open a runbook.
+   * The welcome (welcome.tsx), as today's WelcomeScreen.tsx: the logo and a
+   * line in the middle of the pane, over a card for each way to open a
+   * runbook, and the app's version under them.
    */
   .welcome {
     @apply flex min-h-full max-w-lg flex-col justify-center px-6;
@@ -146,14 +147,31 @@
   .welcome > h1 {
     @apply mb-10 text-center text-lg font-normal text-muted-foreground;
   }
+  /* In the brand's colors, as today's runbooks-logo-dark-color.svg and, in the dark theme, -light-color.svg. */
+  .welcome-logo {
+    @apply mx-auto mb-6 h-20 w-auto shrink-0 text-[#160C56] dark:text-white;
+  }
+  .welcome-logo .logo-hex {
+    @apply fill-[#1F64E5] stroke-[#160C56] dark:fill-[#160C56] dark:stroke-[#1F64E5];
+  }
+  .welcome-logo .logo-side {
+    @apply fill-[#160C56] dark:fill-[#1F64E5];
+  }
+  .welcome-logo .logo-top {
+    @apply fill-white;
+    fill-opacity: 1;
+  }
+  .welcome-logo .logo-play {
+    @apply fill-[#89E3BA];
+  }
+  .welcome-version {
+    @apply mt-8 text-center text-xs text-muted-foreground;
+  }
   .welcome-way {
     @apply flex items-start gap-3 rounded-lg border border-border bg-muted p-4 text-xs text-muted-foreground;
   }
   .welcome-way > svg {
     @apply mt-0.5 size-5 shrink-0;
-  }
-  .welcome-way pre {
-    @apply mt-2;
   }
   .welcome-way p code {
     @apply rounded bg-accent px-1.5 py-0.5 font-mono text-[11px];
