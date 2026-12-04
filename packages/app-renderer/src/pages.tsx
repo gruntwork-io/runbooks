@@ -11,10 +11,8 @@
  *   last when the runbook has fewer pages.
  * - The page shown starts with a bar that stays at the top as the runbook
  *   scrolls: Contents, a menu of every page with how many of its progress
- *   steps are done, a mark when all are, that goes to the page picked. A
- *   step the engine hides (`ShownView.hidden`) counts in neither, until it
- *   shows, but in instruction mode, where nothing hides;
- *   where the person is ("Chapter 2 of 3 · Deploy"); and buttons to the
+ *   steps are done (`step.ts`), a mark when all are, that goes to the page
+ *   picked; where the person is ("Chapter 2 of 3 · Deploy"); and buttons to the
  *   previous and next pages. It ends with links to the previous and next.
  * - A page is named by its title, as it shows, or by its noun and number
  *   when it has none: an untitled page is misconfigured, and still a page.
@@ -44,7 +42,7 @@ import {
   useRef,
   useState,
 } from "react"
-import type { DocumentBlock, DocumentView } from "@runbooks/core/protocol"
+import type { DocumentView } from "@runbooks/core/protocol"
 import { Button } from "@runbooks/ui/button"
 import {
   DropdownMenu,
@@ -56,7 +54,7 @@ import { focusFrame, frameId, type Pages } from "./blockLink.tsx"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { useBlockViews, useInstructionMode, useShownViews } from "./following.ts"
 import { framedBlocksIn } from "./markdown.tsx"
-import { stepDone } from "./step.ts"
+import { progressOf, type Step, stepsAmong } from "./step.ts"
 
 /** A page of the runbook, as the document places it. */
 interface Page {
@@ -67,8 +65,8 @@ interface Page {
   readonly title: string | undefined
   /** The ids of the blocks framed in it, its own among them. */
   readonly ids: ReadonlySet<string>
-  /** Its blocks that are progress steps, each with its id. */
-  readonly steps: ReadonlyArray<{ readonly id: string; readonly block: DocumentBlock }>
+  /** Its blocks that are progress steps. */
+  readonly steps: ReadonlyArray<Step>
 }
 
 /** The runbook's pages, in order. */
@@ -84,11 +82,7 @@ function pagesOf(document: Pick<DocumentView, "tree" | "blocks">): ReadonlyArray
         noun: block.page.noun,
         title: block.title,
         ids: new Set(framed.flatMap((each) => each.id ?? [])),
-        steps: framed.flatMap((each) =>
-          each._tag === "Configured" && each.step && each.id !== undefined
-            ? [{ id: each.id, block: each }]
-            : [],
-        ),
+        steps: stepsAmong(framed),
       },
     ]
   })
@@ -225,14 +219,10 @@ export function usePages(document: Pick<DocumentView, "tree" | "blocks">) {
 
   const entries = pages.map((page, number): Entry => {
     const title = (shownViews?.get(page.index)?.title ?? page.title)?.trim()
-    const steps = page.steps.filter(
-      ({ block }) => instructionMode || shownViews?.get(block.index)?.hidden !== true,
-    )
     return {
       noun: page.noun,
       name: title === undefined || title === "" ? `${capitalized(page.noun)} ${number + 1}` : title,
-      done: steps.filter(({ id, block }) => stepDone(block, views.get(id)?.status)).length,
-      total: steps.length,
+      ...progressOf(page.steps, views, shownViews, instructionMode),
     }
   })
   const goTo = (page: number) => setAt({ page, move: { _tag: "Page" } })
