@@ -205,7 +205,7 @@ describe("bun baseline/gate/toyBlock.ts count", () => {
 
 describe("bun baseline/gate/toyBlock.ts run", () => {
   const GATE = "baseline/gate/toyBlock.ts"
-  const REGISTRY = ["blocks/index.ts", "blocks/views.ts"]
+  const REGISTRY = ["blocks/index.ts", "blocks/views.ts", "blocks/inProcess.ts"]
   const PATCHES = readdirSync(path.join(ROOT, "baseline/gate/toys")).map(
     (name) => `baseline/gate/toys/${name}`,
   )
@@ -259,6 +259,29 @@ describe("bun baseline/gate/toyBlock.ts run", () => {
           existsSync(path.join(root, folder)),
         ),
       }).toEqual({ exit: 130, signal: null, changed: [], left: [] })
+    },
+    TEST_WITHIN,
+  )
+  // In the copy, the steps with the toys in fail: it has no tests, and its
+  // own `lint` script fails.
+  it(
+    "exits 1 when a step with the toys in fails, naming the recipes that remake a toy's patch, and takes the toys out",
+    async () => {
+      const root = treeFor(GATE, [...REGISTRY, ...PATCHES])
+      write(root, {
+        "package.json": JSON.stringify({ private: true, scripts: { lint: "exit 1" } }),
+      })
+      const before = REGISTRY.map((file) => readFileSync(path.join(root, file), "utf8"))
+      const ran = await run(root, GATE, "run", "--no-window")
+      expect({
+        exit: ran.exit,
+        lint: ran.lines.includes("FAIL lint"),
+        takenOut: ran.lines.includes("PASS taken out"),
+        remake: ran.stderr.includes("`just gate-toy-block-patch <name>` remakes the patch"),
+        changed: REGISTRY.filter(
+          (file, at) => readFileSync(path.join(root, file), "utf8") !== before[at],
+        ),
+      }).toEqual({ exit: 1, lint: true, takenOut: true, remake: true, changed: [] })
     },
     TEST_WITHIN,
   )
