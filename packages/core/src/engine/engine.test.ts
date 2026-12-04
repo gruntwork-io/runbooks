@@ -1893,6 +1893,44 @@ describe("Engine exclusive runs", () => {
       }),
     )
   })
+
+  // Each update decides every task's status, and each status asks which
+  // running tasks its task may not run beside. No count of the session's work
+  // (`SessionWork`) sees what that reads, so the clock bounds it: well above
+  // a read of the running tasks once an update, well below a read of every
+  // block for each task. At 500 blocks no bound kept both apart on a loaded
+  // machine.
+  it("resets 60 tasks of a 1000-block runbook in under 2 seconds", async () => {
+    const length = 1000
+    const resets = 60
+    const boundMillis = 2_000
+    const ids = Array.from({ length }, (_, k) => `r${k}`)
+    const took = await withEngine(
+      ids.map((id) => `<Run id="${id}" command="ok" />`).join("\n\n"),
+      { ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        const reset = ids.slice(0, resets)
+        for (const id of reset) {
+          yield* rb.run(id)
+          yield* rb.wait(id)
+        }
+        const statuses = Effect.map(
+          rb.view,
+          ({ blocks }) => new Set(blocks.map(({ status }) => status?._tag)),
+        )
+        expect(yield* statuses).toEqual(new Set(["Done", "Idle"]))
+        const started = performance.now()
+        for (const id of reset) yield* rb.reset(id)
+        const ended = performance.now()
+        // Each reset took its block's run.
+        expect(yield* statuses).toEqual(new Set(["Idle"]))
+        return ended - started
+      }),
+    )
+    expect(took).toBeLessThan(boundMillis)
+  }, 60_000)
 })
 
 describe("Engine values", () => {
