@@ -1,5 +1,5 @@
 /**
- * The twenty-eight behaviour changes the rebuild makes on purpose
+ * The twenty-nine behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -45,6 +45,7 @@ export type BehaviourChange =
   | "commandPreview"
   | "waitingChipLinks"
   | "cloneLimits"
+  | "producingSteps"
 
 interface Change {
   readonly before: string
@@ -337,6 +338,23 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "A run stops, and fails, at 10 minutes, an adopted checkout's among them, and a clone from Git URL at 2 GiB, 100,000 files and folders, or a path longer than the system opens; an adopted checkout's clone and a folder Use existing takes aren't measured. A remote runbook's clone stops at all four",
     unpinned:
       "No baseline fixture or old e2e spec clones a repository that takes 10 minutes, 2 GiB or 100,000 files and folders, or holds a path longer than the system opens: the largest they clone is gruntwork-io/runbooks, 1,581 files and a 167 MiB pack. blocks/git-clone/block.test.ts and cli.test.ts test the new behaviour, and packages/platform-node/src/layers/GitCliClient.test.ts a remote runbook's clone.",
+  },
+  /**
+   * Which blocks are progress steps (docs/src/content/docs/authoring/
+   * blocks.md, "Progress"). Each block a person acts on to make something
+   * that later blocks, or the person, need is a step: a TemplateInline with
+   * `generateFile` has Generate, which writes its file, and an Iframe with
+   * `outputs` has Submit, which gives later blocks its outputs. Today's
+   * counted neither, so a runbook with one shows a total one higher for
+   * each: kitchen-sink's 31 steps where today's shows 30.
+   */
+  producingSteps: {
+    before:
+      "A TemplateInline with generateFile, and an Iframe with outputs, are no progress step: the title bar's count and Contents leave them out",
+    after:
+      "Each is a step, done once Generate wrote its file or its outputs were submitted, as every block with a Generate or Submit is",
+    unpinned:
+      "No baseline fixture or old e2e spec reads a step count. blocks/template-inline/block.test.ts and blocks/iframe/block.test.ts test that each is a step, and packages/app-renderer/src/titleBar.test.tsx and pages.test.tsx what a step counts for.",
   },
 }
 
