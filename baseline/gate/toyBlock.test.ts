@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import type { Verdict } from "./fixtures.ts"
@@ -496,6 +504,66 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     expect(readFileSync(path.join(root, "blocks/toy/block.ts"), "utf8")).toBe(
       "export const mine = 1\n",
     )
+  })
+
+  /** The toy whose patch is `name`.patch. */
+  const toyNamed = (name: string) => {
+    const found = TOYS.find((toy) => path.basename(toy.patch) === `${name}.patch`)
+    if (found === undefined) throw new Error(`The gate has no ${name}.patch`)
+    return found
+  }
+
+  /** What `putToysIn` gave: its answer, or what it threw. */
+  const outcomeOf = (root: string, toys: Parameters<typeof putToysIn>[1]) => {
+    try {
+      return { refused: putToysIn(root, toys) }
+    } catch (error) {
+      return { threw: String(error) }
+    }
+  }
+
+  // ToyDisplay's folder goes in, then its line in blocks/index.ts, then
+  // writing its line in blocks/views.ts throws EACCES.
+  it("takes out a toy it had put in part of when putting it in throws, and says why", () => {
+    const root = copyWith((_file, text) => text)
+    const before = bytesOf(root)
+    const views = path.join(root, "blocks/views.ts")
+    chmodSync(views, 0o444)
+    const outcome = outcomeOf(root, [toyNamed("toy-display")])
+    chmodSync(views, 0o644)
+    expect(outcome).toEqual({ refused: expect.stringContaining("blocks/views.ts") })
+    expect(bytesOf(root)).toEqual(before)
+    expect(existsSync(path.join(root, "blocks/toy-display"))).toBe(false)
+  })
+
+  // ToyFollow goes in; ToyDisplay's check for its line in blocks/views.ts
+  // throws EACCES, and so does taking it out, which reads that file too.
+  it("names each toy it could not take out after one could not go in, and takes out the rest", () => {
+    const root = copyWith((_file, text) => text)
+    const before = bytesOf(root)
+    const views = path.join(root, "blocks/views.ts")
+    chmodSync(views, 0o000)
+    const outcome = outcomeOf(root, [toyNamed("toy-follow"), toyNamed("toy-display")])
+    chmodSync(views, 0o644)
+    expect(outcome).toEqual({
+      refused: expect.stringContaining("Could not take out blocks/toy-display/"),
+    })
+    expect(outcome).not.toEqual({
+      refused: expect.stringContaining("Could not take out blocks/toy-follow/"),
+    })
+    expect(bytesOf(root)).toEqual(before)
+    expect(existsSync(path.join(root, "blocks/toy-follow"))).toBe(false)
+  })
+
+  it("says a toy whose file changed since it went in is still in the tree, as its patch no longer takes it out", () => {
+    const root = copyWith((_file, text) => text)
+    expect(addToy(root, TASK_TOY)).toBeUndefined()
+    const block = path.join(root, FOLDER, "block.ts")
+    writeFileSync(block, `${readFileSync(block, "utf8")}// changed\n`)
+    expect(takeOutToy(root, TASK_TOY)).toEqual(
+      expect.stringContaining(`${FOLDER} is still in the tree`),
+    )
+    expect(existsSync(block)).toBe(true)
   })
 })
 
