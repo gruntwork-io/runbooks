@@ -130,7 +130,8 @@ function sourceOf(part: Part): {
     }
   }
   if (part.key.startsWith("outputs.")) {
-    const block = part.key.split(".")[1] ?? part.label
+    // Safe: a key that starts with "outputs." splits at that dot, so it has a second piece.
+    const block = part.key.split(".")[1]!
     return {
       linked: `The output of ${block}.`,
       entered: `Entered by hand in place of the output of ${block}.`,
