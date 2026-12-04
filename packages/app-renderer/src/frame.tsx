@@ -974,7 +974,8 @@ function Blockers({
           reason: (
             <>
               {/* By its label, as a form's own empty fields are: a map's key stays after it. */}
-              <code>{fieldLabel(input)}</code> in <BlockLink block={block} onPage={onPage} />
+              <code>{oneLine(fieldLabel(input))}</code> in{" "}
+              <BlockLink block={block} onPage={onPage} />
             </>
           ),
         })
@@ -1030,9 +1031,9 @@ function Blockers({
 
 /**
  * The fields a blocked block waits for in the form `block`, by their
- * labels, as the form says it needs them (its `NeedsInput` status), then
- * the form, linked. A form that says none, or isn't followed, is named
- * alone.
+ * labels, as the form says it needs them (its `NeedsInput` status), each
+ * marked as one line (`oneLine`), then the form, linked. A form that says
+ * none, or isn't followed, is named alone.
  */
 function ValuesWaited({
   block,
@@ -1050,7 +1051,7 @@ function ValuesWaited({
       {fields.map((field, index) => (
         <Fragment key={field}>
           {index === 0 ? null : ", "}
-          <code>{fieldLabel(field)}</code>
+          <code>{oneLine(fieldLabel(field))}</code>
         </Fragment>
       ))}
       {" in "}
