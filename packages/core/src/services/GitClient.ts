@@ -168,14 +168,6 @@ export interface GitClientShape {
     options?: CloneOptions,
   ) => Effect.Effect<void, GitError | SpawnError>
   /**
-   * The names of the branches and tags `url`'s remote lists (`git
-   * ls-remote --refs --heads --tags`), without `refs/heads/` or
-   * `refs/tags/`, with `auth` sent as a clone sends it. Fails with a
-   * GitError, git's stderr redacted, when git fails, and with a GitError
-   * Runbooks stopped (`stoppedByRunbooks`) past REF_LIST_MAX_CHARS or
-   * REF_LIST_DEADLINE_MS.
-   */
-  /**
    * The value git reads for `key` where Runbooks runs (`git config --get`),
    * in no repository of its own; undefined when the key isn't set. Fails
    * with a GitError when git fails, and with a GitError Runbooks stopped
@@ -209,6 +201,14 @@ export interface GitClientShape {
     args: ReadonlyArray<string>,
     env: GitEnvironment,
   ) => Effect.Effect<SpawnedProcess, SpawnError, Scope.Scope>
+  /**
+   * The names of the branches and tags `url`'s remote lists (`git
+   * ls-remote --refs --heads --tags`), without `refs/heads/` or
+   * `refs/tags/`, with `auth` sent as a clone sends it. Fails with a
+   * GitError, git's stderr redacted, when git fails, and with a GitError
+   * Runbooks stopped (`stoppedByRunbooks`) past REF_LIST_MAX_CHARS or
+   * REF_LIST_DEADLINE_MS.
+   */
   readonly listRemoteRefs: (
     url: string,
     auth?: RemoteAuth,
