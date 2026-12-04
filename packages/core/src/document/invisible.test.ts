@@ -93,6 +93,23 @@ describe("a text's invisible characters marked for a reader with no window", () 
   })
 })
 
+describe("a text with more invisible characters than are marked", () => {
+  // As many marks as a window draws of one text (app-renderer's ScriptText), then a note in place of the rest.
+  const NOTE = "[The rest isn't shown: it holds more invisible characters than are marked, 1,000.]"
+
+  it("marks 1,000 runs, then cuts the rest and says so, in one line and in several, so a text stays near the size of what it keeps", () => {
+    const text = `${"x\u200B".repeat(1_005)}\u202E end`
+    const kept = `${"x[U+200B]".repeat(1_000)}x${NOTE}`
+    expect([markedOneLine(text), markedInvisible(text)]).toEqual([kept, kept])
+  })
+
+  it("marks a text of 1,000 runs whole, with no note", () => {
+    const text = `${"x\u200B".repeat(1_000)} end`
+    const whole = `${"x[U+200B]".repeat(1_000)} end`
+    expect([markedOneLine(text), markedInvisible(text)]).toEqual([whole, whole])
+  })
+})
+
 describe("where a text's invisible characters are", () => {
   it("is each one's line, from 1, split at each newline, and its column in UTF-16 units", () => {
     const text = "\u200Bab\n\n\u{1F600}\u2060 \u26A0\uFE0F\r\n\n\u{E0100}x\u202E"

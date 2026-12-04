@@ -1201,6 +1201,32 @@ describe("FormView's labels", () => {
     )
   })
 
+  it("says at most 1,000 marks of a label in a name, then a note, as it draws at most 1,000", () => {
+    // 100,000 characters, every other one invisible: 50,000 marks, which each name would say whole.
+    const long = "a\u200B".repeat(50_000)
+    lateEngine([
+      field(long, "string", {
+        default: "us-east-1",
+        description: described("Where it runs."),
+        descriptionAsTip: true,
+      }),
+      field("kind", "enum", { options: ["clone"], tabs: { icons: {}, label: long } }),
+    ]).page()
+    const note =
+      "[The rest isn't shown: it holds more invisible characters than are marked, 1,000.]"
+    // 1,000 marks of 8 characters, a letter before each, the note and the words around it.
+    const most = 1_000 * "a[U+200B]".length + note.length + 100
+    const names = Array.from(document.body.querySelectorAll("[aria-label]"), (element) =>
+      element.getAttribute("aria-label"),
+    ).filter((name): name is string => name?.includes("[U+200B]") === true)
+    // Its Reset's, its (i)'s and the tabs'.
+    expect(names.map((name) => [name.length <= most, name.includes(note)])).toEqual([
+      [true, true],
+      [true, true],
+      [true, true],
+    ])
+  })
+
   /** As the form draws it, where a mark can draw: each mark's text is the code point's name. */
   const drawn = (word: string) => `${word}U+202EaU+200BbU+0009cU+000Ad`
   /** Each text the page draws, and each name, tooltip and placeholder it gives an element. */
