@@ -848,7 +848,7 @@ describe("GitClone's form", () => {
         s.client.GetBlock({ session: s.session, block: blockId("c") }),
       ).then((view) => view.sections)
     const folded = (collapsed: boolean) => [
-      { name: "Additional Settings", collapsed, foldable: true },
+      { name: "Additional Settings", collapsed, foldable: true as const },
     ]
     expect(await sections("")).toEqual(folded(true))
     expect(await sections('prefilledRef=""')).toEqual(folded(true))

@@ -1616,6 +1616,7 @@ describe("engine protocol", () => {
       sections: [
         { name: "Accounts", collapsed: false },
         { name: "Advanced", collapsed: true },
+        { name: "Settings", collapsed: false, foldable: true },
       ],
     }
     const wire = JSON.parse(JSON.stringify(Schema.encodeSync(json)(view)))
@@ -1623,6 +1624,13 @@ describe("engine protocol", () => {
     expect(() =>
       Schema.decodeUnknownSync(json)({ ...wire, sections: [{ name: "Advanced" }] }),
     ).toThrow(/at \["sections"\]\[0\]\["collapsed"\]/)
+    // A section folds or it doesn't: `foldable` is true or absent.
+    expect(() =>
+      Schema.decodeUnknownSync(json)({
+        ...wire,
+        sections: [{ name: "Settings", collapsed: false, foldable: false }],
+      }),
+    ).toThrow(/at \["sections"\]\[0\]\["foldable"\]/)
     expect(() =>
       Schema.decodeUnknownSync(json)({
         ...wire,

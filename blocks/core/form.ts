@@ -309,6 +309,13 @@ export const Section = Schema.Struct({
   name: Schema.String,
   /** The section starts folded. A section holding a field with an error opens. */
   collapsed: Schema.Boolean,
+  /**
+   * The section folds though it starts open (`collapsed: false`): the
+   * window draws its heading as the toggle a folded one has, as today's
+   * GitClone draws Additional Settings opened for a prefilled value in it.
+   * Absent: a section that starts open is a heading that doesn't fold.
+   */
+  foldable: Schema.optionalKey(Schema.Literal(true)),
 })
 export type Section = typeof Section.Type
 
