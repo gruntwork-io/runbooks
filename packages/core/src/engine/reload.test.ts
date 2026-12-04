@@ -498,6 +498,35 @@ describe("reloading a session's runbook", () => {
       { scripts: SCRIPTS, settings: { agentAccess: true } },
     ))
 
+  it("logs a kept form's fields again only when they change, though they read another block", () => {
+    const linked = [
+      '<Form id="linked">',
+      "```yaml",
+      "- name: region",
+      "  type: string",
+      '  default: "{{ .outputs.source.out }}"',
+      "```",
+      "</Form>",
+    ].join("\n")
+    const source = (command: string) => `<Run id="source" command="${command}" outputs={["out"]} />`
+    return withEngine(
+      runbookOf(source("kept"), linked, '<Run id="other" command="kept" />'),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const recording = yield* rb.record
+        yield* rb.trust
+        const { sequence } = yield* rb.session
+        // Only `other` changes: `linked` and the block it reads keep their places and runs.
+        const changed = runbookOf(source("kept"), linked, '<Run id="other" command="changed" />')
+        expect(yield* rb.save(changed)).toEqual({ _tag: "Reloaded" })
+        yield* rb.close
+        const events = yield* Fiber.join(recording)
+        expect(after(events, sequence).filter((tag) => tag.startsWith("FieldsChanged"))).toEqual([])
+      }),
+      { scripts: SCRIPTS },
+    )
+  })
+
   it("keeps each block that is as it was, starts over each that changed, drops each that went, and adds each new one", () =>
     withEngine(
       BEFORE,
