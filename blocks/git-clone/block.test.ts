@@ -17,6 +17,11 @@ import type { BlockView, EngineClient, RunResult, SessionId } from "@runbooks/co
 import { FileReadError, FileWriteError } from "@runbooks/core/errors"
 import { FileSystem, type FileSystemShape } from "@runbooks/core/services/FileSystem"
 import {
+  CLONE_DEADLINE_MS,
+  CLONE_MAX_BYTES,
+  CLONE_MAX_FILES,
+} from "@runbooks/core/services/GitClient"
+import {
   COLLECTED_OUTPUT_BOUNDS,
   ProcessSpawner,
   scopedSpawner,
@@ -62,7 +67,6 @@ const reads = defineTask({
       Effect.sync(() => branchesRead.push(Option.flatMap(input.repository, (ref) => ref.branch))),
     ),
   instruction: () => [],
-  plugins: [],
 })
 
 const REGISTRY = { ...TOY_REGISTRY, GitClone: gitClone, Reads: reads }
@@ -1853,6 +1857,269 @@ describe("a clone", () => {
     expect(killed.map((args) => args[0])).toContain("clone")
     expect(left).toBe(false)
   })
+
+  it(`stops a clone still running at ${CLONE_DEADLINE_MS / 60_000} minutes, and not before, and removes the clone it was making`, async () => {
+    const [before, ended, killed, left] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.start("c")
+          for (let turn = 0; turn < 500 && !s.spawns.some((g) => g.args[0] === "clone"); turn++)
+            yield* Effect.yieldNow
+          yield* TestClock.adjust(CLONE_DEADLINE_MS - 1)
+          const running = yield* s.status("c")
+          yield* TestClock.adjust(1)
+          let end = yield* s.status("c")
+          for (let turn = 0; turn < 500 && end?._tag === "Running"; turn++) {
+            yield* Effect.yieldNow
+            end = yield* s.status("c")
+          }
+          return [running, end, s.killed(), yield* isThere(s, "infra")] as const
+        }),
+      { ...REMOTE, hangs: true },
+      { testClock: true },
+    )
+    expect(before).toEqual({ _tag: "Running" })
+    expect(ended).toMatchObject({
+      _tag: "Failed",
+      error: { _tag: "TaskTimedOut", afterMillis: CLONE_DEADLINE_MS },
+    })
+    expect(killed.map((args) => args[0])).toContain("clone")
+    expect(left).toBe(false)
+  })
+
+  it(`stops a clone whose folder holds more than ${CLONE_MAX_FILES.toLocaleString("en-US")} files and folders, and removes it`, async () => {
+    // As many files as the bound: with their folder and .git, the clone holds more entries.
+    const many = Array.from({ length: CLONE_MAX_FILES }, (_, i) => `files/${i}`)
+    const [ended, left, working] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          const end = yield* s.run("c")
+          return [end, yield* isThere(s, "infra"), s.working] as const
+        }),
+      { remotes: { [REPO_URL]: { files: many } } },
+    )
+    // What the person can do instead: clone less, or clone it themselves and use it as it is.
+    expect(ended).toMatchObject({
+      _tag: "Failed",
+      error: {
+        _tag: "TaskFailed",
+        message: `The clone passed 100,000 files and folders, the most Runbooks takes for one clone. To clone less, set Repo Path to the one folder you need. Or clone the repository into ${working}/infra yourself, then run the block again and choose Use existing, which uses the folder as it is.`,
+      },
+    })
+    expect(left).toBe(false)
+  })
+
+  it("stops a clone that holds a path too long to open, naming its start from the clone's folder", async () => {
+    const deep = `modules/${"d".repeat(200)}/${"d".repeat(200)}`
+    const [ended, left, working] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          const end = yield* s.run("c")
+          return [end, yield* isThere(s, "infra"), s.working] as const
+        }),
+      REMOTE,
+      {
+        // A file system whose longest path ends under the clone's modules folder.
+        served: (fs) => ({
+          folderUse: (dir, bounds) =>
+            Effect.map(fs.folderUse(dir, bounds), (measured) => ({
+              ...measured,
+              tooLong: dir.endsWith("/infra") ? Option.some(`${dir}/${deep}`) : measured.tooLong,
+            })),
+        }),
+      },
+    )
+    expect(messageOf(ended)).toBe(
+      `The clone holds ${deep.slice(0, 120)}…, a path longer than this system opens, so Runbooks can't measure what is under it. To clone less, set Repo Path to the one folder you need. Or clone the repository into ${working}/infra yourself, then run the block again and choose Use existing, which uses the folder as it is.`,
+    )
+    expect(left).toBe(false)
+  })
+
+  // The repository names its folders, and the runbook's author the clone's: a line break, a
+  // terminal's escape or a bidi override in either would reach the person's screen as it is.
+  describe("names each control or invisible character in a path it echoes by its code point", () => {
+    const FOLDER = "in\u202Efra\u200B"
+    const SHOWN_FOLDER = "in<U+202E>fra<U+200B>"
+
+    it("in a path too long to open, and the clone's folder", async () => {
+      const deep = `evil\n\u202E\u001B[31mRED/${"d".repeat(200)}`
+      const [ended, working] = await withSession(
+        `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledLocalPath="${FOLDER}" />`,
+        (s) => Effect.all([s.run("c"), Effect.succeed(s.working)]),
+        REMOTE,
+        {
+          served: (fs) => ({
+            folderUse: (dir, bounds) =>
+              Effect.map(fs.folderUse(dir, bounds), (measured) => ({
+                ...measured,
+                tooLong: dir.endsWith(`/${FOLDER}`)
+                  ? Option.some(`${dir}/${deep}`)
+                  : measured.tooLong,
+              })),
+          }),
+        },
+      )
+      expect(messageOf(ended)).toStartWith("The clone holds evil<U+000A><U+202E><U+001B>[31mRED/d")
+      expect(messageOf(ended)).toContain(`the repository into ${working}/${SHOWN_FOLDER} yourself`)
+      expect(messageOf(ended)).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+    })
+
+    it("in the clone's folder it can't remove, and the reason", async () => {
+      const [ended, working] = await withSession(
+        `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledLocalPath="${FOLDER}" />`,
+        (s) => Effect.all([s.run("c"), Effect.succeed(s.working)]),
+        REMOTE,
+        {
+          served: (fs) => ({
+            folderUse: (dir, bounds) =>
+              dir.endsWith(`/${FOLDER}`)
+                ? Effect.succeed({ bytes: 0, entries: CLONE_MAX_FILES + 1, tooLong: Option.none() })
+                : fs.folderUse(dir, bounds),
+            rm: (at, options) =>
+              at.endsWith(`/${FOLDER}`)
+                ? Effect.fail(
+                    new FileWriteError({
+                      path: at,
+                      cause: new Error(`EACCES: permission denied, unlink '${at}/evil\n\u202E'`),
+                    }),
+                  )
+                : fs.rm(at, options),
+          }),
+        },
+      )
+      expect(messageOf(ended)).toContain(
+        `Runbooks could not remove ${working}/${SHOWN_FOLDER}, so it is still there, in whole or in part: EACCES: permission denied, unlink '${working}/${SHOWN_FOLDER}/evil<U+000A><U+202E>'.`,
+      )
+      expect(messageOf(ended)).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+    })
+  })
+
+  it("says that a clone past a bound it can't remove is still there, and where", async () => {
+    const many = Array.from({ length: CLONE_MAX_FILES }, (_, i) => `files/${i}`)
+    const [ended, left, working] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledRepoPath="modules" />`,
+      (s) =>
+        Effect.gen(function* () {
+          const end = yield* s.run("c")
+          return [end, yield* s.fs.exists(`${s.working}/infra/files/0`), s.working] as const
+        }),
+      { remotes: { [REPO_URL]: { files: many } } },
+      {
+        served: (fs) => ({
+          rm: (at, options) =>
+            at.endsWith("/infra")
+              ? Effect.fail(
+                  new FileWriteError({
+                    path: at,
+                    cause: new Error(`EACCES: permission denied, unlink '${at}/files/0'`),
+                  }),
+                )
+              : fs.rm(at, options),
+        }),
+      },
+    )
+    // What is left goes first: the person deletes it, then clones it themselves.
+    expect(messageOf(ended)).toBe(
+      `The clone passed 100,000 files and folders, the most Runbooks takes for one clone. Runbooks could not remove ${working}/infra, so it is still there, in whole or in part: EACCES: permission denied, unlink '${working}/infra/files/0'. Delete it, then clone the repository into it yourself, run the block again and choose Use existing, which uses the folder as it is.`,
+    )
+    expect(left).toBe(true)
+  })
+
+  it("with no Repo Path, says to delete a clone past a bound it can't remove before either way round", async () => {
+    const [ended, working] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+      (s) => Effect.all([s.run("c"), Effect.succeed(s.working)]),
+      REMOTE,
+      {
+        served: (fs) => ({
+          folderUse: (dir, bounds) =>
+            dir.endsWith("/infra")
+              ? Effect.succeed({ bytes: CLONE_MAX_BYTES + 1, entries: 0, tooLong: Option.none() })
+              : fs.folderUse(dir, bounds),
+          rm: (at, options) =>
+            at.endsWith("/infra")
+              ? Effect.fail(new FileWriteError({ path: at, cause: new Error("EBUSY") }))
+              : fs.rm(at, options),
+        }),
+      },
+    )
+    expect(messageOf(ended)).toBe(
+      `The clone passed 2 GiB, the most Runbooks takes for one clone. Runbooks could not remove ${working}/infra, so it is still there, in whole or in part: EBUSY. Delete it, then set Repo Path to the one folder you need, to clone less; or clone the repository into it yourself, run the block again and choose Use existing, which uses the folder as it is.`,
+    )
+  })
+
+  it("says that a failed clone it can't remove is still there, whatever failed it", async () => {
+    const [ended, working] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="https://github.com/acme/missing.git" />`,
+      (s) => Effect.all([s.run("c"), Effect.succeed(s.working)]),
+      REMOTE,
+      {
+        served: (fs) => ({
+          rm: (at, options) =>
+            at.endsWith("/missing")
+              ? Effect.fail(new FileWriteError({ path: at, cause: new Error("EBUSY") }))
+              : fs.rm(at, options),
+        }),
+      },
+    )
+    expect(messageOf(ended)).toStartWith("git could not clone https://github.com/acme/missing.git")
+    expect(messageOf(ended)).toEndWith(
+      ` Runbooks could not remove ${working}/missing, so it is still there, in whole or in part: EBUSY. Delete it yourself.`,
+    )
+  })
+
+  it("stopped while it removes a clone past a bound, waits for the delete, and leaves nothing behind", async () => {
+    const removing = Deferred.makeUnsafe<void>()
+    const [ended, left] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" prefilledRepoPath="modules" />`,
+      (s) =>
+        Effect.gen(function* () {
+          yield* s.start("c")
+          yield* Deferred.await(removing)
+          return [yield* s.stop("c"), yield* isThere(s, "infra")] as const
+        }),
+      REMOTE,
+      {
+        // Every measure of the clone's folder is past CLONE_MAX_FILES, and its delete takes 200 ms.
+        served: (fs) => ({
+          folderUse: (dir, bounds) =>
+            dir.endsWith("/infra")
+              ? Effect.succeed({ bytes: 0, entries: CLONE_MAX_FILES + 1, tooLong: Option.none() })
+              : fs.folderUse(dir, bounds),
+          rm: (at, options) =>
+            at.endsWith("/infra")
+              ? Deferred.succeed(removing, undefined).pipe(
+                  Effect.andThen(Effect.sleep(200)),
+                  Effect.andThen(fs.rm(at, options)),
+                )
+              : fs.rm(at, options),
+        }),
+      },
+    )
+    expect(ended).toMatchObject({ _tag: "Failed", error: { _tag: "TaskCancelled" } })
+    expect(left).toBe(false)
+  })
+
+  it(`with Use existing takes a checkout of more than ${CLONE_MAX_FILES.toLocaleString("en-US")} files and folders: it measures only what it clones`, async () => {
+    const [ended, spawns] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+      (s) =>
+        Effect.gen(function* () {
+          // As many files as the bound, and their folder.
+          yield* s.fs.mkdir(`${s.working}/infra/files`, { recursive: true })
+          for (let i = 0; i < CLONE_MAX_FILES; i++)
+            yield* s.fs.writeFile(`${s.working}/infra/files/${i}`, "")
+          expect((yield* s.ask("c", "use"))._tag).toBe("Started")
+          return [yield* s.wait("c"), s.spawns.map((g) => g.args[0])] as const
+        }),
+      { ...REMOTE, checkouts: { infra: { remotes: { origin: REPO_URL } } } },
+    )
+    expect(ended).toEqual({ _tag: "Done", outcome: "success" })
+    expect(spawns).not.toContain("clone")
+  })
 })
 
 // A GitPullRequest's empty Base Branch is the branch its GitClone checked
@@ -2364,6 +2631,82 @@ describe("adopting a checkout", () => {
         args.join(" "),
       ).toEqual([])
     expect(log.join("\n")).not.toContain("with the token")
+  })
+
+  // The person picked the checkout and can see its size, where a remote's is unknown until git
+  // has written it: the clone may be as large as the checkout, but no slower than one from Git URL.
+  describe("takes a clone of the checkout past 2 GiB and 100,000 files and folders, and stops it only at 10 minutes", () => {
+    /** A file system whose every measure of the clone's folder is past both bounds. */
+    const pastBoth = {
+      testClock: true as const,
+      served: (fs: FileSystemShape): Partial<FileSystemShape> => ({
+        folderUse: (dir, bounds) =>
+          dir.endsWith("/infra")
+            ? Effect.succeed({
+                bytes: CLONE_MAX_BYTES + 1,
+                entries: CLONE_MAX_FILES + 1,
+                tooLong: Option.none(),
+              })
+            : fs.folderUse(dir, bounds),
+      }),
+    }
+
+    it("as git ends", async () => {
+      // Time stands still, so no measure runs while git does.
+      const [[end], left] = await withSession(
+        ADOPT,
+        (s) => Effect.all([adopt(s), isThere(s, "infra")]),
+        adoptable(),
+        pastBoth,
+      )
+      expect(end).toEqual({ _tag: "Done", outcome: "success" })
+      expect(left).toBe(true)
+    })
+
+    it(`while git runs, until ${CLONE_DEADLINE_MS / 60_000} minutes, when it stops git and removes the clone`, async () => {
+      const [before, ended, killed, left] = await withSession(
+        ADOPT,
+        (s) =>
+          Effect.gen(function* () {
+            yield* madeMine(s)
+            yield* s.set("c", { adoptCheckout: MINE })
+            expect((yield* s.ask("c"))._tag).toBe("Started")
+            for (let turn = 0; turn < 500 && !s.spawns.some((g) => g.args[0] === "clone"); turn++)
+              yield* Effect.yieldNow
+            /** The block's status once what the clock woke has run. */
+            const settledStatus = Effect.gen(function* () {
+              for (let turn = 0; turn < 500; turn++) yield* Effect.yieldNow
+              return yield* s.status("c")
+            })
+            yield* TestClock.adjust(CLONE_DEADLINE_MS - 1)
+            const running = yield* settledStatus
+            yield* TestClock.adjust(1)
+            return [running, yield* settledStatus, s.killed(), yield* isThere(s, "infra")] as const
+          }),
+        adoptable({}, { hangs: true }),
+        pastBoth,
+      )
+      expect(before).toEqual({ _tag: "Running" })
+      expect(ended).toMatchObject({
+        _tag: "Failed",
+        error: { _tag: "TaskTimedOut", afterMillis: CLONE_DEADLINE_MS },
+      })
+      expect(killed.map((args) => args[0])).toContain("clone")
+      expect(left).toBe(false)
+    })
+
+    it("where a clone from Git URL past them fails, as its remote's size is unknown", async () => {
+      const [ended, left] = await withSession(
+        ADOPT,
+        (s) => Effect.all([s.run("c"), isThere(s, "infra")]),
+        REMOTE,
+        pastBoth,
+      )
+      expect(messageOf(ended)).toStartWith(
+        "The clone passed 2 GiB, the most Runbooks takes for one clone.",
+      )
+      expect(left).toBe(false)
+    })
   })
 
   it("with Repo Path clones the checkout with no checkout, then sets the folder and checks out in the clone, with no filter the checkout's config names turned off there", async () => {

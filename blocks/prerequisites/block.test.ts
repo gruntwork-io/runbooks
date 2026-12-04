@@ -69,7 +69,6 @@ const solo = defineTask({
   run: () => Stream.never,
   instruction: () => [],
   exclusive: () => true,
-  plugins: [],
 })
 
 /** A task that installs tools in /opt/tools/bin, and puts that folder first on PATH for the blocks that name it in `envFrom`. */
@@ -96,7 +95,6 @@ const installer = defineTask({
       }),
     ),
   instruction: () => [],
-  plugins: [],
 })
 
 const REGISTRY = {

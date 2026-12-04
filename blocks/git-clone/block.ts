@@ -33,6 +33,13 @@
  * - Its outputs are always given, each empty where it doesn't apply:
  *   `repo_owner` and `repo_name` for a URL or remote they can't be read
  *   from, and `org_id` and `repo_id`, which no run can look up yet.
+ * - A clone stops at the limits a remote runbook's clone stops at: the
+ *   run at CLONE_DEADLINE_MS (`timeLimit`), and a clone from Git URL at
+ *   the first measure of its folder past CLONE_MAX_BYTES or
+ *   CLONE_MAX_FILES, or holding a path too long to measure under
+ *   (`run.ts`), leaving nothing in the working folder. An adopted
+ *   checkout's clone has only the time limit: the person picked the
+ *   checkout and can see its size.
  * - A repository with no commits fails the run: no output, no repository,
  *   and nothing left in the working folder.
  * - A resumed session checks that a done block's repository is still a
@@ -53,6 +60,7 @@ import type { Field, FormSpec } from "@runbooks/blocks-core/form"
 import { normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
 import { gitFolderPart } from "@runbooks/core/domain/git/git-folder"
 import { gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
+import { CLONE_DEADLINE_MS } from "@runbooks/core/services/GitClient"
 import { shellPath, shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { FIELD, SOURCES, type Source, sourceOf, textOf } from "./fields.ts"
 import { checkResumed, OUTPUTS, runGitClone } from "./run.ts"
@@ -387,6 +395,9 @@ export const gitClone = defineTask({
   repository: "clone",
   makesRepository: (_p, values) => sourceOf(values) === "clone",
   run: (_p, input) => runGitClone(input),
+  // The whole run, a sparse clone's steps and an adoption's clone included. A local checkout's
+  // run asks git a few questions, each stopped at 30 seconds, so it ends long before.
+  timeLimit: () => CLONE_DEADLINE_MS,
   // A resumed session's: is its repository still there, as today's checks a restored one.
   checkResumed: (_p, resumed) => checkResumed(resumed),
   instruction: instructionOf,
@@ -396,6 +407,5 @@ export const gitClone = defineTask({
     sourceOf(values) === "local"
       ? { run: "Use This Repo", running: "Selecting" }
       : { run: "Clone", running: "Cloning" },
-  plugins: [],
   cosmetic: ["title"],
 })

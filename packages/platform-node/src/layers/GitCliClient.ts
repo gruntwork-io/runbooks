@@ -6,14 +6,8 @@
  */
 import * as fs from "node:fs"
 import * as path from "node:path"
-import { Effect, Layer, Stream } from "effect"
-import {
-  CLONE_DEADLINE_MS,
-  CLONE_MAX_BYTES,
-  CLONE_MAX_FILES,
-  GitClient,
-  PUSH_DEADLINE_MS,
-} from "@runbooks/core/services/GitClient"
+import { Effect, Layer, Option, Stream } from "effect"
+import { CLONE_DEADLINE_MS, GitClient, PUSH_DEADLINE_MS } from "@runbooks/core/services/GitClient"
 import type {
   GitClientShape,
   CloneOptions,
@@ -32,6 +26,13 @@ import {
 import { GitError } from "@runbooks/core/errors"
 import { sameHttpOrigin, stripUrlCredentials, withGitHttpAuth } from "@runbooks/core/domain/git/url"
 import { gitSpawnEnvIn } from "@runbooks/core/domain/git/env"
+import {
+  boundText,
+  type CloneBound,
+  passedBound,
+  tooLongText,
+  watchBounds,
+} from "@runbooks/core/domain/git/cloneBounds"
 import { NodeFileSystemLive } from "./NodeFileSystem.ts"
 
 /**
@@ -249,148 +250,36 @@ function clearSkipWorktreeOfPresentFiles(spawner: ProcessSpawnerShape, repoPath:
  */
 export const CHECK_IGNORE_DEADLINE_MS = 5_000
 
-/**
- * How often cloneSimple measures its folder against CLONE_MAX_BYTES and
- * CLONE_MAX_FILES while git runs: each second. A clone that writes 100 MB/s
- * overshoots the bound by about 100 MB before it is stopped; each measure
- * walks the folder, so a shorter interval costs more in a large checkout.
- */
-export const CLONE_SIZE_POLL_MS = 1_000
-
 /** The failure of a cloneSimple that Runbooks stopped, saying why. */
 const stoppedClone = (why: string) =>
   new GitError({ command: "git clone", stderr: `Runbooks stopped the clone: ${why}`, exitCode: 1 })
 
-/**
- * How many folders a measure of a clone reads at once, and how many of each
- * one's files it stats at once: 8, so no more than 64 stats are in flight.
- * It measures 100,000 empty files in about 0.2 seconds spread over 100
- * folders, and 0.4 in one; one folder and one file at a time took about
- * 1.2, and 32 folders at once were no faster than 8.
- */
-export const MEASURE_POOL = 8
+/** The failure of a cloneSimple into `dest` whose folder holds more than `bound` allows. */
+const overBound = (bound: CloneBound, dest: string) =>
+  stoppedClone(
+    bound.kind === "tooLong"
+      ? `it holds ${tooLongText(bound.path, dest)}, a path longer than this system opens, so Runbooks can't measure what is under it`
+      : `it holds more than ${boundText(bound.kind)}`,
+  )
 
-/** How folderUse reads a folder: node:fs's promises, or a test's stand-in. */
-export interface FolderReader {
-  readonly opendir: (
-    dir: string,
-  ) => Promise<AsyncIterable<{ readonly name: string; isDirectory(): boolean }>>
-  readonly lstat: (at: string) => Promise<{ readonly size: number }>
-}
-
-/**
- * What `dir` holds, all the way down: `bytes`, the sum of its files'
- * sizes, links counted as themselves, and `entries`, its files, folders and
- * links. It streams each folder (opendir), MEASURE_POOL folders at once,
- * each statting MEASURE_POOL files at once, so a wide folder or a deep one
- * holds no more than a path for each folder still to read. It stops once
- * either count is over its bound, or
- * `signal` aborts, giving what it counted by then. A folder not there yet
- * holds nothing; an entry that goes while it is walked (git renames its
- * temporary files) counts as an entry of 0 bytes.
- */
-export async function folderUse(
-  dir: string,
-  bounds: { readonly bytes: number; readonly entries: number },
-  reader: FolderReader = fs.promises,
-  signal?: AbortSignal,
-): Promise<{ bytes: number; entries: number }> {
-  const folders = [dir]
-  let bytes = 0
-  let entries = 0
-  let reading = 0
-  const waiting: Array<() => void> = []
-  const wake = () => {
-    for (const resume of waiting.splice(0)) resume()
-  }
-  const done = () => bytes > bounds.bytes || entries > bounds.entries || signal?.aborted === true
-
-  /** Adds the sizes of `files`, statted at once. */
-  const weigh = async (files: ReadonlyArray<string>) => {
-    const sizes = await Promise.all(
-      files.map((at) =>
-        reader.lstat(at).then(
-          (stat) => stat.size,
-          () => 0,
-        ),
-      ),
-    )
-    // Added after the wait: `bytes += await` would add to the count from
-    // before it, losing what other folders added meanwhile.
-    for (const size of sizes) bytes += size
-  }
-  const read = async (folder: string) => {
-    const listing = await reader.opendir(folder).catch(() => undefined)
-    if (listing === undefined) return
-    let files: string[] = []
-    try {
-      // Leaving the loop closes the folder.
-      for await (const entry of listing) {
-        entries++
-        if (done()) return
-        const at = path.join(folder, entry.name)
-        if (entry.isDirectory()) {
-          folders.push(at)
-          wake()
-        } else {
-          files.push(at)
-          if (files.length === MEASURE_POOL) {
-            await weigh(files)
-            files = []
-          }
-        }
-      }
-    } catch {
-      // A folder that went while it was read: what was read of it counts.
-    }
-    await weigh(files)
-  }
-  const worker = async () => {
-    while (!done()) {
-      const next = folders.pop()
-      if (next !== undefined) {
-        reading++
-        try {
-          await read(next)
-        } finally {
-          reading--
-          wake()
-        }
-      } else if (reading === 0) {
-        break
-      } else {
-        await new Promise<void>((resume) => {
-          waiting.push(resume)
-        })
-      }
-    }
-    wake()
-  }
-  await Promise.all(Array.from({ length: MEASURE_POOL }, worker))
-  return { bytes, entries }
-}
-
-const CLONE_BOUNDS = { bytes: CLONE_MAX_BYTES, entries: CLONE_MAX_FILES }
-
-/** Fails, as stoppedClone, when `dest` holds more than CLONE_MAX_BYTES or CLONE_MAX_FILES. */
-const refuseOverSize = (dest: string) =>
-  Effect.flatMap(
-    Effect.promise((signal) => folderUse(dest, CLONE_BOUNDS, fs.promises, signal)),
-    ({ bytes, entries }) =>
-      bytes > CLONE_MAX_BYTES
-        ? Effect.fail(stoppedClone(`it holds more than ${CLONE_MAX_BYTES / 1024 ** 3} GiB`))
-        : entries > CLONE_MAX_FILES
-          ? Effect.fail(
-              stoppedClone(
-                `it holds more than ${CLONE_MAX_FILES.toLocaleString("en-US")} files and folders`,
-              ),
-            )
-          : Effect.void,
+/** Fails, as overBound, when `dest` holds more than CLONE_MAX_BYTES or CLONE_MAX_FILES. */
+const refuseOverSize = (dest: string): Effect.Effect<void, GitError> =>
+  passedBound(dest).pipe(
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.void,
+        onSome: (bound) => Effect.fail(overBound(bound, dest)),
+      }),
+    ),
+    Effect.provide(NodeFileSystemLive),
   )
 
 /** Measures `dest` each CLONE_SIZE_POLL_MS, and fails at the first measure over a bound. */
 const watchSize = (dest: string): Effect.Effect<never, GitError> =>
-  Effect.forever(Effect.andThen(Effect.sleep(CLONE_SIZE_POLL_MS), refuseOverSize(dest)))
+  watchBounds(dest).pipe(
+    Effect.flatMap((bound) => Effect.fail(overBound(bound, dest))),
+    Effect.provide(NodeFileSystemLive),
+  )
 
 /** A full or abbreviated commit id (SHA-1 or SHA-256). */
 const COMMIT_SHA = /^[0-9a-f]{7,64}$/i

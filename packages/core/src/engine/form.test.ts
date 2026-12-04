@@ -406,6 +406,67 @@ describe("a form's problems", () => {
     ])
   })
 
+  // A block's code builds its spec, so no YAML parse checked these: the
+  // validator would skip some, so the field took any value, and refuse
+  // every value with others.
+  it("are a validation whose arguments the validator can't use: a length without two numbers, a regex without a pattern that compiles", () => {
+    const spec = toyFormSpec([
+      field("zip", { validations: [{ kind: "regex", args: ["[0-9"] }] }),
+      field("name", { validations: [{ kind: "length", args: [3] }] }),
+      field("code", { validations: [{ kind: "regex" }, { kind: "length", args: ["a", 9] }] }),
+      field("ok", {
+        validations: [
+          { kind: "regex", args: ["^[a-z]+$"] },
+          { kind: "length", args: ["1", 20] },
+          { kind: "email" },
+        ],
+      }),
+    ])
+    expect(problemsOf(spec)).toEqual([
+      `The regex validation of the field "zip" has a pattern, "[0-9", that isn't a valid regular expression.`,
+      `The length validation of the field "name" needs two finite numbers in its args, its least and greatest length.`,
+      `The regex validation of the field "code" needs a pattern in its args.`,
+      `The length validation of the field "code" needs two finite numbers in its args, its least and greatest length.`,
+    ])
+  })
+
+  // A block may build its pattern from its props, so the pattern is the
+  // author's text: a message keeps its start, and shows control characters
+  // escaped instead of writing them to a terminal.
+  it("are a regex whose pattern doesn't compile, quoted short and escaped", () => {
+    const long = "(" + "a".repeat(10_000)
+    const spec = toyFormSpec([
+      field("long", { validations: [{ kind: "regex", args: [long] }] }),
+      field("odd", { validations: [{ kind: "regex", args: ["(\u001b[31m\n"] }] }),
+    ])
+    const [cut, escaped] = problemsOf(spec)
+    expect(cut).toBe(
+      `The regex validation of the field "long" has a pattern, "${long.slice(0, 60)}", that isn't a valid regular expression.`,
+    )
+    expect(escaped).toBe(
+      'The regex validation of the field "odd" has a pattern, "(\\u001b[31m\\n", that isn\'t a valid regular expression.',
+    )
+  })
+
+  it("are a length validation whose least is above its greatest, which no value fits", () => {
+    const spec = toyFormSpec([
+      field("size", { validations: [{ kind: "length", args: [10, 5] }] }),
+      field("exact", { validations: [{ kind: "length", args: [5, 5] }] }),
+    ])
+    expect(problemsOf(spec)).toEqual([
+      `The length validation of the field "size" puts its least length, 10, above its greatest, 5, so no value fits.`,
+    ])
+  })
+
+  it("are a length validation with an infinite bound", () => {
+    const spec = toyFormSpec([
+      field("open", { validations: [{ kind: "length", args: [0, Number.POSITIVE_INFINITY] }] }),
+    ])
+    expect(problemsOf(spec)).toEqual([
+      `The length validation of the field "open" needs two finite numbers in its args, its least and greatest length.`,
+    ])
+  })
+
   it("are a description nested too deep for the window to draw", () => {
     const spec = toyFormSpec([
       field("region", { description: `${"> ".repeat(MAX_NESTING - 1)}x` }),

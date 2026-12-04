@@ -54,12 +54,25 @@ const script = defineTask({
   outputs: () => ({}),
   run: () => Stream.empty,
   instruction: () => [],
-  plugins: [],
 })
 
 /** As `Script`, saying nothing of what its scripts are written in. */
 const { scriptLanguage: _, ...saysNoLanguage } = script
 const unnamed = defineTask({ ...saysNoLanguage, name: "Unnamed" })
+
+/** As `Script`, naming its script files only as scripts, none in `runbookFiles`, and giving the text its run gets of its `path`. */
+const scriptsOnly = defineTask({
+  ...script,
+  name: "ScriptsOnly",
+  runbookFiles: () => [],
+  outputs: () => ({ script: { sensitive: false } }),
+  run: (p, input) =>
+    Stream.make({
+      _tag: "Output",
+      key: "script",
+      value: (p.path === undefined ? undefined : input.files.get(p.path)) ?? "(none)",
+    } as const),
+})
 
 /** As `Script`, with a run that never ends by itself and stops only once `stopping` is released, after saying it was asked to. */
 const slowToStop = (stopping: Hold) =>
@@ -84,6 +97,7 @@ const registryWith = (stopping: Hold) => ({
   ...TOY_REGISTRY,
   Script: script,
   Unnamed: unnamed,
+  ScriptsOnly: scriptsOnly,
   Slow: slowToStop(stopping),
 })
 
@@ -161,6 +175,61 @@ const fileAt = (path: string, language: string, text: string) => ({
 })
 
 describe("a block's script files", () => {
+  it("each move the document's hash when they change, though `runbookFiles` leaves them out", async () => {
+    const hashWith = (deploy: string, teardown: string) =>
+      withEngine(
+        runbookOf('<ScriptsOnly id="deploy" path="deploy.sh" teardown="teardown.sh" />'),
+        Effect.flatMap(opened, (rb) => Effect.map(rb.document, (document) => document.hash)),
+        { "/rb/deploy.sh": deploy, "/rb/teardown.sh": teardown },
+      )
+    const first = await hashWith("echo v1\n", "echo t1\n")
+    expect(await hashWith("echo v1\n", "echo t1\n")).toEqual(first)
+    expect(await hashWith("echo v2\n", "echo t1\n")).not.toEqual(first)
+    expect(await hashWith("echo v1\n", "echo t2\n")).not.toEqual(first)
+  })
+
+  it("are files the block names, read and hashed with the runbook, though `runbookFiles` leaves them out", async () => {
+    await withEngine(
+      runbookOf('<ScriptsOnly id="deploy" path="deploy.sh" />'),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        expect(yield* rb.scriptFiles("deploy")).toEqual({
+          document: (yield* rb.document).hash,
+          files: [fileAt("deploy.sh", "bash", "echo v1\n")],
+        })
+        // Its run gets its text.
+        yield* rb.trust
+        yield* rb.run("deploy")
+        yield* Effect.flatMap(Engine, (engine) =>
+          engine.waitForBlock({
+            session: rb.session,
+            block: blockId("deploy"),
+            timeoutMillis: 5_000,
+          }),
+        )
+        expect((yield* rb.block("deploy")).outputs).toEqual({
+          script: { _tag: "Shown", value: "echo v1\n" },
+        })
+        // The watcher watches it, as each file a block names.
+        yield* rb.write("/rb/deploy.sh", "echo v2\n")
+        yield* rb.seen("deploy.sh")
+        expect((yield* rb.block("deploy")).filesOnDisk).toBeDefined()
+      }),
+      { "/rb/deploy.sh": "echo v1\n" },
+    )
+    // One that is not there stops its block, as a file `runbookFiles` names does.
+    await withEngine(
+      runbookOf('<ScriptsOnly id="deploy" path="missing.sh" />'),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        const blocks = (yield* rb.document).blocks
+        expect(
+          blocks.map((b) => (b._tag === "Misconfigured" ? b.errors.map((e) => e.code) : [])),
+        ).toEqual([["badFile"]])
+      }),
+    )
+  })
+
   it("are the text the session holds of a file, while the file differs on disk, and the file's new text once a person reloads it", () =>
     withEngine(
       runbookOf('<Script id="deploy" path="deploy.sh" />'),

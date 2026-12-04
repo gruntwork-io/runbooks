@@ -12,6 +12,8 @@ import type {
   CreateOptions,
   FileHead,
   FileSystemShape,
+  FolderMeasure,
+  FolderUse,
   WalkEntry,
   FileChangeEvent,
   WatchEvent,
@@ -156,6 +158,137 @@ export const walkFolder = (
     },
     { bufferSize: WALK_BUFFER, strategy: "suspend" },
   )
+
+/**
+ * How many folders folderUse reads at once, and how many of each
+ * one's files it stats at once: 8, so no more than 64 stats are in flight.
+ * It measures 100,000 empty files in about 0.2 seconds spread over 100
+ * folders, and 0.4 in one; one folder and one file at a time took about
+ * 1.2, and 32 folders at once were no faster than 8.
+ */
+export const MEASURE_POOL = 8
+
+/** How folderUse reads a folder: node:fs's promises, or a test's stand-in. */
+export interface FolderReader {
+  readonly opendir: (
+    dir: string,
+  ) => Promise<AsyncIterable<{ readonly name: string; isDirectory(): boolean }>>
+  readonly lstat: (at: string) => Promise<{ readonly size: number }>
+}
+
+/**
+ * What `dir` holds, all the way down: `bytes`, the sum of its files'
+ * sizes, links counted as themselves, and `entries`, its files, folders and
+ * links. It streams each folder (opendir), MEASURE_POOL folders at once,
+ * each statting MEASURE_POOL files at once, so a wide folder or a deep one
+ * holds no more than a path for each folder still to read. It stops once
+ * either count is over its bound, at the first path too long to open
+ * (`tooLong`), or once `signal` aborts, giving what it counted by then.
+ * A folder not there yet holds nothing; an entry that goes while it is
+ * walked (git renames its temporary files), or that it may not read,
+ * counts as an entry of 0 bytes.
+ *
+ * Each folder and file is opened by its whole path: node:fs opens nothing
+ * relative to an open folder, and changing the process's folder would move
+ * every other caller's relative paths. So a path past the system's longest
+ * (ENAMETOOLONG: 1,024 bytes on macOS, 4,096 on Linux) can't be read, and
+ * the measure names it rather than count what is under it as nothing.
+ */
+export async function folderUse(
+  dir: string,
+  bounds: FolderUse,
+  reader: FolderReader = fs,
+  signal?: AbortSignal,
+): Promise<FolderMeasure> {
+  const folders = [dir]
+  let bytes = 0
+  let entries = 0
+  let tooLong: string | undefined
+  let reading = 0
+  const waiting: Array<() => void> = []
+  const wake = () => {
+    for (const resume of waiting.splice(0)) resume()
+  }
+  const done = () =>
+    bytes > bounds.bytes ||
+    entries > bounds.entries ||
+    tooLong !== undefined ||
+    signal?.aborted === true
+  /** Notes `at`, the first path found too long to open, when `error` says so. */
+  const noteTooLong = (at: string, error: unknown) => {
+    if (Predicate.hasProperty(error, "code") && error.code === "ENAMETOOLONG") tooLong ??= at
+  }
+
+  /** Adds the sizes of `files`, statted at once. */
+  const weigh = async (files: ReadonlyArray<string>) => {
+    const sizes = await Promise.all(
+      files.map((at) =>
+        reader.lstat(at).then(
+          (stat) => stat.size,
+          (error: unknown) => {
+            noteTooLong(at, error)
+            return 0
+          },
+        ),
+      ),
+    )
+    // Added after the wait: `bytes += await` would add to the count from
+    // before it, losing what other folders added meanwhile.
+    for (const size of sizes) bytes += size
+  }
+  const read = async (folder: string) => {
+    const listing = await reader.opendir(folder).catch((error: unknown) => {
+      noteTooLong(folder, error)
+      return undefined
+    })
+    if (listing === undefined) return
+    let files: string[] = []
+    try {
+      // Leaving the loop closes the folder.
+      for await (const entry of listing) {
+        entries++
+        if (done()) return
+        const at = path.join(folder, entry.name)
+        if (entry.isDirectory()) {
+          folders.push(at)
+          wake()
+        } else {
+          files.push(at)
+          if (files.length === MEASURE_POOL) {
+            await weigh(files)
+            files = []
+          }
+        }
+      }
+    } catch {
+      // A folder that went while it was read: what was read of it counts.
+    }
+    await weigh(files)
+  }
+  const worker = async () => {
+    while (!done()) {
+      const next = folders.pop()
+      if (next !== undefined) {
+        reading++
+        try {
+          await read(next)
+        } finally {
+          reading--
+          wake()
+        }
+      } else if (reading === 0) {
+        break
+      } else {
+        await new Promise<void>((resume) => {
+          waiting.push(resume)
+        })
+      }
+    }
+    wake()
+  }
+  await Promise.all(Array.from({ length: MEASURE_POOL }, worker))
+  return { bytes, entries, tooLong: Option.fromUndefinedOr(tooLong) }
+}
 
 const impl: FileSystemShape = {
   readFile: (filePath: string) =>
@@ -303,6 +436,7 @@ const impl: FileSystemShape = {
     Effect.promise(() => isContainedInReal(filePath, container)),
 
   walk: (dir: string) => walkFolder(dir),
+  folderUse: (dir, bounds) => Effect.promise((signal) => folderUse(dir, bounds, fs, signal)),
 
   watch: (paths: string[], options?: WatchOptions) =>
     Stream.callback<WatchEvent, FileWatchError | FileWatchLimitError>((queue) =>

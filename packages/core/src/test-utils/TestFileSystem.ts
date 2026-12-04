@@ -357,6 +357,36 @@ export const testFileSystem = (
         return Stream.fromIterable(entries)
       }),
 
+    // Each file, folder and link under `dir`, and the folders a file is in
+    // though no mkdir made them, a link's bytes the length of the path it
+    // holds, as an lstat sizes a link. `dir` itself is followed when it is a
+    // link, and read with no trailing slash, as Node opens a folder. It reads
+    // them all, its bound aside: a count past a bound is past it all the same.
+    folderUse: (dir) =>
+      Effect.sync(() => {
+        const top = target(dir.replace(/(?<=.)\/+$/, ""))
+        const inside = (at: string) => top !== undefined && at.startsWith(`${top}/`)
+        const entries = new Set<string>()
+        const add = (at: string) => {
+          for (let up = at; inside(up) && !entries.has(up); up = up.slice(0, up.lastIndexOf("/")))
+            entries.add(up)
+        }
+        let bytes = 0
+        for (const [at, content] of Object.entries(files))
+          if (inside(at)) {
+            add(at)
+            bytes += bytesOf(content).length
+          }
+        for (const [at, to] of Object.entries(links))
+          if (inside(at)) {
+            add(at)
+            bytes += Buffer.byteLength(to)
+          }
+        for (const at of dirs) if (inside(at)) add(at)
+        // It has no longest path: every path opens.
+        return { bytes, entries: entries.size, tooLong: Option.none() }
+      }),
+
     watch: (paths, options) =>
       Stream.callback<WatchEvent, FileWatchError>((queue) =>
         Effect.acquireRelease(
