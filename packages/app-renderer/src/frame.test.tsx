@@ -343,6 +343,105 @@ describe("a block's frame", () => {
   })
 })
 
+describe("a block's id", () => {
+  /** The clipboard the window writes to: jsdom has none. Each write takes `answer`. */
+  const clipboardOf = (answer: () => Promise<void> = () => Promise.resolve()) => {
+    const written: string[] = []
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: (copied: string) => {
+          written.push(copied)
+          return answer()
+        },
+      },
+      configurable: true,
+    })
+    return written
+  }
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, "clipboard")
+  })
+  /** `block` framed in the page, the window following no views. */
+  const shown = (block: DocumentBlock) =>
+    render(
+      <FollowingContext value={followingViews()}>
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [block],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+  const CHECK_GIT = placed({ id: "check_git", idAsWritten: "check-git", title: "Check Git" })
+  const badge = () => screen.getByRole("button", { name: "Copy block ID" })
+  /** Waits past the time a pointer must rest on the badge before it opens. */
+  const rest = () => new Promise((resolve) => setTimeout(resolve, 400))
+
+  it("shows a small ID at the block's top right, which names the id as written, and no step mark or tag", () => {
+    shown(CHECK_GIT)
+    expect(badge().textContent).toBe("ID")
+    expect(badge().getAttribute("aria-description")).toBe("check-git")
+    expect(screen.queryByText("<Example>")).toBeNull()
+    expect(screen.queryByRole("img", { name: /^Step:/ })).toBeNull()
+    expect(screen.queryByText("check_git")).toBeNull()
+  })
+
+  it("shows a block's id where it was written as the engine keeps it, and none for a block with no id", () => {
+    shown(placed({ id: "plain" }))
+    expect(badge().getAttribute("aria-description")).toBe("plain")
+    cleanup()
+    shown(placed({ class: "form", step: true }))
+    expect(screen.queryByRole("button", { name: "Copy block ID" })).toBeNull()
+  })
+
+  it("opens to the id as written and a copy icon once the pointer rests on it, not as it passes over, and closes when it leaves", async () => {
+    const user = userEvent.setup()
+    shown(CHECK_GIT)
+    await user.hover(badge())
+    await user.unhover(badge())
+    await rest()
+    expect(badge().textContent).toBe("ID")
+    await user.hover(badge())
+    await rest()
+    expect(badge().textContent).toBe("IDcheck-git")
+    expect(badge().querySelector(".lucide-copy")).not.toBeNull()
+    await user.unhover(badge())
+    expect(badge().textContent).toBe("ID")
+  })
+
+  it("opens at once on keyboard focus", async () => {
+    const user = userEvent.setup()
+    shown(CHECK_GIT)
+    await user.tab()
+    expect(document.activeElement).toBe(badge())
+    expect(badge().textContent).toBe("IDcheck-git")
+  })
+
+  it("copies the id as written on a click, and says so with a check mark", async () => {
+    const user = userEvent.setup()
+    const written = clipboardOf()
+    shown(CHECK_GIT)
+    await user.click(badge())
+    expect(written).toEqual(["check-git"])
+    const copied = await screen.findByRole("button", { name: "Copied block ID" })
+    expect(copied.textContent).toBe("IDcheck-git")
+    expect(copied.querySelector(".lucide-check")).not.toBeNull()
+  })
+
+  it("says the id was not copied when the clipboard refuses it", async () => {
+    const user = userEvent.setup()
+    clipboardOf(() => Promise.reject(new Error("Clipboard is busy.")))
+    shown(CHECK_GIT)
+    await user.click(badge())
+    expect(
+      await screen.findByRole("button", { name: "Block ID not copied: Clipboard is busy." }),
+    ).toBeDefined()
+  })
+})
+
 /** A preview that waits for `by`, as the engine sends it. */
 const waitingOn = (by: ReadonlyArray<unknown>) => {
   const preview = Schema.decodeUnknownSync(PreviewView)({ _tag: "Waiting", file: "a.txt", by })
