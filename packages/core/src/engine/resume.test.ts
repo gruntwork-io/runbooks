@@ -9,12 +9,14 @@ import {
   Deferred,
   Duration,
   Effect,
+  Exit,
   Fiber,
   Layer,
   Logger,
   Option,
   Random,
   Redacted,
+  Scheduler,
   Schema,
   Stream,
 } from "effect"
@@ -68,8 +70,10 @@ import {
   type Forbidden,
   type LaunchResult,
   LIMITS,
+  type OpenResult,
   type ResumeResult,
   type RunbookUnreadable,
+  SessionBusy,
   SessionId,
   SessionsUnreadable,
   UnknownSession,
@@ -1853,6 +1857,13 @@ describe("a session's name", () => {
   })
 })
 
+/** A saved session that is not open. */
+const savedSession = Effect.gen(function* () {
+  const { session } = (yield* open).view
+  yield* Effect.flatMap(Engine, (engine) => engine.closeSession({ session }))
+  return session
+})
+
 describe("the saved sessions", () => {
   const engineDo = <A, E>(use: (engine: Engine["Service"]) => Effect.Effect<A, E, Caller>) =>
     Effect.flatMap(Engine, use)
@@ -2101,11 +2112,14 @@ describe("the saved sessions", () => {
         // Meanwhile the old one closes, and the window opens it again.
         yield* engineDo((engine) => engine.closeSession({ session: old }))
         const again = yield* engineDo((engine) => engine.resumeSession({ session: old }))
+        // The reset will not close the one that opened, so another window may open it too.
+        const andAgain = yield* engineDo((engine) => engine.resumeSession({ session: old }))
         yield* Deferred.succeed(held.release, undefined)
         const reset = yield* Fiber.join(resetting)
         return {
           old,
           again: again._tag,
+          andAgain: andAgain._tag,
           reset: reset._tag === "Opened" ? reset.session.session : reset._tag,
           open: (yield* opens).map(({ session }): string => session),
           // The reset closed the old Session, and left its id to the one open now.
@@ -2117,9 +2131,57 @@ describe("the saved sessions", () => {
       }),
     )
     expect(found.again).toBe("Opened")
+    expect(found.andAgain).toBe("Opened")
     expect(found.reset).not.toBe(found.old)
     expect([...found.open].sort()).toEqual([found.old, found.reset].sort())
     expect(found.still).toBe(found.old)
+  })
+
+  it("resets a session that closed and opened again while a reset of it started over, as the first reset leaves it open", async () => {
+    const on = machine(FORM)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const old = (yield* open).view.session
+        const reset = Effect.flatMap(Engine, (engine) =>
+          engine.resetSession({ session: old }),
+        ).pipe(
+          Effect.match({
+            onFailure: ({ _tag }): string => _tag,
+            onSuccess: (result): string =>
+              result._tag === "Opened" ? result.session.session : result._tag,
+          }),
+        )
+        /** Starts a reset of `old` that waits in its new session's first save. */
+        const held = Effect.gen(function* () {
+          const hold = makeHold()
+          on.database.holding.set("putSession", hold)
+          const resetting = yield* Effect.forkChild(reset)
+          yield* Deferred.await(hold.reached)
+          on.database.holding.delete("putSession")
+          return {
+            ends: Effect.andThen(Deferred.succeed(hold.release, undefined), Fiber.join(resetting)),
+          }
+        })
+        const first = yield* held
+        // Meanwhile the old one closes, the window opens it again, and resets that.
+        yield* engineDo((engine) => engine.closeSession({ session: old }))
+        yield* engineDo((engine) => engine.resumeSession({ session: old }))
+        const second = yield* held
+        // The first reset ends while the second replaces the session: the second still has it.
+        const firstOpened = yield* first.ends
+        const third = yield* reset
+        const secondOpened = yield* second.ends
+        return {
+          first: firstOpened,
+          second: secondOpened,
+          third,
+          open: (yield* opens).map(({ session }): string => session),
+        }
+      }),
+    )
+    expect(found.third).toBe("SessionBusy")
+    expect([...found.open].sort()).toEqual([found.first, found.second].sort())
   })
 
   /** What replaces the open session `shown`: a reset of it, or a switch to the saved session `target`. */
@@ -2130,7 +2192,7 @@ describe("the saved sessions", () => {
       target: SessionId,
     ) => Effect.Effect<
       ResumeResult,
-      UnknownSession | RunbookUnreadable | Forbidden | SessionsUnreadable,
+      UnknownSession | SessionBusy | RunbookUnreadable | Forbidden | SessionsUnreadable,
       Engine | Caller
     >
   > = {
@@ -2181,7 +2243,7 @@ describe("the saved sessions", () => {
         }),
       )
       expect(found.open).toEqual([found.opened])
-      expect(found.refused).toEqual(new UnknownSession({ session: found.shown }))
+      expect(found.refused).toEqual(new SessionBusy({ session: found.shown }))
     })
 
   it("lets a session a reset or a switch failed to replace be replaced once it has failed", async () => {
@@ -2211,6 +2273,56 @@ describe("the saved sessions", () => {
     expect(found.open).toEqual([found.reset])
   })
 
+  it("refuses a resume of, or a switch to, a session another command is closing, and a launch resumes none", async () => {
+    const on = machine(FORM)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const launched = yield* engineDo((engine) =>
+          engine.launchRunbook({ path: RUNBOOK, launchedFrom: "/work/infra" }),
+        )
+        if (launched._tag !== "Opened") throw new Error("not opened")
+        const closed = launched.session.session
+        const shown = (yield* open).view.session
+        // The close waits in its last save.
+        const held = makeHold()
+        on.database.holding.set("putSession", held)
+        const closing = yield* Effect.forkChild(
+          engineDo((engine) => engine.closeSession({ session: closed })),
+        )
+        yield* Deferred.await(held.reached)
+        on.database.holding.delete("putSession")
+        const answer = Effect.match({
+          onFailure: (error: { readonly _tag: string }): unknown => error,
+          onSuccess: ({ _tag }: { readonly _tag: string }): unknown => _tag,
+        })
+        const resumed = yield* engineDo((engine) => engine.resumeSession({ session: closed })).pipe(
+          answer,
+        )
+        const switched = yield* engineDo((engine) =>
+          engine.resumeSession({ session: closed, replacing: shown }),
+        ).pipe(answer)
+        const launch = yield* engineDo((engine) =>
+          engine.launchRunbook({ launchedFrom: "/work/infra" }),
+        )
+        yield* Deferred.succeed(held.release, undefined)
+        yield* Fiber.join(closing)
+        return {
+          closed,
+          shown,
+          resumed,
+          switched,
+          launch: launch._tag,
+          open: (yield* opens).map(({ session }): string => session),
+        }
+      }),
+    )
+    expect(found.resumed).toEqual(new SessionBusy({ session: found.closed }))
+    expect(found.switched).toEqual(new SessionBusy({ session: found.closed }))
+    expect(found.launch).toBe("NothingToResume")
+    expect(found.open).toEqual([found.shown])
+  })
+
   for (const kind of ["reset", "switch"] as const)
     it(`lets a session be replaced once a ${kind} of it was interrupted`, async () => {
       const on = machine(FORM)
@@ -2237,6 +2349,180 @@ describe("the saved sessions", () => {
       expect(found.open).toEqual([found.reset])
     })
 
+  for (const kind of ["reset", "switch"] as const)
+    it(`lets a session be replaced once a ${kind} of it died reading the runbook`, async () => {
+      const on = machine(FORM)
+      // The runbook's read throws while `broken`, as a file system with a bug would.
+      let broken = false
+      const breaking: Machine = {
+        ...on,
+        fileSystem: Layer.effect(
+          FileSystem,
+          Effect.gen(function* () {
+            const files = yield* FileSystem
+            return {
+              ...files,
+              readFileUpTo: (file: string, maxBytes: number) =>
+                broken && file === RUNBOOK
+                  ? Effect.sync(() => {
+                      throw new Error("the read threw")
+                    })
+                  : files.readFileUpTo(file, maxBytes),
+            }
+          }),
+        ).pipe(Layer.provide(on.fileSystem)),
+      }
+      const found = await start(
+        breaking,
+        Effect.gen(function* () {
+          const saved = (yield* open).view.session
+          const shown = (yield* open).view.session
+          yield* engineDo((engine) => engine.closeSession({ session: saved }))
+          broken = true
+          const died = yield* Effect.exit(replacements[kind](shown, saved))
+          broken = false
+          const again = yield* replacements[kind](shown, saved)
+          return {
+            died: Exit.hasDies(died),
+            again: again._tag === "Opened" ? again.session.session : again._tag,
+            open: (yield* opens).map(({ session }): string => session),
+          }
+        }),
+      )
+      expect(found.died).toBe(true)
+      expect(found.open).toEqual([found.again])
+    })
+
+  /** `on`, its database's `call` dying while `dies()` says so, as a database with a bug would. */
+  const dyingAt = (on: Machine, call: "session" | "putSession", dies: () => boolean): Machine => ({
+    ...on,
+    database: {
+      ...on.database,
+      layer: Layer.effect(
+        SessionDatabase,
+        Effect.map(SessionDatabase, (database) => ({
+          ...database,
+          session: (id: string) =>
+            call === "session" && dies()
+              ? Effect.die(new Error("the read threw"))
+              : database.session(id),
+          putSession: (row: SessionRow) =>
+            call === "putSession" && dies()
+              ? Effect.die(new Error("the save threw"))
+              : database.putSession(row),
+        })),
+      ).pipe(Layer.provide(on.database.layer)),
+    },
+  })
+
+  it("resumes a saved session once a resume of it failed reading its runbook", async () => {
+    const on = machine(FORM)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const saved = yield* savedSession
+        const runbook = on.files[RUNBOOK]!
+        delete on.files[RUNBOOK]
+        const failed = yield* Effect.flip(
+          engineDo((engine) => engine.resumeSession({ session: saved })),
+        )
+        on.files[RUNBOOK] = runbook
+        const again = yield* engineDo((engine) => engine.resumeSession({ session: saved }))
+        return { failed: failed._tag, again: again._tag }
+      }),
+    )
+    expect(found).toEqual({ failed: "RunbookUnreadable", again: "Opened" })
+  })
+
+  it("resumes a saved session once an open of its runbook that resumed it died saving it", async () => {
+    let broken = false
+    const on = dyingAt(machine(FORM), "putSession", () => broken)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const saved = yield* savedSession
+        broken = true
+        const died = yield* Effect.exit(engineDo((engine) => engine.openSession({ path: RUNBOOK })))
+        broken = false
+        const again = yield* engineDo((engine) => engine.resumeSession({ session: saved }))
+        return { died: Exit.hasDies(died), again: again._tag }
+      }),
+    )
+    expect(found).toEqual({ died: true, again: "Opened" })
+  })
+
+  it("frees the name a new session took once its open died saving it", async () => {
+    let broken = false
+    const on = dyingAt(machine(FORM), "putSession", () => broken)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        // Open, so the open sent next starts a new session, offered `agile-acorn` first.
+        const { session } = (yield* open).view
+        yield* engineDo((engine) => engine.renameSession({ session, name: "first-one" }))
+        broken = true
+        const died = yield* Effect.exit(engineDo((engine) => engine.openSession({ path: RUNBOOK })))
+        broken = false
+        const renamed = yield* engineDo((engine) =>
+          engine.renameSession({ session, name: "agile-acorn" }),
+        )
+        return { died: Exit.hasDies(died), renamed: renamed._tag }
+      }).pipe(alwaysFirst),
+    )
+    expect(found).toEqual({ died: true, renamed: "Renamed" })
+  })
+
+  it("resumes a saved session once a delete of it died reading it", async () => {
+    let broken = false
+    const on = dyingAt(machine(FORM), "session", () => broken)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const saved = yield* savedSession
+        broken = true
+        const died = yield* Effect.exit(
+          engineDo((engine) => engine.deleteSavedSession({ session: saved })),
+        )
+        broken = false
+        const again = yield* engineDo((engine) => engine.resumeSession({ session: saved }))
+        return { died: Exit.hasDies(died), again: again._tag }
+      }),
+    )
+    expect(found).toEqual({ died: true, again: "Opened" })
+  })
+
+  it("closes, as the app quits, a session a reset is replacing", async () => {
+    const on = machine(FORM)
+    const logged: string[] = []
+    await start(
+      on,
+      Effect.gen(function* () {
+        const shown = (yield* open).view.session
+        yield* Effect.forkChild(
+          engineDo((engine) =>
+            Stream.runForEach(engine.events({ session: shown }), ({ event }) =>
+              Effect.sync(() => logged.push(event._tag)),
+            ),
+          ),
+        )
+        // The app quits while the reset waits in its new session's first save.
+        const held = makeHold()
+        on.database.holding.set("putSession", held)
+        yield* Effect.forkChild(engineDo((engine) => engine.resetSession({ session: shown })))
+        yield* Deferred.await(held.reached)
+        on.database.holding.delete("putSession")
+      }),
+    )
+    expect(logged.at(-1)).toBe("SessionClosed")
+  })
+
+  // The first reset runs to its end before the second checks, so the second
+  // finds the session closed, as it did before a reset held the session it
+  // replaces. This pins only that `withReplaced` takes the entry in the step
+  // that checks it: with a yield between, both resets get through. The
+  // held-save tests above ("refuses a reset of a session a reset is
+  // replacing", and the rest of that loop) reproduce the race the
+  // `Replacing` entry closes.
   it("opens one session for two resets of a session sent at once, before either has yielded", async () => {
     const on = machine(FORM)
     const found = await start(
@@ -2253,6 +2539,138 @@ describe("the saved sessions", () => {
     expect([...found.outcomes].sort()).toEqual(["Opened", "UnknownSession"])
     expect(found.open).toBe(1)
   })
+
+  /** What starts a new session of the runbook while `shown` is open: a reset of it, or another open of the runbook. */
+  const starts: Record<
+    "reset" | "open",
+    (
+      shown: SessionId,
+    ) => Effect.Effect<
+      OpenResult,
+      UnknownSession | SessionBusy | RunbookUnreadable | Forbidden,
+      Engine | Caller
+    >
+  > = {
+    reset: (shown) => engineDo((engine) => engine.resetSession({ session: shown })),
+    open: () => engineDo((engine) => engine.openSession({ path: RUNBOOK })),
+  }
+
+  /**
+   * Opens the runbook as `shown`, then has a `first` start a new session,
+   * which waits in its first saved event: its row is saved, so it is the
+   * runbook's latest session, and it is not open yet. Meanwhile sends
+   * `second` for that new session. Gives what each answered, and the
+   * sessions open once both are done.
+   */
+  const whileStarting = <A>(
+    on: Machine,
+    first: "reset" | "open",
+    second: (fresh: SessionId) => Effect.Effect<A, never, Engine | Caller>,
+  ) =>
+    start(
+      on,
+      Effect.gen(function* () {
+        const shown = (yield* open).view.session
+        const held = makeHold()
+        on.database.holding.set("putEvent", held)
+        const starting = yield* Effect.forkChild(starts[first](shown))
+        yield* Deferred.await(held.reached)
+        on.database.holding.delete("putEvent")
+        const fresh = decodeId(on.database.sessions().find(({ id }) => id !== shown)!.id)
+        const answered = yield* second(fresh)
+        yield* Deferred.succeed(held.release, undefined)
+        const started = yield* Fiber.join(starting)
+        return {
+          shown,
+          fresh,
+          answered,
+          started: started._tag === "Opened" ? started.session.session : started._tag,
+          open: (yield* opens).map(({ session }): string => session),
+        }
+      }),
+    )
+
+  for (const first of ["reset", "open"] as const) {
+    it(`opens a session of its own for an open of the runbook while a${first === "open" ? "nother open" : " reset"} saves its new session`, async () => {
+      const found = await whileStarting(machine(FORM), first, () =>
+        engineDo((engine) => engine.openSession({ path: RUNBOOK })).pipe(
+          Effect.map((result) => (result._tag === "Opened" ? result.session.session : result._tag)),
+          Effect.orDie,
+        ),
+      )
+      expect(found.started).toBe(found.fresh)
+      expect(found.answered).not.toBe(found.fresh)
+      const expected = [found.fresh, found.answered, ...(first === "open" ? [found.shown] : [])]
+      expect([...found.open].sort()).toEqual(expected.sort())
+    })
+
+    it(`refuses a resume of the new session a${first === "open" ? "n open" : " reset"} is saving, so it opens once`, async () => {
+      const found = await whileStarting(machine(FORM), first, (fresh) =>
+        engineDo((engine) => engine.resumeSession({ session: fresh })).pipe(
+          Effect.match({ onFailure: (error) => error, onSuccess: (result) => result._tag }),
+        ),
+      )
+      expect(found.answered).toEqual(new SessionBusy({ session: found.fresh }))
+      expect(found.started).toBe(found.fresh)
+      const expected = [found.fresh, ...(first === "open" ? [found.shown] : [])]
+      expect([...found.open].sort()).toEqual(expected.sort())
+    })
+
+    it(`deletes nothing of the new session a${first === "open" ? "n open" : " reset"} is saving`, async () => {
+      const on = machine(FORM)
+      const found = await whileStarting(on, first, (fresh) =>
+        engineDo((engine) => engine.deleteSavedSession({ session: fresh })).pipe(
+          Effect.match({ onFailure: (error) => error, onSuccess: (result) => result._tag }),
+        ),
+      )
+      expect(found.answered).toBe("SessionOpen")
+      expect(found.started).toBe(found.fresh)
+      expect(on.database.sessions().map(({ id }) => id)).toContain(found.fresh)
+    })
+  }
+
+  for (const first of ["reset", "switch"] as const)
+    it(`refuses a resume of a session a ${first} is replacing, as it closes once that one opened, and closes nothing`, async () => {
+      const on = machine(FORM)
+      const found = await start(
+        on,
+        Effect.gen(function* () {
+          // A saved session to switch to, another window's session, and the one being replaced.
+          const saved = (yield* open).view.session
+          const other = (yield* open).view.session
+          const shown = (yield* open).view.session
+          yield* engineDo((engine) => engine.closeSession({ session: saved }))
+          const held = makeHold()
+          on.database.holding.set("putSession", held)
+          const replacing = yield* Effect.forkChild(replacements[first](shown, saved))
+          yield* Deferred.await(held.reached)
+          on.database.holding.delete("putSession")
+          const answer = Effect.match({
+            onFailure: (error: unknown) => error,
+            onSuccess: (result: ResumeResult) => result._tag,
+          })
+          const alone = yield* answer(
+            engineDo((engine) => engine.resumeSession({ session: shown })),
+          )
+          const inPlaceOfOther = yield* answer(
+            engineDo((engine) => engine.resumeSession({ session: shown, replacing: other })),
+          )
+          yield* Deferred.succeed(held.release, undefined)
+          const replaced = yield* Fiber.join(replacing)
+          return {
+            shown,
+            other,
+            alone,
+            inPlaceOfOther,
+            replaced: replaced._tag === "Opened" ? replaced.session.session : replaced._tag,
+            open: (yield* opens).map(({ session }): string => session),
+          }
+        }),
+      )
+      expect(found.alone).toEqual(new SessionBusy({ session: found.shown }))
+      expect(found.inPlaceOfOther).toEqual(new SessionBusy({ session: found.shown }))
+      expect([...found.open].sort()).toEqual([found.other, found.replaced].sort())
+    })
 
   it("deletes a saved session: its folder to the trash, its state for good, and what it saved", async () => {
     const on = machine(FORM)
@@ -2398,6 +2816,134 @@ describe("the saved sessions", () => {
       "LaunchRunbook",
     ])
     expect(on.database.sessions().map((saved) => saved.id)).toEqual([row.id])
+  })
+})
+
+/**
+ * A scheduler that interrupts the first fiber it runs at that fiber's
+ * `step`th step, wherever the step falls: the fiber yields there, and the
+ * interrupt, in a microtask, finds it waiting, before the step runs.
+ */
+class InterruptAt extends Scheduler.MixedScheduler {
+  private readonly step: number
+  private fiber: Fiber.Fiber<unknown, unknown> | undefined
+  private steps = 0
+  /** Whether the fiber got to its `step`th step, and so was interrupted there. */
+  reached = false
+  constructor(step: number) {
+    super()
+    this.step = step
+  }
+  override shouldYield(fiber: Fiber.Fiber<unknown, unknown>) {
+    this.fiber ??= fiber
+    if (fiber !== this.fiber || ++this.steps !== this.step) return super.shouldYield(fiber)
+    this.reached = true
+    queueMicrotask(() => fiber.interruptUnsafe())
+    return true
+  }
+}
+
+describe("a command interrupted at any step", () => {
+  const engineDo = <A, E>(use: (engine: Engine["Service"]) => Effect.Effect<A, E, Caller>) =>
+    Effect.flatMap(Engine, use)
+  const tagOf = <A extends { readonly _tag: string }, E extends { readonly _tag: string }, R>(
+    effect: Effect.Effect<A, E, R>,
+  ) =>
+    Effect.match(effect, { onFailure: ({ _tag }): string => _tag, onSuccess: ({ _tag }) => _tag })
+
+  /**
+   * On a new start of the app each time, prepares with `setUp`, then sends
+   * `command` interrupted at its first step, then its second, and so on
+   * until one ends before its step: gives what `after` finds each time.
+   */
+  const atEachStep = async <P>(
+    setUp: Effect.Effect<P, unknown, Engine | Caller>,
+    command: (prepared: P) => Effect.Effect<unknown, unknown, Engine | Caller>,
+    after: (prepared: P, on: Machine) => Effect.Effect<string, unknown, Engine | Caller>,
+  ) => {
+    const found: Array<{ readonly step: number; readonly answer: string }> = []
+    for (let step = 1; ; step++) {
+      const on = machine(FORM)
+      const scheduler = new InterruptAt(step)
+      const answer = await start(
+        on,
+        Effect.gen(function* () {
+          const prepared = yield* setUp
+          const sent = yield* Effect.forkChild(
+            Effect.provideService(command(prepared), Scheduler.Scheduler, scheduler),
+          )
+          yield* Fiber.await(sent)
+          return yield* after(prepared, on)
+        }).pipe(alwaysFirst),
+      )
+      if (!scheduler.reached) return found
+      found.push({ step, answer })
+    }
+  }
+
+  /** That every answer `found` is one of `answers`, and each of `answers` is found. */
+  const expectOnly = (
+    found: ReadonlyArray<{ readonly step: number; readonly answer: string }>,
+    answers: ReadonlyArray<string>,
+  ) => {
+    expect(found.filter(({ answer }) => !answers.includes(answer))).toEqual([])
+    expect(new Set(found.map(({ answer }) => answer))).toEqual(new Set(answers))
+  }
+
+  it("leaves a saved session to resume however a resume of it is interrupted", async () => {
+    const found = await atEachStep(
+      savedSession,
+      (saved) => engineDo((engine) => engine.resumeSession({ session: saved })),
+      (saved) => tagOf(engineDo((engine) => engine.resumeSession({ session: saved }))),
+    )
+    expectOnly(found, ["Opened"])
+  })
+
+  it("leaves a saved session to resume however an open of its runbook that resumes it is interrupted", async () => {
+    const found = await atEachStep(
+      savedSession,
+      () => engineDo((engine) => engine.openSession({ path: RUNBOOK })),
+      (saved) => tagOf(engineDo((engine) => engine.resumeSession({ session: saved }))),
+    )
+    expectOnly(found, ["Opened"])
+  })
+
+  it("leaves a saved session to resume however a delete of it is interrupted, unless it got to delete it", async () => {
+    const found = await atEachStep(
+      savedSession,
+      (saved) => engineDo((engine) => engine.deleteSavedSession({ session: saved })),
+      (saved, on) =>
+        Effect.map(
+          tagOf(engineDo((engine) => engine.resumeSession({ session: saved }))),
+          (answer) =>
+            `${on.database.sessions().some(({ id }) => id === saved) ? "saved" : "deleted"}: ${answer}`,
+        ),
+    )
+    expectOnly(found, ["saved: Opened", "deleted: UnknownSession"])
+  })
+
+  it("leaves the name a new session would have had free however its open is interrupted", async () => {
+    // With `alwaysFirst` each new session is offered `agile-acorn` first.
+    const found = await atEachStep(
+      Effect.gen(function* () {
+        // Open, so the open sent next starts a new session rather than resume it.
+        const { session } = (yield* open).view
+        yield* engineDo((engine) => engine.renameSession({ session, name: "first-one" }))
+        return session
+      }),
+      () => engineDo((engine) => engine.openSession({ path: RUNBOOK })),
+      (first, on) =>
+        Effect.gen(function* () {
+          const named = (yield* engineDo((engine) => engine.listSessions))
+            .map(({ name }) => name)
+            .concat(on.database.sessions().map(({ name }) => name))
+          const renamed = yield* engineDo((engine) =>
+            engine.renameSession({ session: first, name: "agile-acorn" }),
+          )
+          return `${named.includes("agile-acorn") ? "taken" : "free"}: ${renamed._tag}`
+        }),
+    )
+    expectOnly(found, ["free: Renamed", "taken: NameTaken"])
   })
 })
 
@@ -2634,6 +3180,42 @@ describe("a launch", () => {
       }),
     )
     expect(found).toEqual({ agents: saved, launch: "NothingToResume", open: [[saved, "agent"]] })
+  })
+
+  it("resumes neither the session a reset is replacing, which closes once the reset's opened, nor the one the reset is opening", async () => {
+    const on = machine(FORM)
+    const found = await start(
+      on,
+      Effect.gen(function* () {
+        const engine = yield* Engine
+        const shown = (yield* launched({ path: RUNBOOK, launchedFrom: "/work/infra" })).session
+        // The reset waits to save its new session's row: the folder's last session is the one it replaces.
+        const savingRow = makeHold()
+        const savingEvent = makeHold()
+        on.database.holding.set("putSession", savingRow)
+        const resetting = yield* Effect.forkChild(engine.resetSession({ session: shown }))
+        yield* Deferred.await(savingRow.reached)
+        on.database.holding.delete("putSession")
+        const whileReplaced = sessionOf(yield* launch({ launchedFrom: "/work/infra" }))
+        // Then in its first saved event: its row is saved, so it is the folder's last session.
+        on.database.holding.set("putEvent", savingEvent)
+        yield* Deferred.succeed(savingRow.release, undefined)
+        yield* Deferred.await(savingEvent.reached)
+        on.database.holding.delete("putEvent")
+        const whileOpening = sessionOf(yield* launch({ launchedFrom: "/work/infra" }))
+        yield* Deferred.succeed(savingEvent.release, undefined)
+        const reset = yield* Fiber.join(resetting)
+        return {
+          whileReplaced,
+          whileOpening,
+          reset: reset._tag === "Opened" ? reset.session.session : reset._tag,
+          open: (yield* engine.listSessions).map(({ session }): string => session),
+        }
+      }),
+    )
+    expect(found.whileReplaced).toBe("NothingToResume")
+    expect(found.whileOpening).toBe("NothingToResume")
+    expect(found.open).toEqual([found.reset])
   })
 
   it("shows the welcome screen when the session's runbook is gone, or the database can't say, warning why", async () => {
