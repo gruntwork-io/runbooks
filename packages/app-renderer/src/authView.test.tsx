@@ -450,17 +450,19 @@ describe("the common auth view", () => {
     expect(classes).not.toContain("text-warning")
   })
 
-  it("shows a secret field's text while the person asks, with today's eye button beside it, which sends nothing", async () => {
+  it("shows a secret field's text while the person asks, with today's eye button beside it, a toggle that sends nothing", async () => {
     const user = userEvent.setup()
     const block = lived({ _tag: "SignedOut", methods: [CREDENTIALS] })
     const secret = screen.getByLabelText(/^Secret Access Key/) as HTMLInputElement
+    // A toggle keeps its name, and says whether it is on (WAI-ARIA's button pattern).
+    const eye = screen.getByRole("button", { name: "Show Secret Access Key" })
     await user.type(secret, "typed-secret-9c2e")
-    expect(secret.type).toBe("password")
-    await user.click(screen.getByRole("button", { name: "Show Secret Access Key" }))
-    expect(secret.type).toBe("text")
+    expect([secret.type, eye.getAttribute("aria-pressed")]).toEqual(["password", "false"])
+    await user.click(eye)
+    expect([secret.type, eye.getAttribute("aria-pressed")]).toEqual(["text", "true"])
     expect(secret.value).toBe("typed-secret-9c2e")
-    await user.click(screen.getByRole("button", { name: "Hide Secret Access Key" }))
-    expect(secret.type).toBe("password")
+    await user.click(eye)
+    expect([secret.type, eye.getAttribute("aria-pressed")]).toEqual(["password", "false"])
     // A field that isn't secret has no such button.
     expect(screen.queryByRole("button", { name: /Access Key ID/ })).toBeNull()
     expect(block.sent).toEqual([])
@@ -478,6 +480,22 @@ describe("the common auth view", () => {
     expect(button()).toHaveProperty("disabled", true)
     await user.type(screen.getByLabelText(/^Secret Access Key/), "x")
     expect(button()).toHaveProperty("disabled", false)
+  })
+
+  it("hides a secret field again once it is sent, so the next secret typed doesn't show", async () => {
+    const user = userEvent.setup()
+    const block = lived({ _tag: "SignedOut", methods: [CREDENTIALS] })
+    await user.type(screen.getByLabelText(/^Access Key ID/), "AKIAEXAMPLE")
+    await user.type(screen.getByLabelText(/^Secret Access Key/), "typed-secret-9c2e")
+    await user.click(screen.getByRole("button", { name: "Show Secret Access Key" }))
+    expect(screen.getByLabelText(/^Secret Access Key/)).toHaveProperty("type", "text")
+    await user.click(screen.getByRole("button", { name: "Authenticate" }))
+    expect(actions(block.sent)).toEqual(["SignIn"])
+    const secret = screen.getByLabelText(/^Secret Access Key/) as HTMLInputElement
+    expect([secret.value, secret.type]).toEqual(["", "password"])
+    expect(
+      screen.getByRole("button", { name: "Show Secret Access Key" }).getAttribute("aria-pressed"),
+    ).toBe("false")
   })
 
   it("points a secret field at its line of help, as any other", () => {
