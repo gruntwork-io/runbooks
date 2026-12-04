@@ -783,6 +783,8 @@ describe("GitCliClientLive.stageAll in a sparse checkout (real repo)", () => {
       fs.mkdirSync(path.join(origin, "modules", dir), { recursive: true })
       fs.writeFileSync(path.join(origin, "modules", dir, "main.tf"), `# ${dir}\n`)
     }
+    // A link outside the cone, which a block may point elsewhere.
+    fs.symlinkSync("main.tf", path.join(origin, "modules", "eks", "current"))
     git(origin, "init")
     git(origin, "config", "uploadpack.allowFilter", "true")
     git(origin, "add", ".")
@@ -849,6 +851,22 @@ describe("GitCliClientLive.stageAll in a sparse checkout (real repo)", () => {
     process.env.GIT_CONFIG_KEY_0 = "sparse.expectFilesOutsideOfPatterns"
     process.env.GIT_CONFIG_VALUE_0 = "true"
   }
+
+  it("stages a link outside the cone that a block pointed elsewhere", async () => {
+    // The link is on disk, so its bit clears and `add` stages the new target;
+    // read as missing, it would keep its bit and the edit would be left out.
+    keepSkipWorktreeBits()
+    const current = path.join(work, "modules", "eks", "current")
+    fs.symlinkSync("v2.tf", current)
+    expect(gitOut(work, "ls-files", "-t", "--", "modules/eks/current")).toBe(
+      "S modules/eks/current\n",
+    )
+
+    await runStageAll(work)
+
+    expect(staged()).toEqual([...EVERY_CHANGE, "M\tmodules/eks/current"].sort())
+    expect(gitOut(work, "diff", "--cached", "--", "modules/eks/current")).toContain("+v2.tf")
+  })
 
   it("leaves a file under a symlinked folder out of the cone, as git does", async () => {
     // A block made modules/rds a link to a folder that has a main.tf, and the
