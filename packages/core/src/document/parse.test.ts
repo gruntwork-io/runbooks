@@ -1212,6 +1212,39 @@ describe("parseRunbook", () => {
       expect(warnings[0]?.message).toContain('env={{ bucket: "{{ .inputs.bucket }}" }}')
       expect(warnings[1]?.message).toContain('env={{ k: "{{ .outputs.a.k }}" }}')
     })
+
+    // The rule tells another tool's `{{ }}` by what it holds, not by where it
+    // is: a heredoc in an earlier version's script was filled in as well.
+    it("warns at a reference in a heredoc, once per reference an inline script holds", () => {
+      const result = withScripts(
+        `<Sh id="b" command={\`cat > app.env <<'EOF'\nNAME={{ .inputs.name }}\nALSO={{ .inputs.name }}\nEOF\`} />`,
+      )
+      expect(
+        warningsOf(result).map(({ code, message }) => [code, message.includes("name")]),
+      ).toEqual([["referenceInScript", true]])
+    })
+
+    it("gives no warning for another tool's `{{ }}` in a script, or for a reference in a prop that is no script", () => {
+      const result = withScripts(
+        [
+          '<Sh id="a" command="true" outputs={["k"]} />',
+          `<Sh id="docker" command="docker ps --format '{{.Names}}'" />`,
+          [
+            `<Sh id="files" shell="{{ .outputs.a.k }}" command={\`cat > values.yaml <<'EOF'`,
+            "image: {{ .Values.image.tag }}",
+            "env: {{ .Values.inputs.env }}",
+            "EOF",
+            "cat > deploy.yml <<'EOF'",
+            // Escaped as a template literal in MDX needs: the script holds `${{ ... }}`.
+            "run: echo \\${{ github.event.inputs.env }} \\${{ steps.a.outputs.b }}",
+            "EOF`} />",
+          ].join("\n"),
+          '<Run id="other" command="echo {{ .inputs.region }}" />',
+        ].join("\n\n"),
+      )
+      expect(configErrors(result)).toEqual([])
+      expect(warningsOf(result)).toEqual([])
+    })
   })
 
   describe("which errors refuse the runbook", () => {

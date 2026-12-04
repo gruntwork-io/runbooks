@@ -46,6 +46,7 @@ import {
   SharedProps,
 } from "./document.ts"
 import { ContentHash } from "./contentHash.ts"
+import { envNameProblem } from "./envName.ts"
 import type { TreeNode } from "./tree.ts"
 import {
   type FileFact,
@@ -493,7 +494,8 @@ class Parse {
       for (const file of fact.texts) own.set(file.path, file.text)
       texts.set(named.index, own)
       // A script runs as written, so a `{{ }}` in it is no reference.
-      if (!script) this.fileReads(named, fact.texts)
+      if (script) this.scriptFileReferences(named, fact.texts)
+      else this.fileReads(named, fact.texts)
     }
     const blocks = this.blocks.filter((block) => block !== undefined)
     for (const walked of blocks) this.ignoredSettings(walked, texts.get(walked.index))
@@ -658,6 +660,21 @@ class Parse {
         })
       }
     }
+  }
+
+  /** A warning at each reference in a script file (`scriptReferences`), at its line in the file. */
+  private scriptFileReferences(named: NamedFile, texts: ReadonlyArray<FileText>): void {
+    for (const { path: relative, text } of texts)
+      for (const reference of scriptReferences(text))
+        this.warn(
+          "referenceInScript",
+          referenceInScript(named.where, reference),
+          reference.span,
+          named.where,
+          named.prop,
+          undefined,
+          namedFileLocation(this.options.file, relative),
+        )
   }
 
   /** Every error so far, in file order. `first` is one of them, so there is at least one. */
@@ -1033,10 +1050,28 @@ class Parse {
     // A block may own a shared prop, as a display block its title: each prop is read once.
     const read = new Set<string>()
     for (const [prop, value] of [...Object.entries(ownRead), ...Object.entries(shared)]) {
-      if (scriptProps.has(prop) || read.has(prop)) continue
+      if (read.has(prop)) continue
       read.add(prop)
-      const shown = onlyShows(block, prop)
       const at = written.get(prop)?.span ?? (prop === childrenProp ? fence?.span : undefined)
+      if (scriptProps.has(prop)) {
+        // Each once: one place, the prop, holds them all.
+        const once = new Map(
+          (typeof value === "string" ? scriptReferences(value) : []).map((reference) => [
+            reference.written,
+            reference,
+          ]),
+        )
+        for (const reference of once.values())
+          this.warn(
+            "referenceInScript",
+            referenceInScript(where, reference),
+            at ?? span,
+            where,
+            prop,
+          )
+        continue
+      }
+      const shown = onlyShows(block, prop)
       const reads = this.templateReads(index, prop, value, at ?? span, shown)
       if (!shown) for (const path of reads) inputs.add(path)
     }
@@ -1649,6 +1684,42 @@ function blockFiles(block: AnyBlock, props: unknown): ReadonlyArray<RunbookPath>
   const files = scripts.flatMap((source) => (source._tag === "File" ? [source.path] : []))
   return [...new Set([...named, ...files])]
 }
+
+/** A reference an earlier version filled in a script, as `scriptReferences` finds it. */
+interface ScriptReference {
+  /** As a template writes it, such as `{{ .inputs.bucket }}`. */
+  readonly written: string
+  /** A name for the `env` entry that passes its value: its last name, if a variable may take it. */
+  readonly variable: string
+  /** Where it is in the script. */
+  readonly span: Span
+}
+
+/**
+ * Each `{{ .inputs.X }}` and `{{ .outputs.B.K }}` in `script`, which
+ * earlier versions filled in before the script ran. One that does not
+ * start its chain belongs to another tool's template, so it is left out:
+ * `.inputs` in GitHub's `${{ github.event.inputs.env }}`, or in
+ * `{{ .Values.inputs.env }}` in a Helm chart a script writes.
+ */
+function scriptReferences(script: string): ReadonlyArray<ScriptReference> {
+  const lines = script.split("\n")
+  return templateReferences(script).flatMap((reference) => {
+    const { line, column } = reference.span.start
+    const before = lines[line - 1]?.[column - 2]
+    if (before !== undefined && /[\w.)\]]/.test(before)) return []
+    const [written, last] =
+      reference._tag === "Input"
+        ? [`{{ .inputs.${reference.path} }}`, reference.path.split(".").at(-1) ?? reference.path]
+        : [`{{ .outputs.${reference.blockAsWritten}.${reference.key} }}`, reference.key]
+    const variable = envNameProblem(last) === undefined ? last : "VALUE"
+    return [{ written, variable, span: reference.span }]
+  })
+}
+
+/** What a `referenceInScript` warning says: the reference, and the `env` entry to pass its value in. */
+const referenceInScript = (where: Where, { written, variable }: ScriptReference): string =>
+  `${blockName({ tag: where.tag, ...(where.id === undefined ? {} : { idAsWritten: where.id }) })}'s script holds \`${written}\`, which reaches it as that text: Runbooks fills in no \`{{ }}\` in a script. Pass the value in \`env\`, as env={{ ${variable}: "${written}" }}, and read the variable ${variable} in the script.`
 
 /**
  * The last fenced code block among `node`'s children, at any depth but not

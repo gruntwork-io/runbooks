@@ -154,6 +154,13 @@ export const ConfigWarningCode = Schema.Literals([
    * front matter `title` that isn't text, which the title bar can't show.
    */
   "ignoredSetting",
+  /**
+   * A `{{ .inputs.X }}` or `{{ .outputs.B.K }}` in a task's script, which
+   * runs as written (`ScriptSource`): earlier versions filled it in, and
+   * now the script gets the text. Another tool's `{{ }}`, such as docker's
+   * `{{.Names}}` or GitHub's `${{ github.event.inputs.env }}`, is not one.
+   */
+  "referenceInScript",
 ])
 export type ConfigWarningCode = typeof ConfigWarningCode.Type
 
@@ -177,6 +184,7 @@ const MORE_OF: Readonly<Record<ConfigWarningCode, string>> = {
   envConflict: "variables two `envFrom` sources set",
   unknownProp: "props a block doesn't take",
   ignoredSetting: "ignored settings",
+  referenceInScript: "references in scripts",
 }
 
 /**
