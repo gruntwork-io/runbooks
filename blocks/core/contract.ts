@@ -977,7 +977,7 @@ export interface ViewData<P, V, R> {
   readonly schema: Schema.Codec<V, Schema.Json>
   /**
    * What a read may do, in the trust prompt's words after "may", such as
-   * "list the folders in its root folder": the prompt lists it beside the
+   * "list the folders under its root folder": the prompt lists it beside the
    * block's machine effects, as trusting the session lets the engine read.
    */
   readonly does: string
@@ -1651,14 +1651,16 @@ export const BEFORE_TRUST = {
 /**
  * Each `define*` is the identity function. It exists so the compiler infers
  * a block's props, output keys and services from the literal, and checks the
- * literal against its class.
+ * literal against its class. It infers them from the literal alone, not
+ * from where the block goes (`NoInfer`): a registry's `Entry`, whose blocks
+ * take `any`, would make a block that reads no view data read `any`.
  */
 export const defineDisplay = <P, V = never, R = never>(
   block: DisplayBlock<P, V, R>,
-): DisplayBlock<P, V, R> => block
+): NoInfer<DisplayBlock<P, V, R>> => block
 export const defineForm = <P, S extends keyof P & string = never, V = never, R = never>(
   block: FormBlock<P, S, V, R>,
-): FormBlock<P, S, V, R> => block
+): NoInfer<FormBlock<P, S, V, R>> => block
 export const defineTask = <
   P,
   K extends string,
@@ -1670,7 +1672,7 @@ export const defineTask = <
   V = never,
 >(
   block: TaskBlock<P, K, R, N, S, F, C, V>,
-): TaskBlock<P, K, R, N, S, F, C, V> => block
+): NoInfer<TaskBlock<P, K, R, N, S, F, C, V>> => block
 export const defineCredential = <P>(block: CredentialBlock<P>): CredentialBlock<P> => block
 
 /**

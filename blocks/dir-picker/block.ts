@@ -16,17 +16,30 @@
  *   runbook's folder as written, and one of `rootDir` and `gitCloneId` is
  *   set, not both.
  * - Its view picks the path from the root's folders, one level at a time,
- *   as today's dropdowns do (`folders`): one level per `dirLabels` label,
- *   unless `dirLabelsExtra` or no labels let it go deeper. The engine
- *   lists them once the session is trusted.
+ *   as today's dropdowns do: one level per `dirLabels` label, unless
+ *   `dirLabelsExtra` or no labels let it go deeper. They are its view data
+ *   (`viewData`): the engine reads them, through the block's file system,
+ *   once the session is trusted, and again as its path changes. A level
+ *   whose real path leaves the root's folder, through a symbolic link, is
+ *   refused, not listed; a folder whose name starts with `.` and a link
+ *   are not listed; and each level, how many levels, and all the names
+ *   together, are bounded.
  * - `dirLabels`, `dirLabelsExtra`, `pathLabel` and `pathLabelDescription`
  *   are props its view only shows (`shown`): what they read is filled in
  *   them, and nothing waits for it. Its path is the only input.
  */
-import { Effect, Schema } from "effect"
-import { BlockId, defineForm, inlineCode, requiredTitle } from "@runbooks/blocks-core/contract"
+import { Effect, Option, Schema } from "effect"
+import {
+  BlockId,
+  defineForm,
+  inlineCode,
+  requiredTitle,
+  type ViewInput,
+} from "@runbooks/blocks-core/contract"
 import type { FormSpec } from "@runbooks/blocks-core/form"
+import { joinedPath } from "@runbooks/core/domain/boilerplate/formSpec"
 import { RELATIVE_NO_UP_PATTERN, pathParts, staysInside } from "@runbooks/core/relative-path"
+import { FileSystem } from "@runbooks/core/services/FileSystem"
 
 /** The field the person fills, and that `PATH` carries. */
 const PATH_FIELD = "path"
@@ -118,14 +131,174 @@ const rootOf = (p: DirPickerProps): string =>
       ? "the runbook's folder"
       : `${inlineCode(p.rootDir)}, in the runbook's folder`
 
+/** The most levels the view lists, the root's the first: today's `maxLevels`. */
+export const MAX_LEVELS = 32
+
+/** The most folders one level lists, the first in order. */
+export const MAX_FOLDERS_PER_LEVEL = 1_000
+
+/**
+ * The most characters of folder names one read lists, every level's
+ * together: well under the engine's bound on view data, which a listing
+ * past it would lose whole.
+ */
+export const MAX_LISTED_CHARS = 262_144
+
 /**
  * How many levels the view lists: one per label, unless `dirLabelsExtra`
- * or no labels leave it to the engine's bound, as today's `maxLevels`.
+ * or no labels leave it to `MAX_LEVELS`, as today's `maxLevels`; at
+ * least one, at most `MAX_LEVELS`.
  */
-const depthOf = (p: DirPickerProps): number | undefined =>
+export const depthOf = (p: DirPickerProps): number =>
   p.dirLabelsExtra === true || p.dirLabels === undefined || p.dirLabels.length === 0
-    ? undefined
-    : p.dirLabels.length
+    ? MAX_LEVELS
+    : Math.max(1, Math.min(p.dirLabels.length, MAX_LEVELS))
+
+/**
+ * One level of the folders the view picks from: the folders in the root,
+ * or in the folder the path names below the level before.
+ */
+const FolderLevel = Schema.Union([
+  Schema.TaggedStruct("Listed", {
+    /**
+     * Each folder's name, sorted by UTF-16 code unit as today's app sorts
+     * them, none whose name starts with `.`, and no symbolic link. At most
+     * `MAX_FOLDERS_PER_LEVEL`, the first in that order, and fewer when the
+     * names before reach `MAX_LISTED_CHARS`.
+     */
+    folders: Schema.Array(Schema.String).check(Schema.isMaxLength(MAX_FOLDERS_PER_LEVEL)),
+    /** Present when the folder held more than `folders` lists. */
+    truncated: Schema.optionalKey(Schema.Literal(true)),
+  }),
+  /** The folder could not be listed: it is not there, or not readable. */
+  Schema.TaggedStruct("Unreadable", { message: Schema.String }),
+  /** The folder's real path leaves the root's folder, through a symbolic link: it is not listed. */
+  Schema.TaggedStruct("Outside", { message: Schema.String }),
+])
+export type FolderLevel = typeof FolderLevel.Type
+
+/**
+ * DirPicker's view data: the folders listed for the path its field held
+ * (`path`), the root's level, then one for each folder the path names that
+ * the level before lists, as far as `depthOf` allows; a folder with no
+ * folders in it adds no level below the root, and a level not `Listed` is
+ * the last. Or that the root is a repository not made yet.
+ */
+export const DirPickerFolders = Schema.Union([
+  Schema.TaggedStruct("Folders", {
+    path: Schema.String,
+    levels: Schema.NonEmptyArray(FolderLevel).check(Schema.isMaxLength(MAX_LEVELS)),
+  }),
+  Schema.TaggedStruct("NoRepository", {}),
+])
+export type DirPickerFolders = typeof DirPickerFolders.Type
+
+/**
+ * A level as one read gives it, the characters of the names it lists, and
+ * every folder it holds, listed or past the cut: a path may name any.
+ */
+interface LevelRead {
+  readonly level: FolderLevel
+  readonly chars: number
+  readonly folders: ReadonlyArray<string>
+}
+
+/**
+ * The level of the folder `at`, inside `base`, listing at most `left`
+ * characters of names: checked to stay in `base`, after following any
+ * link, before it is read.
+ */
+const levelOf = Effect.fnUntraced(function* (base: string, at: string, left: number) {
+  const fs = yield* FileSystem
+  const shown = at === base ? "." : at.startsWith(`${base}/`) ? at.slice(base.length + 1) : at
+  if (!(yield* fs.isContainedInReal(at, base)))
+    return {
+      level: { _tag: "Outside", message: `${shown} leads outside ${base}.` },
+      chars: 0,
+      folders: [],
+    } satisfies LevelRead
+  const listed = yield* Effect.result(fs.readdirWithTypes(at))
+  if (listed._tag === "Failure")
+    return {
+      level: { _tag: "Unreadable", message: `${shown} could not be read.` },
+      chars: 0,
+      folders: [],
+    } satisfies LevelRead
+  // A folder that is a symbolic link is not a folder in a listing, as today's.
+  const folders = listed.success
+    .filter((entry) => entry.isDirectory && !entry.name.startsWith("."))
+    .map((entry) => entry.name)
+    .sort()
+  const sent: string[] = []
+  let chars = 0
+  for (const name of folders.slice(0, MAX_FOLDERS_PER_LEVEL)) {
+    if (chars + name.length > left) break
+    chars += name.length
+    sent.push(name)
+  }
+  return {
+    level: {
+      _tag: "Listed",
+      folders: sent,
+      ...(sent.length < folders.length ? { truncated: true as const } : {}),
+    },
+    chars,
+    folders,
+  } satisfies LevelRead
+})
+
+/**
+ * The levels for `path`, in the folder `start` inside `base`, at most
+ * `depth` of them: the root's, then one for each folder the path names
+ * that the level above lists. A folder with no folders in it adds no
+ * level, and a level not listed is the last.
+ */
+const listLevels = Effect.fnUntraced(function* (
+  base: string,
+  start: string,
+  path: string,
+  depth: number,
+) {
+  const names = path.split("/").filter((name) => name !== "")
+  const root = yield* levelOf(base, start, MAX_LISTED_CHARS)
+  const levels: [FolderLevel, ...FolderLevel[]] = [root.level]
+  let left = MAX_LISTED_CHARS - root.chars
+  let above: LevelRead = root
+  let at = start
+  for (const name of names.slice(0, depth - 1)) {
+    if (above.level._tag !== "Listed" || !above.folders.includes(name)) break
+    at = joinedPath(at, name)
+    const below = yield* levelOf(base, at, left)
+    const empty =
+      below.level._tag === "Listed" &&
+      below.level.folders.length === 0 &&
+      below.level.truncated === undefined
+    if (empty) break
+    levels.push(below.level)
+    left -= below.chars
+    above = below
+  }
+  return levels
+})
+
+/**
+ * Reads DirPicker's view data (`DirPickerFolders`): the levels for the
+ * path its own field holds, in `rootDir` in the runbook's folder, or in
+ * the repository `gitCloneId` names once that block made it.
+ */
+const readFolders = (p: DirPickerProps, input: ViewInput) =>
+  Effect.gen(function* () {
+    const value = input.values.get(PATH_FIELD)
+    const path = typeof value === "string" ? value : ""
+    const base =
+      p.gitCloneId === undefined
+        ? Option.some(input.roots.runbook)
+        : Option.map(input.repository, (ref) => ref.path)
+    if (Option.isNone(base)) return { _tag: "NoRepository" } as const
+    const start = p.gitCloneId === undefined ? joinedPath(base.value, p.rootDir ?? ".") : base.value
+    const levels = yield* listLevels(base.value, start, path, depthOf(p))
+    return { _tag: "Folders", path, levels } as const
+  })
 
 const formOf = (p: DirPickerProps): FormSpec => ({
   fields: [
@@ -162,12 +335,9 @@ export const dirPicker = defineForm({
     markdown: ["pathLabelDescription"],
   },
   cosmetic: ["title", "pathLabel", "pathLabelDescription"],
-  folders: (p) => ({
-    root:
-      p.gitCloneId === undefined
-        ? { root: "runbook", path: p.rootDir ?? "." }
-        : { root: "repository", path: "." },
-    field: PATH_FIELD,
-    depth: depthOf(p),
-  }),
+  viewData: {
+    schema: DirPickerFolders,
+    does: "list the folders under its root folder",
+    read: readFolders,
+  },
 })
