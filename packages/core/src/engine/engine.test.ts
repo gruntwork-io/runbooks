@@ -1,7 +1,18 @@
 import { describe, expect, it } from "bun:test"
-import { DateTime, Deferred, Effect, Fiber, Option, Redacted, Schema, Stream } from "effect"
+import {
+  DateTime,
+  Deferred,
+  Effect,
+  Fiber,
+  type Layer,
+  Option,
+  Redacted,
+  Schema,
+  Stream,
+} from "effect"
 import {
   BlockId,
+  type BlockClass,
   defineForm,
   defineTask,
   type OutputDecls,
@@ -16,6 +27,8 @@ import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { ContentHash } from "../document/contentHash.ts"
 import type { TreeNode } from "../document/tree.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
+import type { CredentialAction } from "../credential/lifecycle.ts"
+import type { CredentialProviders, ProviderInfo } from "../credential/provider.ts"
 import { testCredentialProviders } from "../test-utils/TestCredentialProviders.ts"
 import { testSettingsStore } from "../test-utils/TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "../test-utils/TestLayer.ts"
@@ -28,7 +41,7 @@ import {
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
 import { TOY_REGISTRY, ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
-import { asForm, asTask, runNeedsInputOf, statusOf } from "../test-utils/views.ts"
+import { asCredential, asForm, asTask, runNeedsInputOf, statusOf } from "../test-utils/views.ts"
 import { Engine } from "./engine.ts"
 import {
   type Approval,
@@ -36,15 +49,17 @@ import {
   BlockSummary,
   BlockView,
   Caller,
+  CredentialApproval,
   DocumentBlock,
   EventEnvelope,
-  QuestionView,
   type FieldView,
   Forbidden,
   LIMITS,
   type LogLine,
   type Origin,
   type OutputView,
+  QuestionView,
+  RunApproval,
   type RunResult,
   SessionId,
   type SessionView,
@@ -265,6 +280,8 @@ const withEngine = <A, E>(
   database: MemorySessionDatabase = memorySessionDatabase(),
   /** The settings as a person set them: none, so agent access is off, by default. */
   settings: SettingsChange = {},
+  /** The credential providers: none, so a sign-in block's provider fails to open, by default. */
+  providers: Layer.Layer<CredentialProviders> = testCredentialProviders({}, []),
 ): Promise<A> =>
   Effect.runPromise(
     program.pipe(
@@ -277,7 +294,7 @@ const withEngine = <A, E>(
           processEnvironment: {},
         }),
       ),
-      Effect.provide(testCredentialProviders({}, [])),
+      Effect.provide(providers),
       Effect.provide(testSettingsStore(settings)),
       Effect.provide(makeTestBoilerplate()),
       Effect.provide(makeTestGitClient()),
@@ -321,6 +338,8 @@ const commandsFor = (view: SessionView) =>
       run: (block: string) => engine.runBlock(target(block)),
       cancel: (block: string) => engine.cancelBlock(target(block)),
       reset: (block: string) => engine.resetBlock(target(block)),
+      act: (block: string, action: CredentialAction) =>
+        engine.actOnCredential({ ...target(block), action }),
       block: (block: string, page: { logOffset?: number; logLimit?: number } = {}) =>
         engine.getBlock({ ...target(block), ...page }),
       /** The block's view, of a block the test made a task. */
@@ -6290,7 +6309,16 @@ describe("show conditions", () => {
 })
 
 describe("what the engine sends of each class", () => {
-  it("encodes each class's summary, view and place in the document through the strict protocol, with only the keys its class has", async () => {
+  /** A git provider for GitLogin: one token sign-in, which an agent's SignIn waits on the person for. */
+  const GIT: ProviderInfo = {
+    methods: [{ name: "token", label: "Token", fields: [] }],
+    levels: [],
+    sources: [],
+    requirements: [],
+    names: ["GITHUB_TOKEN", "GITLAB_TOKEN"],
+  }
+
+  it("encodes each class's summary, view and place in the document through the strict protocol, with only the keys its class has, configured or not", async () => {
     // The compiler is the only other guard: a block built by spreading or
     // casting, as a display's view with `outputs`, would pass every test.
     const strict = { onExcessProperty: "error" } as const
@@ -6305,37 +6333,118 @@ describe("what the engine sends of each class", () => {
     const lifecycle = [...head, "status"]
     // A form's or a task's own fields, empty and required, are all that hold its run.
     const held = [...lifecycle, "runNeedsInput"]
+    // A run's or a sign-in's approval, which an agent's request waits on.
+    const waiting = [...lifecycle, "approval"]
     const placed = ["_tag", "block", "class", "id", "index", "span", "tag"]
     const configured = [...placed, "effects", "step"]
-    // Each block, its class, and the keys of its summary, view and place in the document.
-    const table = [
-      ["note", "display", head, [...head, "sequence"], [...configured, "props"]],
-      ["bad", "display", head, [...head, "sequence"], [...placed, "errors"]],
-      ["config", "form", lifecycle, [...lifecycle, "fields", "outputs", "sequence"], configured],
-      ["needs", "form", held, [...held, "fields", "outputs", "sequence"], configured],
-      [
-        "build",
-        "task",
-        lifecycle,
-        [...lifecycle, "instruction", "log", "outputs", "sequence"],
-        [...configured, "props"],
-      ],
-      ["own", "task", held, [...held, "fields", "instruction", "outputs", "sequence"], configured],
-      [
-        "asks",
-        "task",
-        [...lifecycle, "question"],
-        [...lifecycle, "instruction", "outputs", "question", "sequence"],
-        [...configured, "props"],
-      ],
-      [
-        "git",
-        "credential",
-        lifecycle,
-        [...lifecycle, "credential", "instruction", "outputs", "sequence"],
-        configured,
-      ],
-    ] as const
+    const misconfigured = [...placed, "errors"]
+    /** A block of the runbook, by id, and the keys of its summary, view and place in the document. */
+    interface Row {
+      readonly id: string
+      readonly summary: ReadonlyArray<string>
+      readonly view: ReadonlyArray<string>
+      readonly document: ReadonlyArray<string>
+    }
+    // Each class's blocks, and one misconfigured: a new class fails the typecheck here until it has its rows.
+    const table: Record<
+      BlockClass,
+      { readonly configured: ReadonlyArray<Row>; readonly misconfigured: Row }
+    > = {
+      display: {
+        configured: [
+          {
+            id: "note",
+            summary: head,
+            view: [...head, "sequence"],
+            document: [...configured, "props"],
+          },
+        ],
+        misconfigured: {
+          id: "bad",
+          summary: head,
+          view: [...head, "sequence"],
+          document: misconfigured,
+        },
+      },
+      form: {
+        configured: [
+          {
+            id: "config",
+            summary: lifecycle,
+            view: [...lifecycle, "fields", "outputs", "sequence"],
+            document: configured,
+          },
+          {
+            id: "needs",
+            summary: held,
+            view: [...held, "fields", "outputs", "sequence"],
+            document: configured,
+          },
+        ],
+        misconfigured: {
+          id: "bad_form",
+          summary: lifecycle,
+          view: [...lifecycle, "outputs", "sequence"],
+          document: [...misconfigured, "idAsWritten"],
+        },
+      },
+      task: {
+        configured: [
+          {
+            id: "build",
+            summary: lifecycle,
+            view: [...lifecycle, "instruction", "log", "outputs", "sequence"],
+            document: [...configured, "props"],
+          },
+          {
+            id: "own",
+            summary: held,
+            view: [...held, "fields", "instruction", "outputs", "sequence"],
+            document: configured,
+          },
+          {
+            id: "asks",
+            summary: [...lifecycle, "question"],
+            view: [...lifecycle, "instruction", "outputs", "question", "sequence"],
+            document: [...configured, "props"],
+          },
+          {
+            id: "deploy",
+            summary: waiting,
+            view: [...waiting, "instruction", "outputs", "sequence"],
+            document: [...configured, "props"],
+          },
+        ],
+        misconfigured: {
+          id: "broken",
+          summary: lifecycle,
+          view: [...lifecycle, "outputs", "sequence"],
+          document: misconfigured,
+        },
+      },
+      credential: {
+        configured: [
+          {
+            id: "git",
+            summary: lifecycle,
+            view: [...lifecycle, "credential", "instruction", "outputs", "sequence"],
+            document: configured,
+          },
+          {
+            id: "signin",
+            summary: waiting,
+            view: [...waiting, "credential", "instruction", "outputs", "sequence"],
+            document: configured,
+          },
+        ],
+        misconfigured: {
+          id: "bad_login",
+          summary: lifecycle,
+          view: [...lifecycle, "outputs", "sequence"],
+          document: [...misconfigured, "idAsWritten"],
+        },
+      },
+    }
     const runbook = [
       '<Note id="note">Read this first.</Note>',
       '<Note id="bad" type="loud">A note of no type.</Note>',
@@ -6345,6 +6454,7 @@ describe("what the engine sends of each class", () => {
         "  default: us-east-1",
       ]),
       withFields('<Form id="needs">', ["- name: name", "  type: string", "  required: true"]),
+      withFields('<Form id="bad-form">', ["- name: name", "  type: nope"]),
       '<Run id="build" command="ok" />',
       withFields(
         '<Ask id="own" command="ok">',
@@ -6352,7 +6462,11 @@ describe("what the engine sends of each class", () => {
         "</Ask>",
       ),
       '<Asks id="asks" command="ok" />',
+      '<Run id="deploy" command="ok" />',
+      '<Run id="broken" command={1} />',
       '<GitLogin id="git" />',
+      '<GitLogin id="signin" />',
+      '<GitLogin id="bad-login" provider="bitbucket" />',
     ].join("\n\n")
     await withEngine(
       runbook,
@@ -6363,30 +6477,58 @@ describe("what the engine sends of each class", () => {
         yield* rb.run("build")
         yield* rb.wait("build")
         expect((yield* rb.run("asks"))._tag).toBe("Asked")
+        expect((yield* asAgent(rb.run("deploy")))._tag).toBe("AwaitingApproval")
+        const signIn = { _tag: "SignIn", method: "token", fields: {} } as const
+        expect((yield* asAgent(rb.act("signin", signIn)))._tag).toBe("AwaitingApproval")
         const view = yield* rb.view
         const document = yield* rb.document
-        for (const [id, blockClass, summaryKeys, viewKeys, documentKeys] of table) {
-          const summary = summaryIn(view, id)
-          const block = yield* rb.block(id)
-          const placedBlock = document.blocks.find((each) => each.id === blockId(id))
-          expect([id, summary.class, block.class, placedBlock?.class]).toEqual([
-            id,
-            blockClass,
-            blockClass,
-            blockClass,
-          ])
-          expect([id, "summary", keysOf(BlockSummary, summary)]).toEqual([
-            id,
-            "summary",
-            [...summaryKeys].sort(),
-          ])
-          expect([id, "view", keysOf(BlockView, block)]).toEqual([id, "view", [...viewKeys].sort()])
-          expect([id, "document", keysOf(DocumentBlock, placedBlock)]).toEqual([
-            id,
-            "document",
-            [...documentKeys].sort(),
-          ])
-        }
+        for (const [blockClass, rows] of Object.entries(table))
+          for (const { id, summary, view: viewKeys, document: documentKeys } of [
+            ...rows.configured,
+            rows.misconfigured,
+          ]) {
+            const summaryOf = summaryIn(view, id)
+            const block = yield* rb.block(id)
+            const placedBlock = document.blocks.find((each) => each.id === blockId(id))
+            const misconfiguredRow = rows.misconfigured.id === id
+            expect([
+              id,
+              summaryOf.class,
+              block.class,
+              placedBlock?.class,
+              placedBlock?._tag,
+            ]).toEqual([
+              id,
+              blockClass,
+              blockClass,
+              blockClass,
+              misconfiguredRow ? "Misconfigured" : "Configured",
+            ])
+            expect([id, "summary", keysOf(BlockSummary, summaryOf)]).toEqual([
+              id,
+              "summary",
+              [...summary].sort(),
+            ])
+            expect([id, "view", keysOf(BlockView, block)]).toEqual([
+              id,
+              "view",
+              [...viewKeys].sort(),
+            ])
+            expect([id, "document", keysOf(DocumentBlock, placedBlock)]).toEqual([
+              id,
+              "document",
+              [...documentKeys].sort(),
+            ])
+          }
+        // What waits on the person, each with only its own keys: a run's approval, a sign-in's, a question.
+        expect(keysOf(RunApproval, asTask(yield* rb.block("deploy")).approval)).toEqual([
+          "action",
+          "approval",
+          "block",
+        ])
+        expect(
+          keysOf(CredentialApproval, asCredential(yield* rb.block("signin")).approval),
+        ).toEqual(["action", "approval", "block"])
         // A question names its subject by a shorter label where its block gives one.
         expect(keysOf(QuestionView, asTask(yield* rb.block("asks")).question)).toEqual([
           "choices",
@@ -6403,6 +6545,10 @@ describe("what the engine sends of each class", () => {
         )
         yield* rb.close
       }),
+      "person",
+      memorySessionDatabase(),
+      { agentAccess: true },
+      testCredentialProviders({ git: () => ({ info: GIT }) }, []),
     )
   })
 })
