@@ -76,21 +76,23 @@ function CloneComplete({
       role="status"
       className="mb-3 space-y-2 rounded-md border border-success/30 bg-success-muted p-4"
     >
-      <p className="m-0 flex items-center gap-2 font-medium text-success">
+      <p className="m-0 flex items-center gap-2 font-medium text-success-muted-foreground">
         <CheckCircle aria-hidden="true" className="size-5" />
         Clone complete
       </p>
       {found.files === undefined ? null : (
-        <p className="m-0 flex items-center gap-2 text-success">
+        <p className="m-0 flex items-center gap-2 text-success-muted-foreground">
           <FolderOpen aria-hidden="true" className="size-4" />
           Downloaded {found.files} {found.files === 1 ? "file" : "files"}
         </p>
       )}
       <p className="m-0 flex items-center gap-1.5">
-        <span className="shrink-0 text-sm font-medium text-success">Local path:</span>
+        <span className="shrink-0 text-sm font-medium text-success-muted-foreground">
+          Local path:
+        </span>
         <code
           title={marked}
-          className="rounded bg-success-muted px-1.5 py-0.5 font-mono text-sm [overflow-wrap:anywhere] text-success"
+          className="rounded bg-success-muted px-1.5 py-0.5 font-mono text-sm [overflow-wrap:anywhere] text-success-muted-foreground"
         >
           {oneLine(
             found.inWorkingFolder === undefined ? found.path : `session/${found.inWorkingFolder}`,
@@ -101,7 +103,7 @@ function CloneComplete({
           aria-label="Copy full path"
           title={copied ? "Copied!" : `Copy full path: ${marked}`}
           onClick={copy}
-          className="shrink-0 cursor-pointer rounded p-1 text-success hover:bg-success/10"
+          className="shrink-0 cursor-pointer rounded p-1 text-success-muted-foreground hover:bg-success/10"
         >
           <CopyIcon aria-hidden="true" className="size-3.5" />
         </button>

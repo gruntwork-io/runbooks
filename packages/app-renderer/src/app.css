@@ -1062,7 +1062,7 @@
     @apply cursor-pointer text-info;
   }
   .auth-help > div {
-    @apply mt-2 rounded border border-border bg-muted p-3 text-muted-foreground;
+    @apply mt-2 rounded border border-border bg-muted p-3 text-help-foreground;
   }
   /* The answer's paragraphs and lists a step apart, a list's items closer (the markdown's `li + li`). */
   .block .auth-help > div :where(p, ol, ul) {

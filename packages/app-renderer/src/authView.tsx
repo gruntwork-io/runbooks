@@ -108,7 +108,7 @@ export function AuthView({
               ["Sign in another way", { _tag: "Decline" }],
             ]}
             send={send}
-            lead={CONFIRM}
+            lead={FILLED}
           />
         </div>
       )
@@ -260,8 +260,15 @@ function FoundIn({
   return `Found a login in the ${source} source.`
 }
 
-/** Today's button to use a login it found (DetectedCredentialsPrompt.tsx): blue. */
-const CONFIRM = "bg-info hover:bg-info/90 text-white"
+/**
+ * The filled button of every sign-in block, to sign in or to use a login it
+ * found: today's blue (DetectedCredentialsPrompt.tsx, and GoogleAuth's,
+ * AzureAuth's and GitAuth's sign-in), with the text colour that reads on it
+ * at 4.5:1 light and dark, where today's white reads at 2.68:1 in dark
+ * (theme.test.ts). Its fill stays on hover, where today's lightens, which
+ * would read at 4.05:1 in light; a deeper shadow says it is under the pointer.
+ */
+const FILLED = "bg-info text-info-foreground hover:bg-info hover:shadow-md"
 
 /**
  * A row of buttons, each sending its action: today's small outline
@@ -405,9 +412,6 @@ function Targets({
     </div>
   )
 }
-
-/** Today's AwsAuth primary button (CredentialsForm.tsx): amber. */
-const SIGN_IN = "bg-warning hover:bg-warning/90 text-white"
 
 /** One tab per sign-in method, and the chosen one's form. */
 function SignIn({
@@ -564,7 +568,7 @@ function MethodForm({
       ))}
       {method.unavailable === undefined ? (
         <div className="block-actions">
-          <Button type="submit" className={SIGN_IN} disabled={!ready}>
+          <Button type="submit" className={FILLED} disabled={!ready}>
             {method.look?.submit ?? "Authenticate"}
           </Button>
         </div>
