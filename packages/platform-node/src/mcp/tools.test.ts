@@ -354,6 +354,27 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("holds once, in its `$defs`, each big schema every member of a field's view has, in a tool that answers field views", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      for (const name of ["confirm_inputs", "get_block"]) {
+        const schema = tools.find((tool) => tool.name === name)?.outputSchema
+        const text = JSON.stringify(schema)
+        const defs: Record<string, unknown> = Object.assign({}, schema?.["$defs"])
+        const times = (part: string) => text.split(part).length - 1
+        expect(
+          ["ValueLine", "ValidationView", "FieldValueView"].map((id) => [
+            name,
+            id,
+            defs[id] === undefined ? 0 : times(JSON.stringify(defs[id])),
+          ]),
+        ).toEqual(["ValueLine", "ValidationView", "FieldValueView"].map((id) => [name, id, 1]))
+        // Each member of a field's view refers to its parts' schema.
+        expect(times(`"$ref":"#/$defs/ValueLine"`)).toBe(FieldView.members.length)
+      }
+    })
+  })
+
   it("takes no key of a field's view, or of its rules, in any tool's input, but the value and parts a field is set with", async () => {
     // A field's shape, and its rules', change what a tool answers, never what it takes.
     const rules = Schema.toStandardJSONSchemaV1(Schema.toCodecJson(ValidationView))["~standard"]
