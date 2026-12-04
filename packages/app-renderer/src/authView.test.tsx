@@ -412,7 +412,7 @@ describe("the common auth view", () => {
     ).toEqual(["Open the console.", "Create a key."])
   })
 
-  it("draws every sign-in button and the found-login button in the info pair, and a help answer in its own text colour, each at 4.5:1 (theme.test.ts)", () => {
+  it("draws every sign-in button and the found-login button in the info pair, and a help answer in muted-foreground, each at 4.5:1 (theme.test.ts)", () => {
     const signIns = [CREDENTIALS, SSO].map((method) => {
       cleanup()
       lived({ _tag: "SignedOut", methods: [method] })
@@ -425,13 +425,15 @@ describe("the common auth view", () => {
       expect(classes.split(" ")).toEqual(
         expect.arrayContaining(["bg-info", "text-info-foreground"]),
       )
-      // A hover that lightens the fill, as today's `/90`, reads at 4.05:1 in light.
+      // A hover that lightens the fill, as today's `/90`, reads at 4.14:1 in light.
       expect(classes).not.toMatch(/bg-warning|text-white|hover:bg-info\//)
     }
     const answer = /\.auth-help > div \{\s*@apply ([^;]+);/.exec(
       readFileSync(new URL("./app.css", import.meta.url), "utf8"),
     )?.[1]
-    expect(answer?.split(" ")).toEqual(expect.arrayContaining(["bg-muted", "text-help-foreground"]))
+    expect(answer?.split(" ")).toEqual(
+      expect.arrayContaining(["bg-muted", "text-muted-foreground"]),
+    )
   })
 
   it("draws the chosen tab's words in the amber that reads at 4.5:1 on a sign-in block (theme.test.ts), not the brighter one", () => {
@@ -448,6 +450,20 @@ describe("the common auth view", () => {
     )
     // text-warning reads at 2.55:1 on the block's amber in light.
     expect(classes).not.toContain("text-warning")
+  })
+
+  it("draws an unselected tab's words in muted-foreground, which reads at 4.5:1 on a sign-in block (theme.test.ts)", () => {
+    lived({ _tag: "SignedOut", methods: METHODS })
+    expect(screen.getByRole("tab", { name: "Local Profile" }).getAttribute("aria-selected")).toBe(
+      "false",
+    )
+    const tab = /\.auth-tabs \[role="tab"\] \{\s*@apply ([^;]+);/.exec(
+      readFileSync(new URL("./app.css", import.meta.url), "utf8"),
+    )?.[1]
+    const classes = tab?.split(" ") ?? []
+    expect(classes).toEqual(
+      expect.arrayContaining(["text-muted-foreground", "hover:text-foreground"]),
+    )
   })
 
   it("shows a secret field's text while the person asks, with today's eye button beside it, a toggle that sends nothing", async () => {

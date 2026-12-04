@@ -1039,6 +1039,46 @@ describe("a runbook a later launch names", () => {
     expect(`${told[0]?.message}${told[0]?.detail}`).not.toMatch(/[\u202E\t]/u)
   })
 
+  it("tells the window each line redacted before it is marked and cut, and counts exactly what it cut", async () => {
+    const token = "ghp_" + "a".repeat(36)
+    // Only the Authorization header rule takes this one out.
+    const header = "opaque-header-value-0123"
+    /** The start of a missing path, `length` characters long: the folder, then x's, a / every 64 so no name is too long. */
+    const startOf = (length: number) =>
+      `${folder}/${Array.from({ length: length - folder.length - 1 }, (_, at) => (at % 64 === 63 ? "/" : "x")).join("")}`
+    const rows: ReadonlyArray<readonly [string, string, string]> = [
+      // Why, the path launched, and the line the box says it in.
+      ["a token", `${folder}/a-${token}-b`, `${folder}/a-[REDACTED]-b`],
+      // Cut first, it would show ghp_a, which no rule knows for a token.
+      [
+        "a token at 295, redacted before the cut",
+        `${startOf(295)}${token}`,
+        `${startOf(295)}[REDA\u2026 (5 characters cut)`,
+      ],
+      // The cut keeps 299, not half the emoji: 351 - 299 is 52, where 351 - 300 would be 51.
+      [
+        "an emoji the cut would split",
+        `${startOf(299)}\uD83D\uDE00${"b".repeat(50)}`,
+        `${startOf(299)}\u2026 (52 characters cut)`,
+      ],
+      // Marked first, the tab is [U+0009], which the rule takes for the credentials, and the header's value is left.
+      [
+        "a header's value after a tab, redacted before it is marked",
+        `${folder}/Authorization:\tBearer ${header}`,
+        `${folder}/Authorization:[U+0009]Bearer [REDACTED]`,
+      ],
+    ]
+    await serveLater(
+      FIXTURE,
+      rows.map(([, argument]) => ({ argument, startedIn: folder, inPlace: true })),
+      () => told.length === rows.length,
+    )
+    expect(rows.map(([why], index) => [why, told[index]?.message])).toEqual(
+      rows.map(([why, , line]) => [why, `Runbooks could not open ${line}`]),
+    )
+    expect(JSON.stringify([told, logged])).not.toMatch(new RegExp(`${token}|${header}`))
+  })
+
   it("refuses a dropped file that isn't a runbook by its name, and tells the window", async () => {
     const notes = path.join(folder, "notes.txt")
     writeFileSync(notes, "# Notes\n")

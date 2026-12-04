@@ -116,13 +116,16 @@ const FINISHING = "/rb/finishing.mdx"
 
 /**
  * Two display blocks that read view data, each text `fill` `size` times
- * over: one whose marks fit, and one whose marks take it past the bound,
- * 120,000 characters with 60,000 marks of 9.
+ * over: one whose marks fit, and one whose marks take it past the bound:
+ * 521,000 characters with 1,000 marks of 9, which fit `MAX_MARKS` and so
+ * are all written, for 528,000.
  */
 const GAUGES = "/rb/gauges.mdx"
+/** The large block's `fill`: one invisible character, then plain text. */
+const LARGE_FILL = `a\u200b${"x".repeat(519)}`
 const GAUGES_TEXT = [
   '<Gauge id="small" value="1" size={2} fill={"a\\u202e"} />',
-  '<Gauge id="large" value="2" size={60000} fill={"a\\u200b"} />',
+  `<Gauge id="large" value="2" size={1000} fill={"a\\u200b${"x".repeat(519)}"} />`,
 ].join("\n\n")
 
 /** A runbook whose one block is a form with a field only its view sets (`Field.setBy`). */
@@ -897,7 +900,7 @@ describe("the MCP tools", () => {
       const { shown } = await person((client) => client.GetSession({ session }))
       expect(shown.map(({ viewData }) => viewData)).toEqual([
         { _tag: "Read", data: { value: 1, text: "a\u202ea\u202e" } },
-        { _tag: "Read", data: { value: 2, text: "a\u200b".repeat(60_000) } },
+        { _tag: "Read", data: { value: 2, text: LARGE_FILL.repeat(1_000) } },
       ])
     })
   })

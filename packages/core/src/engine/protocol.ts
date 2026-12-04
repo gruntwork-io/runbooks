@@ -122,6 +122,12 @@ export { codePointName } from "../document/invisible.ts"
 /** One line of text, such as a path, with its invisible characters, tabs and line breaks written as marks: for a tooltip or a label. */
 export { markedOneLine } from "../document/invisible.ts"
 
+/** Text of several lines with its invisible characters written as marks, its tabs and line breaks kept: for a box of several lines' placeholder. */
+export { markedInvisible } from "../document/invisible.ts"
+
+/** The marks one text gets, written out or drawn, at most: past them the rest is cut, and the text says so. */
+export { MAX_MARKS } from "../document/invisible.ts"
+
 // ---------------------------------------------------------------------------
 // Identifiers and limits
 // ---------------------------------------------------------------------------
@@ -608,7 +614,10 @@ const fieldViewFields = {
    * fields whose templates read it, which is an error on that value and on
    * each default that reads it, whichever field is read first. A typed
    * value that reads a field with an error stays as typed, as one that
-   * can't render does.
+   * can't render does. It is one line: each invisible character, tab and
+   * line break in it, the label, option, pattern or author's message it
+   * quotes among them, is written as its mark (`markedOneLine`), at most
+   * `MAX_MARKS` of them.
    */
   error: Schema.optionalKey(Schema.String),
   validations: Schema.Array(ValidationView),

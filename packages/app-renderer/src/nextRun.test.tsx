@@ -5,6 +5,7 @@ import {
   BlockView,
   DocumentBlock,
   INVISIBLE_CHARACTER,
+  MAX_MARKS,
   ScriptFile,
   ShownView,
 } from "@runbooks/core/protocol"
@@ -22,7 +23,7 @@ const uninstall = installDom()
 afterAll(uninstall)
 const { FollowingContext } = await import("./following.ts")
 const { Markdown } = await import("./markdown.tsx")
-const { MAX_MARKS, ScriptText } = await import("./scriptText.tsx")
+const { ScriptText } = await import("./scriptText.tsx")
 const { act: inReact, cleanup, render, screen, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)

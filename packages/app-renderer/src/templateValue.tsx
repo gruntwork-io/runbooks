@@ -36,8 +36,14 @@
 import { Equal } from "effect"
 import { Link2, Pencil, RotateCcw, X } from "lucide-react"
 import { type ReactNode, useRef, useState } from "react"
-import type { FieldView, ValueLine, ValuePart } from "@runbooks/core/protocol"
+import {
+  type FieldView,
+  markedOneLine,
+  type ValueLine,
+  type ValuePart,
+} from "@runbooks/core/protocol"
 import { BlockLink } from "./blockLink.tsx"
+import { ScriptText } from "./scriptText.tsx"
 
 type FieldValue = NonNullable<FieldView["default"]>
 type Part = Extract<ValuePart, { readonly _tag: "Part" }>
@@ -115,14 +121,17 @@ function sourceOf(part: Part): {
   readonly entered: string
   readonly reset: string
 } {
-  if (part.key.startsWith("inputs."))
+  if (part.key.startsWith("inputs.")) {
+    const label = markedOneLine(part.label)
     return {
-      linked: `The value of ${part.label}.`,
-      entered: `Entered by hand in place of ${part.label}.`,
-      reset: `Use ${part.label} again`,
+      linked: `The value of ${label}.`,
+      entered: `Entered by hand in place of ${label}.`,
+      reset: `Use ${label} again`,
     }
+  }
   if (part.key.startsWith("outputs.")) {
-    const block = part.key.split(".")[1] ?? part.label
+    // Safe: a key that starts with "outputs." splits at that dot, so it has a second piece.
+    const block = part.key.split(".")[1]!
     return {
       linked: `The output of ${block}.`,
       entered: `Entered by hand in place of the output of ${block}.`,
@@ -183,12 +192,16 @@ function PartChip({
   const secret = part.sensitive
   const initial = value === undefined || secret ? "" : value
   const text = value === undefined ? part.label : value === "" ? "(empty)" : value
+  // As a name, a tooltip or a placeholder says the label: no mark can be drawn there.
+  const named = markedOneLine(part.label)
   const description = describe(part)
   const Icon = look === "entered" ? Pencil : Link2
   const content = (
     <>
       <Icon aria-hidden="true" className={`size-3 shrink-0 ${ICON_LOOK[look]}`} />
-      <span className={value === "" ? "min-w-0 italic" : "min-w-0"}>{text}</span>
+      <span className={value === "" ? "min-w-0 italic" : "min-w-0"}>
+        {value === undefined ? <ScriptText text={part.label} oneLine /> : text}
+      </span>
     </>
   )
   const chip = `${CHIP} ${CHIP_LOOK[look]}`
@@ -203,10 +216,10 @@ function PartChip({
         className={onPage.has(part.state.block) ? `${chip} ${PRESSED} hover:no-underline` : chip}
         title={
           onPage.has(part.state.block)
-            ? `${part.label}: ${description} Click to go to it.`
-            : `${part.label}: ${description} Its block is hidden.`
+            ? `${named}: ${description} Click to go to it.`
+            : `${named}: ${description} Its block is hidden.`
         }
-        label={`${part.label}: ${description}`}
+        label={`${named}: ${description}`}
       >
         {content}
       </BlockLink>
@@ -220,8 +233,8 @@ function PartChip({
           <button
             type="button"
             onClick={() => setDraft(initial)}
-            aria-label={`Enter a value in place of ${part.label}`}
-            title={`Enter a value in place of ${part.label}`}
+            aria-label={`Enter a value in place of ${named}`}
+            title={`Enter a value in place of ${named}`}
             className={ICON_BUTTON}
           >
             <Pencil aria-hidden="true" className="size-3" />
@@ -231,7 +244,7 @@ function PartChip({
     )
   if (disabled)
     return (
-      <span data-state={look} title={`${part.label}: ${description}`} className={chip}>
+      <span data-state={look} title={`${named}: ${description}`} className={chip}>
         {content}
       </span>
     )
@@ -254,9 +267,9 @@ function PartChip({
         <input
           type={secret ? "password" : "text"}
           data-state={look}
-          aria-label={`Value for ${part.label}`}
-          title={`${part.label}: ${description}`}
-          placeholder={secret ? "<redacted>" : part.label}
+          aria-label={`Value for ${named}`}
+          title={`${named}: ${description}`}
+          placeholder={secret ? "<redacted>" : named}
           value={draft ?? initial}
           // Only when it has just taken the chip's place.
           autoFocus={look !== "entered"}
@@ -282,8 +295,8 @@ function PartChip({
         <button
           type="button"
           data-state={look}
-          title={`${part.label}: ${description} Click to enter a value.`}
-          aria-label={`${part.label}: ${value === undefined ? description : text}`}
+          title={`${named}: ${description} Click to enter a value.`}
+          aria-label={`${named}: ${value === undefined ? description : text}`}
           aria-busy={part.state._tag === "Rendering" ? true : undefined}
           onClick={() => setDraft(initial)}
           className={`${chip} ${PRESSED}`}
@@ -295,7 +308,7 @@ function PartChip({
         <button
           type="button"
           onClick={onReset}
-          aria-label={`Reset ${part.label}`}
+          aria-label={`Reset ${named}`}
           title={sourceOf(part).reset}
           className={ICON_BUTTON}
         >
