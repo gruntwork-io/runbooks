@@ -12,10 +12,12 @@ afterAll(uninstall)
 const { act, cleanup, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { IssuesBar } = await import("./issues.tsx")
+const { Markdown } = await import("./markdown.tsx")
 
 afterEach(() => cleanup())
 
 const RUNBOOK = "/work/demo/runbook.mdx"
+const SESSION = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
 
 const span = (line: number) => ({
   start: { line, column: 1 },
@@ -118,6 +120,32 @@ describe("the issues bar", () => {
     await user.click(screen.getByRole("button", { name: "Next issue" }))
     expect(scrolled).toEqual(["warnings", "frame-first", "frame-second", "warnings"])
     expect(screen.getByRole("status").textContent).toContain("1 of 3")
+  })
+
+  it("goes to each misconfigured block's frame as the window draws it, by its errors", async () => {
+    const user = userEvent.setup()
+    scrolled = []
+    const shown = documentWith({
+      tree: {
+        type: "root",
+        children: [
+          { type: "block", index: 0, children: [] },
+          { type: "block", index: 1, children: [] },
+        ],
+      },
+      blocks: TWO_ERRORS,
+    })
+    render(
+      <>
+        <IssuesBar document={shown} runbook={RUNBOOK} />
+        <Markdown document={shown} runbook={RUNBOOK} session={SESSION} />
+      </>,
+    )
+    for (const element of window.document.querySelectorAll("section"))
+      Reflect.set(element, "scrollIntoView", () => scrolled.push(element.id))
+    await user.click(screen.getByRole("button", { name: "Show details" }))
+    await user.click(screen.getByRole("button", { name: "Next issue" }))
+    expect(scrolled).toEqual(["runbook-block-first", "runbook-block-second"])
   })
 
   it("copies each issue as the page shows it, an error with its block's tag", async () => {

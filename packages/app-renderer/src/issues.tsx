@@ -15,8 +15,14 @@ import type { DocumentView } from "@runbooks/core/protocol"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { place } from "./place.ts"
 
+/** The class of a misconfigured frame's list of errors (frame.tsx): a place the bar goes to. */
+export const BLOCK_ERRORS_CLASS = "block-errors"
+
+/** The class of the runbook's list of warnings (runbook.tsx): the other place the bar goes to. */
+export const WARNINGS_CLASS = "warnings"
+
 /** The places the page shows an issue: the warnings' list, and each misconfigured frame's errors. */
-const ISSUE_PLACES = ".warnings, .block-errors"
+const ISSUE_PLACES = `.${WARNINGS_CLASS}, .${BLOCK_ERRORS_CLASS}`
 
 /** How long Copied! shows, as today's. */
 const COPIED_FOR_MS = 2_000
@@ -106,7 +112,7 @@ export function IssuesBar({
     last.current = next
     const target = targetOf(next)
     target.scrollIntoView({ behavior: "smooth", block: "center" })
-    flash(target, next.matches(".block-errors"))
+    flash(target, next.classList.contains(BLOCK_ERRORS_CLASS))
     setWent({ position: index + 1, total: places.length, issues })
   }
 

@@ -160,6 +160,7 @@ import {
 } from "./following.ts"
 import { FormView } from "./formView.tsx"
 import { ICONS } from "./icons.ts"
+import { BLOCK_ERRORS_CLASS } from "./issues.tsx"
 import { LogView } from "./logs/logView.tsx"
 import { InlineMarkdown, linkTarget, Markdown } from "./markdown.tsx"
 import { filesOf, NextRunView } from "./nextRun.tsx"
@@ -530,7 +531,7 @@ export function BlockFrame({
           {view?.gone === undefined ? null : <GoneNotice gone={view.gone} />}
           {block._tag === "Misconfigured" ? (
             <>
-              <ul className="block-errors" aria-label="Configuration errors">
+              <ul className={BLOCK_ERRORS_CLASS} aria-label="Configuration errors">
                 {block.errors.map((error, index) => (
                   <li key={index}>{`${place(error.location, runbook)}: ${error.message}`}</li>
                 ))}
