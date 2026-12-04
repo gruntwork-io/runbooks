@@ -486,6 +486,18 @@ test("a registered repository shows in the panel, and the panel switches between
 const ADDED = "Added since you last reviewed it"
 const MODIFIED = "Modified since you last reviewed it"
 const HOLDS_CHANGES = "Holds files changed since you last reviewed them"
+
+/**
+ * A card's border colour, its header's, and the colour of what its header
+ * says of a change, when it says one.
+ */
+function borders(card: Locator): Promise<{ card: string; header: string; summary: string }> {
+  return card.evaluate((shown) => ({
+    card: getComputedStyle(shown).borderTopColor,
+    header: getComputedStyle(shown.querySelector("header") ?? shown).borderBottomColor,
+    summary: getComputedStyle(shown.querySelector(".files-card-summary") ?? shown).color,
+  }))
+}
 /** The header's count of files changed: not "unchanged", which static.txt's text is. */
 const CHANGED_COUNT = /^\d+ changed$/
 
@@ -501,9 +513,16 @@ test("generated files changed since the user reviewed them are marked until revi
   await expect(treeItem(page, "README.md")).toHaveAccessibleDescription(ADDED)
   await expect(treeItem(page, "config")).toHaveAccessibleDescription(HOLDS_CHANGES)
   await expect(generatedFile(page, "README.md")).toContainText("Added")
+  // As today's, an added file's card has a green border, the colour its
+  // "Added" is, not the grey its header's is.
+  const added = await borders(generatedFile(page, "README.md"))
+  expect(added.card).toBe(added.summary)
+  expect(added.card).not.toBe(added.header)
 
   await page.getByRole("button", { name: "Dismiss all" }).filter({ visible: true }).click()
   await expect(panelText(page, "3 changed")).toHaveCount(0)
+  const reviewed = await borders(generatedFile(page, "README.md"))
+  expect(reviewed.card).toBe(reviewed.header)
   await expect(treeItem(page, "README.md")).toHaveAccessibleDescription("")
   await expect(treeItem(page, "config")).toHaveAccessibleDescription("")
 
