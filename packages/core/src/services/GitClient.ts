@@ -1,5 +1,5 @@
 import { Context, Effect, type Scope } from "effect"
-import type { GitError, OutputTooLarge, SpawnError } from "../errors/index.ts"
+import type { GitError, SpawnError } from "../errors/index.ts"
 import type { SpawnedProcess } from "./ProcessSpawner.ts"
 
 export interface CloneOptions {
@@ -177,11 +177,12 @@ export interface GitClientShape {
    */
   /**
    * The value git reads for `key` where Runbooks runs (`git config --get`),
-   * in no repository of its own; undefined when the key isn't set.
+   * in no repository of its own; undefined when the key isn't set. Fails
+   * with a GitError when git fails, and with a GitError Runbooks stopped
+   * (`stoppedByRunbooks`) past COLLECTED_OUTPUT_BOUNDS or
+   * CONFIG_READ_TIMEOUT_MS.
    */
-  readonly configValue: (
-    key: string,
-  ) => Effect.Effect<string | undefined, GitError | SpawnError | OutputTooLarge>
+  readonly configValue: (key: string) => Effect.Effect<string | undefined, GitError | SpawnError>
   /**
    * The environment for a git that runs in no checkout, from `inherited`:
    * gitSpawnEnv, with what `options` adds.
