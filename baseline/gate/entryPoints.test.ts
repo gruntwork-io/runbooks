@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from "bun:test"
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -197,6 +198,66 @@ describe("bun baseline/gate/toyBlock.ts count", () => {
         "The toy block in blocks/toy-wide/ adds 3 lines outside it; a block may add at most 2.",
         "The toy block in blocks/toy/ adds 2 lines outside it; a block may add at most 2.",
       ])
+    },
+    TEST_WITHIN,
+  )
+})
+
+describe("bun baseline/gate/toyBlock.ts run", () => {
+  const GATE = "baseline/gate/toyBlock.ts"
+  const REGISTRY = ["blocks/index.ts", "blocks/views.ts"]
+  const PATCHES = readdirSync(path.join(ROOT, "baseline/gate/toys")).map(
+    (name) => `baseline/gate/toys/${name}`,
+  )
+
+  /** `stream`'s text, read until `done` holds for it or the stream ends. */
+  async function readUntil(
+    stream: ReadableStream<Uint8Array>,
+    done: (text: string) => boolean,
+  ): Promise<string> {
+    const reader = stream.getReader()
+    const decoder = new TextDecoder()
+    let text = ""
+    while (!done(text)) {
+      const read = await reader.read()
+      if (read.done) break
+      text += decoder.decode(read.value, { stream: true })
+    }
+    reader.releaseLock()
+    return text
+  }
+
+  // The lint step, the second with the toys in, runs the copy's own `lint`
+  // script, which waits, so the signal comes while a step runs.
+  it(
+    "takes the toys out and exits 130 on SIGINT while a step runs",
+    async () => {
+      const root = treeFor(GATE, [...REGISTRY, ...PATCHES])
+      write(root, {
+        "package.json": JSON.stringify({ private: true, scripts: { lint: "sleep 10" } }),
+      })
+      const before = REGISTRY.map((file) => readFileSync(path.join(root, file), "utf8"))
+      const gate = Bun.spawn({
+        cmd: [process.execPath, path.join(root, GATE), "run", "--no-window"],
+        cwd: root,
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: RUN_WITHIN,
+      })
+      const out = await readUntil(gate.stdout, (text) => text.includes("\n== lint: "))
+      expect(out).toContain("\n== lint: ")
+      gate.kill("SIGINT")
+      await gate.exited
+      expect({
+        exit: gate.exitCode,
+        signal: gate.signalCode,
+        changed: REGISTRY.filter(
+          (file, at) => readFileSync(path.join(root, file), "utf8") !== before[at],
+        ),
+        left: PATCHES.map((patch) => `blocks/${path.basename(patch, ".patch")}/`).filter((folder) =>
+          existsSync(path.join(root, folder)),
+        ),
+      }).toEqual({ exit: 130, signal: null, changed: [], left: [] })
     },
     TEST_WITHIN,
   )
