@@ -238,6 +238,22 @@ test.describe("Admonition in the window", () => {
     await expect(noteOf(page, "fine")).toContainText("The runbook's other blocks still work.")
   })
 
+  test("misconfigured: a bar at the top says the runbook has issues, and goes from one to the next", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("misconfigured")] })
+    const errors = page.getByRole("list", { name: "Configuration errors" }).getByRole("listitem")
+    await expect(errors.first()).toBeVisible()
+    const count = await errors.count()
+    const issues = page.getByRole("status").filter({ hasText: "This runbook has issues:" })
+    await expect(issues).toContainText(`${count} errors`)
+    await issues.getByRole("button", { name: "Show details" }).click()
+    await expect(page.locator("#runbook-block-no_type")).toBeInViewport()
+    await issues.getByRole("button", { name: "Next issue" }).click()
+    await expect(issues).toContainText(`2 of ${count}`)
+    await expect(page.locator("#runbook-block-unknown_type")).toBeInViewport()
+  })
+
   test("values: a note's text and a task's title show the form's values, its starting ones until Submit, a sensitive one as <redacted>", async ({
     launch,
   }) => {

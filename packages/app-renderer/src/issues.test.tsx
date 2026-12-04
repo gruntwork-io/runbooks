@@ -1,0 +1,141 @@
+import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { Schema } from "effect"
+import { DocumentView } from "@runbooks/core/protocol"
+import { installDom } from "./testDom.ts"
+
+// The bar that says a runbook has issues, over a document as the engine
+// sends it, in a jsdom page (testDom.ts) that holds the places the
+// runbook's page shows them: a misconfigured frame's errors and the
+// warnings' list.
+const uninstall = installDom()
+afterAll(uninstall)
+const { act, cleanup, render, screen } = await import("@testing-library/react")
+const { userEvent } = await import("@testing-library/user-event")
+const { IssuesBar } = await import("./issues.tsx")
+
+afterEach(() => cleanup())
+
+const RUNBOOK = "/work/demo/runbook.mdx"
+
+const span = (line: number) => ({
+  start: { line, column: 1 },
+  end: { line, column: 20 },
+})
+
+const error = (line: number, message: string) => ({
+  _tag: "ConfigError",
+  code: "badProp",
+  message,
+  location: { file: RUNBOOK, span: span(line) },
+})
+
+/** A misconfigured block, `errors` its configuration errors. */
+const misconfigured = (index: number, id: string, errors: ReadonlyArray<unknown>) => ({
+  _tag: "Misconfigured",
+  index,
+  tag: "Command",
+  block: "Command",
+  class: "task",
+  id,
+  span: span(index + 3),
+  errors,
+})
+
+const warning = {
+  _tag: "ConfigWarning",
+  code: "unknownProp",
+  message: "<Command> has no `colour` prop, so it is ignored.",
+  location: { file: RUNBOOK, span: span(2) },
+}
+
+const documentWith = (fields: Record<string, unknown>) =>
+  Schema.decodeUnknownSync(DocumentView)({
+    hash: `sha256:${"0".repeat(64)}`,
+    tree: { type: "root", children: [] },
+    blocks: [],
+    warnings: [],
+    ...fields,
+  })
+
+/** Each element the bar's details link scrolled to, in turn. */
+let scrolled: Array<string> = []
+
+/**
+ * The bar over `fields`' document, beside the places the page shows its
+ * issues: the warnings' list, then each misconfigured frame's errors.
+ */
+const bar = (fields: Record<string, unknown>) => {
+  scrolled = []
+  const shown = documentWith(fields)
+  render(
+    <>
+      <IssuesBar document={shown} runbook={RUNBOOK} />
+      {shown.warnings.length === 0 ? null : <ul className="warnings" id="warnings" />}
+      {shown.blocks.map((block) => (
+        <section key={block.index} className="block" id={`frame-${block.id}`}>
+          <ul className="block-errors" />
+        </section>
+      ))}
+    </>,
+  )
+  for (const element of window.document.querySelectorAll(".warnings, .block"))
+    Reflect.set(element, "scrollIntoView", () => scrolled.push(element.id))
+}
+
+const TWO_ERRORS = [
+  misconfigured(0, "first", [error(3, "<Command> needs the `command` prop.")]),
+  misconfigured(1, "second", [error(4, "<Command> needs an `id`.")]),
+]
+
+describe("the issues bar", () => {
+  it("shows nothing for a runbook with no issues", () => {
+    bar({})
+    expect(screen.queryByText(/This runbook has issues/)).toBeNull()
+  })
+
+  it("says how many errors and warnings the runbook has, as today's", () => {
+    bar({ blocks: TWO_ERRORS, warnings: [warning] })
+    const shown = screen.getByRole("status")
+    expect(shown.textContent).toBe("This runbook has issues:2 errors1 warningCopyShow details")
+    expect(screen.getByRole("button", { name: "Copy" })).toBeDefined()
+  })
+
+  it("counts one of each in the singular, and a warning alone", () => {
+    bar({ warnings: [warning] })
+    expect(screen.getByRole("status").textContent).toBe(
+      "This runbook has issues:1 warningCopyShow details",
+    )
+  })
+
+  it("goes to each issue in page order on Show details, then Next issue, back to the first after the last", async () => {
+    const user = userEvent.setup()
+    bar({ blocks: TWO_ERRORS, warnings: [warning] })
+    await user.click(screen.getByRole("button", { name: "Show details" }))
+    expect(scrolled).toEqual(["warnings"])
+    expect(screen.getByRole("status").textContent).toContain("1 of 3")
+    await user.click(screen.getByRole("button", { name: "Next issue" }))
+    await user.click(screen.getByRole("button", { name: "Next issue" }))
+    await user.click(screen.getByRole("button", { name: "Next issue" }))
+    expect(scrolled).toEqual(["warnings", "frame-first", "frame-second", "warnings"])
+    expect(screen.getByRole("status").textContent).toContain("1 of 3")
+  })
+
+  it("copies each issue as the page shows it, an error with its block's tag", async () => {
+    const user = userEvent.setup()
+    const copied: Array<string> = []
+    Reflect.set(window.navigator, "clipboard", {
+      writeText: async (text: string) => void copied.push(text),
+    })
+    bar({ blocks: TWO_ERRORS, warnings: [warning] })
+    await user.click(screen.getByRole("button", { name: "Copy" }))
+    await act(() => Bun.sleep(0))
+    expect(copied).toEqual([
+      [
+        "[Command] Line 3: <Command> needs the `command` prop.",
+        "[Command] Line 4: <Command> needs an `id`.",
+        "Line 2: <Command> has no `colour` prop, so it is ignored.",
+      ].join("\n"),
+    ])
+    expect(screen.getByRole("button", { name: "Copied!" })).toBeDefined()
+  })
+})
