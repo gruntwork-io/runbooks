@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
 import { Effect, Schema } from "effect"
 import { useSyncExternalStore } from "react"
-import { type BlockView, type FieldView, ValueLine } from "@runbooks/core/protocol"
+import { type BlockView, FieldView, ValueLine } from "@runbooks/core/protocol"
 import type { FieldValue } from "./formView.tsx"
 import { installDom } from "./testDom.ts"
 
@@ -30,22 +30,38 @@ const described = (text: string): TreeNode => ({
   children: [{ type: "paragraph", children: [{ type: "text", value: text }] }],
 })
 
-const field = (
-  name: string,
-  type: FieldView["type"],
-  rest: Partial<Omit<FieldView, "name" | "type">> = {},
-): FieldView => ({
-  name,
-  type,
-  description: NO_DESCRIPTION,
-  required: false,
-  sensitive: false,
-  validations: [],
-  reviewed: false,
-  linkedDefault: false,
-  unresolved: [],
-  ...rest,
-})
+/** The view of a field whose type is `T`: the member of the union it is one of. */
+type ViewOf<T extends FieldView["type"]> = FieldView extends infer V
+  ? V extends { readonly type: infer U }
+    ? [T] extends [U]
+      ? V
+      : never
+    : never
+  : never
+
+/** What a view of a field of the type `T` has beside its name and type, each part optional. */
+type Rest<T extends FieldView["type"]> = Partial<Omit<ViewOf<T>, "name" | "type">>
+
+/**
+ * A view of the field `name`, of the type `type`, as the engine sends it:
+ * decoded, so a key its type lacks fails the test that writes it.
+ */
+const field = <T extends FieldView["type"]>(name: string, type: T, rest: Rest<T> = {}) =>
+  Schema.decodeUnknownSync(FieldView)(
+    {
+      name,
+      type,
+      description: NO_DESCRIPTION,
+      required: false,
+      sensitive: false,
+      validations: [],
+      reviewed: false,
+      linkedDefault: false,
+      unresolved: [],
+      ...rest,
+    },
+    { onExcessProperty: "error" },
+  )
 const shown = (value: FieldValue) => ({ _tag: "Shown" as const, value })
 
 /**
@@ -533,8 +549,11 @@ describe("FormView's lists and maps", () => {
     const user = userEvent.setup()
     const engine = lateEngine([
       field("AllowedRegions", "list", {
-        options: ["us-east-1", "eu-west-1", "ap-south-1"],
-        optionLabels: { "eu-west-1": "Ireland" },
+        items: {
+          _tag: "Choices",
+          options: ["us-east-1", "eu-west-1", "ap-south-1"],
+          optionLabels: { "eu-west-1": "Ireland" },
+        },
         value: shown(["eu-west-1"]),
       }),
     ])
@@ -613,7 +632,10 @@ describe("FormView's lists and maps", () => {
   it("opens the options from the keyboard, and chooses one with the arrow keys and Enter", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([
-      field("AllowedRegions", "list", { options: ["us-east-1", "eu-west-1"], value: shown([]) }),
+      field("AllowedRegions", "list", {
+        items: { _tag: "Choices", options: ["us-east-1", "eu-west-1"] },
+        value: shown([]),
+      }),
     ])
     engine.page()
     const picker = screen.getByRole("combobox", { name: "Allowed Regions" })
@@ -635,7 +657,7 @@ describe("FormView's lists and maps", () => {
     const user = userEvent.setup()
     const engine = lateEngine([
       field("Regions", "list", {
-        options: ["us-east-1", "eu-west-1"],
+        items: { _tag: "Choices", options: ["us-east-1", "eu-west-1"] },
         value: shown(["ap-south-1", "us-east-1"]),
       }),
     ])
@@ -744,7 +766,9 @@ describe("FormView's lists and maps", () => {
   it("enters a tuple's elements in position order, each as its type takes it", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([
-      field("Endpoint", "list", { schema: { "1": "int", "0": "string", "2": "bool" } }),
+      field("Endpoint", "list", {
+        items: { _tag: "Tuple", schema: { "1": "int", "0": "string", "2": "bool" } },
+      }),
     ])
     engine.page()
     const group = screen.getByRole("group", { name: "Endpoint" })
@@ -761,7 +785,9 @@ describe("FormView's lists and maps", () => {
   })
 
   it("shows in a tuple's int element the whole number it sends", async () => {
-    const engine = lateEngine([field("Endpoint", "list", { schema: { "0": "int" } })])
+    const engine = lateEngine([
+      field("Endpoint", "list", { items: { _tag: "Tuple", schema: { "0": "int" } } }),
+    ])
     engine.page()
     const port = screen.getByRole("spinbutton", { name: "Enter an integer" }) as HTMLInputElement
     fireEvent.change(port, { target: { value: "1.5" } })
@@ -774,12 +800,12 @@ describe("FormView's lists and maps", () => {
     const engine = lateEngine([
       field("Endpoint", "list", {
         readOnly: "locked",
-        schema: { "0": "string" },
+        items: { _tag: "Tuple", schema: { "0": "string" } },
         value: shown(["db"]),
       }),
       field("Regions", "list", {
         readOnly: "locked",
-        options: ["us-east-1", "eu-west-1"],
+        items: { _tag: "Choices", options: ["us-east-1", "eu-west-1"] },
         value: shown(["us-east-1"]),
       }),
     ])
@@ -911,11 +937,11 @@ describe("FormView's sections and resets", () => {
 
 describe("FormView's templates as today's chips", () => {
   /** A field that holds its linked default as written, as the engine sends it. */
-  const linked = (
+  const linked = <T extends FieldView["type"]>(
     name: string,
-    type: FieldView["type"],
+    type: T,
     written: FieldValue,
-    rest: Partial<Omit<FieldView, "name" | "type">> = {},
+    rest: Rest<T> = {},
   ) => field(name, type, { default: written, linkedDefault: true, value: shown(written), ...rest })
   const group = (name: string) => screen.getByRole("group", { name })
   /** A template's lines, as the engine sends them (`FieldView.parts`). */

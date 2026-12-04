@@ -36,7 +36,7 @@
  */
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from "@radix-ui/react-popover"
 import { CommandEmpty, CommandInput, CommandItem, CommandList, CommandRoot } from "cmdk"
-import { Effect, Equal, Exit } from "effect"
+import { Effect, Equal, Exit, Function } from "effect"
 import { ChevronDown, ChevronRight, ChevronsUpDown, RotateCcw, X } from "lucide-react"
 import { type ReactNode, useId, useState } from "react"
 import { flushSync } from "react-dom"
@@ -432,11 +432,23 @@ function FormSection({
   )
 }
 
-interface ControlProps {
+/** A field's view of one type. */
+type ViewOf<T extends FieldView["type"]> = Extract<FieldView, { readonly type: T }>
+
+/** A list's or map's `x-schema`: each element's or entry field's type, by name. */
+type ElementTypes = NonNullable<ViewOf<"map">["schema"]>
+
+/** Options as a field's view shows them: an enum's, or the ones a list's items are chosen from. */
+interface Shown {
+  readonly options?: ReadonlyArray<string>
+  readonly optionLabels?: Readonly<Record<string, string>>
+}
+
+interface ControlProps<Field extends FieldView = FieldView> {
   readonly id: string
   /** The id of the field's label, for a control that is a group. */
   readonly labelId: string
-  readonly field: FieldView
+  readonly field: Field
   readonly value: FieldValue | undefined
   readonly onChange: (value: FieldValue) => void
   /** Types `value` over the parts with `key` of the template the field holds, or links them again (`null`). */
@@ -657,24 +669,26 @@ function Control(props: ControlProps) {
         />
       )
     case "enum":
-      return <EnumControl {...props} />
-    case "list":
-      if ((field.options ?? []).length > 0) return <ChoicesControl {...props} />
-      return Object.keys(field.schema ?? {}).length > 0 ? (
-        <TupleControl {...props} />
+      return <EnumControl {...props} field={field} />
+    case "list": {
+      // Options still to come, or none, leave a list for typing its items.
+      const { items } = field
+      if (items?._tag === "Choices" && (items.options ?? []).length > 0)
+        return <ChoicesControl {...props} field={field} shown={items} />
+      return items?._tag === "Tuple" && Object.keys(items.schema).length > 0 ? (
+        <TupleControl {...props} field={field} schema={items.schema} />
       ) : (
         <ListControl {...props} />
       )
+    }
     case "map":
       return Object.keys(field.schema ?? {}).length > 0 ? (
-        <EntriesControl {...props} />
+        <EntriesControl {...props} field={field} />
       ) : (
         <MapControl {...props} />
       )
-    default: {
-      const unhandled: never = field.type
-      throw new Error(`The form has no control for the type ${String(unhandled)}.`)
-    }
+    default:
+      return Function.absurd<ReactNode>(field)
   }
 }
 
@@ -773,10 +787,8 @@ function SecretControl({ id, field, onChange }: ControlProps) {
           {field.type} yet.
         </p>
       )
-    default: {
-      const unhandled: never = field.type
-      throw new Error(`The form has no sensitive control for the type ${String(unhandled)}.`)
-    }
+    default:
+      return Function.absurd<ReactNode>(field)
   }
 }
 
@@ -785,7 +797,7 @@ function SecretControl({ id, field, onChange }: ControlProps) {
  * not among them, it says so in a disabled first option, so the box never
  * shows a choice the field doesn't hold.
  */
-function EnumControl({ id, field, value, onChange }: ControlProps) {
+function EnumControl({ id, field, value, onChange }: ControlProps<ViewOf<"enum">>) {
   const options = field.options ?? []
   const current = textOf(value)
   return (
@@ -827,9 +839,16 @@ function EnumControl({ id, field, value, onChange }: ControlProps) {
  * `<style>` element, which the CSP refuses. It is drawn at the end of the
  * page's body, outside the runbook's box, as the window's own.
  */
-function ChoicesControl({ id, labelId, field, value, onChange }: ControlProps) {
-  const options = field.options ?? []
-  const labelOf = (option: string) => field.optionLabels?.[option] ?? option
+function ChoicesControl({
+  id,
+  labelId,
+  field,
+  shown,
+  value,
+  onChange,
+}: ControlProps<ViewOf<"list">> & { readonly shown: Shown }) {
+  const options = shown.options ?? []
+  const labelOf = (option: string) => shown.optionLabels?.[option] ?? option
   const listed = (each: FieldValue): each is string =>
     typeof each === "string" && options.includes(each)
   const chosen = isList(value) ? value : []
@@ -1052,8 +1071,9 @@ function MapControl({ id, field, value, onChange }: ControlProps) {
 }
 
 /** The element types of a list's or map's `x-schema`, in the key order given. */
-const schemaOf = (field: FieldView): ReadonlyArray<readonly [string, FieldView["type"]]> =>
-  Object.entries(field.schema ?? {})
+const schemaOf = (
+  schema: ElementTypes | undefined,
+): ReadonlyArray<readonly [string, FieldView["type"]]> => Object.entries(schema ?? {})
 
 /**
  * A map with an `x-schema`: Add opens a new entry, its name (labelled as the
@@ -1061,9 +1081,9 @@ const schemaOf = (field: FieldView): ReadonlyArray<readonly [string, FieldView["
  * fields, which Save Entry adds. Each field's value is text, a true/false
  * one "false" until chosen, as today's form keeps them.
  */
-function EntriesControl({ id, labelId, field, value, onChange }: ControlProps) {
+function EntriesControl({ id, labelId, field, value, onChange }: ControlProps<ViewOf<"map">>) {
   const map = isEntries(value) ? value : {}
-  const schema = schemaOf(field)
+  const schema = schemaOf(field.schema)
   const [adding, setAdding] = useState<{
     readonly key: string
     readonly values: Readonly<Record<string, string>>
@@ -1163,8 +1183,15 @@ function EntriesControl({ id, labelId, field, value, onChange }: ControlProps) {
  * A list with an `x-schema`: a tuple, one box per element in position order,
  * the order an object's whole-number keys ("0", "1") always come in.
  */
-function TupleControl({ id, labelId, field, value, onChange }: ControlProps) {
-  const elements = schemaOf(field)
+function TupleControl({
+  id,
+  labelId,
+  field,
+  schema,
+  value,
+  onChange,
+}: ControlProps<ViewOf<"list">> & { readonly schema: ElementTypes }) {
+  const elements = schemaOf(schema)
   const items = elements.map(
     ([, type], index) =>
       (isList(value) ? value[index] : undefined) ?? (type === "bool" ? false : ""),
