@@ -240,6 +240,21 @@ describe("classifyCloneError (golang parity)", () => {
     expect(result.hint).toContain("authentication required for github.com/o/r")
   })
 
+  it("reads a host's plain 404, git's `repository '<url>' not found`, as the same AUTH signal", () => {
+    // git 2.54 against a host that answers 404 with no word of its own.
+    const result = classifyCloneError({
+      host: "git.example.com",
+      owner: "o",
+      repo: "r",
+      stderr: "remote: no\nfatal: repository 'https://git.example.com/o/r.git/' not found",
+      hadToken: false,
+    })
+    expect(result.kind).toBe("auth")
+    expect(result.hint).toBe(
+      "authentication required for git.example.com/o/r: provide an access token for git.example.com",
+    )
+  })
+
   it("classifies DNS / network errors", () => {
     const result = classifyCloneError({
       host: "github.com",
