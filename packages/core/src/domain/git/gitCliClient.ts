@@ -505,7 +505,12 @@ function isSparseCheckout(deps: Deps, repoPath: string) {
   )
 }
 
-/** What is at `at` itself, its last link not followed: a folder, another entry, or nothing that can be read. */
+/**
+ * What is at `at` itself, its last link not followed: a folder, another
+ * entry, or nothing. A path that can't be read (a folder on the way it may
+ * not search) is neither there nor missing, so it is a defect, which stops
+ * stageAll before it stages a guess.
+ */
 const entryAt = (files: FileSystemShape, at: string) =>
   files.isSymbolicLink(at).pipe(
     Effect.flatMap((link) =>
@@ -515,15 +520,16 @@ const entryAt = (files: FileSystemShape, at: string) =>
             stat.isDirectory ? ("folder" as const) : ("other" as const),
           ),
     ),
-    Effect.orElseSucceed(() => "none" as const),
+    Effect.catchTag("FileNotFoundError", () => Effect.succeed("none" as const)),
+    Effect.orDie,
   )
 
 /**
  * The repo-relative paths, of those given, that are on disk under `repoRoot`.
  * A directory found missing is remembered, so the many entries outside a
  * sparse checkout cost one look per missing directory, not one per file. A
- * path through a symlinked directory counts as missing, as it does for git,
- * and so does one that can't be read.
+ * path through a symlinked directory counts as missing, as it does for git;
+ * one that can't be read stops it (entryAt).
  */
 const pathsOnDisk = (files: FileSystemShape, repoRoot: string, paths: readonly string[]) =>
   Effect.gen(function* () {
