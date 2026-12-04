@@ -513,6 +513,28 @@ describe("runbooks mcp, a block's view data", () => {
     })
   }, 30_000)
 
+  it("refuses in set_inputs a folder name get_block gave with a mark, saying to pick that folder in the window, so no run takes it", async () => {
+    await withPicker(["prod\u202efdp.txt"], async (call, session) => {
+      const { viewData } = (await call("get_block", { session, block: "target" })).result
+      const folders: ReadonlyArray<string> = viewData.data.levels[0].folders
+      expect(folders).toContain("prod[U+202E]fdp.txt")
+      const set = await call("set_inputs", {
+        session,
+        block: "target",
+        values: { path: "prod[U+202E]fdp.txt" },
+      })
+      expect(set.result.errors).toEqual({
+        path: "Must not hold a mark such as [U+202E], which stands for a character no one sees in a folder's name: a name with one can't be typed. Pick that folder in the window.",
+      })
+      expect(set.result.rejected).toEqual({})
+      expect((await call("run_block", { session, block: "target" })).result).toEqual({
+        _tag: "Refused",
+        reason: { _tag: "NeedsInput", fields: ["path"] },
+      })
+      expect((await call("get_block", { session, block: "target" })).result.outputs).toEqual({})
+    })
+  }, 30_000)
+
   it("keeps get_session and read_events small beside a DirPicker of 900 folders with 200-character names, which get_block gives", async () => {
     const names = Array.from(
       { length: 900 },

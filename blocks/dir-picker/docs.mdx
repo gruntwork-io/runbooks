@@ -94,7 +94,7 @@ An [AI agent](/commands/mcp/) reads the folders the dropdowns list in `get_block
 
 When Runbooks keeps no listing, the block says why under its title, and `viewData` says so too, as [the MCP page](/commands/mcp/#tools) lists: such as `TooLarge`, or `SessionFull` when the runbook's other blocks hold all the data a session keeps.
 
-The dropdowns mark each character in a name that a reader doesn't see, such as one that reverses the text after it, by its code point, as `[U+202E]`, and so do a level's `message` and `get_block`'s names. So an agent can't pick a folder whose name holds one: the marked name, in a path, doesn't name that folder. Type such a path yourself, or rename the folder.
+The dropdowns mark each character in a name that a reader doesn't see, such as one that reverses the text after it, by its code point, as `[U+202E]`, and so do a level's `message` and `get_block`'s names. So an agent can't pick a folder whose name holds one: a path with a mark in it is refused, and the field's error says to pick that folder in the window, as a name with such a character can't be typed. Pick it in the dropdowns yourself, or rename the folder. A folder whose name holds text such as `[U+202E]` itself can't be picked either.
 
 ## What changed
 

@@ -10,6 +10,9 @@
  * - The path is relative, with no `..` part, by either separator, nor a
  *   part Windows reads as one: a typed path, or one an agent sets, that
  *   would leave the root is the field's error, and never reaches a reader.
+ * - A path that holds a mark, such as `[U+202E]`, is the field's error too:
+ *   an agent is given a name with a character no one sees marked, and such
+ *   a name can't be typed, so it is picked in the window.
  * - With `gitCloneId` it waits, as any reference does, for that block to
  *   make its repository.
  * - The root is checked when the runbook opens: `rootDir` stays inside the
@@ -39,19 +42,36 @@ import {
 import { type FormSpec, regexRule } from "@runbooks/blocks-core/form"
 import { joinedPath } from "@runbooks/core/domain/boilerplate/formSpec"
 import { RELATIVE_NO_UP_PATTERN, pathParts, staysInside } from "@runbooks/core/relative-path"
-import { markedInvisible, markedOneLine } from "@runbooks/core/document/invisible"
+import { MARK_PATTERN, markedInvisible, markedOneLine } from "@runbooks/core/document/invisible"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 
 /** The field the person fills, and that `PATH` carries. */
 const PATH_FIELD = "path"
 
-/** The field's rule, a path inside the folder, and what it says of one that isn't. Its pattern compiles. */
-const RELATIVE_PATH = Option.toArray(
-  regexRule(
-    RELATIVE_NO_UP_PATTERN,
-    "Must be a path inside the folder: not absolute (no leading / or \\, and no drive letter such as C:), and with no .. part",
+/**
+ * The field's rules, and what each says of a path it refuses (each pattern
+ * compiles):
+ *
+ * - a path inside the folder;
+ * - and one with no mark (`MARK_PATTERN`): an agent is given each folder
+ *   name with a character no one sees marked, such as `prod[U+202E]fdp.txt`,
+ *   so the name it sets back names no folder, and the real one can't be
+ *   typed. The window sets a picked name as it is, with no mark.
+ */
+const PATH_RULES = [
+  ...Option.toArray(
+    regexRule(
+      RELATIVE_NO_UP_PATTERN,
+      "Must be a path inside the folder: not absolute (no leading / or \\, and no drive letter such as C:), and with no .. part",
+    ),
   ),
-)
+  ...Option.toArray(
+    regexRule(
+      `^(?![\\s\\S]*${MARK_PATTERN})`,
+      "Must not hold a mark such as [U+202E], which stands for a character no one sees in a folder's name: a name with one can't be typed. Pick that folder in the window.",
+    ),
+  ),
+]
 
 /** Whether `written` names the runbook's folder itself, as `.` or `./` do. */
 const isRunbookFolder = (written: string): boolean =>
@@ -370,7 +390,7 @@ const formOf = (p: DirPickerProps): FormSpec => ({
       type: "string",
       description: `The folder, relative to ${rootOf(p)}, such as \`production/us-east-1\`.`,
       required: true,
-      validations: RELATIVE_PATH,
+      validations: PATH_RULES,
       sensitive: false,
       locked: false,
       hidden: false,

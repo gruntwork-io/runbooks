@@ -54,6 +54,14 @@ const markOf = (run: string, character: string): string => {
 }
 
 /**
+ * A mark `markedInvisible` or `markedOneLine` writes, `[U+202E]` or
+ * `[U+200B ×1,000]`, as a regular expression's source that compiles with no
+ * flags, as a form field's `regex` rule compiles one: so a value an agent
+ * copied, marks and all, from what it was given can be told by them.
+ */
+export const MARK_PATTERN = String.raw`\[U\+[0-9A-F]{4,6}(?: ×[0-9][0-9,]*)?\]`
+
+/**
  * `text` with each run of one invisible character (`INVISIBLE_CHARACTER`)
  * written as a mark that names its code point, as a window marks it in
  * what it draws (app-renderer's `ScriptText`): `[U+202E]`, or
