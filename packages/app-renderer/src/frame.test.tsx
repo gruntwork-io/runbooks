@@ -1727,18 +1727,86 @@ const STOP = {
     "text-destructive hover:text-destructive hover:bg-destructive-muted disabled:text-muted-foreground disabled:hover:bg-transparent",
 }
 
+/** Each button of a page's action rows: its words, whether it is off, and its look's classes. */
+const rowOf = (markup: string) => {
+  const box = globalThis.document.createElement("div")
+  box.innerHTML = markup
+  return Array.from(box.querySelectorAll(".block-actions button"), (b) => ({
+    label: b.textContent,
+    off: b.hasAttribute("disabled"),
+    icon: b.querySelector("svg")?.classList.contains("lucide-square") === true ? "square" : "",
+    look: b.className,
+  }))
+}
+
 describe("a task's default view", () => {
-  it("offers what the engine says the task takes now, and nothing while it is blocked", () => {
+  it("draws Run and a red Stop with a square for a task that runs a script, each off while it can't act, as today's", () => {
     const shown = (status: Record<string, unknown>, actions: string[]) =>
-      page(followingViews(view("setup", status, { actions })), placed({ id: "setup" }))
-    expect(shown({ _tag: "Idle" }, ["run"])).toContain(button("Run", OUTLINE))
-    const running = shown({ _tag: "Running" }, ["cancel", "reset"])
-    expect(running).toContain(button("Cancel", STOP))
-    expect(running).toContain(button("Reset", OUTLINE))
-    expect(running).not.toContain(">Run<")
-    expect(shown({ _tag: "Blocked", by: [{ _tag: "Untrusted" }] }, [])).not.toContain(
-      'class="block-actions"',
+      rowOf(
+        page(
+          followingViews(view("setup", status, { actions })),
+          placed({ id: "setup", effects: ["process"] }),
+        ),
+      ).map(({ label, off, icon }) => [label, off, icon])
+    expect(shown({ _tag: "Blocked", by: [{ _tag: "Untrusted" }] }, [])).toEqual([
+      ["Run", true, ""],
+      ["Stop", true, "square"],
+    ])
+    expect(shown({ _tag: "Idle" }, ["run"])).toEqual([
+      ["Run", false, ""],
+      ["Stop", true, "square"],
+    ])
+    expect(shown({ _tag: "Running" }, ["cancel", "reset"])).toEqual([
+      ["Run", true, ""],
+      ["Stop", false, "square"],
+      ["Reset", false, ""],
+    ])
+    const [run, stop] = rowOf(
+      page(
+        followingViews(view("setup", { _tag: "Running" }, { actions: ["cancel"] })),
+        placed({ id: "setup", effects: ["process"] }),
+      ),
     )
+    expect(run?.look).toBe(cn(buttonVariants(OUTLINE)))
+    expect(stop?.look).toBe(cn(buttonVariants(STOP), STOP.className))
+  })
+
+  it("draws a Stop for a task that runs no script only while its run can stop", () => {
+    const shown = (status: Record<string, unknown>, actions: string[]) =>
+      rowOf(page(followingViews(view("write", status, { actions })), placed({ id: "write" }))).map(
+        ({ label, off }) => [label, off],
+      )
+    expect(shown({ _tag: "Idle" }, ["run"])).toEqual([["Run", false]])
+    expect(shown({ _tag: "Running" }, ["cancel"])).toEqual([
+      ["Run", true],
+      ["Stop", false],
+    ])
+  })
+
+  it("draws a filled run button for a task with a form of its own, as today's Clone and Generate, and Cancel only while it runs", () => {
+    const clone = placed({ id: "clone", effects: ["process", "network"] })
+    const shown = (status: Record<string, unknown>, actions: string[]) =>
+      rowOf(
+        page(
+          followingViews(
+            view("clone", status, {
+              actions,
+              fields: [REGION],
+              labels: { run: "Clone", running: "Cloning" },
+            }),
+          ),
+          clone,
+        ),
+      )
+    const waiting = shown({ _tag: "Blocked", by: [{ _tag: "Untrusted" }] }, ["setValues"])
+    expect(waiting.map(({ label, off }) => [label, off])).toEqual([["Clone", true]])
+    expect(waiting[0]?.look).toBe(cn(buttonVariants({ variant: "default", size: "sm" })))
+    expect(
+      shown({ _tag: "Running" }, ["cancel", "setValues"]).map(({ label, off }) => [label, off]),
+    ).toEqual([
+      ["Clone", true],
+      ["Cancel", false],
+    ])
   })
 
   it("says a run in its block's own words, on its button and while it runs", () => {
@@ -1750,15 +1818,15 @@ describe("a task's default view", () => {
     expect(ready).toContain(button("Probe", OUTLINE))
     expect(ready).not.toContain(">Run<")
     const running = shown({ _tag: "Running" }, ["cancel", "reset"])
-    expect(running).toContain('<p class="block-status">Probing</p>')
-    expect(running).not.toContain(">Running<")
+    expect(running).toContain('<p class="block-status">Probing...</p>')
+    expect(running).not.toContain(">Running")
     // Its other actions keep the frame's words.
     expect(running).toContain(button("Cancel", STOP))
     expect(running).toContain(button("Reset", OUTLINE))
     // A block without its own words says Run and Running.
     expect(
       page(followingViews(view("setup", { _tag: "Running" })), placed({ id: "setup" })),
-    ).toContain('<p class="block-status">Running</p>')
+    ).toContain('<p class="block-status">Running...</p>')
   })
 
   it("says a run once one has ended in its block's word for another, done or failed, and its run word before", () => {
@@ -1822,7 +1890,8 @@ describe("a task's default view", () => {
       placed({ id: "config", class: "form" }),
     )
     expect(waiting).toContain('data-status="NeedsInput"')
-    expect(waiting).not.toContain('class="block-actions"')
+    // Submit stays, off until every field it needs has a value, as today's.
+    expect(rowOf(waiting).map(({ label, off }) => [label, off])).toEqual([["Submit", true]])
   })
 
   it("links a form's waiting chip to the frame of the block it waits for, which the page draws", () => {
