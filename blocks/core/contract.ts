@@ -847,6 +847,21 @@ interface RequiredGitCredential {
 type Refused<P, X> =
   RequiredNaming<P, X, "git-credential"> extends true ? RequiredGitCredential : {}
 
+/** Why `defineTask` refuses a key of a task's references that is none of its props. */
+interface NotAPropOfTheTask {
+  readonly "A task's references name its props by their names, and the block has no prop of this name.": never
+}
+
+/**
+ * `NotAPropOfTheTask` at each key of `X`, a task's references, that
+ * `References<P>` doesn't have. `defineTask` infers `X` from the literal,
+ * which so holds every key written, so the compiler's check of a literal's
+ * excess keys would find none: this one does.
+ */
+type NotPropsOfTheTask<P, X> = {
+  readonly [K in Exclude<keyof X, keyof References<P>>]: NotAPropOfTheTask
+}
+
 /**
  * What the engine resolves before a task runs. `N` names the task's
  * `paths`, `C` its question's choices (`TaskBlock.question`), and `G` what
@@ -1825,7 +1840,7 @@ export const defineTask = <
   const X extends References<P> = References<P>,
 >(
   block: TaskBlock<P, K, R, N, S, F, C, V, ReferencedBy<P, X>> & {
-    readonly references: X
+    readonly references: X & NotPropsOfTheTask<P, X>
   } & Refused<P, X>,
 ): NoInfer<TaskBlock<P, K, R, N, S, F, C, V, ReferencedBy<P, X>>> => block
 export const defineCredential = <P>(block: CredentialBlock<P>): CredentialBlock<P> => block

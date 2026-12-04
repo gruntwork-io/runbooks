@@ -466,6 +466,31 @@ describe("what the compiler rejects", () => {
     expectTypeOf<typeof urlReferences & { url: "run" }>().not.toExtend<Refs>()
   })
 
+  it("a task's reference under a name that is none of its props", () => {
+    const fetch = {
+      name: "Fetch",
+      since: "0.31.0",
+      class: "task",
+      props: UrlProps,
+      children: none,
+      runbookFiles: () => [],
+      provides: ["run"],
+      effects: ["network"],
+      outputs: () => ({}),
+      run: () => Stream.empty,
+      instruction: () => [],
+    } as const
+    defineTask({ ...fetch, references: urlReferences })
+    defineTask({
+      ...fetch,
+      references: {
+        ...urlReferences,
+        // @ts-expect-error The block has no prop of this name, so it names no block.
+        repo: "repository",
+      },
+    })
+  })
+
   it("a prop that names a block, left out of the block's references", () => {
     // Left out, the parser checks no id it names, makes no edge for it and
     // gives the run nothing for it.
