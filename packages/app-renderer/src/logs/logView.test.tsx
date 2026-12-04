@@ -266,9 +266,14 @@ describe("a task's log", () => {
     withLog(
       APPLY.slice(0, 2),
       async ({ write }) => {
-        await until(() => logBody().textContent === `${APPLY[0]}\n${APPLY[1]}\n`)
+        // The log's lines, under which it says Running... while the run goes on.
+        const linesText = () =>
+          [...logBody().querySelectorAll("[data-log-line]")]
+            .map((line) => line.textContent)
+            .join("")
+        await until(() => linesText() === `${APPLY[0]}\n${APPLY[1]}\n`)
         write(APPLY)
-        await until(() => logBody().textContent === APPLY.map((line) => `${line}\n`).join(""))
+        await until(() => linesText() === APPLY.map((line) => `${line}\n`).join(""))
         const line = logBody().querySelector('[data-log-line="3"]')
         expect(line?.firstChild?.textContent).toBe(APPLY[3])
       },
@@ -555,7 +560,7 @@ describe("a task's maximized log", () => {
     withLog(APPLY, async () => {
       const user = userEvent.setup()
       await user.click(button("Maximize logs"))
-      const dialog = screen.getByRole("dialog", { name: `Logs: ${BLOCK}` })
+      const dialog = screen.getByRole("dialog", { name: `Logs \u2013 ${BLOCK}` })
       expect(document.activeElement).toBe(logBody(dialog))
 
       expect(find("open")).toBe(true)
@@ -585,7 +590,7 @@ describe("a task's maximized log", () => {
       const user = userEvent.setup()
       const maximize = button("Maximize logs")
       await user.click(maximize)
-      const dialog = screen.getByRole("dialog", { name: `Logs: ${BLOCK}` })
+      const dialog = screen.getByRole("dialog", { name: `Logs \u2013 ${BLOCK}` })
       // Focus is in the dialog, or it has closed and focus is back on
       // Maximize logs: never on the page behind its backdrop.
       const held = () =>
@@ -622,8 +627,8 @@ describe("a task's maximized log", () => {
       const user = userEvent.setup()
       const maximize = button("Maximize logs")
       await user.click(maximize)
-      const dialog = screen.getByRole("dialog", { name: `Logs: ${BLOCK}` })
-      await user.click(within(dialog).getByRole("heading", { name: `Logs: ${BLOCK}` }))
+      const dialog = screen.getByRole("dialog", { name: `Logs \u2013 ${BLOCK}` })
+      await user.click(within(dialog).getByRole("heading", { name: `Logs \u2013 ${BLOCK}` }))
       expect(document.activeElement).toBe(dialog)
       await user.keyboard("{Shift>}{Tab}{/Shift}")
       await until(() =>
@@ -637,7 +642,7 @@ describe("a task's maximized log", () => {
     withLog(APPLY, async () => {
       const user = userEvent.setup()
       await user.click(button("Maximize logs"))
-      const dialog = screen.getByRole("dialog", { name: `Logs: ${BLOCK}` })
+      const dialog = screen.getByRole("dialog", { name: `Logs \u2013 ${BLOCK}` })
       await user.click(within(dialog).getByRole("button", { name: "Download Logs" }))
       const menu = screen.getByRole("menu")
       expect(dialog.contains(menu)).toBe(false)
@@ -664,7 +669,7 @@ describe("a task's maximized log", () => {
       document.body.append(other)
       try {
         act(() => input.focus())
-        await until(() => screen.queryByRole("dialog", { name: `Logs: ${BLOCK}` }) === null)
+        await until(() => screen.queryByRole("dialog", { name: `Logs \u2013 ${BLOCK}` }) === null)
         // Past Radix's focus on close, a timer after the dialog goes.
         await act(
           () =>
@@ -683,7 +688,7 @@ describe("a task's maximized log", () => {
       const user = userEvent.setup()
       const maximize = button("Maximize logs")
       await user.click(maximize)
-      const dialog = screen.getByRole("dialog", { name: `Logs: ${BLOCK}` })
+      const dialog = screen.getByRole("dialog", { name: `Logs \u2013 ${BLOCK}` })
       await user.click(logBody(dialog))
       expect(screen.getByRole("dialog")).toBe(dialog)
       await user.click(screen.getByTestId("maximized-log-backdrop"))

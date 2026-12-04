@@ -241,6 +241,12 @@ export function LogBody({
               {"\n"}
             </span>
           ))}
+          {/* As today's: under the last line while the run goes on. */}
+          {running ? (
+            <span className="log-running" {...FIND_IGNORE}>
+              Running...
+            </span>
+          ) : null}
         </pre>
         {edge.length === 0 ? null : (
           <div

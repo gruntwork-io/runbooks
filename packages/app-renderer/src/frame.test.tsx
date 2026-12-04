@@ -2062,7 +2062,12 @@ describe("a task's default view", () => {
       const host = document.createElement("div")
       host.innerHTML = markup
       const body = host.querySelector('pre[aria-label="Log output"]')
-      return { lines: body?.textContent, part: host.querySelector(".block-log-part")?.textContent }
+      // Its lines, without the Running... under them while the run goes on.
+      const lines = [...(body?.querySelectorAll("[data-log-line]") ?? [])]
+      return {
+        lines: lines.map((line) => line.textContent).join(""),
+        part: host.querySelector(".block-log-part")?.textContent,
+      }
     }
     expect(drawn(log(0, 2, ["one", "two"]))).toEqual({ lines: "one\ntwo\n", part: undefined })
     expect(drawn(log(300, 500, ["three hundred and one"]))).toEqual({
@@ -2127,7 +2132,7 @@ describe("a task's default view", () => {
     const frame = maximize.closest("section")
     expect(frame?.getAttribute("style")).toContain("clip-path")
     await userEvent.setup().click(maximize)
-    const dialog = screen.getByRole("dialog", { name: "Logs: setup" })
+    const dialog = screen.getByRole("dialog", { name: "Logs \u2013 setup" })
     const backdrop = screen.getByTestId("maximized-log-backdrop")
     expect(frame?.contains(backdrop)).toBe(false)
     expect(frame?.contains(dialog)).toBe(false)

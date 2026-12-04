@@ -576,6 +576,10 @@
   .block .block-logs .block-log {
     @apply rounded-none border-0 border-t;
   }
+  /* While the run goes on, under its last line, as today's (logs/logBody.tsx). */
+  .log-running {
+    @apply block animate-pulse font-mono text-xs text-gray-400;
+  }
   /* Long lines scroll unless the log wraps them (logs/logView.tsx), as today's. */
   .block .block-log.block-log-nowrap {
     @apply whitespace-pre;
