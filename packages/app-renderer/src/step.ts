@@ -14,8 +14,8 @@
  * A sign-in is Done only while it is signed in: the engine says one about
  * to expire has Failed (packages/core/src/credential/lifecycle.ts).
  *
- * The frame's step mark, Contents' count per page (`pages.tsx`) and the
- * title bar's count (`progress.tsx`) read these.
+ * Contents' count per page (`pages.tsx`) and the title bar's count
+ * (`progress.tsx`) read these.
  */
 import type { BlockView, DocumentBlock, ShownView } from "@runbooks/core/protocol"
 

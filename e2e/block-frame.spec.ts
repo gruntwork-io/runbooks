@@ -1,5 +1,5 @@
 /**
- * A block's frame as the window draws it from the engine: its step mark,
+ * A block's frame as the window draws it from the engine: its id badge,
  * its status as the engine has it, and what it waits for, each block it
  * waits for a link that scrolls to it. In instruction mode, set in the
  * settings file or turned on from the Header's Menu, a task's command to
