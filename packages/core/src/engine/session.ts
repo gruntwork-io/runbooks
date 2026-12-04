@@ -97,7 +97,6 @@ import {
   cosmeticPropsOf,
   markdownPropsOf,
   type Registry,
-  resolveNode,
   shownPropsOf,
   viewPropsSchema,
 } from "@runbooks/blocks-core/registry"
@@ -107,7 +106,13 @@ import type { CredentialState } from "../credential/lifecycle.ts"
 import type { CredentialEnv } from "../credential/provider.ts"
 import { ConfigError, ConfigWarning } from "../document/configError.ts"
 import type { SessionDatabaseError } from "../errors/index.ts"
-import type { BlockNode, ParseResult, RunbookDocument } from "../document/document.ts"
+import {
+  type BlockNode,
+  type ConfiguredNode,
+  type ParseResult,
+  type RunbookDocument,
+  withError,
+} from "../document/document.ts"
 import type { ContentHash } from "../document/contentHash.ts"
 import type { TreeNode } from "../document/tree.ts"
 import type { FileFact } from "../document/files.ts"
@@ -489,7 +494,8 @@ interface Wait {
 
 /** A task with no configuration errors: what running it needs. */
 interface Runnable {
-  readonly block: TaskOf<AnyBlock>
+  /** Its node: its task block, and its props. */
+  readonly node: ConfiguredNode<"task">
   readonly outputs: OutputDecls<string>
   /** It runs alone (`TaskBlock.exclusive`). */
   readonly exclusive: boolean
@@ -699,46 +705,43 @@ interface BlockRead {
  */
 const readBlocks = Effect.fnUntraced(function* (
   document: RunbookDocument,
-  registry: Registry,
   texts: ReadonlyMap<number, RunbookTexts>,
 ) {
   const read = yield* Effect.forEach(document.blocks, (node): Effect.Effect<BlockRead> => {
-    const block = node.errors.length > 0 ? undefined : resolveNode(registry, node)?.block
     const none: BlockRead = { node, form: Option.none(), props: Option.none() }
-    switch (block?.class) {
-      // The parser found errors in it: the block is Misconfigured, and nothing more is read.
-      case undefined:
-        return Effect.succeed(none)
+    // The parser found errors in it: the block is Misconfigured, and nothing more is read.
+    if (node._tag === "Misconfigured") return Effect.succeed(none)
+    const { props } = node
+    switch (node.class) {
       // Its props may hold a sign-in field's default, which the engine shows
       // only once the block's provider says the field is not secret.
       case "credential":
-        return Effect.succeed(withShownProps(document, none, block))
+        return Effect.succeed(withShownProps(document, none))
       case "form":
         return Effect.map(
-          readForm(document, node, block.fields(node.props, texts.get(node.index) ?? NO_FILES)),
+          readForm(document, node, node.block.fields(props, texts.get(node.index) ?? NO_FILES)),
           (formRead) =>
             withShownProps(
               document,
-              withOutputFields(document, formRead, block.outputs(node.props)),
-              block,
+              withOutputFields(document, formRead, node.block.outputs(props)),
             ),
         )
       case "task":
         return Effect.map(
-          block.fields === undefined
-            ? Effect.succeed(readProps(document, node, block))
+          node.block.fields === undefined
+            ? Effect.succeed(readProps(document, node))
             : Effect.map(
                 readForm(
                   document,
                   node,
-                  block.fields(node.props, texts.get(node.index) ?? NO_FILES),
+                  node.block.fields(props, texts.get(node.index) ?? NO_FILES),
                 ),
-                (formRead) => withShownProps(document, formRead, block),
+                (formRead) => withShownProps(document, formRead),
               ),
-          (taskRead) => withNextRunShown(document, taskRead, block, texts.get(node.index)),
+          (taskRead) => withNextRunShown(document, taskRead, node, texts.get(node.index)),
         )
       case "display":
-        return Effect.succeed(readProps(document, node, block))
+        return Effect.succeed(readProps(document, node))
     }
   })
   return {
@@ -822,8 +825,8 @@ const sentProps = (block: AnyBlock, props: unknown) =>
     Schema.decodeUnknownResult(Schema.Json)(encoded),
   )
 
-function readProps(document: RunbookDocument, node: BlockNode, block: AnyBlock): BlockRead {
-  return Result.match(sentProps(block, node.props), {
+function readProps(document: RunbookDocument, node: ConfiguredNode): BlockRead {
+  return Result.match(sentProps(node.block, node.props), {
     onSuccess: (props) => ({ node, form: Option.none(), props: Option.some(props) }),
     onFailure: (error) => ({
       node: withError(
@@ -846,10 +849,11 @@ function readProps(document: RunbookDocument, node: BlockNode, block: AnyBlock):
  * props is sent. A read that failed, or a block that writes none of the
  * props it shows, is as it was.
  */
-function withShownProps(document: RunbookDocument, read: BlockRead, block: AnyBlock): BlockRead {
-  const shown = shownPropsOf(block)
-  if (shown.length === 0 || read.node.errors.length > 0) return read
-  const sent = readProps(document, read.node, block)
+function withShownProps(document: RunbookDocument, read: BlockRead): BlockRead {
+  if (read.node._tag === "Misconfigured") return read
+  const shown = shownPropsOf(read.node.block)
+  if (shown.length === 0) return read
+  const sent = readProps(document, read.node)
   if (Option.isNone(sent.props)) return sent
   const picked = pickedProps(sent.props.value, shown)
   return Object.keys(picked).length === 0 ? read : { ...read, props: Option.some(picked) }
@@ -866,11 +870,6 @@ const propsIn = (props: Schema.Json): EncodedProps =>
 /** The props of `props`, an encoded block's, that `names` names, as they are. */
 const pickedProps = (props: Schema.Json, names: ReadonlyArray<string>): EncodedProps =>
   Object.fromEntries(Object.entries(propsIn(props)).filter(([name]) => names.includes(name)))
-
-const withError = (node: BlockNode, error: ConfigError): BlockNode => ({
-  ...node,
-  errors: [...node.errors, error],
-})
 
 /** A configuration error the engine found in a block when the session opened. */
 const openError = (
@@ -900,20 +899,9 @@ const openError = (
     ...(suggestion === undefined ? {} : { suggestion }),
   })
 
-/** The registry block a node's tag resolves to. */
-function blockOf(node: BlockNode, registry: Registry): AnyBlock {
-  const block: AnyBlock | undefined = resolveNode(registry, node)?.block
-  // The parser resolved this tag against the same registry, so it resolves here.
-  if (block === undefined) throw new Error(`<${node.tag}> does not resolve to a block`)
-  return block
-}
-
-/**
- * Whether `node`, which has no configuration errors, is a progress step:
- * `block` is its registry block. A task's own form is not: its task is.
- */
-function isStep(node: BlockNode, block: AnyBlock): boolean {
-  switch (block.class) {
+/** Whether `node` is a progress step. A task's own form is not: its task is. */
+function isStep(node: ConfiguredNode): boolean {
+  switch (node.class) {
     case "display":
       return false
     case "credential":
@@ -932,50 +920,48 @@ interface HeldScriptFile {
 }
 
 /**
- * Each file `node`'s block runs as a script (a `File` its `scripts`
+ * Each file `node`'s task runs as a script (a `File` its `scripts`
  * gives), in its order, with its text as the session read it (`files`).
- * None for a misconfigured block, which never runs, or a block with none.
- * An inline script is in the block's props, so it is not one. The parser
- * reads each as one of the block's files, so the session holds its text
- * once the block is not misconfigured; one it does not hold is left out of
- * the document and of `GetScriptFiles` alike.
+ * None for a task that declares no scripts. An inline script is in the
+ * block's props, so it is not one. The parser reads each as one of the
+ * block's files, so the session holds the text of each a configured task
+ * names; one it does not hold is left out of the document and of
+ * `GetScriptFiles` alike.
  */
 function heldScriptFiles(
-  node: BlockNode,
-  block: AnyBlock,
+  node: ConfiguredNode<"task">,
   files: RunbookTexts,
 ): ReadonlyArray<HeldScriptFile> {
-  if (node.errors.length > 0 || block.class !== "task" || block.scripts === undefined) return []
-  return block.scripts(node.props).flatMap((source): ReadonlyArray<HeldScriptFile> => {
+  if (node.block.scripts === undefined) return []
+  return node.block.scripts(node.props).flatMap((source): ReadonlyArray<HeldScriptFile> => {
     if (source._tag !== "File") return []
     const text = files.get(source.path)
     return text === undefined ? [] : [{ path: source.path, text }]
   })
 }
 
-/** What `text`, one of `node`'s scripts, is written in, as its block says (`scriptLanguage`): `text` when it says nothing. */
-function scriptLanguageOf(node: BlockNode, block: AnyBlock, text: string): string {
-  return (block.class === "task" ? block.scriptLanguage?.(node.props, text) : undefined) ?? "text"
+/** What `text`, one of `node`'s scripts, is written in, as its task says (`scriptLanguage`): `text` when it says nothing. */
+function scriptLanguageOf(node: ConfiguredNode<"task">, text: string): string {
+  return node.block.scriptLanguage?.(node.props, text) ?? "text"
 }
 
 /**
- * Each script `node`'s block runs (`TaskBlock.scripts`), in its order, as
+ * Each script `node`'s task runs (`TaskBlock.scripts`), in its order, as
  * a next run shows it (`nextRunScript`): an inline one from its prop, a
  * file's from its text as the session read it (`files`). A file whose text
  * the session does not hold is left out, as `heldScriptFiles` leaves it.
  * None for a block that declares no scripts.
  */
 function nextRunScriptsOf(
-  node: BlockNode,
-  block: AnyBlock,
+  node: ConfiguredNode<"task">,
   files: RunbookTexts,
 ): ReadonlyArray<NextRunScript> {
-  if (block.class !== "task" || block.scripts === undefined) return []
+  if (node.block.scripts === undefined) return []
   const props: Readonly<Record<string, unknown>> = propsRecord(node.props)
-  return block.scripts(node.props).flatMap((source): ReadonlyArray<NextRunScript> => {
+  return node.block.scripts(node.props).flatMap((source): ReadonlyArray<NextRunScript> => {
     const text = source._tag === "File" ? files.get(source.path) : props[source.prop]
     return typeof text === "string"
-      ? [nextRunScript(source, text, scriptLanguageOf(node, block, text))]
+      ? [nextRunScript(source, text, scriptLanguageOf(node, text))]
       : []
   })
 }
@@ -988,17 +974,17 @@ const propsRecord = (props: unknown): Readonly<Record<string, unknown>> =>
  * A task's read, refused when what a window shows before its run
  * (`NextRun`) could not hold its scripts and its `env` (`nextRunProblems`):
  * one configuration error for each reason, at its `env` prop where that is
- * the cause. A read that failed already, or a block that declares no
- * scripts, is as it was.
+ * the cause. `task` is the task's node as the parser made it. A read that
+ * failed already, or a task that declares no scripts, is as it was.
  */
 function withNextRunShown(
   document: RunbookDocument,
   read: BlockRead,
-  block: AnyBlock,
+  task: ConfiguredNode<"task">,
   files: RunbookTexts | undefined,
 ): BlockRead {
-  if (read.node.errors.length > 0) return read
-  const scripts = nextRunScriptsOf(read.node, block, files ?? NO_FILES)
+  if (read.node._tag === "Misconfigured") return read
+  const scripts = nextRunScriptsOf(task, files ?? NO_FILES)
   if (scripts.length === 0) return read
   const problems = nextRunProblems(scripts, read.node.shared.env ?? {})
   if (problems.length === 0) return read
@@ -1084,7 +1070,6 @@ function documentViewOf(
   document: RunbookDocument,
   props: ReadonlyMap<number, Schema.Json>,
   texts: ReadonlyMap<number, RunbookTexts>,
-  registry: Registry,
 ): DocumentView {
   const { frontMatter } = document
   // The blocks written at the top of the runbook: where a page is.
@@ -1099,13 +1084,13 @@ function documentViewOf(
     tree: document.tree,
     blocks: document.blocks.map((node): DocumentBlock => {
       const { title, description, autoCollapse } = node.shared
-      const block = blockOf(node, registry)
+      const { block } = node
       const noun =
         block.class === "display" && topLevel.has(node.index) ? block.page?.noun : undefined
       const placed = {
         index: node.index,
         tag: node.tag,
-        block: node.block,
+        block: block.name,
         class: node.class,
         ...(node.id === undefined ? {} : { id: node.id }),
         span: node.span,
@@ -1114,15 +1099,16 @@ function documentViewOf(
         ...(autoCollapse === undefined ? {} : { autoCollapse }),
         ...(noun === undefined ? {} : { page: { noun } }),
       }
-      const [first, ...rest] = node.errors
-      if (first !== undefined) return { _tag: "Misconfigured", ...placed, errors: [first, ...rest] }
+      if (node._tag === "Misconfigured")
+        return { _tag: "Misconfigured", ...placed, errors: node.errors }
       const sent = props.get(node.index)
-      const scriptFiles = heldScriptFiles(node, block, texts.get(node.index) ?? NO_FILES)
+      const scriptFiles =
+        node.class === "task" ? heldScriptFiles(node, texts.get(node.index) ?? NO_FILES) : []
       const markdown = markdownOf(block, sent, node.props, markdownTree)
       return {
         _tag: "Configured",
         ...placed,
-        step: isStep(node, block),
+        step: isStep(node),
         ...(node.nestedIn === undefined ? {} : { nestedIn: node.nestedIn }),
         effects: block.effects,
         ...(block.class === "task" && block.finishesSession === true
@@ -1162,13 +1148,13 @@ function inputsReadBy(node: BlockNode, indices: ReadonlyMap<BlockId, number>): S
   })
 }
 
-function slotsOf(document: RunbookDocument, registry: Registry): ReadonlyArray<Slot> {
+function slotsOf(document: RunbookDocument): ReadonlyArray<Slot> {
   const ids = new Map<number, BlockId>()
   for (const node of document.blocks) if (node.id !== undefined) ids.set(node.index, node.id)
   const indices = blockIndicesOf(document)
   return document.blocks.flatMap((node) => {
     if (node.id === undefined) return []
-    const walked = walkedBy(node, registry)
+    const walked = walkedBy(node)
     const waits: Wait[] = []
     for (const edge of document.edges) {
       const target = ids.get(edge.to)
@@ -1207,8 +1193,8 @@ function slotsOf(document: RunbookDocument, registry: Registry): ReadonlyArray<S
         waits,
         reads,
         readsOutputs,
-        runnable: runnableOf(node, registry),
-        formOutputs: formOutputsOf(node, registry),
+        runnable: runnableOf(node),
+        formOutputs: formOutputsOf(node),
       },
     ]
   })
@@ -1221,60 +1207,41 @@ function slotsOf(document: RunbookDocument, registry: Registry): ReadonlyArray<S
  * block, or one with configuration errors. Sources name blocks by id, as
  * written: the props are not filled for them.
  */
-function walkedBy(node: BlockNode, registry: Registry): ReadonlySet<BlockId> {
-  if (node.class !== "credential" || node.errors.length > 0) return new Set()
-  const block: AnyBlock | undefined = resolveNode(registry, node)?.block
-  // The parser resolved this tag against the same registry, so it resolves here.
-  if (block?.class !== "credential")
-    throw new Error(`<${node.tag}> does not resolve to a credential block`)
+function walkedBy(node: BlockNode): ReadonlySet<BlockId> {
+  if (node._tag === "Misconfigured" || node.class !== "credential") return new Set()
   return new Set(
-    block
+    node.block
       .request(node.props)
       .detect.flatMap((source) => (source.kind === "outputs" ? [source.from] : [])),
   )
 }
 
+/** A credential block with no configuration errors, and its node, whose props the session fills. */
+interface ConfiguredCredential extends CredentialSlot {
+  readonly node: ConfiguredNode<"credential">
+}
+
 /** The credential blocks with no configuration errors. */
-function credentialSlotsOf(
-  slots: ReadonlyArray<Slot>,
-  registry: Registry,
-): ReadonlyArray<CredentialSlot> {
-  return slots.flatMap(({ node, index, id }) => {
-    if (node.class !== "credential" || node.errors.length > 0) return []
-    const block: AnyBlock | undefined = resolveNode(registry, node)?.block
-    // The parser resolved this tag against the same registry, so it resolves here.
-    if (block?.class !== "credential")
-      throw new Error(`<${node.tag}> does not resolve to a credential block`)
-    const credential: CredentialSlot["block"] = block
-    return [
-      {
-        index,
-        id,
-        block: credential,
-        outputs: credential.outputs(node.props),
-      },
-    ]
-  })
+function credentialSlotsOf(slots: ReadonlyArray<Slot>): ReadonlyArray<ConfiguredCredential> {
+  return slots.flatMap(({ node, index, id }) =>
+    node._tag === "Misconfigured" || node.class !== "credential"
+      ? []
+      : [{ index, id, node, block: node.block, outputs: node.block.outputs(node.props) }],
+  )
 }
 
-function formOutputsOf(node: BlockNode, registry: Registry): FormOutputDecls {
-  if (node.class !== "form" || node.errors.length > 0) return {}
-  const block: AnyBlock | undefined = resolveNode(registry, node)?.block
-  // The parser resolved this tag against the same registry, so it resolves here.
-  if (block?.class !== "form") throw new Error(`<${node.tag}> does not resolve to a form block`)
-  return block.outputs(node.props)
+function formOutputsOf(node: BlockNode): FormOutputDecls {
+  return node._tag === "Configured" && node.class === "form" ? node.block.outputs(node.props) : {}
 }
 
-function runnableOf(node: BlockNode, registry: Registry): Option.Option<Runnable> {
-  if (node.class !== "task" || node.errors.length > 0) return Option.none()
-  const block: AnyBlock | undefined = resolveNode(registry, node)?.block
-  // The parser resolved this tag against the same registry, so it resolves here.
-  if (block?.class !== "task") throw new Error(`<${node.tag}> does not resolve to a task block`)
+function runnableOf(node: BlockNode): Option.Option<Runnable> {
+  if (node._tag === "Misconfigured" || node.class !== "task") return Option.none()
+  const { block, props } = node
   return Option.some({
-    block,
-    outputs: block.outputs(node.props),
-    exclusive: block.exclusive?.(node.props) ?? false,
-    staysDone: block.staysDone?.(node.props) ?? false,
+    node,
+    outputs: block.outputs(props),
+    exclusive: block.exclusive?.(props) ?? false,
+    staysDone: block.staysDone?.(props) ?? false,
     runsCommands: block.effects.includes("process"),
   })
 }
@@ -1377,7 +1344,7 @@ function keptFindings(
  */
 function restoredFindings(slot: Slot, saved: Schema.Json | undefined): Schema.Json | undefined {
   if (saved === undefined || Option.isNone(slot.runnable)) return undefined
-  const { block } = slot.runnable.value
+  const { block } = slot.runnable.value.node
   if (block.findings === undefined) return undefined
   return Option.match(Schema.decodeUnknownOption(block.findings)(saved), {
     onNone: () => undefined,
@@ -1558,9 +1525,9 @@ export type RunbookReload = ReloadResult | Exclude<ReloadHeld, { readonly _tag: 
  * block with errors, or whose props do not encode as a JSON object: a
  * reload never keeps it.
  */
-function keepKeyOf(node: BlockNode, registry: Registry): string | undefined {
-  if (node.errors.length > 0) return undefined
-  const block = blockOf(node, registry)
+function keepKeyOf(node: BlockNode): string | undefined {
+  if (node._tag === "Misconfigured") return undefined
+  const { block } = node
   const cosmetic = new Set(cosmeticPropsOf(block))
   const shared = Object.entries(node.shared)
     .filter(([prop]) => !SHOWN_SHARED_PROPS.has(prop))
@@ -1570,7 +1537,7 @@ function keepKeyOf(node: BlockNode, registry: Registry): string | undefined {
   )
   if (Result.isFailure(encoded)) return undefined
   const own = Object.entries(encoded.success).filter(([prop]) => !cosmetic.has(prop))
-  return JSON.stringify([node.block, own, shared])
+  return JSON.stringify([block.name, own, shared])
 }
 
 // ---------------------------------------------------------------------------
@@ -1913,7 +1880,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const resume = Option.getOrUndefined(options.resume)
   const previousFinished = Option.getOrUndefined(options.previousFinished)
   const tally = yield* SessionWork
-  const opening = yield* readBlocks(options.runbook.document, registry, options.runbook.texts)
+  const opening = yield* readBlocks(options.runbook.document, options.runbook.texts)
   // What the session holds of its runbook: what it opened, until it reloads (`reload`).
   let document = opening.document
   let texts = options.runbook.texts
@@ -1968,13 +1935,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   let finished: Finished | undefined
   /** Whether `SessionFinished` is logged: it comes once, in the step `finished` is set in. */
   let finishedLogged = false
-  let documentView = documentViewOf(document, opening.props, texts, registry)
-  let slots = slotsOf(document, registry)
+  let documentView = documentViewOf(document, opening.props, texts)
+  let slots = slotsOf(document)
   /** The place of the block each id names, as `slots` has them. */
   let blockIndices = blockIndicesOf(document)
   /** For each block written inside blocks with a show condition, their places (`hiddenAt`). */
   let enclosing = enclosingConditions(document)
-  const credentialSlots = credentialSlotsOf(slots, registry)
+  const credentialSlots = credentialSlotsOf(slots)
   let credentialSlotAt = new Map(credentialSlots.map((slot) => [slot.index, slot]))
   const scope = yield* Scope.make()
   /**
@@ -2241,7 +2208,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       forms.set(slot.index, restoreValues(form, values))
     const saved = resume?.runs.get(slot.id)
     if (saved === undefined) continue
-    if (slot.node.class === "form" && slot.node.errors.length === 0)
+    if (slot.node._tag === "Configured" && slot.node.class === "form")
       switch (saved._tag) {
         case "Submitted":
           submits.set(slot.index, "submitted")
@@ -2260,7 +2227,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     if (run !== undefined) runs.set(slot.index, run)
     if (
       run?.state._tag === "Done" &&
-      Option.exists(slot.runnable, ({ block }) => block.checkResumed !== undefined)
+      Option.exists(slot.runnable, ({ node }) => node.block.checkResumed !== undefined)
     )
       unchecked.push(run)
   }
@@ -2300,7 +2267,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * hold: each save deletes them, until the database has.
    */
   const removedSaved = new Set<BlockId>()
-  let fileHashes = fileHashesOf(document, registry)
+  let fileHashes = fileHashesOf(document)
 
   /**
    * What saving a credential block in `state` does: a Ready login is saved
@@ -2959,8 +2926,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   }
 
   /**
-   * The props `node`'s view gets, as its block (`block`) sends them
-   * (`written`, `DocumentBlock.props`), and those it shows (`showing`): a
+   * The props `node`'s view gets, as its block sends them (`written`,
+   * `DocumentBlock.props`), and those it shows (`showing`): a
    * display block's every one but those it keeps as written
    * (`DisplayBlock.asWritten`); another block's shown props (`ShownProps`),
    * only once one reads a value, as until then `written` is what it shows.
@@ -2969,39 +2936,42 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const showingOf = (
     node: BlockNode,
   ):
-    | { readonly block: AnyBlock; readonly written: Schema.Json; readonly showing: EncodedProps }
+    | {
+        readonly node: ConfiguredNode
+        readonly written: Schema.Json
+        readonly showing: EncodedProps
+      }
     | undefined => {
+    if (node._tag === "Misconfigured") return undefined
     const sent = documentView.blocks[node.index]
     if (sent?._tag !== "Configured" || sent.props === undefined) return undefined
-    const block = blockOf(node, registry)
+    const { block } = node
     const names = shownPropsOf(block)
     if (block.class === "display") {
       const asWritten: ReadonlyArray<string> = block.asWritten ?? []
       const showing = Object.fromEntries(
         Object.entries(propsIn(sent.props)).filter(([name]) => !asWritten.includes(name)),
       )
-      return { block, written: sent.props, showing }
+      return { node, written: sent.props, showing }
     }
     const showing = pickedProps(sent.props, names)
-    return jsonHoldsReference(showing) ? { block, written: sent.props, showing } : undefined
+    return jsonHoldsReference(showing) ? { node, written: sent.props, showing } : undefined
   }
 
   /**
-   * The props `node` sends filled (`showingOf`), or why they cannot be. A
+   * The props a block sends filled (`showingOf`), or why they cannot be. A
    * display block's are checked with its own schema, those it keeps as
    * written among them, unfilled. Another block's shown props are checked
    * with their fields alone (`viewPropsSchema`), since its view gets only
    * those, and its other props stay as written.
    */
   const filledProps = (
-    node: BlockNode,
-    { block, written, showing }: NonNullable<ReturnType<typeof showingOf>>,
+    { node: { block, props }, written, showing }: NonNullable<ReturnType<typeof showingOf>>,
     sources: FillSources,
   ): Result.Result<Schema.Json, unknown> => {
     if (block.class === "display")
-      return Result.flatMap(
-        fillProps(block.props, node.props, sources, block.asWritten),
-        ({ value }) => sentProps(block, value),
+      return Result.flatMap(fillProps(block.props, props, sources, block.asWritten), ({ value }) =>
+        sentProps(block, value),
       )
     const schema = viewPropsSchema(block)
     // registryProblems names a block that shows props from a schema that is no struct.
@@ -3046,7 +3016,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           }
     const sources = fillSourcesOf(node)
     // Props their schema refuses filled show as written, their trees too.
-    const filled = shows === undefined ? undefined : filledProps(node, shows, sources)
+    const filled = shows === undefined ? undefined : filledProps(shows, sources)
     const shownProps =
       shows === undefined || filled === undefined
         ? undefined
@@ -3055,9 +3025,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       shows === undefined || filled === undefined
         ? undefined
         : markdownOf(
-            shows.block,
+            shows.node.block,
             shows.written,
-            node.props,
+            shows.node.props,
             Result.isSuccess(filled) ? (text) => fillMarkdown(text, sources).value : markdownTree,
           )
     return {
@@ -3078,7 +3048,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     conditionOf(node) !== undefined || enclosing.has(node.index)
 
   /** The block's show condition, unless it is misconfigured: then it shows, its errors in place of its view. */
-  const conditionOf = (node: BlockNode) => (node.errors.length > 0 ? undefined : node.showWhen)
+  const conditionOf = (node: BlockNode) =>
+    node._tag === "Misconfigured" ? undefined : node.showWhen
 
   /**
    * Whether the block at `index` shows by its own condition: it has none,
@@ -3118,8 +3089,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * `<redacted>` as a fill shows it, and a field that holds none left out.
    */
   const viewValuesFor = (node: BlockNode): Record<string, FieldValue> | undefined => {
-    if (node.errors.length > 0) return undefined
-    const block = blockOf(node, registry)
+    if (node._tag === "Misconfigured") return undefined
+    const { block } = node
     if (block.class !== "display" && block.class !== "form") return undefined
     if (block.viewValues?.(node.props) !== true) return undefined
     const read = inputsReadBy(node, blockIndices)
@@ -3235,7 +3206,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const scriptsOf = (slot: Slot): NextRunScripts | undefined => {
     if (!nextRunScriptsAt.has(slot.index)) {
       const [first, ...rest] = Option.isSome(slot.runnable)
-        ? nextRunScriptsOf(slot.node, slot.runnable.value.block, texts.get(slot.index) ?? NO_FILES)
+        ? nextRunScriptsOf(slot.runnable.value.node, texts.get(slot.index) ?? NO_FILES)
         : []
       nextRunScriptsAt.set(slot.index, first === undefined ? undefined : [first, ...rest])
     }
@@ -3376,21 +3347,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * Its message follows the prop's name, as the window says it: "`region`
    * reads ...".
    */
-  const credentialPropsOf = (
-    slot: Slot,
-    credential: CredentialSlot,
-  ): Result.Result<unknown, PropError> => {
-    const filled = fillProps(
-      credential.block.props,
-      slot.node.props,
-      fillSourcesOf(slot.node, signInFormAt),
-    )
+  const credentialPropsOf = ({ node }: ConfiguredCredential): Result.Result<unknown, PropError> => {
+    const filled = fillProps(node.block.props, node.props, fillSourcesOf(node, signInFormAt))
     if (Result.isFailure(filled)) {
       const { prop, message } = filled.failure
       return Result.fail(new PropError({ prop, message: `is refused once filled: ${message}` }))
     }
     // Nothing waits for what a prop it only shows reads, its own title among them (`onlyShows`).
-    const read = ({ prop }: { readonly prop: string }) => !onlyShows(credential.block, prop)
+    const read = ({ prop }: { readonly prop: string }) => !onlyShows(node.block, prop)
     const [missing] = filled.success.missing.filter(read)
     if (missing !== undefined)
       return Result.fail(
@@ -3415,7 +3379,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const credential = credentialSlotAt.get(slot.index)
     // The session asks only of a credential block with no configuration errors.
     if (credential === undefined) throw new Error(`${slot.id} is not a credential block.`)
-    return Result.map(credentialPropsOf(slot, credential), (props) =>
+    return Result.map(credentialPropsOf(credential), (props) =>
       withEnvPrefix(credential.block.request(props), options.envPrefixes.get(slot.id)),
     )
   }
@@ -3424,14 +3388,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const credentialInstructionOf = (slot: Slot): Instruction | undefined => {
     const credential = credentialSlotAt.get(slot.index)
     if (credential === undefined) return undefined
-    const filled = fillProps(
-      credential.block.props,
-      slot.node.props,
-      fillSourcesOf(slot.node, signInFormAt),
-    )
-    return credential.block.instruction(
-      Result.isSuccess(filled) ? filled.success.value : slot.node.props,
-    )
+    const { block, props } = credential.node
+    const filled = fillProps(block.props, props, fillSourcesOf(credential.node, signInFormAt))
+    return block.instruction(Result.isSuccess(filled) ? filled.success.value : props)
   }
 
   /**
@@ -3476,7 +3435,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       case "task":
         break
     }
-    if (slot.node.errors.length > 0) return { _tag: "Misconfigured" }
+    if (slot.node._tag === "Misconfigured") return { _tag: "Misconfigured" }
     // A task's own form has no Submit: it counts as submitted, as today's app has it.
     if (submits.get(slot.index) === "submitted" || slot.node.nestedIn !== undefined)
       return notReady(slot) ?? { _tag: "Done", outcome: "success" }
@@ -3501,7 +3460,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * fail it, with no lifecycle.
    */
   const credentialStatusOf = (slot: Slot): BlockStatus => {
-    if (slot.node.errors.length > 0) return { _tag: "Misconfigured" }
+    if (slot.node._tag === "Misconfigured") return { _tag: "Misconfigured" }
     const waiting = credentials.waitingFor(slot.index)
     const by: ReadonlyArray<Blocker> = [
       ...blockersOf(slot),
@@ -3670,11 +3629,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * levels would tell its value.
    */
   const folderRequestOf = (slot: Slot): FolderRequest | undefined => {
-    if (trust._tag === "Untrusted" || slot.node.class !== "form" || slot.node.errors.length > 0)
+    const { node } = slot
+    if (trust._tag === "Untrusted" || node._tag === "Misconfigured" || node.class !== "form")
       return undefined
-    const block = blockOf(slot.node, registry)
-    if (block.class !== "form" || block.folders === undefined) return undefined
-    const { root, field, depth } = block.folders(slot.node.props)
+    if (node.block.folders === undefined) return undefined
+    const { root, field, depth } = node.block.folders(node.props)
     const base =
       root.root === "repository"
         ? Option.getOrUndefined(Option.map(repositoryFor(slot), (ref) => ref.path))
@@ -3784,8 +3743,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   const rendersPreview = (node: BlockNode): boolean =>
     trust._tag === "Trusted" &&
-    node.errors.length === 0 &&
-    previewOfBlock(blockOf(node, registry)) !== undefined
+    node._tag === "Configured" &&
+    previewOfBlock(node.block) !== undefined
 
   /**
    * What `node`'s preview is short of a render (`preview` in the block
@@ -3798,7 +3757,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const previewOf = (
     node: BlockNode,
   ): PreviewView | { readonly _tag: "Render"; readonly request: PreviewRequest } | undefined => {
-    const preview = rendersPreview(node) ? previewOfBlock(blockOf(node, registry)) : undefined
+    if (node._tag === "Misconfigured") return undefined
+    const preview = rendersPreview(node) ? previewOfBlock(node.block) : undefined
     if (preview === undefined) return undefined
     const { file: name, template } = preview(node.props)
     const file = fill(name, fillSourcesOf(node)).value
@@ -4097,8 +4057,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     Effect.gen(function* () {
       const { slot, state } = run
       if (state._tag !== "Done" || Option.isNone(slot.runnable)) return
+      const { block, props } = slot.runnable.value.node
       const answer = yield* Effect.exit(
-        runner.checkResumed(slot.runnable.value.block, slot.node.props, {
+        runner.checkResumed(block, props, {
           env,
           repository: state.repository,
         }),
@@ -4251,8 +4212,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   const folderInTheWay = (slot: Slot, runnable: Runnable, runner: Runner) =>
     Effect.gen(function* () {
-      const { block } = runnable
-      const props = slot.node.props
+      const { block, props } = runnable.node
       const values = readsFor(slot).values
       const name = block.repository
       if (name === undefined || block.makesRepository?.(props, values) !== true)
@@ -4483,7 +4443,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             lines.push(logLine("stderr", event.message))
             break
           case "Findings": {
-            const kept = keptFindings(runnable.block, event.findings)
+            const kept = keptFindings(runnable.node.block, event.findings)
             run.findings = Result.getOrUndefined(kept)
             if (Result.isFailure(kept)) lines.push(logLine("stderr", kept.failure))
             break
@@ -4547,7 +4507,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         if (
           finished === undefined &&
           !state.warned &&
-          Option.exists(run.slot.runnable, ({ block }) => block.finishesSession === true)
+          Option.exists(run.slot.runnable, ({ node }) => node.block.finishesSession === true)
         )
           finished = { at, block: run.slot.id }
         run.state = {
@@ -4656,9 +4616,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     reads: TaskReads,
     sensitive: ReadonlySet<string>,
   ) =>
-    runnable.block.effects.includes("process")
+    runnable.node.block.effects.includes("process")
       ? Effect.flatMap(
-          runnable.block.freshPath === true ? freshPath : Effect.succeedNone,
+          runnable.node.block.freshPath === true ? freshPath : Effect.succeedNone,
           (pathNotRead) =>
             Effect.flatMap(ownEnv(run.slot.node.shared.env ?? {}, reads), (own) =>
               Effect.flatMap(baseEnvironment, (base) =>
@@ -4703,8 +4663,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         updateRunning((emit) => flush(run, emit)),
       ),
     )
-    const { block } = runnable
-    const props = run.slot.node.props
+    const { block, props } = runnable.node
     // What the run holds, its files among them, is released when its events
     // and files are done with, before its end is recorded.
     return Effect.scopedWith((held) =>
@@ -4779,7 +4738,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /** Why a block holds no form to put a value in. */
   const noForm = (slot: Slot): string =>
-    slot.node.errors.length > 0
+    slot.node._tag === "Misconfigured"
       ? `The block's configuration has errors, so it holds no values: ${slot.node.errors.map((e) => e.message).join(" ")}`
       : "The block has no form."
 
@@ -4866,7 +4825,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /** Submits a form, as its button does: it is done from now on while it stays valid. It has no run. */
   const submit = (slot: Slot, origin: Origin, nextRunVersion: NextRunVersion | undefined) =>
     Effect.gen(function* () {
-      if (slot.node.errors.length > 0)
+      if (slot.node._tag === "Misconfigured")
         return { _tag: "Refused", reason: { _tag: "Misconfigured" } } as const
       // A form has no next run: a Submit that sends a version is refused.
       const reason =
@@ -4997,7 +4956,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   const instructionOf = (slot: Slot): Instruction | undefined => {
     const written = Option.isSome(slot.runnable)
-      ? slot.runnable.value.block.instruction(slot.node.props, readsFor(slot), {
+      ? slot.runnable.value.node.block.instruction(slot.runnable.value.node.props, readsFor(slot), {
           previewed: rendersPreview(slot.node),
         })
       : credentialInstructionOf(slot)
@@ -5027,7 +4986,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         held.sensitive ? [] : [[name, Redacted.make(held.value)] as const],
       ),
     )
-    return labelsOf(slot.runnable.value.block, slot.node.props, values)
+    const { block, props } = slot.runnable.value.node
+    return labelsOf(block, props, values)
   }
 
   /** The paths a block names, further ones too, as the parser named them: none when its props don't decode. */
@@ -5153,10 +5113,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const [first, ...rest] = runningIds()
         if (first !== undefined) return { _tag: "Running", blocks: [first, ...rest] } as const
 
-        const read = yield* readBlocks(next.document, registry, next.texts)
-        const nextSlots = slotsOf(read.document, registry)
-        const nextCredentialSlots = credentialSlotsOf(nextSlots, registry)
-        const nextFileHashes = fileHashesOf(read.document, registry)
+        const read = yield* readBlocks(next.document, next.texts)
+        const nextSlots = slotsOf(read.document)
+        const nextCredentialSlots = credentialSlotsOf(nextSlots)
+        const nextFileHashes = fileHashesOf(read.document)
         // As `byId`: an id is the first block's that has it.
         const before = new Map([...slots].reverse().map((slot) => [slot.id, slot]))
         const still = new Set(nextSlots.map((slot) => slot.id))
@@ -5164,10 +5124,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const kept = new Set(
           nextSlots.flatMap((slot) => {
             const was = before.get(slot.id)
-            const key = keepKeyOf(slot.node, registry)
+            const key = keepKeyOf(slot.node)
             return was !== undefined &&
               key !== undefined &&
-              key === keepKeyOf(was.node, registry) &&
+              key === keepKeyOf(was.node) &&
               sameRecord(fileHashes.get(slot.id) ?? {}, nextFileHashes.get(slot.id) ?? {})
               ? [slot.id]
               : []
@@ -5253,7 +5213,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           store.useBlocks(nextCredentialSlots.map((slot) => slot.id))
           document = read.document
           texts = next.texts
-          documentView = documentViewOf(read.document, read.props, next.texts, registry)
+          documentView = documentViewOf(read.document, read.props, next.texts)
           // Every place is new: each block that has one logs what it shows again,
           // and each form lists its folders again, the listing before stopped.
           shownLogged.clear()
@@ -5484,16 +5444,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       Effect.suspend(() => {
         const slot = slots.find((candidate) => candidate.id === block)
         if (slot === undefined) return Effect.fail(new UnknownBlock({ session: id, block }))
-        const { node, index } = slot
-        const defined = blockOf(node, registry)
+        // A task with no configuration errors runs scripts; no other block does.
+        const scripted = Option.getOrUndefined(slot.runnable)?.node
         return Effect.succeed({
           document: documentView.hash,
-          files: heldScriptFiles(node, defined, texts.get(index) ?? NO_FILES).map(
-            (held): ScriptFile => ({
-              ...held,
-              language: scriptLanguageOf(node, defined, held.text),
-            }),
-          ),
+          files:
+            scripted === undefined
+              ? []
+              : heldScriptFiles(scripted, texts.get(slot.index) ?? NO_FILES).map(
+                  (held): ScriptFile => ({
+                    ...held,
+                    language: scriptLanguageOf(scripted, held.text),
+                  }),
+                ),
         })
       }),
 

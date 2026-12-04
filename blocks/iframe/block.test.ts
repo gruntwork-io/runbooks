@@ -490,8 +490,8 @@ describe("Iframe", () => {
     const parsed = parse('<Iframe src="https://example.com" />')
     expect(parsed._tag).toBe("Parsed")
     if (parsed._tag === "Parsed")
-      expect(parsed.document.blocks.map((b) => [b.tag, b.class, b.errors])).toEqual([
-        ["Iframe", "display", []],
+      expect(parsed.document.blocks.map((b) => [b.tag, b.class, b._tag])).toEqual([
+        ["Iframe", "display", "Configured"],
       ])
     for (const element of [
       '<iframe src="https://example.com" />',

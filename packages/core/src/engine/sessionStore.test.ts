@@ -1119,7 +1119,6 @@ describe("resuming a saved session", () => {
     const document = await documentOf(RESUMED_RUNBOOK)
     const resume = resumeOf(
       document,
-      TOY_REGISTRY,
       savedSession(
         [
           readEvent(document, "form", values({ region: "eu" })),
@@ -1147,7 +1146,6 @@ describe("resuming a saved session", () => {
     const document = await documentOf(RESUMED_RUNBOOK)
     const resume = resumeOf(
       document,
-      TOY_REGISTRY,
       savedSession([
         readEvent(document, "form", values({ region: "eu" }), 0),
         readEvent(document, "form", SUBMITTED, 0),
@@ -1173,14 +1171,14 @@ describe("resuming a saved session", () => {
     const trusted = Option.some(before.hash.combined)
 
     const scriptChanged = await documentOf(RESUMED_RUNBOOK, "echo changed")
-    const afterScript = resumeOf(scriptChanged, TOY_REGISTRY, savedSession(events, trusted))
+    const afterScript = resumeOf(scriptChanged, savedSession(events, trusted))
     expect(Array.from(afterScript.runs.keys())).toEqual([blockId("check")])
     expect(afterScript.resumed.problems).toEqual([
       { _tag: "RunbookChanged", blocks: [blockId("deploy")] },
     ])
 
     const textChanged = await documentOf(`${RESUMED_RUNBOOK}\n\nA new line.`)
-    const afterText = resumeOf(textChanged, TOY_REGISTRY, savedSession(events, trusted))
+    const afterText = resumeOf(textChanged, savedSession(events, trusted))
     expect(afterText.runs).toEqual(new Map())
     expect(afterText.values).toEqual(new Map([[blockId("form"), { values: { region: "eu" } }]]))
     expect(afterText.resumed.problems).toEqual([
@@ -1189,7 +1187,6 @@ describe("resuming a saved session", () => {
 
     const untouched = resumeOf(
       textChanged,
-      TOY_REGISTRY,
       savedSession([readEvent(textChanged, "form", values({}))], trusted),
     )
     expect(untouched.resumed.problems).toEqual([{ _tag: "RunbookChanged", blocks: [] }])
@@ -1220,7 +1217,7 @@ describe("resuming a saved session", () => {
       ]),
     )
     if (parsed._tag !== "Parsed") throw new Error("refused")
-    expect(Object.keys(fileHashesOf(parsed.document, registry).get(blockId("b")) ?? {})).toEqual([
+    expect(Object.keys(fileHashesOf(parsed.document).get(blockId("b")) ?? {})).toEqual([
       "main",
       "shared",
     ])
@@ -1231,10 +1228,9 @@ describe("resuming a saved session", () => {
     const document = await documentOf(
       `${RESUMED_RUNBOOK}\n\n<Run id="deploy" command="echo again" />`,
     )
-    expect(fileHashesOf(document, TOY_REGISTRY).get(blockId("deploy"))).toEqual(document.hash.files)
+    expect(fileHashesOf(document).get(blockId("deploy"))).toEqual(document.hash.files)
     const resume = resumeOf(
       document,
-      TOY_REGISTRY,
       savedSession([readEvent(document, "deploy", DONE)], Option.some(document.hash.combined)),
     )
     expect(resume.runs).toEqual(new Map([[blockId("deploy"), DONE.payload]]))
@@ -1244,7 +1240,6 @@ describe("resuming a saved session", () => {
     const document = await documentOf(RESUMED_RUNBOOK)
     const resume = resumeOf(
       document,
-      TOY_REGISTRY,
       savedSession([
         { ...readEvent(document, "form", values({})), version: 3, content: { _tag: "Newer" } },
         { ...readEvent(document, "deploy", DONE), version: 2, content: { _tag: "Newer" } },

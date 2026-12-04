@@ -131,8 +131,7 @@ const load = <R extends Registry>(file: string, options: TestOptions<R>) =>
     const testPath = path.join(path.dirname(file), TEST_FILE)
     // A runbook that does not open still has its test file read, unbound to
     // its blocks, so a broken test file is reported either way.
-    const targets =
-      parsed._tag === "Parsed" ? targetsOf(parsed.document, options.registry) : new Map()
+    const targets = parsed._tag === "Parsed" ? targetsOf(parsed.document) : new Map()
     // A test file that can't be loaded fails its runbook's `config` test; the other runbooks still run.
     const testFile = yield* Effect.result(
       // Its message names the file as the report shows paths, with the line and column.

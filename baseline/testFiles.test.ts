@@ -36,7 +36,7 @@ function problems(fixture: string): string | undefined {
     return configErrors(parsed)
       .map((e) => `${e.code}: ${e.message}`)
       .join("\n")
-  const schema = boundTestFile(targetsOf(parsed.document, BLOCKS))
+  const schema = boundTestFile(targetsOf(parsed.document))
   const result = Effect.runSync(
     Effect.result(parseTestFile(fixture, readFileSync(path.join(ROOT, fixture), "utf8"), schema)),
   )
@@ -92,7 +92,7 @@ function undeclaredAssertedOutputs(fixture: string): string[] {
   })
   // A runbook that does not parse is the decode test's to report.
   if (parsed._tag === "Invalid") return []
-  const targets = targetsOf(parsed.document, BLOCKS)
+  const targets = targetsOf(parsed.document)
   const file = Effect.runSync(
     parseTestFile(fixture, readFileSync(path.join(ROOT, fixture), "utf8")),
   )

@@ -781,6 +781,24 @@ tests:
     expect(code).toBe(1)
   })
 
+  it("runs a set_outputs on a block with configuration errors, though it names no output the block declares, and fails it with those errors", async () => {
+    runbook(
+      '<Embed id="page" outputs={["region", "zone"]} inputsId="nope" />',
+      "version: 1\ntests:\n  - name: sets\n    steps:\n      - block: page\n        set_outputs: { bogus: x }\n",
+    )
+    const { code, stdout } = await runTest(["rb", "--output", "json"])
+    const test = decodeReport(JSON.parse(stdout)).runbooks[0]!.tests[0]!
+    // A file refused at its line is reported as a test named "config", with no steps.
+    expect([test.name, test.steps.map(({ block, actual }) => `${block}: ${actual}`)]).toEqual([
+      "sets",
+      ["page: fail"],
+    ])
+    expect(test.steps[0]?.message).toContain(
+      "set_outputs.bogus: The block's configuration has errors, so it holds no values",
+    )
+    expect(code).toBe(1)
+  })
+
   it("streams every log line to stderr with --verbose", async () => {
     runbook(DEPLOY, DEPLOY_TEST)
     const { code, stderr, stdout } = await runTest(["rb", "--verbose"])

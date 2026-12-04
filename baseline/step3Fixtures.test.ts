@@ -255,7 +255,7 @@ const runOverMcp = (folder: string) =>
     const file = path.join(folder, "runbook.mdx")
     const parsed = yield* loadRunbook(file, registry, { appVersion: appVersion() })
     if (parsed._tag !== "Parsed") return yield* Effect.die(`${file} does not open.`)
-    const targets = targetsOf(parsed.document, registry)
+    const targets = targetsOf(parsed.document)
     const testFile = yield* readTestFile(
       path.join(folder, "runbook_test.yml"),
       boundTestFile(targets),
