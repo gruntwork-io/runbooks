@@ -815,9 +815,14 @@ describe("DirPicker", () => {
     const files = { "/rb/envs/prod/main.tf": "", "/outside/locked/main.tf": "" }
     const read: string[] = []
     // As Bun's realpath on macOS refuses a folder of mode 000 (EACCES), which
-    // fails the containment check closed, though `lstat` and `readlink` answer.
+    // fails the containment check closed, though `lstat` answers: the folder
+    // is no link. (The in-memory one knows only the folders it was given.)
     const refusing = (fs: FileSystemShape): FileSystemShape => ({
       ...fs,
+      isSymbolicLink: (at) =>
+        at === "/rb/envs/locked" || at === "/rb/away/locked"
+          ? Effect.succeed(false)
+          : fs.isSymbolicLink(at),
       isContainedInReal: (at, container) =>
         at.endsWith("locked") ? Effect.succeed(false) : fs.isContainedInReal(at, container),
       realpath: (at) =>
@@ -834,14 +839,20 @@ describe("DirPicker", () => {
         `<DirPicker title="Pick the environment folder" id="target" rootDir="${rootDir}" />`,
         (s) => Effect.map(s.listed("target", ""), (folders) => folders.levels),
         { ...files, "/rb/envs/locked/main.tf": "" },
-        { links: { "/rb/away-locked": "/outside/locked" }, through: refusing },
+        {
+          links: { "/rb/away-locked": "/outside/locked", "/rb/away": "/outside" },
+          through: refusing,
+        },
       )
     expect(await levelsIn("envs/locked")).toEqual([
       { _tag: "Unreadable", message: "envs/locked could not be read." },
     ])
-    // A link out to a folder the OS refuses still leads outside.
+    // A link out to a folder the OS refuses, or a folder in one, still leads outside.
     expect(await levelsIn("away-locked")).toEqual([
       { _tag: "Outside", message: "away-locked leads outside /rb." },
+    ])
+    expect(await levelsIn("away/locked")).toEqual([
+      { _tag: "Outside", message: "away/locked leads outside /rb." },
     ])
     expect(read.filter((at) => at.endsWith("locked"))).toEqual([])
   })

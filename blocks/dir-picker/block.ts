@@ -167,18 +167,23 @@ const isDenied = (error: unknown): boolean =>
 
 /**
  * Whether the folder `at`, whose real path could not be shown to stay in
- * `base`, is one the OS refuses to open, in `base` by its links: its real
- * path fails as denied, and its path with each link followed, by `lstat`
- * and `readlink` alone, which a folder that may not be opened still
- * answers, is in `base`'s. Anything else, such as a link that leads out,
- * a loop of links, or a path that leads out past a folder that can't be
- * opened, leads outside.
+ * `base`, is one the OS refuses to open, in `base`: its real path fails as
+ * denied, it is no link itself, which `lstat` still answers, and `base` or
+ * the folder it is in has a real path in `base`'s. Anything else, such as
+ * a link that leads out, a loop of links, or a link the OS refuses to
+ * follow, leads outside.
  */
 const isRefused = Effect.fnUntraced(function* (base: string, at: string) {
   const fs = yield* FileSystem
   const real = yield* Effect.result(fs.realpath(at))
   if (real._tag === "Success" || !isDenied(real.failure)) return false
-  const followed = yield* Effect.result(Effect.all([fs.canonicalPath(at), fs.canonicalPath(base)]))
+  const link = yield* Effect.result(fs.isSymbolicLink(at))
+  if (link._tag === "Failure" || link.success) return false
+  if (at === base) return true
+  const parent = at.slice(0, Math.max(at.lastIndexOf("/"), at.lastIndexOf("\\")))
+  const followed = yield* Effect.result(
+    Effect.all([fs.canonicalPath(parent), fs.canonicalPath(base)]),
+  )
   return followed._tag === "Success" && isWithin(followed.success[0], followed.success[1])
 })
 
