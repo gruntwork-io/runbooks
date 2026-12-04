@@ -2389,16 +2389,15 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const request = requestOf(block)
     return request?._tag === "Asking" ? request.asking : undefined
   }
-  /** Takes `held` from what waits for the person, if it still waits: one a reload withdrew no longer does. */
+  /**
+   * Takes `held` from what waits for the person. It is what its block's
+   * record holds, or one a reload withdrew: the record at its place was
+   * then made with no request, and nothing asks between the reload and its
+   * step's derived changes, which settle it.
+   */
   const settle = (held: Pending | Asking) => {
     const blockRecord = records.get(held.slot.index)
-    const request = blockRecord?.request
-    if (
-      blockRecord !== undefined &&
-      request !== undefined &&
-      (request._tag === "Approval" ? request.pending : request.asking) === held
-    )
-      blockRecord.request = undefined
+    if (blockRecord !== undefined) blockRecord.request = undefined
   }
   const log = makeWindow(EVENT_LOG, options.firstSequence)
   /** The last event the session has logged, as a view's `sequence`: none while it has logged none. */
