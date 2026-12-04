@@ -34,6 +34,15 @@ export class SpawnError extends Data.TaggedError("SpawnError")<{
   readonly cause: unknown
 }> {}
 
+/**
+ * A process printed more than its reader holds (`OutputBounds`), so the
+ * reader stopped it and took none of what it printed for its answer.
+ * `message` says which bound it passed: "it printed more than ...".
+ */
+export class OutputTooLarge extends Data.TaggedError("OutputTooLarge")<{
+  readonly message: string
+}> {}
+
 // Path validation
 export class PathTraversalError extends Data.TaggedError("PathTraversalError")<{
   readonly path: string

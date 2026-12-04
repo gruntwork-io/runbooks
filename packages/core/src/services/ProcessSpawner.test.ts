@@ -1,7 +1,10 @@
 import { describe, it, expect } from "bun:test"
-import { Cause, Effect, Fiber, Stream } from "effect"
+import { Cause, Effect, Fiber, Result, Stream } from "effect"
+import { OutputTooLarge } from "../errors/index.ts"
 import {
+  COLLECTED_OUTPUT_BOUNDS,
   ERROR_TEXT_BOUNDS,
+  MAX_WHOLE_LINE_CHARS,
   collectOutput,
   drainOutput,
   linesCut,
@@ -9,7 +12,7 @@ import {
   scopedSpawner,
   wholeLines,
 } from "./ProcessSpawner.ts"
-import type { OutputLine, SpawnedProcess } from "./ProcessSpawner.ts"
+import type { OutputBounds, OutputLine, SpawnedProcess } from "./ProcessSpawner.ts"
 
 /** A fake child whose output/exit are supplied by the test; counts kills. */
 const fakeProcess = (output: Stream.Stream<OutputLine>, exitCode: Effect.Effect<number>) => {
@@ -42,6 +45,30 @@ describe("wholeLines", () => {
       { line: "abcdef", source: "stdout" },
       { line: "g", source: "stdout" },
     ])
+  })
+
+  /** A stdout line of `length` characters, in pieces of 1,024 but the last. */
+  const piecesOf = (length: number): OutputLine[] =>
+    Array.from({ length: Math.ceil(length / 1_024) }, (_, i) => {
+      const line = "x".repeat(Math.min(1_024, length - i * 1_024))
+      return (i + 1) * 1_024 < length
+        ? { line, source: "stdout" as const, continues: true as const }
+        : { line, source: "stdout" as const }
+    })
+  /** The lines `wholeLines` gives of `pieces`, or its failure. */
+  const joined = (pieces: OutputLine[]) =>
+    Effect.runPromise(Effect.result(Stream.runCollect(wholeLines(Stream.fromIterable(pieces)))))
+
+  it(`joins a line of ${MAX_WHOLE_LINE_CHARS} characters from its pieces, and fails one of more`, async () => {
+    const whole = await joined(piecesOf(MAX_WHOLE_LINE_CHARS))
+    expect(Result.map(whole, (lines) => [...lines].map(({ line }) => line.length))).toEqual(
+      Result.succeed([MAX_WHOLE_LINE_CHARS]),
+    )
+    expect(await joined(piecesOf(MAX_WHOLE_LINE_CHARS + 1))).toEqual(
+      Result.fail(
+        new OutputTooLarge({ message: "it printed a line of more than 65,536 characters" }),
+      ),
+    )
   })
 })
 
@@ -196,16 +223,16 @@ describe("quoteLines", () => {
 })
 
 /** `proc` spawned through `scopedSpawner` and read with `collectOutput`, in a scope of its own. */
-const collectSpawned = (proc: SpawnedProcess, timeoutMs: number) =>
+const collectSpawned = (proc: SpawnedProcess, timeoutMs: number, bounds?: OutputBounds) =>
   scopedSpawner(() => Effect.succeed(proc))
     .spawn("cli", [])
     .pipe(
-      Effect.flatMap((spawned) => collectOutput(spawned, timeoutMs)),
+      Effect.flatMap((spawned) => collectOutput(spawned, timeoutMs, bounds)),
       Effect.scoped,
     )
 
 describe("collectOutput, of a process from scopedSpawner", () => {
-  it("returns every line in arrival order with its source, plus the exit code", async () => {
+  it("returns stdout's lines and stderr's, each in order, plus the exit code", async () => {
     const lines: OutputLine[] = [
       { line: "one", source: "stdout" },
       { line: "warn", source: "stderr" },
@@ -213,7 +240,7 @@ describe("collectOutput, of a process from scopedSpawner", () => {
     ]
     const { proc, kills } = fakeProcess(Stream.fromIterable(lines), Effect.succeed(3))
     const result = await Effect.runPromise(collectSpawned(proc, 1_000))
-    expect(result).toEqual({ exitCode: 3, lines })
+    expect(result).toEqual({ exitCode: 3, stdout: ["one", "two"], stderr: ["warn"] })
     // Killed as its scope closes, even on success. The real spawner's kill
     // does nothing to a process that has ended.
     expect(kills()).toBe(1)
@@ -243,5 +270,81 @@ describe("collectOutput, of a process from scopedSpawner", () => {
     const fiber = Effect.runFork(collectSpawned(proc, 60_000))
     await Effect.runPromise(Fiber.interrupt(fiber))
     expect(kills()).toBe(1)
+  })
+})
+
+describe("collectOutput's bounds", () => {
+  const { chars, lines } = COLLECTED_OUTPUT_BOUNDS
+  /** `count` whole stdout lines of `length` characters each. */
+  const linesOf = (count: number, length: number): OutputLine[] =>
+    Array.from({ length: count }, () => ({ line: "x".repeat(length), source: "stdout" }))
+  /** What collectOutput gives of a process that prints `output` and exits 0, within `bounds` when given, and its kills. */
+  const collected = async (output: OutputLine[], bounds?: OutputBounds) => {
+    const { proc, kills } = fakeProcess(Stream.fromIterable(output), Effect.succeed(0))
+    const result = await Effect.runPromise(Effect.result(collectSpawned(proc, 1_000, bounds)))
+    return { result, kills: kills() }
+  }
+
+  it(`holds ${chars} characters of stdout, a line's break counted as one, and fails at one more, stopping the process`, async () => {
+    // Lines of 1,023 characters, 1,024 with their breaks.
+    const fits = linesOf(chars / 1_024, 1_023)
+    const held = await collected(fits)
+    expect(Result.map(held.result, (out) => out.stdout.length)).toEqual(
+      Result.succeed(chars / 1_024),
+    )
+    // A line of no characters is its break: one more.
+    expect(await collected([...fits, { line: "", source: "stdout" }])).toEqual({
+      result: Result.fail(
+        new OutputTooLarge({ message: "it printed more than 4,194,304 characters" }),
+      ),
+      kills: 1,
+    })
+  })
+
+  it(`holds ${lines} lines of stdout, and fails at one more`, async () => {
+    const held = await collected(linesOf(lines, 0))
+    expect(Result.map(held.result, (out) => out.stdout.length)).toEqual(Result.succeed(lines))
+    expect((await collected(linesOf(lines + 1, 0))).result).toEqual(
+      Result.fail(new OutputTooLarge({ message: "it printed more than 100,000 lines" })),
+    )
+  })
+
+  it("counts a line that comes in pieces as it comes, and takes the bounds its caller gives", async () => {
+    const bounds = { chars: 10, lines: 2 }
+    const pieces: OutputLine[] = [
+      { line: "abcd", source: "stdout" },
+      { line: "ef", source: "stdout", continues: true },
+      { line: "gh", source: "stdout" },
+    ]
+    expect((await collected(pieces, bounds)).result).toEqual(
+      Result.succeed({ exitCode: 0, stdout: ["abcd", "efgh"], stderr: [] }),
+    )
+    expect(
+      (await collected([...pieces.slice(0, 2), { line: "ghi", source: "stdout" }], bounds)).result,
+    ).toEqual(Result.fail(new OutputTooLarge({ message: "it printed more than 10 characters" })))
+    expect((await collected(linesOf(3, 0), bounds)).result).toEqual(
+      Result.fail(new OutputTooLarge({ message: "it printed more than 2 lines" })),
+    )
+  })
+
+  it("counts no stderr toward them, and keeps it as a failure quotes it", async () => {
+    const { headLines, tailLines } = ERROR_TEXT_BOUNDS
+    // Past both bounds: more lines than they hold, of more characters in all.
+    const flood = Array.from({ length: lines + 1 }, (_, i) => `remote: ${i} `.padEnd(60, "x"))
+    const { result } = await collected([
+      ...flood.map((line): OutputLine => ({ line, source: "stderr" })),
+      { line: "ok", source: "stdout" },
+    ])
+    expect(result).toEqual(
+      Result.succeed({
+        exitCode: 0,
+        stdout: ["ok"],
+        stderr: [
+          ...flood.slice(0, headLines),
+          `[${flood.length - headLines - tailLines} lines left out]`,
+          ...flood.slice(-tailLines),
+        ],
+      }),
+    )
   })
 })

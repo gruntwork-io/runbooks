@@ -32,7 +32,12 @@ import {
 import { ERROR_TEXT_BOUNDS, ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import type { SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
 import { GitError } from "@runbooks/core/errors"
-import { DIFF_PATHS_CHARS, GitCliClientLive, pathRuns } from "./GitCliClient.ts"
+import {
+  CHECK_IGNORE_DEADLINE_MS,
+  DIFF_PATHS_CHARS,
+  GitCliClientLive,
+  pathRuns,
+} from "./GitCliClient.ts"
 import { ChildProcessSpawnerLive } from "./ChildProcessSpawner.ts"
 import { buildCloneSteps } from "@runbooks/core/domain/git/cloneSteps"
 import { CLONE_SIZE_POLL_MS } from "@runbooks/core/domain/git/cloneBounds"
@@ -1172,6 +1177,123 @@ describe("GitCliClientLive, interrupted (real git)", () => {
       await interruptOnceStarted((client) => client.checkIgnored(tmp, ["a"]), stuckGit, false),
     ).toBe(true)
   }, 30_000)
+})
+
+describe("GitCliClientLive.checkIgnored's bounds", () => {
+  /** Waits, in real time, until `ready` holds. */
+  const waitFor = (ready: () => boolean) =>
+    Effect.promise(async () => {
+      const deadline = Date.now() + 10_000
+      while (!ready()) {
+        if (Date.now() > deadline) throw new Error("waited 10 seconds")
+        await new Promise((resolve) => {
+          setTimeout(resolve, 5)
+        })
+      }
+    })
+
+  /**
+   * Starts an ignore check of `paths`, answers git's config read with no
+   * entry and its index with no gitlink, and gives what `then` gives once
+   * `git check-ignore` is running, on the test's clock.
+   */
+  const whileChecking = <A, E>(
+    paths: string[],
+    then: (
+      check: Fiber.Fiber<Set<string>, unknown>,
+      checking: ControlledProcess,
+    ) => Effect.Effect<A, E, never>,
+  ) => {
+    const spawner = makeControlledSpawner()
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* GitClient
+        const check = yield* Effect.forkChild(client.checkIgnored(os.tmpdir(), paths))
+        yield* waitFor(() => spawner.processes.length === 1)
+        expect(spawner.processes[0]!.args[0]).toBe("config")
+        spawner.processes[0]!.finish(0)
+        yield* waitFor(() => spawner.processes.length === 2)
+        expect(spawner.processes[1]!.args[0]).toBe("ls-files")
+        spawner.processes[1]!.finish(0)
+        yield* waitFor(() => spawner.processes.length === 3)
+        expect(spawner.processes[2]!.args[0]).toBe("check-ignore")
+        return yield* then(check, spawner.processes[2]!)
+      }).pipe(
+        Effect.provide(GitCliClientLive.pipe(Layer.provide(spawner.layer))),
+        Effect.provide(TestClock.layer()),
+      ),
+    )
+  }
+
+  /** How `check` ended within a second of real time, or "still running". */
+  const endOf = (check: Fiber.Fiber<Set<string>, unknown>) =>
+    Effect.gen(function* () {
+      yield* Effect.promise(async () => {
+        const deadline = Date.now() + 1_000
+        while (check.pollUnsafe() === undefined && Date.now() < deadline)
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, 10)
+          })
+      })
+      return check.pollUnsafe() === undefined
+        ? "still running"
+        : yield* Effect.result(Fiber.join(check))
+    })
+
+  it(`stops an ignore check still running at ${CHECK_IGNORE_DEADLINE_MS / 1000} seconds, and not before, with a GitError`, async () => {
+    const outcome = await whileChecking(["a"], (check, checking) =>
+      Effect.gen(function* () {
+        yield* TestClock.adjust(CHECK_IGNORE_DEADLINE_MS - 1)
+        const before = check.pollUnsafe()
+        yield* TestClock.adjust(1)
+        return { before, after: yield* endOf(check), killed: checking.killed() }
+      }),
+    )
+    expect(outcome).toEqual({
+      before: undefined,
+      after: Result.fail(
+        new GitError({
+          command: "git check-ignore",
+          stderr: `Runbooks stopped git check-ignore: it was still running after ${CHECK_IGNORE_DEADLINE_MS / 1000} seconds`,
+          exitCode: 1,
+        }),
+      ),
+      killed: true,
+    })
+  })
+
+  it("takes an answer no longer than what git was asked, and fails one longer, as it names a path it wasn't asked", async () => {
+    const answer = (paths: string[], said: string) =>
+      whileChecking(paths, (check, checking) =>
+        Effect.gen(function* () {
+          checking.finish(0, [{ line: said, source: "stdout" }])
+          return yield* endOf(check)
+        }),
+      )
+    expect(await answer(["a", "b/"], "a\x00b/\x00")).toEqual(Result.succeed(new Set(["a", "b/"])))
+    expect(await answer(["a"], "a\x00b\x00")).toEqual(
+      Result.fail(
+        new GitError({
+          command: "git check-ignore",
+          stderr: "Runbooks stopped git check-ignore: it answered with more than it was asked",
+          exitCode: 1,
+        }),
+      ),
+    )
+  })
+
+  it("counts none of git's warnings on standard error as its answer", async () => {
+    const answered = await whileChecking(["a"], (check, checking) =>
+      Effect.gen(function* () {
+        checking.finish(0, [
+          { line: "warning: unable to access 'excludes': Permission denied", source: "stderr" },
+          { line: "a\x00", source: "stdout" },
+        ])
+        return yield* endOf(check)
+      }),
+    )
+    expect(answered).toEqual(Result.succeed(new Set(["a"])))
+  })
 })
 
 describe("GitCliClientLive.cloneSimple's bounds", () => {
