@@ -141,8 +141,13 @@
    * line in the middle of the pane, over a card for each way to open a
    * runbook, and the app's version under them.
    */
+  /*
+   * Centred as today's, in the window's height less 5rem from its top: the
+   * room under the 4rem header, less 9rem at its foot, lifts it the 72px
+   * that takes.
+   */
   .welcome {
-    @apply flex min-h-full max-w-lg flex-col justify-center px-6;
+    @apply flex min-h-full max-w-lg flex-col justify-center px-6 pb-36;
   }
   .welcome > h1 {
     @apply mb-10 text-center text-lg font-normal text-muted-foreground;
