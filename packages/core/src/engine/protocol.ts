@@ -23,7 +23,7 @@ import {
   BlockClass,
   BlockId,
   MachineEffect,
-  Notice,
+  MAX_CHOICE_KEY_CHARS,
   RunbookPath,
   ShowCondition,
   TaskLabels,
@@ -164,6 +164,12 @@ export const LIMITS = {
    */
   maxNotices: 4,
   /**
+   * The characters of a notice's heading and of its message (`NoticeView`),
+   * as of a question's texts (`maxQuestionChars`). The engine cuts a longer
+   * one, with an ellipsis.
+   */
+  maxNoticeChars: 4_096,
+  /**
    * The characters of each text of a block's question (`QuestionView`):
    * its subject, heading and message. The engine cuts a longer heading or
    * message. It never cuts a subject, which a reply names: a question
@@ -172,6 +178,8 @@ export const LIMITS = {
    * answer is taken for it. 4,096 is Linux's longest path.
    */
   maxQuestionChars: 4_096,
+  /** The characters of a choice's key (`ChoiceView.key`, `Answer.choice`): the block contract's own limit. */
+  maxChoiceKeyChars: MAX_CHOICE_KEY_CHARS,
   /** The events a session keeps for `Events` to replay. Older ones are dropped. */
   keptEvents: 10_000,
   /**
@@ -710,6 +718,25 @@ export type BlockAction = typeof BlockAction.Type
 /** A text of a block's question (`QuestionView`), at most `LIMITS.maxQuestionChars`. */
 const QuestionText = Schema.String.check(Schema.isMaxLength(LIMITS.maxQuestionChars))
 
+/** What an answer, or a Cancel, names its question by: a question's subject, never empty. */
+const Subject = QuestionText.check(Schema.isMinLength(1))
+
+/** A text of a notice (`NoticeView`), at most `LIMITS.maxNoticeChars`. */
+const NoticeText = Schema.String.check(Schema.isMaxLength(LIMITS.maxNoticeChars))
+
+/**
+ * A warning under a block's description (`BlockView.notices`; `Notice` in
+ * the block contract), its heading over its message, each of which the
+ * engine cuts to `LIMITS.maxNoticeChars`.
+ */
+const NoticeView = Schema.Struct({ heading: NoticeText, message: NoticeText })
+
+/** A choice's key, as a block's question offers it and an answer names it. */
+const ChoiceKey = Schema.String.check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(LIMITS.maxChoiceKeyChars),
+)
+
 /**
  * One answer a block's question offers (`Choice` in the block contract), in
  * its words: a button, drawn red when `destructive`. An answer names its
@@ -718,14 +745,14 @@ const QuestionText = Schema.String.check(Schema.isMaxLength(LIMITS.maxQuestionCh
  */
 export const ChoiceView = Schema.Union([
   Schema.Struct({
-    key: Schema.String,
+    key: ChoiceKey,
     label: Schema.String,
     /** Only the person gives it: an agent's answer that names it is Forbidden, `personOnlyChoice`. */
     personOnly: Schema.Literal(true),
     destructive: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
-    key: Schema.String,
+    key: ChoiceKey,
     label: Schema.String,
     /** What it does, in its block's words, whatever the question is about. */
     does: Schema.String,
@@ -759,7 +786,7 @@ export const QuestionView = Schema.Struct({
 })
 export type QuestionView = typeof QuestionView.Type
 
-const choice = Schema.String.annotate({
+const choice = ChoiceKey.annotate({
   description:
     "The key of one of the choices the block's question offers (get_block's question.choices). An agent's choice that is personOnly is Forbidden; one the block doesn't offer is Refused NotOffered.",
 })
@@ -777,7 +804,7 @@ const choice = Schema.String.annotate({
 export const Answer = Schema.Union([
   Schema.Struct({
     choice,
-    subject: QuestionText.annotate({
+    subject: Subject.annotate({
       description:
         "What the question the block asks is about (get_block's question.subject): the answer is to that question only. If the block no longer asks it, the block asks again about what the run meets, or, with nothing to ask, the run is Refused QuestionGone.",
     }),
@@ -1106,7 +1133,7 @@ export const BlockView = Schema.Struct({
    * they change.
    */
   notices: Schema.optionalKey(
-    Schema.NonEmptyArray(Notice).check(Schema.isMaxLength(LIMITS.maxNotices)),
+    Schema.NonEmptyArray(NoticeView).check(Schema.isMaxLength(LIMITS.maxNotices)),
   ),
 }).check(
   Schema.makeFilter((view: { readonly class: BlockClass; readonly labels?: TaskLabels }) =>
@@ -3479,7 +3506,7 @@ export class CancelBlock extends Rpc.make("CancelBlock", {
      * that went never stops the run that took its place.
      */
     subject: Schema.optionalKey(
-      QuestionText.annotate({
+      Subject.annotate({
         description:
           "Withdraw only the block's question about this subject (get_block's question.subject), and nothing else: notAsked if the block no longer asks it.",
       }),

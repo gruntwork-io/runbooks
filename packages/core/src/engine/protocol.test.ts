@@ -632,6 +632,19 @@ describe("engine protocol", () => {
       expect(() => Schema.decodeUnknownSync(json)({ ...base, notices: wrong })).toThrow(
         /at \["notices"\]/,
       )
+    // Each text at most its limit, as a question's.
+    const long = "x".repeat(LIMITS.maxNoticeChars + 1)
+    for (const text of ["heading", "message"] as const) {
+      expect(() =>
+        Schema.decodeUnknownSync(json)({ ...base, notices: [{ ...notice(0), [text]: long }] }),
+      ).toThrow(new RegExp(`at \\["notices"\\]\\[0\\]\\["${text}"\\]`))
+      expect(
+        Schema.decodeUnknownSync(json)({
+          ...base,
+          notices: [{ ...notice(0), [text]: long.slice(1) }],
+        }).notices?.[0]?.[text],
+      ).toBe(long.slice(1))
+    }
 
     const event = Schema.toCodecJson(EngineEvent)
     const changed: EngineEvent = { _tag: "NoticesChanged", block: greet }
@@ -3007,6 +3020,10 @@ describe("a task's question, which it asks before its run", () => {
       { choice: "use", ahead: "true" },
       { choice: 1, ahead: true },
       { choice: "use", subject: "x".repeat(LIMITS.maxQuestionChars + 1) },
+      // An empty subject names no question; an empty or overlong key, no choice.
+      { choice: "use", subject: "" },
+      { choice: "", ahead: true },
+      { choice: "k".repeat(LIMITS.maxChoiceKeyChars + 1), ahead: true },
     ])
       expect(() => payload({ session: "s1", block: "greet", answer })).toThrow(/at \["answer"\]/)
 
@@ -3017,9 +3034,15 @@ describe("a task's question, which it asks before its run", () => {
       block: greet,
       subject: "/work/s/infra",
     })
-    expect(() =>
-      cancel({ session: "s1", block: "greet", subject: "x".repeat(LIMITS.maxQuestionChars + 1) }),
-    ).toThrow(/at \["subject"\]/)
+    for (const subject of ["x".repeat(LIMITS.maxQuestionChars + 1), ""])
+      expect(() => cancel({ session: "s1", block: "greet", subject })).toThrow(/at \["subject"\]/)
+    expect(
+      payload({
+        session: "s1",
+        block: "greet",
+        answer: { choice: "k".repeat(LIMITS.maxChoiceKeyChars), ahead: true },
+      }).answer?.choice,
+    ).toHaveLength(LIMITS.maxChoiceKeyChars)
 
     const result = Schema.toCodecJson(RunResult)
     for (const sent of [

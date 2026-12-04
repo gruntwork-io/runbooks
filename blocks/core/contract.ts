@@ -639,6 +639,9 @@ export interface InstructionView {
   readonly previewed: boolean
 }
 
+/** The characters of a choice's `key`, at most (`registryProblems`): an answer names it. */
+export const MAX_CHOICE_KEY_CHARS = 64
+
 /**
  * One answer a task's question offers (`TaskQuestion.choices`): a button,
  * in the order given, `destructive` ones drawn red. `key` is what an

@@ -272,6 +272,24 @@ describe("registryProblems", () => {
     ])
   })
 
+  it("names a task whose question offers a choice longer than an answer may name, 64 characters", () => {
+    const keyed = (name: string, key: string) => ({
+      ...shell,
+      name,
+      question: {
+        choices: [{ key, label: "Go", does: "It goes." }] as const,
+        ask: () => Effect.succeedNone,
+      },
+    })
+    const blocks = {
+      Fits: keyed("Fits", "k".repeat(64)),
+      Long: keyed("Long", "k".repeat(65)),
+    } satisfies Registry
+    expect(registryProblems(blocks)).toEqual([
+      `Long: its question's choice ${"k".repeat(20)}… is longer than 64 characters, the most an answer names`,
+    ])
+  })
+
   it("names a credential block that provides a git credential without mapping its values to one, or the reverse", () => {
     const unmapped = defineCredential({
       name: "Login",

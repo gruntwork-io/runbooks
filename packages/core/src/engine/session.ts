@@ -945,9 +945,18 @@ const choiceView = (choice: Choice<string>): ChoiceView => {
     : { key, label, does: choice.does, ...destructive }
 }
 
-/** A question's heading or message, cut to `LIMITS.maxQuestionChars` with an ellipsis. */
-const cutQuestionText = (text: string): string =>
-  text.length <= LIMITS.maxQuestionChars ? text : `${cutText(text, LIMITS.maxQuestionChars - 1)}…`
+/** `text`, cut to `max` characters with an ellipsis. */
+const cutTo = (max: number, text: string): string =>
+  text.length <= max ? text : `${cutText(text, max - 1)}…`
+
+/** A question's heading or message, cut to `LIMITS.maxQuestionChars`. */
+const cutQuestionText = (text: string): string => cutTo(LIMITS.maxQuestionChars, text)
+
+/** A notice as a block's view holds it: its heading and message cut to `LIMITS.maxNoticeChars`. */
+const cutNotice = ({ heading, message }: Notice): Notice => ({
+  heading: cutTo(LIMITS.maxNoticeChars, heading),
+  message: cutTo(LIMITS.maxNoticeChars, message),
+})
 
 /** Whether a window would show `a` and `b` alike: the choices are the block's, so the same. */
 const sameQuestion = (a: QuestionView, b: QuestionView): boolean =>
@@ -4384,7 +4393,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const postNotice = (slot: Slot, notice: Notice, emit: (event: EngineEvent) => void) => {
     const blockRecord = recordAt(slot.index)
     const held = blockRecord.notices ?? []
-    blockRecord.notices = Arr.append(held.slice(held.length + 1 - LIMITS.maxNotices), notice)
+    blockRecord.notices = Arr.append(
+      held.slice(held.length + 1 - LIMITS.maxNotices),
+      cutNotice(notice),
+    )
     emit({ _tag: "NoticesChanged", block: slot.id })
   }
 
