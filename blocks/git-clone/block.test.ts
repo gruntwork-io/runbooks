@@ -836,16 +836,20 @@ describe("GitClone's form", () => {
       // Today's tabs, each with its icon (SourceSelect.tsx).
       tabs: { icons: { clone: "cloud", local: "folder-git-2" } },
     })
-    expect(view.sections).toEqual([{ name: "Additional Settings", collapsed: false }])
+    expect(view.sections).toEqual([
+      { name: "Additional Settings", collapsed: false, foldable: true },
+    ])
     expect(view.status).toEqual({ _tag: "Idle" })
   })
 
-  it("opens Additional Settings when a prefilled value is in it, as today's does, and folds it otherwise", async () => {
+  it("opens Additional Settings when a prefilled value is in it, as today's does, and folds it otherwise, its toggle there either way", async () => {
     const sections = (props: string) =>
       withSession(`<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" ${props}/>`, (s) =>
         s.client.GetBlock({ session: s.session, block: blockId("c") }),
       ).then((view) => view.sections)
-    const folded = (collapsed: boolean) => [{ name: "Additional Settings", collapsed }]
+    const folded = (collapsed: boolean) => [
+      { name: "Additional Settings", collapsed, foldable: true },
+    ]
     expect(await sections("")).toEqual(folded(true))
     expect(await sections('prefilledRef=""')).toEqual(folded(true))
     expect(await sections('prefilledRef="main"')).toEqual(folded(false))

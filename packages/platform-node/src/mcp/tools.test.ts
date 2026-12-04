@@ -719,11 +719,11 @@ describe("the MCP tools", () => {
     )
   })
 
-  it("shows an agent a field's placeholder, a description shown as a tip, and an enum's tabs and their icons in get_block's answer", async () => {
+  it("shows an agent a field's placeholder, a description shown as a tip, an enum's tabs and their icons, and a section that folds though it starts open, in get_block's answer", async () => {
     await withTools(AGENTS, async ({ mcp }) => {
       const { tools } = await mcp.listTools()
       const answer = JSON.stringify(tools.find((tool) => tool.name === "get_block")?.outputSchema)
-      for (const key of ["placeholder", "descriptionAsTip", "tabs", "folder-git-2"])
+      for (const key of ["placeholder", "descriptionAsTip", "tabs", "folder-git-2", "foldable"])
         expect([key, answer.includes(`"${key}"`)]).toEqual([key, true])
     })
   })

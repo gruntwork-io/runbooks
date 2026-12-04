@@ -976,6 +976,21 @@ describe("FormView's sections and resets", () => {
     expect(screen.queryByRole("spinbutton", { name: "Timeout" })).toBeNull()
   })
 
+  it("draws a section that folds but starts open (`foldable`) as today's open toggle, which folds it", async () => {
+    const user = userEvent.setup()
+    lateEngine(
+      [field("Name", "string"), field("Ref", "string", { section: "Additional Settings" })],
+      [{ name: "Additional Settings", collapsed: false, foldable: true }],
+    ).page()
+    const settings = screen.getByRole("button", { name: "Additional Settings" })
+    expect(settings.getAttribute("aria-expanded")).toBe("true")
+    expect(settings.querySelector("svg")?.getAttribute("class")).toContain("lucide-chevron-down")
+    expect(screen.getByRole("textbox", { name: "Ref" })).toBeTruthy()
+    await user.click(settings)
+    expect(settings.getAttribute("aria-expanded")).toBe("false")
+    expect(screen.queryByRole("textbox", { name: "Ref" })).toBeNull()
+  })
+
   it("offers a Reset that sends a field's default while the field holds another value", async () => {
     const user = userEvent.setup()
     const engine = lateEngine([
