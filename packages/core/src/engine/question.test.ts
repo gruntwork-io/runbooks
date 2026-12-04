@@ -362,6 +362,42 @@ describe("a run whose folder is already there", () => {
   }, 10_000)
 })
 
+describe("a block's question check that throws as it is asked, before it makes an effect", () => {
+  it("is taken as one that dies: a reply is refused, and a run with no answer starts", async () => {
+    const Throws = defineTask({
+      name: "Throws",
+      since: "0.1.0",
+      class: "task",
+      props: Schema.Struct({ label: Schema.String }),
+      children: { kind: "none" },
+      references: {},
+      runbookFiles: () => [],
+      provides: ["run"],
+      effects: ["files"],
+      outputs: () => ({}),
+      question: {
+        choices: [{ key: "go", label: "Go", does: "It goes." }],
+        ask: () => {
+          throw new Error("The check broke.")
+        },
+      },
+      run: () => Stream.empty,
+      instruction: () => [],
+    })
+    await withSession(
+      '<Throws id="throws" label="throws" />',
+      (rb) =>
+        Effect.gen(function* () {
+          expect(yield* rb.ask("throws", "go", "anything")).toEqual(unchecked)
+          expect((yield* rb.view("throws")).question).toBeUndefined()
+          expect((yield* rb.ask("throws"))._tag).toBe("Started")
+          expect((yield* rb.wait("throws")).block.status).toEqual(done)
+        }),
+      { blocks: { Throws } },
+    )
+  })
+})
+
 describe("an answer about a folder the block doesn't ask about now", () => {
   it("asks about the folder the run makes now, and is refused when none is in the way: nothing is deleted", async () => {
     await withSession(FRESH, (rb, fs) =>

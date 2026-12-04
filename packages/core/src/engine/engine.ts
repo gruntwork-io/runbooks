@@ -530,13 +530,17 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
                   )
             return Stream.provideContext(limited, Context.add(services, Scope.Scope, scope))
           },
+          // A block's check, its question and its view data's read are each
+          // made as the effect runs (`suspend`), so a block that throws as it
+          // is asked, before it makes an effect, dies as one whose effect
+          // dies, and its caller takes it so.
           checkResumed: (block, props, resumed) => {
             // As `start`'s run: the block is one of `registry`'s.
             const check: Effect.Effect<
               Option.Option<Notice>,
               never,
               ServicesOf<R>
-            > = block.checkResumed?.(props, resumed) ?? Effect.succeedNone
+            > = Effect.suspend(() => block.checkResumed?.(props, resumed) ?? Effect.succeedNone)
             return Effect.provideContext(check, services)
           },
           ask: (block, props, input) => {
@@ -545,7 +549,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               Option.Option<Question>,
               never,
               ServicesOf<R>
-            > = block.question?.ask(props, input) ?? Effect.succeedNone
+            > = Effect.suspend(() => block.question?.ask(props, input) ?? Effect.succeedNone)
             return Effect.provideContext(asked, services)
           },
           resolve: (at, named, repository) =>
@@ -560,11 +564,10 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               providers.open(provider, config),
             ),
           readViewData: (block, props, input) => {
-            // As `start`'s run: the block is one of `registry`'s.
-            const read: Effect.Effect<unknown, never, ServicesOf<R>> = viewDataOf(block)?.read(
-              props,
-              input,
-            ) ?? Effect.void
+            // As `start`'s run: the block is one of `registry`'s. Made as it runs, as `ask` is.
+            const read: Effect.Effect<unknown, never, ServicesOf<R>> = Effect.suspend(
+              () => viewDataOf(block)?.read(props, input) ?? Effect.void,
+            )
             return Effect.provideContext(read, services)
           },
         }

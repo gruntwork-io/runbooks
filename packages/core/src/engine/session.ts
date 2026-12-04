@@ -374,8 +374,9 @@ export interface Runner {
   /**
    * Asks a task's block whether what a done run that a resumed session
    * took back left is still there (`TaskBlock.checkResumed`): None for a
-   * block that doesn't check. It fails as the block's check does, which
-   * the session takes as an answer that can't tell.
+   * block that doesn't check. It dies as the block's check does, or as
+   * the block throws as it is asked, which the session takes as an answer
+   * that can't tell.
    */
   readonly checkResumed: (
     block: TaskOf<AnyBlock>,
@@ -391,7 +392,8 @@ export interface Runner {
   /**
    * Asks a task's block whether a run with this input meets its question
    * now (`TaskQuestion.ask`), with the block's services, as `start` runs
-   * it: None for a block that asks none.
+   * it: None for a block that asks none. It dies as the block's check
+   * does, or as the block throws as it is asked.
    */
   readonly ask: (
     block: TaskOf<AnyBlock>,
@@ -409,7 +411,8 @@ export interface Runner {
   /**
    * Reads a block's view data (`ViewData.read` in the block contract) with
    * the block's services, as `ask` asks a task's question. It never fails:
-   * what goes wrong is the block's to say in its data.
+   * what goes wrong is the block's to say in its data. It dies as the
+   * block's read does, or as the block throws as it is asked.
    */
   readonly readViewData: (
     block: AnyBlock,

@@ -197,9 +197,10 @@ const render = defineTask({
 
 /**
  * Display whose view data is `value` as a number, a test's handle on what
- * the engine keeps of a read: `"never"` reads forever, `"die"` dies, and
- * any other text that is no number gives NaN, which its schema can't
- * encode as JSON. `size` gives a text of that many characters too.
+ * the engine keeps of a read: `"never"` reads forever, `"die"` dies,
+ * `"throw"` throws as it is asked, before it makes an effect, and any
+ * other text that is no number gives NaN, which its schema can't encode as
+ * JSON. `size` gives a text of that many characters too.
  */
 const gauge = defineDisplay({
   name: "Gauge",
@@ -215,12 +216,14 @@ const gauge = defineDisplay({
   viewData: {
     schema: Schema.Struct({ value: Schema.Number, text: Schema.String }),
     does: "read its gauge",
-    read: (p) =>
-      p.value === "never"
+    read: (p) => {
+      if (p.value === "throw") throw new Error("The gauge broke as it was asked.")
+      return p.value === "never"
         ? Effect.never
         : p.value === "die"
           ? Effect.die(new Error("The gauge broke."))
-          : Effect.succeed({ value: Number(p.value), text: "x".repeat(p.size ?? 0) }),
+          : Effect.succeed({ value: Number(p.value), text: "x".repeat(p.size ?? 0) })
+    },
   },
 })
 
