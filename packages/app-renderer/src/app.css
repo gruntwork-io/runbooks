@@ -24,19 +24,87 @@
 @layer components {
   /*
    * The window as today's app draws it (web/src/App.tsx, Header.tsx,
-   * MDXContainer.tsx): a header bar, then a pane that scrolls, holding the
+   * MDXContainer.tsx): the title bar, then a pane that scrolls, holding the
    * runbook in a card as tall as the pane at least. The card is
    * `markdown-body` (runbook.tsx), so github-markdown.css draws its prose.
    */
   .app {
     @apply flex h-full flex-col;
   }
+  /*
+   * The title bar (titleBar.tsx), as today's Header.tsx draws it. The window
+   * has no frame, so it is dragged by the header, and by nothing in it a
+   * click or a hover is for: its buttons, a field, the runbook's name.
+   */
   .app-header {
-    @apply flex min-h-16 flex-none items-center border-b border-border bg-bg-default p-4 pl-20 text-xl font-bold text-foreground select-none;
+    @apply relative z-10 flex min-h-16 w-full flex-none border-b border-border bg-bg-default p-4 font-semibold text-muted-foreground select-none;
+    -webkit-app-region: drag;
   }
-  /* The Header menu's button, at the header's right (palette/headerMenu.tsx). */
+  .app-header :is(button, input, .title-bar-runbook-name),
+  /* The Header menu, and a tooltip, open over the header's bottom edge: the window takes no drag there. */
+  [data-radix-popper-content-wrapper] {
+    -webkit-app-region: no-drag;
+  }
+  /* Past macOS's traffic lights, which sit inset in the header. Light on dark in the dark theme (logo.tsx). */
+  .app-logo {
+    @apply absolute top-1/2 left-20 h-8 w-auto -translate-y-1/2 text-[#160C56] dark:text-white;
+  }
+  /*
+   * Between the logo and the Header menu, which on Windows and Linux sits
+   * beside the window's controls: a long runbook name fills the room
+   * between them, and is cut short.
+   */
+  .title-bar-center {
+    @apply mr-4 ml-24 flex min-w-0 flex-1 items-center justify-end gap-1.5 md:mx-60 md:justify-center;
+  }
+  .title-bar-runbook {
+    @apply hidden min-w-0 items-center gap-1.5 md:flex;
+  }
+  .title-bar-runbook-name {
+    @apply truncate text-sm text-foreground;
+  }
+  .title-bar-divider {
+    @apply mx-2 h-4 border-l border-border;
+  }
+  .title-bar-session-label {
+    @apply hidden shrink-0 text-xs font-normal lg:inline;
+  }
+  /* How far through the runbook the session is (progress.tsx), as today's RunbookProgress.tsx. */
+  .title-bar-steps {
+    @apply ml-1.5 hidden items-center border-l border-border pl-3 lg:flex;
+  }
+  .progress-count {
+    @apply flex shrink-0 items-center gap-1 text-xs font-normal text-muted-foreground tabular-nums;
+  }
+  .progress-count[data-finished] {
+    @apply text-success;
+  }
+  /* While a step is left, a button to the next one, as the title bar's other buttons are on hover. */
+  button.progress-count {
+    @apply -mx-1 cursor-pointer rounded px-1 py-0.5 transition-colors hover:bg-accent hover:text-foreground;
+  }
+  .progress-count > svg {
+    @apply size-3.5;
+  }
+  .progress-bar {
+    @apply absolute inset-x-0 -bottom-px h-[3px];
+  }
+  .progress-bar > div {
+    @apply h-full bg-success transition-[width] duration-500 ease-out motion-reduce:transition-none;
+  }
+  /*
+   * The Header menu (palette/headerMenu.tsx), at the header's right: on
+   * Windows and Linux clear of the window's controls, which Electron draws
+   * there, about 140px wide.
+   */
+  .title-bar-menu {
+    @apply hidden font-normal md:absolute md:top-1/2 md:right-40 md:block md:-translate-y-1/2;
+  }
+  .title-bar-menu[data-mac] {
+    @apply md:right-5;
+  }
   .header-menu {
-    @apply ml-auto flex cursor-pointer items-center gap-1 text-base font-normal transition-colors hover:text-foreground;
+    @apply flex cursor-pointer items-center gap-1 transition-colors hover:text-foreground;
   }
   /* What dims the page under the command palette, as today's overlay does (palette/palette.tsx). */
   .palette-backdrop {
@@ -68,38 +136,51 @@
   .runbook {
     @apply shrink-0 grow rounded-lg border border-border p-6 shadow-md lg:p-8;
   }
-  /* The runbook's name, as today's header bar shows it. */
-  .runbook-name {
-    @apply mb-4 flex items-center gap-1.5;
-  }
-  .runbook-name > svg {
-    @apply size-4 shrink-0 text-muted-foreground;
-  }
-  .markdown-body .runbook-name > h1 {
-    @apply m-0 border-b-0 p-0 text-sm font-semibold text-foreground;
-  }
   .asking {
     @apply text-muted-foreground;
   }
 
   /*
-   * The welcome (welcome.tsx), as today's WelcomeScreen.tsx: a line in the
-   * middle of the pane, over a card for each way to open a runbook.
+   * The welcome (welcome.tsx), as today's WelcomeScreen.tsx: the logo and a
+   * line in the middle of the pane, over a card for each way to open a
+   * runbook, and the app's version under them.
+   */
+  /*
+   * Centred as today's, in the window's height less 5rem from its top: the
+   * room under the 4rem header, less 9rem at its foot, lifts it the 72px
+   * that takes.
    */
   .welcome {
-    @apply flex min-h-full max-w-lg flex-col justify-center px-6;
+    @apply flex min-h-full max-w-lg flex-col justify-center px-6 pb-36;
   }
   .welcome > h1 {
     @apply mb-10 text-center text-lg font-normal text-muted-foreground;
+  }
+  /* In the brand's colors, as today's runbooks-logo-dark-color.svg and, in the dark theme, -light-color.svg. */
+  .welcome-logo {
+    @apply mx-auto mb-6 h-20 w-auto shrink-0 text-[#160C56] dark:text-white;
+  }
+  .welcome-logo .logo-hex {
+    @apply fill-[#1F64E5] stroke-[#160C56] dark:fill-[#160C56] dark:stroke-[#1F64E5];
+  }
+  .welcome-logo .logo-side {
+    @apply fill-[#160C56] dark:fill-[#1F64E5];
+  }
+  .welcome-logo .logo-top {
+    @apply fill-white;
+    fill-opacity: 1;
+  }
+  .welcome-logo .logo-play {
+    @apply fill-[#89E3BA];
+  }
+  .welcome-version {
+    @apply mt-8 text-center text-xs text-muted-foreground;
   }
   .welcome-way {
     @apply flex items-start gap-3 rounded-lg border border-border bg-muted p-4 text-xs text-muted-foreground;
   }
   .welcome-way > svg {
     @apply mt-0.5 size-5 shrink-0;
-  }
-  .welcome-way pre {
-    @apply mt-2;
   }
   .welcome-way p code {
     @apply rounded bg-accent px-1.5 py-0.5 font-mono text-[11px];
@@ -283,37 +364,56 @@
   }
 
   /*
-   * The header: the title at the left, in today's muted bold, and at the
-   * right, where today's ID label sits, the step mark, the tag and the id.
+   * The header: the title, in today's muted bold, clear of the corner. At
+   * the card's top right, as today's (ScriptBlock.tsx, BoilerplateInputsForm.tsx),
+   * the id badge (blockIdBadge.tsx) and the fold button beside it.
    */
   .block-header {
-    @apply mb-2 flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1;
+    @apply mr-10 mb-2 flex min-h-6 items-center;
+  }
+  /*
+   * With no title it holds at most the icon, drawn in its column: it takes
+   * no room. A task's or a sign-in's first row is then a full-width box (a
+   * script, its variables), which keeps clear of the corner, as today's
+   * does (ScriptBlock.tsx's `clearIdLabel`); a form's first row is a
+   * field's short label.
+   */
+  .block-header:not(:has(> .block-title)) {
+    @apply mb-0 min-h-0;
+  }
+  .block:not([data-class="form"]):has(> .block-corner > .block-id):not(
+      :has(> .block-header > .block-title)
+    ) {
+    @apply pr-16;
   }
   .block-title {
-    @apply order-1 min-w-0 flex-1 font-bold text-muted-foreground;
+    @apply min-w-0 flex-1 font-bold text-muted-foreground;
   }
-  .block-step {
-    @apply order-2 ml-auto text-sm text-muted-foreground;
+  .block-corner {
+    @apply absolute top-3 right-3 z-20 flex items-center gap-1;
   }
-  .block-step[data-done="true"] {
+  .block[data-class="form"] > .block-corner {
+    @apply top-2;
+  }
+  /* Today's BlockIdLabel, its large size: opaque while open, as it opens over the header. */
+  .block-id {
+    @apply relative flex w-fit cursor-pointer items-center gap-1.5 rounded bg-accent/50 px-1.5 py-0.5 font-mono text-xs whitespace-nowrap text-muted-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-ring/50;
+  }
+  .block-id[data-open="true"] {
+    @apply bg-popover shadow-sm ring-1 ring-border;
+  }
+  .block-id > svg {
+    @apply size-3.5 shrink-0;
+  }
+  .block-id > .block-id-copied {
     @apply text-success;
   }
-  .block .block-tag,
-  .block-id {
-    @apply order-3 rounded bg-accent/50 px-1.5 py-0.5 font-mono text-xs whitespace-nowrap text-muted-foreground;
-  }
-  .block .block-tag {
-    @apply ml-auto;
-  }
-  .block-step ~ .block-tag {
-    @apply ml-0;
-  }
-  .block-id {
-    @apply order-4;
+  .block-id-text {
+    @apply max-w-96 min-w-0 truncate font-medium text-popover-foreground;
   }
   /* Today's fold button (AutoCollapse.tsx). */
   .block-fold {
-    @apply order-5 cursor-pointer rounded px-1 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50;
+    @apply cursor-pointer rounded px-1 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50;
   }
   .block[data-folded="true"] > .block-header {
     @apply mb-0;
@@ -456,6 +556,10 @@
   .block .block-blockers ul {
     @apply m-0 list-none p-0;
   }
+  /* Today's hint under "Waiting for input values" (UnmetDependenciesWarning.tsx). */
+  .block .block-blockers p.block-blockers-hint {
+    @apply text-xs font-normal;
+  }
   .block-link {
     @apply rounded bg-warning-muted px-1 font-mono text-xs;
   }
@@ -491,6 +595,25 @@
   .block .block-log {
     @apply m-0 max-h-64 overflow-auto rounded-sm border border-border bg-gray-900 p-3 font-mono text-xs whitespace-pre-wrap text-gray-100;
   }
+  /*
+   * The foot (frame.tsx's Foot), as today's ScriptBlock.tsx draws it: its
+   * bars span the card, under the icon column too, and the column's rule
+   * stops above them. The rule is the card's to its bottom padding, so the
+   * foot covers it with the card's own tint: its gap above is its padding,
+   * not a margin, which would leave the rule showing.
+   */
+  .block-foot {
+    @apply relative flex flex-col gap-2 bg-inherit pt-4;
+  }
+  .block-foot:empty {
+    @apply hidden;
+  }
+  .block:has(> .block-header > .block-icon) > .block-foot {
+    margin-left: calc(-3rem - 1px);
+  }
+  .block-foot > .source-view {
+    @apply mt-0;
+  }
   /* A run's log under its View Logs bar (logs/logView.tsx), as today's ViewLogs.tsx: one bordered box. */
   .block .block-logs {
     @apply rounded-sm border border-border;
@@ -503,6 +626,57 @@
   }
   .block .block-logs .block-log {
     @apply rounded-none border-0 border-t;
+  }
+  /*
+   * The issues bar (issues.tsx), as today's ErrorSummaryBanner.tsx: under
+   * the title bar, centred over the window, red with an error, amber with
+   * warnings only.
+   */
+  .issues {
+    @apply fixed top-15 left-1/2 z-50 flex w-max max-w-[min(42rem,calc(100%-2rem))] -translate-x-1/2 items-center justify-center gap-6 rounded-lg border border-warning/30 bg-warning-muted p-4 text-warning-foreground shadow-md;
+  }
+  .issues[data-errors] {
+    @apply border-destructive/30 bg-destructive-muted text-destructive;
+  }
+  .issues-title {
+    @apply font-medium;
+  }
+  .issues-counts {
+    @apply flex items-center gap-4 text-sm;
+  }
+  .issues-errors,
+  .issues-warnings {
+    @apply flex items-center gap-1 [&>svg]:size-4;
+  }
+  .issues-errors {
+    @apply text-destructive;
+  }
+  .issues-warnings {
+    @apply text-warning-foreground;
+  }
+  .issues-copy {
+    @apply flex cursor-pointer items-center gap-1 rounded px-2 py-1 text-sm transition-colors hover:bg-black/5 [&>svg]:size-3.5;
+  }
+  .issues-copy[data-copied] {
+    @apply bg-success-muted text-success;
+  }
+  .issues-details {
+    @apply flex items-center gap-2 text-sm;
+  }
+  .issues-position {
+    @apply tabular-nums opacity-75;
+  }
+  .issues-details > button {
+    @apply cursor-pointer underline underline-offset-2 hover:opacity-80;
+  }
+  /* Each log line's time, before it, as today's (logs/logBody.tsx). */
+  [data-log-line][data-time]::before {
+    @apply mr-2 text-gray-400;
+    content: attr(data-time);
+  }
+  /* While the run goes on, under its last line, as today's (logs/logBody.tsx). */
+  .log-running {
+    @apply block animate-pulse font-mono text-xs text-gray-400;
   }
   /* Long lines scroll unless the log wraps them (logs/logView.tsx), as today's. */
   .block .block-log.block-log-nowrap {
@@ -586,8 +760,49 @@
   }
 
   /* A run's outputs, as today's ViewOutputs.tsx's table: names, then values, on muted. */
+  /* A task's outputs (frame.tsx's Outputs), as today's View Outputs: a bordered box, a bar that folds them, then the table. */
+  .block-outputs-box {
+    @apply rounded-sm border border-border;
+  }
+  .block-outputs-bar {
+    @apply flex items-center justify-between px-3 py-2 transition-colors hover:bg-accent;
+  }
+  .block-outputs-bar > button:first-child {
+    @apply flex flex-1 cursor-pointer items-center gap-2 text-left text-sm text-foreground;
+  }
+  .block-outputs-bar > button:first-child > svg {
+    @apply size-4 text-muted-foreground;
+  }
+  .block-outputs-copy {
+    @apply inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none;
+  }
+  .block-outputs-copy > svg,
+  .block-output-copy > svg {
+    @apply size-3.5;
+  }
+  .block-outputs-copy > svg[data-copied],
+  .block-output-copy > svg[data-copied] {
+    @apply text-success;
+  }
+  .block .block-outputs-not-copied {
+    @apply m-0 border-t border-border px-3 py-2 text-xs text-destructive;
+  }
   .block .block-outputs {
-    @apply m-0 grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] rounded-sm border border-border bg-muted p-3 font-mono text-xs;
+    @apply m-0 grid max-h-96 grid-cols-[minmax(0,1fr)_minmax(0,2fr)] overflow-y-auto border-t border-border bg-muted p-3 font-mono text-xs;
+  }
+  .block .block-outputs[hidden] {
+    @apply hidden;
+  }
+  /* A value beside its copy button, as today's row: the value cut to three lines, about today's
+     100 characters, its title the whole of it. */
+  .block .block-outputs dd:has(> .block-output-copy) {
+    @apply flex items-start justify-between gap-2;
+  }
+  .block-output-copy {
+    @apply shrink-0 cursor-pointer p-1 text-muted-foreground hover:text-foreground;
+  }
+  .block-output-value {
+    @apply line-clamp-3 min-w-0;
   }
   .block .block-outputs dt,
   .block .block-outputs dd {
@@ -603,7 +818,7 @@
     @apply border-b-0;
   }
   .block-output-hidden {
-    @apply italic;
+    @apply cursor-help;
   }
 
   /* Instruction mode's steps (frame.tsx's InstructionBody): each command as today's code box. */
@@ -635,12 +850,25 @@
     @apply mb-0;
   }
 
-  /* The question a run asks before it starts (frame.tsx's BlockQuestion): a warning, as today's GitClone's folder question. */
+  /* The question a run asks before it starts (frame.tsx's BlockQuestion), as today's GitClone
+     overwrite box: a warning icon, a title, what it is about, its words, then the answers. */
   .block-question {
-    @apply mb-3 space-y-2 rounded-md border border-warning/30 bg-warning-muted p-3 text-sm text-warning-foreground;
+    @apply mb-3 flex items-start gap-2 rounded-md border border-warning/30 bg-warning-muted p-3 text-sm text-warning-foreground;
+  }
+  .block-question > svg {
+    @apply mt-0.5 size-4 shrink-0 text-warning;
+  }
+  .block-question > div {
+    @apply min-w-0 flex-1 space-y-1;
   }
   .block .block-question p {
     @apply m-0;
+  }
+  .block-question strong {
+    @apply text-sm font-medium;
+  }
+  .block-question .block-actions {
+    @apply mt-2;
   }
   /* A long subject with no spaces, such as a path, breaks anywhere rather than widen the block. */
   .block-question code {
@@ -687,8 +915,12 @@
   .source-view-head {
     @apply flex flex-wrap items-center gap-2 px-3 py-2 text-sm transition-colors hover:bg-accent;
   }
+  /* Today's bar (ViewSourceCode.tsx): the toggle spans it, a chevron and a file before its words, as View Logs. */
   .source-view-head button {
-    @apply cursor-pointer text-foreground;
+    @apply flex min-h-6 flex-1 cursor-pointer items-center gap-2 text-left text-foreground;
+  }
+  .source-view-head button > svg {
+    @apply size-4 shrink-0 text-muted-foreground;
   }
   .source-view-path,
   .source-view-note,
@@ -770,23 +1002,22 @@
   .next-run-too-large {
     @apply mt-0.5 block font-sans text-destructive;
   }
-  .block .next-run-facts {
-    @apply m-0 mb-2 flex flex-wrap items-center gap-x-1 gap-y-1 p-0 text-xs text-muted-foreground;
-  }
-  .block .next-run-facts dt {
-    @apply m-0 p-0 font-semibold not-italic;
-  }
-  .block .next-run-facts dd {
-    @apply m-0 mr-2 p-0 font-mono;
-  }
   .block .next-run-code {
     @apply m-0 max-h-64 overflow-auto rounded bg-gray-900 p-3 font-mono text-xs text-gray-100;
+  }
+  /* A next run's file facts above the buttons (sourceView.tsx's ScriptFacts), as today's metadata line: flush, its values plain. */
+  .block .next-run-script .source-view-facts {
+    @apply mb-1 px-0 pb-0;
+  }
+  .block .next-run-script .source-view-facts code {
+    @apply bg-transparent p-0 font-mono text-xs;
   }
   .block .next-run-code > code {
     @apply bg-transparent p-0 whitespace-pre-wrap wrap-anywhere;
   }
-  /* An invisible character, by its code point (scriptText.tsx): amber, on the dark box and the light one alike. */
-  .block .next-run-invisible {
+  /* An invisible character, by its code point (scriptText.tsx): amber, on the dark box and the light one alike, and in the runbook's name in the title bar. */
+  .block .next-run-invisible,
+  .app-header .next-run-invisible {
     @apply mx-px rounded-sm bg-amber-300 px-0.5 font-sans text-[10px] font-semibold text-black;
   }
   /* Where a text stops past its marks (scriptText.tsx), on the dark box and the light one alike. */
@@ -802,7 +1033,9 @@
 
   /*
    * The common auth view (authView.tsx), as today's AwsAuth: tabs over an
-   * amber rule, the chosen one amber and underlined (AuthTabs.tsx).
+   * amber rule, the chosen one amber and underlined (AuthTabs.tsx). Its
+   * words are the dark amber, which reads at 4.5:1 on the block's amber
+   * surface (theme.test.ts); today's bright amber reads at 2.55:1 there.
    */
   .auth-tabs {
     @apply mb-4 flex gap-1 border-b border-warning/30;
@@ -811,7 +1044,64 @@
     @apply cursor-pointer px-4 py-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground;
   }
   .auth-tabs [aria-selected="true"] {
-    @apply -mb-px border-b-2 border-warning text-warning hover:text-warning;
+    @apply -mb-px border-b-2 border-warning text-warning-foreground hover:text-warning-foreground;
+  }
+  .auth-tabs [role="tab"] svg {
+    @apply mr-2 inline size-4;
+  }
+  /* MethodGuide.tsx's MethodLead: what the chosen method does, above its fields. */
+  .block .auth-lead {
+    @apply m-0 text-sm text-muted-foreground;
+  }
+  /* A secret field's box, its eye button inside its right edge, as today's CredentialsForm and PatForm. */
+  .auth-secret {
+    @apply relative;
+  }
+  .auth-secret > input {
+    @apply w-full pr-10;
+  }
+  .auth-secret > button {
+    @apply absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground;
+  }
+  .auth-secret > button > svg {
+    @apply size-4;
+  }
+  /* A field's line of help, as today's PatForm draws the instance URL's. */
+  .block .auth-field-help {
+    @apply m-0 text-xs text-muted-foreground;
+  }
+  /* MethodGuide.tsx's SetupGuide: a question that opens its answer in a muted box. */
+  .auth-helps {
+    @apply grid gap-2;
+  }
+  .block .auth-help {
+    @apply m-0 text-sm;
+  }
+  .auth-help > summary {
+    @apply cursor-pointer text-info;
+  }
+  .auth-help > div {
+    @apply mt-2 rounded border border-border bg-muted p-3 text-muted-foreground;
+  }
+  /* The answer's paragraphs and lists a step apart, a list's items closer (the markdown's `li + li`). */
+  .block .auth-help > div :where(p, ol, ul) {
+    @apply m-0;
+  }
+  .block .auth-help > div > * + * {
+    @apply mt-2;
+  }
+  .block .auth-help ol {
+    @apply list-decimal pl-4;
+  }
+  .block .auth-help ul {
+    @apply list-disc pl-4;
+  }
+  .auth-help a {
+    @apply text-info hover:underline;
+  }
+  .auth-help code,
+  .auth-field-help code {
+    @apply rounded bg-accent px-1 text-foreground;
   }
   /* Today's sign-in fields (CredentialsForm.tsx): smaller labels, a red mark, typed text in mono. */
   .auth-form {
@@ -977,6 +1267,35 @@
   .form-label-row {
     @apply flex items-baseline gap-2;
   }
+  /* Today's source tabs (GitClone's SourceSelect.tsx): a row over a rule, the chosen tab underlined. */
+  .form-tabs {
+    @apply mb-2 flex gap-1 border-b border-border;
+  }
+  .form-tabs > button {
+    @apply flex cursor-pointer items-center gap-2 px-4 py-2 text-sm font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  .form-tabs > button[aria-selected="true"] {
+    @apply -mb-px border-b-2 border-primary text-foreground;
+  }
+  .form-tabs > button > svg {
+    @apply size-4;
+  }
+  /* Today's InfoTooltip: a small muted (i) beside the label, and a dark tooltip holding the field's help. */
+  .form-tip {
+    @apply inline-flex cursor-help items-center self-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring;
+  }
+  .form-tip > svg {
+    @apply size-3.5;
+  }
+  .form-tip-content {
+    @apply z-50 max-w-[280px] rounded-md bg-foreground px-4 py-3 text-sm text-background;
+  }
+  .form-tip-content p {
+    @apply m-0;
+  }
+  .form-tip-arrow {
+    @apply fill-foreground;
+  }
   /* Today's field reset: small, muted, with its arrow. */
   .form-reset {
     @apply inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring;
@@ -992,7 +1311,7 @@
   }
   /* Today's inputs (FormControls.tsx's getInputClassName). */
   .form-field :where(input:not([type="checkbox"]), select, textarea) {
-    @apply rounded-md border border-input bg-card px-3 py-2 text-foreground outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring;
+    @apply rounded-md border border-input bg-card px-3 py-2 text-foreground outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring aria-invalid:border-destructive;
   }
   /* Today's number fields are narrow, and its picks as wide as their longest. */
   .form-field input[type="number"] {
@@ -1159,12 +1478,17 @@
     @apply m-0 text-base font-semibold text-foreground;
   }
   .files-panel-header > button,
-  .files-show,
   .files-copy {
     @apply inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground [&>svg]:size-4;
   }
+  /*
+   * As today's (App.tsx): a "<>" button beside the runbook's card, at its
+   * top, outside the pane that scrolls. The card is 55rem wide and
+   * centred in the pane (.runbook), which is the split's width while the
+   * panel is hidden.
+   */
   .files-show {
-    @apply absolute top-3 right-5 z-20 hidden border border-border bg-bg-default shadow-sm;
+    @apply absolute top-3 left-[calc(50%+27.5rem+0.75rem)] z-20 hidden cursor-pointer rounded-lg border border-border p-3 text-muted-foreground transition-all duration-200 hover:bg-accent [&>svg]:size-5;
   }
   /*
    * Centred in a row of its own above the pane it shows, as today's
@@ -1187,9 +1511,9 @@
     @apply mb-1 text-sm font-medium text-foreground;
   }
   .files-path {
-    @apply mb-3 flex items-center gap-1 font-mono text-xs text-muted-foreground;
+    @apply mb-3 flex items-center gap-1 font-mono text-xs text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0;
   }
-  .files-path > span:first-child {
+  .files-path > span:first-of-type {
     @apply min-w-0 truncate;
   }
   .files-copied {
@@ -1220,8 +1544,48 @@
   .files-card-lines {
     @apply shrink-0 text-muted-foreground;
   }
+  /*
+   * As today's (CollapsibleFileHeader.tsx): a chevron that folds the card,
+   * when it folds, a file icon and the path, then a button that copies it.
+   */
+  .files-card-name {
+    @apply flex min-w-0 flex-1 items-center gap-1;
+  }
+  .files-card-title {
+    @apply flex min-w-0 items-center gap-2 text-left [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground;
+  }
+  button.files-card-title {
+    @apply -my-1 -ml-1 cursor-pointer rounded-sm py-1 pl-1 hover:bg-accent;
+  }
+  .files-card-title > svg[data-open] {
+    @apply rotate-90;
+  }
+  .files-card-title > .files-card-path {
+    @apply min-w-0 truncate text-foreground;
+  }
+  .files-card-name > .files-copy {
+    @apply size-5 shrink-0 [&>svg]:size-3.5;
+  }
+  /*
+   * A file's text, and each line's number in a gutter beside it, as today's
+   * (prismStyles.ts): the stylesheet's own (`data-numbers`, fileCard.tsx),
+   * so it is no text to find or copy, and as wide as the last number. The
+   * lines don't wrap and the two share a line height, so each number stays
+   * beside its line.
+   */
   .files-card > pre {
-    @apply m-0 max-h-[32rem] overflow-auto p-3 font-mono text-xs;
+    @apply m-0 max-h-[32rem] overflow-auto p-3 font-mono text-xs leading-4 whitespace-pre;
+  }
+  .files-card > pre > code {
+    @apply relative isolate block w-max min-w-full;
+  }
+  /* Side by side, inline: a selection's text gains no line break before the file's. */
+  .files-card > pre > code > .files-text {
+    @apply inline-block align-top;
+  }
+  .files-card > pre > code::before {
+    @apply mr-2 inline-block border-r border-border pr-3 text-right align-top text-[11px] leading-4 text-muted-foreground select-none;
+    content: attr(data-numbers);
   }
   .files-card > .files-note {
     @apply m-0 px-3 py-2;
@@ -1257,14 +1621,15 @@
   .files-dismiss-all {
     @apply flex cursor-pointer items-center gap-1 rounded border border-border px-1.5 py-0.5 text-xs font-normal text-muted-foreground hover:bg-accent hover:text-foreground [&>svg]:size-3;
   }
-  .files-line {
-    @apply -mx-3 block min-h-[1lh] px-3;
+  /* Under the text, the card's width: a run of changed lines, or where removed lines stood. */
+  .files-line-mark {
+    @apply absolute -inset-x-3 -z-10;
   }
-  .files-line[data-changed] {
+  .files-line-mark[data-changed] {
     @apply bg-success-muted;
   }
-  .files-line[data-removed-before] {
-    @apply border-t-2 border-destructive;
+  .files-line-mark[data-removed-before] {
+    @apply -mt-px border-t-2 border-destructive;
   }
   .files-count:has(.files-changed) {
     @apply flex items-center gap-1.5;
@@ -1419,7 +1784,7 @@
   .files-diff-fold > td {
     @apply p-0;
   }
-  /* text-info: 4.51:1 on bg-info-muted (light) and 5.46:1 (dark), over AA's 4.5 for 12px text. */
+  /* text-info: 4.63:1 on bg-info-muted (light) and 5.46:1 (dark), over AA's 4.5 for 12px text. */
   .files-diff-fold button {
     @apply flex w-full cursor-pointer items-center gap-2 bg-info-muted px-3 py-1.5 text-xs font-medium text-info hover:text-foreground [&>svg]:size-4;
   }
@@ -1460,27 +1825,26 @@
   }
 
   /*
-   * The open session (sessions/sessionBar.tsx), above its runbook: its name
-   * as today's title bar draws it, a pill that a click turns into a field
-   * (web/src/components/layout/SessionName.tsx), and the notice of how it
+   * The open session's name in the title bar, a pill that a click turns
+   * into a field, as today's SessionName.tsx draws it (sessions/
+   * sessionName.tsx), and above the runbook the notice of how the session
    * opened, as today's SessionResumedNotice.tsx.
    */
-  .session-bar,
   .session-notice {
     @apply mx-auto w-full max-w-[55rem];
-  }
-  .session-bar {
-    @apply mb-2 flex items-center gap-1.5 text-xs text-muted-foreground;
   }
   .session-name,
   .session-name-field {
     @apply rounded-full border px-2 py-0.5 font-mono text-xs font-normal text-foreground;
   }
   .session-name {
-    @apply flex shrink-0 cursor-text items-center gap-1 border-border bg-muted transition-colors hover:border-ring focus-visible:border-ring;
+    @apply flex shrink-0 cursor-default items-center gap-1 border-border bg-muted transition-colors hover:cursor-text hover:border-ring focus-visible:border-ring;
   }
   .session-name > svg {
-    @apply size-3 text-muted-foreground;
+    @apply size-3 text-muted-foreground transition-colors;
+  }
+  .session-name:is(:hover, :focus-visible) > svg {
+    @apply text-foreground;
   }
   .session-name-form {
     @apply relative shrink-0;
@@ -1488,7 +1852,7 @@
   .session-name-field {
     @apply w-56 border-border bg-bg-default outline-none focus:ring-1 focus:ring-ring aria-invalid:border-destructive;
   }
-  /* The bar's copy buttons and what they say (sessions/copyButton.tsx), as today's title bar's. */
+  /* The title bar's copy buttons and what they say (sessions/copyButton.tsx), as today's. */
   .session-copy {
     @apply shrink-0 cursor-pointer rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground;
   }
@@ -1505,7 +1869,7 @@
     @apply text-destructive;
   }
   .session-name-problem {
-    @apply absolute top-full left-0 z-10 mt-2 w-72 rounded-md border border-border bg-popover p-2 text-xs text-destructive shadow-md;
+    @apply absolute top-full left-1/2 z-10 mt-2 w-72 -translate-x-1/2 rounded-md border border-border bg-popover p-2 text-xs font-normal text-destructive shadow-md;
   }
   .session-notice {
     @apply mb-3 flex items-start gap-3 rounded-md border border-info/40 bg-info-muted px-4 py-3 text-sm;
@@ -1529,7 +1893,7 @@
   }
   /*
    * break-words: a long SHELL path in a reason wraps rather than overflow.
-   * text-info, as an info Admonition's text on the same surface: 4.51:1 on
+   * text-info, as an info Admonition's text on the same surface: 4.63:1 on
    * bg-info-muted (light) and 5.46:1 (dark), over AA's 4.5.
    */
   .session-notice-text {

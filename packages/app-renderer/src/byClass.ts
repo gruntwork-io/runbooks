@@ -43,6 +43,27 @@ export function statusOf(shown: Shown | undefined): BlockStatus | undefined {
   }
 }
 
+/**
+ * Whether only the block's own fields hold its run, or a form's submit
+ * (`runNeedsInput`): a form's or a task's, as no other class has fields
+ * of its own.
+ */
+export function runNeedsInputOf(shown: Shown | undefined): boolean {
+  if (shown === undefined) return false
+  switch (shown.class) {
+    case "form":
+    case "task":
+      return shown.runNeedsInput === true
+    case "display":
+    case "credential":
+      return false
+    default: {
+      const unhandled: never = shown
+      throw new Error(`The window has no runNeedsInput of ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
+
 /** The page of the latest run's log the window holds: a task's, as only a task runs. */
 export function logOf(view: BlockView | undefined): LogPage | undefined {
   if (view === undefined) return undefined

@@ -175,6 +175,19 @@ describe("a repository's changed files", () => {
     expect(rows("long.txt").at(-1)).toEqual(["13", "13", " ", "line 12"])
   })
 
+  it("keeps every card open at 25 files", () => {
+    const files = Array.from({ length: 25 }, (_, i) => ({
+      path: `file-${String(i).padStart(2, "0")}.tf`,
+      change: "created",
+      additions: 1,
+      deletions: 0,
+      diff: { _tag: "Lines", lines: [addition(`file ${i}`)] },
+    }))
+    render(<ChangedFiles changes={changesOf(files)} />)
+    // Counted, not compared: a failing compare of elements prints the whole page.
+    expect(screen.queryAllByRole("row").length).toBe(25)
+  })
+
   it("keeps folders open at first, and starts every card folded past 25 files", async () => {
     const files = Array.from({ length: 26 }, (_, i) => ({
       path: `modules/file-${String(i).padStart(2, "0")}.tf`,

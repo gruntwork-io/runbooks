@@ -280,7 +280,7 @@ describe("the window's Custom CA Certificate… items", () => {
     const commands = makeWindowCommands(engine, [...COMMAND_SOURCES, customCaCommands(opener)])
     render(
       <>
-        <App engine={engine} commands={commands} />
+        <App engine={engine} commands={commands} version="0.31.0" />
         <CustomCaDialog engine={engine} opener={opener} />
       </>,
     )

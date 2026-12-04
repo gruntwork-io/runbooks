@@ -1,5 +1,5 @@
 /** A Files panel button that copies a path, and says whether it did, and a folder shown with one. */
-import { Copy } from "lucide-react"
+import { Copy, Folder } from "lucide-react"
 import { useState } from "react"
 
 export function CopyButton({ text, label }: { readonly text: string; readonly label: string }) {
@@ -24,11 +24,23 @@ export function CopyButton({ text, label }: { readonly text: string; readonly la
   )
 }
 
-/** The folder, as today's panel shows it (`./generated`, `./infra`), and a button that copies its full path. */
-export function FolderPath({ folder }: { readonly folder: string }) {
+/**
+ * The folder, as today's panel shows it (LocalPathRow.tsx), beside a folder
+ * icon: its name in the folder `within` names (`session/generated`), or
+ * `./` when the caller names none (`./infra`); and a button that copies
+ * its full path.
+ */
+export function FolderPath({
+  folder,
+  within = ".",
+}: {
+  readonly folder: string
+  readonly within?: string
+}) {
   return (
     <div className="files-path">
-      <span title={folder}>{`./${folder.split(/[\\/]/).at(-1) ?? ""}`}</span>
+      <Folder aria-hidden />
+      <span title={folder}>{`${within}/${folder.split(/[\\/]/).at(-1) ?? ""}`}</span>
       <CopyButton text={folder} label={`Copy full path: ${folder}`} />
     </div>
   )

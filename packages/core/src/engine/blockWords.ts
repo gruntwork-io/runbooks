@@ -60,15 +60,18 @@ const shownWithin = (max: number, mark: Mark, text: string): string => {
 
 /**
  * A block's question as every client gets it, and as a reply names its
- * subject: `subject` and `heading` each one line, `message` several, the
- * heading and message each cut to `LIMITS.maxQuestionChars`. A subject is
- * never cut, as a reply names it: one longer than the limit as written is
- * left as it is, unread, for the engine refuses it by its length and shows
- * none of it.
+ * subject: `subject`, its label and `heading` each one line, `message`
+ * several, the label, heading and message each cut to
+ * `LIMITS.maxQuestionChars`. A subject is never cut, as a reply names it:
+ * one longer than the limit as written is left as it is, unread, for the
+ * engine refuses it by its length and shows none of it.
  */
-export const shownQuestion = ({ subject, heading, message }: Question): Question => ({
+export const shownQuestion = ({ subject, subjectLabel, heading, message }: Question): Question => ({
   subject:
     subject.length > LIMITS.maxQuestionChars ? subject : markedOneLine(redactSecrets(subject)),
+  ...(subjectLabel === undefined
+    ? {}
+    : { subjectLabel: shownWithin(LIMITS.maxQuestionChars, markedOneLine, subjectLabel) }),
   heading: shownWithin(LIMITS.maxQuestionChars, markedOneLine, heading),
   message: shownWithin(LIMITS.maxQuestionChars, markedInvisible, message),
 })

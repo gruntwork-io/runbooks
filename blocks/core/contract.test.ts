@@ -946,7 +946,10 @@ describe("the exit-code table", () => {
   it("succeeds on 0, warns on 2 and fails on any other code, with the code", async () => {
     expect(await end(0)).toEqual(Result.succeed([]))
     const warned = await end(2)
-    expect(Result.isSuccess(warned) && warned.success.map((e) => e._tag)).toEqual(["Warning"])
+    // A warning by its code, which the status carries, and no line for the log.
+    expect(Result.isSuccess(warned) && warned.success).toEqual([
+      { _tag: "ExitWarning", exitCode: 2 },
+    ])
     for (const exitCode of [1, 3, 126, 127, 130, 255, -1]) {
       const failed = await end(exitCode)
       expect(Result.isFailure(failed) && failed.failure).toMatchObject({

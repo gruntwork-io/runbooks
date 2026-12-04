@@ -371,7 +371,7 @@ test.describe("GitPullRequest in the window", () => {
       .click()
     await expect(page.locator("#runbook-block-infra")).toHaveAttribute("data-status", "Done")
     await expect(page.locator("#runbook-block-infra")).toHaveAttribute("data-outcome", "success")
-    await expect(mr.getByText("Needs input: MR Title")).toBeVisible()
+    await expect(mr).toHaveAttribute("data-status", "NeedsInput")
     await mr.getByRole("textbox", { name: "MR Title" }).fill("Add the VPC module")
     await expect(
       mr.getByRole("button", { name: "Create Merge Request", exact: true }),

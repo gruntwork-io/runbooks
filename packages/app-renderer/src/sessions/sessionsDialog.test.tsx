@@ -197,6 +197,14 @@ describe("the Sessions dialog", () => {
     expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Filter sessions" }))
   })
 
+  it("is as wide as today's: the kit dialog's 32rem from a small window up", async () => {
+    const { open } = await sessionsOf()
+    await open()
+    const classes = dialog().className.split(" ")
+    expect(classes).toContain("sm:max-w-lg")
+    expect(classes.filter((name) => name.includes("max-w-2xl"))).toEqual([])
+  })
+
   it("narrows the list by session name or runbook as a filter is typed, ignoring case", async () => {
     const user = userEvent.setup()
     const { open } = await sessionsOf()

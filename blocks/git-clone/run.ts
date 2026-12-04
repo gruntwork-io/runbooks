@@ -60,6 +60,7 @@ import {
   watchBounds,
 } from "@runbooks/core/domain/git/cloneBounds"
 import { buildCloneSteps, normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
+import { labelInside } from "@runbooks/core/relative-path"
 import { SAFE_BARE_REPOSITORY_GIT_VERSION } from "@runbooks/core/domain/git/env"
 import { type GitFailure, gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { DEFAULT_GITHUB_HOST, tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
@@ -87,6 +88,7 @@ import { GitClient, type GitEnvironment } from "@runbooks/core/services/GitClien
 import { collectOutput, linesCut, wholeLines } from "@runbooks/core/services/ProcessSpawner"
 import type { GitCloneReferenced } from "./block.ts"
 import { FIELD, sourceOf, textOf } from "./fields.ts"
+import type { CloneFindings } from "./findings.ts"
 
 /**
  * Its outputs, always given: `clone_path` the repository's folder,
@@ -102,7 +104,7 @@ export const OUTPUTS = {
 } as const
 
 type OutputKey = keyof typeof OUTPUTS
-type Event = TaskEvent<OutputKey>
+type Event = TaskEvent<OutputKey, CloneFindings>
 type GitEnv = Record<string, string | undefined>
 
 /** The GitLab host a `GITLAB_TOKEN` is for when `GITLAB_HOST` doesn't say. */
@@ -794,10 +796,17 @@ const clone = (input: CloneInput): Stream.Stream<Event, TaskFailed, FileSystem |
           const files = yield* trackedFiles(folder, env)
           const branch = yield* branchCheckedOut(folder, env)
           yield* Ref.set(settled, true)
+          const inWorkingFolder = labelInside(input.roots.working, folder)
+          const found: CloneFindings = {
+            ...(files === undefined ? {} : { files }),
+            path: folder,
+            ...(inWorkingFolder === undefined ? {} : { inWorkingFolder }),
+          }
           return Stream.fromIterable([
             log(`Clone complete${counted(files)}.`),
             ...outputEvents({ clone_path: folder, ...ownerAndName(url), org_id: "", repo_id: "" }),
             ...branch,
+            { _tag: "Findings", findings: found } satisfies Event,
           ])
         }),
       )

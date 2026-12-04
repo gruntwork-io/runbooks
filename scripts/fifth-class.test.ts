@@ -109,8 +109,8 @@ const FIFTH_CLASS_SHOWN: ReadonlyArray<readonly [string, string, string]> = [
   ],
   [
     "packages/core/src/engine/protocol.ts",
-    'class: Schema.Literals(["form", "task", "credential"]),',
-    'class: Schema.Literals(["form", "task", "credential", "fifth"]),',
+    'class: Schema.Literals(["form", "credential"]),',
+    'class: Schema.Literals(["form", "credential", "fifth"]),',
   ],
 ]
 

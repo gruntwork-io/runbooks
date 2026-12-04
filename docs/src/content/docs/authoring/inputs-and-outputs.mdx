@@ -203,6 +203,12 @@ Other blocks publish outputs of their own, which their pages list: the auth bloc
 
 A [`<Prerequisites>`](/authoring/blocks/prerequisites/) block publishes where it found each tool and the versions it read, such as `{{ .outputs.<block_id>.tofu_version }}`. See [Outputs](/authoring/blocks/prerequisites/#outputs).
 
+### Seeing a block's outputs
+
+Once a block that gives outputs is done, **View Outputs** under its log says how many it gave and lists them: each name, its value, and a button that copies the value. Clicking the bar folds the list, and clicking it again opens it. **Copy JSON**, beside it, copies every output as one JSON object. A sign-in block lists its outputs the same way, under the block.
+
+A [sensitive output](#sensitive-outputs) shows `••••••••` in place of its value, with no copy button, and a screen reader reads it as "Sensitive value hidden". **Copy JSON** gives it as `<redacted>`.
+
 ### Sensitive outputs
 
 When an output holds a credential, such as a secret key, token or password, write `sensitive:` before its key:
@@ -223,7 +229,7 @@ Runbooks hands a sensitive output's real value only to what uses it:
 
 Everywhere Runbooks only shows a value, a sensitive one is hidden. That goes for a [sensitive form field](/authoring/boilerplate/#variable-properties) as much as for a sensitive output:
 
-- The block's list of outputs, under its log, says "Hidden: it is sensitive." in place of the value.
+- The block's list of outputs, under its log, shows `••••••••` in place of the value, and **Copy JSON** gives `<redacted>` (see [Seeing a block's outputs](#seeing-a-blocks-outputs)).
 - Text a block shows, such as its `title`, `description` or messages, shows `<redacted>` in its place. So does a `<TemplateInline>` preview, in the file and in its name.
 - A [runbook test](/authoring/testing/) can't read it: an `output_equals` or `output_matches` assertion on it fails, saying the output is sensitive.
 
@@ -305,8 +311,6 @@ Use `fromJson` to parse JSON output values, then `range` to iterate:
 When a block references outputs from a block that isn't done, it says "Waiting for:" and names that block, with a link to it, and its Run or Generate button is disabled. Text it shows keeps the `{{ }}` of an output that isn't there yet as written.
 
 A Command or Check block's button is also disabled while the upstream block is running again. If that run is stopped, the upstream block says "Cancelled", and it keeps the outputs its earlier run gave: the block can run with them. See [Run order](/authoring/blocks/command/#run-order). A field whose options come from an output waits for its block too.
-
-After a block runs, its outputs are listed under its log, each name with its value. A [sensitive output](#sensitive-outputs) says "Hidden: it is sensitive." in place of its value.
 
 <Aside type="note">
 Block outputs are saved in the runbook's [session](/commands/sessions/). When the runbook reloads or the session resumes, blocks that ran publish their outputs again, except an `<Iframe>`. See [Resuming a session](/commands/sessions/#resuming-a-session).

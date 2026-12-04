@@ -143,11 +143,14 @@ function visibleLines(el: HTMLElement | null): LineSpan | null {
  */
 export function LogView({
   block,
+  idAsWritten,
   page,
   status,
   runbook,
 }: {
   readonly block: BlockView["block"]
+  /** The block's id as the author wrote it, which the maximized log's title names: absent, `block`. */
+  readonly idAsWritten?: string | undefined
   /** The latest run's page the window follows; none before a run. */
   readonly page: LogPage | undefined
   readonly status: BlockStatus | undefined
@@ -163,9 +166,12 @@ export function LogView({
     setSeen({ run: page?.run, running })
     if ((page !== undefined && page.run !== seen.run) || (running && !seen.running)) setOpen(true)
   }
-  return page === undefined ? null : (
+  return page === undefined ? (
+    <NoRunLog open={open} onOpen={setOpen} />
+  ) : (
     <RunLog
       block={block}
+      named={idAsWritten ?? block}
       page={page}
       running={running}
       open={open}
@@ -175,9 +181,70 @@ export function LogView({
   )
 }
 
+/**
+ * The View Logs bar of a block that hasn't run, as today's shows it before
+ * a run: open, it says there are no logs yet.
+ */
+function NoRunLog({
+  open,
+  onOpen,
+}: {
+  readonly open: boolean
+  readonly onOpen: (open: boolean) => void
+}) {
+  const id = useId()
+  return (
+    <div className="block-logs">
+      <div className="block-logs-bar" {...FIND_IGNORE}>
+        <ViewLogsToggle
+          open={open}
+          controls={open ? id : undefined}
+          onClick={() => onOpen(!open)}
+        />
+      </div>
+      {open ? (
+        <p id={id} className="block-log-part" {...FIND_IGNORE}>
+          No logs yet.
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+/** The bar's button that opens and closes the log, as today's: a chevron, a terminal, View Logs. */
+function ViewLogsToggle({
+  open,
+  controls,
+  onClick,
+}: {
+  readonly open: boolean
+  /** The log's id, while it is open. */
+  readonly controls: string | undefined
+  readonly onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      aria-controls={controls}
+      onClick={onClick}
+      className="flex min-h-6 flex-1 cursor-pointer items-center gap-2 text-left"
+    >
+      {open ? (
+        <ChevronDown className="size-4 text-muted-foreground" aria-hidden="true" />
+      ) : (
+        <ChevronRight className="size-4 text-muted-foreground" aria-hidden="true" />
+      )}
+      <SquareTerminal className="size-4 text-muted-foreground" aria-hidden="true" />
+      <span className="text-sm text-foreground">View Logs</span>
+    </button>
+  )
+}
+
 /** A run's log, open or closed under its View Logs bar. */
 function RunLog({
   block,
+  named,
   page,
   running,
   open,
@@ -185,6 +252,8 @@ function RunLog({
   prompt,
 }: {
   readonly block: BlockView["block"]
+  /** The block's id as the author wrote it, which the maximized log's title names. */
+  readonly named: string
   readonly page: LogPage
   readonly running: boolean
   readonly open: boolean
@@ -465,24 +534,14 @@ function RunLog({
       }}
     >
       <div className="block-logs-bar" {...FIND_IGNORE}>
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-controls={open ? inlineId : undefined}
+        <ViewLogsToggle
+          open={open}
+          controls={open ? inlineId : undefined}
           onClick={() => {
             if (open) closeSearch(false)
             onOpen(!open)
           }}
-          className="flex min-h-6 flex-1 cursor-pointer items-center gap-2 text-left"
-        >
-          {open ? (
-            <ChevronDown className="size-4 text-muted-foreground" aria-hidden="true" />
-          ) : (
-            <ChevronRight className="size-4 text-muted-foreground" aria-hidden="true" />
-          )}
-          <SquareTerminal className="size-4 text-muted-foreground" aria-hidden="true" />
-          <span className="text-sm text-foreground">View Logs</span>
-        </button>
+        />
         {/* The tools need lines; Maximize logs shows from a run's start, as today's. */}
         {page.total === 0 && !running ? null : (
           <div className="flex items-center gap-1">
@@ -508,7 +567,7 @@ function RunLog({
       {maximized ? (
         <Maximized
           dialogRef={dialogRef}
-          block={block}
+          block={named}
           onOpen={() => {
             if (find.open) {
               setFocusRequest((n) => n + 1)

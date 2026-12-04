@@ -46,6 +46,34 @@ export const staysInside = (written: string): boolean => {
 }
 
 /**
+ * The label a window shows for `path`, absolute, in `root`, as
+ * `session/<label>`: the rest of `path` after `root` and its separators,
+ * never empty. A label, not a guard: it compares text and resolves
+ * nothing, so it gives none where text alone can't place the path:
+ * - an empty root or path, or `root` itself, which has no label;
+ * - a `.` part, or a part that goes up as Windows reads one (`goesUp`:
+ *   `..`, `...` or `.. `), under any root, as each rule here is one rule
+ *   on every system: macOS and Linux read `...` as a name, and the window
+ *   shows its whole path;
+ * - under a root that uses `/`, where `\` is part of a name, a `\` in the
+ *   path. A `\` that ends such a root is the end of its last folder's
+ *   name, not a separator.
+ * Whether a path is inside a root is `resolvePaths`'s to decide
+ * (engine/roots.ts).
+ */
+export const labelInside = (root: string, path: string): string | undefined => {
+  if (root === "" || path === "") return undefined
+  const slashes = root.includes("/")
+  if (slashes && path.includes("\\")) return undefined
+  if (pathParts(path).some((part) => part === "." || goesUp(part))) return undefined
+  const trimmed = root.replace(slashes ? /\/+$/ : /[/\\]+$/, "")
+  if (!path.startsWith(trimmed)) return undefined
+  const rest = path.slice(trimmed.length)
+  if (!/^[/\\]/.test(rest)) return undefined
+  return rest.replace(/^[/\\]+/, "") || undefined
+}
+
+/**
  * The pattern of a path neither absolute anywhere nor with a part that goes
  * up, for a form field's `regex` validation (compiled with no flags):
  * matches exactly when `!isAbsoluteAnywhere(p) && !hasUpPart(p)`.

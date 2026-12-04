@@ -161,7 +161,7 @@ describe("a finish", () => {
     )
     expect(ends).toEqual([
       { _tag: "Done", outcome: "success" },
-      { _tag: "Done", outcome: "warning" },
+      { _tag: "Done", outcome: "warning", exitCode: 2 },
       expect.objectContaining({ _tag: "Failed" }),
     ])
     expect(ends[2]).toMatchObject({

@@ -146,6 +146,7 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
         /** Its subject, `repeat` times over. */
         subject: Schema.String,
         repeat: Schema.optionalKey(Schema.Int),
+        subjectLabel: Schema.optionalKey(Schema.String),
         heading: Schema.optionalKey(Schema.String),
         message: Schema.optionalKey(Schema.String),
       }),
@@ -161,6 +162,7 @@ const rootsRegistry = (seen: Seen, cloning: Effect.Effect<void>) => {
           Effect.succeed(
             Option.some({
               subject: p.subject.repeat(p.repeat ?? 1),
+              ...(p.subjectLabel === undefined ? {} : { subjectLabel: p.subjectLabel }),
               heading: p.heading ?? "Asks",
               message: p.message ?? "Go?",
             }),

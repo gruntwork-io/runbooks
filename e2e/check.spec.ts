@@ -26,7 +26,7 @@ test.describe("Check in the window", () => {
     const missing = page.locator("#runbook-block-missing")
     await trust(page)
 
-    await expect(tools.locator(".block-status")).toHaveText("Ready")
+    await expect(tools).toHaveAttribute("data-status", "Idle")
     // disk reads tools' output and variables.
     await expect(disk.getByText("Waiting for:")).toBeVisible()
     await expect(page.getByRole("button", { name: "Run", exact: true })).toHaveCount(0)
@@ -44,9 +44,9 @@ test.describe("Check in the window", () => {
     await expect(disk).toHaveAttribute("data-outcome", "warning")
     // Its warnMessage, in place of "Done, with warnings".
     await expect(disk.locator(".block-status")).toHaveText("Low on disk space")
-    // The log_warn line, then why a warning still gives its outputs.
+    // The log_warn line alone: the log holds only what the script printed.
     await expect(disk.getByLabel("Log output", { exact: true })).toHaveText(
-      /^\[[\dTZ:-]+\] \[WARN\] +less than 5GB free\nThe script exited with code 2, a warning: its outputs are kept, and the blocks after it can run\.\n$/,
+      /^\[[\dTZ:-]+\] \[WARN\] +less than 5GB free\n$/,
     )
     await expect(disk.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText(["4GB"])
 
@@ -62,7 +62,7 @@ test.describe("Check in the window", () => {
     await expect(missing.getByRole("button", { name: "Check", exact: true })).toBeVisible()
   })
 
-  test("says Checking while a check runs, and offers Cancel in place of Check", async ({
+  test("says Checking... while a check runs, and offers Stop, with Check off", async ({
     launch,
   }, testInfo) => {
     // The check waits for this file (blocks/check/testdata/waits).
@@ -74,9 +74,9 @@ test.describe("Check in the window", () => {
     await trust(page)
 
     await waits.getByRole("button", { name: "Check", exact: true }).click()
-    await expect(waits.locator(".block-status")).toHaveText("Checking")
-    await expect(waits.getByRole("button", { name: "Check", exact: true })).toHaveCount(0)
-    await expect(waits.getByRole("button", { name: "Cancel" })).toBeVisible()
+    await expect(waits.locator(".block-status")).toHaveText("Checking...")
+    await expect(waits.getByRole("button", { name: "Check", exact: true })).toBeDisabled()
+    await expect(waits.getByRole("button", { name: "Stop" })).toBeEnabled()
 
     fs.writeFileSync(go, "")
     await expect(waits).toHaveAttribute("data-status", "Done")

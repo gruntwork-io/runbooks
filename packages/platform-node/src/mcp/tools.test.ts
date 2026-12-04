@@ -116,13 +116,16 @@ const FINISHING = "/rb/finishing.mdx"
 
 /**
  * Two display blocks that read view data, each text `fill` `size` times
- * over: one whose marks fit, and one whose marks take it past the bound,
- * 120,000 characters with 60,000 marks of 9.
+ * over: one whose marks fit, and one whose marks take it past the bound:
+ * 521,000 characters with 1,000 marks of 9, which fit `MAX_MARKS` and so
+ * are all written, for 528,000.
  */
 const GAUGES = "/rb/gauges.mdx"
+/** The large block's `fill`: one invisible character, then plain text. */
+const LARGE_FILL = `a\u200b${"x".repeat(519)}`
 const GAUGES_TEXT = [
   '<Gauge id="small" value="1" size={2} fill={"a\\u202e"} />',
-  '<Gauge id="large" value="2" size={60000} fill={"a\\u200b"} />',
+  `<Gauge id="large" value="2" size={1000} fill={"a\\u200b${"x".repeat(519)}"} />`,
 ].join("\n\n")
 
 /** A runbook whose one block is a form with a field only its view sets (`Field.setBy`). */
@@ -615,8 +618,8 @@ describe("the MCP tools", () => {
   it("holds in its `$defs`, once, each part a block's summary, view or place in the document repeats, and refers to it from each class that has it", async () => {
     await withTools(AGENTS, async ({ mcp }) => {
       const { tools } = await mcp.listTools()
-      // By how many classes carry it: a status the three with a lifecycle, fields and sections a form and a task, actions, files on disk and a sequence all four.
-      const summary = { BlockStatus: 3, Actions: 4 }
+      // By how many classes carry it: a status the three with a lifecycle, fields, sections and whether only they hold a run a form and a task, actions, files on disk and a sequence all four.
+      const summary = { BlockStatus: 3, Actions: 4, RunNeedsInput: 2 }
       const view = {
         ...summary,
         FieldView: 2,
@@ -632,15 +635,15 @@ describe("the MCP tools", () => {
         wait_for_block: view,
         get_session: summary,
         open_session: summary,
-        // Every variant of a document's block has a span and an index, five configured and two misconfigured, and a nested form its task's index too.
+        // Every variant of a document's block has a span and an index, five configured and three misconfigured, and a nested form its task's index too.
         get_document: {
-          Span: 7,
-          Index: 8,
+          Span: 8,
+          Index: 9,
           MarkdownTrees: 5,
           ShowCondition: 2,
           Effects: 2,
           Page: 2,
-          ConfigErrors: 2,
+          ConfigErrors: 3,
         },
       }
       for (const [name, ids] of Object.entries(held)) {
@@ -835,6 +838,25 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("says, through get_block's schema, the exit code that made a run a warning, on a Done status", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      /** Every object schema in `schema` whose `_tag` is `tag`. */
+      const tagged = (schema: unknown, tag: string): ReadonlyArray<Record<string, unknown>> => {
+        if (typeof schema !== "object" || schema === null) return []
+        const parts = Object.values(schema).flatMap((part) => tagged(part, tag))
+        const props = (schema as { properties?: { _tag?: { enum?: unknown; const?: unknown } } })
+          .properties
+        const named =
+          props?._tag?.const === tag || JSON.stringify(props?._tag?.enum) === `["${tag}"]`
+        return named ? [props as Record<string, unknown>, ...parts] : parts
+      }
+      const done = tagged(tools.find((tool) => tool.name === "get_block")?.outputSchema, "Done")
+      expect(done.length).toBeGreaterThan(0)
+      for (const props of done) expect(Object.keys(props)).toContain("exitCode")
+    })
+  })
+
   it("says, through each tool's schema, that the session is not being saved, and why: get_session's `notSaved` and read_events' NotSavedChanged", async () => {
     const database = memorySessionDatabase()
     await withTools(
@@ -924,7 +946,7 @@ describe("the MCP tools", () => {
       const { shown } = await person((client) => client.GetSession({ session }))
       expect(shown.map(({ viewData }) => viewData)).toEqual([
         { _tag: "Read", data: { value: 1, text: "a\u202ea\u202e" } },
-        { _tag: "Read", data: { value: 2, text: "a\u200b".repeat(60_000) } },
+        { _tag: "Read", data: { value: 2, text: LARGE_FILL.repeat(1_000) } },
       ])
     })
   })
@@ -976,6 +998,66 @@ describe("the MCP tools", () => {
       expect(toolOf("get_block")?.description).toContain(
         "Each character a reader doesn't see in a string of `data`, such as U+202E, is written as its code point, `[U+202E]`, so a folder whose name holds one can't be named by it in a path. A read that kept no data says why, such as `TooLarge`, data that marks take past 524,288 characters as JSON; `SessionFull`, when the session's blocks already hold all the data it keeps; or `ReadFailed`, when the read failed.",
       )
+    })
+  })
+
+  it("shows an agent a field's placeholder, a description shown as a tip, an enum's tabs and their icons, and a section that folds though it starts open, in get_block's answer", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const answer = JSON.stringify(tools.find((tool) => tool.name === "get_block")?.outputSchema)
+      for (const key of ["placeholder", "descriptionAsTip", "tabs", "folder-git-2", "foldable"])
+        expect([key, answer.includes(`"${key}"`)]).toEqual([key, true])
+    })
+  })
+
+  it("tells an agent, through get_session's and get_block's schema, what runNeedsInput means: only the block's own fields hold its run, `run` is still not offered, and a run is refused NeedsInput", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      interface Described {
+        readonly description?: unknown
+        readonly $ref?: string
+      }
+      /** The `runNeedsInput` property of each object schema in `schema`, however deep, through its `$ref` in `defs`. */
+      const found = (
+        schema: unknown,
+        defs: Record<string, Described>,
+      ): ReadonlyArray<Described> => {
+        if (typeof schema !== "object" || schema === null) return []
+        const own = (schema as { properties?: { runNeedsInput?: Described } }).properties
+          ?.runNeedsInput
+        const resolved = own?.$ref === undefined ? own : defs[own.$ref.replace("#/$defs/", "")]
+        return [
+          ...(resolved === undefined ? [] : [resolved]),
+          ...Object.values(schema).flatMap((each) => found(each, defs)),
+        ]
+      }
+      for (const name of ["get_session", "get_block"]) {
+        const schema = tools.find((tool) => tool.name === name)?.outputSchema
+        const properties = found(schema, Object.assign({}, schema?.["$defs"]))
+        expect([name, properties.length > 0]).toEqual([name, true])
+        for (const { description } of properties) {
+          expect(description).toEqual(expect.stringContaining("own fields"))
+          expect(description).toEqual(expect.stringContaining("`actions` still lack `run`"))
+          expect(description).toEqual(expect.stringContaining("NeedsInput"))
+        }
+      }
+    })
+  })
+
+  it("shows an agent a question's shorter name for its subject, such as a folder in the session's working folder, beside the subject, in get_block's answer", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const answer = JSON.stringify(tools.find((tool) => tool.name === "get_block")?.outputSchema)
+      expect(answer).toContain('"subjectLabel"')
+    })
+  })
+
+  it("shows an agent a sign-in method's look in get_block's answer: its icon, words, help and fields' placeholders, and that detection found nothing", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      const answer = JSON.stringify(tools.find((tool) => tool.name === "get_block")?.outputSchema)
+      for (const key of ["look", "submit", "question", "answer", "key-round", "nothingFound"])
+        expect([key, answer.includes(`"${key}"`)]).toEqual([key, true])
     })
   })
 
@@ -1083,6 +1165,10 @@ describe("the MCP tools", () => {
       expect(whole.structured?.error.chars).toBeGreaterThan(MCP_LIMITS.maxResultChars)
       const page = await call(mcp, "get_block", { session, block: "loud", logLimit: 10 })
       expect(page.structured?.result.log.lines).toHaveLength(10)
+      // An agent reads when each line was taken, as ISO text.
+      expect(page.structured?.result.log.lines[0]?.at).toMatch(
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+      )
     })
   })
 

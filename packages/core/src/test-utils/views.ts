@@ -41,6 +41,15 @@ export const withLifecycle = <V extends Shown>(
   throw new Error(`Expected ${shown.block} to have a status, not to be a display block.`)
 }
 
+/**
+ * Whether only the block's own fields hold its run (`runNeedsInput`), of a
+ * block the test made a form or a task: no other class has the key.
+ */
+export const runNeedsInputOf = (shown: Shown): true | undefined => {
+  if (shown.class === "form" || shown.class === "task") return shown.runNeedsInput
+  throw new Error(`Expected ${shown.block} to be a form or a task, not a ${shown.class} block.`)
+}
+
 /** The status of the block `shown` is of, which the test made one that has one. */
 export const statusOf = (shown: Shown): BlockStatus => withLifecycle(shown).status
 

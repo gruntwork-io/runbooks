@@ -23,6 +23,7 @@ import {
   type Validation,
 } from "@runbooks/blocks-core/form"
 import type { TreeNode } from "../document/tree.ts"
+import { markedOneLine } from "../document/invisible.ts"
 import { markdownTree } from "../document/markdown.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
 import { nearest } from "../document/nearest.ts"
@@ -584,7 +585,7 @@ function checkOnce(
     ]
     // Options still to come check nothing yet.
     const shown = options?._tag === "Ready" ? options.value : undefined
-    const error = !asked
+    const wrong = !asked
       ? undefined
       : gives._tag === "Failed"
         ? gives.error
@@ -593,6 +594,9 @@ function checkOnce(
           : gives._tag === "Waiting" || gives._tag === "Rendering"
             ? undefined
             : fieldError(field, shown, gives.value === undefined ? undefined : reveal(gives.value))
+    // It holds author text, a label, an option or an author's message: one line, each
+    // invisible character, tab and line break marked, for the window and an agent alike.
+    const error = wrong === undefined ? undefined : markedOneLine(wrong)
     const result = {
       ...entry,
       ...given,
@@ -1043,6 +1047,7 @@ export const fieldViews = (form: Form, sources: FormSources): ReadonlyArray<Fiel
       const common = {
         name: field.name,
         description,
+        ...(field.descriptionAsTip && { descriptionAsTip: field.descriptionAsTip }),
         required: field.required,
         sensitive: field.sensitive,
         ...(field.section === undefined ? {} : { section: field.section }),
@@ -1076,13 +1081,23 @@ function typedView<Common extends Omit<FieldView, "type">>(
 ): FieldView {
   switch (field.type) {
     case "string":
-      return { ...common, type: field.type, ...(field.multiline && { multiline: field.multiline }) }
+      return {
+        ...common,
+        type: field.type,
+        ...(field.multiline && { multiline: field.multiline }),
+        ...(field.placeholder === undefined ? {} : { placeholder: field.placeholder }),
+      }
     case "int":
     case "float":
     case "bool":
       return { ...common, type: field.type }
     case "enum":
-      return { ...common, type: field.type, ...options }
+      return {
+        ...common,
+        type: field.type,
+        ...options,
+        ...(field.tabs === undefined ? {} : { tabs: field.tabs }),
+      }
     case "list":
       return {
         ...common,

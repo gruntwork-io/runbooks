@@ -1,5 +1,5 @@
 /**
- * A block's frame as the window draws it from the engine: its step mark,
+ * A block's frame as the window draws it from the engine: its id badge,
  * its status as the engine has it, and what it waits for, each block it
  * waits for a link that scrolls to it. In instruction mode, set in the
  * settings file or turned on from the Header's Menu, a task's command to
@@ -25,15 +25,15 @@ const savedInstructionMode = (userDataDir: string): unknown => {
 }
 
 test.describe("a block's frame", () => {
-  test("shows a Command's step mark, and that it waits for trust, with no Run", async ({
+  test("shows a Command's id badge, and that it waits for trust, with Run off", async ({
     launch,
   }) => {
     const { page } = await launch({ args: [runbook("walk")] })
     await expectCleanRunbook(page)
     const block = page.getByRole("region", { name: "<Command> block" })
-    await expect(block.getByRole("img", { name: "Step: not done" })).toBeVisible()
+    await expect(block.getByRole("button", { name: "Copy block ID" })).toHaveText("ID")
     await expect(block.getByText("Waiting for you to trust this runbook.")).toBeVisible()
-    await expect(block.getByRole("button", { name: "Run" })).toHaveCount(0)
+    await expect(block.getByRole("button", { name: "Run" })).toBeDisabled()
   })
 
   test("says which block a Command waits for, and its link scrolls to that block", async ({

@@ -334,15 +334,16 @@ export interface TimedRender {
 }
 
 /**
- * A line as a run's log holds it, in at most `LIMITS.maxLogLineLength`
- * characters: `text` as it is, or, when it is longer or the run cut it
- * already (`cut` characters left out), its start and a note of how many
- * characters were cut. A start never ends in half a character.
+ * A line as a run's log holds it, taken `at`, in at most
+ * `LIMITS.maxLogLineLength` characters: `text` as it is, or, when it is
+ * longer or the run cut it already (`cut` characters left out), its start
+ * and a note of how many characters were cut. A start never ends in half a
+ * character.
  */
-function logLine(stream: LogLine["stream"], text: string, cut = 0): LogLine {
-  if (cut === 0 && text.length <= LIMITS.maxLogLineLength) return { stream, text }
+function logLine(at: DateTime.Utc, stream: LogLine["stream"], text: string, cut = 0): LogLine {
+  if (cut === 0 && text.length <= LIMITS.maxLogLineLength) return { stream, text, at }
   const start = cutText(text, CUT_LINE_KEEPS)
-  return { stream, text: start + cutNote(cut + text.length - start.length) }
+  return { stream, text: start + cutNote(cut + text.length - start.length), at }
 }
 /** How often a run's new log lines go out, as one `LogLines` event. */
 const LOG_FLUSH_INTERVAL: Duration.Input = "250 millis"
@@ -555,6 +556,8 @@ type RunState =
       readonly outputs: Map<string, Held<string>>
       readonly env: Map<string, Redacted.Redacted<string>>
       warned: boolean
+      /** The exit code that made the run a warning (`ExitWarning`), once it said so. */
+      exitCode: number | undefined
       /** The folder the task makes its repository in, once resolved. */
       repository: Option.Option<string>
       /** The branch the run last said that repository is on (`CheckedOut`). */
@@ -570,6 +573,8 @@ type RunState =
   | {
       readonly _tag: "Done"
       readonly outcome: Outcome
+      /** The exit code that made it a warning, which its status carries; absent: none. */
+      readonly exitCode?: number
       readonly outputs: ReadonlyMap<string, Held<string>>
       /** What the run's script wrote to `$RUNBOOK_ENV`, for the blocks that name it in `envFrom`. */
       readonly env: ReadonlyMap<string, Redacted.Redacted<string>>
@@ -745,8 +750,11 @@ interface BlockRecord {
   published: ReadonlyMap<string, Held<string>> | undefined
   /** Its status as last logged. */
   status: BlockStatus | undefined
-  /** Its actions as of its status logged last, or its `BlockActionsChanged` since. */
-  actionsLogged: ReadonlyArray<BlockAction> | undefined
+  /**
+   * Its actions, and whether only its fields hold its run (`runNeedsInput`), as of its
+   * status logged last, or its `BlockActionsChanged` since.
+   */
+  actionsLogged: string | undefined
   /** Its form's fields as last logged. */
   fieldsLogged: ReadonlyArray<FieldView> | undefined
   /** Its `filesOnDisk`, while it has one. */
@@ -963,6 +971,7 @@ const choiceView = (choice: Choice<string>): ChoiceView => {
 /** Whether a window would show `a` and `b` alike: the choices are the block's, so the same. */
 const sameQuestion = (a: QuestionView, b: QuestionView): boolean =>
   a.subject === b.subject &&
+  a.subjectLabel === b.subjectLabel &&
   a.heading === b.heading &&
   a.message === b.message &&
   a.origin === b.origin
@@ -1381,6 +1390,10 @@ function documentViewOf(
         tag: node.tag,
         block: block.name,
         ...(node.id === undefined ? {} : { id: node.id }),
+        ...(node.idAsWritten === undefined || node.idAsWritten === node.id
+          ? {}
+          : { idAsWritten: node.idAsWritten }),
+        ...(block.class === "task" && block.icon !== undefined ? { icon: block.icon } : {}),
         span: node.span,
         ...(title === undefined ? {} : { title }),
         ...(description === undefined ? {} : { description }),
@@ -1725,6 +1738,7 @@ function savedRunOf(run: Run): SavedRun {
       return {
         _tag: "Done",
         outcome: state.outcome,
+        ...(state.exitCode === undefined ? {} : { exitCode: state.exitCode }),
         outputs: savedOutputsOf(state.outputs),
         env: Object.fromEntries(
           Array.from(state.env, ([name, value]) => [name, Redacted.value(value)]),
@@ -1808,6 +1822,7 @@ function restoredRun(slot: Slot, saved: SavedRun): Run | undefined {
         {
           _tag: "Done",
           outcome: saved.outcome,
+          ...(saved.exitCode === undefined ? {} : { exitCode: saved.exitCode }),
           outputs: restoredOutputs(saved.outputs),
           env: new Map(
             Object.entries(saved.env).map(([name, value]) => [name, Redacted.make(value)]),
@@ -3831,8 +3846,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       switch (run.state._tag) {
         case "Running":
           return { _tag: "Running" }
-        case "Done":
-          return { _tag: "Done", outcome: run.state.outcome }
+        case "Done": {
+          const { outcome, exitCode } = run.state
+          return { _tag: "Done", outcome, ...(exitCode === undefined ? {} : { exitCode }) }
+        }
         case "Failed":
           return { _tag: "Failed", error: run.state.error }
       }
@@ -3912,13 +3929,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       const blockRecord = recordAt(slot.index)
       const before = blockRecord.status
       const actions = actionsOf(slot, status)
-      const actionsBefore = blockRecord.actionsLogged
-      blockRecord.actionsLogged = actions
+      const offered = `${actions.join()} ${runNeedsInput(slot, status)}`
+      const offeredBefore = blockRecord.actionsLogged
+      blockRecord.actionsLogged = offered
       if (before === undefined || !sameStatus(before, status)) {
         blockRecord.status = status
         return [{ _tag: "BlockStatusChanged", block: slot.id, status }]
       }
-      return actionsBefore === undefined || actionsBefore.join() === actions.join()
+      return offeredBefore === undefined || offeredBefore === offered
         ? []
         : [{ _tag: "BlockActionsChanged", block: slot.id, actions }]
     })
@@ -4028,17 +4046,19 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * own fibers call it, and a session's close ends them before it marks
    * the session closed, so no step of it comes after. `sayNotSaved` calls
    * it too, for whether the session is saved, which nothing reads either,
-   * and never once the session is closing.
+   * and never once the session is closing. `change` gets the step's time,
+   * which its events are logged at and its log lines say, as `update`'s.
    */
   const updateRunning = (
-    change: (emit: (event: EngineEvent) => void) => void,
+    change: (emit: (event: EngineEvent) => void, at: DateTime.Utc) => void,
   ): Effect.Effect<void> =>
     Effect.clockWith((clock) =>
       Effect.sync(() => {
         const events: EngineEvent[] = []
-        change((event) => events.push(event))
+        const at = DateTime.makeUnsafe(clock.currentTimeMillisUnsafe())
+        change((event) => events.push(event), at)
         if (events.length === 0) return false
-        logEvents(events, DateTime.makeUnsafe(clock.currentTimeMillisUnsafe()))
+        logEvents(events, at)
         return true
       }),
     ).pipe(
@@ -4414,9 +4434,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * it starts: in its log, and under its block while the block holds it.
    */
   const sayPathNotRead = (run: Run, why: PathNotRead) =>
-    update((emit) => {
+    update((emit, at) => {
       if (run.state._tag !== "Running") return
-      run.log.push([logLine("stderr", `${why.message} The run used the PATH from before.`)])
+      run.log.push([logLine(at, "stderr", `${why.message} The run used the PATH from before.`)])
       const holder = holderOf(run)
       if (holder !== undefined) postNotice(holder, pathNotReadNotice(why), emit)
     })
@@ -4613,7 +4633,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         ),
       )
       if (Option.isNone(resolved)) return Option.none<Met>()
-      const asked = yield* Effect.exit(runner.ask(block, props, { values, paths: resolved.value }))
+      const asked = yield* Effect.exit(
+        runner.ask(block, props, { values, paths: resolved.value, roots }),
+      )
       if (Exit.isFailure(asked)) return "unchecked" as const
       // As every client gets it, so a reply names the subject a view shows.
       return Option.map(asked.value, (question): Met => ({
@@ -4651,6 +4673,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       }
       const shown: QuestionView = {
         subject: question.subject,
+        ...(question.subjectLabel === undefined ? {} : { subjectLabel: question.subjectLabel }),
         heading: question.heading,
         message: question.message,
         choices: Arr.map(choices, choiceView),
@@ -4853,27 +4876,30 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     value: string,
     marked: boolean,
     lines: LogLine[],
+    at: DateTime.Utc,
   ) => {
     const decl = Object.hasOwn(runnable.outputs, key) ? runnable.outputs[key] : undefined
     if (decl === undefined)
-      lines.push(logLine("stderr", `Output "${key}" was dropped: the block does not declare it.`))
+      lines.push(
+        logLine(at, "stderr", `Output "${key}" was dropped: the block does not declare it.`),
+      )
     else state.outputs.set(key, hold(decl.sensitive || marked, value))
   }
 
   /** What a run's script wrote to `$RUNBOOK_OUTPUT` and `$RUNBOOK_ENV`, held as its events are. */
   const recordWrote = (run: Run, runnable: Runnable, wrote: RunWrote) =>
-    update(() => {
+    update((_, at) => {
       const state = run.state
       if (state._tag !== "Running") return
       const lines: LogLine[] = []
       for (const [key, { value, marked }] of wrote.outputs)
-        holdOutput(state, runnable, key, Redacted.value(value), marked, lines)
+        holdOutput(state, runnable, key, Redacted.value(value), marked, lines, at)
       for (const [name, value] of wrote.env) state.env.set(name, value)
       run.log.push(lines)
     })
 
   const record = (run: Run, runnable: Runnable, batch: ReadonlyArray<TaskEvent<string, unknown>>) =>
-    updateRunning((emit) => {
+    updateRunning((emit, at) => {
       const state = run.state
       if (state._tag !== "Running") return
       const lines: LogLine[] = []
@@ -4881,22 +4907,26 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       for (const event of batch) {
         switch (event._tag) {
           case "Log":
-            lines.push(logLine(event.stream, event.line, event.cut))
+            lines.push(logLine(at, event.stream, event.line, event.cut))
             break
           case "Output":
-            holdOutput(state, runnable, event.key, event.value, false, lines)
+            holdOutput(state, runnable, event.key, event.value, false, lines, at)
             break
           case "File":
             files.push({ path: event.path, change: event.change })
             break
           case "Warning":
             state.warned = true
-            lines.push(logLine("stderr", event.message))
+            lines.push(logLine(at, "stderr", event.message))
+            break
+          case "ExitWarning":
+            state.warned = true
+            state.exitCode = event.exitCode
             break
           case "Findings": {
             const kept = keptFindings(runnable.node.block, event.findings)
             run.findings = Result.getOrUndefined(kept)
-            if (Result.isFailure(kept)) lines.push(logLine("stderr", kept.failure))
+            if (Result.isFailure(kept)) lines.push(logLine(at, "stderr", kept.failure))
             break
           }
           case "CheckedOut":
@@ -4928,12 +4958,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /** Records what a run copied from `$GENERATED_FILES`, and logs each link it did not copy. */
   const recordCopied = (run: Run, { changes, truncated, links }: Copied) =>
-    update((emit) => {
+    update((emit, at) => {
       if (run.state._tag !== "Running") return
       if (truncated) run.filesTruncated = true
       run.log.push(
         links.map((link) =>
           logLine(
+            at,
             "stderr",
             `Runbooks did not copy ${link} from $GENERATED_FILES: it is a symbolic link.`,
           ),
@@ -4964,6 +4995,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         run.state = {
           _tag: "Done",
           outcome: state.warned ? "warning" : "success",
+          ...(state.exitCode === undefined ? {} : { exitCode: state.exitCode }),
           outputs: state.outputs,
           env: state.env,
           repository: Option.map(state.repository, (folder) => ({
@@ -5260,6 +5292,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               outputs: new Map(),
               env: new Map(),
               warned: false,
+              exitCode: undefined,
               repository: Option.none(),
               branch: Option.none(),
               kept: Option.fromUndefinedOr(outputsOfRun(previous)),
@@ -5355,6 +5388,27 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     }
   }
 
+  /**
+   * Whether only the block's own fields hold its run (`BlockSummary.runNeedsInput`): `runActionsOf`
+   * would offer `run` were they filled. A hidden task's counts, as no event says when it hides.
+   */
+  const runNeedsInput = (slot: Slot, status: BlockStatus | undefined): boolean => {
+    if (notReady(slot)?._tag !== "NeedsInput") return false
+    switch (slot.node.class) {
+      case "display":
+      case "credential":
+        return false
+      // A task's own form has no Submit.
+      case "form":
+        return slot.node.nestedIn === undefined
+      case "task":
+        return (
+          status?._tag === "NeedsInput" ||
+          ((status?._tag === "Done" || status?._tag === "Failed") && !keptDone(slot, status))
+        )
+    }
+  }
+
   /** Whether `slot` passed and a run would do nothing more (`TaskBlock.staysDone`): it runs again once reset. */
   const keptDone = (slot: Slot, status: BlockStatus | undefined): boolean =>
     status?._tag === "Done" &&
@@ -5391,6 +5445,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const summaryOf = (slot: Slot): BlockSummary => {
     const title = records.get(slot.index)?.shownLogged?.title ?? slot.node.shared.title
     const head = { block: slot.id, tag: slot.node.tag, ...(title === undefined ? {} : { title }) }
+    // A form's or a task's own fields may hold its run; a display or credential block has none.
+    const heldByFields = (status: BlockStatus) =>
+      runNeedsInput(slot, status) ? { runNeedsInput: true as const } : {}
     const tail = (status: BlockStatus | undefined) => ({
       actions: actionsOf(slot, status),
       ...(mayHide(slot.node) && hiddenAt(slot.index) ? { hidden: true as const } : {}),
@@ -5400,7 +5457,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const approval = approvalOf(slot.id)?.approval
     switch (slot.node.class) {
       case "form":
-        return { ...head, class: "form", status, ...tail(status) }
+        return { ...head, class: "form", status, ...heldByFields(status), ...tail(status) }
       case "task": {
         const asking = askingOf(slot.id)
         return {
@@ -5409,6 +5466,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           status,
           ...(approval?.action === "run" ? { approval } : {}),
           ...(asking === undefined ? {} : { question: asking.question }),
+          ...heldByFields(status),
           ...tail(status),
         }
       }

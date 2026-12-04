@@ -1,4 +1,5 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test"
+import { readFileSync } from "node:fs"
 import { Effect, Redacted, Schema } from "effect"
 import type { ViewRequest } from "@runbooks/blocks/viewMap"
 import { BlockView, MAX_TYPED_TARGET, MAX_UNMET_NAME } from "@runbooks/core/protocol"
@@ -219,18 +220,18 @@ describe("the common auth view", () => {
     ).toEqual(["dev", "prod"])
     await userEvent.setup().click(screen.getByRole("tab", { name: "Static Credentials" }))
     expect(screen.getByLabelText("Default Region (optional)")).toHaveProperty("value", "eu-west-1")
-    expect(screen.getByLabelText(/Secret Access Key/)).toHaveProperty("type", "password")
+    expect(screen.getByLabelText(/^Secret Access Key/)).toHaveProperty("type", "password")
     await userEvent.setup().click(screen.getByRole("tab", { name: "AWS SSO" }))
     expect(screen.getByText("AWS SSO can't be used: No browser.")).toBeDefined()
-    expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Authenticate" })).toBeNull()
   })
 
   it("sends what the person typed, the secret as a Redacted, and keeps no secret in the page", async () => {
     const sent = drawn({ _tag: "SignedOut", methods: METHODS, defaultMethod: "credentials" })
     const user = userEvent.setup()
     await user.type(screen.getByLabelText(/Access Key ID/), "AKIAEXAMPLE")
-    await user.type(screen.getByLabelText(/Secret Access Key/), "typed-secret-9c2e")
-    await click("Sign in")
+    await user.type(screen.getByLabelText(/^Secret Access Key/), "typed-secret-9c2e")
+    await click("Authenticate")
     const [request] = sent
     if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
       throw new Error(`sent ${JSON.stringify(sent)}`)
@@ -247,8 +248,324 @@ describe("the common auth view", () => {
       secretAccessKey: "typed-secret-9c2e",
       defaultRegion: "eu-west-1",
     })
-    expect(screen.getByLabelText(/Secret Access Key/)).toHaveProperty("value", "")
+    expect(screen.getByLabelText(/^Secret Access Key/)).toHaveProperty("value", "")
     expect(document.body.innerHTML).not.toContain("typed-secret-9c2e")
+  })
+
+  it("names its button Authenticate, or the method's own words, and keeps it off until each required field and one field of each oneOf group holds a value", async () => {
+    const user = userEvent.setup()
+    const block = lived({ _tag: "SignedOut", methods: [CREDENTIALS], defaultMethod: "credentials" })
+    const button = () => screen.getByRole("button", { name: "Authenticate" })
+    expect(button()).toHaveProperty("disabled", true)
+    await user.type(screen.getByLabelText(/Access Key ID/), "AKIAEXAMPLE")
+    expect(button()).toHaveProperty("disabled", true)
+    await user.type(screen.getByLabelText(/^Secret Access Key/), "typed-secret-9c2e")
+    expect(button()).toHaveProperty("disabled", false)
+    await user.clear(screen.getByLabelText(/Access Key ID/))
+    expect(button()).toHaveProperty("disabled", true)
+    // A required field the block fills in counts as filled.
+    cleanup()
+    lived({ _tag: "SignedOut", methods: [SSO], defaultMethod: "sso" })
+    expect(button()).toHaveProperty("disabled", false)
+    // One field of a oneOf group will do; a method of its own words names its button so.
+    cleanup()
+    const principal = {
+      name: "service_principal",
+      label: "Service Principal",
+      fields: [
+        { name: "clientId", label: "Client ID", required: true, secret: false },
+        { name: "clientSecret", label: "Client Secret", required: false, secret: true },
+        { name: "certificate", label: "Certificate", required: false, secret: false },
+      ],
+      oneOf: [["clientSecret", "certificate"]],
+      defaults: {},
+      look: { submit: "Sign in", help: [], fields: {} },
+    }
+    lived({ _tag: "SignedOut", methods: [principal] })
+    const signIn = () => screen.getByRole("button", { name: "Sign in" })
+    await user.type(screen.getByLabelText(/Client ID/), "00000000")
+    expect(signIn()).toHaveProperty("disabled", true)
+    await user.type(screen.getByLabelText("Certificate"), "/tmp/sp.pem")
+    expect(signIn()).toHaveProperty("disabled", false)
+    expect(block.sent).toEqual([])
+  })
+
+  it("says it found no login beside Check again, draws each tab's icon, and the chosen method's words under the tabs", () => {
+    const keys = {
+      ...CREDENTIALS,
+      look: {
+        icon: "key-round",
+        description: {
+          type: "root",
+          children: [
+            {
+              type: "paragraph",
+              children: [
+                { type: "text", value: "Signs in with " },
+                { type: "strong", children: [{ type: "text", value: "access keys" }] },
+                { type: "text", value: "." },
+              ],
+            },
+          ],
+        },
+        help: [],
+        fields: {},
+      },
+    }
+    lived({
+      _tag: "SignedOut",
+      methods: [keys, SSO],
+      defaultMethod: "credentials",
+      nothingFound: true,
+    })
+    const check = screen.getByRole("button", { name: "Check again" })
+    expect(check.parentElement?.textContent).toBe(
+      "No existing credentials found. Sign in below.Check again",
+    )
+    expect(
+      screen.getByRole("tab", { name: "Static Credentials" }).querySelector("svg.lucide-key-round"),
+    ).not.toBeNull()
+    expect(screen.getByRole("tab", { name: "AWS SSO" }).querySelector("svg")).toBeNull()
+    const panel = screen.getByRole("tabpanel")
+    expect(panel.firstElementChild?.textContent).toBe("Signs in with access keys.")
+    expect(panel.querySelector("strong")?.textContent).toBe("access keys")
+    // Found a login it was told not to use, or looks nowhere: it says nothing of what it found.
+    cleanup()
+    lived({ _tag: "SignedOut", methods: [SSO] })
+    expect(screen.getByRole("button", { name: "Check again" }).parentElement?.textContent).toBe(
+      "Check again",
+    )
+    expect(screen.getByRole("tabpanel").firstElementChild?.tagName).toBe("DIV")
+  })
+
+  it("gives each field the placeholder and help line its block gives, and the method's questions as disclosures", async () => {
+    const words = (...children: ReadonlyArray<Record<string, unknown>>) => ({
+      type: "root",
+      children: [{ type: "paragraph", children }],
+    })
+    const keys = {
+      ...CREDENTIALS,
+      look: {
+        help: [
+          {
+            question: "Where are my keys?",
+            answer: {
+              type: "root",
+              children: [
+                {
+                  type: "list",
+                  ordered: true,
+                  children: [
+                    {
+                      type: "listItem",
+                      children: [
+                        {
+                          type: "paragraph",
+                          children: [{ type: "text", value: "Open the console." }],
+                        },
+                      ],
+                    },
+                    {
+                      type: "listItem",
+                      children: [
+                        { type: "paragraph", children: [{ type: "text", value: "Create a key." }] },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+        fields: {
+          accessKeyId: { placeholder: "AKIAIOSFODNN7EXAMPLE" },
+          secretAccessKey: { placeholder: "wJalrEXAMPLEKEY" },
+          defaultRegion: {
+            help: words(
+              { type: "text", value: "Sets " },
+              { type: "inlineCode", value: "AWS_REGION" },
+              { type: "text", value: "." },
+            ),
+          },
+        },
+      },
+    }
+    lived({ _tag: "SignedOut", methods: [keys] })
+    const key = screen.getByLabelText(/Access Key ID/)
+    expect(key.getAttribute("placeholder")).toBe("AKIAIOSFODNN7EXAMPLE")
+    expect(screen.getByLabelText(/^Secret Access Key/).getAttribute("placeholder")).toBe(
+      "wJalrEXAMPLEKEY",
+    )
+    expect(key.getAttribute("aria-describedby")).toBeNull()
+    const region = screen.getByLabelText(/Default Region/)
+    expect(region.getAttribute("placeholder")).toBeNull()
+    const help = document.getElementById(region.getAttribute("aria-describedby") ?? "")
+    expect(help?.textContent).toBe("Sets AWS_REGION.")
+    expect(help?.querySelector("code")?.textContent).toBe("AWS_REGION")
+    const question = screen.getByText("Where are my keys?")
+    expect(question.tagName).toBe("SUMMARY")
+    const disclosure = question.closest("details")
+    expect(disclosure?.open).toBe(false)
+    await userEvent.setup().click(question)
+    expect(disclosure?.open).toBe(true)
+    expect(
+      [...(disclosure?.querySelectorAll("ol > li") ?? [])].map((item) => item.textContent),
+    ).toEqual(["Open the console.", "Create a key."])
+  })
+
+  it("draws every sign-in button and the found-login button in the info pair, and a help answer in muted-foreground, each at 4.5:1 (theme.test.ts)", () => {
+    const signIns = [CREDENTIALS, SSO].map((method) => {
+      cleanup()
+      lived({ _tag: "SignedOut", methods: [method] })
+      return screen.getByRole("button", { name: "Authenticate" }).className
+    })
+    cleanup()
+    lived({ _tag: "Found", identity: IDENTITY, source: "env" })
+    const found = screen.getByRole("button", { name: "Use this login" }).className
+    for (const classes of [...signIns, found]) {
+      expect(classes.split(" ")).toEqual(
+        expect.arrayContaining(["bg-info", "text-info-foreground"]),
+      )
+      // A hover that lightens the fill, as today's `/90`, reads at 4.14:1 in light.
+      expect(classes).not.toMatch(/bg-warning|text-white|hover:bg-info\//)
+    }
+    const answer = /\.auth-help > div \{\s*@apply ([^;]+);/.exec(
+      readFileSync(new URL("./app.css", import.meta.url), "utf8"),
+    )?.[1]
+    expect(answer?.split(" ")).toEqual(
+      expect.arrayContaining(["bg-muted", "text-muted-foreground"]),
+    )
+  })
+
+  it("draws the chosen tab's words in the amber that reads at 4.5:1 on a sign-in block (theme.test.ts), not the brighter one", () => {
+    lived({ _tag: "SignedOut", methods: METHODS })
+    expect(
+      screen.getByRole("tab", { name: "Static Credentials" }).getAttribute("aria-selected"),
+    ).toBe("true")
+    const chosen = /\.auth-tabs \[aria-selected="true"\] \{\s*@apply ([^;]+);/.exec(
+      readFileSync(new URL("./app.css", import.meta.url), "utf8"),
+    )?.[1]
+    const classes = chosen?.split(" ") ?? []
+    expect(classes).toEqual(
+      expect.arrayContaining(["text-warning-foreground", "hover:text-warning-foreground"]),
+    )
+    // text-warning reads at 2.55:1 on the block's amber in light.
+    expect(classes).not.toContain("text-warning")
+  })
+
+  it("draws an unselected tab's words in muted-foreground, which reads at 4.5:1 on a sign-in block (theme.test.ts)", () => {
+    lived({ _tag: "SignedOut", methods: METHODS })
+    expect(screen.getByRole("tab", { name: "Local Profile" }).getAttribute("aria-selected")).toBe(
+      "false",
+    )
+    const tab = /\.auth-tabs \[role="tab"\] \{\s*@apply ([^;]+);/.exec(
+      readFileSync(new URL("./app.css", import.meta.url), "utf8"),
+    )?.[1]
+    const classes = tab?.split(" ") ?? []
+    expect(classes).toEqual(
+      expect.arrayContaining(["text-muted-foreground", "hover:text-foreground"]),
+    )
+  })
+
+  it("shows a secret field's text while the person asks, with today's eye button beside it, a toggle that sends nothing", async () => {
+    const user = userEvent.setup()
+    const block = lived({ _tag: "SignedOut", methods: [CREDENTIALS] })
+    const secret = screen.getByLabelText(/^Secret Access Key/) as HTMLInputElement
+    // A toggle keeps its name, and says whether it is on (WAI-ARIA's button pattern).
+    const eye = screen.getByRole("button", { name: "Show Secret Access Key" })
+    await user.type(secret, "typed-secret-9c2e")
+    expect([secret.type, eye.getAttribute("aria-pressed")]).toEqual(["password", "false"])
+    await user.click(eye)
+    expect([secret.type, eye.getAttribute("aria-pressed")]).toEqual(["text", "true"])
+    expect(secret.value).toBe("typed-secret-9c2e")
+    await user.click(eye)
+    expect([secret.type, eye.getAttribute("aria-pressed")]).toEqual(["password", "false"])
+    // A field that isn't secret has no such button.
+    expect(screen.queryByRole("button", { name: /Access Key ID/ })).toBeNull()
+    expect(block.sent).toEqual([])
+  })
+
+  it("forgets a secret it sent: its box is empty, and the button off until the person types one again", async () => {
+    const user = userEvent.setup()
+    const block = lived({ _tag: "SignedOut", methods: [CREDENTIALS] })
+    const button = () => screen.getByRole("button", { name: "Authenticate" })
+    await user.type(screen.getByLabelText(/^Access Key ID/), "AKIAEXAMPLE")
+    await user.type(screen.getByLabelText(/^Secret Access Key/), "typed-secret-9c2e")
+    await user.click(button())
+    expect(actions(block.sent)).toEqual(["SignIn"])
+    expect(screen.getByLabelText(/^Secret Access Key/)).toHaveProperty("value", "")
+    expect(button()).toHaveProperty("disabled", true)
+    await user.type(screen.getByLabelText(/^Secret Access Key/), "x")
+    expect(button()).toHaveProperty("disabled", false)
+  })
+
+  it("asks the browser to fill or keep nothing in a secret field, as in any field of its own", () => {
+    lived({ _tag: "SignedOut", methods: [CREDENTIALS] })
+    expect(screen.getByLabelText(/^Secret Access Key/).getAttribute("autocomplete")).toBe("off")
+  })
+
+  it("hides a secret field again once it is sent, so the next secret typed doesn't show", async () => {
+    const user = userEvent.setup()
+    const block = lived({ _tag: "SignedOut", methods: [CREDENTIALS] })
+    await user.type(screen.getByLabelText(/^Access Key ID/), "AKIAEXAMPLE")
+    await user.type(screen.getByLabelText(/^Secret Access Key/), "typed-secret-9c2e")
+    await user.click(screen.getByRole("button", { name: "Show Secret Access Key" }))
+    expect(screen.getByLabelText(/^Secret Access Key/)).toHaveProperty("type", "text")
+    await user.click(screen.getByRole("button", { name: "Authenticate" }))
+    expect(actions(block.sent)).toEqual(["SignIn"])
+    const secret = screen.getByLabelText(/^Secret Access Key/) as HTMLInputElement
+    expect([secret.value, secret.type]).toEqual(["", "password"])
+    expect(
+      screen.getByRole("button", { name: "Show Secret Access Key" }).getAttribute("aria-pressed"),
+    ).toBe("false")
+  })
+
+  it("points a secret field at its line of help, as any other", () => {
+    lived({
+      _tag: "SignedOut",
+      methods: [
+        {
+          ...CREDENTIALS,
+          look: {
+            help: [],
+            fields: {
+              secretAccessKey: {
+                help: { type: "root", children: [{ type: "text", value: "Shown once." }] },
+              },
+            },
+          },
+        },
+      ],
+    })
+    const secret = screen.getByLabelText(/^Secret Access Key/)
+    expect(
+      document.getElementById(secret.getAttribute("aria-describedby") ?? "")?.textContent,
+    ).toBe("Shown once.")
+  })
+
+  it("draws each method's own fields: what was typed in one doesn't show in another's field of the same name", async () => {
+    const user = userEvent.setup()
+    const method = (name: string) => ({
+      name,
+      label: name,
+      fields: [
+        { name: "region", label: "Region", required: false, secret: false },
+        { name: "token", label: "Token", required: true, secret: true },
+      ],
+      defaults: {},
+    })
+    const block = lived({ _tag: "SignedOut", methods: [method("first"), method("second")] })
+    await user.type(screen.getByLabelText(/^Region/), "eu-west-2")
+    await user.type(screen.getByLabelText(/^Token/), "typed-secret-9c2e")
+    expect(screen.getByRole("button", { name: "Authenticate" })).toHaveProperty("disabled", false)
+    await user.click(screen.getByRole("tab", { name: "second" }))
+    expect(screen.getByLabelText(/^Region/)).toHaveProperty("value", "")
+    expect(screen.getByLabelText(/^Token/)).toHaveProperty("value", "")
+    expect(screen.getByRole("button", { name: "Authenticate" })).toHaveProperty("disabled", true)
+    // Back on the first: what was typed there, though not its secret, which the page doesn't keep.
+    await user.click(screen.getByRole("tab", { name: "first" }))
+    expect(screen.getByLabelText(/^Region/)).toHaveProperty("value", "eu-west-2")
+    expect(block.sent).toEqual([])
   })
 
   it("marks a field the method signs in without as optional, and no required field or field of a oneOf group", () => {
@@ -338,7 +655,7 @@ describe("the common auth view", () => {
     const user = userEvent.setup()
     await user.type(screen.getByLabelText("Constructor (optional)"), "one")
     await user.type(screen.getByLabelText("Proto (optional)"), "two")
-    await click("Sign in")
+    await click("Authenticate")
     const [request] = sent
     if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
       throw new Error(`sent ${JSON.stringify(sent)}`)
@@ -373,9 +690,9 @@ describe("the common auth view", () => {
     const sent = drawn({ _tag: "SignedOut", methods: METHODS, defaultMethod: "credentials" })
     const user = userEvent.setup()
     await user.type(screen.getByLabelText(/Access Key ID/), "AKIAEXAMPLE")
-    await user.type(screen.getByLabelText(/Secret Access Key/), "typed-secret-9c2e")
+    await user.type(screen.getByLabelText(/^Secret Access Key/), "typed-secret-9c2e")
     await user.clear(screen.getByLabelText("Default Region (optional)"))
-    await click("Sign in")
+    await click("Authenticate")
     const [request] = sent
     if (request?._tag !== "ActOnCredential" || request.action._tag !== "SignIn")
       throw new Error(`sent ${JSON.stringify(sent)}`)
@@ -838,11 +1155,11 @@ describe("the common auth view, signed out again", () => {
     const block = lived(SIGNED_OUT)
     const user = userEvent.setup()
     await user.type(screen.getByLabelText(/Access Key ID/), "AKIAEXAMPLE")
-    await user.type(screen.getByLabelText(/Secret Access Key/), "typed-secret-9c2e")
+    await user.type(screen.getByLabelText(/^Secret Access Key/), "typed-secret-9c2e")
     await user.click(screen.getByRole("tab", { name: "AWS SSO" }))
     await user.clear(screen.getByLabelText(/SSO Start URL/))
     await user.type(screen.getByLabelText(/SSO Start URL/), TYPED)
-    await click("Sign in")
+    await click("Authenticate")
     block.move({ _tag: "SigningIn", method: "sso", url: "https://device.example/", waiting: true })
     return block
   }
@@ -853,7 +1170,7 @@ describe("the common auth view, signed out again", () => {
     expect(screen.getByLabelText(/SSO Start URL/)).toHaveProperty("value", TYPED)
     await userEvent.setup().click(screen.getByRole("tab", { name: "Static Credentials" }))
     expect(screen.getByLabelText(/Access Key ID/)).toHaveProperty("value", "AKIAEXAMPLE")
-    expect(screen.getByLabelText(/Secret Access Key/)).toHaveProperty("value", "")
+    expect(screen.getByLabelText(/^Secret Access Key/)).toHaveProperty("value", "")
     expect(document.body.innerHTML).not.toContain("typed-secret-9c2e")
   }
 

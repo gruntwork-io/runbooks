@@ -62,10 +62,12 @@ import { type FormSpec, regexRule, type TextField } from "@runbooks/blocks-core/
 import { normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
 import { gitFolderPart } from "@runbooks/core/domain/git/git-folder"
 import { gitRemoteOwnerRepo } from "@runbooks/core/domain/git/remote-url"
+import { labelInside } from "@runbooks/core/relative-path"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { CLONE_DEADLINE_MS } from "@runbooks/core/services/GitClient"
 import { shellPath, shellQuote, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { FIELD, SOURCES, type Source, sourceOf, textOf } from "./fields.ts"
+import { CloneFindings } from "./findings.ts"
 import { checkResumed, OUTPUTS, runGitClone } from "./run.ts"
 
 /** The folded section a clone's optional settings are in, as today's form folds them. */
@@ -225,7 +227,7 @@ const startingSource = (p: GitCloneProps): Source =>
   p.source ??
   (p.prefilledRepoDir !== undefined && p.prefilledRepoDir.trim() !== "" ? "local" : "clone")
 
-/** A text field with no default unless `start` holds text. */
+/** A text field with no default unless `start` holds text, its help behind an (i), as today's. */
 const textField = (
   name: string,
   description: string,
@@ -236,6 +238,7 @@ const textField = (
   type: "string",
   description,
   ...(start !== undefined && start !== "" ? { default: start } : {}),
+  descriptionAsTip: true,
   required: false,
   validations: [],
   sensitive: false,
@@ -252,12 +255,14 @@ const formOf = (p: GitCloneProps): FormSpec => ({
       name: FIELD.source,
       type: "enum",
       description: "Clone a repository, or use a checkout already in the session's working folder.",
+      descriptionAsTip: true,
       default: startingSource(p),
       options: {
         _tag: "Listed",
         values: SOURCES,
         labels: { clone: "Clone from remote", local: "Use local checkout" },
       },
+      tabs: { icons: { clone: "cloud", local: "folder-git-2" }, label: "Repository source" },
       required: true,
       validations: [],
       sensitive: false,
@@ -268,31 +273,36 @@ const formOf = (p: GitCloneProps): FormSpec => ({
       FIELD.gitUrl,
       "The repository to clone, such as `https://github.com/acme/infra` or `git@github.com:acme/infra.git`.",
       p.prefilledUrl,
-      { required: true, ...onlyFor("clone") },
+      { required: true, placeholder: "https://github.com/org/repo.git", ...onlyFor("clone") },
     ),
     textField(
       FIELD.ref,
       "The branch or tag to clone. Empty: the repository's default branch.",
       p.prefilledRef,
-      { section: SETTINGS, ...onlyFor("clone") },
+      { section: SETTINGS, placeholder: "Defaults to default branch", ...onlyFor("clone") },
     ),
     textField(
       FIELD.repoPath,
       "Check out only this folder of the repository, such as `modules/vpc` (sparse checkout). Empty: all of it.",
       p.prefilledRepoPath,
-      { section: SETTINGS, ...onlyFor("clone") },
+      { section: SETTINGS, placeholder: "e.g., modules/vpc", ...onlyFor("clone") },
     ),
     textField(
       FIELD.localPath,
       "Where the clone goes, in the session's working folder. Empty: a folder named for the repository.",
       p.prefilledLocalPath,
-      { section: SETTINGS, ...onlyFor("clone") },
+      { section: SETTINGS, placeholder: "Defaults to repo name", ...onlyFor("clone") },
     ),
     textField(
       FIELD.adoptCheckout,
       "A checkout of this repository anywhere on this machine, by its full path, such as `/Users/you/src/infra`: the clone copies its commits, with no network, and pushes where it pushes. Changes not committed there stay there. Empty: clone from Git URL.",
       undefined,
-      { section: SETTINGS, setBy: "person", ...onlyFor("clone") },
+      {
+        section: SETTINGS,
+        setBy: "person",
+        placeholder: "/path/to/your/repo",
+        ...onlyFor("clone"),
+      },
     ),
     textField(
       FIELD.localCheckout,
@@ -300,12 +310,23 @@ const formOf = (p: GitCloneProps): FormSpec => ({
       p.prefilledRepoDir,
       {
         required: true,
+        placeholder: "path/to/your/repo",
         validations: NOT_ABSOLUTE,
         ...onlyFor("local"),
       },
     ),
   ],
-  sections: [{ name: SETTINGS, collapsed: true }],
+  // Open when a prefilled setting is in it, as today's, so the runbook's values show; its toggle
+  // folds it either way, as today's.
+  sections: [
+    {
+      name: SETTINGS,
+      collapsed: [p.prefilledRef, p.prefilledRepoPath, p.prefilledLocalPath].every(
+        (start) => start === undefined || start === "",
+      ),
+      foldable: true,
+    },
+  ],
 })
 
 /**
@@ -391,16 +412,21 @@ const instructionOf = (p: GitCloneProps): Instruction => {
 
 /**
  * The question a clone asks when its folder is already there, about that
- * folder. The window shows the folder above the message.
+ * folder, in today's words: "Local path already exists". The window shows
+ * the folder above the message, as `session/<folder>` in the working
+ * folder (`labelInside`), the whole path on hover, or the whole path where
+ * its text gives no label.
  */
-const folderThere = (folder: string) =>
+const folderThere = (folder: string, working: string) =>
   Effect.gen(function* () {
     if (!(yield* (yield* FileSystem).exists(folder))) return Option.none()
+    const label = labelInside(working, folder)
     return Option.some({
       subject: folder,
-      heading: "The folder is already there",
+      ...(label === undefined ? {} : { subjectLabel: `session/${label}` }),
+      heading: "Local path already exists",
       message:
-        "Delete & Clone deletes it, and any changes made to its files are lost. Use existing keeps it as it is, as the run's result. Cancel leaves the folder and the block as they are.",
+        "The local path is not empty. Delete it and clone? Any changes you've made to files in this directory will be lost. Use existing keeps it as it is.",
     })
   })
 
@@ -415,6 +441,7 @@ export const gitClone = defineTask({
   runbookFiles: () => [],
   provides: ["run"],
   effects: ["process", "network", "repository"],
+  icon: "git-branch",
   outputs: () => OUTPUTS,
   fields: (p) => Effect.succeed(formOf(p)),
   paths: (_p, values) => ({ clone: folderOf(values) }),
@@ -428,10 +455,12 @@ export const gitClone = defineTask({
         does: "If the folder it makes is already there, it uses that folder as it is, and doesn't make it again.",
       },
     ],
-    ask: (_p, { values, paths }) =>
-      sourceOf(values) === "clone" ? folderThere(paths.clone) : Effect.succeedNone,
+    ask: (_p, { values, paths, roots }) =>
+      sourceOf(values) === "clone" ? folderThere(paths.clone, roots.working) : Effect.succeedNone,
   },
   run: (_p, input) => runGitClone(input),
+  // What a clone found, for the view's done summary: its files and its folder.
+  findings: CloneFindings,
   // The whole run, a sparse clone's steps and an adoption's clone included. A local checkout's
   // run asks git a few questions, each stopped at 30 seconds, so it ends long before.
   timeLimit: () => CLONE_DEADLINE_MS,

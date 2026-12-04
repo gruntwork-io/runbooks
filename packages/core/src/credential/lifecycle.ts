@@ -15,9 +15,11 @@ import {
   LeftOut,
   Requirement,
 } from "@runbooks/blocks-core/contract"
+import { IconName } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { cutText } from "../cut-text.ts"
 import { markedInvisible } from "../document/invisible.ts"
+import { TreeNode } from "../document/tree.ts"
 import { Identity, Level, Method, Target } from "./provider.ts"
 
 /**
@@ -75,11 +77,36 @@ export function unmetName(name: string): string {
   return name.length <= MAX_UNMET_NAME ? name : `${cutText(name, MAX_UNMET_NAME - 1)}…`
 }
 
-/** A sign-in method as the view draws it: the provider's method with the block's defaults filled in. */
+/**
+ * The block's look of a sign-in method (`MethodLook`), its markdown parsed
+ * as the window walks it (`markdownTree`).
+ */
+export const MethodLookView = Schema.Struct({
+  icon: Schema.optionalKey(IconName),
+  /** What the method does, under the tabs. */
+  description: Schema.optionalKey(TreeNode),
+  /** The sign-in button's words. Absent: the window's own. */
+  submit: Schema.optionalKey(Schema.String),
+  /** Disclosures under the button, each a question and its answer. */
+  help: Schema.Array(Schema.Struct({ question: Schema.String, answer: TreeNode })),
+  /** By field name: an example of what to type, shown in the empty box, and a line under the field. */
+  fields: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      placeholder: Schema.optionalKey(Schema.String),
+      help: Schema.optionalKey(TreeNode),
+    }),
+  ),
+})
+export type MethodLookView = typeof MethodLookView.Type
+
+/** A sign-in method as the view draws it: the provider's method with the block's defaults and look filled in. */
 export const MethodView = Schema.Struct({
   ...Method.fields,
   /** From the block's `methodDefaults`. Never holds a secret field. */
   defaults: Schema.Record(Schema.String, Schema.String),
+  /** From the block's `methodLooks`. Absent: the block gives none for the method. */
+  look: Schema.optionalKey(MethodLookView),
 })
 export type MethodView = typeof MethodView.Type
 
@@ -92,6 +119,13 @@ export const CredentialState = Schema.Union([
   Schema.TaggedStruct("SignedOut", {
     methods: Schema.Array(MethodView),
     defaultMethod: Schema.optionalKey(Schema.String),
+    /**
+     * Detection just looked in each of the block's sources and found no
+     * login, which the view says. Absent once anything else signed the
+     * block out: a found login declined or refused, a sign-in that failed,
+     * a sign-out, or a block that looks nowhere.
+     */
+    nothingFound: Schema.optionalKey(Schema.Literal(true)),
     /** Why the last attempt did not sign in: cancelled, access denied. */
     lastError: Schema.optionalKey(CredentialError),
   }),

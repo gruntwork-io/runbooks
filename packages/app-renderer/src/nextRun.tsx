@@ -39,7 +39,7 @@ import { codePointName, type DocumentBlock, type NextRun } from "@runbooks/core/
 import { BlockLink } from "./blockLink.tsx"
 import type { BlockStatus } from "@runbooks/core/protocol"
 import { ScriptText } from "./scriptText.tsx"
-import { SourceView } from "./sourceView.tsx"
+import { ScriptFacts } from "./sourceView.tsx"
 
 type Configured = Extract<DocumentBlock, { readonly _tag: "Configured" }>
 type Script = NextRun["scripts"][number]
@@ -253,7 +253,12 @@ function propText(block: Configured, prop: string): string | undefined {
   return typeof text === "string" ? text : undefined
 }
 
-/** One script of the next run: an inline one's facts and text, or a file's source view. */
+/**
+ * One script of the next run: an inline one's text, as today's draws it,
+ * its code alone, or a file's language, lines and path, as today's
+ * metadata line does, since its text is out of sight. Its source view is
+ * at the block's foot (`sourceView.tsx`).
+ */
 function ScriptView({ block, script }: { readonly block: Configured; readonly script: Script }) {
   const { source, language, lines } = script
   switch (source._tag) {
@@ -261,12 +266,6 @@ function ScriptView({ block, script }: { readonly block: Configured; readonly sc
       const text = propText(block, source.prop)
       return (
         <div className="next-run-script">
-          <dl className="next-run-facts">
-            <dt>Language:</dt>
-            <dd>{language}</dd>
-            <dt>Lines:</dt>
-            <dd>{lines}</dd>
-          </dl>
           <InvisibleNote script={script} where="below" />
           {text === undefined ? null : (
             <pre className="next-run-code" aria-label="Script">
@@ -279,10 +278,10 @@ function ScriptView({ block, script }: { readonly block: Configured; readonly sc
       )
     }
     case "File":
-      return block.id === undefined ? null : (
+      return (
         <div className="next-run-script">
           <InvisibleNote script={script} where="in its source" />
-          <SourceView block={block.id} path={source.path} facts={{ language, lines }} />
+          <ScriptFacts path={source.path} language={language} lines={lines} />
         </div>
       )
     default: {

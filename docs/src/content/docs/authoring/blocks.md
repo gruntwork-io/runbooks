@@ -65,7 +65,7 @@ In Runbooks, most blocks show a small **ID** badge in their top-right corner. `<
 
 ## Progress
 
-The title bar shows how far through the runbook the user is: a bar along its bottom edge fills in, and a count next to the session name, such as "2 of 5 steps done", says how many steps are done. A window narrower than 1024 pixels shows only the bar.
+The title bar shows how far through the runbook the user is: a bar along its bottom edge fills in, and a count next to the session name, such as "2 of 5 steps done", says how many steps are done. Until every step is done, clicking the count scrolls to the next step that isn't. Each click goes on to the one after the last it went to, and from the last back to the first. A step in a hidden [chapter](/authoring/blocks/chapter) shows its chapter first. A window narrower than 1250 pixels, or zoomed in until its page is, shows only the bar.
 
 Each block the user acts on is a step. It is done once the block shows it's done, and stops being done if the block goes back:
 
@@ -77,13 +77,15 @@ Each block the user acts on is a step. It is done once the block shows it's done
 | `<Finish>` | The runbook is finished. A final check that ends with a warning leaves it unfinished. |
 | `<Inputs>` | Its form was submitted, and is green. |
 | `<Template>` | Its files were generated, and its form is green. |
+| `<TemplateInline>` with `generateFile` | **Generate** wrote its file. |
+| `<Iframe>` with `outputs` | Its outputs were submitted. |
 | `<AwsAuth>`, `<GoogleAuth>`, `<GitAuth>`, `<GitHubAuth>` and `<GitLabAuth>` | It is signed in, and green: credentials that expire within five minutes turn it red. |
 | `<AzureAuth>` | It is signed in. |
 | `<GitClone>` | It cloned or found its repository, which is still on the session's branch. |
 | `<GitPullRequest>`, `<GitHubPullRequest>` and `<GitLabMergeRequest>` | It opened its pull or merge request. |
 | `<DirPicker>` | It has a path. |
 
-`<TemplateInline>`, `<Admonition>`, `<Chapter>`, `<ShowWhen>` and `<Iframe>` aren't steps, as there is nothing in them for the user to do. The blocks inside a `<Chapter>` are steps as they would be anywhere else, and its table of contents counts them per chapter. The blocks inside a `<ShowWhen>` are steps only while its content shows. Neither is an `<Inputs>` nested in a `<Command>` or `<Check>`, which is part of that block, nor a block that shows a configuration error, such as a duplicate ID, in its place.
+`<Admonition>`, `<Chapter>` and `<ShowWhen>` aren't steps, and neither is a `<TemplateInline>` without `generateFile` or an `<Iframe>` without `outputs`, as there is nothing in them for the user to do. The blocks inside a `<Chapter>` are steps as they would be anywhere else, and its table of contents counts them per chapter. The blocks inside a `<ShowWhen>` are steps only while its content shows. Neither is an `<Inputs>` nested in a `<Command>` or `<Check>`, which is part of that block, nor a block that shows a configuration error, such as a duplicate ID, in its place.
 
 A [resumed session](/commands/sessions/#resuming-a-session) brings the blocks back as the user left them, so their steps are done as they were. In [instruction mode](/intro/instruction-mode/#tracking-your-progress), a step is done once the user marks it as done.
 

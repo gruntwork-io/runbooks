@@ -35,19 +35,27 @@
  *   app, which opens them one at a time once the first is open. Each that
  *   opens is shown (`Launches.show`): main reloads the page, and the page
  *   shows the session the engine opened last. One that doesn't open leaves
- *   the page as it is, and its line goes to this app's standard error. A
- *   later launch that names no runbook resumes one only from a folder, and
- *   one already open is not shown again, as today's app does
- *   (electron/main/launch-session.ts `planSecondLaunch`).
+ *   the page as it is: its line goes to this app's standard error, and main
+ *   tells the window why (`Launches.tell`). File > Open Runbook…, Open from
+ *   URL… and a drop open later launches too. A later launch that names no
+ *   runbook resumes one only from a folder, and one already open is not
+ *   shown again, as today's app does (electron/main/launch-session.ts
+ *   `planSecondLaunch`).
  * - File > Open from URL… (`OpenFromUrl`, which main serves as
  *   `RemoteRunbooks`: `remoteRunbooksLayer`) clones the source the window
  *   sends, answers the window with why it couldn't, and opens the runbook
  *   the clone holds as File > Open Runbook… opens a file: one launch more,
  *   in place of the shown runbook (`openFromUrl`).
+ * - A file or folder dropped onto the window is one launch more too
+ *   (`openDropped`), but a file opens only if its name is a runbook's
+ *   (`RUNBOOK_EXTENSIONS`). File > Open Runbook…'s dialog shows those
+ *   unless the person chooses All Files, and refuses no file by its name.
+ *   Of several dropped together the first opens, and the window is told so.
  */
 import path from "node:path"
 import { Cause, Effect, Layer, Queue } from "effect"
 import type { RpcClientError, RpcServer } from "effect/rpc"
+import { cutText } from "@runbooks/core/cut-text"
 import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
 import type { FileNotFoundError, FileReadError, RemoteSourceError } from "@runbooks/core/errors"
 import { errorMessage } from "@runbooks/core/errors/message"
@@ -55,6 +63,7 @@ import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   type EngineServed,
   type Forbidden,
+  markedOneLine,
   type RunbookUnreadable,
   shownSession,
   type WatchMode,
@@ -66,12 +75,20 @@ import { FileSystem } from "@runbooks/core/services/FileSystem"
 import type { GitClient } from "@runbooks/core/services/GitClient"
 import type { ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
 import type { VcsCredentials } from "@runbooks/core/services/VcsCredentials"
-import { serveEngineToPage } from "./ipcServer.ts"
+import { DROPPED, type Dropped } from "./dropped.ts"
+import { isAppPage, serveEngineToPage, type WindowContents } from "./ipcServer.ts"
 import { resolveRemoteRunbook } from "./remoteRunbook.ts"
 import { type DesktopFolders, launchFolder } from "./sessions/launchFolder.ts"
 
 /** The file a folder given on the command line names. */
 export const RUNBOOK_FILE = "runbook.mdx"
+
+/** The extensions of a runbook file: what File > Open Runbook…'s dialog shows first, and what a drop opens. */
+export const RUNBOOK_EXTENSIONS = ["mdx", "md"] as const
+
+/** Whether `file`'s name is a runbook file's, by its extension in any case. */
+const isRunbookFile = (file: string): boolean =>
+  RUNBOOK_EXTENSIONS.some((extension) => path.extname(file).toLowerCase() === `.${extension}`)
 
 /**
  * The runbook argument in `argv` (`process.argv`), if any. `defaultApp` is
@@ -121,6 +138,8 @@ export type LaunchProblem =
   | { readonly _tag: "UnknownFolder"; readonly argument: string }
   /** Something is at `path`, but it can't be read: a cycle of links, a folder on the way the app may not search. */
   | { readonly _tag: "Unreadable"; readonly path: string; readonly message: string }
+  /** A dropped file whose name is not a runbook file's (`RUNBOOK_EXTENSIONS`). */
+  | { readonly _tag: "NotARunbook"; readonly path: string }
 
 /** A failed stat of `at` as a launch problem: `absent` where nothing is, `Unreadable` where something is. */
 const problemAt =
@@ -174,6 +193,13 @@ export interface Launch {
    * launch opens beside it.
    */
   readonly inPlace?: boolean
+  /**
+   * Dropped onto the window, the first of `files` files dropped together:
+   * a file opens only if its name is a runbook file's
+   * (`RUNBOOK_EXTENSIONS`), and the window is told when others were
+   * dropped with it.
+   */
+  readonly dropped?: { readonly files: number }
 }
 
 /** What main knows of where a launch starts. */
@@ -264,26 +290,50 @@ type LaunchFailure =
   | Forbidden
   | RpcClientError.RpcClientError
 
-/** The line that says why `failure` kept the launch's runbook from opening. */
-const failureLine = (failure: LaunchFailure): string => {
+/**
+ * Why a launch's runbook did not open: `Failed`, for a reason, or
+ * `Refused`, for the errors the engine found in it, each with its place.
+ */
+type NotOpened =
+  | { readonly _tag: "Failed"; readonly what: string; readonly reason: string }
+  | { readonly _tag: "Refused"; readonly what: string; readonly errors: ReadonlyArray<string> }
+
+/** What `failure` kept from opening, and why. */
+const failureOf = (failure: LaunchFailure): NotOpened => {
+  const notOpened = (what: string, reason: string): NotOpened => ({
+    _tag: "Failed",
+    what,
+    reason,
+  })
   switch (failure._tag) {
     case "Missing":
-      return `Runbooks could not open ${failure.path}: there is no file or folder there.`
+      return notOpened(failure.path, "there is no file or folder there.")
     case "NoRunbookInFolder":
-      return `Runbooks could not open ${failure.folder}: the folder has no ${RUNBOOK_FILE}.`
+      return notOpened(failure.folder, `the folder has no ${RUNBOOK_FILE}.`)
     case "Unreadable":
-      return `Runbooks could not open ${failure.path}: it can't be read: ${failure.message}`
+      return notOpened(failure.path, `it can't be read: ${failure.message}`)
+    case "NotARunbook":
+      return notOpened(
+        failure.path,
+        `it isn't a runbook. Drop a ${RUNBOOK_EXTENSIONS.map((extension) => `.${extension}`).join(" or ")} file, or a folder that holds ${RUNBOOK_FILE}.`,
+      )
     case "UnknownFolder":
-      return `Runbooks could not open ${failure.argument}: the folder Runbooks was started in can't be read, so a relative path names nothing. Give the runbook's full path.`
+      return notOpened(
+        failure.argument,
+        "the folder Runbooks was started in can't be read, so a relative path names nothing. Give the runbook's full path.",
+      )
     case "RemoteSourceError":
-      return `Runbooks could not open ${failure.url}: ${failure.message}`
+      return notOpened(failure.url, failure.message)
     case "RunbookUnreadable":
-      return `Runbooks could not open ${failure.path}: ${failure.message}`
+      return notOpened(failure.path, failure.message)
     // Main opens as a person, whom the engine refuses nothing; this says so if it ever does.
     case "Forbidden":
-      return `Runbooks could not open the runbook: the engine refused ${failure.command} from its caller (${failure.origin}).`
+      return notOpened(
+        "the runbook",
+        `the engine refused ${failure.command} from its caller (${failure.origin}).`,
+      )
     case "RpcClientError":
-      return `Runbooks could not open the runbook: the engine failed: ${failure.message}`
+      return notOpened("the runbook", `the engine failed: ${failure.message}`)
     default: {
       const unhandled: never = failure
       throw new Error(`Unhandled launch failure: ${String(unhandled)}`)
@@ -291,11 +341,144 @@ const failureLine = (failure: LaunchFailure): string => {
   }
 }
 
-/** The line that says the engine failed opening `shown`: a defect, not an answer. */
-const defectLine = (shown: string, cause: Cause.Cause<unknown>): string => {
+/** That the engine failed opening `shown`: a defect, not an answer. */
+const defectOf = (shown: string, cause: Cause.Cause<unknown>): NotOpened => {
   const defect = Cause.squash(cause)
   const reason = defect instanceof Error ? `${defect.name}: ${defect.message}` : String(defect)
-  return `Runbooks could not open ${shown}: the engine failed: ${reason}`
+  return { _tag: "Failed", what: shown, reason: `the engine failed: ${reason}` }
+}
+
+/** The lines main logs of `notOpened`: one with its reason, or one for the runbook and one for each of its errors. */
+const linesOf = (notOpened: NotOpened): ReadonlyArray<string> =>
+  notOpened._tag === "Failed"
+    ? [`Runbooks could not open ${notOpened.what}: ${notOpened.reason}`]
+    : [
+        `Runbooks could not open ${notOpened.what}:`,
+        ...notOpened.errors.map((error) => `  ${error}`),
+      ]
+
+/** What a launch came to: it opened (`fresh`: a session that was not open), there was nothing to resume, or it didn't open. */
+type Outcome =
+  | { readonly _tag: "Opened"; readonly runbook: string; readonly fresh: boolean }
+  | { readonly _tag: "NothingToResume" }
+  | NotOpened
+
+/**
+ * At most this many of the errors that refused a runbook go in a notice
+ * (`LaunchNotice`), the rest counted. The log has them all.
+ */
+export const MAX_NOTICE_ERRORS = 10
+
+/**
+ * At most this many characters of a line go in a notice: its path, and
+ * each line of its detail. The rest is cut, and counted. The log has the
+ * line whole.
+ */
+export const MAX_NOTICE_LINE = 300
+
+const COUNT = new Intl.NumberFormat("en-US")
+
+/**
+ * `line` as a notice says it: without a secret (`redactSecrets`), each
+ * invisible character, tab and line break marked (`markedOneLine`), so
+ * none reorders what the person reads or passes for a space, then cut to
+ * its first `MAX_NOTICE_LINE` characters and how many were cut. It is
+ * redacted first: before it is cut, so a cut can't leave a secret's
+ * start, and before it is marked, as a tab's mark after an Authorization
+ * header's colon would pass for its credentials and leave the value.
+ */
+const noticeLine = (line: string): string => {
+  const marked = markedOneLine(redactSecrets(line))
+  if (marked.length <= MAX_NOTICE_LINE) return marked
+  const kept = cutText(marked, MAX_NOTICE_LINE)
+  return `${kept}… (${COUNT.format(marked.length - kept.length)} characters cut)`
+}
+
+/** What main tells the window of a later launch: why it did not open, or that it was the first of several files dropped. */
+export interface LaunchNotice {
+  /** As a message box's: an error, or for information. */
+  readonly type: "error" | "info"
+  readonly message: string
+  readonly detail: string
+}
+
+/** `text` with its first letter a capital, as a sentence of its own starts. */
+const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
+
+/** What main tells the window of `launch`, which came to `outcome`: nothing for one that opened alone. */
+const noticeOf = (launch: Launch, outcome: Outcome): LaunchNotice | undefined => {
+  const files = launch.dropped?.files ?? 1
+  switch (outcome._tag) {
+    case "Failed":
+    case "Refused": {
+      const more = outcome._tag === "Refused" ? outcome.errors.length - MAX_NOTICE_ERRORS : 0
+      return {
+        type: "error",
+        message: `Runbooks could not open ${noticeLine(outcome.what)}`,
+        detail: [
+          ...(outcome._tag === "Failed"
+            ? [sentence(outcome.reason)]
+            : outcome.errors.slice(0, MAX_NOTICE_ERRORS)
+          ).map(noticeLine),
+          ...(more > 0 ? [`…and ${more} more.`] : []),
+          ...(files > 1
+            ? [
+                `Runbooks opens one runbook at a time, so it tried only the first of the ${files} files dropped.`,
+              ]
+            : []),
+        ].join("\n"),
+      }
+    }
+    case "Opened":
+      return files > 1
+        ? {
+            type: "info",
+            message: `${files} files dropped; opened the first`,
+            detail: `Runbooks opens one runbook at a time. It opened ${noticeLine(outcome.runbook)}.`,
+          }
+        : undefined
+    case "NothingToResume":
+      return undefined
+    default: {
+      const unhandled: never = outcome
+      throw new Error(`Unhandled launch outcome: ${String(unhandled)}`)
+    }
+  }
+}
+
+/**
+ * `show` for `Launches.tell`, one box at a time, `show` ending once its box
+ * closes: a notice that comes while a box is up isn't shown. A failure is
+ * counted, and once the box closes one box says how many came meanwhile;
+ * that a drop opened its first file is left out, as the window shows the
+ * runbook. A box `show` could not show frees the window as a closed one
+ * does: `show` says why itself.
+ */
+export function oneBoxAtATime(
+  show: (notice: LaunchNotice) => Promise<unknown>,
+): (notice: LaunchNotice) => void {
+  let up = false
+  let missed = 0
+  const tell = (notice: LaunchNotice) => {
+    if (up) {
+      if (notice.type === "error") missed += 1
+      return
+    }
+    up = true
+    const closed = () => {
+      up = false
+      if (missed === 0) return
+      const count = missed
+      missed = 0
+      tell({
+        type: "error",
+        message: `${count} more ${count === 1 ? "runbook" : "runbooks"} could not open`,
+        detail: "They came while the last box was up. Runbooks shows one box at a time.",
+      })
+    }
+    show(notice).then(closed, closed)
+  }
+  return tell
 }
 
 /** The services cloning a remote source takes. */
@@ -315,6 +498,8 @@ export interface Launches {
   readonly log: (line: string) => void
   /** Shows in the window the runbook a later launch opened. */
   readonly show: () => void
+  /** Tells the window why a later launch did not open, or that it was the first of several files dropped (`LaunchNotice`). */
+  readonly tell: (notice: LaunchNotice) => void
 }
 
 /** Where File > Open from URL… clones, and has the runbook open. */
@@ -344,6 +529,61 @@ export const openFromUrl = (
     ),
   )
 
+/** Whether `dropped` is a drop as the preload sends one (`Dropped`). */
+const isDropped = (dropped: unknown): dropped is Dropped =>
+  typeof dropped === "object" &&
+  dropped !== null &&
+  "path" in dropped &&
+  typeof dropped.path === "string" &&
+  "files" in dropped &&
+  typeof dropped.files === "number" &&
+  Number.isInteger(dropped.files) &&
+  dropped.files >= 1
+
+/**
+ * Has the runbook file or folder dropped onto the window (`dropped`, as
+ * the preload sends it on `DROPPED`, dropped.ts) open as File > Open
+ * Runbook… has one chosen open: it waits with the later launches, and
+ * opens in place of the runbook the window shows (`Launch.dropped`). Only
+ * a drop of an absolute path and a count of files opens, as the preload
+ * sends one; anything else the page could send, a remote source among it,
+ * is ignored.
+ */
+export function openDropped(
+  dropped: unknown,
+  later: Queue.Enqueue<Launch>,
+  log: (line: string) => void,
+): void {
+  if (!isDropped(dropped) || !path.isAbsolute(dropped.path)) return
+  waitToOpen(
+    later,
+    {
+      argument: dropped.path,
+      startedIn: undefined,
+      inPlace: true,
+      dropped: { files: dropped.files },
+    },
+    log,
+  )
+}
+
+/**
+ * Opens each drop the app's page sends on `DROPPED` (`openDropped`). One
+ * any other frame, page or sender sends (`isAppPage`) opens nothing: a
+ * page the window navigated to, or an iframe in a runbook, could otherwise
+ * name any path on the disk to open.
+ */
+export function followDropped(
+  contents: WindowContents,
+  page: URL,
+  later: Queue.Enqueue<Launch>,
+  log: (line: string) => void,
+): void {
+  contents.ipc.on(DROPPED, (event, dropped) => {
+    if (isAppPage(event, contents, page)) openDropped(dropped, later, log)
+  })
+}
+
 /** What serves `OpenFromUrl` in main's engine: `openFromUrl`, with the services it clones with. */
 export const remoteRunbooksLayer = (
   options: OpenFromUrlOptions,
@@ -366,24 +606,29 @@ const runbookOf = (argument: string, startedIn: string | undefined, clones: stri
 /**
  * Opens what `launch` asks for, as the person who launched the app, on the
  * engine in context, in the app's watch mode (`Launches.watch`), and
- * succeeds with whether it opened a session that wasn't open. A remote
- * source is cloned into `clones` first. What kept it from opening goes to
- * `log`: a line for the runbook, then one for each error the engine found
- * in it. When the engine fails instead of answering, as a runbook nested
- * deep enough to overflow its stack makes it, that is one line too, and
- * main still serves the page. Nothing to resume is no line: the page shows
- * its welcome screen.
+ * succeeds with what it came to (`Outcome`). A remote source is cloned
+ * into `clones` first, and a dropped file that isn't a runbook by its name
+ * is refused. What kept it from opening goes to `log`: a line for the
+ * runbook, then one for each error the engine found in it. When the engine
+ * fails instead of answering, as a runbook nested deep enough to overflow
+ * its stack makes it, that is one line too, and main still serves the
+ * page. Nothing to resume is no line: the page shows its welcome screen.
  */
 const openLaunch = (
   launch: Launch,
   { clones, log, watch }: Launches,
-): Effect.Effect<boolean, never, EngineServed | FileSystem | RemoteServices> => {
-  const say = (line: string) => log(redactSecrets(line))
+): Effect.Effect<Outcome, never, EngineServed | FileSystem | RemoteServices> => {
+  const say = (notOpened: NotOpened) => {
+    for (const line of linesOf(notOpened)) log(redactSecrets(line))
+    return notOpened
+  }
   const { argument, launchedFrom } = launch
   const shown = shownLaunch(launch)
   return Effect.gen(function* () {
     const runbook =
       argument === undefined ? undefined : yield* runbookOf(argument, launch.startedIn, clones)
+    if (launch.dropped !== undefined && runbook !== undefined && !isRunbookFile(runbook))
+      return yield* Effect.fail<LaunchProblem>({ _tag: "NotARunbook", path: runbook })
     const client = yield* makeInProcessClient("person")
     const listed = yield* client.ListSessions()
     const replaced = launch.inPlace === true ? shownSession(listed) : undefined
@@ -392,7 +637,7 @@ const openLaunch = (
       ...(launchedFrom === undefined ? {} : { launchedFrom }),
       watch,
     })
-    if (result._tag === "NothingToResume") return false
+    if (result._tag === "NothingToResume") return result
     if (result._tag === "Opened") {
       if (replaced !== undefined)
         yield* (
@@ -401,32 +646,28 @@ const openLaunch = (
             // Closed meanwhile: nothing is left to close.
             .pipe(Effect.catchTag("UnknownSession", () => Effect.void))
         )
-      // One open already is the page's to show as it is.
-      return !listed.some(({ session }) => session === result.session.session)
+      return {
+        _tag: "Opened",
+        runbook: result.session.path,
+        // One open already is the page's to show as it is.
+        fresh: !listed.some(({ session }) => session === result.session.session),
+      } satisfies Outcome
     }
-    say(
-      `Runbooks could not open ${argument === undefined || isRemoteSource(argument) ? shown : runbook}:`,
-    )
-    for (const error of result.errors) {
-      const { file, span } = error.location
-      say(`  ${file}:${span.start.line}:${span.start.column}: ${error.message}`)
-    }
-    return false
+    return say({
+      _tag: "Refused",
+      what: argument === undefined || isRemoteSource(argument) ? shown : (runbook ?? shown),
+      errors: result.errors.map(
+        ({ location: { file, span }, message }) =>
+          `${file}:${span.start.line}:${span.start.column}: ${message}`,
+      ),
+    })
   }).pipe(
     Effect.scoped,
-    Effect.catch((failure) =>
-      Effect.as(
-        Effect.sync(() => say(failureLine(failure))),
-        false,
-      ),
-    ),
+    Effect.catch((failure) => Effect.sync((): Outcome => say(failureOf(failure)))),
     Effect.catchCause((cause) =>
       Cause.hasInterruptsOnly(cause)
         ? Effect.failCause(cause)
-        : Effect.as(
-            Effect.sync(() => say(defectLine(shown, cause))),
-            false,
-          ),
+        : Effect.sync((): Outcome => say(defectOf(shown, cause))),
     ),
   )
 }
@@ -435,7 +676,9 @@ const openLaunch = (
  * Opens the runbook the first launch names, if any, then serves the page
  * over `protocol` until interrupted. The page's commands wait in the
  * protocol's queue until that open is done. Meanwhile it opens the runbooks
- * later launches name, one at a time, and shows each that opens.
+ * later launches name, one at a time, shows each that opens, and tells the
+ * window why one did not, or that it opened the first of several files
+ * dropped (`Launches.tell`).
  */
 export const serveLaunch = (
   protocol: RpcServer.Protocol["Service"],
@@ -444,8 +687,15 @@ export const serveLaunch = (
   Effect.gen(function* () {
     if (launches.first !== undefined) yield* openLaunch(launches.first, launches)
     yield* Queue.take(launches.later).pipe(
-      Effect.flatMap((launch) => openLaunch(launch, launches)),
-      Effect.flatMap((opened) => (opened ? Effect.sync(launches.show) : Effect.void)),
+      Effect.flatMap((launch) =>
+        Effect.flatMap(openLaunch(launch, launches), (outcome) =>
+          Effect.sync(() => {
+            if (outcome._tag === "Opened" && outcome.fresh) launches.show()
+            const notice = noticeOf(launch, outcome)
+            if (notice !== undefined) launches.tell(notice)
+          }),
+        ),
+      ),
       Effect.forever,
       Effect.forkScoped,
     )

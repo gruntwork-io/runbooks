@@ -19,7 +19,7 @@ The Runbooks window opens and renders the runbook.
 So far the runbook is rendering markdown text.
 
 :::tip[Opening and closing runbooks]
-Choose **File > Open Runbook…** (**Cmd/Ctrl+O**) to open another runbook, a `runbook.mdx` file or the folder that holds it, in place of the one on screen. **File > Close Runbook** (**Cmd/Ctrl+Shift+W**) closes it, and you see the welcome screen. **Help > Learn More** opens these docs, and **Help > Report Issue** the issue tracker.
+Choose **File > Open Runbook…** (**Cmd/Ctrl+O**) to open another runbook, a `runbook.mdx` file or the folder that holds it, in place of the one on screen, or drop the file or folder onto the window. A dropped file opens only if its name ends in `.mdx` or `.md`, and of several files dropped together only the first opens, with a box that says so. **File > Open Runbook…** shows `.mdx` and `.md` files unless you choose **All Files**, and tries to open any file you choose, whatever its name. When a runbook doesn't open, the one on screen stays, and a box on the window says why, such as "It isn't a runbook" or "The folder has no runbook.mdx". **File > Close Runbook** (**Cmd/Ctrl+Shift+W**) closes it, and you see the welcome screen. **Help > Learn More** opens these docs, and **Help > Report Issue** the issue tracker.
 :::
 
 :::tip[Light and dark]

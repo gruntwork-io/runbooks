@@ -33,6 +33,10 @@ The block shows one tab per sign-in method the Google provider offers:
 | **Google Sign-In** | Nothing, given an OAuth client (see [Your own OAuth client](#your-own-oauth-client)). The block shows a link to Google's consent page and waits; then the user chooses a project |
 | **gcloud Config** | The name of a gcloud configuration on the machine, whose Application Default Credentials it uses |
 
+Each tab's button, **Authenticate** on **Service Account Key**, **Sign in with Google** on **Google Sign-In** and **Continue** on **gcloud Config**, stays off until each field the tab needs holds a value.
+
+Each tab has an icon, and opens with a line saying what its method does. **Service Account Key**'s fields show an example of what each takes, and "How do I get a key?" under its button gives the steps to create one.
+
 The block opens on **Service Account Key**. `defaultTab` picks another.
 
 <Aside type="caution">
@@ -298,7 +302,7 @@ The block looks once the runbook is trusted, at each source in order, and offers
 | `{['env', { block: 'create-key' }]}` | Checks the environment first, and waits for `create-key` only if the environment has no credentials |
 | `{['adc', 'gcloud']}` with `scopes` | Takes the Application Default Credentials if they grant the scopes, and otherwise the active gcloud configuration's |
 
-If no source has credentials that work, the user signs in, and the block says why the first credentials it found didn't work. Once the block has found credentials, or asks the user to sign in, a later run of the source's block changes nothing. **Check again** looks at every source again, from the first. It also reads the operating system's trust store again: when a CA certificate was installed there since Runbooks started, the block reconnects to Google Cloud trusting it (see [Custom CA certificates](/security/custom-ca-certificates/)).
+If no source has credentials that work, the user signs in, and the block says why the first credentials it found didn't work. When no source had any, it says "No existing credentials found. Sign in below." beside **Check again**. Once the block has found credentials, or asks the user to sign in, a later run of the source's block changes nothing. **Check again** looks at every source again, from the first. It also reads the operating system's trust store again: when a CA certificate was installed there since Runbooks started, the block reconnects to Google Cloud trusting it (see [Custom CA certificates](/security/custom-ca-certificates/)).
 
 Each of these is a configuration error, which shows in the block's place:
 
@@ -409,6 +413,6 @@ Run from source with `RUNBOOKS_FAKE_CREDENTIALS=1`, as the repository's own test
 - **Service Account Key** takes a key file's path as text, with no file picker. **gcloud Config** takes a configuration's name, with no list of the machine's configurations.
 - **gcloud Config** doesn't show the account it will sign in as before you sign in. The block's card shows who signed in once it has.
 - With one method in `methods`, the block shows its one tab. It showed the method with no tabs.
-- The tabs don't show setup steps. They are in [Setting up each method](#setting-up-each-method) and [Creating an OAuth client](#creating-an-oauth-client).
+- Only **Service Account Key** shows its setup steps, under "How do I get a key?". The others' are in [Setting up each method](#setting-up-each-method) and [Creating an OAuth client](#creating-an-oauth-client).
 - A prefix that isn't upper-case letters, digits and `_`, ending with `_`, and `oauthClientId` without `oauthClientSecret`, are configuration errors when the runbook opens, not errors the block shows when it starts.
 - An `external_account` file is taken only from the machine's environment, never from a tab.

@@ -50,6 +50,52 @@ describe("AwsAuth's request", () => {
         sso: { ssoRegion: "us-east-1", defaultRegion: "us-east-1" },
         profile: { defaultRegion: "us-east-1" },
       },
+      methodLooks: expect.any(Object),
+    })
+  })
+
+  it("names each method's button in today's words, Authenticate where it gives none", () => {
+    const looks = request(props({})).methodLooks ?? {}
+    expect(
+      Object.fromEntries(Object.entries(looks).map(([method, look]) => [method, look.submit])),
+    ).toEqual({ credentials: undefined, sso: "Sign in with SSO", profile: "Use Selected Profile" })
+  })
+
+  it("draws each tab with today's icon, and AWS SSO with a line saying what it does", () => {
+    const drawn = (looks: ReturnType<typeof request>["methodLooks"]) =>
+      Object.fromEntries(
+        Object.entries(looks ?? {}).map(([method, look]) => [
+          method,
+          [look.icon, look.description],
+        ]),
+      )
+    expect(drawn(request(props({})).methodLooks)).toEqual({
+      credentials: ["key-round", undefined],
+      sso: [
+        "external-link",
+        "Click the button below to open AWS IAM Identity Center (formerly AWS SSO) in your browser. After authenticating, you'll be redirected back here.",
+      ],
+      profile: ["user", undefined],
+    })
+  })
+
+  it("gives each field today's placeholder, and each tab's Default Region today's help", () => {
+    const fieldsOf = (looks: ReturnType<typeof request>["methodLooks"]) =>
+      Object.fromEntries(Object.entries(looks ?? {}).map(([method, look]) => [method, look.fields]))
+    const region = {
+      defaultRegion: {
+        help: "This is the AWS region used by CLI commands that don't explicitly specify a region. This sets the `AWS_REGION` environment variable.",
+      },
+    }
+    expect(fieldsOf(request(props({})).methodLooks)).toEqual({
+      credentials: {
+        accessKeyId: { placeholder: "AKIAIOSFODNN7EXAMPLE" },
+        secretAccessKey: { placeholder: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" },
+        sessionToken: { placeholder: "For temporary credentials only" },
+        ...region,
+      },
+      sso: { ssoStartUrl: { placeholder: "https://my-org.awsapps.com/start" }, ...region },
+      profile: region,
     })
   })
 

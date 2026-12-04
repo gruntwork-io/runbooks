@@ -55,6 +55,7 @@ import {
   type CredentialRequest,
   defineCredential,
   type DetectSource,
+  type MethodLook,
   type InstructionStep,
   requiredTitle,
 } from "@runbooks/blocks-core/contract"
@@ -121,6 +122,42 @@ const LABELS = {
   oauth: "Google Sign-In",
   gcloud: "gcloud Config",
 } satisfies Record<(typeof METHODS)[number], string>
+
+/** Today's "How do I get a key?", the key given in either field: the block has no file picker. */
+const KEY_STEPS = `1. In the Google Cloud console, open [Service accounts](https://console.cloud.google.com/iam-admin/serviceaccounts) and select a project.
+2. Click the email address of the service account you want to use.
+3. On the **Keys** tab, click **Add key**, then **Create new key**.
+4. Select **JSON** and click **Create**. Keep the downloaded key file safe. You cannot download it again.
+5. Paste the key above, or enter the downloaded file's path in **Key file**.
+
+Organizations created on or after 3 May 2024 block new keys by default.`
+
+/** How each method's tab is drawn, in today's words. */
+const LOOKS = {
+  service_account: {
+    icon: "file-key",
+    description: "Sign in as a service account, using its key file.",
+    help: [{ question: "How do I get a key?", answer: KEY_STEPS }],
+    fields: {
+      key: { placeholder: "Paste the key JSON, or enter its file below" },
+      keyFile: { placeholder: "/path/to/key.json" },
+      project: {
+        placeholder: "my-project-123456",
+        help: "Leave blank to use the key's own `project_id`.",
+      },
+    },
+  },
+  oauth: {
+    icon: "external-link",
+    description: "Sign in as yourself in your browser.",
+    submit: "Sign in with Google",
+  },
+  gcloud: {
+    icon: "terminal",
+    description: "Use your existing gcloud login on this machine.",
+    submit: "Continue",
+  },
+} satisfies Record<(typeof METHODS)[number], MethodLook>
 
 /** The detection sources that find a method's login, by source: gcloud's own login is gcloud Config's. */
 const TIES = { adc: "gcloud", gcloud: "gcloud" } as const
@@ -299,6 +336,7 @@ export const request = (p: GoogleAuthProps): CredentialRequest => {
       }),
       gcloud: filledIn({ configuration: p.gcloudConfiguration }),
     },
+    methodLooks: LOOKS,
   }
 }
 

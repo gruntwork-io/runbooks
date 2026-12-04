@@ -134,7 +134,7 @@ describe("runbooks test, on a runbook of clones", () => {
     )
     expect(out).toContain("Results: 0 passed, 1 failed")
     expect(out).toMatch(
-      /The folder is already there: \/.*\/infra\. The step doesn't answer it: give it answer: delete or use\./,
+      /Local path already exists: \/.*\/infra\. The step doesn't answer it: give it answer: delete or use\./,
     )
     expect(code).toBe(1)
   })

@@ -1,5 +1,5 @@
 /**
- * The thirty behaviour changes the rebuild makes on purpose
+ * The thirty-five behaviour changes the rebuild makes on purpose
  * (`CHANGES`), applied to the baseline fixtures, kitchen-sink among them,
  * that rely on the old behaviour. Each patch in `behaviour-changes/` rewrites
  * one of them. Today's app still runs the originals, so the patches stay out
@@ -45,6 +45,11 @@ export type BehaviourChange =
   | "commandPreview"
   | "waitingChipLinks"
   | "cloneLimits"
+  | "producingSteps"
+  | "runbookTitle"
+  | "windowTitle"
+  | "leastWidth"
+  | "stepCountButton"
   | "dirPickerAfterTrust"
   | "pathNotice"
 
@@ -339,6 +344,50 @@ export const CHANGES: Record<BehaviourChange, Change> = {
       "A run stops, and fails, at 10 minutes, an adopted checkout's among them, and a clone from Git URL at 2 GiB, 100,000 files and folders, or a path longer than the system opens; an adopted checkout's clone and a folder Use existing takes aren't measured. A remote runbook's clone stops at all four",
     unpinned:
       "No baseline fixture or old e2e spec clones a repository that takes 10 minutes, 2 GiB or 100,000 files and folders, or holds a path longer than the system opens: the largest they clone is gruntwork-io/runbooks, 1,581 files and a 167 MiB pack. blocks/git-clone/block.test.ts and cli.test.ts test the new behaviour, and packages/platform-node/src/layers/GitCliClient.test.ts a remote runbook's clone.",
+  },
+  /**
+   * Which blocks are progress steps (docs/src/content/docs/authoring/
+   * blocks.md, "Progress"). Each block a person acts on to make something
+   * that later blocks, or the person, need is a step: a TemplateInline with
+   * `generateFile` has Generate, which writes its file, and an Iframe with
+   * `outputs` has Submit, which gives later blocks its outputs. Today's
+   * counted neither, so a runbook with one shows a total one higher for
+   * each: kitchen-sink's 31 steps where today's shows 30.
+   */
+  producingSteps: {
+    before:
+      "A TemplateInline with generateFile, and an Iframe with outputs, are no progress step: the title bar's count and Contents leave them out",
+    after:
+      "Each is a step, done once Generate wrote its file or its outputs were submitted, as every block with a Generate or Submit is",
+    unpinned:
+      "No baseline fixture or old e2e spec reads a step count. blocks/template-inline/block.test.ts and blocks/iframe/block.test.ts test that each is a step, and packages/app-renderer/src/titleBar.test.tsx and pages.test.tsx what a step counts for.",
+  },
+  runbookTitle: {
+    before: "The title bar names the runbook by its folder, and shows nothing of its front matter",
+    after:
+      "The front matter's title, when it sets one, names it, with the folder's name and the file's path in its tooltip; a runbook with none is named by its folder, as before",
+    unpinned:
+      "No baseline fixture or old e2e spec reads the runbook's name in the title bar. packages/app-renderer/src/titleBar.test.tsx tests the title and its tooltip, and e2e/runbook.spec.ts and launch.spec.ts read the walk runbook's title there.",
+  },
+  windowTitle: {
+    before:
+      "The window's title is the session's name and the app's: <session> - Gruntwork Runbooks",
+    after:
+      "The runbook's name, as the title bar shows it, goes between them: <session> - <runbook> - Gruntwork Runbooks",
+  },
+  leastWidth: {
+    before: "The window can be made as narrow as 800 pixels",
+    after:
+      "As narrow as 1024 pixels: the layouts for a narrower page show only when it is zoomed in",
+    unpinned:
+      "No baseline fixture reads the window's size. The old find-in-page, long-paths and runbook-scrollbar specs size the window 900 wide for the layout below 1250px; their counterparts in e2e/ size it 1024 wide, which shows that layout too. e2e/title-bar.spec.ts asserts the least size, the title bar's layout below 1250px at it, and its layout below 768px zoomed in.",
+  },
+  stepCountButton: {
+    before: "The title bar's count of the steps done is text",
+    after:
+      "While a step is left, it is a button that scrolls to the next step not done, each click to the one after the last it went to, showing the chapter that holds it",
+    unpinned:
+      "No baseline fixture or old e2e spec reads or clicks the count. packages/app-renderer/src/titleBar.test.tsx tests the button, and e2e/title-bar.spec.ts clicks it through a runbook's chapters.",
   },
   /**
    * DirPicker's folders are its view data (blocks/dir-picker/block.ts,

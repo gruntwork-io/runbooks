@@ -37,7 +37,7 @@ import {
   shownSession,
   type UnknownSession,
 } from "@runbooks/core/protocol"
-import { type Launch, waitToOpen } from "../launch.ts"
+import { type Launch, RUNBOOK_EXTENSIONS, waitToOpen } from "../launch.ts"
 import type { MenuEntry } from "./menu.ts"
 
 /** What the system package's items do in main. */
@@ -241,7 +241,7 @@ export const askToOpenRunbook = (
           properties: ["openFile", "openDirectory"],
           ...(shown === undefined ? {} : { defaultPath: path.dirname(shown.path) }),
           filters: [
-            { name: "Runbook files", extensions: ["mdx", "md"] },
+            { name: "Runbook files", extensions: [...RUNBOOK_EXTENSIONS] },
             { name: "All Files", extensions: ["*"] },
           ],
         }),

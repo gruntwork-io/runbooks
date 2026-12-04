@@ -13,6 +13,7 @@ import {
   defineDisplay,
   defineForm,
   defineTask,
+  type MethodLook,
   RunbookPath,
   type ViewInput,
 } from "@runbooks/blocks-core/contract"
@@ -573,6 +574,21 @@ const CloudSource = Schema.Union([Schema.Literal("env"), Schema.Struct({ block: 
  * `note`, which a reload may change and keep its login (`cosmetic`). Its
  * scope is AwsAuth's, "aws", so `awsAuthId` may name it.
  */
+/** CloudLogin's look of its `keys` method, which names a field the method lacks, and none of `sso`. */
+const CLOUD_LOOKS: { readonly [method: string]: MethodLook } = {
+  keys: {
+    icon: "key-round",
+    description: "Signs in with **access keys**.",
+    submit: "Use keys",
+    help: [{ question: "Where are my keys?", answer: "In the [console](https://example.com)." }],
+    fields: {
+      accessKey: { placeholder: "AKIAEXAMPLE", help: "It starts with `AKIA`." },
+      secretKey: { placeholder: "wJalrEXAMPLEKEY" },
+      region: { placeholder: "us-east-1" },
+    },
+  },
+}
+
 const cloudLogin = defineCredential({
   name: "CloudLogin",
   since: "0.1.0",
@@ -594,6 +610,8 @@ const cloudLogin = defineCredential({
       Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
     ),
     note: Schema.optionalKey(Schema.String),
+    /** Draws its methods with `CLOUD_LOOKS`. */
+    looks: Schema.optionalKey(Schema.Boolean),
   }),
   children: { kind: "none" },
   references: {
@@ -635,6 +653,7 @@ const cloudLogin = defineCredential({
         : Option.none(),
     defaultMethod: Option.fromUndefinedOr(p.method),
     methodDefaults: p.defaults ?? {},
+    ...(p.looks === true ? { methodLooks: CLOUD_LOOKS } : {}),
   }),
   instruction: (p) =>
     p.region === undefined ? [] : [{ kind: "text", markdown: `Signs in to ${p.region}.` }],
