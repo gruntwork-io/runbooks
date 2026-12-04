@@ -163,6 +163,9 @@ const withSshOptions = (command: string) => {
  * http waits as long as the system lets it (75 seconds on macOS): git has no
  * setting for curl's connect timeout.
  *
+ * LC_MESSAGES=C makes git say its messages in English, which is what
+ * gitFailureOf reads; withEnglishMessages says how.
+ *
  * It also sets UNTRUSTED_REPO_CONFIG. A git that runs in a repository needs
  * gitSpawnEnvIn on top of this, which reads that repository's config.
  *
@@ -187,7 +190,27 @@ export const gitSpawnEnv = (
   const command = GIT_SSH_COMMAND || sshCommand || (GIT_SSH ? gitSshCommand(GIT_SSH) : "ssh")
   if (command) env.GIT_SSH_COMMAND = withSshOptions(command)
   else delete env.GIT_SSH_COMMAND
+  withEnglishMessages(env)
   return withGitConfig(env, UNTRUSTED_REPO_CONFIG)
+}
+
+/** The locale categories other than LC_MESSAGES that LC_ALL sets. */
+const OTHER_CATEGORIES = ["LC_CTYPE", "LC_COLLATE", "LC_NUMERIC", "LC_TIME", "LC_MONETARY"]
+
+/**
+ * Has git say its messages in English, and changes nothing else about its
+ * locale: LC_MESSAGES=C is the C library's messages, untranslated, while
+ * LANG and LC_CTYPE keep how git reads characters (a path's, a commit's).
+ * LANGUAGE, which gettext reads before LC_MESSAGES, goes. An LC_ALL the
+ * person set would outrank LC_MESSAGES, so its value goes to each other
+ * category in its place, which is what it set them to.
+ */
+const withEnglishMessages = (env: Record<string, string | undefined>) => {
+  const all = env.LC_ALL
+  delete env.LC_ALL
+  delete env.LANGUAGE
+  if (all) for (const category of OTHER_CATEGORIES) env[category] = all
+  env.LC_MESSAGES = "C"
 }
 
 /** One config entry as git reads it, with the scope of the file it came from. */
