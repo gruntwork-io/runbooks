@@ -662,6 +662,14 @@ describe("adding and taking out the toy, on a copy of the registry's files", () 
     expect(lstatSync(path.join(root, "blocks/toy")).isSymbolicLink()).toBe(true)
   })
 
+  it("says a symlink where a toy's folder goes is one, though what it points at is gone", () => {
+    const root = copyWith((_file, text) => text)
+    symlinkSync(path.join(root, "nowhere"), path.join(root, "blocks/toy"))
+    expect(takeOutToy(root, TASK_TOY)).toContain("blocks/toy/ is a symlink")
+    expect(putToyIn(root, TASK_TOY)).toContain("blocks/toy/ is a symlink")
+    expect(lstatSync(path.join(root, "blocks/toy")).isSymbolicLink()).toBe(true)
+  })
+
   it("names a later toy it can't tell is in the tree, when one before it can't go in", () => {
     const root = copyWith((_file, text) => text)
     const [first] = TOYS
