@@ -43,6 +43,8 @@ GitLab has no **Sign in with GitHub** counterpart: no GitLab app is registered f
 
 Each tab has an icon and a line saying what it does. **Personal Access Token**'s names the providers the block offers: "Enter a GitLab Personal Access Token." for a block that pins GitLab.
 
+**Personal Access Token**'s field shows what the token starts with, and the tab answers "How do I create a token?", with the token page of the host the block pins, and "How can I authenticate to GitLab automatically?", with glab's login and `GITLAB_TOKEN`. **Sign in with GitHub** answers the same for GitHub. A block that pins no provider asks how to create each provider's token. With `detectCredentials={false}`, neither tab asks how to authenticate automatically.
+
 **Sign in with GitHub** waits for the code until GitHub says it has expired, 15 minutes at most. If it expires before the user enters it, the block says "The code expired before it was entered: sign in again." If the user declines on GitHub's page, it says "The sign-in was declined on GitHub." Any other failure, such as a network or certificate error, shows that error.
 
 The block opens on **Sign in with GitHub** when it offers it, and on **Personal Access Token** otherwise. `defaultTab="pat"` opens it on the token.
