@@ -185,12 +185,7 @@ const runGlab = (
     const environment = yield* Environment
     const childEnv = buildCliEnv(yield* environment.getAll(), GLAB_ENV_OVERRIDES)
     const proc = yield* spawner.spawn("glab", args, { env: childEnv })
-    const { exitCode, lines } = yield* collectOutput(proc, timeoutMs)
-    return {
-      exitCode,
-      stdout: lines.filter((line) => line.source === "stdout").map((line) => line.line),
-      stderr: lines.filter((line) => line.source === "stderr").map((line) => line.line),
-    }
+    return yield* collectOutput(proc, timeoutMs)
   }).pipe(Effect.scoped)
 
 const isSpawnEnoent = (err: unknown): boolean => {

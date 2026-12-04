@@ -266,19 +266,20 @@ const gitQuery = (args: ReadonlyArray<string>, env: GitEnv) =>
   Effect.gen(function* () {
     const spawner = yield* ProcessSpawner
     const proc = yield* spawner.spawn("git", [...args], { env })
-    const { exitCode, lines } = yield* collectOutput(proc, QUERY_TIMEOUT_MS)
+    const { exitCode, stdout, stderr } = yield* collectOutput(proc, QUERY_TIMEOUT_MS)
     return {
       exitCode,
-      stdout: lines.filter((l) => l.source === "stdout").map((l) => l.line.trim()),
-      stderr: lines.filter((l) => l.source === "stderr").map((l) => l.line.trim()),
+      stdout: stdout.map((line) => line.trim()),
+      stderr: stderr.map((line) => line.trim()),
     }
   }).pipe(Effect.scoped)
 
 /**
  * How many lines git lists on standard output for `args`, counted as they
- * come, none held; undefined when git fails, can't be started, or doesn't
- * end in QUERY_TIMEOUT_MS, as a `git status` doesn't while it reads a FIFO
- * a checkout's `core.excludesFile` names. That git is then stopped.
+ * come, none held; undefined when git fails, can't be started, prints a
+ * line longer than MAX_WHOLE_LINE_CHARS, or doesn't end in
+ * QUERY_TIMEOUT_MS, as a `git status` doesn't while it reads a FIFO a
+ * checkout's `core.excludesFile` names. That git is then stopped.
  */
 const listed = (args: ReadonlyArray<string>, env: GitEnv) =>
   Effect.gen(function* () {
@@ -1013,9 +1014,21 @@ const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
     // The checkout's config, read first: no git that runs in it runs a
     // hook, filter or other command that config names.
     const env = yield* gitSpawnEnvIn(folder, inherited).pipe(
-      Effect.mapError(() =>
-        failed(`git could not read the config in ${written}, so Runbooks can't run git there.`),
-      ),
+      Effect.mapError((error) => {
+        if (error._tag === "SpawnError")
+          return failed(`Runbooks can't run git in ${written}: git could not start there.`)
+        // The checkout's config and index, in git's words, are the checkout's text.
+        const said = quoted(
+          error.stderr
+            .split("\n")
+            .filter((line) => line !== "")
+            .at(-1) ?? "",
+          undefined,
+        )
+        return failed(
+          `Runbooks can't run git in ${written}: ${error.command} failed there (exit ${error.exitCode})${said ? `: ${said}` : ""}.`,
+        )
+      }),
     )
     // A path git names that is gone resolves to itself; one that can't be
     // read fails, as compared unresolved it may not match its checkout.

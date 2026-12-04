@@ -267,11 +267,8 @@ const envRegistry = ({ inputs, pathsValues, printed, wrote }: Noted) => {
               env: revealed(input.env),
               cwd: input.cwd,
             })
-            const { exitCode, lines } = yield* collectOutput(proc, 10_000)
-            printed.set(
-              p.label,
-              lines.flatMap(({ line, source }) => (source === "stdout" ? [line] : [])),
-            )
+            const { exitCode, stdout } = yield* collectOutput(proc, 10_000)
+            printed.set(p.label, stdout)
             return endWithExitCode(exitCode)
           }).pipe(Effect.mapError((error) => new TaskFailed({ message: `bash: ${error._tag}` }))),
         ),

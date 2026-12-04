@@ -1,7 +1,15 @@
-import { Effect } from "effect"
-import { GitError, type SpawnError } from "../../errors/index.ts"
+import { Effect, Stream } from "effect"
+import type { Cause } from "effect"
+import { GitError, OutputTooLarge, type SpawnError } from "../../errors/index.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
-import { ProcessSpawner, collectOutput } from "../../services/ProcessSpawner.ts"
+import {
+  MAX_WHOLE_LINE_CHARS,
+  type OutputLine,
+  ProcessSpawner,
+  type SpawnedProcess,
+  collectOutput,
+  drainOutput,
+} from "../../services/ProcessSpawner.ts"
 import { shellQuote } from "../exec/blockEnv.ts"
 import { withGitConfig } from "./url.ts"
 
@@ -356,42 +364,101 @@ const LIST_INDEX = ["ls-files", "--stage", "-z", "--", ":/"]
 /** An index entry that is a gitlink: a commit of another repository, as a submodule is. */
 const GITLINK = /^160000 [0-9a-f]+ \d\t/
 
-/** The gitlinks' paths in `ls-files --stage -z` output, once each (a conflict lists one at each stage). */
-const parseGitlinks = (text: string): string[] => [
-  ...new Set(
-    text.split("\0").flatMap((entry) => {
-      const found = GITLINK.exec(entry)
-      return found === null ? [] : [entry.slice(found[0].length)]
-    }),
-  ),
-]
+/** How a gitlink's entry starts, which no other entry's does. */
+const GITLINK_MODE = "160000 "
+
+/** A GitError for a bound gitSpawnEnvIn stops at. */
+const pastBound = (stderr: string) => new GitError({ command: "git ls-files", stderr, exitCode: 1 })
+
+/** The failure past MAX_GITLINKS gitlinks under the work tree, or in `folder` alone. */
+const pastMaxGitlinks = (folder: string) =>
+  pastBound(
+    `Runbooks reads the config of at most ${MAX_GITLINKS} gitlinks in a work tree, nested ones included, and ${folder} holds more.`,
+  )
+
+/** Where gitlinksIn is in a listing: the entry it holds, whether it drops the rest of it, and the gitlinks it found. */
+interface IndexRead {
+  readonly entry: string
+  readonly dropping: boolean
+  readonly found: ReadonlySet<string>
+}
 
 /**
- * The exit code and output of git with `args` in `cwd` (or the process's
- * own cwd), run with gitSpawnEnv. A SpawnError when git can't start there,
- * a GitError when it doesn't finish within CONFIG_READ_TIMEOUT_MS.
- * `command` names it in the error.
+ * `output`, git's listing of LIST_INDEX in `folder`, with its stdout cut to
+ * the gitlinks' paths, a line each and each once (a conflict lists one at
+ * each stage), as their entries end. Every other entry is dropped as it
+ * comes, once its mode shows it is no gitlink, so an index of any size
+ * costs one gitlink's entry at a time. Fails past MAX_GITLINKS gitlinks,
+ * and with OutputTooLarge for a gitlink's entry longer than
+ * MAX_WHOLE_LINE_CHARS: no path is that long.
  */
-const runGit = (
+const gitlinksIn = <E, R>(
+  output: Stream.Stream<OutputLine, E, R>,
+  folder: string,
+): Stream.Stream<OutputLine, E | OutputTooLarge | GitError, R> =>
+  output.pipe(
+    Stream.mapAccumEffect(
+      (): IndexRead => ({ entry: "", dropping: false, found: new Set() }),
+      (
+        read,
+        piece,
+      ): Effect.Effect<
+        readonly [IndexRead, ReadonlyArray<OutputLine>],
+        OutputTooLarge | GitError
+      > => {
+        if (piece.source !== "stdout") return Effect.succeed([read, [piece]] as const)
+        // A line break the spawner took out is part of a path.
+        const parts = (piece.line + (piece.continues ? "" : "\n")).split("\0")
+        let { entry, dropping, found } = read
+        const lines: OutputLine[] = []
+        for (const [i, part] of parts.entries()) {
+          if (!dropping) entry += part
+          const ended = i < parts.length - 1
+          if (!dropping && !GITLINK_MODE.startsWith(entry.slice(0, GITLINK_MODE.length))) {
+            entry = ""
+            dropping = true
+          }
+          if (!dropping && entry.length > MAX_WHOLE_LINE_CHARS)
+            return Effect.fail(
+              new OutputTooLarge({
+                message: `it listed a gitlink of more than ${MAX_WHOLE_LINE_CHARS.toLocaleString("en-US")} characters`,
+              }),
+            )
+          if (!ended) continue
+          const gitlink = dropping ? null : GITLINK.exec(entry)
+          if (gitlink !== null) {
+            const at = entry.slice(gitlink[0].length)
+            if (!found.has(at)) {
+              found = new Set(found).add(at)
+              if (found.size > MAX_GITLINKS) return Effect.fail(pastMaxGitlinks(folder))
+              lines.push({ line: at, source: "stdout" })
+            }
+          }
+          entry = ""
+          dropping = false
+        }
+        return Effect.succeed([{ entry, dropping, found }, lines] as const)
+      },
+    ),
+  )
+
+/**
+ * git with `args` in `cwd` (or the process's own cwd), run with
+ * gitSpawnEnv and read by `read`. A SpawnError when git can't start there,
+ * a GitError when `read` runs past its deadline or past a bound. `command`
+ * names it in the error. git is stopped as the scope `read` runs in
+ * closes.
+ */
+const withGit = <A>(
   inherited: Readonly<Record<string, string | undefined>>,
   args: ReadonlyArray<string>,
   command: string,
-  cwd?: string,
-): Effect.Effect<
-  { readonly exitCode: number; readonly stdout: string; readonly stderr: string },
-  GitError | SpawnError,
-  ProcessSpawner
-> =>
+  cwd: string | undefined,
+  read: (proc: SpawnedProcess) => Effect.Effect<A, GitError | Cause.TimeoutError | OutputTooLarge>,
+): Effect.Effect<A, GitError | SpawnError, ProcessSpawner> =>
   Effect.gen(function* () {
     const spawner = yield* ProcessSpawner
-    const proc = yield* spawner.spawn("git", [...args], { cwd, env: gitSpawnEnv(inherited) })
-    const { exitCode, lines } = yield* collectOutput(proc, CONFIG_READ_TIMEOUT_MS)
-    const from = (source: "stdout" | "stderr") =>
-      lines
-        .filter((l) => l.source === source)
-        .map((l) => l.line)
-        .join("\n")
-    return { exitCode, stdout: from("stdout"), stderr: from("stderr") }
+    return yield* read(yield* spawner.spawn("git", [...args], { cwd, env: gitSpawnEnv(inherited) }))
   }).pipe(
     Effect.scoped,
     Effect.catchTag("TimeoutError", () =>
@@ -403,6 +470,54 @@ const runGit = (
         }),
       ),
     ),
+    Effect.catchTag("OutputTooLarge", (error) =>
+      Effect.fail(
+        new GitError({
+          command,
+          stderr: `Runbooks stopped ${command}: ${error.message}`,
+          exitCode: 1,
+        }),
+      ),
+    ),
+  )
+
+/**
+ * The exit code and output of git with `args` in `cwd` (or the process's
+ * own cwd), as withGit runs it: its stdout, within COLLECTED_OUTPUT_BOUNDS,
+ * and its stderr as a failure quotes it (collectOutput). Fails as withGit
+ * does, past CONFIG_READ_TIMEOUT_MS.
+ */
+const runGit = (
+  inherited: Readonly<Record<string, string | undefined>>,
+  args: ReadonlyArray<string>,
+  command: string,
+  cwd?: string,
+) =>
+  withGit(inherited, args, command, cwd, (proc) =>
+    Effect.map(collectOutput(proc, CONFIG_READ_TIMEOUT_MS), ({ exitCode, stdout, stderr }) => ({
+      exitCode,
+      stdout: stdout.join("\n"),
+      stderr: stderr.join("\n"),
+    })),
+  )
+
+/**
+ * The gitlinks of the index git finds in `folder` (LIST_INDEX), each a
+ * path from `folder`, as gitlinksIn reads them: any size of index git
+ * lists within CONFIG_READ_TIMEOUT_MS. On an Apple M4 Max with Git 2.54,
+ * an index of 4 million files (436 MB listed) took 3.3 seconds, and one
+ * of 1 million 1.2. A GitError when git exits non-zero, and as withGit
+ * and gitlinksIn fail.
+ */
+const listGitlinks = (inherited: Readonly<Record<string, string | undefined>>, folder: string) =>
+  withGit(inherited, LIST_INDEX, "git ls-files", folder, (proc) =>
+    Effect.gen(function* () {
+      const { stdout, stderr } = yield* drainOutput(gitlinksIn(proc.output, folder))
+      const exitCode = yield* proc.exitCode
+      return exitCode === 0
+        ? stdout
+        : yield* new GitError({ command: "git ls-files", stderr: stderr.join("\n"), exitCode })
+    }).pipe(Effect.timeout(CONFIG_READ_TIMEOUT_MS)),
   )
 
 /** What git prints for `args`, as runGit runs it, or a GitError when it exits non-zero. */
@@ -467,9 +582,6 @@ const populated = (
     return exitCode === 0
   })
 
-/** A GitError for a bound gitSpawnEnvIn stops at. */
-const pastBound = (stderr: string) => new GitError({ command: "git ls-files", stderr, exitCode: 1 })
-
 /**
  * What readSubmoduleConfig reads of the gitlink at `gitlink`, a path from
  * `parent`, `depth` gitlinks below the work tree: its folder, config and
@@ -490,8 +602,7 @@ const readGitlink = (
         `Runbooks follows gitlinks at most ${MAX_GITLINK_DEPTH} deep, and ${folder} is deeper.`,
       )
     const config = yield* readConfig(inherited, folder)
-    const index = yield* gitStdout(inherited, LIST_INDEX, "git ls-files", folder)
-    return { folder, config, gitlinks: parseGitlinks(index) }
+    return { folder, config, gitlinks: yield* listGitlinks(inherited, folder) }
   })
 
 /**
@@ -516,8 +627,7 @@ const readSubmoduleConfig = (
   cwd: string,
 ) =>
   Effect.gen(function* () {
-    const top = yield* gitStdout(inherited, LIST_INDEX, "git ls-files", cwd).pipe(
-      Effect.map(parseGitlinks),
+    const top = yield* listGitlinks(inherited, cwd).pipe(
       Effect.catchTag("GitError", (error) =>
         insideWorkTree(inherited, cwd).pipe(
           Effect.mapError(() => error),
@@ -531,10 +641,7 @@ const readSubmoduleConfig = (
     let level = top.map((gitlink) => ({ parent: cwd, gitlink }))
     for (let depth = 1; level.length > 0; depth += 1) {
       seen += level.length
-      if (seen > MAX_GITLINKS)
-        return yield* pastBound(
-          `Runbooks reads the config of at most ${MAX_GITLINKS} gitlinks in a work tree, nested ones included, and ${cwd} holds more.`,
-        )
+      if (seen > MAX_GITLINKS) return yield* pastMaxGitlinks(cwd)
       const read = yield* Effect.forEach(
         level,
         ({ parent, gitlink }) => readGitlink(inherited, parent, gitlink, depth),

@@ -22,6 +22,7 @@ import {
   CLONE_MAX_FILES,
 } from "@runbooks/core/services/GitClient"
 import {
+  COLLECTED_OUTPUT_BOUNDS,
   ProcessSpawner,
   scopedSpawner,
   type OutputLine,
@@ -92,7 +93,8 @@ interface Remote {
 /** A checkout already in the working folder, by its path from there. */
 interface Checkout {
   readonly commits?: boolean
-  readonly files?: ReadonlyArray<string>
+  /** What `git ls-files` lists, a file a line; "hangs" for a listing that never ends. */
+  readonly files?: ReadonlyArray<string> | "hangs"
   /** The branch checked out, `""` for a detached HEAD; main when not given. */
   readonly branch?: string
   /**
@@ -124,6 +126,8 @@ interface Checkout {
    * `git config --list --show-scope` gives them, or a config git can't read.
    */
   readonly config?: ReadonlyArray<readonly [string, string, string]> | "unreadable"
+  /** An index git can't list (`git ls-files`): its files are listed when not given. */
+  readonly index?: "unreadable"
 }
 
 /** What the fake git is: the version it says, the remotes it reaches, the checkouts already there. */
@@ -131,6 +135,8 @@ interface World {
   readonly version?: string
   /** How `git --version` exits: 0 when not given. */
   readonly versionExit?: number
+  /** What `git --version` prints on standard error: nothing when not given. */
+  readonly versionStderr?: ReadonlyArray<string>
   /** What happens as git is started with `args`, before it answers, given the file system. */
   readonly onSpawn?: (
     args: ReadonlyArray<string>,
@@ -183,7 +189,11 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
     Effect.gen(function* () {
       if (world.onSpawn !== undefined) yield* world.onSpawn(args, fs)
       if (args[0] === "--version")
-        return answer([world.version ?? "git version 2.54.0"], world.versionExit)
+        return answer(
+          [world.version ?? "git version 2.54.0"],
+          world.versionExit,
+          world.versionStderr,
+        )
       if (args[0] === "clone") {
         const [url, dest] = [args.at(-2) ?? "", args.at(-1) ?? ""]
         const remote = world.remotes?.[url]
@@ -227,6 +237,15 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
         const text = config.map(([scope, key, value]) => `${scope}\0${key}\n${value}\0`).join("")
         return answer(text === "" ? [] : text.split("\n"))
       }
+      if (args[0] === "ls-files" && world.checkouts?.[fromWorking(cwd ?? "")]?.index !== undefined)
+        return answer([], 128, ["fatal: index file corrupt"])
+      // Asked when the index can't be listed: a checkout is a work tree.
+      if (args[0] === "rev-parse" && args[1] === "--is-inside-work-tree")
+        return world.checkouts?.[fromWorking(cwd ?? "")] === undefined
+          ? answer([], 128, [
+              "fatal: not a git repository (or any of the parent directories): .git",
+            ])
+          : answer(["true"])
       if (args[0] !== "-C") return answer([], 0)
       const folder = args[1] ?? ""
       const rest = args.slice(2).join(" ")
@@ -274,7 +293,10 @@ const fakeGit = (fs: ReturnType<typeof testFileSystem>, world: World) => {
           : repo.changes === "hangs"
             ? { ...answer([]), silent: true as const }
             : answer(repo.changes ?? [])
-      if (rest === "ls-files") return answer(repo.files ?? [])
+      if (rest === "ls-files")
+        return repo.files === "hangs"
+          ? { ...answer([]), silent: true as const }
+          : answer(repo.files ?? [])
       // git config exits 1 when no key matches.
       if (
         rest ===
@@ -2290,6 +2312,25 @@ describe("a local checkout", () => {
     expect(JSON.stringify([ended, outputs, log])).not.toContain(TOKEN)
   })
 
+  it("reads git's version past a flood of warnings on standard error", async () => {
+    const ended = await withSession(
+      LOCAL,
+      (s) =>
+        Effect.gen(function* () {
+          yield* made(s)
+          return yield* s.run("c")
+        }),
+      {
+        versionStderr: Array.from(
+          { length: COLLECTED_OUTPUT_BOUNDS.lines + 1 },
+          (_, i) => `warning: ${i}`,
+        ),
+        checkouts: { "infra-live": { remotes: { origin: "git@github.com:acme/live.git" } } },
+      },
+    )
+    expect(ended).toEqual({ _tag: "Done", outcome: "success" })
+  })
+
   it("refuses a git older than 2.38, or one whose version it can't read, before any git looks at the folder", async () => {
     for (const [version, message] of [
       ["git version 2.37.3", "Found Git 2.37.3. Update Git and try again."],
@@ -2374,7 +2415,12 @@ describe("a local checkout", () => {
       [
         "folder",
         { config: "unreadable" },
-        "git could not read the config in infra-live, so Runbooks can't run git there.",
+        "Runbooks can't run git in infra-live: git config --list failed there (exit 128): fatal: bad config line 1 in file .git/config.",
+      ],
+      [
+        "folder",
+        { index: "unreadable" },
+        "Runbooks can't run git in infra-live: git ls-files failed there (exit 128): fatal: index file corrupt.",
       ],
     ] as const) {
       const ended = await withSession(
@@ -2477,6 +2523,23 @@ describe("a local checkout", () => {
       }),
     )
     expect(fine).toBeUndefined()
+  })
+
+  it("stops the git that counts its files when its run is stopped", async () => {
+    const counts = (args: ReadonlyArray<string>) => args[2] === "ls-files" && args.length === 3
+    const [ended, killed] = await withSession(
+      LOCAL,
+      (s) =>
+        Effect.gen(function* () {
+          yield* made(s)
+          yield* s.start("c")
+          while (!s.spawns.some((g) => counts(g.args))) yield* Effect.sleep(5)
+          return [yield* s.stop("c"), s.killed()] as const
+        }),
+      { checkouts: { "infra-live": { files: "hangs" } } },
+    )
+    expect(ended).toMatchObject({ _tag: "Failed", error: { _tag: "TaskCancelled" } })
+    expect(killed.filter(counts)).toHaveLength(1)
   })
 })
 
