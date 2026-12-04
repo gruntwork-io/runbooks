@@ -268,6 +268,10 @@ function blockProblems(tag: string, block: AnyBlock): ReadonlyArray<string> {
     const keys = (block.question?.choices ?? []).map((choice) => choice.key)
     for (const twice of new Set(keys.filter((key, i) => keys.indexOf(key) !== i)))
       problems.push(`${tag}: its question offers ${twice} more than once`)
+    if (keys.includes(""))
+      problems.push(
+        `${tag}: its question offers a choice with an empty key, which no answer can name`,
+      )
     for (const long of keys.filter((key) => key.length > MAX_CHOICE_KEY_CHARS))
       problems.push(
         `${tag}: its question's choice ${long.slice(0, 20)}… is longer than ${MAX_CHOICE_KEY_CHARS} characters, the most an answer names`,
