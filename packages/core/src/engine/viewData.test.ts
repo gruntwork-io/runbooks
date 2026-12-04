@@ -592,6 +592,82 @@ describe("a block's view data", () => {
     )
   })
 
+  /** A Gauge whose view data, `{"value":0,"text":"..."}`, is `chars` characters as JSON: 21 and its text. */
+  const gaugeOf = (id: string, value: number, chars: number) =>
+    `<Gauge id="${id}" value="${value}" size={${chars - 21}} />`
+  /** Each block's view data's state, as the session sends it. */
+  const statesOf = (session: SessionView["session"]) =>
+    Effect.gen(function* () {
+      const engine = yield* Engine
+      const got = yield* engine.getSession({ session })
+      return got.shown.map(({ viewData }) => viewData?._tag)
+    })
+  /** A Gauge's view data as its value and its text's length, or its state when it holds no data. */
+  const gaugeRead = (got: ViewDataView | undefined): unknown =>
+    got?._tag === "Read" &&
+    typeof got.data === "object" &&
+    got.data !== null &&
+    "text" in got.data &&
+    typeof got.data["text"] === "string"
+      ? { value: got.data["value"], length: got.data["text"].length }
+      : got?._tag
+  /** Whether a Gauge's view data is no longer `before` (`gaugeRead`): its read again ended. */
+  const isNot = (before: unknown) => (got: ViewDataView | undefined) =>
+    JSON.stringify(gaugeRead(got)) !== JSON.stringify(before)
+
+  // 15 blocks at `maxViewDataChars`, one 21 characters short of it, and one of 21 come to `maxSessionViewDataChars`.
+  it("holds view data of exactly `maxSessionViewDataChars` characters as JSON, and gives SessionFull to a read one character past it, in place of that block's own earlier data", async () => {
+    const full = LIMITS.maxViewDataChars
+    expect(15 * full + (full - 21) + 21).toBe(LIMITS.maxSessionViewDataChars)
+    const runbook = (last: number) =>
+      [
+        ...Array.from({ length: 15 }, (_, index) => gaugeOf(`g${index}`, index % 10, full)),
+        gaugeOf("small", 0, 21),
+        gaugeOf("last", 0, last),
+      ].join("\n\n")
+    await withViewData(runbook(full - 21), () =>
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        const states = yield* eventually(statesOf(rb.session), (tags) =>
+          tags.every((tag) => tag !== undefined && tag !== "Reading"),
+        )
+        expect(states).toEqual(Array.from({ length: 17 }, () => "Read"))
+        // One character more for the last block: its new read is not kept, and its old data goes.
+        yield* rb.reload(runbook(full - 20))
+        const last = yield* rb.viewDataOnce(16, isNot({ value: 0, length: full - 42 }))
+        expect(gaugeRead(last)).toBe("SessionFull")
+        expect(yield* statesOf(rb.session)).toEqual([
+          ...Array.from({ length: 16 }, () => "Read" as const),
+          "SessionFull" as const,
+        ])
+      }),
+    )
+  })
+
+  // A block that reads again still shows its earlier data until the read ends: that data is not the session's beside the new.
+  it("counts no block's own earlier data against its new read: a session at `maxSessionViewDataChars` keeps a block's read of the same size", async () => {
+    const full = LIMITS.maxViewDataChars
+    const runbook = (lastValue: number) =>
+      Array.from({ length: 16 }, (_, index) =>
+        gaugeOf(`g${index}`, index === 15 ? lastValue : index % 10, full),
+      ).join("\n\n")
+    await withViewData(runbook(5), () =>
+      Effect.gen(function* () {
+        const rb = yield* open
+        yield* rb.trust
+        const states = yield* eventually(statesOf(rb.session), (tags) =>
+          tags.every((tag) => tag !== undefined && tag !== "Reading"),
+        )
+        expect(states).toEqual(Array.from({ length: 16 }, () => "Read"))
+        yield* rb.reload(runbook(6))
+        const last = yield* rb.viewDataOnce(15, isNot({ value: 5, length: full - 21 }))
+        expect(gaugeRead(last)).toEqual({ value: 6, length: full - 21 })
+        expect(yield* statesOf(rb.session)).toEqual(Array.from({ length: 16 }, () => "Read"))
+      }),
+    )
+  })
+
   // A block with a configuration error has no props to read with: its view data is never read.
   it("is never read for a block whose configuration is wrong, beside one that reads", async () => {
     await withViewData(
