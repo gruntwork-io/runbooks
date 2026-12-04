@@ -1,5 +1,5 @@
 diff --git a/blocks/index.ts b/blocks/index.ts
-index 23ef02835..fd117e3c7 100644
+index 23ef028354c977acf63f02c689895bfd5fac81ba..fd117e3c7948d0db8ba4a3326714cffca09abc51 100644
 --- a/blocks/index.ts
 +++ b/blocks/index.ts
 @@ -28,3 +28,4 @@ export { prerequisites as Prerequisites } from "./prerequisites/block.ts"
@@ -9,7 +9,7 @@ index 23ef02835..fd117e3c7 100644
 +export { toyForm as ToyForm } from "./toy-form/block.ts"
 diff --git a/blocks/toy-form/block.ts b/blocks/toy-form/block.ts
 new file mode 100644
-index 000000000..27d37ca5c
+index 0000000000000000000000000000000000000000..27d37ca5cda36a9c6a182f06101604d554b43540
 --- /dev/null
 +++ b/blocks/toy-form/block.ts
 @@ -0,0 +1,47 @@
@@ -62,7 +62,7 @@ index 000000000..27d37ca5c
 +})
 diff --git a/blocks/toy-form/docs.mdx b/blocks/toy-form/docs.mdx
 new file mode 100644
-index 000000000..513ff59f1
+index 0000000000000000000000000000000000000000..513ff59f170d8b44e0a3580a9904b151891e6a65
 --- /dev/null
 +++ b/blocks/toy-form/docs.mdx
 @@ -0,0 +1,28 @@
@@ -96,7 +96,7 @@ index 000000000..513ff59f1
 +{/* End of the props table. */}
 diff --git a/blocks/toy-form/testdata/fills/runbook.mdx b/blocks/toy-form/testdata/fills/runbook.mdx
 new file mode 100644
-index 000000000..1dde99c2a
+index 0000000000000000000000000000000000000000..1dde99c2ab87a7582a6b0ab6068fbfbb3a107dcd
 --- /dev/null
 +++ b/blocks/toy-form/testdata/fills/runbook.mdx
 @@ -0,0 +1,13 @@
@@ -115,10 +115,10 @@ index 000000000..1dde99c2a
 +/>
 diff --git a/blocks/toy-form/testdata/fills/runbook_test.yml b/blocks/toy-form/testdata/fills/runbook_test.yml
 new file mode 100644
-index 000000000..03c443d1c
+index 0000000000000000000000000000000000000000..b5dd3563907ee9446d53fd1f07f04c63c140cbc1
 --- /dev/null
 +++ b/blocks/toy-form/testdata/fills/runbook_test.yml
-@@ -0,0 +1,20 @@
+@@ -0,0 +1,26 @@
 +version: 1
 +
 +settings:
@@ -139,3 +139,9 @@ index 000000000..03c443d1c
 +            block: greet
 +            output: said
 +            value: toy/toy
++  - name: needs its field
++    steps:
++      - block: who
++        expect: fail
++      - block: greet
++        expect: blocked

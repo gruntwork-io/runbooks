@@ -1,5 +1,5 @@
 diff --git a/blocks/index.ts b/blocks/index.ts
-index 23ef02835..203d9327b 100644
+index 23ef028354c977acf63f02c689895bfd5fac81ba..203d9327b02f3ac098dcd784060e5c4a49bfa173 100644
 --- a/blocks/index.ts
 +++ b/blocks/index.ts
 @@ -28,3 +28,4 @@ export { prerequisites as Prerequisites } from "./prerequisites/block.ts"
@@ -9,7 +9,7 @@ index 23ef02835..203d9327b 100644
 +export { toyFollow as ToyFollow } from "./toy-follow/block.ts"
 diff --git a/blocks/toy-follow/block.ts b/blocks/toy-follow/block.ts
 new file mode 100644
-index 000000000..c8d37a729
+index 0000000000000000000000000000000000000000..c8d37a7298a2dac382e4c08cdbe5fe157c706fdf
 --- /dev/null
 +++ b/blocks/toy-follow/block.ts
 @@ -0,0 +1,47 @@
@@ -62,7 +62,7 @@ index 000000000..c8d37a729
 +})
 diff --git a/blocks/toy-follow/docs.mdx b/blocks/toy-follow/docs.mdx
 new file mode 100644
-index 000000000..b9b03a277
+index 0000000000000000000000000000000000000000..b9b03a2774cd70933338a8104d0f85eee9236160
 --- /dev/null
 +++ b/blocks/toy-follow/docs.mdx
 @@ -0,0 +1,33 @@
@@ -101,7 +101,7 @@ index 000000000..b9b03a277
 +{/* End of the props table. */}
 diff --git a/blocks/toy-follow/testdata/follows/runbook.mdx b/blocks/toy-follow/testdata/follows/runbook.mdx
 new file mode 100644
-index 000000000..a9241825e
+index 0000000000000000000000000000000000000000..a9241825e7b177d702a2fce6d448bc1e9b260747
 --- /dev/null
 +++ b/blocks/toy-follow/testdata/follows/runbook.mdx
 @@ -0,0 +1,7 @@
@@ -114,7 +114,7 @@ index 000000000..a9241825e
 +<ToyFollow id="second" after="first" greeting="hello after first" />
 diff --git a/blocks/toy-follow/testdata/follows/runbook_test.yml b/blocks/toy-follow/testdata/follows/runbook_test.yml
 new file mode 100644
-index 000000000..db1c1e7f6
+index 0000000000000000000000000000000000000000..db1c1e7f685716bb1ec72eb940f02ef278b62849
 --- /dev/null
 +++ b/blocks/toy-follow/testdata/follows/runbook_test.yml
 @@ -0,0 +1,20 @@
