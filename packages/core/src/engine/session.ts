@@ -653,6 +653,19 @@ interface BlockForm {
 }
 
 /**
+ * One field's renders (`BlockRecord.fieldRenders`): the time the renders it
+ * started since a step last moved a value or an output (`movePlace`) have
+ * had the renderer, at most `LIMITS.previewTimeLimitMillis` between them,
+ * as one preview's render; how many it runs or holds; and their turns, one
+ * at a time (`lock`), so each starts with what the ones before it left.
+ */
+interface FieldRenders {
+  spentMillis: number
+  held: number
+  readonly lock: Semaphore.Semaphore
+}
+
+/**
  * What the session holds of one block of its document, at the block's
  * place (`records`). A reload makes every block's record anew
  * (`reloadedRecord`), which says what becomes of each thing a record holds.
@@ -662,13 +675,34 @@ interface BlockRecord {
   run: Run | undefined
   /** Its form: none for a block without one. */
   form: BlockForm | undefined
+  /**
+   * What is gone of a task a resumed session started over, as its check
+   * said (`BlockView.gone`), until the task runs again or is reset. Not
+   * saved.
+   */
+  gone: Gone | undefined
+  /**
+   * Each of its form's fields' renders, by the field's name
+   * (`fieldRendersOf`). A field's renders wait for no other field's, nor
+   * spend their time. A render spends the time of the moves it started
+   * between, never the next ones', and one asked for by no read since the
+   * last move is not started. So between two moves the session's renders
+   * take the renderer for at most that time for each field that holds a
+   * template, besides one already running for each: the runbook's author
+   * writes the fields, and neither a person nor an agent adds one.
+   */
+  readonly fieldRenders: Map<string, FieldRenders>
+  /** The outputs of a done form or credential block, as last published. */
+  published: ReadonlyMap<string, Held<string>> | undefined
+  /** Its status as last logged. */
+  status: BlockStatus | undefined
+  /** Its actions as of its status logged last, or its `BlockActionsChanged` since. */
+  actionsLogged: ReadonlyArray<BlockAction> | undefined
+  /** Its form's fields as last logged. */
+  fieldsLogged: ReadonlyArray<FieldView> | undefined
+  /** Its `filesOnDisk`, while it has one. */
+  onDisk: FilesOnDisk | undefined
 }
-
-/** The record of a block that holds nothing yet: its form, if it has one, as it starts. */
-const freshRecord = (form: Form | undefined): BlockRecord => ({
-  run: undefined,
-  form: form === undefined ? undefined : { now: form, start: form, submit: NEVER_SUBMITTED },
-})
 
 /**
  * What a block of a reloaded document held before the reload: nothing, for
@@ -682,15 +716,19 @@ type Before =
 
 /**
  * The record of a block of a reloaded document, from what it held before
- * (`before`) and its form as the new document makes it (`fresh`). A block
- * the reload keeps keeps what it did: its run, its form and its Submit.
- * One that starts over has no run and no Submit, and its form keeps the
- * values of the fields it still has, unreviewed, as a resumed session's
- * form does.
+ * (`before`) and its form as the new document makes it (`fresh`); of a
+ * block of a document just opened, from nothing. A block the reload keeps
+ * keeps what it did: its run, its form and its Submit, what is gone of
+ * it, and its fields' renders. One that starts over has done nothing, and
+ * its form keeps the values of the fields it still has, unreviewed, as a
+ * resumed session's form does. What the session last logged of a block
+ * follows its id, kept or not, so the changes the next step derives
+ * compare against it.
  */
 const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord => {
   const kept = before._tag === "Kept" ? before.record : undefined
-  const had = before._tag === "New" ? undefined : before.record.form?.now
+  const had = before._tag === "New" ? undefined : before.record
+  const values = had?.form?.now
   return {
     run: kept?.run,
     form:
@@ -699,12 +737,22 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
         : {
             now:
               kept?.form?.now ??
-              (had === undefined ? fresh : restoreValues(fresh, savedValuesOf(had))),
+              (values === undefined ? fresh : restoreValues(fresh, savedValuesOf(values))),
             start: fresh,
             submit: kept?.form?.submit ?? NEVER_SUBMITTED,
           },
+    gone: kept?.gone,
+    fieldRenders: kept?.fieldRenders ?? new Map(),
+    published: had?.published,
+    status: had?.status,
+    actionsLogged: had?.actionsLogged,
+    fieldsLogged: had?.fieldsLogged,
+    onDisk: had?.onDisk,
   }
 }
+
+/** A block's record as a document just opened makes it: its form, if it has one, as it starts. */
+const NEW: Before = { _tag: "New" }
 
 const sameStatus = Schema.toEquivalence(BlockStatus)
 const sameShown = Schema.toEquivalence(ShownView)
@@ -1989,14 +2037,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * `reloadFiles` takes, never read again.
    */
   const disk = new Map<RunbookPath, FileFact>()
-  /** Each block's `filesOnDisk`, by id, while it has one. */
-  const onDisk = new Map<BlockId, FilesOnDisk>()
-  /**
-   * What is gone of each task a resumed session started over, by id, as its
-   * block's check said (`BlockView.gone`), until the task runs again, is
-   * reset, or a reload starts it over or drops it. Not saved.
-   */
-  const gone = new Map<BlockId, Gone>()
   /** Each form's folders, by block index, as last listed (`BlockView.folders`). */
   const folderViews = new Map<number, FolderView>()
   /**
@@ -2079,34 +2119,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * is not started again.
    */
   const valueRendersRunning = new Map<string, number>()
-  /**
-   * Each field's renders, by its form's index, then its name
-   * (`fieldRendersOf`): the time the renders it started since a step last
-   * moved a value or an output (`movePlace`) have had the renderer, at
-   * most `LIMITS.previewTimeLimitMillis` between them, as one preview's
-   * render; how many it runs or holds; and their turns, one at a time
-   * (`lock`), so each starts with what the ones before it left. A field's
-   * renders wait for no other field's, nor spend their time. A render
-   * spends the time of the moves it started between, never the next
-   * ones', and one asked for by no read since the last move is not
-   * started. So between two moves the session's renders take the renderer
-   * for at most that time for each field that holds a template, besides
-   * one already running for each: the runbook's author writes the fields,
-   * and neither a person nor an agent adds one. A reload moves a form's
-   * with the form, if it keeps the form: one that starts over has fields
-   * of its own.
-   */
-  const fieldRenders = new Map<
-    number,
-    Map<string, { spentMillis: number; held: number; readonly lock: Semaphore.Semaphore }>
-  >()
-  const fieldRendersOf = (index: number, field: string) => {
-    const form = fieldRenders.get(index)
-    const known = form?.get(field)
+  /** The renders of `field` of the form at `index` (`BlockRecord.fieldRenders`). */
+  const fieldRendersOf = (index: number, field: string): FieldRenders => {
+    const { fieldRenders } = recordAt(index)
+    const known = fieldRenders.get(field)
     if (known !== undefined) return known
     const made = { spentMillis: 0, held: 0, lock: Semaphore.makeUnsafe(1) }
-    if (form === undefined) fieldRenders.set(index, new Map([[field, made]]))
-    else form.set(field, made)
+    fieldRenders.set(field, made)
     return made
   }
   /** A render the field's time ran out for: the field's error until a value or an output moves. */
@@ -2118,7 +2137,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * What the renderer made of `template` with `variables` for `field` of
    * the form at `index` (`FormSources.render`), or undefined while it
    * renders: one asked for the first time starts, within what the field's
-   * time left (`fieldRenders`), and fails at once when none is left. Its
+   * time left (`BlockRecord.fieldRenders`), and fails at once when none is left. Its
    * text is kept once it ends; when the last render the field holds ends,
    * one step moves each form that reads them, so a value of many parts is
    * read again once, not once for each.
@@ -2194,7 +2213,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   /**
    * Waits while `rendering` holds, read again each time a field's renders
    * end, for `LIMITS.maxRenderWaitMillis` at most: a field's time between
-   * two moves (`fieldRenders`), and one render it already ran at the move,
+   * two moves (`BlockRecord.fieldRenders`), and one render it already ran at the move,
    * which its own start bounded. So renders another call keeps starting
    * never hold a caller longer, and what still renders past it reaches
    * the caller by `FieldsChanged`. Reading a form asks for the renders its
@@ -2254,7 +2273,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * (`BlockRecord`). A reload makes them anew, by `reloadedRecord`.
    */
   const records = new Map<number, BlockRecord>(
-    document.blocks.map((node) => [node.index, freshRecord(opening.forms.get(node.index))]),
+    document.blocks.map((node) => [node.index, reloadedRecord(NEW, opening.forms.get(node.index))]),
   )
   /** The record of the block at `index`, a place the document has. */
   const recordAt = (index: number): BlockRecord => {
@@ -2271,11 +2290,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const approvals = new Map<BlockId, Pending>()
   /** Each task that asks what to do with its existing folder, by block id (`Asking`). */
   const askings = new Map<BlockId, Asking>()
-  /** Each done form's and credential block's outputs, as last published. */
-  const published = new Map<number, ReadonlyMap<string, Held<string>>>()
-  const statuses = new Map<number, BlockStatus>()
-  /** Each block's actions as of its status logged last, or its `BlockActionsChanged` since. */
-  const actionsLogged = new Map<number, ReadonlyArray<BlockAction>>()
   const log = makeWindow(EVENT_LOG, options.firstSequence)
   /** The last event the session has logged, as a view's `sequence`: none while it has logged none. */
   const lastLogged = (): { readonly sequence?: number } =>
@@ -3184,16 +3198,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     return Object.fromEntries(values)
   }
 
-  /** Each form's fields as the session last logged them, by its block's id, until a reload drops the block. */
-  const fieldsLogged = new Map<BlockId, ReadonlyArray<FieldView>>()
-
   /** Logs the block's form's fields, as a client is shown them. */
   const logFields = (
     slot: Slot,
     fields: ReadonlyArray<FieldView>,
     emit: (event: EngineEvent) => void,
   ) => {
-    fieldsLogged.set(slot.id, fields)
+    recordAt(slot.index).fieldsLogged = fields
     emit({ _tag: "FieldsChanged", block: slot.id, fields })
   }
 
@@ -3207,9 +3218,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       const form = formNowAt(slot.index)
       if (form === undefined || !readsOthers(form)) return []
       const fields = fieldViews(form, formSourcesOf(slot.index))
-      const before = fieldsLogged.get(slot.id)
+      const blockRecord = recordAt(slot.index)
+      const before = blockRecord.fieldsLogged
       if (before !== undefined && sameFields(before, fields)) return []
-      fieldsLogged.set(slot.id, fields)
+      blockRecord.fieldsLogged = fields
       return [{ _tag: "FieldsChanged", block: slot.id, fields }]
     })
 
@@ -3227,18 +3239,16 @@ export const makeSession = Effect.fnUntraced(function* (options: {
   const movedPlaces = new Set<number>()
   /**
    * Notes that the step moved the place `at`: each field's renders have
-   * their time again (`fieldRenders`). A field none runs or holds is
+   * their time again (`BlockRecord.fieldRenders`). A field none runs or holds is
    * forgotten, so the session holds the time of no field read no more.
    */
   const movePlace = (at: number) => {
     movedPlaces.add(at)
     moves += 1
-    for (const [index, form] of fieldRenders) {
-      for (const [field, queue] of form)
-        if (queue.held === 0) form.delete(field)
+    for (const { fieldRenders } of records.values())
+      for (const [field, queue] of fieldRenders)
+        if (queue.held === 0) fieldRenders.delete(field)
         else queue.spentMillis = 0
-      if (form.size === 0) fieldRenders.delete(index)
-    }
   }
 
   /** Notes the place of the block whose outputs `event` publishes or withdraws, if it does. */
@@ -3576,16 +3586,17 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   const derivedOutputChanges = (): ReadonlyArray<EngineEvent> =>
     slots.flatMap((slot): ReadonlyArray<EngineEvent> => {
-      const before = published.get(slot.index)
+      const blockRecord = recordAt(slot.index)
+      const before = blockRecord.published
       const outputs = statusOf(slot)?._tag === "Done" ? derivedOutputs(slot) : undefined
       if (outputs === undefined) {
         if (before === undefined) return []
-        published.delete(slot.index)
+        blockRecord.published = undefined
         movePlace(slot.index)
         return [{ _tag: "OutputsWithdrawn", block: slot.id }]
       }
       if (before !== undefined && sameOutputs(before, outputs)) return []
-      published.set(slot.index, outputs)
+      blockRecord.published = outputs
       movePlace(slot.index)
       return [{ _tag: "OutputsPublished", block: slot.id, outputs: outputsView(outputs) }]
     })
@@ -3599,12 +3610,13 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     slots.flatMap((slot): ReadonlyArray<EngineEvent> => {
       const status = statusOf(slot)
       if (status === undefined) return []
-      const before = statuses.get(slot.index)
+      const blockRecord = recordAt(slot.index)
+      const before = blockRecord.status
       const actions = actionsOf(slot, status)
-      const actionsBefore = actionsLogged.get(slot.index)
-      actionsLogged.set(slot.index, actions)
+      const actionsBefore = blockRecord.actionsLogged
+      blockRecord.actionsLogged = actions
       if (before === undefined || !sameStatus(before, status)) {
-        statuses.set(slot.index, status)
+        blockRecord.status = status
         return [{ _tag: "BlockStatusChanged", block: slot.id, status }]
       }
       return actionsBefore === undefined || actionsBefore.join() === actions.join()
@@ -4148,8 +4160,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const holder = holderOf(run)
         if (holder === undefined) return
         emit({ _tag: "OutputsWithdrawn", block: holder.id })
-        recordAt(holder.index).run = undefined
-        gone.set(holder.id, found)
+        const blockRecord = recordAt(holder.index)
+        blockRecord.run = undefined
+        blockRecord.gone = found
       })
     })
 
@@ -4451,7 +4464,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * published.
    */
   const outputsPublished = (slot: Slot): ReadonlyMap<string, Held<string>> | undefined =>
-    outputsOfRun(runAt(slot.index)) ?? published.get(slot.index)
+    outputsOfRun(runAt(slot.index)) ?? records.get(slot.index)?.published
 
   /** The outputs the task at `index` kept of its done run when a rerun was cancelled. */
   const keptAt = (index: number): ReadonlyMap<string, Held<string>> | undefined => {
@@ -4839,7 +4852,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     held.now = form
     const sources = formSourcesOf(slot.index)
     const fields = fieldViews(form, sources)
-    const shown = fieldsLogged.get(slot.id) ?? fieldViews(before, sources)
+    const shown = recordAt(slot.index).fieldsLogged ?? fieldViews(before, sources)
     if (!sameFields(shown, fields)) logFields(slot, fields, emit)
   }
 
@@ -4892,8 +4905,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           yield* update((emit) => {
             if (outputsOfRun(previous) !== undefined)
               emit({ _tag: "OutputsWithdrawn", block: slot.id })
-            recordAt(slot.index).run = run
-            gone.delete(slot.id)
+            const blockRecord = recordAt(slot.index)
+            blockRecord.run = run
+            blockRecord.gone = undefined
           })
           // Started at once, so a cancel that comes before the run's first step still ends it.
           yield* Effect.forkIn(
@@ -5084,8 +5098,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    * changed: every block, or only those that name one of `read`.
    */
   const refreshOnDisk = (emit: (event: EngineEvent) => void, read?: ReadonlySet<RunbookPath>) => {
-    const still = new Set(slots.map((slot) => slot.id))
-    for (const block of onDisk.keys()) if (!still.has(block)) onDisk.delete(block)
     const seen = new Set<BlockId>()
     for (const slot of slots) {
       // As `byId`: an id is the first block's that has it; a later one is a duplicateId error.
@@ -5093,10 +5105,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       seen.add(slot.id)
       const paths = pathsOf(slot)
       if (read !== undefined && !paths.some((named) => read.has(named))) continue
-      const was = onDisk.get(slot.id)
+      const blockRecord = recordAt(slot.index)
+      const was = blockRecord.onDisk
       const now = filesOnDiskOf(paths, heldFiles, disk)
-      if (now === undefined) onDisk.delete(slot.id)
-      else onDisk.set(slot.id, now)
+      blockRecord.onDisk = now
       if (JSON.stringify(now) !== JSON.stringify(was))
         emit({ _tag: "FilesOnDiskChanged", block: slot.id })
     }
@@ -5107,8 +5119,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     logOffset = 0,
     logLimit: number = LIMITS.defaultLogLimit,
   ): BlockView => {
-    const run = runAt(slot.index)
-    const form = formNowAt(slot.index)
+    const { run, form: blockForm, onDisk: shown, gone: lost } = recordAt(slot.index)
+    const form = blockForm?.now
     const outputs = outputsPublished(slot)
     // A block whose detection waits for a source's block shows no state: its status says what it waits for.
     const credential =
@@ -5117,10 +5129,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         : undefined
     const instruction = instructionOf(slot)
     const labels = labelsFor(slot)
-    const shown = onDisk.get(slot.id)
     const folders = folderViews.get(slot.index)
     const sections = form === undefined ? [] : sectionsOf(form)
-    const lost = gone.get(slot.id)
     // Outputs a cancelled rerun kept, of a block that has outputs to read.
     const keptOutputs =
       keptAt(slot.index) !== undefined &&
@@ -5152,8 +5162,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
 
   /** How many entries each store of per-block state holds (`SessionWork.reloaded`). */
   const storeSizes = (): Readonly<Record<string, number>> => ({
-    onDisk: onDisk.size,
-    gone: gone.size,
     folderViews: folderViews.size,
     foldersAsked: foldersAsked.size,
     previews: previews.size,
@@ -5162,11 +5170,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     records: records.size,
     approvals: approvals.size,
     askings: askings.size,
-    published: published.size,
-    statuses: statuses.size,
-    actionsLogged: actionsLogged.size,
-    fieldsLogged: fieldsLogged.size,
-    fieldRenders: fieldRenders.size,
     nextRuns: nextRuns.size,
     nextRunScriptsAt: nextRunScriptsAt.size,
     readPlaces: readPlaces.size,
@@ -5253,7 +5256,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           for (const slot of slots) {
             if (isKept(slot.id)) continue
             const ran = outputsOfRun(runAt(slot.index)) !== undefined
-            if (ran || (!still.has(slot.id) && published.has(slot.index)))
+            if (ran || (!still.has(slot.id) && records.get(slot.index)?.published !== undefined))
               emit({ _tag: "OutputsWithdrawn", block: slot.id })
           }
           const formsChanged: Slot[] = []
@@ -5276,12 +5279,6 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           })
           records.clear()
           for (const [index, made] of nextRecords) records.set(index, made)
-          for (const block of gone.keys()) if (!isKept(block)) gone.delete(block)
-          moveTo(fieldRenders, before, nextSlots, isKept)
-          // Moved for every block the document still has, so the derived changes compare against them.
-          moveTo(published, before, nextSlots, () => true)
-          moveTo(statuses, before, nextSlots, () => true)
-          moveTo(actionsLogged, before, nextSlots, () => true)
           // Each block's preview, the render it asked for and when its last render
           // started go with it to its new place. A render that has not ended, or
           // not started, was asked for a place: a block that leaves it asks again.
@@ -5312,10 +5309,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           // trusted or chose: after the watcher reloads, the hash saved stays
           // the one the person trusted, until they trust the session again.
           saved = { trust: false, blocks: new Map() }
-          for (const block of removed) {
-            removedSaved.add(block)
-            fieldsLogged.delete(block)
-          }
+          for (const block of removed) removedSaved.add(block)
           if (trust._tag === "Trusted")
             trust = { ...trust, chosen: trust.chosen && by === "person" }
           const stopped = credentials.reload(nextCredentialSlots, kept)
@@ -5624,7 +5618,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         Effect.gen(function* () {
           yield* notClosing
           const slot = yield* byId(block)
-          if (onDisk.get(slot.id)?.hash !== hash) return { _tag: "NotShown" } as const
+          if (recordAt(slot.index).onDisk?.hash !== hash) return { _tag: "NotShown" } as const
           const files = new Map(heldFiles)
           for (const named of pathsOf(slot)) {
             const fact = disk.get(named)
@@ -5784,15 +5778,14 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           yield* withdrawAsking(slot)
           yield* stop(slot, "drop")
           yield* update((emit) => {
-            const held = recordAt(slot.index)
-            const submitted = held.form?.submit
-            if (held.form !== undefined && submitted !== undefined && submitted.state !== "never")
-              held.form.submit = { state: "reset", last: submitted.last }
-            gone.delete(slot.id)
-            const { run } = held
+            const blockRecord = recordAt(slot.index)
+            const { form, run } = blockRecord
+            if (form !== undefined && form.submit.state !== "never")
+              form.submit = { state: "reset", last: form.submit.last }
+            blockRecord.gone = undefined
             if (run === undefined) return
             if (outputsOfRun(run) !== undefined) emit({ _tag: "OutputsWithdrawn", block: slot.id })
-            held.run = undefined
+            blockRecord.run = undefined
           })
         }),
       ),
