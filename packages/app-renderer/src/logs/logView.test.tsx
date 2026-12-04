@@ -543,6 +543,14 @@ describe("a task's log and the Edit menu's Find items", () => {
 })
 
 describe("a task's maximized log", () => {
+  it("is titled as today's: a terminal icon, Logs, a dash and the block's id", () =>
+    withLog(APPLY, async () => {
+      const user = userEvent.setup()
+      await user.click(button("Maximize logs"))
+      const title = screen.getByRole("heading", { name: `Logs \u2013 ${BLOCK}` })
+      expect(title.previousElementSibling?.classList.contains("lucide-square-terminal")).toBe(true)
+    }))
+
   it("searches the maximized log, where Escape closes the search before the log", () =>
     withLog(APPLY, async () => {
       const user = userEvent.setup()
@@ -920,6 +928,22 @@ describe("a task's log's View Logs bar", () => {
         await until(() => logBody().textContent === `${APPLY[0]}\n`)
       },
       { found: true },
+    ))
+
+  it("says Running... in the log while the run goes on, before its first line and after its last", () =>
+    withLog(
+      [],
+      async ({ write }) => {
+        expect(expanded()).toBe("true")
+        expect(screen.getByText("Running...")).toBeDefined()
+        expect(screen.queryByText("No logs yet.")).toBeNull()
+        write(APPLY.slice(0, 1), true)
+        await until(() => logBody().textContent?.startsWith(`${APPLY[0]}\n`) === true)
+        expect(screen.getByText("Running...")).toBeDefined()
+        write(APPLY.slice(0, 1), false)
+        await until(() => screen.queryByText("Running...") === null)
+      },
+      { running: true },
     ))
 
   it("says a run that wrote nothing wrote nothing", () =>
