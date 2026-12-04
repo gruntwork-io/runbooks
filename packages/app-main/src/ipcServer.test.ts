@@ -1039,7 +1039,7 @@ describe("a runbook a later launch names", () => {
     expect(`${told[0]?.message}${told[0]?.detail}`).not.toMatch(/[\u202E\t]/u)
   })
 
-  it("refuses a dropped file that isn't a runbook by its name, as File > Open Runbook…'s dialog offers none, and tells the window", async () => {
+  it("refuses a dropped file that isn't a runbook by its name, and tells the window", async () => {
     const notes = path.join(folder, "notes.txt")
     writeFileSync(notes, "# Notes\n")
     const { sessions, shown } = await serveLater(

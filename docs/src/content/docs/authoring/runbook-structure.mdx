@@ -103,7 +103,7 @@ Chapters only change what's on screen: a block in one chapter can use the inputs
 
 ## Front matter
 
-`runbook.mdx` can start with YAML front matter, between two `---` lines. Its `title` is the runbook's name in the title bar, in place of the runbook's folder name, which shows in the name's tooltip with the file's path (see [Session names](/commands/sessions/#session-names)). A `title` that YAML reads as something other than text is ignored, with a warning at its line: `title: 2024` is a number, and `title: "2024"` is text. Runbooks doesn't show the rest of the front matter.
+`runbook.mdx` can start with YAML front matter, between two `---` lines. Its `title` is the runbook's name in the title bar, in place of the runbook's folder name, which shows in the name's tooltip with the file's path (see [Session names](/commands/sessions/#session-names)). A `title` that YAML reads as something other than text is ignored, with a warning at its line: `title: 2024` is a number, and `title: "2024"` is text. A title that is empty or only spaces, such as `title: ""`, names the runbook by its folder, as no title does. Runbooks doesn't show the rest of the front matter.
 
 ```mdx
 ---

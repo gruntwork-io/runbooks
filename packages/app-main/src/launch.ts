@@ -47,9 +47,10 @@
  *   the clone holds as File > Open Runbook… opens a file: one launch more,
  *   in place of the shown runbook (`openFromUrl`).
  * - A file or folder dropped onto the window is one launch more too
- *   (`openDropped`), but a file opens only if its name is a runbook's, as
- *   File > Open Runbook…'s dialog offers (`RUNBOOK_EXTENSIONS`). Of several
- *   dropped together the first opens, and the window is told so.
+ *   (`openDropped`), but a file opens only if its name is a runbook's
+ *   (`RUNBOOK_EXTENSIONS`). File > Open Runbook…'s dialog shows those
+ *   unless the person chooses All Files, and refuses no file by its name.
+ *   Of several dropped together the first opens, and the window is told so.
  */
 import path from "node:path"
 import { Cause, Effect, Layer, Queue } from "effect"
@@ -82,7 +83,7 @@ import { type DesktopFolders, launchFolder } from "./sessions/launchFolder.ts"
 /** The file a folder given on the command line names. */
 export const RUNBOOK_FILE = "runbook.mdx"
 
-/** The extensions of a runbook file: what File > Open Runbook…'s dialog offers, and what a drop opens. */
+/** The extensions of a runbook file: what File > Open Runbook…'s dialog shows first, and what a drop opens. */
 export const RUNBOOK_EXTENSIONS = ["mdx", "md"] as const
 
 /** Whether `file`'s name is a runbook file's, by its extension in any case. */
