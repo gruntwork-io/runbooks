@@ -212,7 +212,7 @@ describe("the Custom CA Certificate dialog", () => {
     }
   })
 
-  it("closes when focus leaves it, and leaves focus where it went, not on what had it before", async () => {
+  it("closes when focus leaves it for the page behind its backdrop, and gives focus back to what had it, as the window's other dialogs do", async () => {
     const run = document.body.appendChild(document.createElement("button"))
     const elsewhere = document.body.appendChild(document.createElement("button"))
     try {
@@ -226,7 +226,7 @@ describe("the Custom CA Certificate dialog", () => {
       })
       await until(() => screen.queryByRole("dialog") === null)
       await act(() => Bun.sleep(10))
-      expect(document.activeElement).toBe(elsewhere)
+      expect(document.activeElement).toBe(run)
     } finally {
       run.remove()
       elsewhere.remove()
