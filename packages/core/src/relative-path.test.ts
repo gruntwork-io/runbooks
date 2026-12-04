@@ -2,7 +2,7 @@ import { describe, it, expect } from "bun:test"
 import {
   RELATIVE_NO_UP_PATTERN,
   hasUpPart,
-  insideRoot,
+  labelInside,
   isAbsoluteAnywhere,
   staysInside,
 } from "./relative-path.ts"
@@ -86,7 +86,7 @@ describe("RELATIVE_NO_UP_PATTERN", () => {
   })
 })
 
-describe("insideRoot", () => {
+describe("labelInside", () => {
   it('gives the rest of a path after its root and a separator, on either system, and "" for the root itself', () => {
     const cases: ReadonlyArray<readonly [string, string, string | undefined]> = [
       ["/work", "/work/infra-live", "infra-live"],
@@ -98,7 +98,7 @@ describe("insideRoot", () => {
       ["C:\\", "C:\\infra", "infra"],
     ]
     for (const [root, path, rest] of cases)
-      expect([root, path, insideRoot(root, path)]).toEqual([root, path, rest])
+      expect([root, path, labelInside(root, path)]).toEqual([root, path, rest])
   })
 
   it("gives nothing for a path outside its root: a sibling whose name starts with the root's, one as long as the root, or one that differs only in case", () => {
@@ -109,7 +109,7 @@ describe("insideRoot", () => {
       ["/work", "/WORK/x"],
       ["/work/a", "/work"],
     ] as const)
-      expect([root, path, insideRoot(root, path)]).toEqual([root, path, undefined])
+      expect([root, path, labelInside(root, path)]).toEqual([root, path, undefined])
   })
 
   it("gives nothing where text alone can't place the path: an empty root or path, a . or .. part, or a \\ under a root that uses /", () => {
@@ -125,6 +125,6 @@ describe("insideRoot", () => {
       ["/work", "/work\\x"],
       ["/work", "/work/a\\b"],
     ] as const)
-      expect([root, path, insideRoot(root, path)]).toEqual([root, path, undefined])
+      expect([root, path, labelInside(root, path)]).toEqual([root, path, undefined])
   })
 })

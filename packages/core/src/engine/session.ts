@@ -38,7 +38,6 @@
  * back, and its first save writes every block as it holds it, so what it
  * did not take back is not offered again.
  */
-import { relative } from "node:path"
 import type { Duration } from "effect"
 import {
   Array as Arr,
@@ -127,6 +126,7 @@ import {
   jsonHoldsReference,
 } from "../document/fill.ts"
 import { cutText } from "../cut-text.ts"
+import { labelInside } from "../relative-path.ts"
 import { TEMPLATE_EXPR_RE } from "../domain/boilerplate/templateString.ts"
 import { markdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
@@ -4257,9 +4257,10 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       const approval = approvals.get(slot.id)
       if (approval !== undefined) emit(withdrawn(approval))
       const held = askings.get(slot.id)
+      const inWorkingFolder = labelInside(roots.working, path)
       const existingFolder: ExistingFolder = {
         path,
-        inWorkingFolder: relative(roots.working, path),
+        ...(inWorkingFolder === undefined ? {} : { inWorkingFolder }),
         origin,
       }
       askings.set(slot.id, { existingFolder, slot, asked })

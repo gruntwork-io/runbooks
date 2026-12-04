@@ -1580,9 +1580,12 @@ function ExistingFolderQuestion({
           </p>
         ) : null}
         <p>
-          The local path (<code title={path}>session/{inWorkingFolder}</code>) is not empty. Delete
-          it and {run.toLowerCase()}? Any changes you've made to files in this directory will be
-          lost. Use existing keeps it as it is.
+          The local path (
+          <code title={path}>
+            {inWorkingFolder === undefined ? path : `session/${inWorkingFolder}`}
+          </code>
+          ) is not empty. Delete it and {run.toLowerCase()}? Any changes you've made to files in
+          this directory will be lost. Use existing keeps it as it is.
         </p>
         <div className="block-actions">
           {/* Each answer names the folder it was given for: the engine asks again if that changed. */}

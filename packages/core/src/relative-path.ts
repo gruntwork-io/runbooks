@@ -46,12 +46,18 @@ export const staysInside = (written: string): boolean => {
 }
 
 /**
- * Where `path`, absolute, is inside `root`: the rest of it after `root` and
- * a separator, or `""` for `root` itself. Undefined when `path` doesn't
- * start with `root` so, as a path the engine resolved inside a root
- * (`TaskInput.paths`) always does.
+ * The label a window shows for `path`, absolute, in `root`, as
+ * `session/<label>`: the rest of `path` after `root` and its separators, or
+ * `""` for `root` itself. A label, not a guard: it compares text and
+ * resolves nothing, so it gives none where text alone can't place the
+ * path: an empty root or path, a `.` or `..` part, or a `\` under a root
+ * that uses `/`, where `\` is part of a name. Whether a path is inside a
+ * root is `resolvePaths`'s to decide (engine/roots.ts).
  */
-export const insideRoot = (root: string, path: string): string | undefined => {
+export const labelInside = (root: string, path: string): string | undefined => {
+  if (root === "" || path === "") return undefined
+  if (root.includes("/") && path.includes("\\")) return undefined
+  if (pathParts(path).some((part) => part === "." || goesUp(part))) return undefined
   const trimmed = root.replace(/[/\\]+$/, "")
   if (path === trimmed) return ""
   if (!path.startsWith(trimmed)) return undefined

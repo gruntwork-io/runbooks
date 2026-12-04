@@ -59,7 +59,7 @@ import {
   watchBounds,
 } from "@runbooks/core/domain/git/cloneBounds"
 import { buildCloneSteps, normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
-import { insideRoot } from "@runbooks/core/relative-path"
+import { labelInside } from "@runbooks/core/relative-path"
 import {
   SAFE_BARE_REPOSITORY_GIT_VERSION,
   gitSpawnEnv,
@@ -736,7 +736,7 @@ const clone = (
           const files = yield* trackedFiles(folder, env)
           const branch = yield* branchCheckedOut(folder, env)
           yield* Ref.set(settled, true)
-          const inWorkingFolder = insideRoot(input.roots.working, folder)
+          const inWorkingFolder = labelInside(input.roots.working, folder)
           const found: CloneFindings = {
             ...(files === undefined ? {} : { files }),
             path: folder,

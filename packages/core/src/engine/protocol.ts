@@ -781,11 +781,13 @@ export type BlockAction = typeof BlockAction.Type
 export const ExistingFolder = Schema.Struct({
   path: AbsolutePath,
   /**
-   * The folder relative to the session's working folder, which a run's
-   * folder is always in: `infra-live`. A window shows it as today's did,
-   * `session/infra-live`, the whole `path` on hover.
+   * The folder's label in the session's working folder, which a run's
+   * folder is always in (`labelInside`): `infra-live`. A window shows it
+   * as today's did, `session/infra-live`, the whole `path` on hover.
+   * Absent where the path's text can't give one, as a `\` in a folder's
+   * name on macOS or Linux: a window then shows the whole `path`.
    */
-  inWorkingFolder: Schema.String,
+  inWorkingFolder: Schema.optionalKey(Schema.String),
   /**
    * Who asked for the run that met the folder. An agent's question is
    * also its approval: the person's answer starts the run the agent asked

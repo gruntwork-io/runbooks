@@ -45,6 +45,11 @@ describe("GitClone's view", () => {
     expect(markup.match(/<svg/g)).toHaveLength(3)
   })
 
+  it("shows the clone's whole path when it has no label in the working folder", () => {
+    const { inWorkingFolder: _, ...unlabelled } = FOUND
+    expect(lines(drawn(DONE, unlabelled))).toContain("Local path:/work/s1/target-repo")
+  })
+
   it("says one file as one, and leaves out a count git didn't give", () => {
     expect(lines(drawn(DONE, { ...FOUND, files: 1 }))).toContain("Downloaded 1 file")
     const { files: _, ...uncounted } = FOUND
