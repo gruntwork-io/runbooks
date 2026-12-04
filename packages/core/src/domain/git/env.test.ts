@@ -632,6 +632,12 @@ describe("gitSpawnEnvIn", () => {
       ["a byte that isn't UTF-8", '"stray\\377name"'],
       ["a cut UTF-8 sequence", '"caf\\303"'],
       ["an encoded surrogate", '"\\355\\240\\200"'],
+      // Decodes to one U+FFFD, whose UTF-8 is as long as these bytes but
+      // not these bytes: only a byte-by-byte comparison tells them apart.
+      [
+        "a sequence cut before its last byte, as long as the character it decodes to",
+        '"\\360\\220\\200"',
+      ],
     ])(
       "fails with a GitError naming a gitlink whose path holds %s, as git prints it, and asks about none",
       async (_holds, printed) => {
@@ -652,6 +658,8 @@ describe("gitSpawnEnvIn", () => {
       ["an escape git doesn't print", '"a\\qb"'],
       ["an octal escape past a byte", '"a\\400b"'],
       ["empty quotes", '""'],
+      // Read as far as it goes, it would be the path `sub`.
+      ["a backslash that ends it", '"sub\\"'],
     ])(
       "fails with a GitError for a gitlink's path in a form git doesn't print: %s",
       async (_form, printed) => {
