@@ -12,7 +12,8 @@ export interface SpawnOptions {
    * When set, combined stdout/stderr lines are appended to this file (in arrival
    * order) as the process runs, producing a durable, tailable log on disk. The
    * file is written in parallel with the `output` stream; both reflect the same
-   * data. The caller owns the file's lifecycle (creation and cleanup).
+   * data, so it ends where `output` stops being read (SpawnedProcess.output).
+   * The caller owns the file's lifecycle (creation and cleanup).
    */
   readonly logFilePath?: string
   /**
@@ -48,6 +49,11 @@ export interface OutputLine {
 }
 
 export interface SpawnedProcess {
+  /**
+   * What the process says, as it says it, read once. Once its reader stops,
+   * or `kill` starts, what the process says after is dropped unread, and
+   * it is never left waiting on a full pipe.
+   */
   readonly output: Stream.Stream<OutputLine>
   readonly exitCode: Effect.Effect<number>
   /**

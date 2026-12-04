@@ -26,13 +26,15 @@ import { lineSplitter } from "./lineSplitter.ts"
 const LOG_CHANNEL_POLL_MS = 100
 
 /**
- * Past this many characters of lines the reader has yet to take, the child's
- * pipes pause, and its log files go unread, after it ends too, until the
- * reader takes half. A
- * child that writes faster than it is read then waits on a full pipe, as it
- * would writing to a terminal, so memory stays bounded however much it says.
- * Only while `output` is being read: a caller that waits on `exitCode`
- * without reading, or stops reading, never leaves the child waiting.
+ * Past this much of lines the reader has yet to take, each counted as its
+ * characters plus RECORD_COST, the child's pipes pause, and its log files
+ * go unread, after it ends too, until the reader takes half. A child that
+ * writes faster than it is read then waits on a full pipe, as it would
+ * writing to a terminal, so memory stays bounded however much it says,
+ * and in however many lines: at most 131,072 empty ones are held. Only
+ * while `output` is being read: a caller that waits on `exitCode` without
+ * reading never leaves the child waiting, and once its reader stops, what
+ * the child says is dropped unread (see `discarding`).
  */
 export const PENDING_LIMIT = 8 * 1024 * 1024
 
@@ -247,6 +249,8 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
       // multiple sequential invocations. Polling a plain array with a
       // controlled "closed" flag sidesteps that entirely.
       const collectedLines: Array<OutputLine | undefined> = []
+      /** The next of `collectedLines` the reader takes. */
+      let cursor = 0
       let streamClosed = false
       // Set when the direct child has closed (exited and its stdio ended).
       // Gates `kill` below; deliberately not set on "error".
@@ -274,6 +278,16 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
       let paused = false
       /** Whether a reader is taking `output`: it has started and not stopped. */
       let reading = false
+      /**
+       * Set once nobody takes `output` again: its reader has stopped (each
+       * caller reads it once), or the scope it was spawned in is closing,
+       * killing the child. From then on what the child says is dropped as
+       * it comes, unsplit and unlogged, and the pipes flow, so a child that
+       * floods its pipes through its grace, ignoring SIGTERM, holds no
+       * memory, and costs so little time that the grace's timer still
+       * fires on time to SIGKILL it.
+       */
+      let discarding = false
       const unpause = () => {
         if (!paused) return
         paused = false
@@ -281,17 +295,26 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
         drain()
       }
       const record = (line: string, source: OutputLine["source"], continues = false) => {
+        if (discarding) return
         collectedLines.push(continues ? { line, source, continues } : { line, source })
         logFile?.write(continues ? line : line + "\n")
-        pending += line.length
+        pending += line.length + RECORD_COST
         if (reading && !paused && pending > PENDING_LIMIT) {
           paused = true
           for (const pipe of pipes) pipe.pause()
         }
       }
       const taken = (line: OutputLine) => {
-        pending -= line.line.length
+        pending -= line.line.length + RECORD_COST
         if (pending <= PENDING_LIMIT / 2) unpause()
+      }
+      /** Starts `discarding`: lets go of what is held and lets the pipes flow. */
+      const discard = () => {
+        discarding = true
+        collectedLines.length = 0
+        cursor = 0
+        pending = 0
+        unpause()
       }
 
       // Log channel files (e.g. RUNBOOK_LOG): followed on a timer, and also
@@ -307,7 +330,7 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
         ),
       )
       const readTails = () => {
-        for (const tail of tails) tail.read()
+        if (!discarding) for (const tail of tails) tail.read()
       }
       const tailTimer = tails.length > 0 ? setInterval(readTails, LOG_CHANNEL_POLL_MS) : null
       tailTimer?.unref?.()
@@ -315,14 +338,18 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
       if (proc.stdout) {
         if (tails.length > 0) proc.stdout.on("data", readTails)
         const stdoutLines = lineSplitter((line, continues) => record(line, "stdout", continues))
-        proc.stdout.on("data", stdoutLines.write)
+        proc.stdout.on("data", (chunk: Buffer) => {
+          if (!discarding) stdoutLines.write(chunk)
+        })
         proc.stdout.on("end", stdoutLines.end)
       }
 
       if (proc.stderr) {
         if (tails.length > 0) proc.stderr.on("data", readTails)
         const stderrLines = lineSplitter((line, continues) => record(line, "stderr", continues))
-        proc.stderr.on("data", stderrLines.write)
+        proc.stderr.on("data", (chunk: Buffer) => {
+          if (!discarding) stderrLines.write(chunk)
+        })
         proc.stderr.on("end", stderrLines.end)
       }
 
@@ -366,7 +393,6 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
       // Output: tail collectedLines live. Each pull emits the next buffered
       // line; when none are pending it polls until more arrive, and once the
       // process has closed it drains any remaining lines and then ends.
-      let cursor = 0
       const pullLine: Effect.Effect<OutputLine, Cause.Done> = Effect.gen(function* () {
         reading = true
         while (true) {
@@ -392,7 +418,7 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
         Stream.ensuring(
           Effect.sync(() => {
             reading = false
-            unpause()
+            discard()
           }),
         ),
       )
@@ -413,6 +439,7 @@ const start: StartProcess = (command: string, args: string[], options?: SpawnOpt
         // that outlive the direct child. If this process exits first,
         // `killUnfinished` sends the SIGKILL then.
         killed = true
+        discard()
         killGroup("SIGTERM")
         const graceEnds = Date.now() + STOP_GRACE_MS
         let ended = () => {}
