@@ -2217,6 +2217,28 @@ describe("a task's default view", () => {
     )
   })
 
+  it("titles a maximized log with the block's id as the author wrote it", async () => {
+    const live = makeLiveStore()
+    const log = { run: "run-1", offset: 0, total: 1, lines: [{ stream: "stdout", text: "ran" }] }
+    live.set({
+      blocks: new Map([["set_up", view("set_up", { _tag: "Done", outcome: "success" }, { log })]]),
+    })
+    render(
+      <FollowingContext value={{ ...followingViews(), live }}>
+        <Markdown
+          document={{
+            tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
+            blocks: [placed({ id: "set_up", idAsWritten: "set-up" })],
+          }}
+          runbook={RUNBOOK}
+          session={SESSION}
+        />
+      </FollowingContext>,
+    )
+    await userEvent.setup().click(screen.getByRole("button", { name: "Maximize logs" }))
+    expect(screen.getByRole("dialog", { name: "Logs: set-up" })).toBeDefined()
+  })
+
   it("shows the outputs its latest run gave, each as text, and a hidden one as hidden", () => {
     const shown = (outputs: Record<string, unknown>) =>
       page(
