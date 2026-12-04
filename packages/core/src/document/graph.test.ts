@@ -105,12 +105,12 @@ describe("the reference graph", () => {
     ])
   })
 
-  it("makes no edge for an output the props a form, task or credential block only shows name", () => {
+  it("makes no edge for an output the props a form or task block only shows name", () => {
     const doc = parsed([
       '<Run id="build" command="make" outputs={["path"]} />',
       '<Run id="ship" command="ship" doneMessage="Shipped {{ .outputs.build.path }}" />',
       '<Publisher id="pick" outputs={{ PATH: "path" }} label="Under {{ .outputs.build.path }}" levels={["{{ .outputs.build.path }}"]}>\n```yaml\n- name: path\n  type: string\n```\n</Publisher>',
-      '<CloudLogin id="cloud" note="For {{ .outputs.build.path }}" region="{{ .outputs.build.path }}" />',
+      '<CloudLogin id="cloud" region="{{ .outputs.build.path }}" />',
     ])
     // Only the credential block's region, which its request is given, waits.
     expect(edges(doc)).toEqual([[3, 0, { _tag: "Output", key: "path", guarded: false }]])
@@ -132,7 +132,7 @@ describe("the reference graph", () => {
         errors([
           '<Run id="build" command="make" outputs={["path"]} />',
           '<Run id="ship" command="ship" doneMessage="Shipped {{ .outputs.biuld.path }}" />',
-          '<CloudLogin id="cloud" note="For {{ .outputs.build.pth }}" />',
+          '<CloudLogin id="cloud" title="For {{ .outputs.build.pth }}" />',
         ]),
       ),
     ).toEqual([
@@ -144,7 +144,7 @@ describe("the reference graph", () => {
       [
         "undeclaredOutput",
         5,
-        '`note` on <CloudLogin id="cloud"> reads {{ .outputs.build.pth }}, and <Run id="build"> doesn\'t declare `pth`. It declares: path.',
+        '`title` on <CloudLogin id="cloud"> reads {{ .outputs.build.pth }}, and <Run id="build"> doesn\'t declare `pth`. It declares: path.',
       ],
     ])
   })

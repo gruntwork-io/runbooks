@@ -1,7 +1,5 @@
 import { describe, it, expect } from "bun:test"
-import { Effect } from "effect"
-import { parseBoilerplateConfig } from "./config.ts"
-import { validateVariableValue } from "./validators.ts"
+import { unusableArguments, validateVariableValue } from "./validators.ts"
 
 describe("validateVariableValue", () => {
   const required = { name: "project_name", required: true, validations: [] }
@@ -79,27 +77,16 @@ describe("validateVariableValue", () => {
     ).toBeUndefined()
   })
 
-  it("enforces the rules parseBoilerplateConfig produces", () => {
-    const config = Effect.runSync(
-      parseBoilerplateConfig(`
-variables:
-  - name: code
-    validations:
-      - type: required
-        message: Code is required
-      - type: regex
-        regex: "^[A-Z]{3}$"
-      - type: length
-        min: 3
-        max: 3
-  - name: version
-    validations:
-      - semver
-`),
-    )
-    expect(config.variables).toHaveLength(2)
-    const code = config.variables[0]!
-    const version = config.variables[1]!
+  it("enforces a regex, a length and a semver rule, each with its pattern or bounds in args", () => {
+    const code = {
+      name: "code",
+      required: true,
+      validations: [
+        { type: "regex", args: ["^[A-Z]{3}$"] },
+        { type: "length", args: [3, 3] },
+      ],
+    }
+    const version = { name: "version", validations: [{ type: "semver" }] }
     expect(validateVariableValue(code, "")).toBe("code is required")
     expect(validateVariableValue(code, "abc")).toBe("Must match pattern: ^[A-Z]{3}$")
     expect(validateVariableValue(code, "ABC")).toBeUndefined()
@@ -133,5 +120,64 @@ describe("validateVariableValue with options from an output", () => {
     expect(
       validateVariableValue({ name: "env", type: "enum", options: ["dev"] }, "prod"),
     ).toBeUndefined()
+  })
+})
+
+describe("unusableArguments", () => {
+  /** The validator's message for `value` in a field with one `type` validation of `args`. */
+  const validate = (type: "length" | "regex", args: ReadonlyArray<unknown>, value: string) =>
+    validateVariableValue({ name: "field", validations: [{ type, args }] }, value)
+  const VALUES = ["a", "abcde", "a".repeat(40)]
+
+  it("refuses what the validator skips, so the field takes any value", () => {
+    const skipped = [
+      ["length", [3]],
+      ["length", []],
+      ["regex", []],
+      ["regex", ["[0-9"]],
+    ] as const
+    for (const [type, args] of skipped) {
+      expect(unusableArguments(type, args)).toBeDefined()
+      for (const value of VALUES) expect(validate(type, args, value)).toBeUndefined()
+    }
+  })
+
+  it("refuses a length bound that is no number, which the validator refuses every value with", () => {
+    for (const args of [
+      ["a", "b"],
+      [Number.NaN, 5],
+      [1, "x"],
+    ]) {
+      expect(unusableArguments("length", args)).toBeDefined()
+      for (const value of VALUES) expect(validate("length", args, value)).toMatch(/NaN/)
+    }
+  })
+
+  // The validator reads an infinite bound, but would name it in its message.
+  it("refuses an infinite length bound", () => {
+    expect(unusableArguments("length", [0, Number.POSITIVE_INFINITY])).toBeDefined()
+    expect(unusableArguments("length", [Number.NEGATIVE_INFINITY, 5])).toBeDefined()
+    expect(validate("length", [3, Number.POSITIVE_INFINITY], "ab")).toBe(
+      "Must be between 3 and Infinity characters",
+    )
+  })
+
+  it("refuses a length whose least is above its greatest, which the validator refuses every value with", () => {
+    expect(unusableArguments("length", [10, 5])).toBeDefined()
+    expect(unusableArguments("length", ["6", "5"])).toBeDefined()
+    for (const value of [...VALUES, "a".repeat(5), "a".repeat(10)])
+      expect(validate("length", [10, 5], value)).toBe("Must be between 10 and 5 characters")
+  })
+
+  it("takes two finite bounds and a pattern that compiles, which the validator checks", () => {
+    expect(unusableArguments("length", [2, 5])).toBeUndefined()
+    expect(unusableArguments("length", [5, 5])).toBeUndefined()
+    expect(unusableArguments("length", ["2", "5"])).toBeUndefined()
+    expect(unusableArguments("regex", ["^[a-z]+$"])).toBeUndefined()
+    expect(VALUES.map((value) => validate("length", [2, 5], value))).toEqual([
+      "Must be between 2 and 5 characters",
+      undefined,
+      "Must be between 2 and 5 characters",
+    ])
   })
 })

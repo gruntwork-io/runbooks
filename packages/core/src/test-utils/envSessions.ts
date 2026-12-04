@@ -230,7 +230,6 @@ const envRegistry = ({ inputs, pathsValues, printed, wrote }: Noted) => {
           }),
         ),
       instruction: () => [],
-      plugins: [],
     }),
     Clone: defineTask({
       ...TOY_REGISTRY.Clone,
@@ -277,7 +276,6 @@ const envRegistry = ({ inputs, pathsValues, printed, wrote }: Noted) => {
           }).pipe(Effect.mapError((error) => new TaskFailed({ message: `bash: ${error._tag}` }))),
         ),
       instruction: () => [],
-      plugins: [],
     }),
   }
 }

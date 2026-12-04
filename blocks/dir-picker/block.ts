@@ -157,7 +157,6 @@ export const dirPicker = defineForm({
   effects: [],
   outputs: () => ({ PATH: { field: PATH_FIELD } }),
   fields: (p) => Effect.succeed(formOf(p)),
-  plugins: [],
   shown: {
     props: ["dirLabels", "dirLabelsExtra", "pathLabel", "pathLabelDescription"],
     markdown: ["pathLabelDescription"],

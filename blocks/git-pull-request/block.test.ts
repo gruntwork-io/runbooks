@@ -867,7 +867,7 @@ describe("GitPullRequest's run", () => {
       ])
     })
 
-    // Review of #1716: GitLab's 403 is a scope the token lacks, and a rate
+    // GitLab's 403 is a scope the token lacks, and a rate
     // limit, on either forge, is no fault of the token's.
     it("says the same of GitLab's 403, and that a rate limit takes no more requests for now, naming no block", async () => {
       const onGitLab = (error: GitLabApiError) =>
@@ -1010,7 +1010,7 @@ describe("GitPullRequest's run", () => {
       }
     })
 
-    // Review of #1716: with no block to sign in at, the words say what
+    // With no block to sign in at, the words say what
     // changes the token instead.
     it("names no block for a token no block gave, and says to give the block another, nor for a failure that isn't the token's", async () => {
       const ownToken = await Promise.all(
@@ -1124,7 +1124,7 @@ describe("GitPullRequest's run", () => {
     expect([...wrongHost.opened, ...plainHttp.opened, ...noOrigin.opened]).toEqual([])
   })
 
-  // Review of #1069 at 427d8f5d: the owner and the repository came from
+  // The owner and the repository came from
   // origin's path as given, and GitHub's client put them in the request's
   // path, so ../../user/keys sent the pull request to /user/keys/pulls.
   it("refuses an origin that names no GitHub owner and repository, before anything is committed", async () => {
@@ -1350,7 +1350,7 @@ describe("GitPullRequest's run", () => {
     )
   })
 
-  // Review of #1767: every other test's base is main.
+  // Every other test's base is main.
   it("looks for the request open into the Base Branch typed", async () => {
     const result = await run(
       {},
@@ -1409,7 +1409,7 @@ describe("GitPullRequest's run", () => {
     expect(result.outputs).toEqual({})
   })
 
-  // Review of #1767, finding 3: a host's answer can echo the token it was
+  // A host's answer can echo the token it was
   // sent, and the run showed the lookup's, the refusal's and any other
   // failure's words as they came.
   describe("when the provider's words echo the token", () => {

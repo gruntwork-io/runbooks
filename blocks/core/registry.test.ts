@@ -58,7 +58,6 @@ const shell = defineTask({
       }),
     ),
   instruction: (p) => [{ kind: "code", language: p.shell, code: p.command }],
-  plugins: [],
 })
 
 const bash: Alias<typeof ShellProps> = {
@@ -96,7 +95,6 @@ const pickAsked = defineForm({
   effects: [],
   outputs: (p) => Object.fromEntries(p.keys.map((key) => [key, { field: key }])),
   fields: () => Effect.succeed({ fields: [], sections: [] }),
-  plugins: [],
 })
 
 /** A non-empty `keys` array makes a Pick a form. */
@@ -308,9 +306,16 @@ describe("registryProblems", () => {
     const broken = {
       Shows: shows,
       Unpicked: { ...shows, name: "Unpicked", props: Schema.Union([ShellProps]) },
+      UnpickedForm: {
+        ...pickAsked,
+        name: "UnpickedForm",
+        props: Schema.Union([PickProps]),
+        shown: { props: ["keys"] },
+      },
     } satisfies Registry
     expect(registryProblems(broken)).toEqual([
       "Unpicked: shows props, but its props schema is no struct to pick them from",
+      "UnpickedForm: shows props, but its props schema is no struct to pick them from",
     ])
   })
 
@@ -370,7 +375,6 @@ describe("registryProblems", () => {
       outputs: () => ({}),
       run: () => Stream.empty,
       instruction: () => [],
-      plugins: [],
       cosmetic: ["title"],
     })
     const broken = {

@@ -37,7 +37,7 @@ const instructionsFor = (served: ToolsServed) =>
     "list_sessions shows the open sessions; open_session opens a runbook. get_session lists a session's blocks, each with its status and the `actions` it takes now.",
     "Fill a form with set_inputs or confirm_inputs, then run_block submits it. run_block runs a task.",
     ANSWERS[served],
-    "read_events follows a session from get_session's `sequence`. Sensitive values are Hidden.",
+    "read_events follows a session from get_session's `sequence`. Sensitive values are Hidden, except in a block's log, which is its script's output as printed.",
   ].join(" ")
 
 /** What a tool reads of its command: its schemas, none of which needs a service. */

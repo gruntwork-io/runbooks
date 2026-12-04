@@ -19,13 +19,18 @@ import {
   type Section,
   templateText,
 } from "@runbooks/blocks-core/form"
+import { cutText } from "../cut-text.ts"
 import type { TreeNode } from "../document/tree.ts"
 import { markdownTree } from "../document/markdown.ts"
 import { MAX_NESTING } from "../document/mdx.ts"
 import { nearest } from "../document/nearest.ts"
 import { valueAt } from "../document/valueTemplate.ts"
 import { showsOf } from "../domain/boilerplate/showWhen.ts"
-import { validateVariableValue } from "../domain/boilerplate/validators.ts"
+import {
+  type UnusableArguments,
+  unusableArguments,
+  validateVariableValue,
+} from "../domain/boilerplate/validators.ts"
 import { type Held, hold, reveal, visible } from "./held.ts"
 import { fieldLabel } from "./label.ts"
 import {
@@ -210,17 +215,41 @@ function problemsOf(field: Field, description: TreeNode | undefined): ReadonlyAr
     ...(field.multiline === true && field.type !== "string"
       ? [`The field "${field.name}" is multiline, which only a string field can be.`]
       : []),
+    ...field.validations.flatMap(({ kind, args = [] }) => {
+      const unusable = unusableArguments(kind, args)
+      return unusable === undefined
+        ? []
+        : [`The ${kind} validation of ${named} ${argumentsFix(unusable)}.`]
+    }),
   ]
+}
+
+/** How much of a refused pattern a message quotes: the pattern is the author's text, of any length. */
+const QUOTED_PATTERN_CHARS = 60
+
+/** What is wrong with a validation's arguments a form refuses, as a block's code wrote them in its `args`. */
+function argumentsFix(unusable: UnusableArguments): string {
+  switch (unusable.reason) {
+    case "noBounds":
+      return "needs two finite numbers in its args, its least and greatest length"
+    case "minAboveMax":
+      return `puts its least length, ${unusable.min}, above its greatest, ${unusable.max}, so no value fits`
+    case "noPattern":
+      return "needs a pattern in its args"
+    case "badPattern":
+      return `has a pattern, ${JSON.stringify(cutText(unusable.pattern, QUOTED_PATTERN_CHARS))}, that isn't a valid regular expression`
+  }
 }
 
 /**
  * A form for `spec`, from its defaults, none of them reviewed, its fields
  * in the order the window draws them, or why it cannot be made: for each
  * field in `spec`'s order, a description nested too deep for the window to
- * draw (`markdownTree`), or a multiline field that is not a string; then
- * each linked default that never renders as written (a `{{` left open,
- * control actions that don't pair, more parts than a value may hold), or
- * reads itself (`linkProblems`).
+ * draw (`markdownTree`), a multiline field that is not a string, or a
+ * validation whose arguments the validator would skip or refuse every
+ * value with (`unusableArguments`); then each linked default that never renders as
+ * written (a `{{` left open, control actions that don't pair, more parts
+ * than a value may hold), or reads itself (`linkProblems`).
  */
 export function makeForm(spec: FormSpec): Result.Result<Form, ReadonlyArray<string>> {
   const parsed = spec.fields.map((field) => ({

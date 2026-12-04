@@ -95,23 +95,6 @@ export function optionItemsOf(
   return { items, invalid }
 }
 
-/**
- * The options in a list written in the YAML, for the old-shape reader
- * (config.ts): an entry that isn't one is left out, with a warning.
- */
-export function staticOptionItems(
-  raw: readonly unknown[],
-  where: string,
-  scalars: boolean,
-): OptionItem[] {
-  const { items, invalid } = optionItemsOf(raw, scalars)
-  for (const index of invalid)
-    console.warn(
-      `[boilerplate config] ${where}[${index}] must be a string or { value, label }; ignoring it.`,
-    )
-  return [...items]
-}
-
 /** The option fields for a list of options: their values, and their labels when any differs. */
 export function optionFields(
   items: readonly OptionItem[],

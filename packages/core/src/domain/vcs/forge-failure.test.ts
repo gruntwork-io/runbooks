@@ -94,7 +94,7 @@ describe("withTrustReread", () => {
   })
 })
 
-// Review of #1727: a rate limit read as a bad token wherever GitAuth's
+// A rate limit read as a bad token wherever GitAuth's
 // check met one. These are the words both its check and the pull request
 // block's request give.
 describe("rateLimitText", () => {
@@ -127,7 +127,7 @@ describe("rateLimitText", () => {
       expect(rateLimitText(other, "GitHub at github.com", "Check again")).toBeUndefined()
   })
 
-  // Review of #1727: "Wait" said no more, though the headers said how long.
+  // "Wait" said no more, though the headers said how long.
   it("says about how long to wait when the forge's headers did: under a minute, minutes up to an hour rounded up, then hours", () => {
     const waits = [
       undefined,

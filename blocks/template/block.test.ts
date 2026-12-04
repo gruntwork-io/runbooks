@@ -59,7 +59,6 @@ const echo = defineTask({
       ).join(" "),
     },
   ],
-  plugins: [],
 })
 
 /** A task that publishes the outputs `outputs` names, with the values `values` gives. */
@@ -80,7 +79,6 @@ const publisher = defineTask({
       { _tag: "Output", key: "token", value: p.secret ?? "t0ken" },
     ),
   instruction: () => [],
-  plugins: [],
 })
 
 /** One call of the stand-in renderer. */
@@ -968,8 +966,7 @@ describe("Template's Generate", () => {
     })
   })
 
-  // Row 4u (runbooks-reviewer on #831, the GitPullRequest agent on Template):
-  // a cloned repository is no one's review, and a link it holds can lead a
+  // Row 4u: a cloned repository is no one's review, and a link it holds can lead a
   // file the template writes into its `.git`, where git reads it as config
   // or runs it as a hook at the next commit.
   it("refuses a rendered file a link in the repository leads into its .git, and writes nothing there", async () => {
@@ -1180,8 +1177,8 @@ describe("Template's Generate", () => {
   })
 })
 
-// Audit 2026-11-19, finding "a resumed session with a generated Template
-// renders again on open, hooks included, with no click".
+// A resumed session with a generated Template rendered again on open,
+// hooks included, with no click.
 describe("Template renders only when a person or an agent runs it", () => {
   it("renders nothing when the runbook opens, nor before it is trusted", async () => {
     const [renders, status] = await withSession(

@@ -36,11 +36,6 @@ const BINARY = path.resolve(
 const noWasm: WasmRuntimeShape = {
   renderTemplate: () => Effect.die("the cold render does not use WASM"),
   renderPreview: () => Effect.die("the cold render does not use WASM"),
-  renderFiles: () => Effect.die("the cold render does not use WASM"),
-  prepareBundle: () => Effect.die("the cold render does not use WASM"),
-  renderFilesWithHandle: () => Effect.die("the cold render does not use WASM"),
-  releaseBundle: () => Effect.void,
-  isReady: Effect.succeed(false),
 }
 
 /**
@@ -153,8 +148,8 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
     expect(filesIn(out)).toEqual({ "hello.txt": "Hello, world!\n" })
   })
 
-  // Audit 2026-11-19, finding "Generate runs the template's hooks": the cold
-  // path passed --no-shell but not --no-hooks, so a `hooks:` command ran.
+  // The cold path passed --no-shell but not --no-hooks, so a `hooks:`
+  // command ran.
   it("never runs a template's hooks, before or after", async () => {
     const config = [
       "variables: []",
@@ -202,7 +197,7 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
     expect(filesIn(out)).toEqual({ "a.txt": "a\n", "sub/d.txt": "d\n" })
   })
 
-  // runbooks-reviewer's probe of #900: the check reads only the names that
+  // The check reads only the names that
   // hold `{{`, so a link already in the output folder led a plain name out.
   describe("renders only into an output folder that is empty or not there yet", () => {
     it("refuses one that holds a link, naming it, before a plain name is written through the link", async () => {
@@ -237,8 +232,8 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
   })
 
   describe("keeps every file a dependency writes inside the output folder", () => {
-    // Audit 2026-11-19, finding "a dependency's `output-folder: ../x`
-    // escapes the output folder": the CLI joins a dependency's output-folder
+    // A dependency's `output-folder: ../x` escapes the output folder: the
+    // CLI joins a dependency's output-folder
     // to its parent's and writes there, wherever that is.
     /**
      * A template whose one dependency, `dep`, writes into `outputFolder`. It
@@ -866,8 +861,8 @@ describe("the cold render, against the vendored boilerplate CLI", () => {
     }, 60_000)
   })
 
-  // Audit 2026-11-19, finding "a block output's value holding `{{ }}` is
-  // evaluated": the CLI renders every var-file value and map key as a
+  // A block output's value holding `{{ }}` was evaluated: the CLI renders
+  // every var-file value and map key as a
   // template, and `outputs` reached it verbatim, so a value a script
   // published could call `env` or `include` any file.
   describe("gives a template every value as data, never as a template", () => {

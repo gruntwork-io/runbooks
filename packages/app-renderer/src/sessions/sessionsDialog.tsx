@@ -96,8 +96,8 @@ export function Sessions({
   const asked = useRef(0)
   // The shown session a reset or a switch is replacing, from its ask until
   // the window shows another: a second reset or switch of it meanwhile, as
-  // a double click sends, does nothing. The engine would refuse it, and the
-  // window would say the session closed.
+  // a double click sends, does nothing. The engine would refuse it as busy,
+  // and the window would say so.
   const beingReplaced = useRef<SessionId | undefined>(undefined)
 
   useEffect(() => {
@@ -124,7 +124,7 @@ export function Sessions({
     const ask = Effect.gen(function* () {
       if (!stop && replacing !== undefined && (yield* scriptRunning(engine, replacing)))
         return "running" as const
-      return yield* resuming(engine, target, replacing)
+      return yield* resuming(engine, target, current)
     })
     Effect.runFork(
       Effect.flatMap(ask, (result) =>
@@ -151,7 +151,7 @@ export function Sessions({
     setResetSaid(undefined)
     const ask = Effect.gen(function* () {
       if (!stop && (yield* scriptRunning(engine, session))) return "running" as const
-      return yield* resetting(engine, session)
+      return yield* resetting(engine, current)
     })
     Effect.runFork(
       Effect.flatMap(ask, (result) =>

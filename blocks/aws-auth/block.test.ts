@@ -225,7 +225,6 @@ const assumeRole = defineTask({
       ? Stream.make({ _tag: "Output", key: "AWS_SECRET_ACCESS_KEY", value: SECRET } as const)
       : endWithExitCode(p.exitCode),
   instruction: () => [],
-  plugins: [],
 })
 
 /** A task that gives the account it was run in, from the credential `envFrom` names. */
@@ -242,7 +241,6 @@ const accountProbe = defineTask({
   outputs: () => ({ ACCOUNT: { sensitive: false } }),
   run: () => Stream.make({ _tag: "Output", key: "ACCOUNT", value: "111111111111" } as const),
   instruction: () => [],
-  plugins: [],
 })
 
 const WAITING_FOR_ASSUME_ROLE: BlockStatus = {

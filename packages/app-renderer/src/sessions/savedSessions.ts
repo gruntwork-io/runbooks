@@ -14,6 +14,7 @@ import type {
   SavedSessions,
   SessionId,
   SessionsUnreadable,
+  SessionSummary,
 } from "@runbooks/core/protocol"
 import { catchUnlessInterrupted, failureLines } from "../defect.ts"
 
@@ -104,6 +105,12 @@ const opened = (result: OpenResult, so: string): Switched | Said => {
 const unreadable = (error: RunbookUnreadable, so: string) =>
   said(`The runbook ${error.path} could not be read${so}: ${error.message}`)
 
+/** The session the window shows, which a switch or a reset replaces. */
+type Shown = Pick<SessionSummary, "session" | "name">
+
+/** The session `name` is being opened, reset or switched from by another command, which ends. */
+const busy = (name: string) => said(`${name} is being opened or closed elsewhere. Try again.`)
+
 const NOT_SWITCHED = failureLines(", so the window shows the session it had")
 
 /**
@@ -114,11 +121,14 @@ const NOT_SWITCHED = failureLines(", so the window shows the session it had")
 export const resuming = (
   engine: EngineClient,
   target: SavedSessionSummary,
-  replacing: SessionId | undefined,
+  replacing: Shown | undefined,
 ): Effect.Effect<Switched | Said> => {
   const so = `, so ${target.name} can't be opened`
   return engine
-    .ResumeSession({ session: target.session, ...(replacing === undefined ? {} : { replacing }) })
+    .ResumeSession({
+      session: target.session,
+      ...(replacing === undefined ? {} : { replacing: replacing.session }),
+    })
     .pipe(
       Effect.map((result: ResumeResult) =>
         result._tag === "SessionOpen"
@@ -133,6 +143,14 @@ export const resuming = (
               ? said(`${target.name} is no longer saved, so it can't be opened.`)
               : said(NOT_SWITCHED.closed),
           ),
+        SessionBusy: (error) =>
+          Effect.succeed(
+            busy(
+              replacing !== undefined && error.session === replacing.session
+                ? replacing.name
+                : target.name,
+            ),
+          ),
         RunbookUnreadable: (error) => Effect.succeed(unreadable(error, so)),
         Forbidden: (error) => Effect.succeed(said(NOT_SWITCHED.refused(error.command))),
         SessionsUnreadable: (error) => Effect.succeed(sessionsUnreadable(error, so)),
@@ -143,16 +161,14 @@ export const resuming = (
 
 const NOT_RESET = failureLines(", so the session was not reset")
 
-/** Starts the open session `session`'s runbook over, in a new session in its place. */
-export const resetting = (
-  engine: EngineClient,
-  session: SessionId,
-): Effect.Effect<Switched | Said> =>
-  engine.ResetSession({ session }).pipe(
+/** Starts the shown session's runbook over, in a new session in its place. */
+export const resetting = (engine: EngineClient, shown: Shown): Effect.Effect<Switched | Said> =>
+  engine.ResetSession({ session: shown.session }).pipe(
     Effect.map((result) => opened(result, ", so the session was not reset")),
     Effect.catchTags({
       RpcClientError: (error) => Effect.succeed(said(NOT_RESET.unanswered(error))),
       UnknownSession: () => Effect.succeed(said(NOT_RESET.closed)),
+      SessionBusy: () => Effect.succeed(busy(shown.name)),
       RunbookUnreadable: (error) =>
         Effect.succeed(unreadable(error, ", so the session was not reset")),
       Forbidden: (error) => Effect.succeed(said(NOT_RESET.refused(error.command))),

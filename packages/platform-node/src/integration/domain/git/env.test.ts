@@ -282,6 +282,22 @@ describe("gitSpawnEnv repository config (real git)", () => {
     )
   })
 
+  it("does not take a plain directory of repository files above the folder for a repository", () => {
+    // git looks up from its cwd and takes the first repository it meets, so
+    // a folder below such a directory, with no .git of its own, would open it.
+    const embedded = path.join(tmp, "embedded")
+    const below = path.join(embedded, "wt", "sub")
+    git(tmp, ["init", "-q", "--bare", embedded])
+    fs.mkdirSync(below, { recursive: true })
+    git(embedded, ["config", "core.bare", "false"])
+    git(embedded, ["config", "core.worktree", "wt"])
+
+    expect(git(below, ["rev-parse", "--show-toplevel"]).trim()).toContain("wt")
+    expect(() => git(below, ["rev-parse", "--show-toplevel"], gitSpawnEnv(process.env))).toThrow(
+      /safe\.bareRepository/,
+    )
+  })
+
   it("still opens a checkout and a linked worktree of it", () => {
     const repo = path.join(tmp, "repo")
     const linked = path.join(tmp, "linked")

@@ -29,7 +29,7 @@ export type AnyBlock =
   | DisplayBlock<any>
   | FormBlock<any, any>
   | TaskBlock<any, any, any, any, any, any>
-  | CredentialBlock<any, any>
+  | CredentialBlock<any>
 
 /** A chooser of blocks of any class (`Chooser`). */
 export type AnyChooser = Chooser<ReadonlyArray<AnyBlock>>
@@ -161,17 +161,34 @@ const isStruct = (
 ): schema is Schema.Struct<{ readonly [name: string]: Schema.Codec<unknown, unknown> }> =>
   "fields" in schema && "mapFields" in schema
 
-/** The props `block` only shows (`ShownProps.props`). None for a display block, which shows every one. */
-export const shownPropsOf = (block: AnyBlock): ReadonlyArray<string> =>
-  block.class === "display" ? [] : (block.shown?.props ?? [])
+/** The props `block` only shows (`ShownProps.props`). None for a display block, which shows every one, or a credential block, which shows none. */
+export function shownPropsOf(block: AnyBlock): ReadonlyArray<string> {
+  switch (block.class) {
+    case "form":
+    case "task":
+      return block.shown?.props ?? []
+    case "display":
+    case "credential":
+      return []
+  }
+}
 
 /** The props `block` declares cosmetic (`cosmetic`). None for a display block, which holds nothing a reload keeps. */
 export const cosmeticPropsOf = (block: AnyBlock): ReadonlyArray<string> =>
   block.class === "display" ? [] : (block.cosmetic ?? [])
 
-/** The props whose text is markdown: a display block's (`DisplayBlock.markdown`), or those another shows. */
-export const markdownPropsOf = (block: AnyBlock): ReadonlyArray<string> =>
-  (block.class === "display" ? block.markdown : block.shown?.markdown) ?? []
+/** The props whose text is markdown: a display block's (`DisplayBlock.markdown`), or those a form or task shows. */
+export function markdownPropsOf(block: AnyBlock): ReadonlyArray<string> {
+  switch (block.class) {
+    case "display":
+      return block.markdown ?? []
+    case "form":
+    case "task":
+      return block.shown?.markdown ?? []
+    case "credential":
+      return []
+  }
+}
 
 /** The schema of what `block`'s runs find (`TaskBlock.findings`): none for a block that finds nothing. */
 export const findingsSchemaOf = (block: AnyBlock): Schema.Codec<unknown, unknown> | undefined =>
@@ -219,8 +236,16 @@ function blockProblems(tag: string, block: AnyBlock): ReadonlyArray<string> {
         `${tag}: maps its values to a git credential, but does not provide git-credential`,
       )
   }
-  if (block.class !== "display" && block.shown !== undefined && !isStruct(block.props))
-    problems.push(`${tag}: shows props, but its props schema is no struct to pick them from`)
+  switch (block.class) {
+    case "form":
+    case "task":
+      if (block.shown !== undefined && !isStruct(block.props))
+        problems.push(`${tag}: shows props, but its props schema is no struct to pick them from`)
+      break
+    case "display":
+    case "credential":
+      break
+  }
   for (const prop of isStruct(block.props) ? Object.keys(block.props.fields) : [])
     if (prop.includes("."))
       problems.push(`${tag}: ${prop} has a dot, as a nested markdown key does`)

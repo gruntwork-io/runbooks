@@ -1,7 +1,7 @@
 /**
  * Git operations: clone, push, branch management, and pull request creation.
  */
-import { Effect, Option, Stream } from "effect"
+import { Effect, Option } from "effect"
 import { GitClient } from "../../services/GitClient.ts"
 import type { GitIdentity } from "../../services/GitClient.ts"
 import { FileSystem } from "../../services/FileSystem.ts"
@@ -14,11 +14,8 @@ import type {
 } from "../../services/ForgeClient.ts"
 import { GitHubClient } from "../../services/GitHubClient.ts"
 import { GitLabClient } from "../../services/GitLabClient.ts"
-import { Environment } from "../../services/Environment.ts"
-import { ProcessSpawner, wholeLines } from "../../services/ProcessSpawner.ts"
 import { SystemTrust } from "../../services/SystemTrust.ts"
 import { GitError, PullRequestAlreadyOpen } from "../../errors/index.ts"
-import { gitSpawnEnvIn } from "./env.ts"
 import { gitlabBaseUrlFromRemoteUrl } from "./gitlab-host.ts"
 import { gitCredentialUsername } from "./url.ts"
 import { gitRemoteOwnerRepo, parseGitRemoteUrl } from "./remote-url.ts"
@@ -64,11 +61,6 @@ export interface CreatePullRequestParams {
    * GitLab merge requests, which derive their instance from the remote.
    */
   readonly host?: string
-}
-
-export interface OwnerRepo {
-  readonly owner: string
-  readonly repo: string
 }
 
 // ---------------------------------------------------------------------------
@@ -561,50 +553,8 @@ export const createMergeRequest = (
   })
 
 // ---------------------------------------------------------------------------
-// File Counting
-// ---------------------------------------------------------------------------
-
-/**
- * Count tracked files in a git repository using `git ls-files`.
- * Falls back to 0 if the command fails (e.g., not a git repo).
- */
-export const countFiles = (dir: string) =>
-  Effect.gen(function* () {
-    const spawner = yield* ProcessSpawner
-    const env = yield* gitSpawnEnvIn(dir, yield* (yield* Environment).getAll())
-    const proc = yield* spawner.spawn("git", ["ls-files"], { cwd: dir, env })
-    const lines = yield* Stream.runCollect(wholeLines(proc.output))
-    const code = yield* proc.exitCode
-    if (code !== 0) return 0
-    return lines.filter((l) => l.source === "stdout" && l.line.trim() !== "").length
-  }).pipe(
-    Effect.scoped,
-    Effect.catch(() => Effect.succeed(0)),
-  )
-
-// ---------------------------------------------------------------------------
 // URL Parsing
 // ---------------------------------------------------------------------------
-
-/**
- * Parse owner and repo from a git remote URL.
- * Supports every form parseGitRemoteUrl does, with any SSH user, e.g.:
- *   https://github.com/owner/repo.git
- *   https://github.com/owner/repo
- *   git@github.com:owner/repo.git
- *   git@github.com:owner/repo
- *   git@[::1]:owner/repo.git
- *   gitlab@gitlab.corp.net:group/project.git
- *
- * The last path segment is treated as the repo (project) and everything
- * before it as the owner. This keeps GitHub URLs (always `owner/repo`)
- * unchanged while correctly handling GitLab nested groups, where the owner
- * is the full group path:
- *   https://gitlab.com/group/subgroup/project.git → owner "group/subgroup",
- *                                                    repo  "project"
- */
-export const parseOwnerRepoFromURL = (rawURL: string): OwnerRepo | undefined =>
-  gitRemoteOwnerRepo(rawURL)
 
 /**
  * Validate whether a string is a git URL the clone handler accepts: an
