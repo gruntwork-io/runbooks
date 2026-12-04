@@ -13,6 +13,7 @@ import path from "node:path"
 import { Effect, type Layer, Option, Redacted, Schema, Stream } from "effect"
 import { BlockId, defineTask, Root, type TaskInput } from "@runbooks/blocks-core/contract"
 import type { FieldValue } from "@runbooks/blocks-core/form"
+import type { Registry } from "@runbooks/blocks-core/registry"
 import { Engine } from "../engine/engine.ts"
 import { type ApprovalId, Caller, type SessionId, type SettingsChange } from "../engine/protocol.ts"
 import { SettingsStore } from "../engine/settings.ts"
@@ -241,6 +242,8 @@ export const withRootsSession = <A, E>(
     readonly cloning?: Effect.Effect<void>
     /** The settings the engine starts with: agent access, for one. */
     readonly settings?: SettingsChange
+    /** A test's own blocks, beside these. */
+    readonly blocks?: Registry
   },
   use: UseRootsSession<A, E>,
 ): Promise<A> => {
@@ -260,7 +263,7 @@ export const withRootsSession = <A, E>(
     }).pipe(
       Effect.provide(
         Engine.layer({
-          registry: rootsRegistry(seen, setup.cloning ?? Effect.void),
+          registry: { ...rootsRegistry(seen, setup.cloning ?? Effect.void), ...setup.blocks },
           appVersion: "0.31.0",
           workingFolders: setup.workingFolders,
           stateFolders: "/state",

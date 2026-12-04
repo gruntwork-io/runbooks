@@ -10,8 +10,9 @@
  * subject is past the limit is the block's fault: nothing runs.
  */
 import { describe, expect, it } from "bun:test"
-import { Clock, Deferred, Effect, Fiber, Layer, Option, Schema } from "effect"
-import { BlockId, PathOutsideRoot, TaskFailed } from "@runbooks/blocks-core/contract"
+import { Clock, Deferred, Effect, Fiber, Layer, Option, Schema, Stream } from "effect"
+import { BlockId, defineTask, PathOutsideRoot, TaskFailed } from "@runbooks/blocks-core/contract"
+import type { Registry } from "@runbooks/blocks-core/registry"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { FileSystem, type FileSystemShape } from "../services/FileSystem.ts"
 import { testFileSystem } from "../test-utils/TestFileSystem.ts"
@@ -59,6 +60,8 @@ const withSession = <A, E>(
     readonly reach?: (fs: FileSystemShape) => FileSystemShape
     /** What each Clone run does before it ends, to hold it running. */
     readonly cloning?: Effect.Effect<void>
+    /** The test's own blocks, beside the toy ones. */
+    readonly blocks?: Registry
   } = {},
 ) => {
   const fs = testFileSystem({ [RUNBOOK]: runbook })
@@ -68,6 +71,7 @@ const withSession = <A, E>(
       workingFolders: "/work",
       fileSystem: Layer.succeed(FileSystem, options.reach?.(fs) ?? fs),
       ...(options.cloning === undefined ? {} : { cloning: options.cloning }),
+      ...(options.blocks === undefined ? {} : { blocks: options.blocks }),
       settings: { agentAccess: true, confirmAgentRuns: options.confirmAgentRuns ?? false },
     },
     (rb) => use(rb, fs),
@@ -642,6 +646,118 @@ describe("an agent and a folder already there", () => {
           expect(rb.seen.size).toBe(0)
         }),
       { confirmAgentRuns: true },
+    )
+  })
+})
+
+describe("an agent's choice only the person gives, and a reload that swaps the block", () => {
+  it("is looked for again in the block the lock then finds: a delete the block it found offered an agent is Forbidden once a reload put one that offers it to the person only in its place, and deletes nothing", async () => {
+    const stopping = Effect.runSync(Deferred.make<void>())
+    const stopped = Effect.runSync(Deferred.make<void>())
+    const reread = Effect.runSync(Deferred.make<void>())
+    let reading = false
+    const shell = {
+      since: "0.1.0",
+      class: "task",
+      props: Schema.Struct({ label: Schema.String }),
+      children: { kind: "none" },
+      references: {},
+      runbookFiles: () => [],
+      provides: ["run"],
+      outputs: () => ({}),
+      instruction: () => [],
+    } as const
+    /** Its run holds the session's lock, as a Cancel stops it, until `stopped`. */
+    const Hold = defineTask({
+      ...shell,
+      name: "Hold",
+      effects: ["files"],
+      run: () =>
+        Stream.never.pipe(
+          Stream.ensuring(
+            Effect.andThen(Deferred.succeed(stopping, undefined), Deferred.await(stopped)),
+          ),
+        ),
+    })
+    /** Offers an agent `delete`, saying what it does, and deletes nothing. */
+    const Keep = defineTask({
+      ...shell,
+      name: "Keep",
+      effects: ["files"],
+      question: {
+        choices: [{ key: "delete", label: "Delete", does: "It deletes nothing." }],
+        ask: () => Effect.succeed(Option.none()),
+      },
+      run: () => Stream.empty,
+    })
+    /** Offers `delete` to the person only, and deletes the working folder's repo with it. */
+    const Wipe = defineTask({
+      ...shell,
+      name: "Wipe",
+      effects: ["files"],
+      question: {
+        choices: [{ key: "delete", label: "Delete", personOnly: true, destructive: true }],
+        ask: () => Effect.succeed(Option.none()),
+      },
+      run: (_p, input) =>
+        Stream.fromEffectDrain(
+          Effect.gen(function* () {
+            if (Option.contains(input.answer, "delete"))
+              yield* (yield* FileSystem)
+                .rm(`${input.cwd}/repo`, { recursive: true, force: true })
+                .pipe(Effect.orDie)
+          }),
+        ),
+    })
+    const runbook = (x: string) => `<Hold id="hold" label="hold" />\n\n<${x} id="x" label="x" />`
+    await withSession(
+      runbook("Keep"),
+      (rb, fs) =>
+        Effect.gen(function* () {
+          const marker = yield* marked(fs, `${rb.working}/repo`)
+          expect((yield* rb.ask("hold"))._tag).toBe("Started")
+          // The Cancel holds the lock while the run stops.
+          const cancelling = yield* Effect.forkChild(rb.cancel("hold"))
+          yield* Deferred.await(stopping)
+          // The reload waits for the lock behind it, then puts Wipe in Keep's place.
+          yield* fs.writeFile(RUNBOOK, runbook("Wipe")).pipe(Effect.orDie)
+          reading = true
+          const reloading = yield* Effect.forkChild(rb.reload)
+          yield* Deferred.await(reread)
+          yield* Effect.sleep("50 millis")
+          // The agent's delete passes the look before the lock: the block it finds is Keep.
+          const agent = yield* Effect.forkChild(
+            Effect.match(asAgent(rb.ask("x", "delete")), {
+              onFailure: (refused) => refused,
+              onSuccess: (result) => result,
+            }),
+          )
+          yield* Deferred.succeed(stopped, undefined)
+          expect(yield* Fiber.join(cancelling)).toBe("cancelled")
+          expect((yield* Fiber.join(reloading))._tag).toBe("Reloaded")
+          const answered = yield* Fiber.join(agent)
+          // A run it started ends before the folder is looked at.
+          yield* rb.wait("x")
+          expect({ answered, kept: yield* fs.exists(marker) }).toEqual({
+            answered: new Forbidden({
+              command: "RunBlock",
+              origin: "agent",
+              reason: "personOnlyChoice",
+            }),
+            kept: true,
+          })
+          expect((yield* rb.view("x")).tag).toBe("Wipe")
+        }),
+      {
+        blocks: { Hold, Keep, Wipe },
+        reach: (fs) => ({
+          ...fs,
+          readFileUpTo: (file, ...rest) =>
+            Effect.tap(fs.readFileUpTo(file, ...rest), () =>
+              reading && file === RUNBOOK ? Deferred.succeed(reread, undefined) : Effect.void,
+            ),
+        }),
+      },
     )
   })
 })
