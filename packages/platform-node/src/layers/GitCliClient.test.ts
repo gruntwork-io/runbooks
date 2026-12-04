@@ -29,7 +29,11 @@ import {
   type ControlledProcess,
   makeControlledSpawner,
 } from "@runbooks/core/test-utils/TestSpawner"
-import { ERROR_TEXT_BOUNDS, ProcessSpawner } from "@runbooks/core/services/ProcessSpawner"
+import {
+  COLLECTED_OUTPUT_BOUNDS,
+  ERROR_TEXT_BOUNDS,
+  ProcessSpawner,
+} from "@runbooks/core/services/ProcessSpawner"
 import type { SpawnOptions } from "@runbooks/core/services/ProcessSpawner"
 import { GitError } from "@runbooks/core/errors"
 import {
@@ -41,6 +45,7 @@ import { GitCliClientLive } from "./GitCliClient.ts"
 import { ChildProcessSpawnerLive } from "./ChildProcessSpawner.ts"
 import { buildCloneSteps } from "@runbooks/core/domain/git/cloneSteps"
 import { CLONE_SIZE_POLL_MS } from "@runbooks/core/domain/git/cloneBounds"
+import { CONFIG_READ_TIMEOUT_MS } from "@runbooks/core/domain/git/env"
 import {
   STOP_WAIT_MS,
   stopsWithin,
@@ -621,6 +626,25 @@ describe("GitCliClientLive.hasLocalBranch (real repo)", () => {
     const unread = await run((g) => g.configValue("runbooks.probed"))
     expect(unread._tag).toBe("Failure")
     if (unread._tag === "Failure") expect((unread.failure as GitError).exitCode).toBe(128)
+  })
+
+  it(`configValue stops a value of more than ${COLLECTED_OUTPUT_BOUNDS.chars} characters with a GitError`, async () => {
+    const global = path.join(root, "global.gitconfig")
+    fs.writeFileSync(
+      global,
+      `[runbooks]\n\tprobed = ${"x".repeat(COLLECTED_OUTPUT_BOUNDS.chars + 1)}\n`,
+    )
+    process.env.GIT_CONFIG_GLOBAL = global
+    expect(await run((g) => g.configValue("runbooks.probed"))).toEqual(
+      Result.fail(
+        new GitError({
+          command: "git config --get",
+          stderr: "Runbooks stopped git config --get: it printed more than 4,194,304 characters.",
+          exitCode: 1,
+          stoppedByRunbooks: true,
+        }),
+      ),
+    )
   })
 
   it("listRemoteRefs names a remote's branches and tags, and nothing else it holds", async () => {
@@ -1269,19 +1293,19 @@ describe("GitCliClientLive, interrupted (real git)", () => {
   }, 30_000)
 })
 
-describe("GitCliClientLive.checkIgnored's bounds", () => {
-  /** Waits, in real time, until `ready` holds. */
-  const waitFor = (ready: () => boolean) =>
-    Effect.promise(async () => {
-      const deadline = Date.now() + 10_000
-      while (!ready()) {
-        if (Date.now() > deadline) throw new Error("waited 10 seconds")
-        await new Promise((resolve) => {
-          setTimeout(resolve, 5)
-        })
-      }
-    })
+/** Waits, in real time, until `ready` holds. */
+const waitFor = (ready: () => boolean) =>
+  Effect.promise(async () => {
+    const deadline = Date.now() + 10_000
+    while (!ready()) {
+      if (Date.now() > deadline) throw new Error("waited 10 seconds")
+      await new Promise((resolve) => {
+        setTimeout(resolve, 5)
+      })
+    }
+  })
 
+describe("GitCliClientLive.checkIgnored's bounds", () => {
   /**
    * Starts an ignore check of `paths`, answers git's config read with no
    * entry and its index with no gitlink, and gives what `then` gives once
@@ -1388,6 +1412,55 @@ describe("GitCliClientLive.checkIgnored's bounds", () => {
   })
 })
 
+describe("GitCliClientLive.configValue's deadline", () => {
+  it(`stops a config read still running at ${CONFIG_READ_TIMEOUT_MS / 1000} seconds, and not before, with a GitError`, async () => {
+    // git is a process the test ends, on the test's clock.
+    const spawner = makeControlledSpawner()
+    const outcome = await Effect.runPromise(
+      Effect.gen(function* () {
+        const read = yield* Effect.forkChild(
+          Effect.result((yield* GitClient).configValue("http.sslBackend")),
+        )
+        yield* waitFor(() => spawner.processes.length === 1)
+        const reading = spawner.processes[0]!
+        yield* TestClock.adjust(CONFIG_READ_TIMEOUT_MS - 1)
+        const before = read.pollUnsafe()
+        yield* TestClock.adjust(1)
+        // How the read ended within a second of real time.
+        yield* Effect.promise(async () => {
+          const deadline = Date.now() + 1_000
+          while (read.pollUnsafe() === undefined && Date.now() < deadline)
+            await new Promise<void>((resolve) => {
+              setTimeout(resolve, 10)
+            })
+        })
+        return {
+          args: reading.args,
+          before,
+          after: read.pollUnsafe() === undefined ? "still running" : yield* Fiber.join(read),
+          killed: reading.killed(),
+        }
+      }).pipe(
+        Effect.provide(GitCliClientLive.pipe(Layer.provide(spawner.layer))),
+        Effect.provide(TestClock.layer()),
+      ),
+    )
+    expect(outcome).toEqual({
+      args: ["config", "--get", "http.sslBackend"],
+      before: undefined,
+      after: Result.fail(
+        new GitError({
+          command: "git config --get",
+          stderr: "git config --get did not finish within 5 seconds.",
+          exitCode: 1,
+          stoppedByRunbooks: true,
+        }),
+      ),
+      killed: true,
+    })
+  })
+})
+
 describe("GitCliClientLive.cloneSimple's bounds", () => {
   // git is a process the test ends (makeControlledSpawner); the folder is
   // real, and the test fills it with sparse files, whose size is counted
@@ -1409,18 +1482,6 @@ describe("GitCliClientLive.cloneSimple's bounds", () => {
     exitCode: 1,
     stoppedByRunbooks: true,
   })
-
-  /** Waits, in real time, until `ready` holds. */
-  const waitFor = (ready: () => boolean) =>
-    Effect.promise(async () => {
-      const deadline = Date.now() + 10_000
-      while (!ready()) {
-        if (Date.now() > deadline) throw new Error("waited 10 seconds")
-        await new Promise((resolve) => {
-          setTimeout(resolve, 5)
-        })
-      }
-    })
 
   /** Makes `dest/name` (or `name`, absolute) a sparse file of `bytes` bytes. */
   const fill = (name: string, bytes: number) => {
