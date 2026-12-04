@@ -824,8 +824,8 @@
   .auth-helps {
     @apply grid gap-2;
   }
-  .auth-help {
-    @apply text-sm;
+  .block .auth-help {
+    @apply m-0 text-sm;
   }
   .auth-help > summary {
     @apply cursor-pointer text-info;
