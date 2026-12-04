@@ -60,7 +60,7 @@ import {
 } from "./env.ts"
 import { namedWord } from "../exec/blockEnv.ts"
 import { redactSecrets } from "../vcs/redact.ts"
-import { gitFailureOf } from "./failure.ts"
+import { type GitFailure, gitFailureOf } from "./failure.ts"
 import { boundText, type CloneBound, passedBound, tooLongText, watchBounds } from "./cloneBounds.ts"
 
 // ---------------------------------------------------------------------------
@@ -327,6 +327,25 @@ export const gitSpawnEnvIn = (
 
 /** `env` as a GitEnvironment: only the owner builds one. */
 const built = (env: Record<string, string | undefined>) => env as GitEnvironment
+
+/** Whether git has no `add --sparse` (before 2.34). Each kind is named, so a new one fails the build here. */
+const isSparseUnsupported = (failure: GitFailure): boolean => {
+  switch (failure.kind) {
+    case "sparseUnsupported":
+      return true
+    case "stoppedByRunbooks":
+    case "hostKeyNotTrusted":
+    case "stalled":
+    case "unreachable":
+    case "authenticationRefused":
+    case "repositoryNotFound":
+    case "dubiousOwnership":
+    case "branchExists":
+    case "objectsMissing":
+    case "other":
+      return false
+  }
+}
 
 /** What the owner runs git with: the spawner, the file system, and the environment git inherits. */
 interface Deps {
@@ -1156,7 +1175,7 @@ function makeGitClient(deps: Deps): GitClientShape {
           // needed rather than risk committing only part of what the blocks
           // wrote.
           Effect.mapError((e) =>
-            sparse && e._tag === "GitError" && gitFailureOf(e).kind === "sparseUnsupported"
+            sparse && e._tag === "GitError" && isSparseUnsupported(gitFailureOf(e))
               ? new GitError({
                   command: e.command,
                   stderr:

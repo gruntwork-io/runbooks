@@ -404,6 +404,63 @@ const tokenFor = (url: string, input: TaskInput<"clone">) => {
   return undefined
 }
 
+/** Whether ssh refused the host, whose key isn't known (hostKeyHint). Each kind is named, so a new one fails the build here. */
+const isHostKeyNotTrusted = (failure: GitFailure): boolean => {
+  switch (failure.kind) {
+    case "hostKeyNotTrusted":
+      return true
+    case "stoppedByRunbooks":
+    case "stalled":
+    case "unreachable":
+    case "authenticationRefused":
+    case "repositoryNotFound":
+    case "dubiousOwnership":
+    case "branchExists":
+    case "objectsMissing":
+    case "sparseUnsupported":
+    case "other":
+      return false
+  }
+}
+
+/** Whether Runbooks stopped git, whose sentence is then its own. Each kind is named, so a new one fails the build here. */
+const isStoppedByRunbooks = (failure: GitFailure): boolean => {
+  switch (failure.kind) {
+    case "stoppedByRunbooks":
+      return true
+    case "hostKeyNotTrusted":
+    case "stalled":
+    case "unreachable":
+    case "authenticationRefused":
+    case "repositoryNotFound":
+    case "dubiousOwnership":
+    case "branchExists":
+    case "objectsMissing":
+    case "sparseUnsupported":
+    case "other":
+      return false
+  }
+}
+
+/** Whether git won't open a checkout another user owns. Each kind is named, so a new one fails the build here. */
+const isDubiousOwnership = (failure: GitFailure): boolean => {
+  switch (failure.kind) {
+    case "dubiousOwnership":
+      return true
+    case "stoppedByRunbooks":
+    case "hostKeyNotTrusted":
+    case "stalled":
+    case "unreachable":
+    case "authenticationRefused":
+    case "repositoryNotFound":
+    case "branchExists":
+    case "objectsMissing":
+    case "sparseUnsupported":
+    case "other":
+      return false
+  }
+}
+
 /**
  * What to do when the clone of an adopted checkout fails as git packs its
  * objects. The likely cause is that the checkout's upload-pack couldn't
@@ -411,10 +468,23 @@ const tokenFor = (url: string, input: TaskInput<"clone">) => {
  * clone with no sign of one; any failure to index the pack ends the same
  * way, so the hint says likely.
  */
-const lackingHint = (failure: GitFailure) =>
-  failure.kind === "objectsMissing"
-    ? " The likely cause: the checkout lacks an object its commits name, as a partial clone does, or can't read one, which the log then names. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL."
-    : ""
+const lackingHint = (failure: GitFailure): string => {
+  switch (failure.kind) {
+    case "objectsMissing":
+      return " The likely cause: the checkout lacks an object its commits name, as a partial clone does, or can't read one, which the log then names. Adopt a full checkout, or empty Adopt Checkout to clone from Git URL."
+    case "stoppedByRunbooks":
+    case "hostKeyNotTrusted":
+    case "stalled":
+    case "unreachable":
+    case "authenticationRefused":
+    case "repositoryNotFound":
+    case "dubiousOwnership":
+    case "branchExists":
+    case "sparseUnsupported":
+    case "other":
+      return ""
+  }
+}
 
 /**
  * ssh's "Host key verification failed." gives no remedy, so the failure
@@ -423,7 +493,7 @@ const lackingHint = (failure: GitFailure) =>
  * `<host>` for one that can't be pasted (`unsafeShellWord`).
  */
 const hostKeyHint = (url: string) => (failure: GitFailure) => {
-  if (failure.kind !== "hostKeyNotTrusted") return ""
+  if (!isHostKeyNotTrusted(failure)) return ""
   const remote = parseGitRemoteUrl(url)
   const host = remote?.hostname.replace(/^\[(.*)\]$/, "$1")
   // Digits only: parseGitRemoteUrl takes a port from the URL parser or as `\d{1,5}`.
@@ -1003,7 +1073,7 @@ const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
         if (error._tag === "SpawnError")
           return failed(`Runbooks can't run git in ${written}: git could not start there.`)
         // Runbooks' own sentence, its paths marked: git didn't fail.
-        if (gitFailureOf(error).kind === "stoppedByRunbooks")
+        if (isStoppedByRunbooks(gitFailureOf(error)))
           return failed(`Runbooks can't run git in ${written}: ${error.stderr}`)
         // The checkout's config and index, in git's words, are the checkout's text.
         const said = quoted(
@@ -1036,7 +1106,7 @@ const checkedOut = (folder: string, inherited: GitEnv, words: CheckoutWords) =>
     if (
       top === undefined &&
       asked !== undefined &&
-      gitFailureOf({ stderr: asked.stderr.join("\n") }).kind === "dubiousOwnership"
+      isDubiousOwnership(gitFailureOf({ stderr: asked.stderr.join("\n") }))
     )
       return yield* failed(
         `${written} belongs to another user, and git won't run in it: it says "detected dubious ownership". Use a checkout you own.`,
