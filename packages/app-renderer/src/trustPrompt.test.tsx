@@ -22,7 +22,7 @@ import { installDom } from "./testDom.ts"
 const uninstall = installDom()
 afterAll(uninstall)
 const { Runbook } = await import("./runbook.tsx")
-const { cleanup, render, screen } = await import("@testing-library/react")
+const { cleanup, render, screen, within } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 afterEach(cleanup)
 
@@ -295,6 +295,26 @@ describe("the trust prompt", () => {
       "You chose to trust this runbook until it changed, and it has. Runbooks can&#x27;t say which of its files changed.",
     )
     expect(page([COMMAND])).not.toContain("You chose to trust this runbook")
+  })
+
+  it.each([
+    [0, []],
+    [1, ["and 1 more file"]],
+    [2, ["and 2 more files"]],
+  ] as const)("after the files it names, counts %i more as it says it", (more, counted) => {
+    render(
+      pageOf([COMMAND], {
+        trust: {
+          trusted: false,
+          changed: { _tag: "Named", files: [{ path: "deploy.sh", change: "changed" }], more },
+        },
+      }),
+    )
+    expect(
+      within(screen.getByRole("list", { name: "What changed since you trusted it" }))
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["deploy.sh changed", ...counted])
   })
 
   it("says what changed since as a status, which a screen reader announces as the prompt shows", () => {
