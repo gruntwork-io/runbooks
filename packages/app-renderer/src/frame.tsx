@@ -102,9 +102,14 @@ import { Effect } from "effect"
 import {
   AlertTriangle,
   CheckCircle,
+  CircleQuestionMark,
+  Flag,
+  GitBranch,
+  GitPullRequest,
   KeyRound,
   Loader2,
   type LucideIcon,
+  PackageCheck,
   SquareTerminal,
   XCircle,
 } from "lucide-react"
@@ -164,6 +169,7 @@ type Capability = Extract<Blocker, { readonly _tag: "WaitingFor" }>["capability"
 type Failure = Extract<BlockStatus, { readonly _tag: "Failed" }>["error"]
 type TaskLabels = NonNullable<BlockView["labels"]>
 type TaskMessages = NonNullable<Configured["messages"]>
+type TaskIcon = NonNullable<DocumentBlock["icon"]>
 
 /**
  * The view map, by registry block. A view draws from the props the
@@ -469,7 +475,7 @@ export function BlockFrame({
       {nested || bare ? null : (
         <>
           <header className="block-header">
-            <StatusIcon kind={block.class} status={status} />
+            <StatusIcon kind={block.class} icon={block.icon} status={status} />
             {block.title === undefined ? null : <span className="block-title">{block.title}</span>}
           </header>
           <div className="block-corner">
@@ -591,18 +597,22 @@ export function BlockFrame({
 
 /**
  * The icon in a task's or a credential block's left column, as today's
- * Command and AwsAuth draw it: the block's kind while nothing happened,
- * then a spinner, a tick, a warning or a cross. It says nothing a screen
- * reader needs: the status says it in words.
+ * Command and AwsAuth draw it: the block's own picture while nothing
+ * happened (a sign-in's a key), then a spinner, a tick, a warning or a
+ * cross. A task whose block names no picture has no column, as today's
+ * Template has none. It says nothing a screen reader needs: the status
+ * says it in words.
  */
 function StatusIcon({
   kind,
+  icon: named,
   status,
 }: {
   readonly kind: DocumentBlock["class"]
+  readonly icon: TaskIcon | undefined
   readonly status: BlockStatus | undefined
 }) {
-  const icon = iconOf(kind, status)
+  const icon = iconOf(kind, named, status)
   // One of lucide's, picked by status: drawn with createElement, as today's StatusIcon (statusStyles.ts).
   return icon === undefined
     ? null
@@ -611,14 +621,20 @@ function StatusIcon({
 
 function iconOf(
   kind: DocumentBlock["class"],
+  named: TaskIcon | undefined,
   status: BlockStatus | undefined,
 ): LucideIcon | undefined {
+  let idle: LucideIcon
   switch (kind) {
     case "form":
     case "display":
       return undefined
     case "task":
+      if (named === undefined) return undefined
+      idle = pictureOf(named)
+      break
     case "credential":
+      idle = KeyRound
       break
     default: {
       const unhandled: never = kind
@@ -637,10 +653,32 @@ function iconOf(
     case "Idle":
     case "Blocked":
     case "NeedsInput":
-      return kind === "task" ? SquareTerminal : KeyRound
+      return idle
     default: {
       const unhandled: never = status
       throw new Error(`The frame has no icon for the status ${JSON.stringify(unhandled)}.`)
+    }
+  }
+}
+
+/** Each picture a task's block may name (`TaskBlock.icon`), as today's blocks draw it. */
+function pictureOf(icon: TaskIcon): LucideIcon {
+  switch (icon) {
+    case "terminal":
+      return SquareTerminal
+    case "question":
+      return CircleQuestionMark
+    case "branch":
+      return GitBranch
+    case "pull-request":
+      return GitPullRequest
+    case "flag":
+      return Flag
+    case "package":
+      return PackageCheck
+    default: {
+      const unhandled: never = icon
+      throw new Error(`The frame has no picture ${String(unhandled)}.`)
     }
   }
 }

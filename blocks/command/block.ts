@@ -59,6 +59,7 @@ export const command = defineTask({
   exclusive: (p) => p.exclusive === true,
   provides: ["run", "env"],
   effects: ["process"],
+  icon: "terminal",
   outputs: declaredOutputs,
   run: runScript,
   // The old app's wording: "Run this command:" for an inline one, "Run this script:" for a file.

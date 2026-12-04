@@ -68,6 +68,7 @@ export const check = defineTask({
   exclusive: (p) => p.exclusive === true,
   provides: ["run", "env"],
   effects: ["process"],
+  icon: "question",
   outputs: declaredOutputs,
   run: runScript,
   // The old app's wording: "Run this check:" for an inline one, "Run this check script:" for a file.

@@ -86,6 +86,7 @@ export const finish = defineTask({
   exclusive: (p) => p.exclusive === true,
   provides: ["run", "env"],
   effects: ["process"],
+  icon: "flag",
   outputs: declaredOutputs,
   run: (p, input) => (hasFinalCheck(p) ? runScript(p, input) : Stream.empty),
   // The old app's wording; a Finish with no final check has nothing to say to run.
