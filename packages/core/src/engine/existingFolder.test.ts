@@ -111,6 +111,22 @@ describe("a run whose folder is already there", () => {
     )
   })
 
+  it("gives the folder no label in the working folder where its text can't: a \\ in its name on macOS or Linux", async () => {
+    await withSession(
+      String.raw`<Clone id="clone" label="clone" fresh localPath="a\b" />`,
+      (rb, fs) =>
+        Effect.gen(function* () {
+          const folder = String.raw`${rb.working}/a\b`
+          yield* fs.mkdir(folder).pipe(Effect.orDie)
+          expect(yield* rb.ask("clone")).toEqual({ _tag: "ExistingFolder", path: folder })
+          expect((yield* rb.view("clone")).existingFolder).toEqual({
+            path: folder,
+            origin: "person",
+          })
+        }),
+    )
+  })
+
   it("runs with delete or use when the person answers the question about that folder, and the question goes; delete deletes it", async () => {
     for (const choice of ["delete", "use"] as const)
       await withSession(FRESH, (rb, fs) =>

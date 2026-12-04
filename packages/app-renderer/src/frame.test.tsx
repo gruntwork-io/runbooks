@@ -2157,8 +2157,12 @@ describe("a task's default view", () => {
         {
           actions: ["run", "cancel", "reset"],
           labels: { run: "Clone", running: "Cloning", again: "Clone again" },
-          // The tests' working folder is /work/s.
-          existingFolder: { path, inWorkingFolder: path.replace("/work/s/", ""), origin: by },
+          // The tests' working folder is /work/s. A \\ in a folder's name there gives no label.
+          existingFolder: {
+            path,
+            ...(path.includes("\\") ? {} : { inWorkingFolder: path.replace("/work/s/", "") }),
+            origin: by,
+          },
         },
       )
     const live = makeLiveStore()
@@ -2278,6 +2282,15 @@ describe("a task's default view", () => {
       'clone {"_tag":"RunBlock","existingFolder":{"choice":"delete","path":"/work/s/infra"}}',
       'clone {"_tag":"RunBlock","existingFolder":{"choice":"use","path":"/work/s/infra"}}',
     ])
+  })
+
+  it("shows the folder's whole path when the engine gives it no label in the working folder", async () => {
+    const asked = askingAbout("person")
+    await asked.again("/work/s/a\\b")
+    const code = screen
+      .getByRole("region", { name: "A folder already there" })
+      .querySelector("code")
+    expect(code?.textContent).toBe("/work/s/a\\b")
   })
 
   it("starts with the focus on Cancel when the person's run asked, which Escape presses, Tab going back to Use existing and then Delete; an agent's question takes no focus", async () => {

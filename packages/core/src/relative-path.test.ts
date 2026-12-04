@@ -93,6 +93,7 @@ describe("insideRoot", () => {
       ["/work/", "/work/envs/dev", "envs/dev"],
       ["/work", "/work", ""],
       ["/", "/repo", "repo"],
+      ["/work", "/work//infra", "infra"],
       ["C:\\work", "C:\\work\\infra", "infra"],
       ["C:\\", "C:\\infra", "infra"],
     ]
@@ -100,11 +101,29 @@ describe("insideRoot", () => {
       expect([root, path, insideRoot(root, path)]).toEqual([root, path, rest])
   })
 
-  it("gives nothing for a path outside its root, a sibling whose name starts with the root's among them", () => {
+  it("gives nothing for a path outside its root: a sibling whose name starts with the root's, one as long as the root, or one that differs only in case", () => {
     for (const [root, path] of [
       ["/work", "/workshop/x"],
       ["/work", "/other/x"],
+      ["/work", "/play/x"],
+      ["/work", "/WORK/x"],
       ["/work/a", "/work"],
+    ] as const)
+      expect([root, path, insideRoot(root, path)]).toEqual([root, path, undefined])
+  })
+
+  it("gives nothing where text alone can't place the path: an empty root or path, a . or .. part, or a \\ under a root that uses /", () => {
+    for (const [root, path] of [
+      ["", "/x"],
+      ["/", ""],
+      ["/work", "/work/.."],
+      ["/work", "/work/../x"],
+      ["/work", "/work/a/../b"],
+      ["/work", "/work/./x"],
+      ["C:\\work", "C:\\work\\..\\x"],
+      // On a system whose separator is /, a \ is part of a name: /work\x is a sibling of /work.
+      ["/work", "/work\\x"],
+      ["/work", "/work/a\\b"],
     ] as const)
       expect([root, path, insideRoot(root, path)]).toEqual([root, path, undefined])
   })
