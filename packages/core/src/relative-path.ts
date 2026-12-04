@@ -47,7 +47,8 @@ export const staysInside = (written: string): boolean => {
 
 /**
  * The pattern of a path neither absolute anywhere nor with a part that goes
- * up, for a form field's `regex` validation (`RegExp.test`, no flags):
- * matches exactly when `!isAbsoluteAnywhere(p) && !hasUpPart(p)`.
+ * up, for a form field's `regex` validation: matches exactly when
+ * `!isAbsoluteAnywhere(p) && !hasUpPart(p)`.
  */
-export const RELATIVE_NO_UP_PATTERN = String.raw`^(?![\\/]|[A-Za-z]:)(?![\s\S]*(?:^|[\\/])[. ]*\.\.[. ]*(?:[\\/]|$))`
+export const RELATIVE_NO_UP_PATTERN =
+  /^(?![\\/]|[A-Za-z]:)(?![\s\S]*(?:^|[\\/])[. ]*\.\.[. ]*(?:[\\/]|$))/
