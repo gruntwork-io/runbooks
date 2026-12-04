@@ -53,7 +53,7 @@ const CHOICES = [
   ["packages/core/src/document/parse.ts", "classTakes"],
   // What a block the engine sends may carry: a page, a nested form, previews and the like.
   ["packages/core/src/engine/protocol.ts", "carriedBy"],
-  // What a test step may ask of a block: its fields' inputs, a repository's folder.
+  // What a test step may ask of a block: its fields' inputs, an answer to its question.
   ["packages/cli/src/testFile.ts", "asksOf"],
   // Which props a block only shows, and which of its props hold markdown.
   ["blocks/core/registry.ts", "shownPropsOf"],

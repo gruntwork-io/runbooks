@@ -12,7 +12,8 @@
  * not: a script cannot use it either. Ported from today's
  * src/domain/prerequisites/{check,lookup}.ts. Today's check read PATH
  * again only when a tool was missing; the engine now reads it before every
- * check (`TaskBlock.freshPath`), and the run's input says when it couldn't.
+ * check (`TaskBlock.freshPath`), and when it couldn't, the engine says so,
+ * in a notice under the block's description: the run is told nothing.
  */
 import { Clock, Effect, Option, Redacted, Result, Stream } from "effect"
 import {

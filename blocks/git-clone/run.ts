@@ -378,6 +378,9 @@ const isCloneUrl = (url: string): boolean => {
   return allowed && gitRemoteOwnerRepo(url) !== undefined
 }
 
+/** The keys of GitClone's question's choices (`gitClone.question`). */
+type CloneAnswer = "delete" | "use"
+
 /**
  * The token the clone sends, and as whom, for an https `url`: the git
  * credential the block names, if it is for the URL's host; else a
@@ -385,9 +388,6 @@ const isCloneUrl = (url: string): boolean => {
  * `GITLAB_TOKEN` for `GITLAB_HOST` (gitlab.com when unset), from the run's
  * environment. The provider decides the user name, never the host.
  */
-/** The keys of GitClone's question's choices (`gitClone.question`). */
-type CloneAnswer = "delete" | "use"
-
 const tokenFor = (url: string, input: TaskInput<"clone">) => {
   const remote = parseGitRemoteUrl(url)
   if (remote === undefined || remote.scpLike || remote.scheme !== "https") return undefined
