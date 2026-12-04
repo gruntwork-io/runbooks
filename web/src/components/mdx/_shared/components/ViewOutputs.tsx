@@ -113,21 +113,23 @@ export function ViewOutputs({ outputs, autoOpen = false, reserveSpace = false }:
 
       {/* Outputs Table */}
       {showOutputs && hasOutputs && (
-        <div className="border-t border-border p-3 bg-muted max-h-96 overflow-y-auto">
+        <div className="border-t border-border p-3 bg-panel max-h-96 overflow-y-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border">
-                <th className="text-left py-1 px-2 font-medium text-muted-foreground w-1/3">
+                <th className="text-left py-1 px-2 font-medium text-panel-muted-foreground w-1/3">
                   Name
                 </th>
-                <th className="text-left py-1 px-2 font-medium text-muted-foreground">Value</th>
+                <th className="text-left py-1 px-2 font-medium text-panel-muted-foreground">
+                  Value
+                </th>
               </tr>
             </thead>
             <tbody>
               {Object.entries(outputs || {}).map(([key, value]) => (
                 <tr key={key} className="border-b border-border last:border-0">
                   <td className="py-1.5 px-2 font-mono text-xs text-foreground">{key}</td>
-                  <td className="py-1.5 px-2 font-mono text-xs text-muted-foreground">
+                  <td className="py-1.5 px-2 font-mono text-xs text-panel-muted-foreground">
                     <div className="flex items-center justify-between gap-2">
                       <span className="break-all">
                         {isSensitiveOutput(value) ? (
@@ -142,10 +144,10 @@ export function ViewOutputs({ outputs, autoOpen = false, reserveSpace = false }:
                       <button
                         onClick={() => handleCopyValue(key, revealOutput(value))}
                         aria-label={`Copy value of ${key}`}
-                        className="shrink-0 p-1 text-muted-foreground hover:text-foreground cursor-pointer"
+                        className="shrink-0 p-1 text-panel-muted-foreground hover:text-foreground cursor-pointer"
                       >
                         {copiedKey === key ? (
-                          <Check className="size-3.5 text-success" />
+                          <Check className="size-3.5 text-panel-success" />
                         ) : (
                           <Copy className="size-3.5" />
                         )}

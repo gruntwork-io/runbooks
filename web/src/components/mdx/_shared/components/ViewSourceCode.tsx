@@ -48,7 +48,7 @@ export function ViewSourceCode({
         <span className="text-sm text-foreground">View Source Code</span>
       </button>
       {isOpen && (
-        <div className="border-t border-border p-3 bg-muted">
+        <div className="border-t border-border p-3 bg-panel">
           <CodeFile fileName={fileName} filePath={path} code={sourceCode} language={language} />
         </div>
       )}
