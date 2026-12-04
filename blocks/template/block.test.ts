@@ -4,7 +4,7 @@ import { Effect, Layer, Redacted, Schema, Stream } from "effect"
 import { BlockId, defineTask } from "@runbooks/blocks-core/contract"
 import { type FieldValue, templateText } from "@runbooks/blocks-core/form"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
-import type { ConfigError } from "@runbooks/core/document/configError"
+import type { ConfigError, ConfigWarning } from "@runbooks/core/document/configError"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
 import type { BlockView, DocumentBlock, EngineClient, SessionId } from "@runbooks/core/protocol"
@@ -156,6 +156,7 @@ interface Session {
   readonly client: EngineClient
   readonly session: SessionId
   readonly blocks: ReadonlyArray<DocumentBlock>
+  readonly warnings: ReadonlyArray<ConfigWarning>
   readonly fs: FileSystemShape
   readonly renders: ReadonlyArray<Rendered>
   readonly view: (block: string) => Effect.Effect<BlockView, unknown>
@@ -224,6 +225,7 @@ const withSession = <A>(
           client,
           session,
           blocks: document.blocks,
+          warnings: document.warnings,
           fs,
           renders: calls,
           view,
@@ -411,6 +413,39 @@ describe("Template's contract", () => {
       ["/rb/templates/bad/boilerplate.yml", 3, 5, "path"],
       ["/rb/templates/bad/boilerplate.yml", 5, 5, "path"],
     ])
+  })
+
+  it("warns of a setting that does nothing in its config, at its place there, and shows its form without it", async () => {
+    const { warnings, blocks } = await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) => Effect.succeed({ warnings: s.warnings, blocks: s.blocks }),
+      {
+        files: {
+          ...VPC,
+          "templates/vpc/boilerplate.yml": `${VPC_CONFIG}\n    x-schema: { a: string }`,
+        },
+      },
+    )
+    expect(
+      warnings.map(({ code, location: { file, span, prop }, message }) => [
+        code,
+        file,
+        span.start.line,
+        span.start.column,
+        prop,
+        message,
+      ]),
+    ).toEqual([
+      [
+        "ignoredSetting",
+        "/rb/templates/vpc/boilerplate.yml",
+        10,
+        5,
+        "path",
+        'The YAML in templates/vpc/boilerplate.yml has a setting that does nothing: `x-schema` is only for a list or map field, and "Environment" has the type enum: remove it.',
+      ],
+    ])
+    expect(blocks.map((block) => block._tag)).toEqual(["Configured"])
   })
 
   it("says a folder it names that doesn't exist is not found, in today's words, which a test's error_contains may hold", async () => {

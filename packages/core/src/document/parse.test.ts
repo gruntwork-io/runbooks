@@ -13,7 +13,7 @@ import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
 import { blocksOf, isAlias, isChooser } from "@runbooks/blocks-core/registry"
 import { errorsOf, propsOf } from "../test-utils/blockNode.ts"
 import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
-import type { ConfigError, ConfigWarning } from "./configError.ts"
+import { type ConfigError, type ConfigWarning, MAX_WARNINGS } from "./configError.ts"
 import { configErrors, type RunbookDocument } from "./document.ts"
 import { fillProps } from "./fill.ts"
 import { ContentHash } from "./contentHash.ts"
@@ -820,13 +820,15 @@ describe("parseRunbook", () => {
           "</Form>",
         ].join("\n"),
       )
+      // A field's members are by its type, so a type none has is its item's
+      // problem, and a setting's of a type it has is that setting's.
       expect(found.map((e) => [e.code, e.location.span.start, e.location.prop])).toEqual([
-        ["badChildren", { line: 4, column: 3 }, "variables"],
+        ["badChildren", { line: 3, column: 3 }, "variables"],
         ["badChildren", { line: 7, column: 3 }, "variables"],
       ])
       for (const error of found)
         expect(error.message).toStartWith("The YAML in <Form> isn't valid: ")
-      expect(found[0]?.message).toEndWith("(at 0.type).")
+      expect(found[0]?.message).toEndWith("(at 0).")
       expect(found[1]?.message).toEndWith("(at 1.required).")
     })
 
@@ -1210,6 +1212,52 @@ describe("parseRunbook", () => {
         ["unknownProp", 1, "<Run> has no `comand` prop, so it is ignored."],
       ])
       expect(doc.warnings[0]?.suggestion).toBe("command")
+    })
+
+    // So many can come from one runbook, and the files its blocks name, that
+    // what lists them would be too big to show, send or read.
+    it("lists the first warnings in file order, and then one that counts the rest, naming their kind when they share one", () => {
+      const unknown = (count: number) =>
+        Array.from(
+          { length: count },
+          (_, index) => `<Run id="r${index}" command="ls" comand="pwd" />`,
+        )
+      const many = warnings(unknown(MAX_WARNINGS + 50).join("\n\n"))
+      expect(many.slice(0, MAX_WARNINGS).map(([code, line]) => [code, line])).toEqual(
+        Array.from({ length: MAX_WARNINGS }, (_, index) => ["unknownProp", 1 + 2 * index]),
+      )
+      expect(many.slice(MAX_WARNINGS)).toEqual([
+        [
+          "unknownProp",
+          1 + 2 * MAX_WARNINGS,
+          "And 50 more props a block doesn't take from here on, not listed one by one.",
+        ],
+      ])
+      expect(warnings(unknown(MAX_WARNINGS).join("\n\n"))).toHaveLength(MAX_WARNINGS)
+      const mixed = [
+        ...unknown(MAX_WARNINGS),
+        '<Run id="z" command="ls" awsAuthId="aws" />',
+        '<CloudLogin id="aws" />',
+        '<Run id="y" command="ls" comand="pwd" />',
+      ].join("\n\n")
+      expect(warnings(mixed).slice(MAX_WARNINGS)).toEqual([
+        [
+          "deprecatedProp",
+          1 + 2 * MAX_WARNINGS,
+          "And 2 more warnings from here on, not listed one by one.",
+        ],
+      ])
+      // A runbook it refuses lists them the same way, beside its errors.
+      const refused = parse([...unknown(MAX_WARNINGS + 50), '<Runn id="x" />'].join("\n\n"))
+      const refusedWarnings = refused._tag === "Invalid" ? refused.warnings : []
+      expect(refused._tag).toBe("Invalid")
+      expect(refusedWarnings).toHaveLength(MAX_WARNINGS + 1)
+      expect(brief(refusedWarnings).slice(MAX_WARNINGS)).toEqual(many.slice(MAX_WARNINGS))
+    })
+
+    // The tests above count from it, so its value is pinned here.
+    it("lists at most 100 warnings and the one that counts the rest", () => {
+      expect(MAX_WARNINGS).toBe(100)
     })
 
     it("ignores a shared prop the block's class does not take", () => {

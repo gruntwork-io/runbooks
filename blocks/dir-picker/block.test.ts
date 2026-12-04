@@ -13,6 +13,7 @@ import type {
   SessionId,
   ShownView,
 } from "@runbooks/core/protocol"
+import { RELATIVE_NO_UP_PATTERN } from "@runbooks/core/relative-path"
 import { FileSystem } from "@runbooks/core/services/FileSystem"
 import { testCredentialProviders } from "@runbooks/core/test-utils/TestCredentialProviders"
 import { testFileSystem } from "@runbooks/core/test-utils/TestFileSystem"
@@ -314,6 +315,10 @@ describe("DirPicker", () => {
         expect(results).toEqual([
           ...[...refused, ...upOnWindows].map((path) => [path, message, "NeedsInput"] as const),
           ...taken.map((path) => [path, null, "Idle"] as const),
+        ])
+        // The window is shown the pattern as written, `/` and all.
+        expect((yield* s.fields("target")).map((field) => field.validations)).toEqual([
+          [{ kind: "regex", pattern: RELATIVE_NO_UP_PATTERN, message }],
         ])
         // A refused path is never PATH, even on a Submit; one taken is, as written.
         yield* s.set("target", "../x")

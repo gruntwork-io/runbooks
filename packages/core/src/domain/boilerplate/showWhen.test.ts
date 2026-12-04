@@ -1,12 +1,23 @@
 import { describe, it, expect } from "bun:test"
-import {
-  emptyValue,
-  hiddenVariables,
-  parseShowWhen,
-  showWhenProblems,
-  withHiddenDefaults,
-  type ShowWhenVariable,
-} from "./showWhen.ts"
+import type { Field } from "@runbooks/blocks-core/form"
+import { parseShowWhen, showsOf, showWhenProblems, type ShowWhenVariable } from "./showWhen.ts"
+
+/** A variable as the engine's form gives it to `showsOf`, with its default. */
+type Variable = ShowWhenVariable & { readonly default?: unknown }
+
+/**
+ * The variables `showsOf` hides, a condition seeing a shown variable's
+ * value in `values`, and a hidden one's default, as the engine's form does.
+ */
+const hiddenVariables = (
+  variables: ReadonlyArray<Variable>,
+  values: Readonly<Record<string, unknown>>,
+): Set<string> => {
+  const isShown = showsOf(variables, (variable, shown) =>
+    shown ? values[variable.name] : variable.default,
+  )
+  return new Set(variables.filter((variable) => !isShown(variable)).map(({ name }) => name))
+}
 
 describe("parseShowWhen", () => {
   it("reads a value, or a list of values, for each variable, as strings", () => {
@@ -33,18 +44,9 @@ describe("parseShowWhen", () => {
   })
 })
 
-describe("hiddenVariables", () => {
-  const layout: ShowWhenVariable = {
-    name: "Layout",
-    type: "enum",
-    options: ["single", "caf"],
-    default: "single",
-  }
-  const identity: ShowWhenVariable = {
-    name: "Identity",
-    type: "string",
-    showWhen: { Layout: ["caf"] },
-  }
+describe("showsOf", () => {
+  const layout: Variable = { name: "Layout", default: "single" }
+  const identity: Variable = { name: "Identity", showWhen: { Layout: ["caf"] } }
 
   it("hides a field until its condition holds", () => {
     expect([...hiddenVariables([layout, identity], { Layout: "single" })]).toEqual(["Identity"])
@@ -57,7 +59,7 @@ describe("hiddenVariables", () => {
   })
 
   it("shows a field only while every condition holds", () => {
-    const enabled: ShowWhenVariable = { name: "Enabled", type: "bool" }
+    const enabled: Variable = { name: "Enabled" }
     const both = { ...identity, showWhen: { Layout: ["caf"], Enabled: ["true"] } }
     const variables = [layout, enabled, both]
     expect(hiddenVariables(variables, { Layout: "caf", Enabled: true }).size).toBe(0)
@@ -68,19 +70,14 @@ describe("hiddenVariables", () => {
   })
 
   it("matches a multi-select when any of its values does", () => {
-    const regions: ShowWhenVariable = { name: "Regions", type: "list", options: ["eu", "us"] }
+    const regions: Variable = { name: "Regions" }
     const euOnly = { ...identity, showWhen: { Regions: ["eu"] } }
     expect(hiddenVariables([regions, euOnly], { Regions: ["us", "eu"] }).size).toBe(0)
     expect(hiddenVariables([regions, euOnly], { Regions: ["us"] }).has("Identity")).toBe(true)
   })
 
   it("sees a hidden field's default, not its value, in a condition on it", () => {
-    const sku: ShowWhenVariable = {
-      name: "Firewall",
-      type: "bool",
-      default: false,
-      showWhen: { Layout: ["caf"] },
-    }
+    const sku: Variable = { name: "Firewall", default: false, showWhen: { Layout: ["caf"] } }
     const tier = { ...identity, name: "Tier", showWhen: { Firewall: ["true"] } }
     const hidden = hiddenVariables([layout, sku, tier], { Layout: "single", Firewall: true })
     expect([...hidden].sort()).toEqual(["Firewall", "Tier"])
@@ -90,49 +87,38 @@ describe("hiddenVariables", () => {
     const unknown = { ...identity, showWhen: { Missing: ["x"] } }
     expect(hiddenVariables([unknown], {}).size).toBe(0)
 
-    const a: ShowWhenVariable = { name: "A", type: "string", showWhen: { B: ["x"] } }
-    const b: ShowWhenVariable = { name: "B", type: "string", showWhen: { A: ["x"] } }
+    const a: Variable = { name: "A", showWhen: { B: ["x"] } }
+    const b: Variable = { name: "B", showWhen: { A: ["x"] } }
     expect(hiddenVariables([a, b], { A: "x", B: "x" }).size).toBe(0)
   })
 })
 
-describe("withHiddenDefaults", () => {
-  it("replaces each hidden field's value with its default, or an empty value", () => {
-    const variables: ShowWhenVariable[] = [
-      { name: "Shown", type: "string" },
-      { name: "Sku", type: "enum", options: ["a", "b"], default: "a" },
-      { name: "Id", type: "string" },
-    ]
-    expect(
-      withHiddenDefaults(variables, { Shown: "x", Sku: "b", Id: "y" }, new Set(["Sku", "Id"])),
-    ).toEqual({ Shown: "x", Sku: "a", Id: "" })
-  })
-})
-
-describe("emptyValue", () => {
-  it("is empty for the variable's type", () => {
-    expect(emptyValue({ name: "s", type: "string" })).toBe("")
-    expect(emptyValue({ name: "e", type: "enum" })).toBe("")
-    expect(emptyValue({ name: "b", type: "bool" })).toBe(false)
-    expect(emptyValue({ name: "i", type: "int" })).toBe(0)
-    expect(emptyValue({ name: "l", type: "list" })).toEqual([])
-    expect(emptyValue({ name: "m", type: "map" })).toEqual({})
-    expect(emptyValue({ name: "t", type: "list", schema: { "0": "string", "1": "bool" } })).toEqual(
-      ["", false],
-    )
-  })
-})
-
 describe("showWhenProblems", () => {
-  const layout: ShowWhenVariable = { name: "Layout", type: "enum", options: ["single", "caf"] }
+  /** A text field named `name`, `showWhen` its conditions. */
+  const text = (name: string, showWhen?: Record<string, string[]>): Field => ({
+    name,
+    type: "string",
+    description: "",
+    required: false,
+    validations: [],
+    sensitive: false,
+    locked: false,
+    hidden: false,
+    ...(showWhen && { showWhen }),
+  })
+  const layout: Field = {
+    ...text("Layout"),
+    type: "enum",
+    options: { _tag: "Listed", values: ["single", "caf"] },
+  }
 
   it("finds nothing wrong with valid conditions", () => {
-    const identity = { name: "Identity", type: "string", showWhen: { Layout: ["caf"] } }
+    const identity = text("Identity", { Layout: ["caf"] })
     expect(showWhenProblems([layout, identity])).toEqual([])
   })
 
   it("reports a condition on a variable the form doesn't have", () => {
-    const identity = { name: "Identity", type: "string", showWhen: { Layuot: ["caf"] } }
+    const identity = text("Identity", { Layuot: ["caf"] })
     expect(showWhenProblems([layout, identity])).toEqual([
       {
         variable: "Identity",
@@ -143,7 +129,7 @@ describe("showWhenProblems", () => {
   })
 
   it("reports a value that isn't one of the variable's options", () => {
-    const identity = { name: "Identity", type: "string", showWhen: { Layout: ["caf", "CAF"] } }
+    const identity = text("Identity", { Layout: ["caf", "CAF"] })
     expect(showWhenProblems([layout, identity])).toEqual([
       {
         variable: "Identity",
@@ -154,9 +140,26 @@ describe("showWhenProblems", () => {
     ])
   })
 
+  it("checks a value against a multi-select list's options, but not against options from an output", () => {
+    const regions: Field = {
+      ...text("Regions"),
+      type: "list",
+      items: { _tag: "Choices", options: { _tag: "Listed", values: ["eu", "us"] } },
+    }
+    const zones: Field = {
+      ...text("Zones"),
+      type: "enum",
+      options: { _tag: "FromOutput", block: "zones", output: "names" },
+    }
+    const shown = text("Shown", { Regions: ["ap"], Zones: ["a"] })
+    expect(showWhenProblems([regions, zones, shown]).map(({ message }) => message)).toEqual([
+      'the `x-show-when` of the field "Shown" gives "Regions" the value "ap", which is not one of its options (eu, us)',
+    ])
+  })
+
   it("reports conditions that depend on each other in a cycle", () => {
-    const a: ShowWhenVariable = { name: "A", type: "string", showWhen: { B: ["x"] } }
-    const b: ShowWhenVariable = { name: "B", type: "string", showWhen: { A: ["x"] } }
+    const a = text("A", { B: ["x"] })
+    const b = text("B", { A: ["x"] })
     expect(showWhenProblems([a, b])).toEqual([
       {
         variable: "A",

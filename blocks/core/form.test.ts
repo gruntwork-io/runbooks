@@ -1,6 +1,16 @@
-import { describe, expect, it } from "bun:test"
-import { Cause, Exit, Schema } from "effect"
-import { Field, FieldValue, isTemplateTrue, MAX_VALUE_DEPTH } from "./form.ts"
+import { describe, expect, expectTypeOf, it } from "bun:test"
+import { Cause, Exit, Option, Schema } from "effect"
+import {
+  Field,
+  FieldType,
+  FieldValue,
+  isTemplateTrue,
+  LengthRule,
+  MAX_VALUE_DEPTH,
+  PatternText,
+  regexRule,
+  Validation,
+} from "./form.ts"
 
 /** `leaf` inside `depth` lists, or maps when `inMaps`. */
 function nested(depth: number, leaf: FieldValue = "x", inMaps = false): FieldValue {
@@ -52,29 +62,160 @@ describe("FieldValue", () => {
   })
 })
 
-describe("Field's multiline", () => {
-  const description = {
-    name: "PRDescription",
-    type: "string",
-    description: "The pull request's description.",
-    required: false,
-    validations: [],
-    sensitive: false,
-    locked: false,
-    hidden: false,
-  }
+/** What every field has, as a block's code writes it. */
+const COMMON = {
+  name: "PRDescription",
+  description: "The pull request's description.",
+  required: false,
+  validations: [],
+  sensitive: false,
+  locked: false,
+  hidden: false,
+} as const
 
-  it("is true, or absent for one line", () => {
-    expect(Schema.decodeUnknownSync(Field)({ ...description, multiline: true }).multiline).toBe(
-      true,
+/** A strict decode, refusing a key the field's type does not have, as a client's decode of a view may. */
+const strict = (schema: Schema.Codec<unknown, unknown>, value: unknown) =>
+  refusal(Schema.decodeUnknownExit(schema)(value, { onExcessProperty: "error" }))
+
+describe("Field", () => {
+  it("has a member for each type, and each type carries only what it uses", () => {
+    expectTypeOf<Field["type"]>().toEqualTypeOf<FieldType>()
+    expect(strict(Field, { ...COMMON, type: "string", multiline: true })).toBe("decoded")
+    expect(
+      strict(Field, {
+        ...COMMON,
+        type: "enum",
+        options: { _tag: "Listed", values: ["a"] },
+        multiline: true,
+      }),
+    ).toContain('at ["multiline"]')
+    expect(
+      strict(Field, { ...COMMON, type: "int", options: { _tag: "Listed", values: ["a"] } }),
+    ).not.toBe("decoded")
+    expect(strict(Field, { ...COMMON, type: "list", schema: { "0": "string" } })).not.toBe(
+      "decoded",
     )
-    expect(Schema.decodeUnknownSync(Field)(description)).not.toHaveProperty("multiline")
+    expect(
+      strict(Field, { ...COMMON, type: "map", items: { _tag: "Tuple", schema: { a: "int" } } }),
+    ).not.toBe("decoded")
+    const field: Field = {
+      ...COMMON,
+      type: "enum",
+      options: { _tag: "Listed", values: ["a"] },
+      // @ts-expect-error: only a string is multiline.
+      multiline: true,
+    }
+    expect(field.type).toBe("enum")
   })
 
-  it("is nothing else: false is the same as absent, so it is never written", () => {
+  it("takes multiline as true, or absent for one line: false is the same as absent, so it is never written", () => {
+    const decoded = Schema.decodeUnknownSync(Field)({ ...COMMON, type: "string", multiline: true })
+    expect(decoded.type === "string" && decoded.multiline).toBe(true)
+    expect(Schema.decodeUnknownSync(Field)({ ...COMMON, type: "string" })).not.toHaveProperty(
+      "multiline",
+    )
+    expect(strict(Field, { ...COMMON, type: "string", multiline: false })).not.toBe("decoded")
+  })
+
+  it("gives an enum options, written out with at least one, or from an output", () => {
+    expect(strict(Field, { ...COMMON, type: "enum" })).toContain('at ["options"]')
     expect(
-      Exit.isFailure(Schema.decodeUnknownExit(Field)({ ...description, multiline: false })),
-    ).toBe(true)
+      strict(Field, { ...COMMON, type: "enum", options: { _tag: "Listed", values: [] } }),
+    ).not.toBe("decoded")
+    expect(
+      strict(Field, {
+        ...COMMON,
+        type: "enum",
+        options: { _tag: "FromOutput", block: "regions", output: "names" },
+      }),
+    ).toBe("decoded")
+    expect(
+      strict(Field, {
+        ...COMMON,
+        type: "enum",
+        options: { _tag: "Listed", values: ["a"], labels: { a: "A" } },
+      }),
+    ).toBe("decoded")
+  })
+
+  it("gives a list's items one shape: options to choose from, or a tuple's elements, not both", () => {
+    const choices = { _tag: "Choices", options: { _tag: "Listed", values: ["a"] } }
+    const tuple = { _tag: "Tuple", schema: { "0": "string", "1": "int" } }
+    expect(strict(Field, { ...COMMON, type: "list", items: choices })).toBe("decoded")
+    expect(strict(Field, { ...COMMON, type: "list", items: tuple })).toBe("decoded")
+    expect(strict(Field, { ...COMMON, type: "list" })).toBe("decoded")
+    // Each tag refuses the other's key: options with a schema, and a tuple with options.
+    const both = [
+      { ...choices, schema: tuple.schema },
+      { ...tuple, options: choices.options },
+    ]
+    expect(both.map((items) => strict(Field, { ...COMMON, type: "list", items }))).toEqual([
+      expect.stringContaining("schema"),
+      expect.stringContaining("options"),
+    ])
+  })
+})
+
+describe("Validation", () => {
+  it("gives a length rule both its bounds, the least at most the greatest", () => {
+    expect(strict(Validation, { kind: "length", min: 1, max: 20 })).toBe("decoded")
+    expect(strict(Validation, { kind: "length", min: 1 })).not.toBe("decoded")
+    expect(strict(Validation, { kind: "length", min: 1, max: Number.POSITIVE_INFINITY })).not.toBe(
+      "decoded",
+    )
+    expect(strict(Validation, { kind: "length", min: 10, max: 5 })).toContain(
+      "its least length, 10, is above its greatest, 5",
+    )
+    expect(Option.isNone(LengthRule.makeOption({ kind: "length", min: 10, max: 5 }))).toBe(true)
+    expectTypeOf<{ readonly kind: "length"; readonly min: number }>().not.toExtend<Validation>()
+    // Only its schema makes one, so its bounds have been checked.
+    expectTypeOf<{
+      readonly kind: "length"
+      readonly min: number
+      readonly max: number
+    }>().not.toExtend<Validation>()
+  })
+
+  it("gives a regex rule its pattern as written and that pattern compiled with no flags, and takes no arguments for any other kind", () => {
+    const rule = Option.getOrThrow(regexRule("^[a-z]+/[a-z]+$", "Two words."))
+    expect([rule.kind, rule.pattern, rule.regexp.source, rule.regexp.flags, rule.message]).toEqual([
+      "regex",
+      "^[a-z]+/[a-z]+$",
+      String.raw`^[a-z]+\/[a-z]+$`,
+      "",
+      "Two words.",
+    ])
+    expect(Option.isNone(regexRule("[0-9"))).toBe(true)
+    const written = { kind: "regex", pattern: "^[a-z]+$" }
+    expect(strict(Validation, { ...written, regexp: /^[a-z]+$/ })).toBe("decoded")
+    expect(strict(Validation, written)).not.toBe("decoded")
+    // The text shown is the pattern matched.
+    expect(strict(Validation, { ...written, regexp: /^[0-9]+$/ })).not.toBe("decoded")
+    expect(strict(Validation, { ...written, regexp: /^[a-z]+$/i })).not.toBe("decoded")
+    expect(strict(Validation, { kind: "regex" })).not.toBe("decoded")
+    // Only its schema makes one, so its RegExp is its pattern's.
+    expectTypeOf<{
+      readonly kind: "regex"
+      readonly pattern: string
+      readonly regexp: RegExp
+    }>().not.toExtend<Validation>()
+    expect(strict(Validation, { kind: "email", message: "Not an email." })).toBe("decoded")
+    expect(strict(Validation, { kind: "email", regexp: /x/ })).not.toBe("decoded")
+    expect(strict(Validation, { kind: "email", pattern: /x/ })).not.toBe("decoded")
+    expect(strict(Validation, { kind: "custom", args: [1] })).not.toBe("decoded")
+  })
+})
+
+describe("PatternText", () => {
+  // A block may build a pattern from its props: the refusal keeps the
+  // start of a long one, and shows a control character escaped.
+  it("refuses a pattern that doesn't compile, quoting the start of it as written, escaped", () => {
+    const long = "(" + "a".repeat(10_000)
+    const refused = (text: string) => refusal(Schema.decodeUnknownExit(PatternText)(text))
+    expect(refused("[0-9")).toContain(`the pattern "[0-9" isn't a valid regular expression`)
+    expect(refused(long)).toContain(`the pattern "${long.slice(0, 60)}" isn't`)
+    expect(refused("(\u001b[31m\n")).toContain(`the pattern "(\\u001b[31m\\n" isn't`)
+    expect(refused("^[a-z]+/[a-z]+$")).toBe("decoded")
   })
 })
 

@@ -38,7 +38,7 @@ import {
   type TaskValues,
   writtenTrue,
 } from "./contract.ts"
-import { type FieldValue, FormSpec } from "./form.ts"
+import { type Field, type FieldValue, FormSpec } from "./form.ts"
 import { BlockStatus } from "./status.ts"
 
 const NoProps = Schema.Struct({})
@@ -726,20 +726,20 @@ describe("closed sets", () => {
 
 describe("FormSpec", () => {
   it("decodes a field and rejects an unknown type", () => {
-    const field = {
+    const field: Field = {
       name: "Region",
       type: "enum",
       description: "Where to deploy",
       default: "us-east-1",
       required: true,
-      options: ["us-east-1", "eu-west-1"],
+      options: { _tag: "Listed", values: ["us-east-1", "eu-west-1"] },
       validations: [{ kind: "required" }],
       sensitive: false,
       locked: false,
       hidden: false,
     }
     const spec = Schema.decodeUnknownSync(FormSpec)({ fields: [field], sections: [] })
-    expect(spec.fields[0]?.options).toEqual(["us-east-1", "eu-west-1"])
+    expect(spec.fields[0]).toEqual(field)
     expect(() =>
       Schema.decodeUnknownSync(FormSpec)({ fields: [{ ...field, type: "date" }], sections: [] }),
     ).toThrow()

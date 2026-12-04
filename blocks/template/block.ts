@@ -45,6 +45,7 @@ import { boilerplateOptionsConfig } from "@runbooks/core/domain/boilerplate/boil
 import { dependencyFolders } from "@runbooks/core/domain/boilerplate/dependencies"
 import {
   boilerplateFileIn,
+  ignoredInFile,
   joinedPath,
   readBoilerplateFile,
 } from "@runbooks/core/domain/boilerplate/formSpec"
@@ -148,7 +149,7 @@ function templateForm(p: TemplateProps, files: RunbookTexts): Effect.Effect<Form
             new PropError({ prop: "path", message, at: { file: found.file, line, column } }),
         ),
       )
-    : Effect.succeed(read.success)
+    : Effect.succeed(read.success.spec)
 }
 
 const failed = (message: string) => new TaskFailed({ message })
@@ -313,6 +314,8 @@ export const template = defineTask({
   references: { repository: "repository" },
   runbookFiles: (p) => [p.path],
   runbookFilesFrom: (p, texts) => dependencyFolders(p.path, texts),
+  // A file at `path` is an error at session open (`templateForm`), so its settings are none.
+  ignoredSettings: (p, texts) => (texts.has(p.path) ? [] : ignoredInFile(texts, p.path, "path")),
   // Today's app said "Template directory not found".
   runbookFileNoun: "template directory",
   provides: ["run", "values"],
