@@ -40,6 +40,17 @@ export interface SessionRow {
   readonly launchedFrom: Option.Option<string>
 }
 
+/**
+ * A runbook the person chose to trust until it changes, as the store saved
+ * it: by its path, the hashes of its content as the store wrote them
+ * (`hashes`), and when the person chose (`at`).
+ */
+export interface RememberedTrustRow {
+  readonly runbook: string
+  readonly hashes: string
+  readonly at: number
+}
+
 /** A block's latest event of one kind. Saving another of the same block and kind replaces it. */
 export interface EventRow {
   readonly session: string
@@ -114,6 +125,25 @@ export interface SessionDatabaseShape {
   }) => Effect.Effect<ReadonlyArray<string>, SessionDatabaseError>
   /** Deletes the session and its events. Deleting one that does not exist does nothing. */
   readonly deleteSession: (id: string) => Effect.Effect<void, SessionDatabaseError>
+  /** The runbook's remembered trust. None when the person chose none, or forgot it. */
+  readonly rememberedTrust: (
+    runbook: string,
+  ) => Effect.Effect<Option.Option<RememberedTrustRow>, SessionDatabaseError>
+  /**
+   * Saves `row` in place of its runbook's, then deletes every runbook's but
+   * the `keep` chosen last, the later saved of two chosen at once. One step:
+   * a failure saves and deletes nothing.
+   */
+  readonly putRememberedTrust: (
+    row: RememberedTrustRow,
+    keep: number,
+  ) => Effect.Effect<void, SessionDatabaseError>
+  /**
+   * Deletes the runbook's remembered trust and the trust each of its
+   * sessions holds (`SessionRow.trusted`). One step: a failure changes
+   * neither. Forgetting what is not there does nothing.
+   */
+  readonly forgetTrust: (runbook: string) => Effect.Effect<void, SessionDatabaseError>
 }
 
 export class SessionDatabase extends Context.Service<SessionDatabase, SessionDatabaseShape>()(

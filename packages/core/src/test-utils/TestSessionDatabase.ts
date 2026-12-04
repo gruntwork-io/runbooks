@@ -9,6 +9,7 @@ import { SessionDatabaseError } from "../errors/index.ts"
 import {
   type EventRow,
   MAX_SESSION_EVENTS,
+  type RememberedTrustRow,
   SessionDatabase,
   type SessionDatabaseShape,
   type SessionRow,
@@ -20,6 +21,10 @@ export interface MemorySessionDatabase {
   readonly sessions: () => ReadonlyArray<SessionRow>
   /** Every session's events, in the order first saved. */
   readonly events: () => ReadonlyArray<EventRow>
+  /** Every runbook's remembered trust, in the order saved. */
+  readonly rememberedTrust: () => ReadonlyArray<RememberedTrustRow>
+  /** Saves a runbook's remembered trust as another version, or another program, would have. */
+  readonly putRememberedTrust: (row: RememberedTrustRow) => void
   /** Saves an event as another version of the app would have. False when its session does not exist. */
   readonly put: (row: EventRow) => boolean
   /** The calls that fail from now on, as a disk error would. */
@@ -75,6 +80,12 @@ export function memorySessionDatabase(): MemorySessionDatabase {
   // A Map keeps each key in the place it was first set, as SQLite keeps a replaced row's rowid.
   const sessions = new Map<string, SessionRow>()
   const events = new Map<string, EventRow>()
+  // Deleted and set again on each save, so the order is the order saved, as SQLite's rowid.
+  const remembered = new Map<string, RememberedTrustRow>()
+  const remember = (row: RememberedTrustRow) => {
+    remembered.delete(row.runbook)
+    remembered.set(row.runbook, row)
+  }
   const failing = new Set<keyof SessionDatabaseShape>()
   const holding = new Map<keyof SessionDatabaseShape, Hold>()
   const sessionRefusals: Array<Refusal<SessionRow>> = []
@@ -219,12 +230,33 @@ export function memorySessionDatabase(): MemorySessionDatabase {
         sessions.delete(id)
         for (const [key, row] of events) if (row.session === id) events.delete(key)
       }),
+    rememberedTrust: (runbook) =>
+      call("rememberedTrust", () => Option.fromUndefinedOr(remembered.get(runbook))),
+    putRememberedTrust: (row, keep) =>
+      call("putRememberedTrust", () => {
+        remember(row)
+        const kept = Array.from(remembered.values())
+          .map((saved, place) => ({ saved, place }))
+          .sort((a, b) => b.saved.at - a.saved.at || b.place - a.place)
+          .slice(0, keep)
+          .map(({ saved }) => saved.runbook)
+        for (const runbook of remembered.keys())
+          if (!kept.includes(runbook)) remembered.delete(runbook)
+      }),
+    forgetTrust: (runbook) =>
+      call("forgetTrust", () => {
+        remembered.delete(runbook)
+        for (const [id, row] of sessions)
+          if (row.runbook === runbook) sessions.set(id, { ...row, trusted: Option.none() })
+      }),
   }
 
   return {
     layer: Layer.succeed(SessionDatabase, SessionDatabase.of(shape)),
     sessions: () => Array.from(sessions.values()),
     events: () => Array.from(events.values()),
+    rememberedTrust: () => Array.from(remembered.values()),
+    putRememberedTrust: remember,
     put,
     failing,
     holding,
