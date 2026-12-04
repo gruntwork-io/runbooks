@@ -487,7 +487,7 @@ Command and Check blocks can run at the same time. A block's Run button is disab
 <Command id="migrate" envFrom="login" dependsOn="deploy" exclusive path="scripts/migrate.sh" />
 ```
 
-A block that is waiting names the blocks it is waiting for, and for an `exclusive` block, which of the two runs alone. Click a name to scroll to that block. A block that is running has a **Cancel** button beside its name, such as **Cancel build**, which stops it as that block's own **Stop** does.
+A block that is waiting says so above its buttons, and names the blocks it is waiting for, and for an `exclusive` block, which of the two runs alone. A block waiting for a form's values names the form's empty fields, such as **Waiting for input values: Project Name in project**, and says to fill them in. Click a name to scroll to that block. A block that is running has a **Cancel** button beside its name, such as **Cancel build**, which stops it as that block's own **Stop** does.
 
 Stopping a block that is running again after a success leaves it cancelled, not done: Runbooks can't tell what the stopped run changed. It keeps the outputs its earlier run gave, so a block that only reads them can run with them, and it says so: "Cancelled. Blocks that read this one still use its earlier outputs, and the cancelled run may have changed things." A block that names it in `dependsOn` or `envFrom` waits for a run that succeeds. A block stopped on its first run, or after a run that failed, says "Cancelled", has no outputs, and the blocks that wait for it wait for another run.
 

@@ -137,6 +137,7 @@ import {
   type BlockView,
   type DocumentBlock,
   type ExistingFolder,
+  fieldLabel,
   type Instruction,
   type NextRun,
   type OutputView,
@@ -528,6 +529,7 @@ export function BlockFrame({
               {status === undefined || instructed || nested || drawsState ? null : (
                 <Status
                   status={status}
+                  blockersAtActions={block.class === "task"}
                   onPage={onPage}
                   running={runWords(view).running}
                   message={messageOf(block, status, runbook, session)}
@@ -743,6 +745,7 @@ function messageOf(
  */
 function Status({
   status,
+  blockersAtActions,
   onPage,
   running,
   message,
@@ -750,6 +753,8 @@ function Status({
   kept,
 }: {
   readonly status: BlockStatus
+  /** A task says what it waits for at its buttons, as today's do (`TaskView`), not here. */
+  readonly blockersAtActions: boolean
   readonly onPage: ReadonlySet<string>
   /** What it says while the block runs (`runWords`). */
   readonly running: string
@@ -767,7 +772,7 @@ function Status({
     case "NeedsInput":
       return null
     case "Blocked":
-      return <Blockers by={status.by} onPage={onPage} cancel={cancel} />
+      return blockersAtActions ? null : <Blockers by={status.by} onPage={onPage} cancel={cancel} />
     case "Running":
       return <p className="block-status">{message ?? `${running}...`}</p>
     case "Done":
@@ -906,6 +911,9 @@ type Cancel = (block: BlockView["block"]) => void
  * link to it. With `cancel`, a block it waits for whose view offers a
  * cancel (`BlockView.actions`), as a running one does, has a button that
  * cancels it, as today's "Stop" beside "Waiting for a running block" did.
+ * The values it waits for come first, as today's "Waiting for input
+ * values": each form's empty fields by their labels, as the form says
+ * them (`ValuesWaited`), then a line that says to fill them in.
  */
 function Blockers({
   by,
@@ -918,6 +926,7 @@ function Blockers({
 }) {
   let untrusted = false
   const waiting: Waiting[] = []
+  const values: Waiting[] = []
   for (const blocker of by)
     switch (blocker._tag) {
       case "Untrusted":
@@ -925,17 +934,23 @@ function Blockers({
         break
       case "WaitingFor": {
         const { block, capability } = blocker
-        waiting.push({ key: `${block} ${capability}`, block, reason: need(capability) })
+        if (capability === "values")
+          values.push({
+            key: `${block} ${capability}`,
+            block,
+            reason: <ValuesWaited block={block} onPage={onPage} />,
+          })
+        else waiting.push({ key: `${block} ${capability}`, block, reason: need(capability) })
         break
       }
       case "EmptyInput": {
         const { block, input } = blocker
-        waiting.push({
+        values.push({
           key: `${block} input ${input}`,
           block,
           reason: (
             <>
-              to have a value for <code>{input}</code>
+              <code>{input}</code> in <BlockLink block={block} onPage={onPage} />
             </>
           ),
         })
@@ -960,6 +975,17 @@ function Blockers({
       <AlertTriangle aria-hidden="true" />
       <div>
         {untrusted ? <p>Waiting for you to trust this runbook.</p> : null}
+        {values.length === 0 ? null : (
+          <>
+            <p>Waiting for input values:</p>
+            <ul>
+              {values.map(({ key, reason }) => (
+                <li key={key}>{reason}</li>
+              ))}
+            </ul>
+            <p className="block-blockers-hint">Fill them in to run this block.</p>
+          </>
+        )}
         {waiting.length === 0 ? null : (
           <>
             <p>Waiting for:</p>
@@ -975,6 +1001,37 @@ function Blockers({
         )}
       </div>
     </div>
+  )
+}
+
+/**
+ * The fields a blocked block waits for in the form `block`, by their
+ * labels, as the form says it needs them (its `NeedsInput` status), then
+ * the form, linked. A form that says none, or isn't followed, is named
+ * alone.
+ */
+function ValuesWaited({
+  block,
+  onPage,
+}: {
+  readonly block: BlockView["block"]
+  readonly onPage: ReadonlySet<string>
+}) {
+  const status = useBlockView(block)?.status
+  const fields = status?._tag === "NeedsInput" ? status.fields : []
+  const link = <BlockLink block={block} onPage={onPage} />
+  if (fields.length === 0) return link
+  return (
+    <>
+      {fields.map((field, index) => (
+        <Fragment key={field}>
+          {index === 0 ? null : ", "}
+          <code>{fieldLabel(field)}</code>
+        </Fragment>
+      ))}
+      {" in "}
+      {link}
+    </>
   )
 }
 
@@ -1130,6 +1187,11 @@ function Body({
           {nextRun}
           <TaskView
             view={view}
+            blockers={
+              view?.status?._tag === "Blocked" ? (
+                <Blockers by={view.status.by} onPage={onPage} cancel={cancel} />
+              ) : null
+            }
             row={
               view?.fields === undefined
                 ? { _tag: "script", runsProcess: block.effects.includes("process") }
@@ -1353,6 +1415,7 @@ interface ButtonLook {
  */
 function TaskView({
   view,
+  blockers,
   row,
   idAsWritten,
   act,
@@ -1361,6 +1424,8 @@ function TaskView({
   runbook,
 }: {
   readonly view: BlockView | undefined
+  /** What it waits for, drawn above its buttons, as today's (`Blockers`). */
+  readonly blockers: ReactNode
   /** Which of today's action rows it draws (`ActionRow`). */
   readonly row: ActionRow
   /** Its block's id as the author wrote it, which its maximized log's title names. */
@@ -1376,6 +1441,7 @@ function TaskView({
   return (
     <>
       {/* Until the engine says which it takes, none. */}
+      {blockers}
       {view === undefined ? null : view.existingFolder === undefined ? (
         <Actions buttons={buttonsFor(view.actions, row, { ...LABELS.task, run })} act={act} />
       ) : (

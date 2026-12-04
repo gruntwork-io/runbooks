@@ -529,6 +529,10 @@
   .block .block-blockers ul {
     @apply m-0 list-none p-0;
   }
+  /* Today's hint under "Waiting for input values" (UnmetDependenciesWarning.tsx). */
+  .block .block-blockers p.block-blockers-hint {
+    @apply text-xs font-normal;
+  }
   .block-link {
     @apply rounded bg-warning-muted px-1 font-mono text-xs;
   }

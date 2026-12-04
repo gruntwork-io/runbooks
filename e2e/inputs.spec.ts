@@ -77,7 +77,7 @@ test.describe("Inputs in the window", () => {
       "Name is required",
     )
     await expect(config.getByRole("button", { name: "Submit" })).toBeDisabled()
-    await expectWaitingFor(deploy, ["config to have its values"])
+    await expectWaitingFor(deploy, ["Name in config"])
     await expect(deploy.getByRole("button", { name: "Run" })).toBeDisabled()
 
     await config.getByRole("textbox", { name: "Name" }).fill("web")
@@ -140,7 +140,7 @@ test.describe("Inputs in the window", () => {
     await expect(network.getByRole("textbox", { name: "Cidr Block" })).toHaveValue("10.0.0.0/16")
     await expect(network.locator(".form-description")).toHaveText("The VPC's CIDR block")
     await expect(tags.locator(".form-description")).toHaveText("Who owns what this makes")
-    await expectWaitingFor(describe, ["tags to have its values"])
+    await expectWaitingFor(describe, ["Owner in tags"])
 
     await network.getByRole("button", { name: "Submit" }).click()
     await expect(network).toHaveAttribute("data-status", "Done")
@@ -259,7 +259,7 @@ test.describe("Inputs in the window", () => {
     await expect(field("secret_field").getByRole("button")).toHaveCount(0)
 
     await expect(form).toHaveAttribute("data-status", "NeedsInput")
-    await expectWaitingFor(show, ["all_types to have its values"])
+    await expectWaitingFor(show, ["Required String in all_types"])
   })
 
   test("all-types: a changed field's Reset shows beside its label, moves nothing, and puts the default back", async ({
@@ -485,7 +485,7 @@ test.describe("Inputs in the window", () => {
     const org = createRepo.getByRole("textbox", { name: "GitHub Org Name" })
     await expect(org).toHaveValue("")
     await expect(createRepo.getByRole("textbox", { name: "Repo Name" })).toHaveValue("my-next-app")
-    await expectWaitingFor(createRepo, ["repo_inputs to have its values"])
+    await expectWaitingFor(createRepo, ["GitHub Org Name in repo_inputs"])
     await expect(createRepo.getByRole("button", { name: "Run" })).toBeDisabled()
     await org.fill("acme")
     await run(createRepo)

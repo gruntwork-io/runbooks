@@ -967,11 +967,12 @@ describe("a block's frame, as the engine has the block", () => {
       li.querySelector(".block-link")?.textContent,
       li.querySelector("button")?.textContent,
     ])
+    // The values it waits for first, as today's "Waiting for input values".
     expect(waiting).toEqual([
+      ["config", undefined],
       ["producer", "Cancel producer"],
       ["alone", "Cancel alone"],
       ["build", undefined],
-      ["config", undefined],
     ])
     await user.click(screen.getByRole("button", { name: "Cancel producer" }))
     expect(asked).toEqual(["CancelBlock producer"])
@@ -1572,9 +1573,7 @@ describe("a block's frame, as the engine has the block", () => {
     expect(times('<div class="toy">none</div>')).toBe(0)
     expect(times("Waiting for:")).toBe(2)
     expect(
-      times(
-        '<a href="#runbook-block-config" class="block-link">config</a> to have a value for <code>id</code>',
-      ),
+      times('<code>id</code> in <a href="#runbook-block-config" class="block-link">config</a>'),
     ).toBe(2)
     expect(
       times('<a href="#runbook-block-build" class="block-link">build</a> to run successfully'),
