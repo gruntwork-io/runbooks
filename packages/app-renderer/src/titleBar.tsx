@@ -28,10 +28,9 @@ import { Cause, Effect } from "effect"
 import { Copy, FileText, FolderOpen } from "lucide-react"
 import { type ReactNode, useEffect } from "react"
 import {
-  codePointName,
   type DocumentView,
   type EngineClient,
-  markedInvisible,
+  markedOneLine,
   type SessionId,
   type SessionSummary,
 } from "@runbooks/core/protocol"
@@ -79,18 +78,6 @@ export function TitleBar({
  */
 const folderName = (file: string): string | undefined => file.split(/[\\/]/).at(-2) || undefined
 
-/**
- * Text as a tooltip or the window's title says it: each invisible
- * character, line break and tab written as a mark that names it, as the
- * title bar draws it (`ScriptText`), so none can reorder or hide what it
- * shows.
- */
-const tooltipOf = (text: string) =>
-  markedInvisible(text).replace(
-    /[\t\n\r]/gu,
-    (found) => `[${codePointName(found.codePointAt(0) ?? 0)}]`,
-  )
-
 /** The runbook's name as the title bar shows it, and what its tooltip says. */
 interface RunbookName {
   readonly name: string
@@ -110,12 +97,12 @@ function runbookNameOf(title: string | undefined, file: string): RunbookName | u
     return {
       name: title,
       tooltip: [
-        tooltipOf(title),
-        ...(folder === undefined ? [] : [`Folder: ${tooltipOf(folder)}`]),
-        `Path: ${tooltipOf(file)}`,
+        markedOneLine(title),
+        ...(folder === undefined ? [] : [`Folder: ${markedOneLine(folder)}`]),
+        `Path: ${markedOneLine(file)}`,
       ].join("\n"),
     }
-  return folder === undefined ? undefined : { name: folder, tooltip: tooltipOf(folder) }
+  return folder === undefined ? undefined : { name: folder, tooltip: markedOneLine(folder) }
 }
 
 /**
@@ -126,7 +113,7 @@ function runbookNameOf(title: string | undefined, file: string): RunbookName | u
  * runbook, as one at the root with no title, the session's and the app's.
  */
 const windowTitleOf = (session: string, runbook: RunbookName | undefined): string =>
-  [session, ...(runbook === undefined ? [] : [tooltipOf(runbook.name)]), APP_TITLE].join(" - ")
+  [session, ...(runbook === undefined ? [] : [markedOneLine(runbook.name)]), APP_TITLE].join(" - ")
 
 const NOT_COPIED = failureLines(", so the session directory was not copied")
 
