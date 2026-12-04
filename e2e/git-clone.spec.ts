@@ -179,8 +179,9 @@ test.describe("GitClone in the window", () => {
     // A second clone into the same folder: the block asks first, and runs nothing.
     await again.getByRole("button", { name: "Clone", exact: true }).click()
     const question = again.getByRole("region", { name: "A folder already there" })
-    await expect(question.locator("strong")).toHaveText("The folder is already there")
-    await expect(question.locator("code")).toHaveText(folder)
+    await expect(question.locator("strong")).toHaveText("Local path already exists")
+    await expect(question.locator("code")).toHaveText("session/infra")
+    await expect(question.locator("code")).toHaveAttribute("title", folder)
     await expect(question.getByRole("button")).toHaveText([
       "Delete & Clone",
       "Use existing",

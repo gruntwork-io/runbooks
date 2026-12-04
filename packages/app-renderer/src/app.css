@@ -635,12 +635,25 @@
     @apply mb-0;
   }
 
-  /* A run's question about a folder already there (frame.tsx's ExistingFolderQuestion): a warning, as today's GitClone's. */
+  /* A run's question about a folder already there (frame.tsx's ExistingFolderQuestion), as today's
+     GitClone overwrite box: a warning icon, a title, its words in small text, then the answers. */
   .block-existing-folder {
-    @apply mb-3 space-y-2 rounded-md border border-warning/30 bg-warning-muted p-3 text-sm text-warning-foreground;
+    @apply mb-3 flex items-start gap-2 rounded-md border border-warning/30 bg-warning-muted p-3 text-xs text-warning-foreground;
+  }
+  .block-existing-folder > svg {
+    @apply mt-0.5 size-4 shrink-0 text-warning;
+  }
+  .block-existing-folder > div {
+    @apply min-w-0 flex-1 space-y-1;
   }
   .block .block-existing-folder p {
     @apply m-0;
+  }
+  .block-existing-folder strong {
+    @apply text-sm font-medium;
+  }
+  .block-existing-folder .block-actions {
+    @apply mt-2;
   }
   /* A long path with no spaces breaks anywhere rather than widen the block. */
   .block-existing-folder code {

@@ -1294,7 +1294,9 @@ function TaskView({
 /**
  * What the person does with the folder a task's run makes anew, which is
  * already there (`BlockView.existingFolder`), as today's GitClone asks
- * before it clones over a folder: Delete & Clone deletes it and runs, in
+ * before it clones over a folder: a warning icon, "Local path already
+ * exists", and the folder shortened to the session's working folder, the
+ * whole path on hover. Delete & Clone deletes it and runs, in
  * today's destructive red; Use existing runs with the folder as it is; and
  * Cancel withdraws the question, leaving the folder and the block as they
  * were. Each is the engine's, naming the folder: a run with
@@ -1310,7 +1312,7 @@ function TaskView({
  * follows, so from Cancel the destructive one is the furthest back.
  */
 function ExistingFolderQuestion({
-  folder: { path, origin },
+  folder: { path, inWorkingFolder, origin },
   run,
   tell,
 }: {
@@ -1338,53 +1340,56 @@ function ExistingFolderQuestion({
   }
   return (
     <section className="block-existing-folder" aria-label="A folder already there">
-      <p>
-        <strong>The folder is already there</strong>
-      </p>
-      {origin === "agent" ? (
+      <AlertTriangle aria-hidden="true" />
+      <div>
         <p>
-          An AI agent asks to run this block. Delete &amp; {run} or Use existing approves its run,
-          which runs on this machine with your credentials. Cancel denies it.
+          <strong>Local path already exists</strong>
         </p>
-      ) : null}
-      <p>
-        <code>{path}</code> is already there. Delete &amp; {run} deletes it, and any changes made to
-        its files are lost. Use existing keeps it as it is, as the run's result. Cancel leaves the
-        folder and the block as they are.
-      </p>
-      <div className="block-actions">
-        {/* Each answer names the folder it was given for: the engine asks again if that changed. */}
-        <Button
-          type="button"
-          variant="destructive"
-          size="sm"
-          disabled={off}
-          onKeyDown={escape}
-          onClick={() => send({ _tag: "RunBlock", existingFolder: { choice: "delete", path } })}
-        >
-          Delete &amp; {run}
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={off}
-          onKeyDown={escape}
-          onClick={() => send({ _tag: "RunBlock", existingFolder: { choice: "use", path } })}
-        >
-          Use existing
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={off}
-          autoFocus={origin === "person"}
-          onKeyDown={escape}
-          onClick={cancel}
-        >
-          Cancel
-        </Button>
+        {origin === "agent" ? (
+          <p>
+            An AI agent asks to run this block. Delete &amp; {run} or Use existing approves its run,
+            which runs on this machine with your credentials. Cancel denies it.
+          </p>
+        ) : null}
+        <p>
+          The local path (<code title={path}>session/{inWorkingFolder}</code>) is not empty. Delete
+          it and {run.toLowerCase()}? Any changes you've made to files in this directory will be
+          lost. Use existing keeps it as it is.
+        </p>
+        <div className="block-actions">
+          {/* Each answer names the folder it was given for: the engine asks again if that changed. */}
+          <Button
+            type="button"
+            variant="destructive"
+            size="sm"
+            disabled={off}
+            onKeyDown={escape}
+            onClick={() => send({ _tag: "RunBlock", existingFolder: { choice: "delete", path } })}
+          >
+            Delete &amp; {run}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={off}
+            onKeyDown={escape}
+            onClick={() => send({ _tag: "RunBlock", existingFolder: { choice: "use", path } })}
+          >
+            Use existing
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={off}
+            autoFocus={origin === "person"}
+            onKeyDown={escape}
+            onClick={cancel}
+          >
+            Cancel
+          </Button>
+        </div>
       </div>
     </section>
   )
