@@ -1149,7 +1149,9 @@ export const ViewDataView = Schema.Union([
   Schema.TaggedStruct("Unencodable", {}),
   /**
    * Its latest read died or threw, before or after it made its effect: a
-   * fault in the block, of which the engine kept nothing.
+   * fault in the block, of which the engine kept nothing. The session's log
+   * says why, redacted, once for each message, for the block's author: no
+   * client is sent it.
    */
   Schema.TaggedStruct("ReadFailed", {}),
   /** Its latest read took over `LIMITS.viewDataTimeLimitMillis`, and was stopped. */

@@ -130,7 +130,7 @@ import {
   jsonHoldsReference,
 } from "../document/fill.ts"
 import { cutText } from "../cut-text.ts"
-import { noticesWith, shownQuestion } from "./blockWords.ts"
+import { noticesWith, shownQuestion, shownReadFailure } from "./blockWords.ts"
 import { TEMPLATE_EXPR_RE } from "../domain/boilerplate/templateString.ts"
 import { markdownTree } from "../document/markdown.ts"
 import { nearest } from "../document/nearest.ts"
@@ -763,6 +763,8 @@ interface BlockRecord {
   viewData: BlockViewData | undefined
   /** When its latest read of its view data started, in milliseconds: the next starts `LIMITS.viewDataEveryMillis` after. */
   viewDataStarted: number | undefined
+  /** The defect's message its last failed read of its view data logged: the same one is logged once. */
+  viewDataFailureLogged: string | undefined
   /** What it shows, as last logged. */
   shownLogged: ShownView | undefined
   /** Its next run as last drafted: its version, and what it was drafted from. */
@@ -846,6 +848,7 @@ const reloadedRecord = (before: Before, fresh: Form | undefined): BlockRecord =>
                 : undefined,
           },
     viewDataStarted: had?.viewDataStarted,
+    viewDataFailureLogged: had?.viewDataFailureLogged,
     shownLogged: undefined,
     nextRun: undefined,
     nextRunScripts: undefined,
@@ -4178,11 +4181,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         const startedAt = yield* Clock.currentTimeMillis
         const starting = records.get(index)
         if (starting !== undefined) starting.viewDataStarted = startedAt
-        const view = yield* boundedRead(
+        const { view, failure } = yield* boundedRead(
           runner.readViewData(node.block, node.props, asked.input),
           declared.schema,
         )
-        yield* update(() => {
+        const failed = yield* update((): string | undefined => {
           const blockRecord = records.get(index)
           // Only the token tells this ask from the one after it: a reset asks
           // again for the same read, the same key, and saves (`persist`)
@@ -4200,7 +4203,16 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               ? { _tag: "SessionFull" }
               : view
           blockRecord.viewData = { shown: kept, asked: { ...asked, ended: true } }
+          if (failure === undefined || blockRecord.viewDataFailureLogged === failure) return
+          blockRecord.viewDataFailureLogged = failure
+          return failure
         })
+        // So the block's author can find why: in the log only, as it's a
+        // fault in the block, redacted and one line (`shownReadFailure`).
+        if (failed !== undefined)
+          yield* Effect.logWarning(
+            `${node.tag} ${node.id === undefined ? `at block index ${index}` : `"${node.id}"`} failed to read its view data: ${shownReadFailure(failed)}`,
+          )
       })
     })
 

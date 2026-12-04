@@ -8,7 +8,7 @@
 import { afterEach, describe, expect, it } from "bun:test"
 import type { Notice } from "@runbooks/blocks-core/contract"
 import { clearRegisteredSecrets, registerSecret } from "../domain/vcs/redact.ts"
-import { noticesWith, shownQuestion } from "./blockWords.ts"
+import { noticesWith, shownQuestion, shownReadFailure } from "./blockWords.ts"
 import { LIMITS } from "./protocol.ts"
 
 /** U+202E, which reverses what follows it; U+200B, which draws as nothing; a tab; a line break. */
@@ -125,5 +125,17 @@ describe("a block's notices", () => {
       ["Heading 2", "Heading 3", "Heading 4", "Heading 5"],
       ["Heading 3", "Heading 4", "Heading 5", "Heading 6"],
     ])
+  })
+})
+
+describe("why a block's read of its view data failed, as the log gets it", () => {
+  it("is one line, a secret redacted before it is marked, cut to a notice's limit", () => {
+    registerSecret("tok\ten-value")
+    expect(shownReadFailure("at tok\ten-value\nnext \u202e")).toBe(
+      "at [REDACTED][U+000A]next [U+202E]",
+    )
+    const long = shownReadFailure("broke ".repeat(LIMITS.maxNoticeChars))
+    expect(long.length).toBeLessThanOrEqual(LIMITS.maxNoticeChars)
+    expect(long.endsWith("…")).toBe(true)
   })
 })

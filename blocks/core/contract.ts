@@ -1022,7 +1022,8 @@ export interface ViewInput {
  *   the session's blocks together past `LIMITS.maxSessionViewDataChars`
  *   (`SessionFull`, which drops the block's earlier data too, until it
  *   reads again), none `schema` cannot encode, none whose encoding is not
- *   JSON after all, and none of a read that dies or throws. A block bounds its own
+ *   JSON after all, and none of a read that dies or throws, whose message
+ *   the session's log gives, redacted, once. A block bounds its own
  *   work tighter where it can, as a listing's size or a render's time, and
  *   says so in its data. A read that can't be interrupted runs to its end
  *   past the time limit, beside the read after it: make none.

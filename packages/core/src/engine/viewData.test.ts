@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { Effect, Fiber, Latch, Layer, Option, Schema, Stream } from "effect"
+import { Effect, Fiber, Latch, Layer, Logger, Option, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { BlockId } from "@runbooks/blocks-core/contract"
 import { RenderError } from "../errors/index.ts"
@@ -470,6 +470,61 @@ describe("a block's view data", () => {
               _tag: "ReadFailed",
             })
         }),
+    )
+  })
+
+  it("logs why a read failed, redacted and on one line, once for each message, and gives it to no client", async () => {
+    const warnings: string[] = []
+    const logger = Logger.make(({ logLevel, message }) => {
+      if (logLevel === "Warn")
+        warnings.push(Array.isArray(message) ? message.join(" ") : String(message))
+    })
+    let says = "The render broke at https://oauth2:hunter2-token@example.com\nsee above"
+    const runbook = (text: string) =>
+      `<Render id="gen" file="a.txt">\n\`\`\`\n${text}\n\`\`\`\n</Render>`
+    await withViewData(
+      runbook("AAA"),
+      (calls) =>
+        Effect.gen(function* () {
+          const engine = yield* Engine
+          const rb = yield* open
+          const record = yield* rb.record
+          yield* rb.trust
+          expect(yield* rb.viewDataOnce(0, (got) => got?._tag === "ReadFailed")).toEqual({
+            _tag: "ReadFailed",
+          })
+          yield* eventually(
+            Effect.sync(() => warnings.length),
+            (logged) => logged === 1,
+          )
+          // Read again, with other props, failing alike: nothing more is logged.
+          yield* rb.reload(runbook("BBB"))
+          yield* eventually(
+            Effect.sync(() => calls.length),
+            (asked) => asked === 2,
+          )
+          yield* Effect.sleep("20 millis")
+          // A read that fails otherwise is logged.
+          says = "The render broke again."
+          yield* rb.reload(runbook("CCC"))
+          yield* eventually(
+            Effect.sync(() => warnings.length),
+            (logged) => logged === 2,
+          )
+          expect(calls.length).toBe(3)
+          expect(warnings).toEqual([
+            'Render "gen" failed to read its view data: The render broke at https://[REDACTED]@example.com[U+000A]see above',
+            'Render "gen" failed to read its view data: The render broke again.',
+          ])
+          // No client is sent it: not in the block's view, the session's, nor any event.
+          const block = yield* engine.getBlock({ session: rb.session, block: blockId("gen") })
+          const session = yield* engine.getSession({ session: rb.session })
+          yield* rb.close
+          const events = Array.from(yield* Fiber.join(record))
+          for (const sent of [block, session, events])
+            expect(JSON.stringify(sent)).not.toContain("The render broke")
+        }).pipe(Effect.provide(Logger.layer([logger]))),
+      () => Effect.suspend(() => Effect.die(new Error(says))),
     )
   })
 
