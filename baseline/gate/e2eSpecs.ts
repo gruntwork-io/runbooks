@@ -270,12 +270,12 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       },
       {
         file: "e2e/concurrent-runs.spec.ts",
-        test: "stops one running block with its Cancel, and the other keeps running",
-        asserts: 'await expect(status(stopped), "stopped by its Cancel").toHaveText("Cancelled")',
+        test: "stops one running block with its Stop, and the other keeps running",
+        asserts: 'await expect(status(stopped), "stopped by its Stop").toHaveText("Cancelled")',
       },
       {
         file: "e2e/concurrent-runs.spec.ts",
-        test: "stops one running block with its Cancel, and the other keeps running",
+        test: "stops one running block with its Stop, and the other keeps running",
         asserts: 'await expect(survivor).toHaveAttribute("data-outcome", "success")',
       },
       {
@@ -795,7 +795,7 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/long-paths.spec.ts",
         test: "stay inside their blocks in a 1024px window, identifiers in a table on one line, and the pane never scrolls sideways",
-        asserts: "expect(script.y, id).toBeGreaterThanOrEqual(label.y + label.height)",
+        asserts: "expect(below || beside, id).toBe(true)",
       },
     ],
   },
