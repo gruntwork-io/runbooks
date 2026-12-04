@@ -183,6 +183,8 @@ To update, move each value into `env`, and read the variable in the script:
 <Command id="bucket" inputsId="config" env={{ BUCKET: "{{ .inputs.BucketName }}" }} command='aws s3 mb "s3://$BUCKET"' />
 ```
 
+A value in `env` that reads a field no form the block reads has fails the run, and `runbooks validate` warns at it.
+
 A `{{ }}` meant for another tool now reaches it as written. Earlier versions needed it escaped as ``{{`{{.Names}}`}}``: write `docker ps --format '{{.Names}}'` instead. `runbooks validate` doesn't report an escape. To find one, run this in the folder that holds your runbooks and their scripts:
 
 ```bash

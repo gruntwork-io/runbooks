@@ -1,18 +1,20 @@
 import { describe, expect, it } from "bun:test"
 import { createHash } from "node:crypto"
-import { Result, Schema } from "effect"
+import { Effect, Result, Schema } from "effect"
 import {
   type Alias,
   BlockId,
   defineCredential,
   defineDisplay,
+  defineForm,
   defineTask,
+  PropError,
   RunbookPath,
 } from "@runbooks/blocks-core/contract"
 import { MAX_VALUE_DEPTH } from "@runbooks/blocks-core/form"
 import { blocksOf, isAlias, isChooser } from "@runbooks/blocks-core/registry"
 import { errorsOf, propsOf } from "../test-utils/blockNode.ts"
-import { TOY_REGISTRY } from "../test-utils/toyRegistry.ts"
+import { TOY_REGISTRY, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import { type ConfigError, type ConfigWarning, MAX_WARNINGS } from "./configError.ts"
 import { configErrors, type RunbookDocument } from "./document.ts"
 import { fillProps } from "./fill.ts"
@@ -1945,6 +1947,64 @@ describe("parseRunbook", () => {
       expect(doc.warnings[0]?.message).toContain("REGION")
       expect(doc.warnings[0]?.message).toContain("regoin")
       expect(doc.warnings[1]?.message).toContain("inputsId")
+    })
+
+    it("gives no warning for a field of a form the block reads: one inputsId names, one nested in it, or its own", () => {
+      const registry = {
+        ...TOY_REGISTRY,
+        Own: defineTask({
+          ...TOY_REGISTRY.Run,
+          name: "Own",
+          fields: () => Effect.succeed(toyFormSpec([{ name: "branch", type: "string" }])),
+        }),
+      }
+      const result = parseRunbook(
+        [
+          form("config", "region"),
+          '<Run id="a" command="ls" inputsId="config" env={{ R: "{{ .inputs.region }}" }} />',
+          '<Run id="b" command="ls" env={{ N: "{{ .inputs.name }}" }}>',
+          form("here", "name"),
+          "</Run>",
+          '<Own id="c" command="ls" env={{ B: "{{ .inputs.branch }}" }} />',
+          '<Form id="maps">\n```yaml\n- name: tags\n  type: map\n```\n</Form>',
+          '<Run id="d" command="ls" inputsId="maps" env={{ E: "{{ .inputs.tags.env }}" }} />',
+        ].join("\n\n"),
+        registry,
+        { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+      )
+      expect(configErrors(result)).toEqual([])
+      expect(result._tag === "Parsed" && result.document.warnings).toEqual([])
+    })
+
+    // A field it can't know of isn't one the run lacks: no guess.
+    it("gives no warning when a form the block reads can't be read here, or the block has configuration errors", () => {
+      const registry = {
+        ...TOY_REGISTRY,
+        Unread: defineForm({
+          ...TOY_REGISTRY.Form,
+          name: "Unread",
+          fields: () => Effect.fail([new PropError({ prop: "variables", message: "unread" })]),
+        }),
+      }
+      const result = parseRunbook(
+        [
+          '<Run id="a" command="ls" inputsId="gone" env={{ R: "{{ .inputs.region }}" }} />',
+          '<Form id="broken">\n```yaml\n- name: region\n  type: nope\n```\n</Form>',
+          '<Run id="b" command="ls" inputsId="broken" env={{ R: "{{ .inputs.regoin }}" }} />',
+          '<Unread id="unread">\n```yaml\n- name: region\n  type: string\n```\n</Unread>',
+          '<Run id="c" command="ls" inputsId="unread" env={{ R: "{{ .inputs.regoin }}" }} />',
+          '<Run id="plain" command="ls" />',
+          '<Run id="d" command="ls" inputsId="plain" env={{ R: "{{ .inputs.region }}" }} />',
+        ].join("\n\n"),
+        registry,
+        { file: "demo/runbook.mdx", appVersion: "0.31.0" },
+      )
+      expect(configErrors(result).map((error) => [error.code, error.location.block?.id])).toEqual([
+        ["missingReference", "a"],
+        ["badChildren", "broken"],
+        ["missingCapability", "d"],
+      ])
+      expect(result._tag === "Parsed" && result.document.warnings).toEqual([])
     })
   })
 })

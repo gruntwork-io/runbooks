@@ -161,6 +161,13 @@ export const ConfigWarningCode = Schema.Literals([
    * `{{.Names}}` or GitHub's `${{ github.event.inputs.env }}`, is not one.
    */
   "referenceInScript",
+  /**
+   * A field an `env` value reads (`{{ .inputs.X }}`) that none of the
+   * forms its block reads has: those its `inputsId` names, a form nested
+   * in it among them, and its own. Its run fails before it starts, naming
+   * the variable.
+   */
+  "unknownField",
 ])
 export type ConfigWarningCode = typeof ConfigWarningCode.Type
 
@@ -185,6 +192,7 @@ const MORE_OF: Readonly<Record<ConfigWarningCode, string>> = {
   unknownProp: "props a block doesn't take",
   ignoredSetting: "ignored settings",
   referenceInScript: "references in scripts",
+  unknownField: "`env` values that read a field no form has",
 }
 
 /**

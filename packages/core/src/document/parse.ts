@@ -6,7 +6,7 @@
  */
 import { createHash } from "node:crypto"
 import { posix } from "node:path"
-import { Option, Result, Schema, SchemaAST, SchemaIssue } from "effect"
+import { Effect, Exit, Option, Result, Schema, SchemaAST, SchemaIssue } from "effect"
 import { type Document, isMap, isScalar, type LineCounter } from "yaml"
 import { nodeAt, parseYaml, yamlData } from "./yamlData.ts"
 import {
@@ -365,6 +365,8 @@ class Parse {
    * no edges, and one that is not text stops the block (`badFile`).
    */
   private readonly scriptFiles = new Map<number, ReadonlySet<string>>()
+  /** Where each block's `env` is written, by its index, for the warnings about what it reads. */
+  private readonly envAt = new Map<number, Span>()
   /** Each block's YAML children, parsed, by its index, and where the YAML starts in the file. */
   private readonly yamlRead = new Map<
     number,
@@ -522,6 +524,7 @@ class Parse {
     const refusing = this.errors.find((error) => refusesRunbook(error.code))
     if (refusing !== undefined) return this.invalid(refusing)
     this.envNameConflicts(blocks, edges)
+    this.unknownFields(blocks, texts)
     const order = byPlace(this.options.file)
     return {
       _tag: "Parsed",
@@ -582,6 +585,79 @@ class Parse {
         }
       }
     }
+  }
+
+  /**
+   * A warning for each field a block's `env` reads (`{{ .inputs.X }}`)
+   * that none of the forms it reads has, as a run reads them
+   * (`valueSourcesOf` in the engine): each form its `inputsId` names, a
+   * form nested in it among them, then its own. Its run fails before it
+   * starts, naming the variable. A block with configuration errors gets
+   * none, nor does one that reads a form whose fields can't be read here.
+   */
+  private unknownFields(
+    blocks: ReadonlyArray<Walked>,
+    texts: ReadonlyMap<number, RunbookTexts>,
+  ): void {
+    const byId = new Map<BlockId, Walked>()
+    for (const walked of blocks)
+      if (walked.id !== undefined && !byId.has(walked.id)) byId.set(walked.id, walked)
+    const known = new Map<number, ReadonlyArray<string> | undefined>()
+    const fieldsOf = (walked: Walked | undefined): ReadonlyArray<string> | undefined => {
+      if (walked === undefined) return undefined
+      if (!known.has(walked.index)) known.set(walked.index, this.fieldNames(walked, texts))
+      return known.get(walked.index)
+    }
+    for (const reader of blocks) {
+      const at = this.envAt.get(reader.index)
+      const reads = Object.entries(reader.shared.env ?? {}).flatMap(([variable, value]) =>
+        templateReferences(value).flatMap((reference) =>
+          reference._tag === "Input" ? [{ variable, path: reference.path }] : [],
+        ),
+      )
+      if (at === undefined || reads.length === 0) continue
+      const sources = [...(reader.shared.inputsId ?? []).map((id) => byId.get(id)), reader]
+      const fields = sources.map(fieldsOf)
+      if (fields.some((names) => names === undefined)) continue
+      const has = fields.flatMap((names) => names ?? [])
+      const where = {
+        tag: reader.tag,
+        ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
+      }
+      const warned = new Set<string>()
+      for (const { variable, path } of reads) {
+        const [field = path] = path.split(".")
+        if (has.includes(field) || warned.has(`${variable}.${field}`)) continue
+        warned.add(`${variable}.${field}`)
+        this.warn(
+          "unknownField",
+          `\`${variable}\` in \`env\` reads \`{{ .inputs.${path} }}\`, but no form ${blockName(reader)} reads has a field \`${field}\`, so its run fails before it starts. Name the form that has it in \`inputsId\`, or write the field's name as that form does.`,
+          at,
+          where,
+          "env",
+          nearest(field, has),
+        )
+      }
+    }
+  }
+
+  /**
+   * The names of `walked`'s form's fields, read as the engine reads them
+   * when a session opens (`fields`): none for a block that has no form.
+   * Undefined when they can't be known: the block has configuration
+   * errors, or its form can't be read.
+   */
+  private fieldNames(
+    walked: Walked,
+    texts: ReadonlyMap<number, RunbookTexts>,
+  ): ReadonlyArray<string> | undefined {
+    const { block, props, index } = walked
+    if (props === undefined || this.blockErrors.has(index)) return undefined
+    const fields = block.class === "form" || block.class === "task" ? block.fields : undefined
+    if (fields === undefined) return []
+    // `fields` gets no services and does no I/O, so it runs here as it does when a session opens.
+    const read = Effect.runSyncExit(fields(props, texts.get(index) ?? new Map()))
+    return Exit.isSuccess(read) ? read.value.fields.map(({ name }) => name) : undefined
   }
 
   /**
@@ -1042,6 +1118,8 @@ class Parse {
       index,
       new Set(scripts.flatMap((s) => (s._tag === "File" ? [s.path] : []))),
     )
+    const envAt = written.get("env")?.span
+    if (envAt !== undefined) this.envAt.set(index, envAt)
     // A task whose props were refused cannot say which are its scripts, so none of its own props is read.
     const ownRead =
       block.class === "task" && block.scripts !== undefined && Result.isFailure(props) ? {} : input
