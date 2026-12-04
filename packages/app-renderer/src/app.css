@@ -1029,7 +1029,9 @@
 
   /*
    * The common auth view (authView.tsx), as today's AwsAuth: tabs over an
-   * amber rule, the chosen one amber and underlined (AuthTabs.tsx).
+   * amber rule, the chosen one amber and underlined (AuthTabs.tsx). Its
+   * words are the dark amber, which reads at 4.5:1 on the block's amber
+   * surface (theme.test.ts); today's bright amber reads at 2.55:1 there.
    */
   .auth-tabs {
     @apply mb-4 flex gap-1 border-b border-warning/30;
@@ -1038,7 +1040,7 @@
     @apply cursor-pointer px-4 py-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground;
   }
   .auth-tabs [aria-selected="true"] {
-    @apply -mb-px border-b-2 border-warning text-warning hover:text-warning;
+    @apply -mb-px border-b-2 border-warning text-warning-foreground hover:text-warning-foreground;
   }
   .auth-tabs [role="tab"] svg {
     @apply mr-2 inline size-4;
