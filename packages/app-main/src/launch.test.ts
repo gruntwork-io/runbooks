@@ -374,6 +374,11 @@ describe("openDropped", () => {
 })
 
 describe("oneBoxAtATime", () => {
+  /** Once every box's promise has settled, and each next box shows. */
+  const settle = () =>
+    new Promise<void>((settled) => {
+      setTimeout(settled, 0)
+    })
   const failed = (n: number): LaunchNotice => ({
     type: "error",
     message: `Runbooks could not open /work/r${n}.mdx`,
@@ -387,12 +392,16 @@ describe("oneBoxAtATime", () => {
     const closes: Array<() => void> = []
     const tell = oneBoxAtATime((notice) => {
       shown.push(notice)
-      return Promise.race([shows(notice), new Promise<void>((close) => closes.push(close))])
+      return Promise.race([
+        shows(notice),
+        new Promise<void>((close) => {
+          closes.push(close)
+        }),
+      ])
     })
     const close = async () => {
       closes.at(-1)?.()
-      // The box's promise settles, then the next shows.
-      await new Promise((settled) => setTimeout(settled, 0))
+      await settle()
     }
     return { shown, tell, close }
   }
@@ -427,7 +436,7 @@ describe("oneBoxAtATime", () => {
   it("shows the next box once one could not be shown", async () => {
     const { shown, tell } = boxes(() => Promise.reject(new Error("no window")))
     tell(failed(0))
-    await new Promise((settled) => setTimeout(settled, 0))
+    await settle()
     tell(failed(1))
     expect(shown).toEqual([failed(0), failed(1)])
   })

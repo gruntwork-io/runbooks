@@ -1019,7 +1019,7 @@ describe("a runbook a later launch names", () => {
     expect(rest).toEqual([])
     expect(line).toStartWith(`${refused}:3:1: `)
     expect(line).toMatch(/^[^]{300}… \([\d,]+ characters cut\)$/)
-    const whole = logged.find((logged) => logged.startsWith(`  ${refused}:3:1: `)) ?? ""
+    const whole = logged.find((said) => said.startsWith(`  ${refused}:3:1: `)) ?? ""
     expect(whole).toContain(tag)
     const cut = Number(/\(([\d,]+) characters cut\)$/.exec(line ?? "")?.[1]?.replaceAll(",", ""))
     expect(300 + cut).toBe(whole.length - "  ".length)

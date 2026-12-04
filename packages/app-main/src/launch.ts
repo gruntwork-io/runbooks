@@ -54,6 +54,7 @@
 import path from "node:path"
 import { Cause, Effect, Layer, Queue } from "effect"
 import type { RpcClientError, RpcServer } from "effect/rpc"
+import { cutText } from "@runbooks/core/cut-text"
 import { redactSecrets } from "@runbooks/core/domain/vcs/redact"
 import type { FileNotFoundError, FileReadError, RemoteSourceError } from "@runbooks/core/errors"
 import { errorMessage } from "@runbooks/core/errors/message"
@@ -61,6 +62,7 @@ import { makeInProcessClient } from "@runbooks/core/inProcess"
 import {
   type EngineServed,
   type Forbidden,
+  markedOneLine,
   type RunbookUnreadable,
   shownSession,
   type WatchMode,
@@ -366,6 +368,29 @@ type Outcome =
  */
 export const MAX_NOTICE_ERRORS = 10
 
+/**
+ * At most this many characters of a line go in a notice: its path, and
+ * each line of its detail. The rest is cut, and counted. The log has the
+ * line whole.
+ */
+export const MAX_NOTICE_LINE = 300
+
+const COUNT = new Intl.NumberFormat("en-US")
+
+/**
+ * `line` as a notice says it: without a secret (`redactSecrets`), each
+ * invisible character, tab and line break marked (`markedOneLine`), so
+ * none reorders what the person reads or passes for a space, then cut to
+ * its first `MAX_NOTICE_LINE` characters and how many were cut. It is
+ * redacted before it is cut, so a cut can't leave a secret's start.
+ */
+const noticeLine = (line: string): string => {
+  const marked = markedOneLine(redactSecrets(line))
+  if (marked.length <= MAX_NOTICE_LINE) return marked
+  const kept = cutText(marked, MAX_NOTICE_LINE)
+  return `${kept}… (${COUNT.format(marked.length - kept.length)} characters cut)`
+}
+
 /** What main tells the window of a later launch: why it did not open, or that it was the first of several files dropped. */
 export interface LaunchNotice {
   /** As a message box's: an error, or for information. */
@@ -386,20 +411,19 @@ const noticeOf = (launch: Launch, outcome: Outcome): LaunchNotice | undefined =>
       const more = outcome._tag === "Refused" ? outcome.errors.length - MAX_NOTICE_ERRORS : 0
       return {
         type: "error",
-        message: redactSecrets(`Runbooks could not open ${outcome.what}`),
-        detail: redactSecrets(
-          [
-            ...(outcome._tag === "Failed"
-              ? [sentence(outcome.reason)]
-              : outcome.errors.slice(0, MAX_NOTICE_ERRORS)),
-            ...(more > 0 ? [`…and ${more} more.`] : []),
-            ...(files > 1
-              ? [
-                  `Runbooks opens one runbook at a time, so it tried only the first of the ${files} files dropped.`,
-                ]
-              : []),
-          ].join("\n"),
-        ),
+        message: `Runbooks could not open ${noticeLine(outcome.what)}`,
+        detail: [
+          ...(outcome._tag === "Failed"
+            ? [sentence(outcome.reason)]
+            : outcome.errors.slice(0, MAX_NOTICE_ERRORS)
+          ).map(noticeLine),
+          ...(more > 0 ? [`…and ${more} more.`] : []),
+          ...(files > 1
+            ? [
+                `Runbooks opens one runbook at a time, so it tried only the first of the ${files} files dropped.`,
+              ]
+            : []),
+        ].join("\n"),
       }
     }
     case "Opened":
@@ -407,7 +431,7 @@ const noticeOf = (launch: Launch, outcome: Outcome): LaunchNotice | undefined =>
         ? {
             type: "info",
             message: `${files} files dropped; opened the first`,
-            detail: `Runbooks opens one runbook at a time. It opened ${outcome.runbook}.`,
+            detail: `Runbooks opens one runbook at a time. It opened ${noticeLine(outcome.runbook)}.`,
           }
         : undefined
     case "NothingToResume":
@@ -417,6 +441,41 @@ const noticeOf = (launch: Launch, outcome: Outcome): LaunchNotice | undefined =>
       throw new Error(`Unhandled launch outcome: ${String(unhandled)}`)
     }
   }
+}
+
+/**
+ * `show` for `Launches.tell`, one box at a time, `show` ending once its box
+ * closes: a notice that comes while a box is up isn't shown. A failure is
+ * counted, and once the box closes one box says how many came meanwhile;
+ * that a drop opened its first file is left out, as the window shows the
+ * runbook. A box `show` could not show frees the window as a closed one
+ * does: `show` says why itself.
+ */
+export function oneBoxAtATime(
+  show: (notice: LaunchNotice) => Promise<unknown>,
+): (notice: LaunchNotice) => void {
+  let up = false
+  let missed = 0
+  const tell = (notice: LaunchNotice) => {
+    if (up) {
+      if (notice.type === "error") missed += 1
+      return
+    }
+    up = true
+    const closed = () => {
+      up = false
+      if (missed === 0) return
+      const count = missed
+      missed = 0
+      tell({
+        type: "error",
+        message: `${count} more ${count === 1 ? "runbook" : "runbooks"} could not open`,
+        detail: "They came while the last box was up. Runbooks shows one box at a time.",
+      })
+    }
+    show(notice).then(closed, closed)
+  }
+  return tell
 }
 
 /** The services cloning a remote source takes. */
