@@ -1935,6 +1935,130 @@ describe("Engine exclusive runs", () => {
       }),
     )
   })
+
+  it("holds the tasks that run commands in the step that starts one that runs alone", async () => {
+    const gate = makeGate()
+    const runbook = [
+      '<Solo id="migrate" command="migrate" />',
+      '<Run id="build" command="ok" />',
+      '<Quiet id="note" command="ok" />',
+    ].join("\n\n")
+    await withEngine(
+      runbook,
+      { migrate: gated(gate), ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        const recording = yield* rb.record
+        const before = (yield* rb.view).sequence ?? -1
+        expect((yield* rb.run("migrate"))._tag).toBe("Started")
+        yield* Deferred.await(gate.taken)
+        const view = yield* rb.view
+        yield* Deferred.succeed(gate.open, undefined)
+        yield* rb.wait("migrate")
+        yield* rb.close
+        const events = yield* Fiber.join(recording)
+        // The run's script logs nothing, so its start is the only step since.
+        const step = events.filter(
+          ({ sequence }) => sequence > before && sequence <= (view.sequence ?? -1),
+        )
+        expect(step.map(({ event }) => event)).toEqual([
+          { _tag: "BlockStatusChanged", block: blockId("migrate"), status: { _tag: "Running" } },
+          {
+            _tag: "BlockStatusChanged",
+            block: blockId("build"),
+            status: exclusive("migrate", "running"),
+          },
+        ])
+        expect(view.blocks.map(({ block, status, actions }) => [block, status, actions])).toEqual([
+          [blockId("migrate"), { _tag: "Running" }, ["cancel", "reset"]],
+          [blockId("build"), exclusive("migrate", "running"), []],
+          [blockId("note"), idle, ["run"]],
+        ])
+      }),
+    )
+  })
+
+  it("holds a task that runs alone in the step that starts one that runs commands", async () => {
+    const gate = makeGate()
+    const runbook = [
+      '<Run id="build" command="build" />',
+      '<Solo id="migrate" command="ok" />',
+      '<Quiet id="note" command="ok" />',
+    ].join("\n\n")
+    await withEngine(
+      runbook,
+      { build: gated(gate), ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        const recording = yield* rb.record
+        const before = (yield* rb.view).sequence ?? -1
+        expect((yield* rb.run("build"))._tag).toBe("Started")
+        yield* Deferred.await(gate.taken)
+        const view = yield* rb.view
+        yield* Deferred.succeed(gate.open, undefined)
+        yield* rb.wait("build")
+        yield* rb.close
+        const events = yield* Fiber.join(recording)
+        // The run's script logs nothing, so its start is the only step since.
+        const step = events.filter(
+          ({ sequence }) => sequence > before && sequence <= (view.sequence ?? -1),
+        )
+        expect(step.map(({ event }) => event)).toEqual([
+          { _tag: "BlockStatusChanged", block: blockId("build"), status: { _tag: "Running" } },
+          {
+            _tag: "BlockStatusChanged",
+            block: blockId("migrate"),
+            status: exclusive("build", "waiting"),
+          },
+        ])
+        expect(view.blocks.map(({ block, status, actions }) => [block, status, actions])).toEqual([
+          [blockId("build"), { _tag: "Running" }, ["cancel", "reset"]],
+          [blockId("migrate"), exclusive("build", "waiting"), []],
+          [blockId("note"), idle, ["run"]],
+        ])
+      }),
+    )
+  })
+
+  // Each update decides every task's status, and each status asks which
+  // running tasks its task may not run beside. No count of the session's work
+  // (`SessionWork`) sees what that reads, so the clock bounds it: well above
+  // a read of the running tasks once an update, well below a read of every
+  // block for each task. At 500 blocks no bound kept both apart on a loaded
+  // machine.
+  it("resets 60 tasks of a 1000-block runbook in under 2 seconds", async () => {
+    const length = 1000
+    const resets = 60
+    const boundMillis = 2_000
+    const ids = Array.from({ length }, (_, k) => `r${k}`)
+    const took = await withEngine(
+      ids.map((id) => `<Run id="${id}" command="ok" />`).join("\n\n"),
+      { ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        const reset = ids.slice(0, resets)
+        for (const id of reset) {
+          yield* rb.run(id)
+          yield* rb.wait(id)
+        }
+        const statuses = Effect.map(
+          rb.view,
+          ({ blocks }) => new Set(blocks.map(({ status }) => status?._tag)),
+        )
+        expect(yield* statuses).toEqual(new Set(["Done", "Idle"]))
+        const started = performance.now()
+        for (const id of reset) yield* rb.reset(id)
+        const ended = performance.now()
+        // Each reset took its block's run.
+        expect(yield* statuses).toEqual(new Set(["Idle"]))
+        return ended - started
+      }),
+    )
+    expect(took).toBeLessThan(boundMillis)
+  }, 60_000)
 })
 
 describe("Engine values", () => {
