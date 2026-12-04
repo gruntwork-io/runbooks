@@ -23,6 +23,7 @@ import { testCredentialProviders } from "./TestCredentialProviders.ts"
 import { testSettingsStore } from "./TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "./TestLayer.ts"
 import { testSessionStore } from "./TestSessionStore.ts"
+import { statusOf } from "./views.ts"
 import { TOY_REGISTRY, toyFormSpec } from "./toyRegistry.ts"
 
 const blockId = Schema.decodeSync(BlockId)
@@ -168,13 +169,15 @@ const commandsFor = (engine: Engine["Service"], session: SessionId) => {
       engine.setValues({ ...target(block), values }),
     /** A block's view data, as its view has it now. */
     viewData: (block: string) =>
-      Effect.map(engine.getBlock(target(block)), (view) => view.viewData),
+      Effect.map(engine.getBlock(target(block)), (view) =>
+        view.class === "credential" ? undefined : view.viewData,
+      ),
     /** The block's status once its run ends. */
     run: (block: string) =>
       Effect.gen(function* () {
         yield* engine.runBlock(target(block))
         const done = yield* engine.waitForBlock({ ...target(block), timeoutMillis: 5000 })
-        return done.block.status
+        return statusOf(done.block)
       }),
     /**
      * What RunBlock answers, with `choice` as its answer to the block's

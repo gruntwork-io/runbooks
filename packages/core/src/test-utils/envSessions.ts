@@ -64,6 +64,7 @@ import { testSettingsStore } from "./TestSettingsFile.ts"
 import { makeTestBoilerplate, makeTestGitClient } from "./TestLayer.ts"
 import { testSessionStore } from "./TestSessionStore.ts"
 import { TOY_REGISTRY } from "./toyRegistry.ts"
+import { statusOf } from "./views.ts"
 
 const blockId = Schema.decodeSync(BlockId)
 
@@ -389,9 +390,8 @@ export const withEnvSession = <A>(
           if (started._tag !== "Started") throw new Error(`${block}: ${JSON.stringify(started)}`)
         })
       const wait = (block: string) =>
-        Effect.map(
-          engine.waitForBlock({ ...target(block), timeoutMillis: 15_000 }),
-          (ended) => ended.block.status,
+        Effect.map(engine.waitForBlock({ ...target(block), timeoutMillis: 15_000 }), (ended) =>
+          statusOf(ended.block),
         )
       const envGiven = (label: string) => {
         const input = noted.inputs.get(label)
@@ -430,7 +430,7 @@ export const withEnvSession = <A>(
         wait,
         stop: (block) => Effect.andThen(engine.cancelBlock(target(block)), wait(block)),
         reset: (block) => engine.resetBlock(target(block)),
-        status: (block) => Effect.map(engine.getBlock(target(block)), (view) => view.status),
+        status: (block) => Effect.map(engine.getBlock(target(block)), statusOf),
         set: (block, values) => engine.setValues({ ...target(block), values }),
         submit: (block) => engine.runBlock(target(block)),
         outputs: engine.getOutputs({ session }),
