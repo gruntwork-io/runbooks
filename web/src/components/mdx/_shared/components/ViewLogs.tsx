@@ -124,6 +124,15 @@ interface LogViewHandle {
   focus: () => void
 }
 
+/** What a block asks of its logs. */
+export interface ViewLogsHandle {
+  /**
+   * Show only the lines with `text` in them: expand the logs and search for
+   * it as typed, case and all, with only the matching lines shown.
+   */
+  showLinesWith: (text: string) => void
+}
+
 interface ViewLogsProps {
   logs: LogEntry[]
   status: ExecutionStatus
@@ -131,9 +140,17 @@ interface ViewLogsProps {
   blockId: string
   /** Absolute path to the on-disk log file, when one is available (e.g. desktop runs). */
   logFilePath?: string | null
+  ref?: Ref<ViewLogsHandle>
 }
 
-export function ViewLogs({ logs, status, autoOpen = false, blockId, logFilePath }: ViewLogsProps) {
+export function ViewLogs({
+  logs,
+  status,
+  autoOpen = false,
+  blockId,
+  logFilePath,
+  ref,
+}: ViewLogsProps) {
   const [showLogs, setShowLogs] = useState(autoOpen)
   // Whether the logs are blown up into a full-screen overlay.
   const [maximized, setMaximized] = useState(false)
@@ -227,6 +244,22 @@ export function ViewLogs({ logs, status, autoOpen = false, blockId, logFilePath 
     }
     setFocusRequest((n) => n + 1)
   }
+
+  useImperativeHandle(ref, () => ({
+    showLinesWith: (text: string) => {
+      setShowLogs(true)
+      runSearch({
+        ...find,
+        open: true,
+        query: text,
+        matchCase: true,
+        regex: false,
+        onlyMatching: true,
+        anchor: null,
+      })
+      setFocusRequest((n) => n + 1)
+    },
+  }))
 
   /** Close the search, keeping its query and options for next time. */
   const closeSearch = (returnFocus: boolean) => {

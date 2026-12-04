@@ -18,6 +18,7 @@ import {
 } from "@/components/mdx/_shared"
 import { AutoCollapse, CollapseButton, WhenFolded } from "./AutoCollapse"
 import { DuplicateIdError } from "./DuplicateIdError"
+import type { ViewLogsHandle } from "./ViewLogs"
 import { ViewPlan } from "./ViewPlan/ViewPlan"
 import { EnvVars } from "./EnvVars"
 import { ProgressStep } from "./ProgressStep"
@@ -330,6 +331,7 @@ export function ScriptBlock({
 
   // Ref for scrolling to ViewSourceCode section
   const viewSourceCodeRef = useRef<HTMLDivElement>(null)
+  const logsRef = useRef<ViewLogsHandle>(null)
 
   // Determine if we should display the command inline
   const displayCommand = useMemo(() => {
@@ -1026,8 +1028,13 @@ export function ScriptBlock({
               status === "success" || status === "fail" || status === "warn" ? status : undefined
             }
           >
-            <ViewPlan plan={plan} logs={logs} />
+            <ViewPlan
+              plan={plan}
+              logs={logs}
+              onShowInLogs={(unit) => logsRef.current?.showLinesWith(`[${unit}]`)}
+            />
             <ViewLogs
+              ref={logsRef}
               logs={logs}
               status={status}
               autoOpen={status === "running"}
