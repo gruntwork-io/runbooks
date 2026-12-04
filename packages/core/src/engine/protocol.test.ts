@@ -1500,6 +1500,13 @@ describe("engine protocol", () => {
       true,
     )
     expect(strict({ ...oneLine, validations: [{ kind: "length", min: 1 }] })).toBe(false)
+    // A placeholder is a text box's, and tabs an enum's, each with icons from the set.
+    expect(strict({ ...wire, placeholder: "acme", descriptionAsTip: true })).toBe(true)
+    expect(strict({ ...oneLine, type: "enum", placeholder: "acme" })).toBe(false)
+    expect(strict({ ...oneLine, tabs: { icons: {} } })).toBe(false)
+    const tabs = (icon: string) => ({ ...oneLine, type: "enum", tabs: { icons: { a: icon } } })
+    expect(strict(tabs("cloud"))).toBe(true)
+    expect(strict(tabs("rocket"))).toBe(false)
   })
 
   it("tells an empty field from one holding an empty string", () => {

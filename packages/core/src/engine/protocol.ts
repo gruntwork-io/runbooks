@@ -36,6 +36,7 @@ import {
   LengthRule,
   PlainRule,
   Section,
+  Tabs,
 } from "@runbooks/blocks-core/form"
 import { Blocker, BlockStatus } from "@runbooks/blocks-core/status"
 import { CredentialAction, CredentialState } from "../credential/lifecycle.ts"
@@ -511,6 +512,8 @@ const fieldViewFields = {
    * children when there is none.
    */
   description: TreeNode,
+  /** The window shows the description behind an (i) beside the label (`Field.descriptionAsTip`). */
+  descriptionAsTip: Schema.optionalKey(Schema.Literal(true)),
   required: Schema.Boolean,
   sensitive: Schema.Boolean,
   /** The section the window groups the field in. */
@@ -603,9 +606,17 @@ export const FieldView = Schema.Union([
     ...fieldViewFields,
     /** The window draws it as a box of several lines. */
     multiline: Schema.optionalKey(Schema.Literal(true)),
+    /** An example of what to type, shown in the empty box (`Field.placeholder`). */
+    placeholder: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({ type: Schema.Literals(["int", "float", "bool"]), ...fieldViewFields }),
-  Schema.Struct({ type: Schema.Literal("enum"), ...fieldViewFields, ...shownOptions }),
+  Schema.Struct({
+    type: Schema.Literal("enum"),
+    ...fieldViewFields,
+    ...shownOptions,
+    /** The window draws the options as tabs, each with its icon (`Field.tabs`). Absent: a drop-down. */
+    tabs: Tabs,
+  }),
   Schema.Struct({
     type: Schema.Literal("list"),
     ...fieldViewFields,

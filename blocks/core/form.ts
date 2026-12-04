@@ -178,10 +178,41 @@ export const ListItems = Schema.Union([
 ])
 export type ListItems = typeof ListItems.Type
 
+/**
+ * An icon a window draws beside an option or a tab, by its name in
+ * lucide's set. A window draws each one, so the set is closed.
+ */
+export const IconName = Schema.Literals([
+  "cloud",
+  "external-link",
+  "file-key",
+  "folder-git-2",
+  "key-round",
+  "smartphone",
+  "terminal",
+  "user",
+])
+export type IconName = typeof IconName.Type
+
+/**
+ * An enum drawn as tabs, one per option, the chosen one underlined, as
+ * GitClone's Source is: each option's icon, by value, where it has one.
+ * Absent: a drop-down.
+ */
+export const Tabs = Schema.optionalKey(
+  Schema.Struct({ icons: Schema.Record(Schema.String, IconName) }),
+)
+
 /** What every field has, whatever its type. */
 const fieldFields = {
   name: Schema.NonEmptyString,
   description: Schema.String,
+  /**
+   * The window shows the description behind an (i) beside the label, as
+   * a block's own small form does, not under the control. Absent: under
+   * it. Every client still gets the description itself.
+   */
+  descriptionAsTip: Schema.optionalKey(Schema.Literal(true)),
   /**
    * What the field starts with, and what its Reset puts back. One that
    * holds `{{ }}` is linked: it reads the form's other fields by name
@@ -236,9 +267,15 @@ export const Field = Schema.Union([
      * has. A sensitive one is still a password box.
      */
     multiline: Schema.optionalKey(Schema.Literal(true)),
+    /**
+     * An example of what to type, which the window shows in the empty
+     * box, such as `https://github.com/org/repo.git`. Never a value: the
+     * field stays empty. Absent: none.
+     */
+    placeholder: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({ type: Schema.Literals(["int", "float", "bool"]), ...fieldFields }),
-  Schema.Struct({ type: Schema.Literal("enum"), ...fieldFields, options: Options }),
+  Schema.Struct({ type: Schema.Literal("enum"), ...fieldFields, options: Options, tabs: Tabs }),
   Schema.Struct({
     type: Schema.Literal("list"),
     ...fieldFields,

@@ -131,6 +131,51 @@ describe("a multiline field", () => {
   })
 })
 
+describe("a field's look", () => {
+  it("reaches the view the window gets: a string's placeholder, a description shown as a tip, an enum's tabs and their icons; a field without them has none", () => {
+    const plain = {
+      description: "",
+      required: false,
+      sensitive: false,
+      locked: false,
+      hidden: false,
+      validations: [],
+    } as const
+    const form = formOf({
+      fields: [
+        {
+          ...plain,
+          name: "url",
+          type: "string",
+          placeholder: "https://github.com/org/repo.git",
+          descriptionAsTip: true,
+        },
+        {
+          ...plain,
+          name: "source",
+          type: "enum",
+          options: listed("clone", "local"),
+          tabs: { icons: { clone: "cloud" } },
+        },
+        { ...plain, name: "ref", type: "string" },
+      ],
+      sections: [],
+    })
+    expect(
+      fieldViews(form, NONE).map((view) => [
+        view.name,
+        view.descriptionAsTip,
+        view.type === "string" ? view.placeholder : undefined,
+        view.type === "enum" ? view.tabs : undefined,
+      ]),
+    ).toEqual([
+      ["url", true, "https://github.com/org/repo.git", undefined],
+      ["source", undefined, undefined, { icons: { clone: "cloud" } }],
+      ["ref", undefined, undefined, undefined],
+    ])
+  })
+})
+
 describe("a field's view", () => {
   it("has what its type uses, a list's written options shown flat, and a regex rule's pattern as its text (fails if a rule's view keeps its RegExp)", () => {
     const form = formOf(
