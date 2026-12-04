@@ -368,27 +368,38 @@ describe("bun baseline/gate/toyBlock.ts run", () => {
     return text
   }
 
-  // The lint step, the second with the toys in, runs the copy's own `lint`
-  // script, which waits, so the signal comes while a step runs. It waits
-  // past RUN_WITHIN, so a gate that left the step running would be killed.
-  it(
-    "takes the toys out and exits 130 on SIGINT while a step runs",
-    async () => {
+  /**
+   * The gate's run at `root` once its lint step has started: the copy's own
+   * `lint` script, which waits, so a signal comes while a step runs. It
+   * waits past RUN_WITHIN, so a gate that left the step running is killed.
+   */
+  async function runningLint(root: string) {
+    const gate = Bun.spawn({
+      cmd: [process.execPath, path.join(root, GATE), "run", "--no-window"],
+      cwd: root,
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: RUN_WITHIN,
+    })
+    const out = await readUntil(gate.stdout, (text) => text.includes("\n== lint: "))
+    expect(out).toContain("\n== lint: ")
+    return gate
+  }
+
+  // GitHub's cancel sends SIGINT, then SIGTERM.
+  it.each([
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+  ] as const)(
+    "on %s while a step runs, takes the toys out and exits %d",
+    async (signal, code) => {
       const root = treeRunning({ lint: "sleep 60" })
       const before = registryOf(root)
-      const gate = Bun.spawn({
-        cmd: [process.execPath, path.join(root, GATE), "run", "--no-window"],
-        cwd: root,
-        stdout: "pipe",
-        stderr: "pipe",
-        timeout: RUN_WITHIN,
-      })
-      const out = await readUntil(gate.stdout, (text) => text.includes("\n== lint: "))
-      expect(out).toContain("\n== lint: ")
-      gate.kill("SIGINT")
+      const gate = await runningLint(root)
+      gate.kill(signal)
       await gate.exited
       expect({ exit: gate.exitCode, signal: gate.signalCode, ...leftIn(root, before) }).toEqual({
-        exit: 130,
+        exit: code,
         signal: null,
         changed: [],
         left: [],
