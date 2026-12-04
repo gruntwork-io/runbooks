@@ -615,6 +615,27 @@ describe("the MCP tools", () => {
     })
   })
 
+  it("holds a file a session's trust names as changed once, in its `$defs`, though a non-empty list names its element twice", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      for (const name of ["open_session", "get_session", "read_events"]) {
+        const schema = tools.find((tool) => tool.name === name)?.outputSchema
+        const text = JSON.stringify(schema)
+        const defs: Record<string, unknown> = Object.assign({}, schema?.["$defs"])
+        const times = (part: string) => text.split(part).length - 1
+        expect([name, times('"added"'), times(`"$ref":"#/$defs/TrustChange"`)]).toEqual([
+          name,
+          1,
+          2,
+        ])
+        expect([name, JSON.stringify(defs["TrustChange"]).includes('"added"')]).toEqual([
+          name,
+          true,
+        ])
+      }
+    })
+  })
+
   it("holds in its `$defs`, once, each part a block's summary, view or place in the document repeats, and refers to it from each class that has it", async () => {
     await withTools(AGENTS, async ({ mcp }) => {
       const { tools } = await mcp.listTools()
