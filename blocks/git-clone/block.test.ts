@@ -2000,10 +2000,34 @@ describe("a clone", () => {
         }),
       },
     )
+    // What is left goes first: the person deletes it, then clones it themselves.
     expect(messageOf(ended)).toBe(
-      `The clone passed 100,000 files and folders, the most Runbooks takes for one clone. Clone the repository into ${working}/infra yourself, then run the block again and choose Use existing, which uses the folder as it is. Runbooks could not remove ${working}/infra, so it is still there, in whole or in part: EACCES: permission denied, unlink '${working}/infra/files/0'. Delete it yourself.`,
+      `The clone passed 100,000 files and folders, the most Runbooks takes for one clone. Runbooks could not remove ${working}/infra, so it is still there, in whole or in part: EACCES: permission denied, unlink '${working}/infra/files/0'. Delete it, then clone the repository into it yourself, run the block again and choose Use existing, which uses the folder as it is.`,
     )
     expect(left).toBe(true)
+  })
+
+  it("with no Repo Path, says to delete a clone past a bound it can't remove before either way round", async () => {
+    const [ended, working] = await withSession(
+      `<GitClone id="c" title="Clone" prefilledUrl="${REPO_URL}" />`,
+      (s) => Effect.all([s.run("c"), Effect.succeed(s.working)]),
+      REMOTE,
+      {
+        served: (fs) => ({
+          folderUse: (dir, bounds) =>
+            dir.endsWith("/infra")
+              ? Effect.succeed({ bytes: CLONE_MAX_BYTES + 1, entries: 0, tooLong: Option.none() })
+              : fs.folderUse(dir, bounds),
+          rm: (at, options) =>
+            at.endsWith("/infra")
+              ? Effect.fail(new FileWriteError({ path: at, cause: new Error("EBUSY") }))
+              : fs.rm(at, options),
+        }),
+      },
+    )
+    expect(messageOf(ended)).toBe(
+      `The clone passed 2 GiB, the most Runbooks takes for one clone. Runbooks could not remove ${working}/infra, so it is still there, in whole or in part: EBUSY. Delete it, then set Repo Path to the one folder you need, to clone less; or clone the repository into it yourself, run the block again and choose Use existing, which uses the folder as it is.`,
+    )
   })
 
   it("says that a failed clone it can't remove is still there, whatever failed it", async () => {
