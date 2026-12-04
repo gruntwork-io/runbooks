@@ -55,7 +55,7 @@ test.describe("Finish in the window", () => {
     const failed = page.locator("#runbook-block-failed")
     await trust(page)
 
-    await expect(done.locator(".block-status")).toHaveText("Ready")
+    await expect(done).toHaveAttribute("data-status", "Idle")
     await expect(done.getByRole("button", { name: "Run", exact: true })).toHaveCount(0)
     // checked reads setup's variables.
     await expect(checked.getByText("Waiting for:")).toBeVisible()
@@ -143,8 +143,8 @@ test.describe("Finish in the window", () => {
     const third = await launch({ args: [testdata("end-to-end")], env: INSECURE_KEY })
     await expect(prompt(third.page)).toBeVisible()
     await trust(third.page)
-    await expect(third.page.locator("#runbook-block-done .block-status")).toHaveText("Ready")
-    await expect(third.page.locator("#runbook-block-warned .block-status")).toHaveText("Ready")
+    await expect(third.page.locator("#runbook-block-done")).toHaveAttribute("data-status", "Idle")
+    await expect(third.page.locator("#runbook-block-warned")).toHaveAttribute("data-status", "Idle")
   })
 
   test("draws a Finish's next steps and success message only once it passes, with confetti that Escape clears; a warning draws neither and fires none", async ({
@@ -155,7 +155,7 @@ test.describe("Finish in the window", () => {
     const warned = page.locator("#runbook-block-warned")
     await trust(page)
 
-    await expect(done.locator(".block-status")).toHaveText("Ready")
+    await expect(done).toHaveAttribute("data-status", "Idle")
     await expect(done.getByText("Next: tell your team.")).toHaveCount(0)
     await expect(done.getByText("You finished this runbook!")).toHaveCount(0)
 

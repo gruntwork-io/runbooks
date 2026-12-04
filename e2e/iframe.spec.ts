@@ -233,7 +233,7 @@ test.describe("Iframe in the window", () => {
     const pick = (selector: string) => inPicker(`document.querySelector('${selector}').click()`)
 
     // A form step whose fields only the page sets.
-    await expect(status).toHaveText("Needs input: Region, Zone")
+    await expect(picker).toHaveAttribute("data-status", "NeedsInput")
     await expect(picker.getByText("(set above)")).toHaveCount(2)
     await picker.getByRole("button", { name: "Load page" }).click()
     await expect.poll(sent).toBe('{"environment":"staging","token":"<redacted>"}')
@@ -243,7 +243,7 @@ test.describe("Iframe in the window", () => {
     await pick('[data-region="eu-west-1"]')
     await expect(field("Region")).toHaveValue("eu-west-1")
     await expect(field("Zone")).toHaveValue("")
-    await expect(status).toHaveText("Needs input: Zone")
+    await expect(picker).toHaveAttribute("data-status", "NeedsInput")
 
     // The last output the page sets submits the form, with no click on Submit.
     await pick('[data-zone="b"]')
@@ -279,12 +279,12 @@ test.describe("Iframe in the window", () => {
 
     // Reload withdraws the outputs, keeps the values, and the new page sets them again.
     await picker.getByRole("button", { name: "Reload" }).click()
-    await expect(status).toHaveText("Ready")
+    await expect(picker).toHaveAttribute("data-status", "Idle")
     await expect(picker.getByRole("alert")).toHaveCount(0)
     await expect.poll(sent).toBe('{"environment":"production","token":"<redacted>"}')
     await pick('[data-region="us-east-1"]')
     await expect(field("Region")).toHaveValue("us-east-1")
-    await expect(status).toHaveText("Ready")
+    await expect(picker).toHaveAttribute("data-status", "Idle")
     await pick('[data-zone="a"]')
     await expect(status).toHaveText("Done")
     await expect(field("Zone")).toHaveValue("a")

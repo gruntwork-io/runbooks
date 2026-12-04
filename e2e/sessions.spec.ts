@@ -474,7 +474,7 @@ test.describe("Saved sessions", () => {
       // waits for greet's output.
       await trust(second.page)
       await expect(greet).toHaveAttribute("data-status", "Idle")
-      await expect(greet.locator(".block-status")).toHaveText("Ready")
+      await expect(greet).toHaveAttribute("data-status", "Idle")
       await expect(replyAgain).toHaveAttribute("data-status", "Blocked")
       await expect(replyAgain.locator(".block-blockers li")).toHaveText([
         "greet to run successfully",

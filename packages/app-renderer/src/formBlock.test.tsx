@@ -144,7 +144,6 @@ describe("a form block's frame", () => {
   it("in instruction mode, takes the values typed and offers no Submit or Reset", async () => {
     const user = userEvent.setup()
     const { asked } = page(viewOf({ _tag: "Idle" }, ["run", "setValues"]), true)
-    expect(screen.getByText("Ready").className).toBe("block-status")
     await user.type(screen.getByRole("textbox", { name: "Region*" }), "e")
     expect(actionButtons()).toEqual([])
     expect(asked).toEqual([{ _tag: "SetValues", values: { region: "e" } }])

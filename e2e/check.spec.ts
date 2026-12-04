@@ -26,7 +26,7 @@ test.describe("Check in the window", () => {
     const missing = page.locator("#runbook-block-missing")
     await trust(page)
 
-    await expect(tools.locator(".block-status")).toHaveText("Ready")
+    await expect(tools).toHaveAttribute("data-status", "Idle")
     // disk reads tools' output and variables.
     await expect(disk.getByText("Waiting for:")).toBeVisible()
     await expect(page.getByRole("button", { name: "Run", exact: true })).toHaveCount(0)

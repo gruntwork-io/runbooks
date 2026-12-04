@@ -101,7 +101,7 @@ test.describe("blocks running at once", () => {
     await expect(producer.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
       "run 1",
     ])
-    await expect(status(consumer)).toHaveText("Ready")
+    await expect(consumer).toHaveAttribute("data-status", "Idle")
 
     await producer.getByRole("button", { name: "Run", exact: true }).click()
     await expect(status(producer)).toHaveText("Running")
@@ -120,7 +120,7 @@ test.describe("blocks running at once", () => {
     await expect(producer.getByLabel("Outputs", { exact: true }).locator("dd")).toHaveText([
       "run 1",
     ])
-    await expect(status(consumer)).toHaveText("Ready")
+    await expect(consumer).toHaveAttribute("data-status", "Idle")
 
     await consumer.getByRole("button", { name: "Run", exact: true }).click()
     await expect(consumer).toHaveAttribute("data-status", "Done")
@@ -145,11 +145,11 @@ test.describe("blocks running at once", () => {
     ])
     await expect(alone.getByRole("button", { name: "Run", exact: true })).toHaveCount(0)
     // A block that doesn't run alone runs beside it.
-    await expect(status(bystander)).toHaveText("Ready")
+    await expect(bystander).toHaveAttribute("data-status", "Idle")
 
     await alone.getByRole("button", { name: "Cancel waiter", exact: true }).click()
     await expect(status(waiter)).toHaveText("Cancelled")
-    await expect(status(alone)).toHaveText("Ready")
+    await expect(alone).toHaveAttribute("data-status", "Idle")
 
     // The exclusive block runs: every other block waits for it.
     await alone.getByRole("button", { name: "Run", exact: true }).click()
@@ -163,7 +163,7 @@ test.describe("blocks running at once", () => {
     fs.writeFileSync(flag("alone"), "")
     await expect(alone).toHaveAttribute("data-status", "Done")
     await expect(waiter.getByRole("button", { name: "Run", exact: true })).toBeVisible()
-    await expect(status(bystander)).toHaveText("Ready")
+    await expect(bystander).toHaveAttribute("data-status", "Idle")
     await bystander.getByRole("button", { name: "Check", exact: true }).click()
     await expect(bystander).toHaveAttribute("data-status", "Done")
     await expect(bystander).toHaveAttribute("data-outcome", "success")

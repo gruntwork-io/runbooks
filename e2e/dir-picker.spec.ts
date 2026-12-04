@@ -38,7 +38,7 @@ test.describe("DirPicker in the window", () => {
     await expect(target.getByTestId("field-path").locator(".form-description")).toHaveText(
       "The folder, relative to the runbook's folder, such as production/us-east-1.",
     )
-    await expect(target.locator(".block-status")).toHaveText("Needs input: Path")
+    await expect(target).toHaveAttribute("data-status", "NeedsInput")
     await expectWaitingFor(show, ["target to run successfully"])
     await expect(target.getByText("Target Path", { exact: true })).toBeVisible()
     await expect(target.getByText("The folder show reads.")).toBeVisible()
@@ -71,7 +71,7 @@ test.describe("DirPicker in the window", () => {
     await expect(field).toHaveValue("production/us-east-1")
     // Two labels, two levels: us-east-1 has no folders, and none is listed below it anyway.
     await expect(target.getByRole("combobox")).toHaveCount(2)
-    await expect(target.locator(".block-status")).toHaveText("Ready")
+    await expect(target).toHaveAttribute("data-status", "Idle")
     // Until the first Submit, the reader still waits.
     await expectWaitingFor(show, ["target to run successfully"])
     await target.getByRole("button", { name: "Submit" }).click()
@@ -96,7 +96,7 @@ test.describe("DirPicker in the window", () => {
     await environment.selectOption("")
     await expect(field).toHaveValue("")
     await expect(region).toHaveCount(0)
-    await expect(target.locator(".block-status")).toHaveText("Needs input: Path")
+    await expect(target).toHaveAttribute("data-status", "NeedsInput")
     await show.getByRole("button", { name: "Reset" }).click()
     await expectWaitingFor(show, ["target to run successfully"])
   })

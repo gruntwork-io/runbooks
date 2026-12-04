@@ -160,12 +160,12 @@ test.describe("kitchen-sink in the window", () => {
     const exprCheck = block(page, "expr-check")
 
     // The titles fill from all-types: enum_field's default before a Submit, and what Submit gives after.
-    await expect(allTypes.locator(".block-status")).toHaveText("Needs input: Required String")
+    await expect(allTypes).toHaveAttribute("data-status", "NeedsInput")
     await expect(exprTest.locator(".block-title")).toHaveText("Deploy to dev")
     await expect(exprCheck.locator(".block-title")).toHaveText("Validate dev environment")
     await allTypes.getByRole("textbox", { name: "Required String" }).fill("filled")
     await allTypes.getByRole("combobox", { name: "Enum Field" }).selectOption("prod")
-    await expect(allTypes.locator(".block-status")).toHaveText("Ready")
+    await expect(allTypes).toHaveAttribute("data-status", "Idle")
     await allTypes.getByRole("button", { name: "Submit", exact: true }).click()
     await expect(allTypes).toHaveAttribute("data-status", "Done")
     await expect(exprTest.locator(".block-title")).toHaveText("Deploy to prod")

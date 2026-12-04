@@ -135,7 +135,6 @@ import {
   type BlockView,
   type DocumentBlock,
   type ExistingFolder,
-  fieldLabel,
   type Instruction,
   type NextRun,
   type OutputView,
@@ -601,7 +600,7 @@ export function BlockFrame({
  * happened (a sign-in's a key), then a spinner, a tick, a warning or a
  * cross. A task whose block names no picture has no column, as today's
  * Template has none. It says nothing a screen reader needs: the status
- * says it in words.
+ * says it in words, or its buttons that it can run.
  */
 function StatusIcon({
   kind,
@@ -736,7 +735,10 @@ function messageOf(
   )
 }
 
-/** A block's status, in words: the frame's, or the block's own message for it (`messageOf`). */
+/**
+ * A block's status, in words: the frame's, or the block's own message for
+ * it (`messageOf`). None while it is ready or needs a value.
+ */
 function Status({
   status,
   onPage,
@@ -757,15 +759,13 @@ function Status({
   readonly kept: boolean
 }) {
   switch (status._tag) {
+    // Nothing, as today's: a ready block's buttons say it can run, and an
+    // empty field says under it that it needs a value.
     case "Idle":
-      return <p className="block-status">Ready</p>
+    case "NeedsInput":
+      return null
     case "Blocked":
       return <Blockers by={status.by} onPage={onPage} cancel={cancel} />
-    case "NeedsInput":
-      // Each field by its label, as the form shows it.
-      return (
-        <p className="block-status">{`Needs input: ${status.fields.map(fieldLabel).join(", ")}`}</p>
-      )
     case "Running":
       return <p className="block-status">{message ?? running}</p>
     case "Done":

@@ -43,7 +43,7 @@ test.describe("Command in the window", () => {
     const fails = page.locator("#runbook-block-fails")
     await trust(page)
 
-    await expect(setup.locator(".block-status")).toHaveText("Ready")
+    await expect(setup).toHaveAttribute("data-status", "Idle")
     // consume reads setup's output and variables.
     await expect(consume.getByText("Waiting for:")).toBeVisible()
     await expect(consume.getByRole("button", { name: "Run" })).toHaveCount(0)
@@ -65,7 +65,7 @@ test.describe("Command in the window", () => {
     expect(made).toEqual([expect.stringMatching(/^v1\/sessions\/dirs\/[\w-]+\/generated\//)])
     expect(fs.readFileSync(path.join(userDataDir, made[0]!), "utf8")).toBe("made\n")
 
-    await expect(consume.locator(".block-status")).toHaveText("Ready")
+    await expect(consume).toHaveAttribute("data-status", "Idle")
     await consume.getByRole("button", { name: "Run" }).click()
     await expect(consume).toHaveAttribute("data-status", "Done")
     await expect(consume).toHaveAttribute("data-outcome", "success")
@@ -94,8 +94,8 @@ test.describe("Command in the window", () => {
     await trust(page)
 
     // The messages read Name and Token, which have no value yet: neither block waits.
-    await expect(greet.locator(".block-status")).toHaveText("Ready")
-    await expect(fails.locator(".block-status")).toHaveText("Ready")
+    await expect(greet).toHaveAttribute("data-status", "Idle")
+    await expect(fails).toHaveAttribute("data-status", "Idle")
 
     await who.getByRole("textbox", { name: "Name" }).fill("Ada")
     await who.getByRole("textbox", { name: "Token" }).fill("tok-FAKE-e2e-77")

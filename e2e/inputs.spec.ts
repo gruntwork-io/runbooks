@@ -72,7 +72,7 @@ test.describe("Inputs in the window", () => {
     await expect(config.getByRole("combobox", { name: "Region" })).toHaveValue("us-east-1")
     await expect(config.getByRole("spinbutton", { name: "Count" })).toHaveValue("2")
     // The engine's error shows before the person touches the field, and the form can't be submitted.
-    await expect(config.locator(".block-status")).toHaveText("Needs input: Name")
+    await expect(config).toHaveAttribute("data-status", "NeedsInput")
     await expect(config.getByTestId("field-Name").locator(".form-error")).toHaveText(
       "Name is required",
     )
@@ -83,7 +83,7 @@ test.describe("Inputs in the window", () => {
     await config.getByRole("textbox", { name: "Name" }).fill("web")
     await config.getByRole("combobox", { name: "Region" }).selectOption("eu-west-1")
     await expect(config.locator(".form-error")).toHaveCount(0)
-    await expect(config.locator(".block-status")).toHaveText("Ready")
+    await expect(config).toHaveAttribute("data-status", "Idle")
     await config.getByRole("button", { name: "Submit" }).click()
     await expect(config).toHaveAttribute("data-status", "Done")
     await expect(config).toHaveAttribute("data-outcome", "success")
@@ -93,7 +93,7 @@ test.describe("Inputs in the window", () => {
       "Undo Submit",
     ])
 
-    await expect(deploy.locator(".block-status")).toHaveText("Ready")
+    await expect(deploy).toHaveAttribute("data-status", "Idle")
     await run(deploy)
     await expectOutputs(deploy, { seen: "web/eu-west-1/2" })
 
@@ -258,7 +258,7 @@ test.describe("Inputs in the window", () => {
     await expect(secret).toHaveAttribute("placeholder", "Hidden: it is sensitive.")
     await expect(field("secret_field").getByRole("button")).toHaveCount(0)
 
-    await expect(form.locator(".block-status")).toHaveText("Needs input: Required String")
+    await expect(form).toHaveAttribute("data-status", "NeedsInput")
     await expectWaitingFor(show, ["all_types to have its values"])
   })
 

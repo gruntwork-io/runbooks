@@ -1283,7 +1283,11 @@ describe("a block's frame, as the engine has the block", () => {
         "The repository at /work/infra is gone: there is no folder there. Clone it again, or select another checkout.",
     }
     render(
-      <FollowingContext value={followingViews(view("repo", { _tag: "Idle" }, { gone }))}>
+      <FollowingContext
+        value={followingViews(
+          view("repo", { _tag: "Failed", error: { _tag: "TaskCancelled" } }, { gone }),
+        )}
+      >
         <Markdown
           document={{
             tree: { type: "root", children: [{ type: "block", index: 0, children: [] }] },
@@ -1305,7 +1309,7 @@ describe("a block's frame, as the engine has the block", () => {
     const frame = screen.getByRole("region", { name: "<Example> block" })
     const said = frame.textContent ?? ""
     expect(said.indexOf("Clones it.")).toBeLessThan(said.indexOf(gone.heading))
-    expect(said.indexOf(gone.message)).toBeLessThan(said.indexOf("Ready"))
+    expect(said.indexOf(gone.message)).toBeLessThan(said.indexOf("Cancelled"))
   })
 
   it("says nothing gone of a block whose view has nothing gone", () => {
@@ -1817,7 +1821,7 @@ describe("a task's default view", () => {
       ),
       placed({ id: "config", class: "form" }),
     )
-    expect(waiting).toContain('<p class="block-status">Needs input: Region</p>')
+    expect(waiting).toContain('data-status="NeedsInput"')
     expect(waiting).not.toContain('class="block-actions"')
   })
 
@@ -1952,8 +1956,7 @@ describe("a task's default view", () => {
     expect([task < form, form < shown.indexOf('data-testid="field-region"')]).toEqual([true, true])
     expect(shown.indexOf('data-testid="field-region"')).toBeLessThan(shown.indexOf(">Run</button>"))
     expect(shown.match(/class="block-header"/g)).toHaveLength(1)
-    expect(shown.match(/class="block-status"/g)).toEqual(['class="block-status"'])
-    expect(shown).toContain('<p class="block-status">Ready</p>')
+    expect(shown).not.toContain('class="block-status"')
     expect(shown).not.toContain(">Submit<")
   })
 
@@ -2945,7 +2948,8 @@ describe("a block's frame, following the engine", () => {
       ).pipe(Effect.timeout("2 seconds")),
     )
     const [ready, running, done] = seen
-    expect(ready).toContain('<p class="block-status">Ready</p>')
+    expect(ready).toContain('data-status="Idle"')
+    expect(ready).not.toContain('class="block-status"')
     expect(ready).toContain(">Run</button>")
     expect(running).toContain('<p class="block-status">Running</p>')
     expect(running).toContain(">Cancel</button>")
