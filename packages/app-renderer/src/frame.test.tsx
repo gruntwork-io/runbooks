@@ -792,7 +792,7 @@ describe("a block's frame, as the engine has the block", () => {
     ])
   })
 
-  it("draws the picture its task's block names while it hasn't run, as today's blocks each draw their own", () => {
+  it("draws the picture its task's block names while it hasn't run, by lucide's name for it, as a tab draws that name", () => {
     const pictured = (icon: string) => {
       const box = globalThis.document.createElement("div")
       box.innerHTML = page(
@@ -803,16 +803,17 @@ describe("a block's frame, as the engine has the block", () => {
         (name) => name !== "lucide" && name !== "block-icon",
       )[0]
     }
-    expect(
-      ["terminal", "question", "branch", "pull-request", "flag", "package"].map(pictured),
-    ).toEqual([
-      "lucide-square-terminal",
-      "lucide-circle-question-mark",
-      "lucide-git-branch",
-      "lucide-git-pull-request",
-      "lucide-flag",
-      "lucide-package-check",
-    ])
+    const names = [
+      "square-terminal",
+      "terminal",
+      "circle-question-mark",
+      "git-branch",
+      "git-pull-request",
+      "flag",
+      "package-check",
+      "cloud",
+    ]
+    expect(names.map(pictured)).toEqual(names.map((name) => `lucide-${name}`))
   })
 
   it("draws no picture column for a task whose block names no picture, whatever its status, as today's Template", () => {
