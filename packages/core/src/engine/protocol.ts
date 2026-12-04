@@ -933,9 +933,16 @@ const summaryHead = <C extends BlockClass>(blockClass: C) => ({
   title: Schema.optionalKey(Schema.String),
 })
 
-/** What a block's summary ends with, whatever its class. */
+/**
+ * What a block's summary ends with, whatever its class. Each member of
+ * `BlockSummary` and `BlockView` spreads it, so `actions` carries an
+ * identifier (`Actions`): a JSON Schema of a summary or a view holds it
+ * once, in its `$defs`, and each member refers to it. The rest of what
+ * every member has, its head's keys and `hidden`, is shorter than a
+ * reference to it.
+ */
 const summaryTail = {
-  actions: Schema.Array(BlockAction),
+  actions: Schema.Array(BlockAction).annotate({ identifier: "Actions" }),
   /**
    * Present while the block is hidden: its `ShownView.hidden`, by its id,
    * so an agent or the test CLI reading one block knows it without the
@@ -1164,7 +1171,13 @@ export type ViewDataDecoded<V> =
   | Exclude<ViewDataView, { readonly _tag: "Read" }>
   | { readonly _tag: "Read"; readonly data: V }
 
-/** What a block's view holds beside its summary (`BlockView`), each on the classes that have it. */
+/**
+ * What a block's view holds beside its summary (`BlockView`), each on the
+ * classes that have it. Those more than one class has, and whose schemas
+ * are longer than a reference to them, carry an identifier (`Sequence`,
+ * `Outputs`, `Sections`, and those their own schemas carry), as
+ * `FieldView`'s do: a JSON Schema of a view holds each once.
+ */
 const viewKeys = {
   /**
    * The last event this view reflects, as a session's view has it
@@ -1172,7 +1185,7 @@ const viewKeys = {
    * shows the values entered, or what changed them since. Absent while the
    * session has logged none.
    */
-  sequence: Schema.optionalKey(Sequence),
+  sequence: Schema.optionalKey(Sequence.annotate({ identifier: "Sequence" })),
   /**
    * A task's or credential block's instruction, from its props and what it
    * reads now, built before trust as the contract has it. Absent for one
@@ -1194,7 +1207,7 @@ const viewKeys = {
    * while it is done; and for a task whose rerun was cancelled after it was
    * done, that done run's (`CancelBlock`, `keptOutputs`). Empty otherwise.
    */
-  outputs: Schema.Record(Schema.String, OutputView),
+  outputs: Schema.Record(Schema.String, OutputView).annotate({ identifier: "Outputs" }),
   /**
    * Present for a task that declares outputs, whose latest run was
    * cancelled after a done run: it is no longer done, and its `outputs`
@@ -1212,7 +1225,7 @@ const viewKeys = {
    * The form's sections, in order, for a form that has any: each its name,
    * which its fields give (`FieldView.section`), and whether it starts folded.
    */
-  sections: Schema.optionalKey(Schema.Array(Section)),
+  sections: Schema.optionalKey(Schema.Array(Section).annotate({ identifier: "Sections" })),
   /**
    * A credential block's state: absent until its lifecycle starts, and
    * while its detection waits for the block a source names, which its
@@ -1852,10 +1865,21 @@ export const Page = Schema.Struct({
 })
 export type Page = typeof Page.Type
 
-/** What a window is shown of every block in the document, whatever its class or configuration. */
+/**
+ * A block's place in `DocumentView.blocks`. Every member of `DocumentBlock`
+ * has one, and a nested form its task's too, so it carries an identifier:
+ * a JSON Schema of the document holds it once, in its `$defs`.
+ */
+const Index = Schema.Int.annotate({ identifier: "Index" })
+
+/**
+ * What a window is shown of every block in the document, whatever its
+ * class or configuration. Of these, only the schemas longer than a
+ * reference to them carry an identifier (`Index`, `Span`).
+ */
 const placedBlock = {
   /** Its place in `DocumentView.blocks`. The tree's `block` node for it holds the same index. */
-  index: Schema.Int,
+  index: Index,
   /** The MDX tag as written, which may be an alias. */
   tag: Schema.String,
   /** The registry block the tag resolves to. */
@@ -1883,7 +1907,7 @@ const placedBlock = {
  * display block, a page block written inside another (`nestedPage`) among
  * them. Only a display block has the key.
  */
-const pageKey = { page: Schema.optionalKey(Page) }
+const pageKey = { page: Schema.optionalKey(Page.annotate({ identifier: "Page" })) }
 
 /**
  * The keys a configured block carries beside every block's, for the
@@ -1896,7 +1920,7 @@ const configuredKeys = {
    * no header and no Submit, since the task's run is what uses its values.
    * Such a form is no progress step: its task is.
    */
-  nestedIn: Schema.Int,
+  nestedIn: Index,
   /**
    * For a task whose run finishes the session, for an alias its block's
    * (`TaskBlock.finishesSession`): only a clean success makes it a done
@@ -1958,7 +1982,7 @@ const configuredKeys = {
  * lists. A display or form block declares nothing (`effects: []` in the
  * block contract).
  */
-const effectsKey = { effects: Schema.Array(MachineEffect) }
+const effectsKey = { effects: Schema.Array(MachineEffect).annotate({ identifier: "Effects" }) }
 const noEffects = { effects: Schema.Tuple([]) }
 
 /**
@@ -1967,6 +1991,11 @@ const noEffects = { effects: Schema.Tuple([]) }
  * misconfigured one.
  */
 const stepKey = <B extends boolean>(step: B) => ({ step: Schema.Literal(step) })
+
+/** A misconfigured block's errors, which both its members have, so they carry an identifier. */
+const errorsKey = {
+  errors: Schema.NonEmptyArray(ConfigError).annotate({ identifier: "ConfigErrors" }),
+}
 
 /** A configured block's `markdown` is of its `props`. */
 const markdownWithProps = Schema.makeFilter(
@@ -2036,12 +2065,12 @@ export const DocumentBlock = everyClass(
       ...placedBlock,
       class: Schema.Literal("display"),
       ...pageKey,
-      errors: Schema.NonEmptyArray(ConfigError),
+      ...errorsKey,
     }),
     Schema.TaggedStruct("Misconfigured", {
       ...placedBlock,
       class: Schema.Literals(["form", "task", "credential"]),
-      errors: Schema.NonEmptyArray(ConfigError),
+      ...errorsKey,
     }),
   ]),
 )

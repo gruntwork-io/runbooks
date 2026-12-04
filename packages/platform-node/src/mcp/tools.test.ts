@@ -615,22 +615,33 @@ describe("the MCP tools", () => {
   it("holds in its `$defs`, once, each part a block's summary, view or place in the document repeats, and refers to it from each class that has it", async () => {
     await withTools(AGENTS, async ({ mcp }) => {
       const { tools } = await mcp.listTools()
-      // By how many classes carry it: a status the three with a lifecycle, fields a form and a task, files on disk all four.
+      // By how many classes carry it: a status the three with a lifecycle, fields and sections a form and a task, actions, files on disk and a sequence all four.
+      const summary = { BlockStatus: 3, Actions: 4 }
       const view = {
-        BlockStatus: 3,
+        ...summary,
         FieldView: 2,
+        Sections: 2,
         FilesOnDisk: 4,
+        Sequence: 4,
         ViewDataView: 3,
         Instruction: 2,
-        OutputView: 3,
+        Outputs: 3,
       }
       const held = {
         get_block: view,
         wait_for_block: view,
-        get_session: { BlockStatus: 3 },
-        open_session: { BlockStatus: 3 },
-        // Every variant of a document's block has a span: five configured, two misconfigured.
-        get_document: { Span: 7, MarkdownTrees: 5, ShowCondition: 2 },
+        get_session: summary,
+        open_session: summary,
+        // Every variant of a document's block has a span and an index, five configured and two misconfigured, and a nested form its task's index too.
+        get_document: {
+          Span: 7,
+          Index: 8,
+          MarkdownTrees: 5,
+          ShowCondition: 2,
+          Effects: 2,
+          Page: 2,
+          ConfigErrors: 2,
+        },
       }
       for (const [name, ids] of Object.entries(held)) {
         const schema = tools.find((tool) => tool.name === name)?.outputSchema
