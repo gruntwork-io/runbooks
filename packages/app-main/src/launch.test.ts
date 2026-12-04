@@ -339,21 +339,34 @@ describe("openDropped", () => {
       }),
     )
 
-  it("has a dropped runbook's path open in place of the shown one, as File > Open Runbook… has one chosen open", () => {
+  it("has a dropped runbook's path open in place of the shown one, as File > Open Runbook… has one chosen open, with how many files were dropped together", () => {
     const file = path.join(os.tmpdir(), "dropped", "runbook.mdx")
     const folder = path.join(os.tmpdir(), "dropped")
-    expect(drop(file, folder)).toEqual({
+    expect(drop({ path: file, files: 1 }, { path: folder, files: 3 })).toEqual({
       waiting: [
-        { argument: file, startedIn: undefined, inPlace: true },
-        { argument: folder, startedIn: undefined, inPlace: true },
+        { argument: file, startedIn: undefined, inPlace: true, dropped: { files: 1 } },
+        { argument: folder, startedIn: undefined, inPlace: true, dropped: { files: 3 } },
       ],
       lines: [],
     })
   })
 
-  it("opens nothing for what no drop gives: a relative path, a remote source, an empty path or no string", () => {
+  it("opens nothing for what no drop gives: a relative path, a remote source, an empty path, no count of files, or no drop at all", () => {
+    const file = path.join(os.tmpdir(), "dropped", "runbook.mdx")
     expect(
-      drop("dropped/runbook.mdx", "github.com/acme/runbooks//vpc", "", 1, undefined, ["/a"]),
+      drop(
+        { path: "dropped/runbook.mdx", files: 1 },
+        { path: "github.com/acme/runbooks//vpc", files: 1 },
+        { path: "", files: 1 },
+        { path: file },
+        { path: file, files: 0 },
+        { path: file, files: 1.5 },
+        { path: file, files: "1" },
+        file,
+        1,
+        undefined,
+        [file],
+      ),
     ).toEqual({ waiting: [], lines: [] })
   })
 })

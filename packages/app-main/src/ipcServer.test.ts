@@ -30,6 +30,7 @@ import {
 } from "./ipcServer.ts"
 import {
   type Launch,
+  type LaunchNotice,
   type Launches,
   makeLaterLaunches,
   MAX_WAITING_LAUNCHES,
@@ -93,10 +94,13 @@ class FakeContents extends EventEmitter {
 let folder: string
 let contents: FakeContents
 let logged: string[]
+/** What main told the window of the launches it served (`Launches.tell`). */
+let told: LaunchNotice[]
 beforeEach(() => {
   folder = realpathSync(mkdtempSync(path.join(os.tmpdir(), "runbooks-ipc-server-")))
   contents = new FakeContents()
   logged = []
+  told = []
 })
 afterEach(() => rmSync(folder, { recursive: true, force: true }))
 
@@ -648,6 +652,7 @@ const launchesOf = (
   clones: path.join(folder, "user data", "v1", "clones"),
   log: (line) => logged.push(line),
   show: () => shown.push("shown"),
+  tell: (notice) => told.push(notice),
 })
 
 describe("a runbook the launch names", () => {
@@ -945,6 +950,125 @@ describe("a runbook a later launch names", () => {
     expect(shown).toEqual([])
     expect(logged).toEqual([
       `Runbooks could not open ${path.join(folder, "missing")}: there is no file or folder there.`,
+    ])
+  })
+
+  it("tells the window why one did not open: nothing there, a folder with no runbook, or the runbook's errors", async () => {
+    const missing = path.join(folder, "missing")
+    const empty = path.join(folder, "empty")
+    mkdirSync(empty)
+    const refused = path.join(folder, "refused.mdx")
+    writeFileSync(refused, "# Refused\n\n[click](javascript:alert(1))\n")
+    const large = path.join(folder, "large.mdx")
+    writeFileSync(large, `# Large\n\n${"x".repeat(256 * 1024)}\n`)
+    const { sessions, shown } = await serveLater(
+      FIXTURE,
+      [missing, empty, refused, large].map((argument) => ({
+        argument,
+        startedIn: folder,
+        inPlace: true,
+      })),
+      () => told.length === 4,
+    )
+    expect(sessions).toEqual([path.join(FIXTURE, "runbook.mdx")])
+    expect(shown).toEqual([])
+    expect(told.map(({ type, message }) => [type, message])).toEqual([
+      ["error", `Runbooks could not open ${missing}`],
+      ["error", `Runbooks could not open ${empty}`],
+      ["error", `Runbooks could not open ${refused}`],
+      ["error", `Runbooks could not open ${large}`],
+    ])
+    expect(told[0]?.detail).toBe("There is no file or folder there.")
+    expect(told[1]?.detail).toBe("The folder has no runbook.mdx.")
+    expect(told[2]?.detail).toStartWith(`${refused}:3:1: \`javascript:\` URLs`)
+    expect(told[3]?.detail).toContain("over the 262144 bytes (256 KiB) a runbook file may hold")
+  })
+
+  it("tells the window the first 10 of a runbook's errors, and how many more the log has", async () => {
+    const refused = path.join(folder, "refused.mdx")
+    const links = 12
+    writeFileSync(
+      refused,
+      `# Refused\n\n${Array.from({ length: links }, (_, i) => `[l${i}](javascript:alert(${i}))`).join("\n\n")}\n`,
+    )
+    await serveLater(
+      FIXTURE,
+      [{ argument: refused, startedIn: folder, inPlace: true }],
+      () => told.length === 1,
+    )
+    const lines = told[0]?.detail.split("\n") ?? []
+    expect(lines).toHaveLength(11)
+    expect(lines.slice(0, 10).every((line) => line.startsWith(`${refused}:`))).toBe(true)
+    expect(lines.at(-1)).toBe("…and 2 more.")
+    // The log has every one.
+    expect(logged.filter((line) => line.startsWith(`  ${refused}:`))).toHaveLength(links)
+  })
+
+  it("refuses a dropped file that isn't a runbook by its name, as File > Open Runbook…'s dialog offers none, and tells the window", async () => {
+    const notes = path.join(folder, "notes.txt")
+    writeFileSync(notes, "# Notes\n")
+    const { sessions, shown } = await serveLater(
+      FIXTURE,
+      [{ argument: notes, startedIn: undefined, inPlace: true, dropped: { files: 1 } }],
+      () => told.length === 1,
+    )
+    expect(sessions).toEqual([path.join(FIXTURE, "runbook.mdx")])
+    expect(shown).toEqual([])
+    expect(told).toEqual([
+      {
+        type: "error",
+        message: `Runbooks could not open ${notes}`,
+        detail: "It isn't a runbook. Drop a .mdx or .md file, or a folder that holds runbook.mdx.",
+      },
+    ])
+    expect(logged).toEqual([
+      `Runbooks could not open ${notes}: it isn't a runbook. Drop a .mdx or .md file, or a folder that holds runbook.mdx.`,
+    ])
+  })
+
+  it("opens a dropped .md file, a .MDX one, and a folder's runbook.mdx, and tells the window nothing", async () => {
+    const md = path.join(folder, "notes.md")
+    const upper = path.join(folder, "UPPER.MDX")
+    writeFileSync(md, "# Notes\n")
+    writeFileSync(upper, "# Upper\n")
+    const { sessions, shown } = await serveLater(
+      undefined,
+      [md, upper, FIXTURE].map((argument) => ({
+        argument,
+        startedIn: undefined,
+        dropped: { files: 1 },
+      })),
+      (seen) => seen.length === 3,
+    )
+    expect(sessions).toEqual([md, upper, path.join(FIXTURE, "runbook.mdx")])
+    expect(told).toEqual([])
+  })
+
+  it("opens the first of several files dropped together and tells the window, or says it tried only the first", async () => {
+    const one = path.join(folder, "one.mdx")
+    writeFileSync(one, "# One\n")
+    const missing = path.join(folder, "missing.mdx")
+    const { sessions } = await serveLater(
+      FIXTURE,
+      [
+        { argument: one, startedIn: undefined, inPlace: true, dropped: { files: 3 } },
+        { argument: missing, startedIn: undefined, inPlace: true, dropped: { files: 2 } },
+      ],
+      () => told.length === 2,
+    )
+    expect(sessions).toEqual([one])
+    expect(told).toEqual([
+      {
+        type: "info",
+        message: "3 files dropped; opened the first",
+        detail: `Runbooks opens one runbook at a time. It opened ${one}.`,
+      },
+      {
+        type: "error",
+        message: `Runbooks could not open ${missing}`,
+        detail:
+          "There is no file or folder there.\nRunbooks opens one runbook at a time, so it tried only the first of the 2 files dropped.",
+      },
     ])
   })
 

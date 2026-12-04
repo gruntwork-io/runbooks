@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { type DropEvent, type DropTarget, followDrops } from "./dropped.ts"
+import { type DropEvent, type Dropped, type DropTarget, followDrops } from "./dropped.ts"
 
 /** A page's window that hands each event to the listeners for its type, as the DOM does. */
 function fakeWindow() {
@@ -35,11 +35,11 @@ function fakeWindow() {
 /** Follows drops over a fake window, with each file's path its name, and gives what it sent. */
 function following() {
   const window = fakeWindow()
-  const sent: Array<string> = []
+  const sent: Array<Dropped> = []
   followDrops(
     window.target,
     (file) => file.name,
-    (path) => sent.push(path),
+    (dropped) => sent.push(dropped),
   )
   return { ...window, sent }
 }
@@ -55,13 +55,17 @@ describe("followDrops", () => {
     })
   })
 
-  it("sends main the path of the first file dropped", () => {
+  it("sends main the path of the first file dropped, and how many were dropped together", () => {
     const { fire, sent } = following()
     expect(fire("drop", { files: [file("/r/runbook.mdx"), file("/s/runbook.mdx")] })).toEqual({
       prevented: true,
       dropEffect: "none",
     })
-    expect(sent).toEqual(["/r/runbook.mdx"])
+    fire("drop", { files: [file("/t/runbook.mdx")] })
+    expect(sent).toEqual([
+      { path: "/r/runbook.mdx", files: 2 },
+      { path: "/t/runbook.mdx", files: 1 },
+    ])
   })
 
   it("leaves a drag with no file in it, as text dragged in the page, and a drop the page took first", () => {
