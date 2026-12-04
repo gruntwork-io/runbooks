@@ -521,7 +521,7 @@ tools:
     fs.writeFileSync(path.join(home, ".bash_profile"), "exit 3\n")
     const why =
       "Runbooks couldn't read PATH again from your login shell: /bin/bash printed no PATH."
-    const notice = block.getByRole("status", { name: "The run used the PATH from before" })
+    const notice = block.getByRole("region", { name: "The run used the PATH from before" })
     await again.click()
     await expect(notice.getByText(why, { exact: true })).toBeVisible({ timeout: 30_000 })
     await expect(block).toHaveAttribute("data-status", "Done")
@@ -569,7 +569,7 @@ tools:
     const notice = page.getByRole("status", { name: "PATH wasn't read again" })
     const said = (why: string) =>
       block
-        .getByRole("status", { name: "The run used the PATH from before" })
+        .getByRole("region", { name: "The run used the PATH from before" })
         .getByText(`Runbooks couldn't read PATH again from your login shell: /bin/bash ${why}`, {
           exact: true,
         })

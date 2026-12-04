@@ -564,7 +564,9 @@ test.describe("Saved sessions", () => {
     try {
       await expectRunbook(third.page, "Clone runbook")
       const block = blockOf(third.page, "repo")
-      await expect(block.getByText("This block's repository is gone")).toBeVisible({
+      await expect(
+        block.getByRole("region", { name: "This block's repository is gone" }),
+      ).toBeVisible({
         timeout: 30_000,
       })
       await expect(block.getByRole("button", { name: "Reset", exact: true })).toHaveCount(0)

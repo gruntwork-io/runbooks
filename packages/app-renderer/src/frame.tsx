@@ -114,6 +114,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
   useContext,
+  useEffect,
   useState,
 } from "react"
 import {
@@ -864,14 +865,45 @@ function alone(runsAlone: Extract<Blocker, { readonly _tag: "Exclusive" }>["runs
  */
 function BlockNotice({ notice }: { readonly notice: NonNullable<BlockView["notices"]>[number] }) {
   return (
-    // A status, so a notice posted mid-run, as a PATH not read again is, is announced.
-    <section className="block-notice" role="status" aria-label={notice.heading}>
-      <AlertTriangle aria-hidden="true" />
-      <div>
-        <p className="block-notice-heading">{notice.heading}</p>
-        <p className="block-notice-message">{notice.message}</p>
-      </div>
-    </section>
+    <>
+      {/* So a notice posted mid-run, as a PATH not read again is, is announced. */}
+      <Announced>
+        <p>{notice.heading}</p>
+        <p>{notice.message}</p>
+      </Announced>
+      <section className="block-notice" aria-label={notice.heading}>
+        <AlertTriangle aria-hidden="true" />
+        <div>
+          <p className="block-notice-heading">{notice.heading}</p>
+          <p className="block-notice-message">{notice.message}</p>
+        </div>
+      </section>
+    </>
+  )
+}
+
+/**
+ * How long after a status region is drawn it gets its words: a screen
+ * reader announces a change to a region it already has, and often not a
+ * region drawn with its words in it.
+ */
+const ANNOUNCE_AFTER_MILLIS = 100
+
+/**
+ * A status (`role="status"`) a screen reader announces as it is drawn:
+ * drawn empty, then given `children` `ANNOUNCE_AFTER_MILLIS` later. Only
+ * a reader has it: what it says is drawn beside it.
+ */
+function Announced({ children }: { readonly children: ReactNode }) {
+  const [given, setGiven] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setGiven(true), ANNOUNCE_AFTER_MILLIS)
+    return () => clearTimeout(timer)
+  }, [])
+  return (
+    <div role="status" className="sr-only">
+      {given ? children : null}
+    </div>
   )
 }
 
@@ -1346,53 +1378,60 @@ function BlockQuestion({
     event.preventDefault()
     cancel()
   }
+  const agentAsks =
+    origin === "agent"
+      ? `An AI agent asks to run this block. ${orList(choices.map(({ label }) => label))} approves its run, which runs on this machine with your credentials. Cancel denies it.`
+      : undefined
   return (
-    // A status, so a question asked as the person or an agent asks for the run is announced.
-    <section className="block-question" role="status" aria-label={heading}>
-      <p>
-        <strong>{heading}</strong>
-      </p>
-      {origin === "agent" ? (
+    <>
+      {/* So a question asked as the person or an agent asks for the run is announced. */}
+      <Announced>
+        <p>{heading}</p>
+        {agentAsks === undefined ? null : <p>{agentAsks}</p>}
+        <p>{subject}</p>
+        <p>{message}</p>
+      </Announced>
+      <section className="block-question" aria-label={heading}>
         <p>
-          An AI agent asks to run this block. {orList(choices.map(({ label }) => label))} approves
-          its run, which runs on this machine with your credentials. Cancel denies it.
+          <strong>{heading}</strong>
         </p>
-      ) : null}
-      <p>
-        <code>{subject}</code>
-      </p>
-      <p className="block-question-message">{message}</p>
-      <div className="block-actions">
-        {/* Each answer names the subject it was given for: the engine asks again if that changed. */}
-        {choices.map((choice) => (
+        {agentAsks === undefined ? null : <p>{agentAsks}</p>}
+        <p>
+          <code>{subject}</code>
+        </p>
+        <p className="block-question-message">{message}</p>
+        <div className="block-actions">
+          {/* Each answer names the subject it was given for: the engine asks again if that changed. */}
+          {choices.map((choice) => (
+            <Button
+              key={choice.key}
+              type="button"
+              // Only a choice the person alone gives is destructive.
+              variant={
+                "destructive" in choice && choice.destructive === true ? "destructive" : "outline"
+              }
+              size="sm"
+              disabled={off}
+              onKeyDown={escape}
+              onClick={() => send({ _tag: "RunBlock", answer: { choice: choice.key, subject } })}
+            >
+              {choice.label}
+            </Button>
+          ))}
           <Button
-            key={choice.key}
             type="button"
-            // Only a choice the person alone gives is destructive.
-            variant={
-              "destructive" in choice && choice.destructive === true ? "destructive" : "outline"
-            }
+            variant="outline"
             size="sm"
             disabled={off}
+            autoFocus={origin === "person"}
             onKeyDown={escape}
-            onClick={() => send({ _tag: "RunBlock", answer: { choice: choice.key, subject } })}
+            onClick={cancel}
           >
-            {choice.label}
+            Cancel
           </Button>
-        ))}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={off}
-          autoFocus={origin === "person"}
-          onKeyDown={escape}
-          onClick={cancel}
-        >
-          Cancel
-        </Button>
-      </div>
-    </section>
+        </div>
+      </section>
+    </>
   )
 }
 

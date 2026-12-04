@@ -35,6 +35,18 @@ const { buttonVariants } = await import("@runbooks/ui/button")
 const { Markdown, useShownFrames } = await import("./markdown.tsx")
 const { act: inReact, cleanup, fireEvent, render, screen } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
+
+/**
+ * Each status region on the page, drawn empty, then, once a screen reader
+ * would have them, the same regions with their words: each region's lines.
+ */
+const announced = async (): Promise<ReadonlyArray<ReadonlyArray<string | null>>> => {
+  const regions = screen.getAllByRole("status")
+  expect(regions.map((region) => region.textContent)).toEqual(regions.map(() => ""))
+  await inReact(() => Effect.runPromise(Effect.sleep(150)))
+  expect(screen.getAllByRole("status")).toEqual(regions)
+  return regions.map((region) => Array.from(region.querySelectorAll("p"), (p) => p.textContent))
+}
 afterEach(cleanup)
 
 // The frame the walk draws each block in, over document blocks as the
@@ -1170,7 +1182,7 @@ describe("a block's frame, as the engine has the block", () => {
     expect(shown()).toEqual(folded)
   })
 
-  it("says each notice the engine posted under the block's description, its heading over its message, as a warning, oldest first", () => {
+  it("says each notice the engine posted under the block's description, its heading over its message, as a warning, oldest first, and announces each", async () => {
     const notices = [
       {
         heading: "This block's repository is gone",
@@ -1196,7 +1208,7 @@ describe("a block's frame, as the engine has the block", () => {
       </FollowingContext>,
     )
     for (const notice of notices) {
-      const said = screen.getByRole("status", { name: notice.heading })
+      const said = screen.getByRole("region", { name: notice.heading })
       expect(said.className).toBe("block-notice")
       expect(said.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
       expect([...said.querySelectorAll("p")].map((line) => line.textContent)).toEqual([
@@ -1210,6 +1222,8 @@ describe("a block's frame, as the engine has the block", () => {
     expect(said.indexOf("Clones it.")).toBeLessThan(said.indexOf(notices[0].heading))
     expect(said.indexOf(notices[0].message)).toBeLessThan(said.indexOf(notices[1].heading))
     expect(said.indexOf(notices[1].message)).toBeLessThan(said.indexOf("Ready"))
+    // A status region of its own, drawn empty, then given the notice's words, so a reader announces them.
+    expect(await announced()).toEqual(notices.map(({ heading, message }) => [heading, message]))
   })
 
   it("says nothing under a block whose view has no notices", () => {
@@ -1969,7 +1983,7 @@ describe("a task's default view", () => {
     return asked
   }
 
-  const region = () => screen.getByRole("status", { name: "The folder is already there" })
+  const region = () => screen.getByRole("region", { name: "The folder is already there" })
 
   /** The question's buttons, as the person reaches them. */
   const answers = () => {
@@ -2093,13 +2107,23 @@ describe("a task's default view", () => {
     expect(region().textContent).toContain("An AI agent asks to run this block.")
   })
 
-  it("says an agent asked for the run when its run met the question, naming each choice, as the person's answer approves it", () => {
+  it("says an agent asked for the run when its run met the question, naming each choice, as the person's answer approves it, and announces it", async () => {
     askingAbout("agent")
-    expect(Array.from(region().querySelectorAll("p"), (p) => p.textContent)).toEqual([
+    const words = [
       "The folder is already there",
       "An AI agent asks to run this block. Delete & Clone or Use existing approves its run, which runs on this machine with your credentials. Cancel denies it.",
       "/work/s/infra",
       FOLDER_QUESTION.message,
+    ]
+    expect(Array.from(region().querySelectorAll("p"), (p) => p.textContent)).toEqual(words)
+    // A status region of its own, drawn empty, then given the question's words, so a reader announces them.
+    expect(await announced()).toEqual([words])
+  })
+
+  it("announces the person's own question, a status region drawn empty, then given its words", async () => {
+    askingAbout("person")
+    expect(await announced()).toEqual([
+      ["The folder is already there", "/work/s/infra", FOLDER_QUESTION.message],
     ])
   })
 

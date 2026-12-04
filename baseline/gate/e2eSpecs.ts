@@ -874,7 +874,11 @@ export const E2E_COUNTERPARTS: { readonly [Spec in OldSpec]: Counterpart } = {
       {
         file: "e2e/sessions.spec.ts",
         test: "keeps a selected repository on the next launch, and starts the block over once it is gone",
-        asserts: 'await expect(block.getByText("This block\'s repository is gone")).toBeVisible({',
+        asserts: [
+          "await expect(",
+          'block.getByRole("region", { name: "This block\'s repository is gone" }),',
+          ").toBeVisible({",
+        ].join("\n"),
       },
       {
         file: "e2e/sessions.spec.ts",
