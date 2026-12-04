@@ -4290,10 +4290,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
    */
   const checkResumed = (runner: Runner): Effect.Effect<void> =>
     Effect.suspend(() => {
-      const runsToCheck = Array.from(records.values()).flatMap(({ run }) =>
-        run?.awaitsCheck === true ? [run] : [],
+      // A set: a later block of a kept block's id holds the same run.
+      const runsToCheck = new Set(
+        Array.from(records.values()).flatMap(({ run }) => (run?.awaitsCheck === true ? [run] : [])),
       )
-      if (runsToCheck.length === 0) return Effect.void
+      if (runsToCheck.size === 0) return Effect.void
       for (const run of runsToCheck) run.awaitsCheck = false
       return Effect.flatMap(baseEnvironment, (base) => {
         const env: RunEnv = Object.fromEntries(base)
