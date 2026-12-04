@@ -259,6 +259,10 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
   Tells: defineTask({ ...TOY_REGISTRY.Run, name: "Tells", messages: { success: "doneMessage" } }),
   /** An alias of Tells, which has its messages. */
   Teller: { name: "Teller", since: "0.1.0", of: "Tells", locked: { shell: "sh" } },
+  /** A task with a picture of its own, as Command's terminal. */
+  Pictured: defineTask({ ...TOY_REGISTRY.Run, name: "Pictured", icon: "terminal" }),
+  /** An alias of Pictured, which has its picture. */
+  PicturedAlias: { name: "PicturedAlias", since: "0.1.0", of: "Pictured", locked: { shell: "sh" } },
   /** A task whose run finishes the session, as Finish's does. */
   Wrap: defineTask({ ...TOY_REGISTRY.Run, name: "Wrap", finishesSession: true }),
   /** An alias of Wrap, whose runs finish it too. */
@@ -1643,6 +1647,28 @@ describe("the session's document", () => {
           ["Configured", "say_hi", "say-hi"],
           ["Misconfigured", "broken_run", "broken-run"],
           ["Configured", "plain", undefined],
+        ])
+      }),
+    )
+  })
+
+  it("names the picture a task's block draws, for an alias its block's, a misconfigured task's too, and none for a block that names none", async () => {
+    const runbook = [
+      FORM,
+      '<Pictured id="pictured" />',
+      '<PicturedAlias id="alias" />',
+      '<Pictured id="broken" args="not-a-list" />',
+      '<Probe id="tools" command="x" />',
+    ].join("\n\n")
+    await withClients({ runbook }, ({ person }) =>
+      Effect.gen(function* () {
+        const { blocks } = yield* person.GetDocument({ session: (yield* opened(person)).session })
+        expect(blocks.map((block) => [block.tag, block._tag, block.icon])).toEqual([
+          ["Form", "Configured", undefined],
+          ["Pictured", "Configured", "terminal"],
+          ["PicturedAlias", "Configured", "terminal"],
+          ["Pictured", "Misconfigured", "terminal"],
+          ["Probe", "Configured", undefined],
         ])
       }),
     )
