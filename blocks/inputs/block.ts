@@ -24,6 +24,7 @@ import { defineForm, PropError, type PropErrors, RunbookPath } from "@runbooks/b
 import { FieldValue, type FormSpec } from "@runbooks/blocks-core/form"
 import {
   boilerplateFileIn,
+  ignoredInFile,
   prefilledProblems,
   readBoilerplateFile,
   readBoilerplateForm,
@@ -103,7 +104,7 @@ function fileForm(
           new PropError({ prop: "path", message, at: { file: found.file, line, column } }),
       ),
     )
-  const problems = prefilledProblems(read.success, p.prefilledVariables)
+  const problems = prefilledProblems(read.success.spec, p.prefilledVariables)
   if (problems.length > 0)
     return Effect.fail([
       new PropError({
@@ -111,7 +112,7 @@ function fileForm(
         message: `the \`prefilledVariables\` prop of <Inputs>: ${problems.map(({ message }) => message).join("; ")}`,
       }),
     ])
-  return Effect.succeed(withPrefilled(read.success, p.prefilledVariables))
+  return Effect.succeed(withPrefilled(read.success.spec, p.prefilledVariables))
 }
 
 export const inputs = defineForm({
@@ -122,6 +123,14 @@ export const inputs = defineForm({
   children: { kind: "yaml", prop: "yaml" },
   references: {},
   runbookFiles: (p) => (p.path === undefined ? [] : [p.path]),
+  ignoredSettings: (p, files) =>
+    p.path !== undefined
+      ? ignoredInFile(files, p.path, "path")
+      : readBoilerplateForm(p.yaml).warnings.map(({ path, message }) => ({
+          _tag: "InChildren",
+          path,
+          message,
+        })),
   provides: ["values"],
   effects: [],
   outputs: () => ({}),

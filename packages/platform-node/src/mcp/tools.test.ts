@@ -11,7 +11,12 @@ import {
 import { MAX_PROVIDER_WORDS } from "@runbooks/core/credential/lifecycle"
 import { serveEngine } from "@runbooks/core/handlers"
 import { makeInProcessClient } from "@runbooks/core/inProcess"
-import { type EngineClient, type SettingsChange } from "@runbooks/core/protocol"
+import {
+  type EngineClient,
+  FieldView,
+  type SettingsChange,
+  ValidationView,
+} from "@runbooks/core/protocol"
 import {
   type ScriptedProvider,
   testCredentialProviders,
@@ -150,7 +155,7 @@ const LINKED_TEXT = [
     '  default: "admin:{{ .password }}"',
     "- name: region",
     "  type: enum",
-    "  optionsFrom: { block: regions, output: names }",
+    "  options: { _tag: FromOutput, block: regions, output: names }",
     "  default: eu-west-1",
     "```",
     "</Form>",
@@ -259,6 +264,17 @@ const served = (settings: SettingsChange, database = memorySessionDatabase()) =>
 /** Agents may drive the app; their runs wait for the person's approval, as the setting's default has it. */
 const AGENTS: SettingsChange = { agentAccess: true }
 
+/** Every key a JSON Schema's objects name, however deep. */
+const propertyNames = (schema: unknown): ReadonlyArray<string> => {
+  if (Array.isArray(schema)) return schema.flatMap(propertyNames)
+  if (typeof schema !== "object" || schema === null) return []
+  const named = "properties" in schema ? schema.properties : undefined
+  return [
+    ...(typeof named === "object" && named !== null ? Object.keys(named) : []),
+    ...Object.values(schema).flatMap(propertyNames),
+  ]
+}
+
 interface Harness {
   readonly mcp: Client
   /** The person's own client, for what only a person does: open, trust, type a secret. */
@@ -335,6 +351,47 @@ describe("the MCP tools", () => {
       // A command that answers nothing answers null.
       const reset = tools.find((tool) => tool.name === "reset_block")
       expect(reset?.outputSchema?.properties).toEqual({ result: { type: "null" } })
+    })
+  })
+
+  it("holds once, in its `$defs`, each big schema every member of a field's view has, in a tool that answers field views", async () => {
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      for (const name of ["confirm_inputs", "get_block"]) {
+        const schema = tools.find((tool) => tool.name === name)?.outputSchema
+        const text = JSON.stringify(schema)
+        const defs: Record<string, unknown> = Object.assign({}, schema?.["$defs"])
+        const times = (part: string) => text.split(part).length - 1
+        expect(
+          ["ValueLine", "ValidationView", "FieldValueView"].map((id) => [
+            name,
+            id,
+            defs[id] === undefined ? 0 : times(JSON.stringify(defs[id])),
+          ]),
+        ).toEqual(["ValueLine", "ValidationView", "FieldValueView"].map((id) => [name, id, 1]))
+        // Each member of a field's view refers to its parts' schema.
+        expect(times(`"$ref":"#/$defs/ValueLine"`)).toBe(FieldView.members.length)
+      }
+    })
+  })
+
+  it("takes no key of a field's view, or of its rules, in any tool's input, but the value and parts a field is set with", async () => {
+    // A field's shape, and its rules', change what a tool answers, never what it takes.
+    const rules = Schema.toStandardJSONSchemaV1(Schema.toCodecJson(ValidationView))["~standard"]
+    const shown = new Set([
+      ...FieldView.members.flatMap((member) => Object.keys(member.fields)),
+      ...propertyNames(rules.jsonSchema.input({ target: "draft-2020-12" })),
+    ])
+    for (const setWith of ["value", "parts"]) shown.delete(setWith)
+    expect([...shown]).toEqual(expect.arrayContaining(["multiline", "items", "min", "pattern"]))
+    await withTools(AGENTS, async ({ mcp }) => {
+      const { tools } = await mcp.listTools()
+      expect(tools.length).toBeGreaterThan(0)
+      for (const tool of tools)
+        expect([
+          tool.name,
+          propertyNames(tool.inputSchema).filter((key) => shown.has(key)),
+        ]).toEqual([tool.name, []])
     })
   })
 

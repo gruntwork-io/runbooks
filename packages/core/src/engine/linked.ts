@@ -31,8 +31,9 @@ import { templateReferences } from "../document/templateReferences.ts"
 import { actionSpans, blankConstants, templateActions, valueAt } from "../document/valueTemplate.ts"
 import {
   describeOptionsSource,
-  optionFields,
   parseOutputOptions,
+  type ShownOptions,
+  shownOptions,
 } from "../domain/boilerplate/options.ts"
 import { isTemplateString } from "../domain/boilerplate/templateString.ts"
 import { type Held, hold, reveal, visible } from "./held.ts"
@@ -1104,14 +1105,14 @@ export const waitMessages = (
   )
 
 /**
- * What a field's options from an output (`Field.optionsFrom`) come to, from
+ * What a field's options from an output (`OptionsSource`) come to, from
  * what its block gave (`LinkLookup.output`). The boilerplate reader took
  * the block's id from a `{{ .outputs.<block>.<key> }}`, so it is one.
  */
 export function linkedOptions(
   source: OptionsSource,
   output: LinkLookup["output"],
-): Linked<Pick<Field, "options" | "optionLabels">> {
+): Linked<ShownOptions> {
   const reference = { expression: "", blockId: source.block, outputName: source.output }
   const named = describeOptionsSource(reference)
   const block = toBlockId(source.block)
@@ -1134,6 +1135,6 @@ export function linkedOptions(
     }
   const parsed = parseOutputOptions(reference, given.value)
   return parsed.ok
-    ? { _tag: "Ready", value: optionFields(parsed.items) }
+    ? { _tag: "Ready", value: shownOptions(parsed.items) }
     : { _tag: "Failed", error: parsed.error }
 }

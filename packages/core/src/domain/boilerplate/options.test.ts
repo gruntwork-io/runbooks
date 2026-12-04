@@ -1,8 +1,7 @@
 import { describe, it, expect } from "bun:test"
 import {
-  optionFields,
-  optionItems,
-  optionMembershipError,
+  listedOptions,
+  shownOptions,
   parseOptionsReference,
   parseOutputOptions,
   type OptionsReference,
@@ -101,65 +100,23 @@ describe("parseOutputOptions", () => {
   })
 })
 
-describe("optionFields and optionItems", () => {
-  it("keeps plain strings as values only", () => {
-    const fields = optionFields([
+describe("shownOptions and listedOptions", () => {
+  it("keep plain strings as values only", () => {
+    const items = [
       { value: "dev", label: "dev" },
       { value: "prod", label: "prod" },
-    ])
-    expect(fields).toEqual({ options: ["dev", "prod"] })
-    expect(optionItems(fields)).toEqual([
-      { value: "dev", label: "dev" },
-      { value: "prod", label: "prod" },
-    ])
+    ] as const
+    expect(shownOptions(items)).toEqual({ options: ["dev", "prod"] })
+    expect(listedOptions(items)).toEqual({ _tag: "Listed", values: ["dev", "prod"] })
   })
 
-  it("keeps the labels by value when any differs", () => {
-    const fields = optionFields([
+  it("keep the labels by value when any differs", () => {
+    const items = [
       { value: "eastus", label: "East US" },
       { value: "westus", label: "westus" },
-    ])
-    expect(fields).toEqual({
-      options: ["eastus", "westus"],
-      optionLabels: { eastus: "East US", westus: "westus" },
-    })
-    expect(optionItems(fields)[0]).toEqual({ value: "eastus", label: "East US" })
-  })
-})
-
-describe("optionMembershipError", () => {
-  const enumVariable = {
-    type: "enum",
-    optionsFrom: reference,
-    options: ["eastus", "westus"],
-  }
-  const listVariable = { ...enumVariable, type: "list" }
-
-  it("accepts a value that is one of the options", () => {
-    expect(optionMembershipError(enumVariable, "eastus")).toBeUndefined()
-    expect(optionMembershipError(listVariable, ["eastus", "westus"])).toBeUndefined()
-  })
-
-  it("rejects a value that isn't", () => {
-    expect(optionMembershipError(enumVariable, "northeurope")).toBe(
-      '"northeurope" isn\'t one of the options.',
-    )
-    expect(optionMembershipError(listVariable, ["eastus", "northeurope"])).toBe(
-      '"northeurope" isn\'t one of the options.',
-    )
-    expect(optionMembershipError(listVariable, ["a", "b"])).toBe(
-      '"a", "b" aren\'t among the options.',
-    )
-  })
-
-  it("leaves empty and linked values alone", () => {
-    expect(optionMembershipError(enumVariable, "")).toBeUndefined()
-    expect(optionMembershipError(enumVariable, undefined)).toBeUndefined()
-    expect(optionMembershipError(enumVariable, "{{ .outputs.pick.region }}")).toBeUndefined()
-  })
-
-  it("checks only options that came from an output, once read", () => {
-    expect(optionMembershipError({ type: "enum", options: ["dev"] }, "prod")).toBeUndefined()
-    expect(optionMembershipError({ type: "enum", optionsFrom: reference }, "prod")).toBeUndefined()
+    ] as const
+    const labels = { eastus: "East US", westus: "westus" }
+    expect(shownOptions(items)).toEqual({ options: ["eastus", "westus"], optionLabels: labels })
+    expect(listedOptions(items)).toEqual({ _tag: "Listed", values: ["eastus", "westus"], labels })
   })
 })
