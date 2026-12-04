@@ -59,12 +59,8 @@ import {
   watchBounds,
 } from "@runbooks/core/domain/git/cloneBounds"
 import { buildCloneSteps, normalizeRepoPath } from "@runbooks/core/domain/git/cloneSteps"
-import {
-  SAFE_BARE_REPOSITORY_GIT_VERSION,
-  gitSpawnEnv,
-  gitSpawnEnvIn,
-  resolveSshCommand,
-} from "@runbooks/core/domain/git/env"
+import { SAFE_BARE_REPOSITORY_GIT_VERSION, gitSpawnEnv } from "@runbooks/core/domain/git/env"
+import { gitSpawnEnvIn, resolveSshCommand } from "@runbooks/core/domain/git/gitCliClient"
 import { type GitFailure, gitFailureOf } from "@runbooks/core/domain/git/failure"
 import { DEFAULT_GITHUB_HOST, tryNormalizeGitHubHost } from "@runbooks/core/domain/git/github-host"
 import { tryNormalizeGitLabHost } from "@runbooks/core/domain/git/gitlab-host"
