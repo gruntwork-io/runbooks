@@ -11,6 +11,7 @@ import {
   GitClient,
   PUSH_DEADLINE_MS,
   REF_LIST_DEADLINE_MS,
+  type GitEnvironment,
   REF_LIST_MAX_CHARS,
   type RemoteAuth,
 } from "../../services/GitClient.ts"
@@ -323,6 +324,9 @@ export const gitSpawnEnvIn = (
         repoCommandOverrides([...entries, ...submodules], inherited.GIT_SSH),
       ),
   )
+
+/** `env` as a GitEnvironment: only the owner builds one. */
+const built = (env: Record<string, string | undefined>) => env as GitEnvironment
 
 /** What the owner runs git with: the spawner, the file system, and the environment git inherits. */
 interface Deps {
@@ -675,6 +679,30 @@ function makeGitClient(deps: Deps): GitClientShape {
             ),
         }),
       ),
+
+    environment: (inherited, options = {}) =>
+      Effect.gen(function* () {
+        const sshCommand =
+          options.sshCommandFrom === undefined
+            ? undefined
+            : yield* resolveSshCommand(inherited, options.sshCommandFrom).pipe(
+                Effect.provideService(ProcessSpawner, deps.spawner),
+              )
+        const env = gitSpawnEnv(inherited, sshCommand)
+        const { auth } = options
+        return built(
+          auth === undefined ? env : withGitHttpAuth(env, auth.url, auth.token, auth.username),
+        )
+      }),
+
+    environmentIn: (checkout, inherited) =>
+      gitSpawnEnvIn(checkout, inherited).pipe(
+        Effect.provideService(ProcessSpawner, deps.spawner),
+        Effect.provideService(FileSystem, deps.files),
+        Effect.map(built),
+      ),
+
+    start: (args, env) => deps.spawner.spawn("git", [...args], { env }),
 
     configValue: (key: string) =>
       Effect.gen(function* () {

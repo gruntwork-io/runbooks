@@ -15,7 +15,7 @@ import type { ProcessSpawner } from "../services/ProcessSpawner.ts"
 import type { GitClientShape } from "../services/GitClient.ts"
 import { BoilerplateRenderer } from "../services/BoilerplateRenderer.ts"
 import type { BoilerplateRendererShape } from "../services/BoilerplateRenderer.ts"
-import { GitHubApiError, GitLabApiError, GitError } from "../errors/index.ts"
+import { GitHubApiError, GitLabApiError, GitError, SpawnError } from "../errors/index.ts"
 
 // ---------------------------------------------------------------------------
 // Stub helpers
@@ -124,6 +124,17 @@ const makeStubGitClient = (overrides: Partial<GitClientShape> = {}): GitClientSh
         exitCode: 1,
       }),
     ),
+  environment: (_inherited, _options) => Effect.die(notConfigured("GitClient", "environment")),
+  environmentIn: (_checkout, _inherited) =>
+    Effect.fail(
+      new GitError({
+        command: "config --list",
+        stderr: notConfigured("GitClient", "environmentIn"),
+        exitCode: 1,
+      }),
+    ),
+  start: (_args, _env) =>
+    Effect.fail(new SpawnError({ command: "git", cause: notConfigured("GitClient", "start") })),
   configValue: (_key) =>
     Effect.fail(
       new GitError({

@@ -1,5 +1,6 @@
-import { Context, Effect } from "effect"
+import { Context, Effect, type Scope } from "effect"
 import type { GitError, OutputTooLarge, SpawnError } from "../errors/index.ts"
+import type { SpawnedProcess } from "./ProcessSpawner.ts"
 
 export interface CloneOptions {
   /** Branch, tag or commit SHA to check out. Defaults to the remote's default branch. */
@@ -75,6 +76,25 @@ export const REF_LIST_DEADLINE_MS = 60_000
 
 /** The token a git sends a remote, over https to its host only, and as whom (see gitCredentialUsername). */
 export type RemoteAuth = Pick<CloneOptions, "token" | "username">
+
+declare const builtByGitClient: unique symbol
+
+/**
+ * The environment a git runs with, as GitClient built it (`environment`,
+ * `environmentIn`): gitSpawnEnv's guards, and in a checkout the overrides
+ * of the commands its config names. `start` takes no other.
+ */
+export type GitEnvironment = Readonly<Record<string, string | undefined>> & {
+  readonly [builtByGitClient]: true
+}
+
+/** What `environment` adds for a git that runs in no checkout. */
+export interface GitEnvironmentOptions {
+  /** The folder the user's core.sshCommand is read in, includeIf rules and all (resolveSshCommand). */
+  readonly sshCommandFrom?: string
+  /** A token git sends `url`'s host, over https only (withGitHttpAuth). */
+  readonly auth?: { readonly url: string } & RemoteAuth
+}
 
 export interface PushOptions {
   readonly token?: string
@@ -162,6 +182,32 @@ export interface GitClientShape {
   readonly configValue: (
     key: string,
   ) => Effect.Effect<string | undefined, GitError | SpawnError | OutputTooLarge>
+  /**
+   * The environment for a git that runs in no checkout, from `inherited`:
+   * gitSpawnEnv, with what `options` adds.
+   */
+  readonly environment: (
+    inherited: Readonly<Record<string, string | undefined>>,
+    options?: GitEnvironmentOptions,
+  ) => Effect.Effect<GitEnvironment>
+  /**
+   * The environment for a git that runs in `checkout`, from `inherited`:
+   * gitSpawnEnvIn, its config and each populated gitlink's read first.
+   * Fails as gitSpawnEnvIn does, since which commands they name is then
+   * unknown.
+   */
+  readonly environmentIn: (
+    checkout: string,
+    inherited: Readonly<Record<string, string | undefined>>,
+  ) => Effect.Effect<GitEnvironment, GitError | SpawnError>
+  /**
+   * git with `args`, run with `env`, for a caller that reads it as it runs
+   * (GitClone's steps and queries). Closing the scope stops it.
+   */
+  readonly start: (
+    args: ReadonlyArray<string>,
+    env: GitEnvironment,
+  ) => Effect.Effect<SpawnedProcess, SpawnError, Scope.Scope>
   readonly listRemoteRefs: (
     url: string,
     auth?: RemoteAuth,
