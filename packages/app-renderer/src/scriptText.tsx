@@ -113,7 +113,7 @@ function marked(text: string, oneLine: boolean): ReactNode {
       drawn.push(
         text.slice(from, found.index),
         <span key="cut" className={CUT_CLASS}>
-          {`[The rest isn't drawn: it holds more invisible characters than the window marks, ${COUNT.format(MAX_MARKS)}. A run runs all of it.]`}
+          {`[The rest isn't drawn: it holds more invisible characters than the window marks, ${COUNT.format(MAX_MARKS)}. The text itself is whole.]`}
         </span>,
       )
       return drawn
