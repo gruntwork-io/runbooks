@@ -366,19 +366,19 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
     name: "ManyBad",
     since: "0.1.0",
     class: "form",
-    props: Schema.Struct({ count: Schema.Number }),
+    props: Schema.Struct({ count: Schema.Number, file: Schema.optionalKey(Schema.String) }),
     children: { kind: "none" },
     references: {},
     runbookFiles: () => [],
     provides: ["values"],
     effects: [],
     outputs: () => ({}),
-    fields: ({ count }) =>
+    fields: ({ count, file = "form.yml" }) =>
       Effect.fail([
         new PropError({
           prop: "path",
           message: "Problem 1",
-          at: { file: "form.yml", line: 1, column: 1 },
+          at: { file, line: 1, column: 1 },
         }),
         ...Array.from(
           { length: count - 1 },
@@ -386,7 +386,7 @@ const registryWith = (scripts: Readonly<Record<string, Script>>) => ({
             new PropError({
               prop: "path",
               message: `Problem ${index + 2}`,
-              at: { file: "form.yml", line: index + 2, column: 1 },
+              at: { file, line: index + 2, column: 1 },
             }),
         ),
       ]),
@@ -2171,7 +2171,10 @@ describe("the session's document", () => {
 
     it("keeps a form misconfigured whose problems were not listed, and says why", async () => {
       const { blocks } = await opening(
-        ['<ManyBad id="first" count={150} />', '<ManyBad id="second" count={5} />'].join("\n\n"),
+        [
+          '<ManyBad id="first" count={150} file="a.yml" />',
+          '<ManyBad id="second" count={5} file="b.yml" />',
+        ].join("\n\n"),
       )
       expect(blocks[0]).toHaveLength(MAX_ERRORS + 1)
       expect(blocks[1]?.map((error) => error.message)).toEqual([
