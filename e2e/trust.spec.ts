@@ -10,7 +10,8 @@
 import fs from "node:fs"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { expect, expectCleanRunbook, type Launched, test } from "./fixtures.ts"
+import type { TestInfo } from "@playwright/test"
+import { expect, expectCleanRunbook, type LaunchOptions, type Launched, test } from "./fixtures.ts"
 import { runInMain } from "./main-process.ts"
 
 const runbook = (name: string) => path.join(import.meta.dirname, "runbooks", name)
@@ -26,6 +27,46 @@ async function resetFromMenu(launched: Launched) {
     },
     undefined,
   )
+}
+
+/**
+ * The runbook's prompt once the person has chosen to trust it until it
+ * changes and it has: the runbook opened and closed, a stored trust of
+ * `paths` as the files it held (none of which the runbook names now, so
+ * each shows as removed, beside the runbook's own file and its script,
+ * which the stored trust did not hold), then opened again.
+ */
+async function reopenedOnStoredTrust(
+  launch: (options?: LaunchOptions) => Promise<Launched>,
+  userDataDir: string,
+  testInfo: TestInfo,
+  paths: ReadonlyArray<string>,
+) {
+  const folder = testInfo.outputPath("runbook")
+  fs.mkdirSync(folder, { recursive: true })
+  fs.writeFileSync(
+    path.join(folder, "runbook.mdx"),
+    '# Deploy\n\n<Command id="deploy" title="Deploy" path="deploy.sh" />\n',
+  )
+  fs.writeFileSync(path.join(folder, "deploy.sh"), "echo deploy\n")
+  const first = await launch({ args: [folder] })
+  await expectCleanRunbook(first.page)
+  await first.app.close()
+
+  const db = new DatabaseSync(path.join(userDataDir, "v1", "sessions", "db", "sessions.db"))
+  try {
+    const saved = db.prepare("SELECT runbook FROM sessions").get() as { runbook: string }
+    const hash = (digit: string) => `sha256:${digit.repeat(64)}`
+    const files = Object.fromEntries(paths.map((file) => [file, hash("1")]))
+    db.prepare("INSERT INTO remembered_trust (runbook, hashes, at) VALUES (?, ?, ?)").run(
+      saved.runbook,
+      JSON.stringify({ runbook: hash("a"), files, combined: hash("c") }),
+      Date.now(),
+    )
+  } finally {
+    db.close()
+  }
+  return (await launch({ args: [folder] })).page
 }
 
 test.describe("the trust prompt", () => {
@@ -168,38 +209,12 @@ test.describe("the trust prompt", () => {
     launch,
     userDataDir,
   }, testInfo) => {
-    const folder = testInfo.outputPath("runbook")
-    fs.mkdirSync(folder, { recursive: true })
-    fs.writeFileSync(
-      path.join(folder, "runbook.mdx"),
-      '# Deploy\n\n<Command id="deploy" title="Deploy" path="deploy.sh" />\n',
-    )
-    fs.writeFileSync(path.join(folder, "deploy.sh"), "echo deploy\n")
-    const first = await launch({ args: [folder] })
-    await expectCleanRunbook(first.page)
-    await first.app.close()
-
     // A stored trust as long as one may be: 25 files of 1,024 characters, none of which the runbook names now.
-    const db = new DatabaseSync(path.join(userDataDir, "v1", "sessions", "db", "sessions.db"))
-    try {
-      const saved = db.prepare("SELECT runbook FROM sessions").get() as { runbook: string }
-      const hash = (digit: string) => `sha256:${digit.repeat(64)}`
-      const files = Object.fromEntries(
-        Array.from({ length: 25 }, (_, n) => [
-          `${"x".repeat(1_020)}${String(n).padStart(4, "0")}`,
-          hash("1"),
-        ]),
-      )
-      db.prepare("INSERT INTO remembered_trust (runbook, hashes, at) VALUES (?, ?, ?)").run(
-        saved.runbook,
-        JSON.stringify({ runbook: hash("a"), files, combined: hash("c") }),
-        Date.now(),
-      )
-    } finally {
-      db.close()
-    }
-
-    const { page } = await launch({ args: [folder] })
+    const paths = Array.from(
+      { length: 25 },
+      (_, n) => `${"x".repeat(1_020)}${String(n).padStart(4, "0")}`,
+    )
+    const page = await reopenedOnStoredTrust(launch, userDataDir, testInfo, paths)
     const prompt = page.getByRole("region", { name: "Trust this runbook" })
     const changed = prompt.getByRole("list", { name: "What changed since you trusted it" })
     await expect(changed.getByRole("listitem")).toHaveCount(21)
@@ -212,6 +227,24 @@ test.describe("the trust prompt", () => {
     }))
     expect(box).toEqual({ scrolls: true, wide: false })
   })
+
+  for (const paths of [["a.sh"], ["a.sh", "b.sh", "c.sh"]]) {
+    test(`lists ${paths.length} changed path${paths.length === 1 ? "" : "s"} with nothing to scroll`, async ({
+      launch,
+      userDataDir,
+    }, testInfo) => {
+      const page = await reopenedOnStoredTrust(launch, userDataDir, testInfo, paths)
+      const prompt = page.getByRole("region", { name: "Trust this runbook" })
+      const changed = prompt.getByRole("list", { name: "What changed since you trusted it" })
+      await expect(changed.getByRole("listitem")).toHaveCount(paths.length + 2)
+      // Nothing to scroll to: not a fraction of a pixel, and no scrollbar taking the list's width.
+      const box = await changed.evaluate((list: HTMLElement) => {
+        list.scrollTop = list.scrollHeight
+        return { scrolled: list.scrollTop, scrollbar: list.offsetWidth - list.clientWidth }
+      })
+      expect(box).toEqual({ scrolled: 0, scrollbar: 0 })
+    })
+  }
 
   test("is not shown in instruction mode, where nothing runs", async ({ launch }) => {
     const { page } = await launch({ args: [runbook("walk")], settings: { instructionMode: true } })
