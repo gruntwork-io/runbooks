@@ -1259,6 +1259,29 @@
   .block .auth-identity dd {
     @apply m-0 p-0 font-mono text-xs break-all text-foreground;
   }
+  /* The roles a signed-in block lists: one row each, as today's tenant rows were. */
+  .block .auth-tenants {
+    @apply my-3 grid list-none gap-2 p-0;
+  }
+  .block .auth-tenants > li {
+    @apply m-0 flex items-start gap-2 rounded border border-border bg-background/60 p-2 text-sm;
+  }
+  .block .auth-tenant-icon {
+    @apply mt-0.5 size-4 shrink-0;
+  }
+  .block .auth-tenant-line {
+    @apply m-0 flex flex-wrap items-baseline gap-x-2 text-sm break-words;
+  }
+  .block .auth-tenant-role {
+    @apply font-medium text-foreground;
+  }
+  .block .auth-tenant-status {
+    @apply text-xs;
+  }
+  .block .auth-tenant-when,
+  .block .auth-tenant-message {
+    @apply m-0 mt-0.5 text-xs break-words text-muted-foreground;
+  }
   .block[data-status="Done"] .auth-identity {
     @apply border-transparent bg-success-muted/50;
   }

@@ -4597,6 +4597,33 @@ describe("a login that cannot be used", () => {
     expect(callsOf("cloud")).not.toContain("env")
   })
 
+  it("is signed out when the provider says a target wants the person, and keeps which target and level it named", async () => {
+    await withCloud(
+      runbookOf('<CloudLogin id="cloud" detect={false} />', DEPLOY),
+      {
+        cloud: cloud({
+          signIn: () =>
+            Stream.fail(
+              credentialError("interactionRequired", "It wants multi-factor authentication.", {
+                interaction: { level: "tenant", id: "t-2" },
+              }),
+            ),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          yield* rb.act("cloud", { _tag: "SignIn", method: "sso", fields: {} })
+          const state = yield* rb.until("cloud", "SignedOut")
+          expect(state._tag === "SignedOut" && state.lastError).toMatchObject({
+            kind: "interactionRequired",
+            interaction: { level: "tenant", id: "t-2" },
+          })
+          expect(yield* rb.status("deploy")).toEqual(WAITING_FOR_CLOUD)
+        }),
+    )
+  })
+
   it("is RequirementNotMet when a detected login lacks what the block requires", async () => {
     const unmet = [{ kind: "scopes" as const, scopes: ["repo"] }]
     await withCloud(
@@ -6687,6 +6714,7 @@ describe("the credential store", () => {
           network: Effect.succeed({ caBundleFile: Option.none(), proxy: Option.none() }),
           rereadTrust: Effect.void,
           resuming: new Map(),
+          roles: () => [],
         })
         const started = credentials.enter(
           () => request,
@@ -6742,6 +6770,7 @@ describe("the credential store", () => {
           network: Effect.succeed({ caBundleFile: Option.none(), proxy: Option.none() }),
           rereadTrust: Effect.void,
           resuming: new Map(),
+          roles: () => [],
         })
         const request = block.request({ account: "111", role: "Admin" })
         const started = credentials.enter(

@@ -126,7 +126,7 @@ export { providerWords } from "../credential/lifecycle.ts"
  * block's state, and the most it keeps: the window cuts each name it
  * draws the same way.
  */
-export { MAX_UNMET_NAME, unmetName } from "../credential/lifecycle.ts"
+export { MAX_UNMET_NAME, unmetName, whyUnreached } from "../credential/lifecycle.ts"
 
 /**
  * The characters a window marks in a script it draws, by their code points,
@@ -812,6 +812,7 @@ export const APPROVED_CREDENTIAL_ACTIONS = [
   "SignIn",
   "ChooseTarget",
   "ChangeTarget",
+  "SignInTo",
   "SignOut",
 ] as const satisfies ReadonlyArray<CredentialAction["_tag"]>
 
@@ -2504,7 +2505,7 @@ export const ActResult = Schema.Union([
    * takes a typed target, which it lists to check the id.
    */
   Schema.TaggedStruct("NotOffered", {
-    field: Schema.Literals(["method", "level", "id"]),
+    field: Schema.Literals(["method", "level", "id", "role"]),
     /**
      * What the action named in `field`. Null for an `id` typed at a level
      * that takes one, which `message` is set for: the text is not echoed,
@@ -2538,6 +2539,14 @@ export const ActResult = Schema.Union([
    * action, and an agent's of any other kind, is not refused so.
    */
   Schema.TaggedStruct("Refused", { reason: BlockedRefusal }),
+  /**
+   * A SignInTo while a run that uses the block's login is running (`by`,
+   * the runs in the runbook's order): the target the login selects is not
+   * moved under a run. Asked once the block's state takes the action and
+   * offers what it names, before an approval. Nothing changed; take it
+   * again once they end.
+   */
+  Schema.TaggedStruct("InUse", { by: Schema.NonEmptyArray(BlockId) }),
 ])
 export type ActResult = typeof ActResult.Type
 

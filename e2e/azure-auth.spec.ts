@@ -356,6 +356,45 @@ test.describe("AzureAuth in the window", () => {
     await expect(deploy).toHaveAttribute("data-outcome", "success")
   })
 
+  test("tenants: the block lists its roles once signed in; a step that needs billing's tenant waits for the step that names it, then for the sign-in to reach it, which Sign in to the tenant does, and then runs", async ({
+    launch,
+  }) => {
+    const { page } = await launch({ args: [testdata("tenants")], env: DEV_MODE })
+    await trust(page)
+    const azure = blockOf(page, "azure")
+    const rows = azure
+      .getByRole("list", { name: "Tenants this runbook uses" })
+      .getByRole("listitem")
+    const billing = blockOf(page, "billing_step")
+
+    // The az login it found fits what it pins: signed in with no click, and each role listed.
+    await expect(azure.getByText("Signed in.")).toBeVisible()
+    await expect(rows).toHaveCount(2)
+    await expect(rows.nth(0)).toContainText(named("Fake Contoso", CONTOSO))
+    await expect(rows.nth(0)).toContainText("Ready")
+    await expect(rows.nth(1)).toContainText("Pending: set by pick")
+    await expect(rows.nth(1)).toContainText("Needed when creating subscriptions")
+
+    // The step for the landing zone runs. The one for billing waits for the step that gives its tenant.
+    await expect(blockOf(page, "landing").getByRole("button", { name: "Run" })).toBeEnabled()
+    await expect(billing.getByRole("button", { name: "Run" })).toBeDisabled()
+    await blockOf(page, "pick").getByRole("button", { name: "Run" }).click()
+
+    // Fake Fabrikam wants MFA: the row says so and offers the sign-in, and the step names it.
+    await expect(rows.nth(1)).toContainText(named("Fake Fabrikam", FABRIKAM))
+    await expect(rows.nth(1)).toContainText("Needs MFA")
+    await expect(billing.getByText("to reach the billing tenant, which needs MFA")).toBeVisible()
+    await expect(billing.getByRole("button", { name: "Run" })).toBeDisabled()
+    await azure.getByRole("button", { name: "Sign in to Fake Fabrikam" }).click()
+
+    // Signed in to it, every row is asked again, and the step runs with its tenant's ID.
+    await expect(rows.nth(1)).toContainText("Ready")
+    await expect(azure.getByRole("button", { name: "Sign in to Fake Fabrikam" })).toHaveCount(0)
+    await expect(billing.getByRole("button", { name: "Run" })).toBeEnabled()
+    await billing.getByRole("button", { name: "Run" }).click()
+    await expect(billing).toHaveAttribute("data-status", "Done")
+  })
+
   test("detect: a login found in the az login waits to be confirmed, unless the block pins its tenant and subscription; one without a required role is gone past; a block source is waited for", async ({
     launch,
   }) => {

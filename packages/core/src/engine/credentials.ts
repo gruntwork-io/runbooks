@@ -104,6 +104,7 @@ import {
   Redacted,
   Result,
   Scope,
+  Semaphore,
   Stream,
 } from "effect"
 import {
@@ -116,6 +117,8 @@ import {
   type LevelLook,
   type MethodLook,
   type OutputDecls,
+  roleEnvName,
+  roleKey,
 } from "@runbooks/blocks-core/contract"
 import {
   confirmsDetected,
@@ -123,11 +126,13 @@ import {
   EXPIRY_WARNING_MILLIS,
   type CredentialState,
   type CredentialStateTag,
+  MAX_ROW_NAME,
   type LevelChoice,
   MAX_FORM_TARGETS,
   type MethodLookView,
   type MethodView,
   providerWords,
+  type ReachRow,
   TRANSITIONS,
   unmetName,
   withWords,
@@ -142,6 +147,8 @@ import type {
   Method,
   ProviderConfig,
   ProviderInfo,
+  Reached,
+  ReachStatus,
   ResolvedSource,
   SourceValue,
   Target,
@@ -149,7 +156,9 @@ import type {
 import { MAX_CHOICES, MAX_TYPED_TARGET } from "../credential/provider.ts"
 import { CREDENTIAL_CALL_BOUNDS } from "../credential/plugin.ts"
 import { stateDirOf } from "../credential/stateDir.ts"
+import { cutText } from "../cut-text.ts"
 import type { CredentialStore } from "./credentialStore.ts"
+import type { RoleRead } from "./roleIds.ts"
 import type { SavedCredential } from "./sessionStore.ts"
 import type { CredentialHandle } from "./env.ts"
 import { redactSecrets, secretValues } from "../domain/vcs/redact.ts"
@@ -243,12 +252,32 @@ export interface CredentialHost {
   readonly rereadTrust: Effect.Effect<void>
   /** A resumed session's saved logins, by block. */
   readonly resuming: ReadonlyMap<BlockId, SavedCredential>
+  /**
+   * What each role the block lists (`Reach`) names now, in its order: none
+   * for a block that lists none.
+   */
+  readonly roles: (block: BlockId) => ReadonlyArray<RoleRead>
 }
 
 /** A sign-in method's fields as a client sends them: every one redacted. */
 type Fields = { readonly [name: string]: Redacted.Redacted<string> }
 
+/** What a check last said of one role's target. */
+interface Answer {
+  readonly id: string
+  readonly status: ReachStatus
+  readonly name?: string
+  readonly message?: string
+}
+
+/** The targets of one block's roles a check is to ask the provider about. */
+export interface Asked {
+  readonly index: number
+  readonly targets: ReadonlyArray<{ readonly role: string; readonly id: string }>
+}
+
 type Ready = Extract<CredentialState, { readonly _tag: "Ready" }>
+type SigningInTo = Extract<CredentialState, { readonly _tag: "SigningInTo" }>
 type SigningIn = Extract<CredentialState, { readonly _tag: "SigningIn" }>
 type ChoosingTarget = Extract<CredentialState, { readonly _tag: "ChoosingTarget" }>
 
@@ -307,6 +336,24 @@ interface Credential {
   moved: Latch.Latch
   /** The block a detection source names that detection waits for, while it waits. */
   waiting: BlockId | undefined
+  /**
+   * What a check last said of each role's target, by `roleKey`: it holds
+   * for the id it was asked about only. Kept while the block is Ready,
+   * choosing a target or signing in to one; any other move of the block
+   * drops them, and `epoch` moves on so a check in flight records nothing.
+   */
+  readonly answers: Map<string, Answer>
+  epoch: number
+  /** The targets a check is asking about now, by `roleKey` and id: no other check asks for them. */
+  readonly asking: Set<string>
+  /**
+   * Every target is to be asked about again, once the block is Ready: a
+   * login to one tenant can change what the others answer. Each row keeps
+   * its last answer until the new one comes.
+   */
+  askAll: boolean
+  /** One check at a time. */
+  readonly checks: Semaphore.Semaphore
   /** The levels its sign-in form asks, as its last detection listed them (`choicesOf`). */
   choices: ReadonlyArray<LevelChoice>
 }
@@ -469,6 +516,7 @@ function isUnavailable(kind: CredentialErrorKind): boolean {
     case "invalidParams":
     case "notSignedIn":
     case "expired":
+    case "interactionRequired":
     case "pinMismatch":
     case "requirementNotMet":
     case "accessDenied":
@@ -496,6 +544,45 @@ const pinMismatch = (unmet: ReadonlyArray<readonly [string, string]>, identity: 
       )
       .join(" "),
   })
+
+/** The states a block keeps what a check said of its roles' targets in: the login is the same. */
+const KEEPS_ANSWERS: ReadonlyArray<CredentialStateTag> = ["Ready", "ChoosingTarget", "SigningInTo"]
+
+/** The statuses a sign-in to the target may fix: it wants the person, or the check could not tell. */
+const SIGN_IN_FIXES: ReadonlyArray<ReachStatus> = ["needsMfa", "needsSignIn", "unknown"]
+
+/** A row a sign-in may fix: it has an id, and a status a check answered. */
+type Fixable = ReachRow & { readonly id: string; readonly status: ReachStatus }
+
+const isFixable = (row: ReachRow): row is Fixable =>
+  row.id !== undefined && (SIGN_IN_FIXES as ReadonlyArray<string>).includes(row.status)
+
+/** What a role's check is asking about: its key and the id. */
+const askKey = (role: string, id: string): string => `${roleKey(role)} ${id}`
+
+/** Text with something in it, trimmed, or undefined. */
+const present = (text: string | undefined): string | undefined => {
+  const trimmed = text?.trim()
+  return trimmed === undefined || trimmed === "" ? undefined : trimmed
+}
+
+/**
+ * Fails when the block lists roles and the provider does not check targets
+ * at their level: the block was written for another version of the
+ * provider.
+ */
+const rolesCheckable = (info: ProviderInfo, slot: CredentialSlot, roles: number) => {
+  const { reach } = slot.block
+  if (reach === undefined || roles === 0) return Effect.void
+  return info.levels.some((level) => level.name === reach.level && level.reach === true)
+    ? Effect.void
+    : Effect.fail(
+        new CredentialError({
+          kind: "providerFailed",
+          message: `The ${slot.block.provider} credential provider does not check targets at its ${reach.level} level, which ${slot.block.name} needs for the roles in ${reach.prop}. The app and the provider do not match: update the app.`,
+        }),
+      )
+}
 
 /** The target chosen at each level, by level name: null where an optional level has none. */
 type Chosen = Readonly<Record<string, Target | null>>
@@ -611,10 +698,11 @@ const TAKEN_IN: {
   Confirm: ["Found"],
   Decline: ["Found"],
   SignIn: ["SignedOut", "RequirementNotMet", "Expired"],
-  Cancel: ["Confirming", "SigningIn", "ChoosingTarget"],
+  Cancel: ["Confirming", "SigningIn", "SigningInTo", "ChoosingTarget"],
   ChooseTarget: ["ChoosingTarget", "Ready"],
   ChangeTarget: ["Ready"],
   CheckAgain: ["SignedOut", "RequirementNotMet", "Expired", "Unavailable", "Ready"],
+  SignInTo: ["Ready"],
   SignOut: ["RequirementNotMet", "Ready", "Expired"],
 }
 
@@ -820,6 +908,7 @@ function providerWordsIn(next: Move, secrets: ReadonlyArray<string>): Move {
     case "Found":
     case "Confirming":
     case "SigningIn":
+    case "SigningInTo":
     case "ChoosingTarget":
     case "Ready":
     case "Expired":
@@ -974,6 +1063,26 @@ export interface Credentials {
   ) => Effect.Effect<void>
   /** How many entries each store of per-block state holds, by its name (`SessionWork.reloaded`). */
   readonly storeSizes: () => Readonly<Record<string, number>>
+  /**
+   * Brings the rows of each Ready block that lists roles up to date, in the
+   * caller's step (`ReachRow`), and returns the targets to ask the provider
+   * about, which `check` then does.
+   */
+  readonly syncRows: (emit: (event: EngineEvent) => void) => ReadonlyArray<Asked>
+  /** Asks the provider about each target of `asked`, one check at a time, in fibers of the session's scope. */
+  readonly check: (asked: ReadonlyArray<Asked>) => Effect.Effect<void>
+  /**
+   * The variable of each role the block lists (`Reach`) and the id of its
+   * target, empty for a role not needed or not known yet.
+   */
+  readonly roleEnv: (index: number) => ReadonlyMap<string, string>
+  /**
+   * Asks the provider now about the targets of the roles `roles` names (the
+   * names a task writes) of a Ready block, whatever it last said, and
+   * keeps the answers for the rows. Nothing for a block that is not Ready,
+   * or a role whose id is not known.
+   */
+  readonly recheck: (index: number, roles: ReadonlyArray<string>) => Effect.Effect<void>
 }
 
 export function makeCredentials(
@@ -992,6 +1101,11 @@ export function makeCredentials(
     choosing: Option.none(),
     moved: Latch.makeUnsafe(false),
     waiting: undefined,
+    answers: new Map(),
+    epoch: 0,
+    asking: new Set(),
+    askAll: false,
+    checks: Semaphore.makeUnsafe(1),
     choices: [],
   })
   const credentials = new Map<number, Credential>(slots.map((slot) => [slot.index, fresh(slot)]))
@@ -1055,6 +1169,7 @@ export function makeCredentials(
     let state: CredentialState
     credential.choosing = Option.none()
     host.store.delete(credential.slot.id)
+    if (!KEEPS_ANSWERS.includes(next._tag)) dropAnswers(credential)
     if (next._tag === "Ready") {
       host.store.set(credential.slot.id, next.env)
       state = {
@@ -1072,6 +1187,144 @@ export function makeCredentials(
     credential.moved.openUnsafe()
     emit({ _tag: "CredentialChanged", block: credential.slot.id, state })
   }
+
+  /** Forgets what a check said of the block's roles: its login is not the one it asked about. */
+  const dropAnswers = (credential: Credential) => {
+    credential.answers.clear()
+    credential.asking.clear()
+    credential.epoch += 1
+  }
+
+  /**
+   * The rows of the block's roles for the login `identity`, in the order it
+   * lists them: what each names now (`host.roles`), with what a check last
+   * said of that target, or `unchecked` before the first answer for the id
+   * it has now. None for a block that lists none.
+   */
+  const rowsOf = (
+    credential: Credential,
+    identity: Identity,
+  ): ReadonlyArray<ReachRow> | undefined => {
+    const { reach } = credential.slot.block
+    if (reach === undefined) return undefined
+    return host.roles(credential.slot.id).map(({ role, id }): ReachRow => {
+      const label = present(role.label)
+      const when = present(role.when)
+      const shown = {
+        role: role.role,
+        ...(label === undefined ? {} : { label }),
+        ...(when === undefined ? {} : { when }),
+      }
+      if (id._tag === "NotNeeded") return { ...shown, status: "notNeeded" }
+      if (id._tag === "Pending")
+        return {
+          ...shown,
+          status: "pending",
+          ...(id.blocks.length === 0 ? {} : { pendingOn: id.blocks }),
+        }
+      const own = id._tag === "Own" ? identity.targets[reach.level] : undefined
+      const target = id._tag === "Known" ? { id: id.id, name: undefined } : own
+      if (target === undefined || target === null) return { ...shown, status: "pending" }
+      const said = credential.answers.get(roleKey(role.role))
+      const answer = said?.id === target.id ? said : undefined
+      const name = answer?.name ?? target.name
+      return {
+        ...shown,
+        id: target.id,
+        ...(name === undefined ? {} : { name }),
+        status: answer?.status ?? "unchecked",
+        ...(answer?.message === undefined ? {} : { message: answer.message }),
+      }
+    })
+  }
+
+  /**
+   * Brings the rows of each block that is Ready, or signing in to a target,
+   * up to date, in the caller's step: a row is what the roles name now with
+   * what a check last said of it, so an id that became known or changed
+   * has no answer yet. Returns the targets nothing is asking about yet
+   * that a Ready block has no answer for, for `check` to ask the provider.
+   */
+  const syncRows = (emit: (event: EngineEvent) => void): ReadonlyArray<Asked> =>
+    Array.from(credentials.values()).flatMap((credential): ReadonlyArray<Asked> => {
+      const { state } = credential
+      if (state?._tag !== "Ready" && state?._tag !== "SigningInTo") return []
+      const rows = rowsOf(credential, state.identity)
+      if (rows === undefined) return []
+      if (JSON.stringify(rows) !== JSON.stringify(state.reach)) {
+        const next = { ...state, reach: rows }
+        credential.state = next
+        emit({ _tag: "CredentialChanged", block: credential.slot.id, state: next })
+      }
+      if (state._tag !== "Ready") return []
+      const again = credential.askAll
+      credential.askAll = false
+      const targets = rows.flatMap(({ role, id, status }) =>
+        (again || status === "unchecked") &&
+        id !== undefined &&
+        !credential.asking.has(askKey(role, id))
+          ? [{ role, id }]
+          : [],
+      )
+      for (const { role, id } of targets) credential.asking.add(askKey(role, id))
+      return targets.length === 0 ? [] : [{ index: credential.slot.index, targets }]
+    })
+
+  /** What the provider said of `id`, as a row keeps it: its words redacted and cut, as any of its words are. */
+  const answerFor = (credential: Credential, id: string, reached: Reached | undefined): Answer => {
+    const secrets = secretsOf(credential)
+    if (reached === undefined)
+      return { id, status: "unknown", message: "The provider gave no answer for it." }
+    const name = present(reached.name)
+    const message = present(reached.message)
+    return {
+      id,
+      status: reached.status,
+      ...(name === undefined ? {} : { name: cutText(redactSecrets(name, secrets), MAX_ROW_NAME) }),
+      ...(message === undefined ? {} : { message: shownWords(message, secrets) }),
+    }
+  }
+
+  /**
+   * Asks the provider, one check at a time, whether the sign-in reaches
+   * each of the targets, and keeps what it says for the rows. An answer
+   * for a login the block no longer has is dropped; a check that fails
+   * leaves each target `unknown`, with the provider's words.
+   */
+  const check = (credential: Credential, targets: Asked["targets"]) =>
+    credential.checks.withPermit(
+      Effect.gen(function* () {
+        const { epoch, opened } = credential
+        const reach = Option.isSome(opened) ? opened.value.provider.reach : undefined
+        const level = credential.slot.block.reach?.level
+        const ids = Array.from(new Set(targets.map(({ id }) => id)))
+        const answered =
+          reach === undefined || level === undefined
+            ? undefined
+            : yield* Effect.result(bounded(reach(level, ids)))
+        yield* host.update(() => {
+          for (const { role, id } of targets) credential.asking.delete(askKey(role, id))
+          if (credential.epoch !== epoch) return
+          for (const { role, id } of targets) {
+            const answer =
+              answered === undefined
+                ? answerFor(credential, id, undefined)
+                : Result.isSuccess(answered)
+                  ? answerFor(
+                      credential,
+                      id,
+                      answered.success.find((reached) => reached.id === id),
+                    )
+                  : {
+                      id,
+                      status: "unknown" as const,
+                      message: shownWords(answered.failure.message, secretsOf(credential)),
+                    }
+            credential.answers.set(roleKey(role), answer)
+          }
+        })
+      }),
+    )
 
   /** Moves the block if no action came since `turn`. */
   const record = (credential: Credential, turn: number, next: Move) =>
@@ -1226,6 +1479,9 @@ export function makeCredentials(
           const info = yield* bounded(provider.describe).pipe(
             Effect.tap((described) => namesDeclared(described, credential.slot)),
             Effect.tap((described) => methodsDescribed(described, request, credential.slot)),
+            Effect.tap((described) =>
+              rolesCheckable(described, credential.slot, host.roles(credential.slot.id).length),
+            ),
             Effect.onError(() => Scope.close(scope, Exit.void)),
           )
           const opened: Opened = {
@@ -1686,6 +1942,89 @@ export function makeCredentials(
       }),
     )
 
+  /**
+   * The row of the role `role` a Ready block has, if it is one a sign-in
+   * may fix (`SIGN_IN_FIXES`), with its id; or the roles it is, for a
+   * refusal to offer.
+   */
+  const fixableRow = (
+    state: Ready,
+    role: string,
+  ): { readonly row: Fixable } | { readonly offered: ReadonlyArray<string> } => {
+    const fixable = (state.reach ?? []).filter(isFixable)
+    const row = fixable.find((candidate) => roleKey(candidate.role) === roleKey(role))
+    return row === undefined ? { offered: fixable.map((candidate) => candidate.role) } : { row }
+  }
+
+  /**
+   * Signs in to the target of one role of a Ready block, with the sign-in's
+   * own method, showing each prompt, then reads the login again and is
+   * Ready. The block is not Ready meanwhile, so what needs it waits. A
+   * sign-in that ends well has every target asked about again (`askAll`), as
+   * a login to another tenant can change what the others answer; one that fails or
+   * is given up leaves the row as it was, with why. The provider keeps the
+   * target the block chose, which `accept` reads again.
+   */
+  const signInTo = (credential: Credential, opened: Opened, from: Ready, row: Fixable) =>
+    start(credential, (turn) =>
+      Effect.gen(function* () {
+        const { provider } = opened
+        const level = credential.slot.block.reach?.level
+        const run = provider.signInTo
+        if (level === undefined || run === undefined)
+          return yield* new CredentialError({
+            kind: "providerFailed",
+            message: `The ${credential.slot.block.provider} credential provider cannot sign in to a tenant. The app and the provider do not match: update the app.`,
+          })
+        let shown: SigningInTo = {
+          _tag: "SigningInTo",
+          identity: from.identity,
+          source: from.source,
+          role: row.role,
+          waiting: false,
+        }
+        /** Shows a prompt on top of what the earlier ones showed. */
+        const show = (prompt: Partial<Pick<SigningInTo, "url" | "code" | "waiting">>) => {
+          shown = { ...shown, ...prompt }
+          return record(credential, turn, shown)
+        }
+        const finished = yield* Effect.result(
+          bounded(
+            Stream.runForEach(run(level, row.id), (event) => {
+              switch (event._tag) {
+                case "SignedIn":
+                  return Effect.void
+                case "OpenUrl":
+                  return show({
+                    url: event.url,
+                    ...Option.match(event.code, {
+                      onNone: () => ({}),
+                      onSome: (code) => ({ code }),
+                    }),
+                  })
+                case "ShowCode":
+                  return show({ code: event.code })
+                case "Waiting":
+                  return show({ waiting: true })
+              }
+            }),
+            SIGN_IN_TIMEOUT_MILLIS,
+          ),
+        )
+        yield* host.update(() => {
+          if (credential.turn !== turn) return
+          if (Result.isSuccess(finished)) credential.askAll = true
+          else
+            credential.answers.set(roleKey(row.role), {
+              id: row.id,
+              status: row.status,
+              message: `Signing in to it did not finish: ${shownWords(finished.failure.message, secretsOf(credential))}`,
+            })
+        })
+        return yield* accept(credential, opened, from.identity, from.source)
+      }),
+    )
+
   /** Drops what the provider holds for the block, then moves it to SignedOut. */
   const signOut = (credential: Credential, opened: Opened, why: CredentialError | undefined) =>
     Effect.gen(function* () {
@@ -2002,6 +2341,12 @@ export function makeCredentials(
         return undefined
       case "ChangeTarget":
         return refused(levelChangeable(credential, opened.value, action.level))
+      case "SignInTo": {
+        // `takes` lets SignInTo through in Ready alone.
+        if (state._tag !== "Ready") return undefined
+        const fixable = fixableRow(state, action.role)
+        return "offered" in fixable ? notOffered("role", action.role, fixable.offered) : undefined
+      }
       case "Confirm":
       case "Decline":
       case "Cancel":
@@ -2266,10 +2611,17 @@ export function makeCredentials(
    * CheckAgain on a Ready block: reads its values as a run does, so a login
    * the provider lost is found again or the block moves on. It looks in no
    * detection source and keeps the targets chosen; any other failure of the
-   * read leaves the block Ready.
+   * read leaves the block Ready. It has every target of its roles asked
+   * about again (`askAll`), each row keeping its last answer until the new one
+   * comes.
    */
   const checkReady = (credential: Credential) =>
-    Effect.as(Effect.ignore(readEnv(credential)), accepted)
+    Effect.andThen(
+      host.update(() => {
+        credential.askAll = credential.slot.block.reach !== undefined
+      }),
+      Effect.as(Effect.ignore(readEnv(credential)), accepted),
+    )
 
   /**
    * Stops `credential`, which the block no longer is: no call it made
@@ -2467,6 +2819,14 @@ export function makeCredentials(
             // (credential/plugin.ts retires a session whose call is given up), so the block
             // looks for the login again, as CheckAgain does, rather than offering it as found.
             if (state._tag === "Confirming") return yield* checkAgain(credential, open)
+            // The login is as it was: it is read again, and the block is Ready.
+            if (state._tag === "SigningInTo") {
+              yield* stop(credential)
+              yield* start(credential, () =>
+                accept(credential, provider, state.identity, state.source),
+              )
+              return accepted
+            }
             // A change of a Ready block's target selected nothing yet: Cancel goes back to the Ready it was.
             const { choosing } = credential
             const back =
@@ -2485,6 +2845,28 @@ export function makeCredentials(
               provider,
               new CredentialError({ kind: "cancelled", message: "The sign-in was cancelled." }),
             )
+            return accepted
+          }
+          case "SignInTo": {
+            if (state._tag !== "Ready") break
+            const fixable = fixableRow(state, action.role)
+            if ("offered" in fixable) return notOffered("role", action.role, fixable.offered)
+            const { row } = fixable
+            yield* stop(credential)
+            yield* host.update((emit) =>
+              move(
+                credential,
+                {
+                  _tag: "SigningInTo",
+                  identity: state.identity,
+                  source: state.source,
+                  role: row.role,
+                  waiting: false,
+                },
+                emit,
+              ),
+            )
+            yield* signInTo(credential, provider, state, row)
             return accepted
           }
           case "SignOut":
@@ -2522,6 +2904,42 @@ export function makeCredentials(
     },
 
     storeSizes: () => ({ credentials: credentials.size, resuming: resuming.size }),
+
+    syncRows,
+
+    roleEnv: (index) => {
+      const { slot, state } = at(index)
+      const { reach } = slot.block
+      const rows = state?._tag === "Ready" ? state.reach : undefined
+      return new Map(
+        reach === undefined
+          ? []
+          : (rows ?? []).map((row) => [roleEnvName(reach.env, row.role), row.id ?? ""] as const),
+      )
+    },
+
+    recheck: (index, roles) => {
+      const credential = at(index)
+      const { state } = credential
+      if (state?._tag !== "Ready") return Effect.void
+      const wanted = new Set(roles.map(roleKey))
+      const targets = (state.reach ?? []).flatMap(({ role, id }) =>
+        id !== undefined && wanted.has(roleKey(role)) ? [{ role, id }] : [],
+      )
+      return targets.length === 0 ? Effect.void : check(credential, targets)
+    },
+
+    check: (asked) =>
+      Effect.forEach(
+        asked,
+        ({ index, targets }) => {
+          const credential = credentials.get(index)
+          return credential === undefined
+            ? Effect.void
+            : Effect.asVoid(Effect.forkIn(check(credential, targets), host.scope))
+        },
+        { discard: true },
+      ),
 
     outputs: (index) => {
       const { slot } = at(index)

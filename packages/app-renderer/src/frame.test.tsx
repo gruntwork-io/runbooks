@@ -1261,6 +1261,55 @@ describe("a block's frame, as the engine has the block", () => {
     )
   })
 
+  it("names the sign-in whose tenant it cannot reach, as a link, and which tenant and why, from the sign-in's row", () => {
+    const row = (role: string, status: string, more: Record<string, unknown> = {}) => ({
+      role,
+      id: `t-${role}`,
+      status,
+      ...more,
+    })
+    const shown = page(
+      followingViews(
+        view("deploy", {
+          _tag: "Blocked",
+          by: [
+            { _tag: "TenantUnreachable", block: "azure", role: "billing" },
+            { _tag: "TenantUnreachable", block: "azure", role: "audit" },
+            { _tag: "TenantUnreachable", block: "azure", role: "denied" },
+            { _tag: "TenantUnreachable", block: "azure", role: "nowhere" },
+          ],
+        }),
+        view(
+          "azure",
+          { _tag: "Done", outcome: "success" },
+          {
+            class: "credential",
+            credential: {
+              _tag: "Ready",
+              identity: { principal: "me", kind: "user", method: "cli", targets: {} },
+              source: "cli",
+              reach: [
+                row("billing", "needsMfa", { label: "Billing" }),
+                row("audit", "needsSignIn"),
+                row("denied", "noAccess"),
+              ],
+            },
+          },
+        ),
+      ),
+      placed({ id: "deploy" }),
+      placed({ id: "azure", class: "credential" }),
+    )
+    const link = '<a href="#runbook-block-azure" class="block-link">azure</a>'
+    expect(shown).toContain(`${link} to reach the Billing tenant, which needs MFA`)
+    expect(shown).toContain(`${link} to reach the audit tenant, which needs a sign-in`)
+    expect(shown).toContain(
+      `${link} to reach the denied tenant, which the sign-in has no access to`,
+    )
+    // A role its row no longer lists is named alone.
+    expect(shown).toContain(`${link} to reach the nowhere tenant`)
+  })
+
   it("offers Cancel for each block it waits for that the engine offers a cancel, cancels that block, and says the answer", async () => {
     const user = userEvent.setup()
     const asked: string[] = []
@@ -3726,12 +3775,12 @@ describe("the window asking the engine for a block", () => {
     [
       { _tag: "InUse", by: ["deploy"] },
       { _tag: "ActOnCredential", action: { _tag: "ChangeTarget", level: "tenant" } },
-      "It can't change what this login works on while deploy is running with it. Try again once it ends.",
+      "It can't change this login while deploy is running with it. Try again once it ends.",
     ],
     [
       { _tag: "InUse", by: ["plan", "apply"] },
       { _tag: "ActOnCredential", action: { _tag: "ChangeTarget", level: "tenant" } },
-      "It can't change what this login works on while plan, apply are running with it. Try again once they end.",
+      "It can't change this login while plan, apply are running with it. Try again once they end.",
     ],
     // Typed at a level that takes it: the provider's words, which the auth view shows at its field.
     [

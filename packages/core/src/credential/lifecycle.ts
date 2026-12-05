@@ -10,6 +10,7 @@
  */
 import { Schema } from "effect"
 import {
+  BlockId,
   CredentialError,
   type CredentialRequest,
   LeftOut,
@@ -20,7 +21,7 @@ import type { BlockStatus } from "@runbooks/blocks-core/status"
 import { cutText } from "../cut-text.ts"
 import { markedInvisible } from "../document/invisible.ts"
 import { TreeNode } from "../document/tree.ts"
-import { FieldChoices, Identity, Level, Method, Target } from "./provider.ts"
+import { FieldChoices, Identity, Level, Method, ReachStatus, Target } from "./provider.ts"
 
 /**
  * How long before expiry the block asks to sign in again: 5 minutes, as
@@ -121,6 +122,68 @@ export const MethodView = Schema.Struct({
   look: Schema.optionalKey(MethodLookView),
 })
 export type MethodView = typeof MethodView.Type
+
+/**
+ * Where a role's target stands: what a check last answered (`ReachStatus`),
+ * `pending` while the id it reads has no value yet, `notNeeded` for an
+ * optional role whose id is empty, `unchecked` before the first answer for
+ * the id it has now.
+ */
+export const RowStatus = Schema.Literals([
+  ...ReachStatus.literals,
+  "pending",
+  "notNeeded",
+  "unchecked",
+])
+export type RowStatus = typeof RowStatus.Type
+
+/**
+ * Why a row's tenant cannot be reached, as a phrase for after a comma:
+ * "which needs MFA". None for a status that says it can be, or that says
+ * nothing about it (`pending`, `notNeeded`, `unchecked`). Every client that
+ * says why a run waits for a role uses it.
+ */
+export function whyUnreached(status: RowStatus): string | undefined {
+  switch (status) {
+    case "needsMfa":
+      return "which needs MFA"
+    case "needsSignIn":
+      return "which needs a sign-in"
+    case "noAccess":
+      return "which the sign-in has no access to"
+    case "unknown":
+      return "which couldn't be checked"
+    case "reachable":
+    case "pending":
+    case "notNeeded":
+    case "unchecked":
+      return undefined
+  }
+}
+
+/** The most of a target's name, in UTF-16 code units, that a row keeps: a page of text, cut as a provider's words are. */
+export const MAX_ROW_NAME = 200
+
+/**
+ * One role of a credential block that lists them (`Reach`), as the view
+ * shows it and a run waits on it: what the role is for, the target it
+ * names, and whether the sign-in can reach it.
+ */
+export const ReachRow = Schema.Struct({
+  role: Schema.String,
+  label: Schema.optionalKey(Schema.String),
+  when: Schema.optionalKey(Schema.String),
+  /** The target's id: absent while pending, and for a role not needed. */
+  id: Schema.optionalKey(Schema.String),
+  /** What the provider calls the target, when it said. */
+  name: Schema.optionalKey(Schema.String),
+  status: RowStatus,
+  /** Why it is not reachable, in the provider's words. */
+  message: Schema.optionalKey(Schema.String),
+  /** The blocks whose outputs a pending id reads that have not given them yet. */
+  pendingOn: Schema.optionalKey(Schema.Array(BlockId)),
+})
+export type ReachRow = typeof ReachRow.Type
 
 /**
  * The most targets a sign-in form lists at one level. A provider that
@@ -234,6 +297,9 @@ export const CredentialState = Schema.Union([
   Schema.TaggedStruct("Ready", {
     identity: Identity,
     source: Schema.String,
+    /** Each role the block lists (`Reach`), in its order. Absent for a block that lists none, and before the first look at them. */
+    reach: Schema.optionalKey(Schema.Array(ReachRow)),
+
     /**
      * The level the view offers a button to change: the first level after
      * sign-in that the block does not pin. Present only for a block whose
@@ -241,6 +307,23 @@ export const CredentialState = Schema.Union([
      * takes ChangeTarget at any such level either way.
      */
     change: Schema.optionalKey(Schema.Struct({ level: Schema.String, label: Schema.String })),
+  }),
+  /**
+   * The person signs in to one more target the block lists a role for (the
+   * `SignInTo` action), with the sign-in's own method. The block is not
+   * Ready meanwhile, so what needs its login waits: the provider's chosen
+   * target is not the sign-in's until it ends. The prompts add up as a
+   * `SigningIn`'s do.
+   */
+  Schema.TaggedStruct("SigningInTo", {
+    identity: Identity,
+    source: Schema.String,
+    /** The role whose target the person signs in to. */
+    role: Schema.String,
+    url: Schema.optionalKey(Schema.String),
+    code: Schema.optionalKey(Schema.String),
+    waiting: Schema.Boolean,
+    reach: Schema.optionalKey(Schema.Array(ReachRow)),
   }),
   /** Within `EXPIRY_WARNING_MILLIS` of expiry, or past it. `identity.expiresAt` says which. */
   Schema.TaggedStruct("Expired", { identity: Identity }),
@@ -287,6 +370,8 @@ export const CredentialAction = Schema.Union([
   Schema.TaggedStruct("ChangeTarget", { level: Schema.String }),
   /** Look in the detection sources again. */
   Schema.TaggedStruct("CheckAgain", {}),
+  /** Sign in to the target of one role of a Ready block (`ReachRow`) that the sign-in cannot reach yet. */
+  Schema.TaggedStruct("SignInTo", { role: Schema.String }),
   Schema.TaggedStruct("SignOut", {}),
 ])
 export type CredentialAction = typeof CredentialAction.Type
@@ -315,7 +400,9 @@ export const TRANSITIONS: {
   ],
   ChoosingTarget: ["ChoosingTarget", "SigningIn", "Ready", "RequirementNotMet", "SignedOut"],
   RequirementNotMet: ["SigningIn", "Detecting", "SignedOut"],
-  Ready: ["Ready", "Expired", "ChoosingTarget", "SignedOut"],
+  Ready: ["Ready", "Expired", "ChoosingTarget", "SigningInTo", "SignedOut"],
+  /** Ends where it was: Ready, its login read again; or the login is gone. */
+  SigningInTo: ["SigningInTo", "Ready", "SignedOut"],
   Expired: ["SigningIn", "Detecting", "SignedOut"],
   Unavailable: ["Detecting", "SignedOut"],
 }
@@ -352,6 +439,7 @@ export function statusOf(state: CredentialState): BlockStatus {
     case "Detecting":
     case "Confirming":
     case "SigningIn":
+    case "SigningInTo":
       return { _tag: "Running" }
     case "Found":
     case "SignedOut":

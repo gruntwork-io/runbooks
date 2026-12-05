@@ -95,6 +95,7 @@ import {
   nestedMarkdownKey,
   PropError,
   type PropErrors,
+  roleKey,
   TaskCancelled,
   TaskFailed,
 } from "@runbooks/blocks-core/contract"
@@ -116,7 +117,7 @@ import {
 } from "@runbooks/blocks-core/registry"
 import { type Blocker, BlockStatus, type Outcome } from "@runbooks/blocks-core/status"
 import { CredentialAction, statusOf as credentialStatus } from "../credential/lifecycle.ts"
-import type { CredentialState } from "../credential/lifecycle.ts"
+import type { CredentialState, ReachRow } from "../credential/lifecycle.ts"
 import type { CredentialEnv } from "../credential/provider.ts"
 import { ConfigError, ConfigWarning, type Span } from "../document/configError.ts"
 import { bugInRunbooks, bugInRunbooksError } from "../errors/bug.ts"
@@ -255,6 +256,7 @@ import {
   savedLoginOf,
   type SourceRun,
 } from "./credentials.ts"
+import { type RoleRead, roleIdOf } from "./roleIds.ts"
 import { makeCredentialStore } from "./credentialStore.ts"
 import {
   type BaseEnvironment,
@@ -707,6 +709,14 @@ type Submit =
   | { readonly state: "submitted" | "reset"; readonly last: Form }
 
 const NEVER_SUBMITTED: Submit = { state: "never" }
+
+/** The statuses of a role's row that hold back a run that needs it: the sign-in cannot reach the target. */
+const UNREACHED: ReadonlyArray<ReachRow["status"]> = [
+  "needsMfa",
+  "needsSignIn",
+  "noAccess",
+  "unknown",
+]
 
 /** A block's form: a form block's, or a task's own. */
 interface BlockForm {
@@ -2190,11 +2200,13 @@ function approvedAction(
 
 /**
  * Whether `action` taken in `state` moves what a Ready block's login
- * selects: a ChangeTarget, or a ChooseTarget of a Ready block's. A first
- * choice, before the block is Ready, does not.
+ * selects: a ChangeTarget, a ChooseTarget of a Ready block's, or a SignInTo,
+ * which moves the provider's default while it signs in. A first choice,
+ * before the block is Ready, does not.
  */
 const movesReadyTarget = (action: CredentialAction, state: CredentialState | undefined): boolean =>
-  state?._tag === "Ready" && (action._tag === "ChangeTarget" || action._tag === "ChooseTarget")
+  state?._tag === "Ready" &&
+  (action._tag === "ChangeTarget" || action._tag === "ChooseTarget" || action._tag === "SignInTo")
 
 export interface Session {
   readonly id: SessionId
@@ -2942,6 +2954,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       case "Found":
       case "Confirming":
       case "SigningIn":
+      case "SigningInTo":
       case "ChoosingTarget":
       case "Unavailable":
         return undefined
@@ -3372,15 +3385,126 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     )
   }
 
-  const blockersOf = (slot: Slot): ReadonlyArray<Blocker> => [
-    ...(trust._tag === "Trusted" ? [] : [{ _tag: "Untrusted" as const }]),
-    ...slot.waits
+  const blockersOf = (slot: Slot): ReadonlyArray<Blocker> => {
+    const waiting = slot.waits
       .filter((wait) => !isSatisfied(wait, formReaderOf(slot.node.class)))
       .filter((wait) => !waitsOnlyForFields(slot, wait))
-      .map((wait) => wait.blocker),
-    ...emptyInputsOf(slot),
-    ...exclusiveOf(slot),
-  ]
+      .map((wait) => wait.blocker)
+    // A block a role's id reads may be one the block waits for already.
+    const tenants = tenantBlockersOf(slot).filter(
+      (blocker) =>
+        blocker._tag !== "WaitingFor" ||
+        !waiting.some(
+          (held) => held.block === blocker.block && held.capability === blocker.capability,
+        ),
+    )
+    return [
+      ...(trust._tag === "Trusted" ? [] : [{ _tag: "Untrusted" as const }]),
+      ...waiting,
+      ...emptyInputsOf(slot),
+      ...tenants,
+      ...exclusiveOf(slot),
+    ]
+  }
+
+  /** Each role a credential block lists (`Reach`), and what it names now: its id filled from what it reads. */
+  const rolesOfCredential = (credential: ConfiguredCredential): ReadonlyArray<RoleRead> => {
+    const { reach } = credential.block
+    if (reach === undefined) return []
+    const sources = fillSourcesOf(credential.node, signInFormAt)
+    return reach.roles(credential.node.props).map((role) => ({ role, id: roleIdOf(role, sources) }))
+  }
+
+  /**
+   * The credential block a task takes the roles it names from, and those
+   * names: the block of the task's `reaches` scope in its `envFrom`, which
+   * the parser checked lists them. None for a task that names none.
+   */
+  const rolesNeededBy = (
+    slot: Slot,
+  ):
+    | { readonly signIn: ConfiguredCredential; readonly wanted: ReadonlyArray<string> }
+    | undefined => {
+    const { node } = slot
+    if (node._tag === "Misconfigured" || node.class !== "task") return undefined
+    const needs = node.block.reaches
+    if (needs === undefined) return undefined
+    const wanted = needs.roles(node.props)
+    const signIn = slot.waits
+      .flatMap(({ target, blocker }) =>
+        blocker.capability === "env" ? [credentialSlotAt.get(target)] : [],
+      )
+      .find(
+        (credential) =>
+          credential?.block.scope === needs.scope && credential.block.reach !== undefined,
+      )
+    return signIn === undefined || wanted.length === 0 ? undefined : { signIn, wanted }
+  }
+
+  /**
+   * What holds a task for the roles it needs of its sign-in, once that is
+   * Ready: for a role whose id reads what is not there yet, the block that
+   * gives it or the field it reads; for one whose tenant the sign-in
+   * cannot reach, the sign-in's row says why. A role not needed, and one
+   * not checked yet, holds nothing.
+   */
+  const tenantBlockersOf = (slot: Slot): ReadonlyArray<Blocker> => {
+    const needed = rolesNeededBy(slot)
+    if (needed === undefined) return []
+    const { signIn, wanted } = needed
+    const state = credentials.stateOf(signIn.index)
+    if (state?._tag !== "Ready") return []
+    const reads = rolesOfCredential(signIn)
+    return wanted.flatMap((name): ReadonlyArray<Blocker> => {
+      const read = reads.find(({ role }) => roleKey(role.role) === roleKey(name))
+      if (read === undefined) return []
+      const unreachable = {
+        _tag: "TenantUnreachable" as const,
+        block: signIn.id,
+        role: read.role.role,
+      }
+      switch (read.id._tag) {
+        case "NotNeeded":
+          return []
+        case "Pending": {
+          const waiting = read.id.blocks.flatMap((block): ReadonlyArray<Blocker> => {
+            const target = slots.find((candidate) => candidate.id === block)
+            return target === undefined || isDone(target.index)
+              ? []
+              : [{ _tag: "WaitingFor", block, capability: "run" }]
+          })
+          const empty = emptyInputsIn(
+            slotAt.get(signIn.index)?.reads ?? [],
+            read.id.inputs,
+            signInFormAt,
+          )
+          return waiting.length === 0 && empty.length === 0 ? [unreachable] : [...waiting, ...empty]
+        }
+        case "Own":
+        case "Known": {
+          const row = (state.reach ?? []).find(({ role }) => roleKey(role) === roleKey(name))
+          return row !== undefined && UNREACHED.includes(row.status) ? [unreachable] : []
+        }
+      }
+    })
+  }
+
+  /**
+   * Asks the sign-in about the roles `slot` needs as it is asked to run,
+   * whatever it last said, so a login elsewhere that made a tenant refuse
+   * is found before the run starts: the refusal the roles make now, or
+   * none. The row takes the answer, and nothing is run or failed.
+   */
+  const tenantsChecked = (
+    slot: Slot,
+  ): Effect.Effect<Extract<Refusal, { readonly _tag: "Blocked" }> | undefined> =>
+    Effect.gen(function* () {
+      const needed = rolesNeededBy(slot)
+      if (needed === undefined) return undefined
+      yield* credentials.recheck(needed.signIn.index, needed.wanted)
+      const by = tenantBlockersOf(slot)
+      return Arr.isReadonlyArrayNonEmpty(by) ? ({ _tag: "Blocked", by } as const) : undefined
+    })
 
   /** Why the block cannot start now, whoever asks: what blocks it, then its own form. */
   const notReady = (
@@ -4576,6 +4700,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
         events.push(...inOnePass(() => derivedOutputChanges()))
         const restarted = restarts(emit)
         const started = credentials.enter(startWith, emit)
+        // Before the statuses below, which a role a run needs may change.
+        const asked = credentials.syncRows(emit)
         const reread = viewDataToRead()
         events.push(
           ...inOnePass(() => [
@@ -4595,6 +4721,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
             result,
             logged: false,
             started,
+            asked: [],
             restarted,
             reread: [],
             last: lastLogged(),
@@ -4604,6 +4731,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           result,
           logged: events.length > 0,
           started,
+          asked,
           restarted,
           reread,
           last: lastLogged(),
@@ -4636,6 +4764,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
           ? Effect.void
           : credentials.begin(started, trust.runner.openProvider),
       ),
+      // Each target a Ready block lists a role for that has no answer yet is asked of its provider.
+      Effect.tap(({ asked }) => credentials.check(asked)),
       // Each block's read of its view data starts over, interrupting the one
       // before: once the session's scope has closed, each comes interrupted.
       Effect.tap(({ reread }) =>
@@ -4684,6 +4814,11 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     network: options.network,
     rereadTrust: options.rereadTrust,
     resuming: resume?.credentials ?? new Map(),
+    roles: (block) => {
+      const target = slots.find((candidate) => candidate.id === block)
+      const credential = target === undefined ? undefined : credentialSlotAt.get(target.index)
+      return credential === undefined ? [] : rolesOfCredential(credential)
+    },
   })
 
   const isCurrent = (run: Run) => runAt(run.slot.index) === run
@@ -5323,7 +5458,9 @@ export const makeSession = Effect.fnUntraced(function* (options: {
       const credential = target === undefined ? undefined : credentialSlotAt.get(target.index)
       if (target !== undefined && credential !== undefined)
         return Effect.succeed(
-          credentialSource(block, credential.block.envNames, credentials.handle(target.index)),
+          credentialSource(block, credential.block.envNames, credentials.handle(target.index), () =>
+            credentials.roleEnv(target.index),
+          ),
         )
       const state = target === undefined ? undefined : runAt(target.index)?.state
       // `notReady` waits for every source to be done; a credential's handle
@@ -6516,6 +6653,8 @@ export const makeSession = Effect.fnUntraced(function* (options: {
               reviewFor(slot, origin) ??
               nextRunChanged(slot, nextRunVersion)
             if (reason !== undefined) return { _tag: "Refused", reason } as const
+            const unreached = yield* tenantsChecked(slot)
+            if (unreached !== undefined) return { _tag: "Refused", reason: unreached } as const
             const asked = runAsked(slot, runnable, answer)
             // `notReady` refuses an untrusted session's block, so this holds the runner.
             if (trust._tag === "Trusted") {

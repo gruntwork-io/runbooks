@@ -16,6 +16,7 @@ const {
   fireEvent,
   render,
   screen,
+  within,
 } = await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { AuthView } = await import("./authView.tsx")
@@ -1562,6 +1563,106 @@ describe("the common auth view, signed out again", () => {
     block.move({ _tag: "Detecting" })
     block.move({ _tag: "SignedOut", methods: [CREDENTIALS, SSO], defaultMethod: "sso" })
     expect(screen.getByRole("tab", { selected: true }).textContent).toBe("AWS SSO")
+  })
+})
+
+describe("the tenant rows of a signed-in block", () => {
+  const ROWS = [
+    { role: "landing zone", id: "t-1", name: "Fake Contoso", status: "reachable" },
+    {
+      role: "billing",
+      label: "Billing",
+      when: "creating subscriptions",
+      id: "t-2",
+      name: "Fake Fabrikam",
+      status: "needsMfa",
+      message: "The tenant wants multi-factor authentication: sign in to it.",
+    },
+    { role: "later", status: "pending", pendingOn: ["keys"] },
+    { role: "unused", status: "notNeeded" },
+    { role: "denied", id: "t-3", status: "noAccess", message: "The sign-in has no access to it." },
+    { role: "fresh", id: "t-4", status: "unchecked" },
+    { role: "broken", id: "t-5", name: "Fake Broken", status: "unknown", message: "No answer." },
+  ]
+  const READY = { _tag: "Ready", identity: IDENTITY, source: "env", reach: ROWS }
+
+  /** The rows' text, one per role, in order. */
+  const rowsText = () =>
+    Array.from(
+      screen
+        .getByRole("list", { name: "Tenants this runbook uses" })
+        .querySelectorAll(":scope > li"),
+      (row) => row.textContent,
+    )
+
+  it("lists each role with its tenant, how it stands and when the runbook needs it, one waiting for a block linking to it", () => {
+    drawn(READY)
+    const [zone, billing, later, unused, denied, fresh, broken] = rowsText()
+    expect(zone).toContain("landing zone")
+    expect(zone).toContain("Fake Contoso (t-1)")
+    expect(zone).toContain("Ready")
+    expect(billing).toContain("Billing")
+    expect(billing).toContain("Fake Fabrikam (t-2)")
+    expect(billing).toContain("Needs MFA")
+    expect(billing).toContain("Needed when creating subscriptions")
+    expect(billing).toContain("The tenant wants multi-factor authentication: sign in to it.")
+    expect(later).toContain("Pending: set by keys")
+    expect(unused).toContain("Not needed")
+    expect(denied).toContain("No access")
+    expect(fresh).toContain("t-4")
+    expect(fresh).toContain("Checking")
+    expect(broken).toContain("Couldn't check")
+    // A block on the page is a link that scrolls to it.
+    expect(
+      within(screen.getByRole("list", { name: "Tenants this runbook uses" })).getAllByRole("link"),
+    ).toHaveLength(1)
+  })
+
+  it("offers Sign in to a tenant where signing in may fix it, and sends its role", async () => {
+    const sent = drawn(READY)
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "Sign in to Fake Fabrikam",
+      "Sign in to Fake Broken",
+      "Check again",
+      "Sign out",
+    ])
+    await click("Sign in to Fake Fabrikam")
+    expect(sent).toEqual([
+      { _tag: "ActOnCredential", action: { _tag: "SignInTo", role: "billing" } },
+    ])
+  })
+
+  it("offers one Check again for the rows, and none without them", async () => {
+    const sent = drawn(READY)
+    await click("Check again")
+    expect(actions(sent)).toEqual(["CheckAgain"])
+    cleanup()
+    drawn({ _tag: "Ready", identity: IDENTITY, source: "env" })
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull()
+  })
+
+  it("shows no list for a block that lists no roles", () => {
+    drawn({ _tag: "Ready", identity: IDENTITY, source: "env" })
+    expect(screen.queryByRole("list", { name: "Tenants this runbook uses" })).toBeNull()
+  })
+
+  it("shows a sign-in to a tenant as a sign-in is shown: its page and code, that it waits, and Cancel", async () => {
+    const sent = drawn({
+      _tag: "SigningInTo",
+      identity: IDENTITY,
+      source: "env",
+      role: "billing",
+      url: "https://fake.invalid/device",
+      code: "FAKE-CODE",
+      waiting: true,
+      reach: ROWS,
+    })
+    expect(screen.getByText("Signing in to Fake Fabrikam.")).toBeDefined()
+    expect(screen.getByText("FAKE-CODE")).toBeDefined()
+    expect(screen.getByText("Waiting for you to finish signing in.")).toBeDefined()
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Cancel"])
+    await click("Cancel")
+    expect(actions(sent)).toEqual(["Cancel"])
   })
 })
 
