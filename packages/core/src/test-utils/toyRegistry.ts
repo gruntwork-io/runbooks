@@ -604,7 +604,7 @@ const CLOUD_LOOKS: { readonly [method: string]: MethodLook } = {
 
 /** CLOUD_LOOKS, its pickers each listing `size` regions. */
 const lookWithPickerOf = (size: number): { readonly [method: string]: MethodLook } => {
-  const picker: FieldPicker = {
+  const regions: FieldPicker = {
     ...TOY_PICKER,
     choices: Array.from({ length: size }, (_, i) => ({
       value: `region-${i}`,
@@ -619,7 +619,7 @@ const lookWithPickerOf = (size: number): { readonly [method: string]: MethodLook
         fields: Object.fromEntries(
           Object.entries(look.fields ?? {}).map(([field, given]) => [
             field,
-            given.picker === undefined ? given : { ...given, picker },
+            given.picker === undefined ? given : { ...given, picker: regions },
           ]),
         ),
       },

@@ -38,7 +38,7 @@ const ESCAPED: { readonly [char: string]: string } = {
  * that has no name above is written `\u{code}`.
  */
 const quoted = (text: string): string =>
-  `"${[...text]
+  `"${Array.from(text)
     .map((char) =>
       Object.hasOwn(ESCAPED, char)
         ? ESCAPED[char]
@@ -63,7 +63,7 @@ const regionCheck =
       /^[a-z][a-z0-9-]*[0-9]$/.test(value)
     )
       return undefined
-    const length = [...value].length
+    const length = Array.from(value).length
     const shown = length <= MAX_SHOWN_LENGTH ? quoted(value) : `a ${length}-character value`
     return `the ${field} field is invalid: ${shown} is not an AWS region name like us-east-1`
   }
