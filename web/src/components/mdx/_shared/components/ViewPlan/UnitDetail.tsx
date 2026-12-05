@@ -1,5 +1,13 @@
 import { ChevronRight, Copy, SquareTerminal } from "lucide-react"
-import { useId, useRef, useState, type KeyboardEvent, type Ref } from "react"
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type Ref,
+} from "react"
 import { CopyIconButton } from "@/components/layout/CopyIconButton"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import type { PlanAction, PlanResourceChange, PlanUnit } from "@/lib/planSummary"
@@ -20,6 +28,22 @@ import {
 
 /** An icon button's hover that shows on the panel's surface, where the title bar's wouldn't. */
 const HOVER_ON_PANEL = "hover:bg-panel-selected"
+
+/** How far the tablist fades at an edge it has more tabs past. */
+const FADE = "1.5rem"
+
+/**
+ * Fades the tablist's edges that have more tabs past them, so a tab cut off
+ * at the edge reads as more to scroll to.
+ */
+function fadeEdges(list: HTMLElement) {
+  const start = list.scrollLeft > 1
+  const end = list.scrollLeft < list.scrollWidth - list.clientWidth - 1
+  list.style.maskImage =
+    start || end
+      ? `linear-gradient(to right, ${start ? "transparent" : "#000"}, #000 ${FADE}, #000 calc(100% - ${FADE}), ${end ? "transparent" : "#000"})`
+      : ""
+}
 
 /** An output's change, signed as OpenTofu's "Changes to Outputs" signs it. */
 function outputSign(action: PlanAction): { sign: string; className: string } {
@@ -70,6 +94,7 @@ export function UnitDetail({
     null
   const listRef = useRef<HTMLElement>(null)
   const paneRef = useRef<HTMLDivElement>(null)
+  const tablistRef = useRef<HTMLDivElement>(null)
   const tabRefs = useRef(new Map<TabKey, HTMLButtonElement>())
   const ids = useId()
   const tabId = (key: TabKey) => `${ids}-tab-${key}`
@@ -90,11 +115,42 @@ export function UnitDetail({
     }
   }
 
-  /** Open a tab on its first resource, so the code always matches the list. */
+  /** Open a tab on its first resource, so the code always matches the list. The open tab stays as it is. */
   const openTab = (key: TabKey) => {
+    if (key === tab) return
     onTabChange(key)
     setAddress(firstOf(key))
   }
+
+  // The open tab in view, as it opens and as the unit does, even one the
+  // reader left past the edge. Only the tablist scrolls, not the page.
+  useLayoutEffect(() => {
+    const list = tablistRef.current
+    const open = tab ? tabRefs.current.get(tab) : undefined
+    if (!list || !open) return
+    // The tablist is the tabs' offset parent.
+    const start = open.offsetLeft
+    const end = start + open.offsetWidth
+    if (start < list.scrollLeft) list.scrollLeft = start
+    else if (end > list.scrollLeft + list.clientWidth) list.scrollLeft = end - list.clientWidth
+    fadeEdges(list)
+  }, [tab])
+
+  // The edges' fades, as the tablist scrolls and as its width changes.
+  const tabCount = tabs.length
+  useEffect(() => {
+    const list = tablistRef.current
+    if (!list) return
+    const fade = () => fadeEdges(list)
+    fade()
+    list.addEventListener("scroll", fade, { passive: true })
+    const observer = new ResizeObserver(fade)
+    observer.observe(list)
+    return () => {
+      list.removeEventListener("scroll", fade)
+      observer.disconnect()
+    }
+  }, [tabCount])
 
   /** Arrows, Home and End move along the tabs, and open the one they reach. */
   const moveFrom = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -129,9 +185,10 @@ export function UnitDetail({
       <div className="flex items-stretch gap-2.5 border-b border-border pr-1.5 pl-3">
         {tabs.length > 0 && (
           <div
+            ref={tablistRef}
             role="tablist"
             aria-label={`Changes in ${unit.name}`}
-            className="flex min-w-0 flex-1 gap-x-3.5 overflow-x-auto"
+            className="relative flex min-w-0 flex-1 gap-x-3.5 overflow-x-auto [scrollbar-width:none]"
           >
             {tabs.map(({ key, text }, index) => {
               const selected = key === tab
@@ -151,7 +208,8 @@ export function UnitDetail({
                   onClick={() => openTab(key)}
                   onKeyDown={(event) => moveFrom(event, index)}
                   className={cn(
-                    "relative inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 px-px text-xs whitespace-nowrap text-foreground",
+                    // The focus ring inside the tab, where the tablist's scrolling doesn't cut it off.
+                    "relative inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 px-px text-xs whitespace-nowrap text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2",
                     !selected && "hover:shadow-[inset_0_-2px_0_var(--color-border)]",
                   )}
                 >
