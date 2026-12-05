@@ -96,14 +96,18 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
     const segments = COUNT_COLUMNS.filter(({ key }) => unit.counts[key] > 0)
     const note =
       result.kind === "planned"
-        ? phrases.map((p) => p.text).join(", ")
+        ? phrases.length > 0
+          ? phrases.map((p) => p.text).join(", ")
+          : "Only outputs change"
         : result.kind === "unchanged"
           ? "Nothing changes"
           : unplannedNote(unit)
     const crumb = unitCrumb(unit.name)
     const label = [`${unit.name}: ${result.text}`, ...phrases.map((p) => p.text)].join(", ")
-    // A unit that didn't plan says why in place of its counts, so the label does too.
-    const didntPlan = !counted && result.kind !== "planned" && result.kind !== "unchanged"
+    // A note in place of the counts that says more than the label (why a unit
+    // didn't plan, or that only its outputs change) ends the label too.
+    const noteSaysMore =
+      !counted && (result.kind === "planned" ? phrases.length === 0 : result.kind !== "unchanged")
     const detailId = `${detailIds}-${units.indexOf(unit)}`
     return (
       <div key={unit.name} className="border-border not-first:border-t">
@@ -115,7 +119,7 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
           }}
           aria-expanded={isOpen}
           aria-controls={isOpen ? detailId : undefined}
-          aria-label={didntPlan ? `${label}. ${note}` : label}
+          aria-label={noteSaysMore ? `${label}. ${note}` : label}
           onClick={() => setChosen(isOpen ? null : unit.name)}
           className={cn(
             ROW_GRID,

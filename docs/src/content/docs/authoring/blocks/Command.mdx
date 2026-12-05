@@ -637,7 +637,7 @@ fi
 When a script plans infrastructure changes with Terragrunt or OpenTofu, it can have the block show what the plan will change. Write each plan as JSON to the directory in `$RUNBOOK_PLAN_DIR`, and the block shows a **View Plan** panel above its logs:
 
 - The whole run's changes in its header, destroys first, such as **2 to destroy · 1 to replace · 3 to change**. A replace counts once here, where OpenTofu's own log counts it as one add and one destroy.
-- A row for each unit with its result and how many resources it creates, updates, replaces and destroys, with a bar on one scale for the whole stack. Units with no changes fold into one line, and a unit that failed, stopped early or was excluded says why.
+- A row for each unit with its result and how many resources it creates, updates, replaces and destroys, with a bar on one scale for the whole stack. Units that change nothing, not even an output, fold into one line. A unit that failed, stopped early or was excluded says why, and so does one whose plan failed where an `ignore` block in its `errors` let the run go on: it shows as failed, naming the block.
 - Click a unit to open it under its row: its resources by action, destroys first, with many instances of one resource (`role_assignment` × 24) folded into one entry, and the outputs it changes. Pick a resource to see its change in OpenTofu's plan notation, with `# forces replacement` on what forces a replace and why a resource is destroyed.
 - For a unit that failed, Terragrunt's error. For a unit that stopped early, a link to the unit that failed first.
 - **Show in logs** shows only the unit's lines in **View Logs**. It's there when the logs tag the unit's lines with `[unit]`, as `run --all` does.

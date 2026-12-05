@@ -70,31 +70,47 @@ export const COUNT_COLUMNS: readonly { key: ColumnKey; action: PlanAction; label
 
 export type ResultKind = "planned" | "unchanged" | "failed" | "early" | "excluded"
 
+/**
+ * Whether an ignore block let the run go on past the unit's error. The run
+ * report has the unit succeed, but its plan failed.
+ */
+export const errorIgnored = (unit: PlanUnit): boolean => unit.reason === "error ignored"
+
 /** How a unit's run went, in a word or two. */
 export function unitResult(unit: PlanUnit): { kind: ResultKind; text: string } {
-  if (unit.result === "failed" || unit.error || unit.errored)
+  if (unit.result === "failed" || unit.error || unit.errored || errorIgnored(unit))
     return { kind: "failed", text: "Failed" }
   if (unit.result === "early exit") return { kind: "early", text: "Stopped early" }
   if (unit.result === "excluded") return { kind: "excluded", text: "Excluded" }
   if (!unit.planned) return { kind: "failed", text: "No plan" }
-  if (!hasChanges(unit.counts)) return { kind: "unchanged", text: "No changes" }
+  if (!hasChanges(unit.counts) && unit.outputs.length === 0) {
+    return { kind: "unchanged", text: "No changes" }
+  }
   return {
     kind: "planned",
     text: unit.reason === "retry succeeded" ? "Planned on retry" : "Planned",
   }
 }
 
-/** Whether a unit planned and changes nothing, so the overview folds it away. */
+/** Whether a unit planned and changes nothing, not even an output, so the overview folds it away. */
 export const isQuiet = (unit: PlanUnit): boolean => unitResult(unit).kind === "unchanged"
 
 /** Why a unit that didn't plan didn't, in a line for its overview row. */
 export function unplannedNote(unit: PlanUnit): string {
+  if (errorIgnored(unit)) {
+    return unit.cause ? `Plan failed; error ignored by ${unit.cause}` : "Plan failed; error ignored"
+  }
   if (unit.result === "early exit") {
     return unit.cause ? `Skipped: ${unit.cause} failed first` : unit.reason || "Stopped early"
   }
   if (unit.result === "excluded") return `Left out by an ${unit.reason || "exclude"}, not planned`
   if (unit.result === "failed") return `Plan failed: ${unit.reason || "error"}. Open it to see why.`
-  if (unit.errored) return "The plan errored partway. Open it to see what it got to."
+  // A row has a note only where it has no counts, but it can still list an import or a move.
+  if (unit.errored) {
+    return unit.resources.length > 0
+      ? "The plan errored partway. Open it to see what it got to."
+      : "The plan errored before it got to any change."
+  }
   return unit.error || "No plan was written"
 }
 

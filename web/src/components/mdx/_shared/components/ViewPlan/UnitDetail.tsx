@@ -9,6 +9,7 @@ import { Breakable, PlanCode } from "./PlanCode"
 import {
   ACTION_WORD,
   countPhrases,
+  errorIgnored,
   firstResource,
   resourceGroups,
   splitAddress,
@@ -151,6 +152,18 @@ function UnitMessage({
 /** The unit's resources by action, with long runs of one resource's instances folded, then its outputs. */
 function ResourceList({
   unit,
+      ) : errorIgnored(unit) ? (
+        <p>
+          The plan failed, and{" "}
+          {unit.cause ? (
+            <>
+              the <span className="font-mono">{unit.cause}</span> ignore block
+            </>
+          ) : (
+            "an ignore block"
+          )}{" "}
+          let the run go on past its error.
+        </p>
   selected,
   onSelect,
 }: {
