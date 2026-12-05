@@ -35,6 +35,13 @@
  * test CA is the custom CA, chosen from the Header's Menu, Check again
  * signs in.
  *
+ * GitLabAuth, which pins no host, asks for it above its tabs, as today's
+ * did (e2e/runbooks/glab-host): the hosts glab's configuration lists, each
+ * with where it was found, and Reload, which reads the configuration again.
+ * Other instance… focuses the GitLab Instance URL field, an http://
+ * instance typed there is refused at it with nothing sent, and the host
+ * picked is signed in to with no step after Authenticate.
+ *
  * Runs against the build in app-out/: `just app-build` builds it first.
  */
 import fs from "node:fs"
@@ -94,6 +101,9 @@ const cardOf = (page: Page, id: string) =>
 /** This suite's runbook whose block looks only for glab's login (e2e/runbooks/glab). */
 const GLAB_RUNBOOK = path.join(import.meta.dirname, "runbooks", "glab")
 
+/** This suite's runbook whose GitLabAuth asks for its host above its tabs (e2e/runbooks/glab-host). */
+const GLAB_HOST_RUNBOOK = path.join(import.meta.dirname, "runbooks", "glab-host")
+
 /** The token glab holds for the self-hosted GitLab, which nothing else holds. */
 const GLAB_TOKEN = "fake-glab-token-0001"
 
@@ -107,29 +117,34 @@ const gitlabStandIn = () =>
 
 /**
  * Stand-ins for the CLIs, in `folder`: glab, logged into `host` alone,
- * whose `glab config get token --host <host>` prints GLAB_TOKEN, and whose
- * configuration lists gitlab.com, then `host`; and gh, logged in nowhere.
- * glab notes each command it is given, which `asked` reads. `env` puts
- * them first on PATH, which a launch from a terminal keeps.
+ * whose `glab config get token --host <host>` prints GLAB_TOKEN (with
+ * `loggedIn` false, logged in nowhere), and whose configuration lists
+ * gitlab.com, then `host`, until `list` writes the hosts it lists; and gh,
+ * logged in nowhere. glab notes each command it is given, which `asked`
+ * reads. `env` puts them first on PATH, which a launch from a terminal
+ * keeps.
  */
-function cliStandIns(folder: string, host: string) {
+function cliStandIns(folder: string, host: string, { loggedIn = true } = {}) {
   const bin = path.join(folder, "bin")
   const glabConfig = path.join(folder, "glab-cli")
   const ghConfig = path.join(folder, "gh")
   for (const each of [bin, glabConfig, ghConfig]) fs.mkdirSync(each, { recursive: true })
   fs.writeFileSync(
     path.join(bin, "glab"),
-    `#!/bin/sh\nprintf '%s\\n' "$*" >> "$(dirname "$0")/../glab-asked"\nif [ "$*" = "config get token --host ${host}" ]; then echo ${GLAB_TOKEN}; fi\n`,
+    `#!/bin/sh\nprintf '%s\\n' "$*" >> "$(dirname "$0")/../glab-asked"\n${loggedIn ? `if [ "$*" = "config get token --host ${host}" ]; then echo ${GLAB_TOKEN}; fi\n` : ""}`,
     { mode: 0o755 },
   )
   fs.writeFileSync(path.join(bin, "gh"), "#!/bin/sh\necho 'no oauth token found' >&2\nexit 1\n", {
     mode: 0o755,
   })
-  fs.writeFileSync(
-    path.join(glabConfig, "config.yml"),
-    `hosts:\n  gitlab.com:\n    user: someone\n  ${host}:\n    user: tanuki\n`,
-  )
+  const list = (hosts: ReadonlyArray<string>) =>
+    fs.writeFileSync(
+      path.join(glabConfig, "config.yml"),
+      `hosts:\n${hosts.map((each) => `  ${each}:\n    user: ${each === "gitlab.com" ? "someone" : "tanuki"}\n`).join("")}`,
+    )
+  list(["gitlab.com", host])
   return {
+    list,
     env: {
       PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}`,
       GLAB_CONFIG_DIR: glabConfig,
@@ -361,33 +376,34 @@ test.describe("GitAuth in the window", () => {
 
       const git = blockOf(page, "git")
       await git.getByRole("tab", { name: "Personal Access Token" }).click()
-      await git.getByRole("textbox", { name: /^Personal Access Token/ }).fill(TYPED)
-      await git.getByRole("button", { name: "Authenticate" }).click()
+      const token = git.getByRole("textbox", { name: /^Personal Access Token/ })
+      await token.fill(TYPED)
 
-      // The hosts it knows, github.com first, then Other instance…, reached from the keyboard.
-      const hosts = git.getByRole("group", { name: "Choose the Host" })
-      await expect(hosts.getByRole("button").first()).toHaveText("github.com")
-      await expect(hosts.getByRole("button").last()).toHaveText("Other instance…")
-      const other = hosts.getByRole("button", { name: "Other instance…" })
-      await other.press("Enter")
-      await expect(other).toHaveAttribute("aria-expanded", "true")
-      const field = hosts.getByRole("textbox", { name: "Host" })
+      // The host picker above the tabs: the hosts it knows, github.com, then Other instance…,
+      // which opens a field to type one in.
+      const picker = git.getByLabel("GitHub host:")
+      await expect(picker.locator("option")).toHaveText(["github.com", "Other instance…"])
+      await picker.selectOption({ label: "Other instance…" })
+      const field = git.getByRole("textbox", { name: "GitHub host" })
       await expect(field).toBeFocused()
       await expect(field).toHaveAttribute("placeholder", "github.example.com")
 
       // What isn't a host is refused at the field, quoting none of it, and nothing is sent.
       await field.fill("not a host")
-      await field.press("Enter")
+      await git.getByRole("button", { name: "Authenticate" }).click()
       const refusal =
         "That is not a GitHub host, such as github.com, acme.ghe.com or github.example.com."
-      await expect(hosts.getByRole("alert")).toHaveText(refusal)
+      await expect(git.getByRole("alert")).toHaveText(refusal)
       await expect(field).toHaveAttribute("aria-invalid", "true")
       await expect(field).toHaveAccessibleDescription(refusal)
       expect(forge.received).toEqual([])
 
-      // The stand-in's host, written as a URL, is taken bare, as a host pin is.
+      // The stand-in's host, written as a URL, is taken bare, as a host pin is, with no step after.
+      // The token is typed again: the page keeps none it sent.
+      await expect(token).toHaveValue("")
       await field.fill(`${forge.web}/acme`)
-      await hosts.getByRole("button", { name: "Use" }).click()
+      await token.fill(TYPED)
+      await git.getByRole("button", { name: "Authenticate" }).click()
       await expect(git.getByText("Signed in.")).toBeVisible()
       await expect(cardOf(page, "git")).toHaveText([
         "signed in as",
@@ -456,11 +472,9 @@ test.describe("GitAuth in the window", () => {
       const git = blockOf(page, "git")
       await git.getByRole("tab", { name: "Personal Access Token" }).click()
       await git.getByRole("textbox", { name: /^Personal Access Token/ }).fill(TYPED)
+      await git.getByLabel("GitHub host:").selectOption({ label: "Other instance…" })
+      await git.getByRole("textbox", { name: "GitHub host" }).fill(forge.host)
       await git.getByRole("button", { name: "Authenticate" }).click()
-      const hosts = git.getByRole("group", { name: "Choose the Host" })
-      await hosts.getByRole("button", { name: "Other instance…" }).click()
-      await hosts.getByRole("textbox", { name: "Host" }).fill(forge.host)
-      await hosts.getByRole("button", { name: "Use" }).click()
       await expect(git.getByText("Signed in.")).toBeVisible()
       await expect(cardOf(page, "git")).toHaveText([
         "signed in as",
@@ -546,6 +560,94 @@ test.describe("GitAuth in the window", () => {
         `Bearer ${GLAB_TOKEN}`,
         `Bearer ${TYPED}`,
       ])
+    } finally {
+      await forge.close()
+    }
+  })
+
+  test("host picker: GitLabAuth asks for its host above its tabs, with where each was found; Reload lists a host glab's configuration gains; an http:// Instance URL is refused at its field; the host picked is signed in to", async ({
+    launch,
+  }, testInfo) => {
+    // Not dev mode: glab runs, and the token typed is checked at GitLab's stand-in, which the app trusts.
+    const forge = await gitlabStandIn()
+    try {
+      // glab is logged in nowhere, and its configuration lists gitlab.com alone.
+      const cli = cliStandIns(testInfo.outputPath("cli"), forge.host, { loggedIn: false })
+      cli.list(["gitlab.com"])
+      const { page } = await launch({
+        args: [GLAB_HOST_RUNBOOK],
+        env: { ...cli.env, NODE_EXTRA_CA_CERTS: forge.ca },
+      })
+      await expectCleanRunbook(page)
+      await trust(page)
+
+      // Nothing found: today's words, and the picker, whose Reload takes Check again's place.
+      const gitlab = blockOf(page, "gitlab")
+      await expect(
+        gitlab.getByText(
+          "No existing credentials found. Sign in below, set GITLAB_TOKEN, or run 'glab auth login'.",
+        ),
+      ).toBeVisible()
+      const picker = gitlab.getByLabel("GitLab host:")
+      await expect(picker.locator("option")).toHaveText(["gitlab.com", "Other instance…"])
+      const foundIn = gitlab.getByRole("list", { name: "Found in" })
+      await expect(foundIn).toHaveText("glab")
+      await expect(gitlab.getByRole("button", { name: "Check again" })).toHaveCount(0)
+      expect(cli.asked()).toEqual(["config get token --host gitlab.com"])
+
+      // Other instance… focuses the Instance URL field, and the picker keeps its host.
+      const instance = gitlab.getByRole("textbox", { name: "GitLab Instance URL" })
+      await picker.selectOption({ label: "Other instance…" })
+      await expect(instance).toBeFocused()
+      await expect(picker.locator("option:checked")).toHaveText("gitlab.com")
+
+      // An instance over plain http:// is refused at its field, and the host gets nothing.
+      await instance.fill(`http://${forge.host}`)
+      await gitlab.getByRole("textbox", { name: /^Personal Access Token/ }).fill(TYPED)
+      await gitlab.getByRole("button", { name: "Authenticate" }).click()
+      await expect(gitlab.getByRole("alert")).toHaveText(
+        "Runbooks sends a typed host's token only over https://. The runbook's author can pin an http:// instance with instanceUrl and allowPlainHttp.",
+      )
+      await expect(instance).toHaveAttribute("aria-invalid", "true")
+      expect(forge.received).toEqual([])
+
+      // glab is logged into the stand-in's host: Reload reads its configuration again, and lists it.
+      cli.list(["gitlab.com", forge.host])
+      // It reads the OS trust store again first, as Check again does.
+      await gitlab.getByRole("button", { name: "Reload" }).click()
+      await expect(picker.locator("option")).toHaveText(
+        ["gitlab.com", forge.host, "Other instance…"],
+        { timeout: AFTER_STORE_READ },
+      )
+      expect(cli.asked()).toEqual([
+        "config get token --host gitlab.com",
+        "config get token --host gitlab.com",
+        `config get token --host ${forge.host}`,
+      ])
+
+      // Picked, with the field left blank, the host is signed in to: no step after Authenticate asks
+      // it. The token is typed again: the page keeps none it sent.
+      await picker.selectOption({ label: forge.host })
+      await expect(foundIn).toHaveText("glab")
+      await instance.fill("")
+      await gitlab.getByRole("textbox", { name: /^Personal Access Token/ }).fill(TYPED)
+      await gitlab.getByRole("button", { name: "Authenticate" }).click()
+      await expect(gitlab.getByText("Signed in.")).toBeVisible()
+      await expect(cardOf(page, "gitlab")).toHaveText([
+        "signed in as",
+        "tanuki",
+        "provider",
+        "GitLab (gitlab)",
+        "host",
+        `${forge.host} (${forge.web})`,
+      ])
+      // The host got the token typed for it, once picked, and no other: none over http://.
+      expect(forge.received.filter(({ url }) => url === "/api/v4/user")).toEqual([
+        { method: "GET", url: "/api/v4/user", authorization: `Bearer ${TYPED}`, body: "" },
+      ])
+      expect(new Set(forge.received.map(({ authorization }) => authorization))).toEqual(
+        new Set([`Bearer ${TYPED}`]),
+      )
     } finally {
       await forge.close()
     }
