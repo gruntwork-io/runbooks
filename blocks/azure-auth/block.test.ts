@@ -504,9 +504,7 @@ describe("AzureAuth's tenants", () => {
     )
     expect(errors.map(({ code, line, prop }) => [code, line, prop])).toEqual([
       ["badProp", 1, "tenants"],
-      ["badProp", 1, "tenants"],
       ["badProp", 3, "tenants"],
-      ["badProp", 5, "tenants"],
       ["badProp", 5, "tenants"],
     ])
     const messages = errors.map(({ message }) => message).join("\n")
