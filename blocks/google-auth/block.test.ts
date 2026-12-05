@@ -7,8 +7,9 @@ import { inspect } from "node:util"
 import { Effect, Layer, Option, Redacted, Schema, Stream } from "effect"
 import { BlockId, defineTask, endWithExitCode } from "@runbooks/blocks-core/contract"
 import type { BlockStatus } from "@runbooks/blocks-core/status"
-import { fakeCredentialPlugin } from "@runbooks/core/credential/fake"
+import { fakeCredentialPlugin, fakeCredentialProviders } from "@runbooks/core/credential/fake"
 import { pluginCredentialProviders } from "@runbooks/core/credential/plugin"
+import { CredentialProviders } from "@runbooks/core/credential/provider"
 import { configErrors } from "@runbooks/core/document/document"
 import { parseRunbook } from "@runbooks/core/document/parse"
 import { serveEngine } from "@runbooks/core/handlers"
@@ -1033,6 +1034,125 @@ describe("GoogleAuth against the fake", () => {
     })
   })
 
+  describe("the OAuth client Google Sign-In needs", () => {
+    const NO_CLIENT =
+      "Google sign-in needs a Desktop app OAuth client, and this build has none. Give the block's clientId and clientSecret, or clientFile, or set GOOGLE_OAUTH_CLIENT_CREDENTIALS to the client's JSON file."
+    const MISSING_SECRET =
+      "Google issues a client secret with every Desktop app client, and a credential signed in without it can't be refreshed."
+    const BLOCK =
+      '<GoogleAuth id="google" title="Sign in to Google Cloud" detectCredentials={false} />'
+    /** The Google Sign-In method of the block's SignedOut state, as the window draws its tab. */
+    const oauthOf = (environment: Record<string, string>) =>
+      trusted(
+        BLOCK,
+        (s) =>
+          Effect.gen(function* () {
+            const signedOut = yield* once(s, "google", "SignedOut")
+            const answer = yield* act(s, "google", {
+              _tag: "SignIn",
+              method: "oauth",
+              fields: {},
+            })
+            return { signedOut, answer }
+          }),
+        environment,
+      ).then(({ signedOut, answer }) => ({
+        method:
+          signedOut.credential?._tag === "SignedOut"
+            ? signedOut.credential.methods.find((method) => method.name === "oauth")
+            : undefined,
+        answer,
+      }))
+
+    it("marks the tab unavailable, saying why, while the environment holds no client or half of one, and refuses a sign-in with it", async () => {
+      const none = await oauthOf({})
+      expect(none.method?.unavailable).toMatchObject({ kind: "notConfigured", message: NO_CLIENT })
+      expect(none.answer).toMatchObject({ _tag: "NotOffered", field: "method", value: "oauth" })
+      const half = await oauthOf({ GOOGLE_OAUTH_CLIENT_ID: "fake-client.example" })
+      expect(half.method?.unavailable).toMatchObject({
+        message: `GOOGLE_OAUTH_CLIENT_ID is set without GOOGLE_OAUTH_CLIENT_SECRET. ${MISSING_SECRET}`,
+      })
+    })
+
+    it("leaves the tab available once the environment holds a client file, or an id and a secret", async () => {
+      for (const environment of [
+        { GOOGLE_OAUTH_CLIENT_CREDENTIALS: "/home/someone/fake-client.json" },
+        {
+          GOOGLE_OAUTH_CLIENT_ID: "fake-client.example",
+          GOOGLE_OAUTH_CLIENT_SECRET: "fake-not-secret",
+        },
+      ])
+        expect((await oauthOf(environment)).method?.unavailable).toBeUndefined()
+    })
+
+    it("refuses a typed client that is half of one, or a file with an id, in the plugin's words, with a client in the environment", async () => {
+      const refusal = (fields: Record<string, string>) =>
+        trusted(
+          BLOCK,
+          (s) =>
+            Effect.gen(function* () {
+              yield* once(s, "google", "SignedOut")
+              yield* act(s, "google", {
+                _tag: "SignIn",
+                method: "oauth",
+                fields: Object.fromEntries(
+                  Object.entries(fields).map(([name, text]) => [name, Redacted.make(text)]),
+                ),
+              })
+              const refused = yield* viewWhen(
+                s,
+                "google",
+                asCredential,
+                (now) => now.credential?._tag === "SignedOut" && "lastError" in now.credential,
+              )
+              return refused.credential?._tag === "SignedOut"
+                ? refused.credential.lastError
+                : undefined
+            }),
+          { GOOGLE_OAUTH_CLIENT_CREDENTIALS: "/home/someone/fake-client.json" },
+        )
+      expect(await refusal({ clientId: "fake-client.example" })).toMatchObject({
+        kind: "invalidParams",
+        message: `clientId was given without clientSecret. ${MISSING_SECRET}`,
+      })
+      expect(await refusal({ clientSecret: "fake-not-secret" })).toMatchObject({
+        kind: "invalidParams",
+        message: "clientSecret was given without clientId.",
+      })
+      expect(
+        await refusal({ clientFile: "/home/someone/other.json", clientId: "fake-client.example" }),
+      ).toMatchObject({
+        kind: "invalidParams",
+        message: "Give clientId and clientSecret, or clientFile, not both.",
+      })
+    })
+
+    it("refuses a sign-in with no client at the plugin itself, as invalidParams, though the engine never sends one to a tab that is unavailable", async () => {
+      const refused = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const providers = yield* CredentialProviders
+            const provider = yield* providers.open("google", {
+              stateDir: "/state/s1/google",
+              environment: new Map(),
+              caBundleFile: Option.none(),
+              proxy: Option.none(),
+              settings: {},
+            })
+            yield* provider.describe
+            return yield* Effect.flip(
+              Stream.runCollect(provider.signIn("oauth", {}, { pins: {}, requirements: [] })),
+            )
+          }),
+        ).pipe(
+          Effect.provide(fakeCredentialProviders({ google: GOOGLE_FAKE })),
+          Effect.provide(Layer.succeed(FileSystem, testFileSystem({}, ["/state/s1/google"]))),
+        ),
+      )
+      expect(refused).toMatchObject({ kind: "invalidParams", message: NO_CLIENT })
+    })
+  })
+
   it("is Unavailable, in the plugin's words, when the region or zone the block sets is not a name, naming each, and takes a name it reads", async () => {
     const stateOf = (attributes: string) =>
       trusted(
@@ -1423,6 +1543,7 @@ describe("GoogleAuth against the fake", () => {
           const signIn = s.calls().find((call) => call.method === "signIn")
           return { signedOut, choosing, ready, signIn }
         }),
+      { GOOGLE_OAUTH_CLIENT_CREDENTIALS: "/home/someone/fake-client.json" },
     )
     expect(chosen.signedOut.credential).toMatchObject({
       _tag: "SignedOut",
