@@ -3491,6 +3491,7 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
     fields: { token: Redacted.make("glpat-SECRET") },
   } as const
   const signInAt = (host: string) => ({ ...SIGN_IN, targets: { host } })
+  const typedAt = (host: string) => ({ ...SIGN_IN, typed: { host } })
   const FORM_BLOCK = '<GitLogin id="git" detect form />'
 
   const PROVIDER_LEVEL = { name: "provider", label: "Provider", chosen: "beforeSignIn" } as const
@@ -3686,7 +3687,7 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
     await withCloud(FORM_BLOCK, { git: formGit() }, (rb) =>
       Effect.gen(function* () {
         yield* rb.until("git", "SignedOut")
-        expect(yield* rb.act("git", signInAt("Git.Example.com"))).toEqual({ _tag: "Accepted" })
+        expect(yield* rb.act("git", typedAt("Git.Example.com"))).toEqual({ _tag: "Accepted" })
         expect(yield* rb.until("git", "Ready")).toMatchObject({
           identity: { targets: { host: { id: "https://git.example.com" } } },
         })
@@ -3711,14 +3712,14 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
       (rb) =>
         Effect.gen(function* () {
           yield* rb.until("git", "SignedOut")
-          expect(yield* rb.act("git", signInAt("http://git.example.com"))).toEqual({
+          expect(yield* rb.act("git", typedAt("http://git.example.com"))).toEqual({
             _tag: "NotOffered",
             field: "id",
             value: null,
             offered: ["github.com", "gitlab.com"],
             message: "Runbooks sends a typed host's token only over https://.",
           })
-          expect(yield* asAgent(rb.act("git", signInAt("git.example.com")))).toEqual({
+          expect(yield* asAgent(rb.act("git", typedAt("git.example.com")))).toEqual({
             _tag: "NotOffered",
             field: "id",
             value: null,
@@ -3726,17 +3727,140 @@ describe("a level the sign-in form asks (its request's `levelLooks`)", () => {
             message:
               "Host: only the person types one the block does not list, in the window. Choose one it lists.",
           })
-          expect(yield* rb.act("git", { ...SIGN_IN, targets: { org: "acme" } })).toEqual({
-            _tag: "NotOffered",
-            field: "level",
-            value: "org",
-            offered: ["host"],
-          })
+          for (const action of [
+            { ...SIGN_IN, targets: { org: "acme" } },
+            { ...SIGN_IN, typed: { org: "acme" } },
+          ])
+            expect(yield* rb.act("git", action)).toEqual({
+              _tag: "NotOffered",
+              field: "level",
+              value: "org",
+              offered: ["host"],
+            })
           expect(asCredential(yield* rb.view("git")).credential?._tag).toBe("SignedOut")
         }),
       { settings: testSettingsStore({ agentAccess: true }) },
     )
     expect(argsOf("git", "signIn")).toEqual([])
+  })
+
+  it("refuses a level chosen both from the listing and by typing, and typing at a level that takes none, without saying what was typed", async () => {
+    const HOST = { name: "host", label: "Host", chosen: "beforeSignIn" } as const
+    await withCloud(FORM_BLOCK, { git: formGit() }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("git", "SignedOut")
+        expect(
+          yield* rb.act("git", {
+            ...SIGN_IN,
+            targets: { host: "gitlab.com" },
+            typed: { host: "x" },
+          }),
+        ).toEqual({ _tag: "NotOffered", field: "level", value: "host", offered: [] })
+        expect(asCredential(yield* rb.view("git")).credential?._tag).toBe("SignedOut")
+      }),
+    )
+    await withCloud(
+      FORM_BLOCK,
+      { git: formGit(undefined, { info: { ...GIT_INFO, levels: [HOST] } }) },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("git", "SignedOut")
+          expect(yield* rb.act("git", typedAt("glpat-SECRET"))).toEqual({
+            _tag: "NotOffered",
+            field: "id",
+            value: null,
+            offered: ["github.com", "gitlab.com"],
+            message: "Host takes no typed target: choose one the form lists.",
+          })
+        }),
+    )
+    expect(argsOf("git", "signIn")).toEqual([])
+    expect(JSON.stringify(log)).not.toContain("glpat-SECRET")
+  })
+
+  it("refuses a host the listing no longer holds, picked before a Check again dropped it, rather than checking it as a typed one", async () => {
+    const CORP = { id: "gitlab.corp.example", name: "gitlab.corp.example" }
+    const lists = [HOSTS, [HOSTS[0]!, CORP]]
+    let call = 0
+    await withCloud(FORM_BLOCK, { git: formGit(() => lists[Math.min(call++, 1)]!) }, (rb) =>
+      Effect.gen(function* () {
+        yield* rb.until("git", "SignedOut")
+        expect(yield* rb.act("git", { _tag: "CheckAgain" })).toEqual({ _tag: "Accepted" })
+        yield* rb.until("git", "Detecting")
+        expect(yield* rb.until("git", "SignedOut")).toMatchObject({
+          choices: [{ options: lists[1] }],
+        })
+        expect(yield* rb.act("git", signInAt("gitlab.com"))).toEqual({
+          _tag: "NotOffered",
+          field: "id",
+          value: "gitlab.com",
+          offered: ["github.com", "gitlab.corp.example"],
+        })
+        expect(asCredential(yield* rb.view("git")).credential?._tag).toBe("SignedOut")
+      }),
+    )
+    expect(argsOf("git", "signIn")).toEqual([])
+    // Listed twice, and the dropped host never asked about as one typed.
+    expect(argsOf("git", "targets")).toEqual([
+      ["host", Option.none(), Option.none()],
+      ["host", Option.none(), Option.none()],
+    ])
+  })
+
+  it("gives a token only to the host the sign-in chose, never to another after the listing changed", async () => {
+    const CORP = { id: "gitlab.corp.example", name: "gitlab.corp.example" }
+    const lists = [HOSTS, [HOSTS[0]!, CORP]]
+    let listings = 0
+    let signIns = 0
+    const withToken = (token: string) => ({
+      ...SIGN_IN,
+      fields: { token: Redacted.make(token) },
+    })
+    await withCloud(
+      FORM_BLOCK,
+      {
+        git: formGit(() => lists[Math.min(listings++, 1)]!, {
+          // The first sign-in is refused by its host, as a token for the wrong host is.
+          signIn: (method, fields, constraints) =>
+            signIns++ === 0
+              ? Stream.fail(credentialError("accessDenied", "The host refused the token."))
+              : gitAt()(method, fields, constraints),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("git", "SignedOut")
+          yield* rb.act("git", {
+            ...withToken("glpat-FOR-GITLAB-COM"),
+            targets: { host: "gitlab.com" },
+          })
+          yield* rb.until("git", "SignedOut")
+          yield* rb.act("git", { _tag: "CheckAgain" })
+          yield* rb.until("git", "Detecting")
+          yield* rb.until("git", "SignedOut")
+          // The same token, for the host the listing dropped.
+          expect(
+            yield* rb.act("git", {
+              ...withToken("glpat-FOR-GITLAB-COM"),
+              targets: { host: "gitlab.com" },
+            }),
+          ).toMatchObject({ _tag: "NotOffered" })
+          yield* rb.act("git", {
+            ...withToken("glpat-FOR-CORP"),
+            targets: { host: "gitlab.corp.example" },
+          })
+          yield* rb.until("git", "Ready")
+        }),
+    )
+    expect(
+      argsOf("git", "signIn").map(([, fields, constraints]) => [
+        Redacted.value((fields as Record<string, Redacted.Redacted<string>>).token!),
+        (constraints as { readonly pins: Record<string, string> }).pins["host"],
+      ]),
+    ).toEqual([
+      ["glpat-FOR-GITLAB-COM", "gitlab.com"],
+      ["glpat-FOR-CORP", "gitlab.corp.example"],
+    ])
   })
 
   it("lists the form's targets again at each Check again, as today's Reload reads the CLI's hosts again", async () => {
