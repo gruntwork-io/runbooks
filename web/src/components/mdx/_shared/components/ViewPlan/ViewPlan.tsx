@@ -93,6 +93,7 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
     const phrases = countPhrases(unit.counts)
     // Imports, moves and forgets have no column, so a unit with only those says them.
     const counted = barTotal(unit.counts) > 0
+    const segments = COUNT_COLUMNS.filter(({ key }) => unit.counts[key] > 0)
     const note =
       result.kind === "planned"
         ? phrases.map((p) => p.text).join(", ")
@@ -135,12 +136,20 @@ export function ViewPlan({ plan, logs, onShowInLogs }: ViewPlanProps) {
           </span>
           {counted ? (
             <>
-              <span className="hidden h-2.5 items-stretch gap-px overflow-hidden @2xl:flex">
-                {COUNT_COLUMNS.filter(({ key }) => unit.counts[key] > 0).map(({ key }) => (
+              {/* As long as the unit's share of the largest total, and its segments
+                share that by count. One too small to see keeps 3px, which the
+                larger ones give up, so the bar never runs past its length. */}
+              <span
+                className="hidden h-2.5 items-stretch gap-px @2xl:flex"
+                style={{
+                  width: `max(${segments.length * 4 - 1}px, ${(barTotal(unit.counts) / scale) * 100}%)`,
+                }}
+              >
+                {segments.map(({ key }) => (
                   <span
                     key={key}
-                    className={cn("shrink-0 rounded-[1px]", BAR_SEGMENT[key])}
-                    style={{ width: `max(3px, ${(unit.counts[key] / scale) * 100}%)` }}
+                    className={cn("min-w-[3px] rounded-[1px]", BAR_SEGMENT[key])}
+                    style={{ flex: `${unit.counts[key]} 1 0` }}
                   />
                 ))}
               </span>
