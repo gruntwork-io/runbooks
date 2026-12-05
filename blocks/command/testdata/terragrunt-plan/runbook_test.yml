@@ -1,0 +1,19 @@
+version: 1
+settings:
+  use_temp_working_dir: true
+  timeout: 1m
+tests:
+  - name: plans-the-change
+    description: |
+      Both steps run against a stand-in terragrunt (test-stubs/bin), which
+      reads the stack the first step wrote and writes the plans OpenTofu
+      wrote for this change (testdata/test-fixtures/terragrunt-plans) where
+      the second step points it. What View Plan shows of them
+      e2e/view-plan.spec.ts checks.
+    env:
+      PATH: ${RUNBOOKS_TEST_DIR}/test-stubs/bin:/usr/bin:/bin
+    steps:
+      - block: apply-baseline
+        expect: success
+      - block: plan-change
+        expect: success
