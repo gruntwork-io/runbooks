@@ -1662,6 +1662,49 @@ describe("parseRunbook", () => {
       )
     })
 
+    // An id, a prop's name or a tag is the author's, of any length, and each message that names one
+    // quotes the start of it, as the messages about a reference do.
+    it("quotes at most 60 characters of an id, a prop's name or a tag the runbook gives, in the message that names it", () => {
+      const long = "x".repeat(80_000)
+      const cut = (name: string) => `${name.slice(0, 60)}…`
+      const only = (found: ReadonlyArray<ConfigError | ConfigWarning>, code: string) => {
+        const [first, ...rest] = found.filter((problem) => problem.code === code)
+        expect(rest).toEqual([])
+        expect(first?.message.length).toBeLessThan(MAX_QUOTING_MESSAGE)
+        return first?.message
+      }
+      const run = (named: string) => `<Run id="${named}" command="ls" />`
+      // The same id, and ids that differ only in a hyphen where the other has an underscore.
+      expect(only(errors(`${run(long)}\n\n${run(long)}`), "duplicateId")).toBe(
+        `<Run> on line 1 already has the id "${cut(long)}". Each block needs its own id.`,
+      )
+      expect(only(errors(`${run(`a-${long}`)}\n\n${run(`a_${long}`)}`), "duplicateId")).toBe(
+        `"${cut(`a_${long}`)}" is the same id as "${cut(`a-${long}`)}" on line 1: a hyphen and an underscore are the same in an id. Each block needs its own id.`,
+      )
+      expect(only(parsed(`<Run id="a" command="ls" ${long}="1" />`).warnings, "unknownProp")).toBe(
+        `<Run> has no \`${cut(long)}\` prop, so it is ignored.`,
+      )
+      const inSnippet = (inner: string) => `<Snippet>\n\`\`\`\nouter\n\`\`\`\n${inner}\n</Snippet>`
+      expect(only(errors(inSnippet(`<Note id="${long}" />`)), "badChildren")).toBe(
+        `<Snippet> reads only the code fence inside it, so <Note id="${cut(long)}"> in it never appears or runs. Move it out of <Snippet>.`,
+      )
+      expect(only(errors(inSnippet(`<U${long} id="b" />`)), "badChildren")).toBe(
+        `<Snippet> reads only the code fence inside it, so <${cut(`U${long}`)} id="b"> in it never appears or runs. Move it out of <Snippet>.`,
+      )
+      expect(only(errors(inSnippet(`<U${long} />`)), "badChildren")).toBe(
+        `<Snippet> reads only the code fence inside it, so <${cut(`U${long}`)}> in it never appears or runs. Move it out of <Snippet>.`,
+      )
+      expect(only(errors(`<U${long} id="a" />`), "unknownBlock")).toStartWith(
+        `This runbook uses <${cut(`U${long}`)}>, a block that Runbooks 0.31.0 doesn't have.`,
+      )
+      expect(only(errors(`<Run id="${long}" path="gone.sh" />`), "badFile")).toStartWith(
+        `\`path\` on <Run id="${cut(long)}"> names gone.sh`,
+      )
+      expect(only(errors(`<Run id="a" ${long}={/ls/} />`), "badProp")).toBe(
+        `the \`${cut(long)}\` prop of <Run> holds a regular expression or a bigint, which no block takes.`,
+      )
+    })
+
     it("opens a runbook whose errors are all in blocks, each on its block, and the others run", () => {
       const result = parse(
         [
