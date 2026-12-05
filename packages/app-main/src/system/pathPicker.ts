@@ -3,7 +3,8 @@
  * main shows over the app's window when the window asks, as a form's
  * Browse… does. It answers the path picked or that the person cancelled,
  * and checks the path as the protocol takes it: absolute, and at most
- * `LIMITS.maxPickedPathLength` characters. One dialog shows at a time: a
+ * `LIMITS.maxPickedPathLength` characters, and with no control character
+ * a field would drop or hide. One dialog shows at a time: a
  * pick asked while one shows is refused, saying so. A pick that is
  * interrupted leaves its dialog on screen until the person closes it, so
  * that dialog counts as showing until then.
@@ -17,7 +18,7 @@ import { Effect, Schema, Semaphore } from "effect"
 import { PathPicker } from "@runbooks/core/domain/system/pathPicker"
 import { PickPathError } from "@runbooks/core/errors"
 import { errorMessage } from "@runbooks/core/errors/message"
-import { LIMITS, type PathKind, PickedPath } from "@runbooks/core/protocol"
+import { LIMITS, markedOneLine, type PathKind, PickedPath } from "@runbooks/core/protocol"
 
 /** The dialog's options for a pick of `kind`, starting in `startIn` when given. */
 export const pickDialogOptions = (
@@ -39,6 +40,13 @@ export const pickDialogOptions = (
 
 const isPickedPath = Schema.is(PickedPath)
 
+/**
+ * A control character (C0, DEL and C1, a line break and a tab among them):
+ * a field's box strips a line break and draws NUL, ESC and DEL as nothing,
+ * so the box would show another path than the one it enters.
+ */
+const CONTROL_CHARACTER = /\p{Cc}/u
+
 /** What the dialog's answer comes to as `PickPath` answers it, or why the window can't take its path. */
 export const pickedOf = (answer: {
   readonly canceled: boolean
@@ -50,6 +58,12 @@ export const pickedOf = (answer: {
     return Effect.fail(
       new PickPathError({
         message: `The path picked is ${picked.length.toLocaleString("en-US")} characters long; Runbooks takes one of at most ${LIMITS.maxPickedPathLength.toLocaleString("en-US")}.`,
+      }),
+    )
+  if (CONTROL_CHARACTER.test(picked))
+    return Effect.fail(
+      new PickPathError({
+        message: `The path picked has a control character in it, which a field can't hold: ${markedOneLine(picked)}. Rename it, or pick another.`,
       }),
     )
   const given = { _tag: "Picked", path: picked } as const
