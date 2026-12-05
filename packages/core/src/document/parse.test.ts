@@ -2214,6 +2214,21 @@ describe("parseRunbook", () => {
       expect(result._tag === "Parsed" && result.document.warnings).toEqual([])
     })
 
+    it("reads the fields of every form inputsId names, and suggests the nearest of them all", () => {
+      const doc = parsed(
+        [
+          form("one", "region"),
+          form("two", "bucket"),
+          form("three", "zone"),
+          '<Run id="a" command="ls" inputsId={["one", "two", "three"]} env={{ R: "{{ .inputs.region }}", B: "{{ .inputs.bucket }}", Z: "{{ .inputs.zone }}", X: "{{ .inputs.zon }}" }} />',
+        ].join("\n\n"),
+      )
+      expect(doc.warnings.map(({ code, suggestion }) => [code, suggestion])).toEqual([
+        ["unknownField", "zone"],
+      ])
+      expect(doc.warnings[0]?.message).toContain("`X`")
+    })
+
     // A field it can't know of isn't one the run lacks: no guess.
     it("gives no warning when a form the block reads can't be read here, or the block has configuration errors", () => {
       const registry = {
