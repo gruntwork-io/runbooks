@@ -739,7 +739,10 @@ class Parse {
   /** A path the loader did not find, read, or keep whole inside the runbook's folder. */
   private badFile(named: NamedFile, fact: BadFileFact | undefined): void {
     const { where, prop } = named
-    const block = where.id === undefined ? `<${where.tag}>` : `<${where.tag} id="${where.id}">`
+    const block = blockName({
+      tag: where.tag,
+      ...(where.id === undefined ? {} : { idAsWritten: where.id }),
+    })
     const subject = `${prop === undefined ? block : `\`${prop}\` on ${block}`} names ${saidPath(named.path)}`
     const message = `${subject}${fileProblem(named.path, fact, named.noun)}`
     this.error("badFile", message, named.span, {
@@ -1051,7 +1054,7 @@ class Parse {
       const suggestion = nearest(tag, Object.keys(this.registry))
       this.error(
         "unknownBlock",
-        `This runbook uses <${tag}>, a block that Runbooks ${this.options.appVersion} doesn't have. If a later version of Runbooks added it, update Runbooks to use this runbook. Otherwise, check its name.`,
+        `This runbook uses <${said(tag)}>, a block that Runbooks ${this.options.appVersion} doesn't have. If a later version of Runbooks added it, update Runbooks to use this runbook. Otherwise, check its name.`,
         span,
         { block: { tag }, ...(suggestion ? { suggestion: `<${suggestion}>` } : {}) },
       )
@@ -1123,7 +1126,7 @@ class Parse {
         const suggestion = nearest(key, known)
         this.warn(
           "unknownProp",
-          `<${tag}> has no \`${key}\` prop, so it is ignored.`,
+          `<${tag}> has no \`${said(key)}\` prop, so it is ignored.`,
           prop.span,
           where,
           key,
@@ -1344,8 +1347,8 @@ class Parse {
       const idValue = id === undefined ? undefined : attributeValue(id.value)
       const name =
         typeof idValue === "string" && Option.isSome(blockIdOf(idValue))
-          ? `<${inner.name} id="${idValue}">`
-          : `<${inner.name}>`
+          ? `<${said(inner.name ?? "")} id="${said(idValue)}">`
+          : `<${said(inner.name ?? "")}>`
       this.error(
         "badChildren",
         `<${where.tag}> ${reads}, so ${name} in it never appears or runs. Move it out of <${where.tag}>.`,
@@ -1382,7 +1385,7 @@ class Parse {
       if (value === undefined) {
         this.error(
           "badProp",
-          `the \`${attribute.name}\` prop of <${tag}> holds a regular expression or a bigint, which no block takes.`,
+          `the \`${said(attribute.name)}\` prop of <${tag}> holds a regular expression or a bigint, which no block takes.`,
           span,
           { block: { tag }, prop: attribute.name, index },
         )
@@ -1797,8 +1800,8 @@ class Parse {
       this.error(
         "duplicateId",
         same
-          ? `<${earlier.tag}> on line ${line} already has the id "${node.idAsWritten}". Each block needs its own id.`
-          : `"${node.idAsWritten}" is the same id as "${earlier.idAsWritten}" on line ${line}: a hyphen and an underscore are the same in an id. Each block needs its own id.`,
+          ? `<${earlier.tag}> on line ${line} already has the id "${said(node.idAsWritten ?? "")}". Each block needs its own id.`
+          : `"${said(node.idAsWritten ?? "")}" is the same id as "${said(earlier.idAsWritten ?? "")}" on line ${line}: a hyphen and an underscore are the same in an id. Each block needs its own id.`,
         node.span,
         {
           block: { tag: node.tag, ...(node.idAsWritten ? { id: node.idAsWritten } : {}) },
