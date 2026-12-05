@@ -24,6 +24,7 @@ import type { FileFact } from "./files.ts"
 import { MAX_NESTING } from "./mdx.ts"
 import * as nearestModule from "./nearest.ts"
 import { parseRunbook, writtenProps } from "./parse.ts"
+import * as templateReferencesModule from "./templateReferences.ts"
 
 const id = Schema.decodeSync(BlockId)
 const toPath = Schema.decodeSync(RunbookPath)
@@ -1440,6 +1441,25 @@ describe("parseRunbook", () => {
       expect(warnings.at(-1)?.message).toBe(
         `And ${references - MAX_WARNINGS} more references in scripts from here on, not listed one by one.`,
       )
+    })
+
+    // Each block that names a file warns at its own references, but the file is the same text.
+    it("reads a script file once, however many blocks name it, and counts each block's references", () => {
+      const read = spyOn(templateReferencesModule, "rootReads")
+      try {
+        const warnings = warningsOf(
+          withScripts(
+            ["a", "b", "c"].map((name) => `<Sh id="${name}" path="scripts/use.sh" />`).join("\n\n"),
+            "{{ .inputs.a }}\n".repeat(150),
+          ),
+        )
+        expect(read.mock.calls).toHaveLength(1)
+        expect(warnings.at(-1)?.message).toBe(
+          `And ${3 * 150 - MAX_WARNINGS} more references in scripts from here on, not listed one by one.`,
+        )
+      } finally {
+        read.mockRestore()
+      }
     })
   })
 
