@@ -71,7 +71,8 @@ export type Report = (
   more: {
     readonly block: { readonly tag: string; readonly id?: string }
     readonly prop?: string
-    readonly suggestion?: string
+    /** The nearest name, searched for only if the document lists the error (`FoundErrors`). */
+    readonly suggestion?: () => string | undefined
     readonly index: number
     readonly file?: string
   },
@@ -114,14 +115,13 @@ export function referenceGraph(
     if (from === undefined) continue
     const target = byId.get(reference.target)
     if (target === undefined) {
-      const suggestion = nearest(reference.targetAsWritten, ids)
       const missing =
         reference.source._tag === "Prop"
           ? "no block has that id"
           : `no block has the id "${reference.targetAsWritten}"`
       report("missingReference", `${what(reference, from)}, and ${missing}.`, reference.span, {
         ...at(reference, from),
-        ...(suggestion !== undefined ? { suggestion } : {}),
+        suggestion: () => nearest(reference.targetAsWritten, ids),
       })
       continue
     }
@@ -236,14 +236,13 @@ function fits(
     )
     return false
   }
-  const suggestion = nearest(source.key, declared)
   report(
     "undeclaredOutput",
     `${what(reference, from)}, and ${blockName(target)} doesn't declare \`${source.key}\`. ${
       declared.length > 0 ? `It declares: ${declared.join(", ")}.` : "It declares no outputs."
     }`,
     reference.span,
-    { ...at(reference, from), ...(suggestion !== undefined ? { suggestion } : {}) },
+    { ...at(reference, from), suggestion: () => nearest(source.key, declared) },
   )
   return false
 }
