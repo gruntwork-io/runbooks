@@ -383,6 +383,30 @@ describe("the fakes gate's test cases", () => {
       expect(skipsIn(around)?.length, around).toBeGreaterThan(0)
   })
 
+  // A test focused with `only` runs alone, in Playwright and in `bun test --only`, and leaves each
+  // other test in the file unrun: a case that holds beside it is not one that runs.
+  it("flags a test focused with only anywhere in the file, as it leaves this case unrun", () => {
+    const skipsIn = (source: string) => {
+      const code = codeOf(source)
+      const span = caseIn(code, "holds")
+      return span === undefined ? undefined : skipsOf(code, span)
+    }
+    for (const focused of [
+      'test.only("other", () => {})',
+      'it.only("other", () => {})',
+      'describe.only("other", () => {\n  it("inside", () => {})\n})',
+      'test.describe.only("other", () => {})',
+      'test.describe.serial.only("other", () => {})',
+      "test\n  .only(\n    'other', () => {})",
+    ]) {
+      expect(skipsIn(`${CASE}\n${focused}`)?.length, focused).toBeGreaterThan(0)
+      expect(skipsIn(`${focused}\n${CASE}`)?.length, focused).toBeGreaterThan(0)
+    }
+    expect(skipsIn(`${CASE}\n${CASE.replace("holds", "other")}`)).toEqual([])
+    // A word that only ends in `only`, or a call on something else, is none.
+    expect(skipsIn(`${CASE}\nconst a = [].only("x")\nconst b = reportonly("x")`)).toEqual([])
+  })
+
   it("says why a case can't be counted on: unreadable, no call, skipped, or asserting nothing", () => {
     expect(caseFaultOf(CASE, "holds")).toBeUndefined()
     expect(caseFaultOf(`const s = "unterminated\n${CASE}`, "holds")).toContain(
