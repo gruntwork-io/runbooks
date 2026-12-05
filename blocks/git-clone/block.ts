@@ -446,6 +446,8 @@ export const gitClone = defineTask({
   fields: (p) => Effect.succeed(formOf(p)),
   paths: (_p, values) => ({ clone: folderOf(values) }),
   repository: "clone",
+  // The repository's files and branch change on disk between sessions.
+  outsideState: true,
   question: {
     choices: [
       { key: "delete", label: "Delete & Clone", personOnly: true, destructive: true },

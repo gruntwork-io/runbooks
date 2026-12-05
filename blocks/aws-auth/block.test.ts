@@ -914,3 +914,9 @@ describe("AwsAuth's title", () => {
     expect(seen.shown).toEqual([{ index: 0, title: filled }])
   })
 })
+
+describe("AwsAuth and the outputs of a resumed script", () => {
+  it("declares no outside state: a resumed script that read its sign-in is not marked as from an earlier run", () => {
+    expect(awsAuth.outsideState).toBeUndefined()
+  })
+})
