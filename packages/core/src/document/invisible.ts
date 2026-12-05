@@ -111,6 +111,28 @@ export function markedInvisible(text: string): string {
   return marked(text, INVISIBLE_RUN)
 }
 
+const ESCAPE = "\u001b"
+
+/** A colour sequence: ESC, `[`, digits and semicolons, `m`. A terminal draws it in colour and does nothing else with it. */
+const COLOUR_SEQUENCE = new RegExp(`${ESCAPE}\\[[0-9;]*m`, "gu")
+
+/**
+ * `text` marked as `markedInvisible` marks it, but for each colour
+ * sequence (`ESC[31m`), which stays: for a script's output a terminal
+ * prints, where colour is wanted and any other escape sequence, such as
+ * one that moves the cursor or sets the title, is not. A mark names the
+ * ESC that starts one.
+ */
+export function markedKeepingColour(text: string): string {
+  let kept = ""
+  let from = 0
+  for (const found of text.matchAll(COLOUR_SEQUENCE)) {
+    kept += markedInvisible(text.slice(from, found.index)) + found[0]
+    from = found.index + found[0].length
+  }
+  return kept + markedInvisible(text.slice(from))
+}
+
 /**
  * `text`, meant as one line, such as a path, marked as `markedInvisible`
  * marks it, and each tab and line break too, as `ScriptText` draws one

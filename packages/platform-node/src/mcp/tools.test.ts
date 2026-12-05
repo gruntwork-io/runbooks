@@ -1628,7 +1628,8 @@ describe("the MCP tools, given a runbook that hides characters in its text", () 
       const session = configured.structured?.result.session.session
       const document = readOf(await call(mcp, "get_document", { session }))
       expect(unseen(document)).toEqual([])
-      expect(document).toContain(`A${MARKED_CHARACTERS}`)
+      // The engine quotes the variable's name as `said` does, which the walk leaves as it is.
+      expect(document).toContain("A<U+202E><U+200B><U+E0041>")
       const syntax = await call(mcp, "open_session", { path: HOSTILE_SYNTAX })
       expect(syntax.structured?.result._tag).toBe("Invalid")
       expect(unseen(readOf(syntax))).toEqual([])

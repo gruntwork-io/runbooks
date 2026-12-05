@@ -1970,8 +1970,8 @@ describe("an author's name in a configuration error", () => {
   const messagesOf = (source: string) => errors(source).map((error) => error.message)
 
   it("marks a variable name in `env` that isn't one, and cuts it", () => {
-    expect(messagesOf('<Run id="a" env={{ "A‮": "x" }} />')).toEqual([
-      "the `env` prop of <Run>: not a variable name. Use letters, digits and underscores, and don't start with a digit (at A<U+202E>).",
+    expect(messagesOf('<Run id="a" env={{ "A\u202E": "x" }} />')).toEqual([
+      "the `env` prop of <Run>: not a variable name. Use letters, digits and underscores, and don't start with a digit (at A<U+202E>)",
     ])
     const [long] = messagesOf(`<Run id="a" env={{ "${"X".repeat(5_000)}-": "x" }} />`)
     expect(long?.length).toBeLessThan(400)
@@ -1980,14 +1980,14 @@ describe("an author's name in a configuration error", () => {
   it("marks a key in the path of a problem in a block's YAML", () => {
     expect(
       messagesOf(
-        '<Form id="f">\n```yaml\n- name: a\n  type: string\n  showWhen: { "B‮": 1 }\n```\n</Form>',
+        '<Form id="f">\n```yaml\n- name: a\n  type: string\n  showWhen: { "B\u202E": 1 }\n```\n</Form>',
       ),
     ).toEqual(["The YAML in <Form> isn't valid: Expected array (at 0.showWhen.B<U+202E>)."])
   })
 
   it("marks the character the MDX parser refuses, where it quotes it", () => {
-    const [message] = messagesOf('<Run id="a" a‮b="1" />')
+    const [message] = messagesOf('<Run id="a" a\u202Eb="1" />')
     expect(message).toStartWith("Unexpected character `[U+202E]` (U+202E) in attribute name")
-    expect(message).not.toMatch(/‮/u)
+    expect(message).not.toMatch(/\u202E/u)
   })
 })

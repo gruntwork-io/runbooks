@@ -4,6 +4,7 @@
  * and JUnit keep today's shapes.
  */
 import path from "node:path"
+import { markedKeepingColour } from "@runbooks/core/document/invisible"
 import { shellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { Schema } from "effect"
 import { describeFailure } from "./cliFailure.ts"
@@ -151,7 +152,8 @@ export function renderTestReport(
     case "junit":
       return junit(report)
     case "text":
-      return `${text(report, options.cwd, options.verbose)}\n`
+      // A test's name, a message and a log hold the runbook's and the script's words, printed to a terminal.
+      return `${markedKeepingColour(text(report, options.cwd, options.verbose))}\n`
     default: {
       const unhandled: never = format
       throw new Error(`Unhandled output format: ${String(unhandled)}`)

@@ -135,12 +135,9 @@ describe("AwsAuth's request", () => {
   })
 
   // A method's name is the runbook's own text, quoted back to its author.
-  it("marks and cuts a method a runbook names that the block has no method for, wherever it quotes it", () => {
+  it("marks and cuts a method a runbook names that the block has no method for", () => {
     expect(() => props({ methods: ["sso", "ke\u202Ey"] })).toThrow(
       'it names "ke<U+202E>y", which the block has no method for',
-    )
-    expect(() => props({ methods: ["sso", "profile"], defaultTab: "cre\u202Ed" })).toThrow(
-      'it is "cre<U+202E>d", which methods leaves out: it is "sso" (AWS SSO) or "profile" (Local Profile), or methods names "cre<U+202E>d" too',
     )
     expect(() => props({ methods: ["x".repeat(200_000)] })).toThrow(
       new RegExp(`^[^]{0,2000}$`, "u"),

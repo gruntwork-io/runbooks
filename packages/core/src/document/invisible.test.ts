@@ -6,6 +6,7 @@ import {
   invisibleCharactersIn,
   MARK_PATTERN,
   markedInvisible,
+  markedKeepingColour,
   markedOneLine,
 } from "./invisible.ts"
 
@@ -162,5 +163,18 @@ describe("where a text's invisible characters are", () => {
       { line: 1, column: 1_048_576, codePoint: 0x200b },
       { line: 2, column: 2, codePoint: 0x200b },
     ])
+  })
+})
+
+describe("markedKeepingColour", () => {
+  it("keeps each colour sequence, and marks every other character a reader doesn't see, the ESC of any other sequence among them", () => {
+    expect(
+      markedKeepingColour("\u001b[1;31mred\u001b[0m \u202Etail \u001b[2K\u001b]0;t\u0007 \u001b[m"),
+    ).toBe("\u001b[1;31mred\u001b[0m [U+202E]tail [U+001B][2K[U+001B]]0;t[U+0007] \u001b[m")
+  })
+
+  it("is markedInvisible for a text with no colour", () => {
+    expect(markedKeepingColour("a\u200Bb\tc\nd")).toBe(markedInvisible("a\u200Bb\tc\nd"))
+    expect(markedKeepingColour("")).toBe("")
   })
 })

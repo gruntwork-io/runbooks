@@ -21,6 +21,7 @@
 import { Schema, SchemaGetter } from "effect"
 import type { OutputDecls } from "@runbooks/blocks-core/contract"
 import { holdsReference } from "@runbooks/core/document/fill"
+import { said } from "@runbooks/core/domain/boilerplate/said"
 import { namedWord, shellWord, unsafeShellWord } from "@runbooks/core/domain/exec/blockEnv"
 import { parseConstraint } from "@runbooks/core/domain/prerequisites/version"
 
@@ -205,7 +206,7 @@ function readToolList(data: unknown): Read {
     if (key !== "tools")
       issues.push({
         path: [key],
-        issue: `unknown key "${key}": the YAML has only a \`tools:\` list`,
+        issue: `unknown key "${said(key)}": the YAML has only a \`tools:\` list`,
       })
   const { tools } = data
   if (!Array.isArray(tools) || tools.length === 0) {
@@ -241,7 +242,7 @@ function readRequirement(
     if (!ANY_OF_KEYS.includes(key))
       issues.push({
         path: [...path, key],
-        issue: `${where} has an unknown key "${key}". An \`anyOf\` list can have ${ANY_OF_KEYS.join(", ")}, and the other keys go on its tools`,
+        issue: `${where} has an unknown key "${said(key)}". An \`anyOf\` list can have ${ANY_OF_KEYS.join(", ")}, and the other keys go on its tools`,
       })
   const { anyOf, description, optional } = entry
   if (description !== undefined && typeof description !== "string")
@@ -307,27 +308,27 @@ function readTool(
   if (!TOOL_NAME.test(name))
     issues.push({
       path: typeof entry === "string" ? path : [...path, "name"],
-      issue: `"${name}" isn't a command name. Use the name you'd type to run it, such as "tofu", not a path`,
+      issue: `"${said(name)}" isn't a command name. Use the name you'd type to run it, such as "tofu", not a path`,
     })
   for (const key of Object.keys(fields))
     if (!TOOL_KEYS.includes(key))
       issues.push({
         path: [...path, key],
-        issue: `"${name}" has an unknown key "${key}". A tool can have ${TOOL_KEYS.join(", ")}`,
+        issue: `"${said(name)}" has an unknown key "${said(key)}". A tool can have ${TOOL_KEYS.join(", ")}`,
       })
   const { description, version, versionArgs, install, optional } = fields
   for (const [key, value] of Object.entries({ description, install }))
     if (value !== undefined && typeof value !== "string")
-      issues.push({ path: [...path, key], issue: `"${name}": \`${key}\` must be text` })
+      issues.push({ path: [...path, key], issue: `"${said(name)}": \`${key}\` must be text` })
   if (optional !== undefined && listOptional !== undefined)
     issues.push({
       path: [...path, "optional"],
-      issue: `"${name}": set \`optional\` on its \`anyOf\` list, which is optional or required as a whole`,
+      issue: `"${said(name)}": set \`optional\` on its \`anyOf\` list, which is optional or required as a whole`,
     })
   else if (optional !== undefined && typeof optional !== "boolean")
     issues.push({
       path: [...path, "optional"],
-      issue: `"${name}": \`optional\` must be true or false`,
+      issue: `"${said(name)}": \`optional\` must be true or false`,
     })
   const constraintRead = readVersion(name, version, [...path, "version"], issues)
   const args = readVersionArgs(name, versionArgs, [...path, "versionArgs"], issues)
@@ -358,17 +359,17 @@ function readVersion(
   if (typeof version === "number") {
     issues.push({
       path,
-      issue: `"${name}": quote the version, as in version: ">= 1.6". YAML reads an unquoted 1.10 as the number 1.1`,
+      issue: `"${said(name)}": quote the version, as in version: ">= 1.6". YAML reads an unquoted 1.10 as the number 1.1`,
     })
     return false
   }
   if (typeof version !== "string") {
-    issues.push({ path, issue: `"${name}": \`version\` must be text, such as ">= 1.6"` })
+    issues.push({ path, issue: `"${said(name)}": \`version\` must be text, such as ">= 1.6"` })
     return false
   }
   const parsed = parseConstraint(version)
   if (!parsed.ok) {
-    issues.push({ path, issue: `"${name}": ${parsed.error}` })
+    issues.push({ path, issue: `"${said(name)}": ${parsed.error}` })
     return false
   }
   return true
@@ -399,7 +400,7 @@ function readVersionArgs(
   if (args === undefined) {
     issues.push({
       path,
-      issue: `"${name}": \`versionArgs\` must be a list of arguments, such as [version, --client]`,
+      issue: `"${said(name)}": \`versionArgs\` must be a list of arguments, such as [version, --client]`,
     })
     return undefined
   }
@@ -413,14 +414,14 @@ function readVersionArgs(
   if (refused !== undefined) {
     issues.push({
       path,
-      issue: `"${name}": \`versionArgs\` argument ${refused.at + 1}, "${namedWord(refused.arg, 40)}", can't be shown in the command the block runs and gives to paste: ${refused.why}`,
+      issue: `"${said(name)}": \`versionArgs\` argument ${refused.at + 1}, "${namedWord(refused.arg, 40)}", can't be shown in the command the block runs and gives to paste: ${refused.why}`,
     })
     return undefined
   }
   if (args.some((arg) => holdsReference(arg))) {
     issues.push({
       path,
-      issue: `"${name}": \`versionArgs\` run as written, so a value they read would reach the tool as \`{{ }}\` text. Write the arguments themselves`,
+      issue: `"${said(name)}": \`versionArgs\` run as written, so a value they read would reach the tool as \`{{ }}\` text. Write the arguments themselves`,
     })
     return undefined
   }
@@ -434,11 +435,11 @@ function outputClashes(requirements: ReadonlyArray<Requirement>, issues: Issue[]
     const key = toolOutputKey(tool.name)
     const other = nameByKey.get(key)
     if (other === tool.name)
-      issues.push({ path: ["tools"], issue: `"${tool.name}" is listed twice` })
+      issues.push({ path: ["tools"], issue: `"${said(tool.name)}" is listed twice` })
     else if (other !== undefined)
       issues.push({
         path: ["tools"],
-        issue: `"${other}" and "${tool.name}" would publish the same outputs (${key}_path). List only one of them`,
+        issue: `"${said(other)}" and "${said(tool.name)}" would publish the same outputs (${key}_path). List only one of them`,
       })
     else nameByKey.set(key, tool.name)
   }
