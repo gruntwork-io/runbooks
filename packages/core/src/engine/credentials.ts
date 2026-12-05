@@ -434,7 +434,10 @@ const methodViews = (info: ProviderInfo, request: CredentialRequest): ReadonlyAr
 /**
  * Why a sign-in's field goes to no provider: the first of `fields` that
  * holds more than MAX_SIGN_IN_FIELD characters, by the label the form
- * shows, and the limit. Never the text: it may be a secret.
+ * shows, cut as a name is (`said`), and the limit. A provider's label may
+ * be any length, and a message is cut at MAX_PROVIDER_WORDS: the limit
+ * comes after the label, and a label that fills the message would take it
+ * with it. Never the text of the field: it may be a secret.
  */
 const fieldTooLong = (
   method: MethodView | undefined,
@@ -442,7 +445,7 @@ const fieldTooLong = (
 ): CredentialError | undefined => {
   for (const [name, value] of Object.entries(fields)) {
     if (!longerThan(Redacted.value(value), MAX_SIGN_IN_FIELD)) continue
-    const label = method?.fields.find((field) => field.name === name)?.label ?? said(name)
+    const label = said(method?.fields.find((field) => field.name === name)?.label ?? name)
     return new CredentialError({
       kind: "invalidParams",
       message: `${label} is longer than ${MAX_SIGN_IN_FIELD.toLocaleString("en-US")} characters, the most a sign-in takes. Shorten it and sign in again.`,
