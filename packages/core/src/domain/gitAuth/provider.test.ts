@@ -1040,10 +1040,13 @@ describe("the git provider's sign-in", () => {
 })
 
 describe("the git provider's targets and login", () => {
-  it("lists the providers offered, then the hosts it knows under one: the default, the environment's and the CLI's", async () => {
+  it("lists the providers offered, then the hosts it knows under one, the default, the environment's and the CLI's, each with where it found it", async () => {
     const { provider } = await open({
-      environment: { GH_HOST: "acme.ghe.com" },
-      cliHosts: { github: ["github.com", "ghes.example.com"], gitlab: ["gitlab.corp.example"] },
+      environment: { GH_HOST: "acme.ghe.com", GITLAB_HOST: "gitlab.corp.example" },
+      cliHosts: {
+        github: ["github.com", "ghes.example.com", "ACME.ghe.com"],
+        gitlab: ["gitlab.corp.example"],
+      },
     })
     expect(
       await Effect.runPromise(provider.targets("provider", Option.none(), Option.none())),
@@ -1054,15 +1057,19 @@ describe("the git provider's targets and login", () => {
     expect(
       await Effect.runPromise(provider.targets("host", Option.some("github"), Option.none())),
     ).toEqual([
-      { id: "github.com", name: "github.com" },
-      { id: "acme.ghe.com", name: "acme.ghe.com" },
-      { id: "ghes.example.com", name: "ghes.example.com" },
+      { id: "github.com", name: "github.com", foundIn: ["gh"] },
+      { id: "acme.ghe.com", name: "acme.ghe.com", foundIn: ["env", "gh"] },
+      { id: "ghes.example.com", name: "ghes.example.com", foundIn: ["gh"] },
     ])
     expect(
       await Effect.runPromise(provider.targets("host", Option.some("gitlab"), Option.none())),
     ).toEqual([
       { id: "https://gitlab.com", name: "gitlab.com" },
-      { id: "https://gitlab.corp.example", name: "gitlab.corp.example" },
+      {
+        id: "https://gitlab.corp.example",
+        name: "gitlab.corp.example",
+        foundIn: ["env", "glab"],
+      },
     ])
     expect(await run(provider.targets("host", Option.none(), Option.none()))).toMatchObject({
       failure: { kind: "invalidParams" },
