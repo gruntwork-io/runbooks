@@ -186,7 +186,11 @@ For a repository past a limit:
 
 ## Outputs
 
-Once a clone is done, the block says **Clone complete** in green in place of its form, with how many files it downloaded and its **Local path** in the session's working folder, which the button beside it copies in full. **Reset** brings the form back. A local checkout or **Use existing** clones nothing, so the block shows no such summary for it, and keeps its form. Below the log, **View Outputs** lists the outputs, as every block's does, closed until the user opens it (see [Seeing a block's outputs](/authoring/inputs-and-outputs/#seeing-a-blocks-outputs)). A clone in the session's working folder shows there as `session/infra`, with its whole path on hover.
+Once a clone is done, the block says **Clone complete** in green in place of its form, with how many files it downloaded and its **Local path** in the session's working folder, which the button beside it copies in full. **Reset** brings the form back.
+
+Once a [local checkout](#using-a-local-checkout) is in use, the block says **Using local checkout** in the same green in place of its form, with how many files the checkout tracks, its **Remote** (the URL its config names, without a password or token, left out when it has none) and its **Repository path** in the session's working folder, which the button beside it copies in full. **Reset** brings the form back, and is how a user stops using the checkout: the blocks that read the block's outputs or its repository wait for it again, and the folder stays. **Use existing** clones nothing and has no summary: the block keeps its form.
+
+Below the log, **View Outputs** lists the outputs, as every block's does, closed until the user opens it (see [Seeing a block's outputs](/authoring/inputs-and-outputs/#seeing-a-blocks-outputs)). A clone in the session's working folder shows there as `session/infra`, with its whole path on hover.
 
 The block always gives all of these, each empty when it doesn't apply, so a script can test one with `[ -n "$REPO_ID" ]`:
 

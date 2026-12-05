@@ -465,7 +465,7 @@ export const gitClone = defineTask({
       sourceOf(values) === "clone" ? folderThere(paths.clone, roots.working) : Effect.succeedNone,
   },
   run: (_p, input) => runGitClone(input),
-  // What a clone found, for the view's done summary: its files and its folder.
+  // What a run found, for the view's done summary: its files and its folder, and a local checkout's remote.
   findings: CloneFindings,
   // The whole run, a sparse clone's steps and an adoption's clone included. A local checkout's
   // run asks git a few questions, each stopped at 30 seconds, so it ends long before.
