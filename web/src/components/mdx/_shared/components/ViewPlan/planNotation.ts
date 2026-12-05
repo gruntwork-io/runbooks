@@ -46,7 +46,8 @@ const FORCES: Token = { text: " # forces replacement", kind: "force" }
 const COMMA: Token = { text: ",", kind: "punct" }
 const NULL: Token = { text: "null", kind: "number" }
 const CUT_NOTE = "# (value cut at 300 characters)"
-const WINDOW_NOTE = "# (values cut to the 300 characters around the change)"
+const WINDOW_NOTE = "# (values cut to the 300 characters around the first change)"
+const MORE_NOTE = "# (more changes past this)"
 
 function line(pad: number, sign: Sign, tokens: Token[]): PlanLine {
   const lead: Token[] = [{ text: " ".repeat(Math.max(0, pad)), kind: "plain" }]
@@ -264,6 +265,7 @@ function emitLeaf(
     out.push(line(pad, DELETE, [...head, ...before.tokens, ...gone, ...forces]))
   }
   if (cut) out.push(comment(pad + 2, windowed ? WINDOW_NOTE : CUT_NOTE))
+  if (attribute.changesPastCut) out.push(comment(pad + 2, MORE_NOTE))
 }
 
 function emitNode(

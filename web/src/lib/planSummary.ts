@@ -59,6 +59,7 @@ export const PlanSummarySchema: z.ZodType<Summary> = z.object({
               path: z.string(),
               before: z.string().exactOptional(),
               after: z.string().exactOptional(),
+              changesPastCut: z.boolean().exactOptional(),
               unknownAfter: z.boolean().exactOptional(),
               sensitive: z.boolean().exactOptional(),
               forcesReplacement: z.boolean().exactOptional(),

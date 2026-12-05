@@ -32,7 +32,7 @@ export type PlanAction =
 /**
  * One attribute of a resource change. Values are JSON, cut to MAX_VALUE_CHARS
  * with … where cut: from the start, or where two long values first differ
- * past that, to the same window around the difference.
+ * past that, both from the same place ahead of the first difference.
  */
 export interface PlanAttributeChange {
   /** e.g. `tags.Name`, `ingress[0].cidr_blocks[1]` */
@@ -41,6 +41,8 @@ export interface PlanAttributeChange {
   readonly before?: string
   /** The value after, absent for a delete, when it was null, or when it's unknown */
   readonly after?: string
+  /** Whether the values differ again past where they're cut */
+  readonly changesPastCut?: boolean
   /** Whether the value is only known after apply */
   readonly unknownAfter?: boolean
   /** Whether the plan marks the value sensitive. Its values are left out. */
@@ -281,19 +283,69 @@ function firstDifference(a: string | undefined, b: string | undefined): number {
 }
 
 /**
- * A value's JSON cut to MAX_VALUE_CHARS, with … where cut. It's cut from the
- * start, unless the other side first differs from it too far in for that to
- * show: then it keeps CUT_LEAD characters ahead of the difference and the
- * rest after it.
+ * Where each text's change ends, past `from`: the texts are the same from
+ * there to the end.
  */
-function cutValue(text: string | undefined, differsAt: number): string | undefined {
-  if (text === undefined || text.length <= MAX_VALUE_CHARS) return text
-  const start =
-    differsAt <= MAX_VALUE_CHARS - CUT_LEAD
-      ? 0
-      : Math.max(0, Math.min(differsAt - CUT_LEAD, text.length - MAX_VALUE_CHARS))
-  const end = start + MAX_VALUE_CHARS
-  return `${start > 0 ? "…" : ""}${text.slice(start, end)}${end < text.length ? "…" : ""}`
+function changeEnds(a: string, b: string, from: number): [number, number] {
+  let i = a.length
+  let j = b.length
+  while (i > from && j > from && a[i - 1] === b[j - 1]) {
+    i--
+    j--
+  }
+  return [i, j]
+}
+
+/**
+ * `at`, or the nearest place before it where a cut keeps an escape such as
+ * `\n` or `\u00e9`, and a character outside the BMP, whole.
+ */
+function cutPoint(text: string, at: number): number {
+  if (at >= text.length) return text.length
+  for (let i = text.indexOf("\\"); i !== -1 && i < at;) {
+    const end = i + (text[i + 1] === "u" ? 6 : 2)
+    if (at < end) return i
+    i = text.indexOf("\\", end)
+  }
+  // A low surrogate: its high one is just before it.
+  const code = text.charCodeAt(at)
+  return code >= 0xdc00 && code <= 0xdfff ? at - 1 : at
+}
+
+/** `text` from `start`, MAX_VALUE_CHARS of it at most, with … where it's cut, and where it ends. */
+function cutFrom(text: string, start: number): { text: string; end: number } {
+  if (start === 0 && text.length <= MAX_VALUE_CHARS) return { text, end: text.length }
+  const from = cutPoint(text, start)
+  const to = cutPoint(text, from + MAX_VALUE_CHARS)
+  return {
+    text: `${from > 0 ? "…" : ""}${text.slice(from, to)}${to < text.length ? "…" : ""}`,
+    end: to,
+  }
+}
+
+/**
+ * A value's JSON before and after, cut to MAX_VALUE_CHARS where either is
+ * longer, with … where cut. Both are cut from the start, unless they first
+ * differ too far in for that to show it: then both are cut from the same
+ * place, CUT_LEAD characters ahead of the difference, so they line up.
+ * `changesPastCut` says they differ again past what the cut shows.
+ */
+function cutValues(
+  before: string | undefined,
+  after: string | undefined,
+): { before: string | undefined; after: string | undefined; changesPastCut: boolean } {
+  const longest = Math.max(before?.length ?? 0, after?.length ?? 0)
+  if (longest <= MAX_VALUE_CHARS) return { before, after, changesPastCut: false }
+  const differsAt = firstDifference(before, after)
+  const start = differsAt > MAX_VALUE_CHARS - CUT_LEAD ? differsAt - CUT_LEAD : 0
+  const cutBefore = before === undefined ? undefined : cutFrom(before, start)
+  const cutAfter = after === undefined ? undefined : cutFrom(after, start)
+  let changesPastCut = false
+  if (before !== undefined && after !== undefined && cutBefore && cutAfter) {
+    const [beforeEnd, afterEnd] = changeEnds(before, after, differsAt)
+    changesPastCut = beforeEnd > cutBefore.end || afterEnd > cutAfter.end
+  }
+  return { before: cutBefore?.text, after: cutAfter?.text, changesPastCut }
 }
 
 /**
@@ -406,9 +458,7 @@ function diffLeaves(
   const holdsSecret = [beforeJson, afterJson].some(
     (text) => text !== undefined && masks.secrets.some((secret) => text.includes(secret)),
   )
-  const differsAt = firstDifference(beforeJson, afterJson)
-  const beforeText = cutValue(beforeJson, differsAt)
-  const afterText = cutValue(afterJson, differsAt)
+  const { before: beforeText, after: afterText, changesPastCut } = cutValues(beforeJson, afterJson)
 
   const hidden = sensitive || holdsSecret
   out.push({
@@ -416,6 +466,7 @@ function diffLeaves(
     ...(hidden ? { sensitive: true } : {}),
     ...(!hidden && beforeText !== undefined ? { before: beforeText } : {}),
     ...(!hidden && afterText !== undefined ? { after: afterText } : {}),
+    ...(!hidden && changesPastCut ? { changesPastCut: true } : {}),
     ...(unknownAfter ? { unknownAfter: true } : {}),
     ...(forcesReplacement ? { forcesReplacement: true } : {}),
   })
