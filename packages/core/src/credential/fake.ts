@@ -9,9 +9,9 @@
  *
  * It answers as the real plugins do: nothing but `notConfigured` before
  * `configure`; `invalidParams` for a setting's value its script doesn't
- * list (a setting its script doesn't name is ignored, where each real
- * plugin refuses one), and for a bad method, field, pin or requirement before it does
- * anything else; `notSignedIn` for `env`, `targets` and
+ * list (a setting it doesn't name is ignored, unless `settingChecks` says
+ * what a plugin refuses of them), and for a bad method, field, pin, source
+ * prefix or requirement before it does anything else; `notSignedIn` for `env`, `targets` and
  * `select` before a sign-in; a credential that expires by `Clock`, so a
  * test moves it with `TestClock`, and that `env` refreshes within 5 minutes
  * of its expiry when it can be; a sign-in that waits for the person
@@ -157,6 +157,26 @@ export interface FakeScript {
   readonly fieldChecks?: {
     readonly [field: string]: (value: string) => string | undefined
   }
+  /**
+   * What the real plugin checks of every setting `configure` gets, as the
+   * words of its refusal: a setting it doesn't have, or a value that is no
+   * name. None for settings it takes. Answers `invalidParams` with them,
+   * before `settings`' lists are checked.
+   */
+  readonly settingChecks?: (settings: { readonly [setting: string]: string }) => string | undefined
+  /**
+   * By level name: what the real plugin checks of a pin's value, as the
+   * words of its refusal, none for one it takes. A detect or sign-in whose
+   * pin it refuses answers `invalidParams` with them.
+   */
+  readonly pinChecks?: { readonly [level: string]: (id: string) => string | undefined }
+  /**
+   * What the real plugin checks of an `env` source's prefix, as the words
+   * of its refusal, none for one it reads. A detect with a source it
+   * refuses answers `invalidParams` with them, before it reads any. An
+   * empty prefix is none.
+   */
+  readonly prefixCheck?: (prefix: string) => string | undefined
   readonly methods: ReadonlyArray<FakeMethod>
   readonly levels: ReadonlyArray<Wire.Level>
   /** The targets at each level, by level name. */
@@ -351,6 +371,8 @@ export const fakeCredentialPlugin =
             return yield* invalid("stateDir is not an absolute path.")
           const script = scriptOf(wire.settings ?? {})
           if (typeof script === "string") return yield* invalid(script)
+          const unaccepted = script.settingChecks?.(wire.settings ?? {})
+          if (unaccepted !== undefined) return yield* invalid(unaccepted)
           const takes = script.settings ?? {}
           const settings = Object.entries(wire.settings ?? {}).filter(([setting]) =>
             Object.hasOwn(takes, setting),
@@ -390,9 +412,15 @@ export const fakeCredentialPlugin =
         requirements: ReadonlyArray<Wire.Requirement>,
       ) =>
         Effect.gen(function* () {
-          for (const level of Object.keys(pins))
+          for (const [level, id] of Object.entries(pins)) {
             if (!script.levels.some((declared) => declared.name === level))
               return yield* invalid(`The fake has no level ${level}.`)
+            const check = Object.hasOwn(script.pinChecks ?? {}, level)
+              ? script.pinChecks?.[level]
+              : undefined
+            const refused = check?.(id)
+            if (refused !== undefined) return yield* invalid(refused)
+          }
           for (const requirement of requirements)
             if (!script.requirements.includes(requirement.kind))
               return yield* invalid(`The fake checks no ${requirement.kind}.`)
@@ -492,6 +520,11 @@ export const fakeCredentialPlugin =
         Effect.gen(function* () {
           const wire = yield* decodeParams(Wire.DetectParams, params, "detect")
           yield* checkConstraints(script, wire.pins, wire.requirements)
+          for (const source of wire.sources) {
+            const prefix = source.kind === "env" ? (source.prefix ?? "") : ""
+            const refused = prefix === "" ? undefined : script.prefixCheck?.(prefix)
+            if (refused !== undefined) return yield* invalid(refused)
+          }
           // A script that names no token value has none to find.
           const tokenName = fakeName(script, "token")
           for (const source of wire.sources) {

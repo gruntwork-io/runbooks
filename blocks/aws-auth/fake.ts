@@ -5,8 +5,11 @@
  * secret key, so a run gets AWS_SECRET_ACCESS_KEY and no other key; a
  * detection source finds a login under that name. A run gets the Default
  * Region a sign-in held as AWS_REGION, as the plugin gives it, and the
- * block's own when the sign-in held none. It refuses a Default Region or
- * SSO Region the plugin refuses, in the plugin's words. Its logins:
+ * block's own when the sign-in held none. It refuses what the plugin
+ * refuses, in the plugin's words: a Default Region or SSO Region that is no
+ * region name, a setting other than the block's Default Region, an env
+ * source's prefix that is not upper-case letters, digits and underscores
+ * ending in one, and an account pin that is not 12 digits. Its logins:
  *
  * - Static Credentials with the secret key `fake-aws-secret-0001`: an IAM
  *   user in account 111111111111, which it comes with, and with no role, as
@@ -54,24 +57,69 @@ const quoted = (text: string): string =>
     .join("")}"`
 
 /**
- * The plugin's check of a region field (`Region::parse`): lower-case
+ * Why the plugin refuses `value` as a region (`Region::parse`): lower-case
  * letters, digits and hyphens, at most 32 of them, starting with a letter,
- * ending with a digit and holding a hyphen. Its refusal names the field
- * and shows the value, unless it is longer than 20 characters.
+ * ending with a digit and holding a hyphen. A value of 20 characters or
+ * fewer is shown, in quotes, and a longer one only counted.
  */
+const notARegion = (value: string): string | undefined => {
+  if (
+    value.length <= MAX_REGION_LENGTH &&
+    value.includes("-") &&
+    /^[a-z][a-z0-9-]*[0-9]$/.test(value)
+  )
+    return undefined
+  const length = Array.from(value).length
+  const shown = length <= MAX_SHOWN_LENGTH ? quoted(value) : `a ${length}-character value`
+  return `${shown} is not an AWS region name like us-east-1`
+}
+
+/** The plugin's check of a region field: its refusal names the field. */
 const regionCheck =
   (field: string) =>
   (value: string): string | undefined => {
-    if (
-      value.length <= MAX_REGION_LENGTH &&
-      value.includes("-") &&
-      /^[a-z][a-z0-9-]*[0-9]$/.test(value)
-    )
-      return undefined
-    const length = Array.from(value).length
-    const shown = length <= MAX_SHOWN_LENGTH ? quoted(value) : `a ${length}-character value`
-    return `the ${field} field is invalid: ${shown} is not an AWS region name like us-east-1`
+    const why = notARegion(value)
+    return why === undefined ? undefined : `the ${field} field is invalid: ${why}`
   }
+
+/**
+ * The plugin's check of the settings `configure` gets: it has one,
+ * `defaultRegion`, which must be a region name. Every problem is in its
+ * one refusal, joined by `; `, and a setting's name it shows only as an
+ * identifier of 64 bytes or fewer.
+ */
+const settingChecks = (settings: { readonly [setting: string]: string }): string | undefined => {
+  const unknown = Object.keys(settings)
+    .filter((name) => name !== "defaultRegion")
+    .map((name) => (/^\w{1,64}$/.test(name) ? name : "(a name that is not an identifier)"))
+    .sort()
+  const region = settings["defaultRegion"]
+  const problems = [
+    ...(unknown.length === 0
+      ? []
+      : [`AWS has no setting ${unknown.join(", ")}: its only setting is defaultRegion`]),
+    ...(region === undefined || notARegion(region) === undefined
+      ? []
+      : [`settings.defaultRegion is invalid: ${notARegion(region)}`]),
+  ]
+  return problems.length === 0 ? undefined : problems.join("; ")
+}
+
+/**
+ * The plugin's check of an `env` source's prefix: upper-case letters,
+ * digits and underscores, starting with a letter and ending with an
+ * underscore. It shows the first 64 characters.
+ */
+const prefixCheck = (prefix: string): string | undefined =>
+  /^[A-Z][A-Z0-9_]*_$/.test(prefix)
+    ? undefined
+    : `the env source's prefix ${quoted(Array.from(prefix).slice(0, 64).join(""))} is invalid: use upper-case letters, digits and underscores, starting with a letter and ending with an underscore, like PROD_`
+
+/** The plugin's check of an account pin: 12 digits. It shows the first 32 characters. */
+const accountPinCheck = (id: string): string | undefined =>
+  /^[0-9]{12}$/.test(id)
+    ? undefined
+    : `the account pin is invalid: ${quoted(Array.from(id).slice(0, 32).join(""))} is not an AWS account id: it should be 12 digits`
 
 /** The field every method has: the region a run gets when the credential names none. */
 const DEFAULT_REGION = {
@@ -86,6 +134,12 @@ export const AWS_FAKE: FakeScript = {
   names: { token: "AWS_SECRET_ACCESS_KEY" },
   fieldNames: { defaultRegion: "AWS_REGION" },
   fieldChecks: { defaultRegion: regionCheck("defaultRegion"), ssoRegion: regionCheck("ssoRegion") },
+  settingChecks,
+  prefixCheck,
+  pinChecks: {
+    account: accountPinCheck,
+    role: (name) => (name === "" ? "the role pin is empty" : undefined),
+  },
   methods: [
     {
       name: "credentials",

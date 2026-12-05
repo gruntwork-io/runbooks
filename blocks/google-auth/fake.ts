@@ -23,7 +23,9 @@
  * describe, so the form asks for one. Every method takes an optional
  * Default Region, which a run gets as the plugin gives it: under all three
  * of its names. A sign-in that gives it empty gets none, which the plugin
- * reads as "no region from the runbook".
+ * reads as "no region from the runbook". A Default Region that is no name,
+ * and a block setting other than `defaultRegion` and `defaultZone`, or one
+ * of those that is no name, are refused in the plugin's words.
  *
  * Unlike the plugin, it reads no key file or client file, and tells no
  * credential type: its env gives no GOOGLE_AUTH_TYPE.
@@ -49,6 +51,48 @@ const field = (name: string, label: string, secret = false) => ({
   secret,
 })
 
+/** The rule for a region or zone name, as the plugin states it: Compute Engine's. */
+const NAME_RULE =
+  "up to 63 lower case letters, digits and hyphens, starting with a letter and ending with a letter or digit"
+
+/** Whether `value` is a name by that rule. */
+const isName = (value: string): boolean =>
+  value.length <= 63 && /^[a-z][a-z0-9-]*$/.test(value) && !value.endsWith("-")
+
+/**
+ * The plugin's check of the settings `configure` gets: `defaultRegion` and
+ * `defaultZone`, each empty (none) or a name once trimmed. Every problem is
+ * in its one refusal, joined by `; `, and it shows no value.
+ */
+const settingChecks = (settings: { readonly [setting: string]: string }): string | undefined => {
+  const unknown = Object.keys(settings)
+    .filter((name) => name !== "defaultRegion" && name !== "defaultZone")
+    .map((name) => (/^\w{1,64}$/.test(name) ? name : "(a name that is not an identifier)"))
+    .sort()
+  const bad = (name: string, what: string) => {
+    const value = settings[name]?.trim() ?? ""
+    return value === "" || isName(value)
+      ? []
+      : [`settings.${name} must be a Google Cloud ${what}: ${NAME_RULE}`]
+  }
+  const problems = [
+    ...(unknown.length === 0
+      ? []
+      : [
+          `settings has no ${unknown.join(", ")}; this plugin's settings are defaultRegion and defaultZone`,
+        ]),
+    ...bad("defaultRegion", "region, such as us-central1"),
+    ...bad("defaultZone", "zone, such as us-central1-a"),
+  ]
+  return problems.length === 0 ? undefined : problems.join("; ")
+}
+
+/** The plugin's check of a sign-in's Default Region: empty, or a name. */
+const regionCheck = (value: string): string | undefined =>
+  isName(value.trim())
+    ? undefined
+    : `The defaultRegion field must be empty or a Google Cloud region, such as us-central1: ${NAME_RULE}`
+
 /** The names the plugin gives a run's region under, from a sign-in's Default Region. */
 const REGION_NAMES = ["GOOGLE_CLOUD_REGION", "CLOUDSDK_COMPUTE_REGION", "GOOGLE_REGION"]
 
@@ -60,6 +104,8 @@ export const GOOGLE_FAKE: FakeScript = {
     credentialsFile: "GOOGLE_APPLICATION_CREDENTIALS",
   },
   fieldNames: { defaultRegion: REGION_NAMES },
+  fieldChecks: { defaultRegion: regionCheck },
+  settingChecks,
   methods: [
     {
       name: "service_account",
