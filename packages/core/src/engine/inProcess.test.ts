@@ -2263,6 +2263,21 @@ describe("hiding a key in a runbook", () => {
   })
 })
 
+describe("the runbooks a person hid keys in", () => {
+  it("are not an agent's to read: its settings have no runbook paths", async () => {
+    await withClients({ runbook: RUNBOOK_TEXT, settings: AGENTS_ALLOWED }, ({ person, agent }) =>
+      Effect.gen(function* () {
+        const view = yield* opened(person)
+        yield* person.HideInRunbook({ session: view.session, key: "welcome" })
+        expect((yield* agent.GetSettings()).settings.hiddenInRunbooks).toEqual([])
+        const watched = yield* agent.WatchSettings().pipe(Stream.take(1), Stream.runCollect)
+        expect(watched.map(({ settings }) => settings.hiddenInRunbooks)).toEqual([[]])
+        expect((yield* agent.GetSettings()).settings.agentAccess).toBe(true)
+      }),
+    )
+  })
+})
+
 describe("the in-process transport's lifetime", () => {
   it("ends every session's events, every settings watch and every window and app command watch, when the engine closes", async () => {
     await Effect.runPromise(
