@@ -4609,6 +4609,49 @@ describe("changing a ready block's target", () => {
   })
 })
 
+describe("Check again after a sign-in failed", () => {
+  // A detected login whose tenant wants MFA is signed in to again; if that fails, Check again looks
+  // for the login again rather than leaving the failure. Fails if CheckAgain keeps a SignedOut
+  // block's lastError, or does not look in the sources again.
+  it("goes back to detection, drops the failure and finds the login again", async () => {
+    let detects = 0
+    const MFA = "AADSTS50076: you must use multi-factor authentication to access 'LZ'."
+    await withCloud(
+      '<CloudLogin id="cloud" />',
+      {
+        cloud: cloud({
+          detect: () => (++detects === 1 ? Effect.succeed(Option.none()) : found(who("111"))),
+          signIn: () => Stream.fail(credentialError("accessDenied", MFA)),
+        }),
+      },
+      (rb) =>
+        Effect.gen(function* () {
+          yield* rb.until("cloud", "SignedOut")
+          yield* rb.act("cloud", { _tag: "SignIn", method: "sso", fields: {} })
+          expect(yield* rb.until("cloud", "SignedOut")).toMatchObject({
+            lastError: { kind: "accessDenied", message: MFA },
+          })
+          expect(yield* rb.act("cloud", { _tag: "CheckAgain" })).toEqual({ _tag: "Accepted" })
+          const found = yield* rb.until("cloud", "Found")
+          expect(found).toMatchObject({ identity: who("111") })
+          expect(found).not.toHaveProperty("lastError")
+          yield* rb.act("cloud", { _tag: "Confirm" })
+          yield* rb.until("cloud", "Ready")
+        }),
+    )
+    expect(movesOf("cloud")).toEqual([
+      "Detecting",
+      "SignedOut",
+      "SigningIn",
+      "SignedOut",
+      "Detecting",
+      "Found",
+      "Confirming",
+      "Ready",
+    ])
+  })
+})
+
 describe("signing out", () => {
   // useAwsAuth.sso.test.ts
   it("withdraws the block's published credentials", async () => {
