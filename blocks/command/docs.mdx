@@ -61,6 +61,10 @@ Write exactly one of `command` and `path`: both, or neither, is a configuration 
 
 More on [run order](#run-order) (`dependsOn`, `exclusive`), [variables from other blocks](#variables-from-other-blocks) (`envFrom`), [setting variables with env](#setting-variables-with-env), [messages](#messages), [block outputs](#block-outputs) (`outputs`) and [writing to repository files](#writing-to-repository-files) (`repository`). [Folding done blocks](/authoring/blocks/#folding-done-blocks) covers `autoCollapse`, and [Show a block after another one's result](/authoring/blocks/showwhen/#show-a-block-after-another-ones-result) covers `showWhenBlock`.
 
+### Azure tenants
+
+`azureTenants` names the [tenants](/authoring/blocks/azureauth/#tenants-the-runbook-uses) of an AzureAuth block that the script acts in, a role or a list of them: `azureTenants={["landing zone", "billing"]}`. The AzureAuth block must be the one in `envFrom`, and must list each role, or the block is a configuration error. The script waits for what each role's `id` reads, and does not start, or fail, if the sign-in can't get a token in that tenant. It gets each role's tenant ID in `AZURE_TENANT_<ROLE>`, such as `AZURE_TENANT_LANDING_ZONE`.
+
 ### Deprecated props
 
 `awsAuthId`, `gitAuthId`, `googleAuthId` and `azureAuthId` (string) each name an auth block of one kind: `awsAuthId` an [AwsAuth](/authoring/blocks/awsauth/), `googleAuthId` a [GoogleAuth](/authoring/blocks/googleauth/), `azureAuthId` an [AzureAuth](/authoring/blocks/azureauth/), and `gitAuthId` a [GitAuth](/authoring/blocks/gitauth/), GitHubAuth or GitLabAuth, signed in to GitHub or GitLab. They still work: each is read as one more `envFrom` source, after the ones `envFrom` names, and Runbooks shows a warning that names the one `envFrom` to write in place of them and the block's own `envFrom`. One that names a block `envFrom` names already adds nothing. One that names another kind of block, such as `awsAuthId` naming a GoogleAuth or a Command, is a configuration error: name that block in `envFrom` to give the script its variables. `awsAuthId="aws"` and `envFrom={["aws"]}` pass the same variables.
