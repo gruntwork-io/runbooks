@@ -235,7 +235,7 @@ Both reports give each runbook's configuration errors and warnings the same way.
 | `location` | Where it is: the `file`, the `span` from `start` to `end`, each a `line` and a `column` counted from 1, and the `block` (its `tag` and `id`) and `prop` when there is one. |
 | `expected` | What was expected, for an error, such as `a block id`. |
 | `received` | The kind of value that was given, for an error: text, a number, a list, an object, true, false or null. Never the value itself, as a prop may hold a secret. |
-| `suggestion` | The likely fix, such as the nearest block id or prop name, chosen from at most 500 candidates: with more, there is none. |
+| `suggestion` | The likely fix. For a `deprecatedProp` warning, the `envFrom` that replaces the old props. Otherwise the nearest name, such as a block id or prop name, chosen from at most 500 candidates: with more, there is none. |
 
 A runbook lists its first 100 warnings, in file order. With more, one more warning, at the first of the rest, counts them: `And 50 more ignored settings from here on, not listed one by one.`
 

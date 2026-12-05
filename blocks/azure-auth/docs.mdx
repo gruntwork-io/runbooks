@@ -32,7 +32,7 @@ The block shows one tab per sign-in method the Azure provider offers:
 | **Device Code** | Nothing: the block shows a page to open, such as `https://microsoft.com/devicelogin`, and a code to enter there, from any device. For headless or remote machines |
 | **Service Principal** | A client ID and a tenant ID, with one of a client secret, a certificate (the path to a PEM file that holds the key and the certificate; the Azure CLI doesn't read `.pfx` files) or a federated token (see [Workload identity federation](#workload-identity-federation)) |
 
-Each tab takes a **Tenant ID**, optional on **Azure CLI** and **Device Code**. Enter one to sign in to that tenant directly, such as a tenant where you're a guest. A `tenantId` prop fills it in, and a Tenant ID the user clears signs in with it again, as one left alone does: a blank box is left out of the sign-in, and the block fills in what is left out.
+Each tab takes a **Tenant ID**, optional on **Azure CLI** and **Device Code**. Enter one to sign in to that tenant directly, such as a tenant where you're a guest. A `tenantId` prop fills it in. On **Azure CLI** and **Device Code**, a Tenant ID the user clears signs in with it again, as one left alone does: a blank box is left out of the sign-in, and the block fills in what is left out. On **Service Principal**, Tenant ID is required, so clearing it turns **Sign in** off until the user enters one.
 
 Each tab's button, **Sign in with browser** on **Azure CLI**, **Get a device code** on **Device Code** and **Sign in** on **Service Principal**, stays off until each field the tab needs holds a value: on **Service Principal**, the client ID, the tenant ID and one of the three.
 
