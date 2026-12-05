@@ -7,7 +7,8 @@ import { installDom } from "../testDom.ts"
 
 const uninstall = installDom()
 afterAll(uninstall)
-const { act, cleanup, fireEvent, render, screen, within } = await import("@testing-library/react")
+const { act, cleanup, fireEvent, render, screen, waitFor, within } =
+  await import("@testing-library/react")
 const { userEvent } = await import("@testing-library/user-event")
 const { ViewPlan } = await import("./viewPlan.tsx")
 const { classesOf, nameOf, textOf } = await import("../test-utils/domText.ts")
@@ -2159,9 +2160,7 @@ describe("ViewPlan", () => {
       })
       const paneHeader = copy.parentElement!
       expect(paneHeader.children).toHaveLength(2)
-      // The copy button's words, the log's, are for a screen reader alone.
-      expect(paneHeader.lastElementChild).toBe(copy)
-      expect(textOf(paneHeader.firstElementChild)).toMatch(/^terraform_data\.managed_identity$/)
+      expect(textOf(paneHeader)).toMatch(/^terraform_data\.managed_identity$/)
     })
 
     it("shows Show in logs' tooltip to the keyboard too, when Tab reaches it", async () => {
@@ -2184,11 +2183,7 @@ describe("ViewPlan", () => {
       })
       const tablist = within(unit).getByRole("tablist")
       for (const button of [logs, copy]) {
-        // Icons only: the copy button's words, the log's, are for a screen reader alone.
-        const shown = [...button.childNodes].filter(
-          (node) => !(node instanceof Element && node.classList.contains("sr-only")),
-        )
-        expect(shown.map((node) => node.textContent).join("")).toBe("")
+        expect(button.textContent).toBe("")
         expect(button.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true")
         expect(tablist.contains(button)).toBe(false)
         expect(
@@ -3127,15 +3122,21 @@ describe("ViewPlan", () => {
       expect(classesOf(count)).toContain("text-panel-muted-foreground")
     })
 
-    // The copy buttons are the log's (logs/copyButton.tsx), whose hover darkens
-    // the icon, where today's tinted the button in the panel's selected color.
     it("gives the detail's copy buttons a hover that shows on the panel, not the title bar's", async () => {
       const { user } = renderPlan()
       const unit = await openUnit(user, "subscriptions/dev")
       for (const name of [/^Copy unit path /, /^Copy address /]) {
         const button = within(unit).getByRole("button", { name })
-        expect(classesOf(button)).toContain("hover:text-foreground")
+        expect(classesOf(button)).toContain("hover:bg-panel-selected")
         expect(classesOf(button)).not.toContain("hover:bg-accent")
+        expect(classesOf(button)).toEqual(
+          expect.arrayContaining([
+            "text-muted-foreground",
+            "hover:text-foreground",
+            "rounded",
+            "p-1",
+          ]),
+        )
       }
     })
 
@@ -3273,6 +3274,58 @@ describe("ViewPlan", () => {
         within(unit).getByRole("button", { name: "Copy unit path subscriptions/staging" }),
       )
       expect(await navigator.clipboard.readText()).toBe("subscriptions/staging")
+    })
+
+    // As today's title bar and View Plan copy buttons (CopyIconButton.tsx).
+    it("says what a copy button copies on hover", async () => {
+      const { user } = renderPlan()
+      const unit = await openUnit(user, "subscriptions/staging")
+      await user.hover(
+        within(unit).getByRole("button", { name: "Copy unit path subscriptions/staging" }),
+      )
+      expect(textOf(await screen.findByRole("tooltip"))).toBe(
+        "Copy unit path subscriptions/staging",
+      )
+    })
+
+    it("says it copied, with a check mark, for a moment after the pointer has left", async () => {
+      const { user } = renderPlan()
+      const unit = await openUnit(user, "subscriptions/staging")
+      await selectResource(user, unit, /managed_identity/)
+      const copy = within(unit).getByRole("button", {
+        name: "Copy address terraform_data.managed_identity",
+      })
+      await user.click(copy)
+      await user.unhover(copy)
+      expect(textOf(await screen.findByRole("tooltip"))).toBe(
+        "Copied terraform_data.managed_identity",
+      )
+      expect(classesOf(copy.querySelector("svg"))).toContain("text-success")
+      await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull(), { timeout: 3000 })
+      expect(classesOf(copy.querySelector("svg"))).not.toContain("text-success")
+    })
+
+    // Where today's says nothing when the clipboard refuses, the window's copy
+    // buttons say why (@runbooks/ui/clipboard).
+    it("says why when the clipboard takes nothing", async () => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: {
+          writeText: () => Promise.reject(new Error("Document is not focused.")),
+          readText: () => Promise.resolve(""),
+        },
+        configurable: true,
+      })
+      const { user } = renderPlan()
+      const unit = await openUnit(user, "subscriptions/staging")
+      const copy = within(unit).getByRole("button", {
+        name: "Copy unit path subscriptions/staging",
+      })
+      await user.click(copy)
+      await user.unhover(copy)
+      expect(textOf(await screen.findByRole("tooltip"))).toBe(
+        "subscriptions/staging was not copied: Document is not focused.",
+      )
+      expect(classesOf(copy.querySelector("svg"))).not.toContain("text-success")
     })
   })
 
