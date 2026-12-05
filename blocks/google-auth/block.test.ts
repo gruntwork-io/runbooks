@@ -106,7 +106,7 @@ describe("GoogleAuth's request", () => {
     )
   })
 
-  it("picks each tab's Default Region from today's list of Google Cloud regions, with today's row that empties it, filled from defaultRegion", () => {
+  it("picks each tab's Default Region with today's row that empties it, filled from defaultRegion", () => {
     const asked = request(props({ defaultRegion: "europe-west1" }))
     const looks = asked.methodLooks ?? {}
     const pickers = ["service_account", "oauth", "gcloud"].map(
@@ -123,14 +123,9 @@ describe("GoogleAuth's request", () => {
         none: "No default region",
       })
     }
-    const choices = pickers[0]?.picker?.choices ?? []
-    expect(choices).toContainEqual({ value: "us-central1", label: "Iowa" })
-    expect(choices).toContainEqual({ value: "europe-west1", label: "Belgium" })
-    expect(new Set(choices.map((choice) => choice.value)).size).toBe(choices.length)
-    expect(choices.every((choice) => /^[a-z]+-[a-z]+\d+$/.test(choice.value))).toBe(true)
     for (const method of ["service_account", "oauth", "gcloud"])
       expect(asked.methodDefaults[method]).toMatchObject({ defaultRegion: "europe-west1" })
-    // No defaultRegion: no default, so the picker offers its row that empties the field.
+    // No defaultRegion: the tabs have no default.
     expect(request(props({})).methodDefaults).toEqual({
       service_account: {},
       oauth: {},
@@ -935,6 +930,59 @@ describe("GoogleAuth against the fake", () => {
     })
   })
 
+  it("describes a Default Region on each tab, and gives a run the one the person picked under the region's three names, none when they picked none over the block's region, and the block's when they said nothing", async () => {
+    const REGION_NAMES = ["GOOGLE_CLOUD_REGION", "CLOUDSDK_COMPUTE_REGION", "GOOGLE_REGION"]
+    const signIn = (fields: Record<string, string>) =>
+      trusted(
+        '<GoogleAuth id="google" title="Sign in to Google Cloud" detectCredentials={false} defaultRegion="europe-west1" />',
+        (s) =>
+          Effect.gen(function* () {
+            const before = yield* once(s, "google", "SignedOut")
+            yield* act(s, "google", {
+              _tag: "SignIn",
+              method: "service_account",
+              fields: Object.fromEntries(
+                Object.entries({ key: KEY, ...fields }).map(([name, value]) => [
+                  name,
+                  Redacted.make(value),
+                ]),
+              ),
+            })
+            const after = yield* viewWhen(
+              s,
+              "google",
+              asCredential,
+              (view) =>
+                view.credential?._tag === "Ready" ||
+                (view.credential?._tag === "SignedOut" && "lastError" in view.credential),
+            )
+            return { before, after }
+          }),
+      )
+    const given = await signIn({ defaultRegion: "asia-south1" })
+    // The block's region is each tab's default, in a field the provider describes.
+    expect(given.before.credential).toMatchObject({
+      _tag: "SignedOut",
+      methods: [
+        { name: "service_account", defaults: { defaultRegion: "europe-west1" } },
+        { name: "oauth", defaults: { defaultRegion: "europe-west1" } },
+        { name: "gcloud", defaults: { defaultRegion: "europe-west1" } },
+      ],
+    })
+    expect(given.after.credential?._tag).toBe("Ready")
+    for (const name of REGION_NAMES)
+      expect(given.after.outputs).toMatchObject({ [name]: { _tag: "Shown", value: "asia-south1" } })
+    // The window's "No default region": present and empty, which the block's region does not replace.
+    const none = await signIn({ defaultRegion: "" })
+    expect(none.after.credential?._tag).toBe("Ready")
+    for (const name of REGION_NAMES) expect(Object.keys(none.after.outputs)).not.toContain(name)
+    // Nothing said: the engine sends the block's region as the tab's default.
+    const said = await signIn({})
+    expect(said.after.credential?._tag).toBe("Ready")
+    for (const name of REGION_NAMES)
+      expect(said.after.outputs).toMatchObject({ [name]: { _tag: "Shown", value: "europe-west1" } })
+  })
+
   it("gives a run that names it in envFrom its key, the key's file and its project, and no run the machine's Google names", async () => {
     const machine = {
       GOOGLE_CREDENTIALS: "fake-machine-key",
@@ -1202,14 +1250,19 @@ describe("GoogleAuth against the fake", () => {
         return { before, typed, after, edited, ready, configures }
       }),
     )
+    // The region fills each tab's Default Region, and reaches the provider as its setting.
     expect(seen.before).toEqual([
-      { project: "fake-project-prod" },
-      {},
-      { configuration: "production" },
+      { project: "fake-project-prod", defaultRegion: "europe-west1" },
+      { defaultRegion: "europe-west1" },
+      { configuration: "production", defaultRegion: "europe-west1" },
     ])
     // Typed, not yet submitted: it has the form as it starts, then as its latest Submit took it.
     expect(seen.typed).toEqual(seen.before)
-    expect(seen.after).toEqual([{ project: "fake-project-dev" }, {}, { configuration: "dev" }])
+    expect(seen.after).toEqual([
+      { project: "fake-project-dev", defaultRegion: "us-central1" },
+      { defaultRegion: "us-central1" },
+      { configuration: "dev", defaultRegion: "us-central1" },
+    ])
     expect(seen.edited).toEqual(seen.after)
     // The project the form gives is pinned: Google Sign-In selects it without asking.
     expect(seen.ready.credential).toMatchObject({
@@ -1303,7 +1356,10 @@ describe("GoogleAuth against the fake", () => {
     expect(offeredMethods(signedIn.signedOut).find((method) => method.name === "gcloud")).toEqual(
       expect.objectContaining({
         defaults: {},
-        fields: [expect.objectContaining({ required: false })],
+        fields: [
+          expect.objectContaining({ name: "configuration", required: false }),
+          expect.objectContaining({ name: "defaultRegion", required: false }),
+        ],
       }),
     )
     expect(signedIn.signIn?.params).toMatchObject({ method: "gcloud" })

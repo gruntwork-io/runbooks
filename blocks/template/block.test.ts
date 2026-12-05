@@ -702,6 +702,126 @@ describe("Template's contract", () => {
     ])
   })
 
+  it("waits for each input its files read to have a value, from a form its inputsId names or its own, as an input a block's props read does", async () => {
+    const runbook = [
+      '<Form id="team">\n```yaml\n- name: Team\n  type: string\n```\n</Form>',
+      '<Template id="vpc" path="templates/vpc" inputsId="team" />',
+    ].join("\n\n")
+    const [blocked, ready, variables] = await withSession(
+      runbook,
+      (s) =>
+        Effect.gen(function* () {
+          const before = statusOf(yield* s.view("vpc"))
+          yield* s.set("team", { Team: "infra" })
+          yield* s.run("team")
+          yield* s.set("vpc", { Owner: "ana" })
+          const after = statusOf(yield* s.view("vpc"))
+          yield* s.run("vpc")
+          return [before, after, s.renders[0]?.variables] as const
+        }),
+      {
+        files: {
+          "templates/vpc/boilerplate.yml": "variables:\n  - name: Owner\n    type: string\n",
+          "templates/vpc/main.tf": 'team = "{{ .inputs.Team }}"\nowner = "{{ .inputs.Owner }}"\n',
+        },
+      },
+    )
+    expect(blocked).toEqual({
+      _tag: "Blocked",
+      by: [
+        { _tag: "EmptyInput", block: blockId("team"), input: "Team" },
+        { _tag: "EmptyInput", block: blockId("vpc"), input: "Owner" },
+      ],
+    })
+    expect(ready).toEqual({ _tag: "Idle" })
+    expect(variables).toMatchObject({ inputs: { Team: "infra", Owner: "ana" } })
+  })
+
+  it("refuses a file that reads a key of a field that isn't a map, which no value could give, at its line there", async () => {
+    const errors = await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) => Effect.succeed(s.blocks.flatMap((b) => (b._tag === "Misconfigured" ? b.errors : []))),
+      {
+        files: {
+          "templates/vpc/boilerplate.yml": VPC_CONFIG,
+          "templates/vpc/main.tf":
+            'name = "{{ .VpcName }}"\nenv = "{{ .inputs.Environment.name }}"\n',
+        },
+      },
+    )
+    expect(
+      errors.map((e) => [e.code, e.location.file, e.location.prop, e.location.span.start]),
+    ).toEqual([["badProp", "/rb/templates/vpc/main.tf", "path", { line: 2, column: 11 }]])
+    // The file, the reference as written, the field and its form, why, and the fix.
+    expect(errors[0]?.message).toMatch(
+      /templates\/vpc\/main\.tf.*\{\{ \.inputs\.Environment\.name \}\}.*Environment is an enum field of <Template id="vpc">.*only a map field has keys.*\{\{ \.inputs\.Environment \}\}/,
+    )
+  })
+
+  it("reports a key of a field that isn't a map once, where it is first written: the first file by name, its first line", async () => {
+    const errors = await withSession(
+      '<Template id="vpc" path="templates/vpc" />',
+      (s) => Effect.succeed(s.blocks.flatMap((b) => (b._tag === "Misconfigured" ? b.errors : []))),
+      {
+        files: {
+          "templates/vpc/boilerplate.yml": VPC_CONFIG,
+          // b.tf comes after a.tf, and a.tf's second read after its first.
+          "templates/vpc/b.tf": 'env = "{{ .inputs.Environment.name }}"\n',
+          "templates/vpc/a.tf":
+            'name = "{{ .VpcName }}"\nenv = "{{ .inputs.Environment.name }}"\nagain = "{{ .inputs.Environment.name }}"\n',
+        },
+      },
+    )
+    expect(errors.map((e) => [e.location.file, e.location.span.start])).toEqual([
+      ["/rb/templates/vpc/a.tf", { line: 2, column: 11 }],
+    ])
+  })
+
+  // The template's own form wins a variable both it and a form `inputsId` names
+  // have, as the render takes it (`valueSourcesOf`), so the wait looks at that one.
+  describe("a variable both its own form and a form its inputsId names have", () => {
+    const variable = (def: string) =>
+      `  - name: Owner\n    type: string\n${def === "" ? "" : `    default: ${def}\n`}`
+    const team = (def: string) =>
+      `<Form id="team">\n\`\`\`yaml\n- name: Owner\n  type: string\n${def === "" ? "" : `  default: ${def}\n`}\`\`\`\n</Form>`
+    /** The template's status as it opens, then once `entered` is its own, and what it renders. */
+    const withTemplate = (own: string, other: string, entered?: string) =>
+      withSession(
+        [team(other), '<Template id="vpc" path="templates/vpc" inputsId="team" />'].join("\n\n"),
+        (s) =>
+          Effect.gen(function* () {
+            const opened = statusOf(yield* s.view("vpc"))
+            if (entered !== undefined) yield* s.set("vpc", { Owner: entered })
+            const then = statusOf(yield* s.view("vpc"))
+            yield* s.run("vpc")
+            return [opened, then, s.renders[0]?.variables.inputs] as const
+          }),
+        {
+          files: {
+            "templates/vpc/boilerplate.yml": `variables:\n${variable(own)}`,
+            "templates/vpc/main.tf": "owner = {{ .inputs.Owner }}\n",
+          },
+        },
+      )
+
+    it("waits on its own form's empty field, though the other form has a value", async () => {
+      const [opened, then, inputs] = await withTemplate("", "from-team", "ana")
+      expect(opened).toEqual({
+        _tag: "Blocked",
+        by: [{ _tag: "EmptyInput", block: blockId("vpc"), input: "Owner" }],
+      })
+      expect(then).toEqual({ _tag: "Idle" })
+      // The render takes the own form's, once it has one.
+      expect(inputs).toEqual({ Owner: "ana" })
+    })
+
+    it("does not wait on the other form's empty field, when its own form has a value", async () => {
+      const [opened, , inputs] = await withTemplate("from-own", "")
+      expect(opened).toEqual({ _tag: "Idle" })
+      expect(inputs).toEqual({ Owner: "from-own" })
+    })
+  })
+
   it("shows instruction mode the boilerplate command that renders the same files, naming each value it reads and showing none", async () => {
     const runbook = [
       '<Echo id="config" />',

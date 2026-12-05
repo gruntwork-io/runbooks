@@ -70,6 +70,20 @@ The form's fields come from the `boilerplate.yml` in `path`'s folder, as an [Inp
 
 Each file reads the form's values by name, such as `{{ .VpcName }}`, and again under `.inputs`, such as `{{ .inputs.VpcName }}`. It reads another block's outputs under `.outputs`, such as `{{ .outputs.create_account.account_id }}`. The block waits for each block whose outputs its files read, and a file that reads an output of a block the runbook doesn't have is a configuration error.
 
+The block also waits for each value its files read under `.inputs` to have one, as a [Command](/authoring/blocks/command/#setting-variables-with-env) waits for the values its `env` reads: an empty field counts as no value unless it has a `default`, and the block names the field it waits for. A value read by name, such as `{{ .VpcName }}`, doesn't hold the block.
+
+A `boilerplate.yml` is one of the files it reads. A variable whose linked default is `{{ .inputs.Team }}-vpc` holds the block while `Team` is empty, and one written `{{ .Team }}-vpc` doesn't.
+
+A key of a `map` field, such as `{{ .inputs.Tags.env }}`, holds the block until the map has the key with a value, and a `default` on the field doesn't cover it. A key a file guards with `{{ if .inputs.Tags.env }}` holds it too: the block waits for each key a file names, whether or not the file would read it. To render with or without a key, read the map instead, and test for the key with `hasKey` and `index`:
+
+```text
+{{ if hasKey .inputs.Tags "env" }}{{ index .inputs.Tags "env" }}{{ end }}
+```
+
+The block then waits for the `Tags` field, as it does for any field, and not for the key.
+
+Only a `map` field has keys: a file that reads a key of any other field, such as `{{ .inputs.Environment.name }}` of a dropdown, is a configuration error at its line. When several files, or several lines, read the same key, the error names the first place that reads it, the files in name order. Once that is fixed, the next place shows.
+
 Other blocks read the template's form: a `<Command inputsId="vpc">` gets its values as it would an Inputs block's.
 
 The form's defaults can use other values, and its options can come from a block's output, as an Inputs block's can: see [Defaults that use other values](/authoring/blocks/inputs/#defaults-that-use-other-values). The template gets what a default comes to, and the block waits for each block whose outputs the form's defaults or options use, even once a value is entered in place of such a default, as in earlier versions. The `boilerplate` CLI takes only a list of strings as a dropdown's `options`, so the block gives it a dropdown whose options come from an output as a `string`, and labelled options as their values. The form has checked each value against the options already, so the template renders as it would with a plain list.
@@ -132,5 +146,6 @@ The block shows the `boilerplate` command that renders the same files, with a `-
 - **A default that uses other values, or a value typed with `{{ }}`,** renders as in earlier versions, with the changes the Inputs block's [list](/authoring/blocks/inputs/#whats-different-from-earlier-versions) has.
 - **`target="worktree"` names its repository** with `repository`, rather than writing into the repository the page was showing.
 - **The template reads the outputs its files name**, and waits for them, rather than every output on the page.
+- **The template waits for the values its files read under `.inputs`.** Earlier versions rendered an empty field as empty. Give a field a `default`, such as `default: ""`, to let the block render with it empty.
 - **A `boilerplate.yaml` works** as well as a `boilerplate.yml`.
 - **Update lists the files it removes.** Earlier versions removed a file an earlier Generate wrote that the next one didn't, without saying so. Now the block lists it as removed before Update removes it, and removes only a file its last run wrote.

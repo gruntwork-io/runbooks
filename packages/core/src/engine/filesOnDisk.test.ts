@@ -175,6 +175,20 @@ describe("a block's files on disk", () => {
     ).toMatchObject([{ _tag: "Unreadable", reason: expect.stringContaining("is over") }])
   })
 
+  it("quotes the path it can't take as it is on disk, each invisible character marked and a path of 2,000 characters cut", () => {
+    const held = (path: string) => ({ [path]: file(path, lines("echo hi")) })
+    const reasonOf = (path: string) => {
+      const [unreadable] = shown([path], held(path), { [path]: { _tag: "Outside" } })?.files ?? []
+      return unreadable?._tag === "Unreadable" ? unreadable.reason : undefined
+    }
+    expect(reasonOf("scripts/de\u202Eploy.sh")).toBe(
+      "scripts/de<U+202E>ploy.sh, which is outside the runbook's folder. A block can only name files in its runbook's folder.",
+    )
+    expect(reasonOf(`${"x".repeat(2_000)}.sh`)).toStartWith(
+      `${"x".repeat(1_024)}…, which is outside`,
+    )
+  })
+
   it("lists only the paths the block names, and hashes what is on disk at each of them", () => {
     const one = file("one.sh", lines("1"))
     const two = file("two.sh", lines("2"))

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import {
   DateTime,
   Deferred,
@@ -40,6 +40,7 @@ import {
 } from "../test-utils/TestSessionDatabase.ts"
 import { testSessionStore } from "../test-utils/TestSessionStore.ts"
 import { makeTestFileSystem } from "../test-utils/TestFileSystem.ts"
+import * as showWhenModule from "../domain/boilerplate/showWhen.ts"
 import { TOY_REGISTRY, ToyField, toyFormSpec } from "../test-utils/toyRegistry.ts"
 import { asCredential, asForm, asTask, runNeedsInputOf, statusOf } from "../test-utils/views.ts"
 import { Engine } from "./engine.ts"
@@ -2670,6 +2671,37 @@ describe("Engine values", () => {
     )
   })
 
+  it("quotes a form output's names, its form's fields and the one nearest, cut and each control or invisible character named", async () => {
+    const long = `${"x".repeat(200_000)}\\u202E`
+    await withEngine(
+      withFields(
+        `<Publisher id="pick" outputs={{ "O\\u202EUT": "re\\u001bgio", LONG: "${long}" }}>`,
+        ['- name: "re\\egion"', "  type: string", '- name: "zo\\u200Bne"', "  type: string"],
+        "</Publisher>",
+      ),
+      {},
+      Effect.gen(function* () {
+        const view = yield* open
+        const document = yield* (yield* Engine).getDocument({ session: view.session })
+        const pick = document.blocks[0]
+        const errors = pick?._tag === "Misconfigured" ? pick.errors : []
+        const fields = "Its fields: re<U+001B>gion, zo<U+200B>ne."
+        expect(errors.map((e) => [e.code, e.message, e.suggestion])).toEqual([
+          [
+            "badProp",
+            `The output "O<U+202E>UT" carries the field "re<U+001B>gio", which the form does not have. ${fields}`,
+            "re<U+001B>gion",
+          ],
+          [
+            "badProp",
+            `The output "LONG" carries the field "${"x".repeat(60)}…", which the form does not have. ${fields}`,
+            undefined,
+          ],
+        ])
+      }),
+    )
+  })
+
   it("opens a runbook whose markdown prop nests deeper than any walk could go, with that prop as text only", async () => {
     // Past where a walk that takes a stack frame a level runs out of stack, in every runtime.
     const deep = `${"> ".repeat(60_000)}x`
@@ -3727,6 +3759,120 @@ describe("Engine values", () => {
         expect(envs.map(({ ID }) => ID)).toEqual(["from-first"])
       }),
     )
+  })
+
+  it("refuses at open a block that reads a key of a field that isn't a map, which no value could give, at the prop that reads it", async () => {
+    const runbook = [
+      withFields('<Form id="config">', [
+        "- name: region",
+        "  type: string",
+        "  default: us-east-1",
+        "- name: zones",
+        "  type: list",
+        "  default: [a]",
+        "- name: tags",
+        "  type: map",
+        "  default: { env: prod }",
+      ]),
+      '<Run id="deploy" command="record" inputsId={["config"]} env={{ REGION: "{{ .inputs.region.name }}", ZONE: "{{ .inputs.zones.first }}", ENV: "{{ .inputs.tags.env }}" }} />',
+    ].join("\n\n")
+    await withEngine(
+      runbook,
+      { record: envRecorder().script },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        yield* rb.trust
+        expect(yield* rb.status("deploy")).toEqual({ _tag: "Misconfigured" })
+        const deploy = (yield* rb.document).blocks[1]
+        const errors = deploy?._tag === "Misconfigured" ? deploy.errors : []
+        expect(
+          errors.map((e) => [e.code, e.location.block?.id, e.location.prop, e.location.span.start]),
+        ).toEqual([
+          ["badProp", "deploy", "env", { line: 15, column: 57 }],
+          ["badProp", "deploy", "env", { line: 15, column: 57 }],
+        ])
+        // The reference as written, the field and its form, why, and the fix.
+        expect(errors.map((e) => e.message)).toEqual([
+          expect.stringMatching(
+            /\{\{ \.inputs\.region\.name \}\}.*region is a string field of <Form id="config">.*only a map field has keys.*\{\{ \.inputs\.region \}\}/,
+          ),
+          expect.stringMatching(
+            /\{\{ \.inputs\.zones\.first \}\}.*zones is a list field of <Form id="config">.*only a map field has keys.*\{\{ \.inputs\.zones \}\}/,
+          ),
+        ])
+      }),
+    )
+  })
+
+  it("quotes at most 60 characters of each name a key of a field that isn't a map is refused with", async () => {
+    // The runbook may hold 256 KiB, so 30,000 characters each is the most that fits here.
+    const [form, run, field, key] = ["f", "r", "n", "k"].map((letter) => letter.repeat(30_000))
+    const runbook = [
+      withFields(`<Form id="${form}">`, [`- name: ${field}`, "  type: string"]),
+      `<Run id="${run}" command="record" inputsId={["${form}"]} env={{ V: "{{ .inputs.${field}.${key} }}" }} />`,
+    ].join("\n\n")
+    await withEngine(
+      runbook,
+      { record: ok },
+      Effect.gen(function* () {
+        const rb = yield* commandsFor(yield* open)
+        const block = (yield* rb.document).blocks[1]
+        const errors = block?._tag === "Misconfigured" ? block.errors : []
+        expect(errors.map((e) => e.code)).toEqual(["badProp"])
+        const message = errors[0]?.message ?? ""
+        expect(message.length).toBeLessThan(1_000)
+        // Each is cut where the reader still tells it from another, and marked as cut.
+        const cut = (letter: string) => `${letter.repeat(60)}…`
+        expect(message).toContain(`{{ .inputs.${cut("n")}.${cut("k")} }}`)
+        expect(message).toContain(`${cut("n")} is a string field of <Form id="${cut("f")}">`)
+        expect(message).toContain(`<Run id="${cut("r")}">`)
+        expect(message).toContain(
+          `Read {{ .inputs.${cut("n")} }}, or make ${cut("n")} a map field.`,
+        )
+      }),
+    )
+  })
+
+  // A form's check costs about what the form holds, and the status of a block
+  // is read many times as a runbook opens, before anyone has trusted it: a
+  // check for each input a block reads makes that the product of the two.
+  // `showsOf` runs once for each pass of a form's check.
+  it("checks each form once for all the inputs a block reads, not once for each", async () => {
+    const checksFor = async (reads: number) => {
+      const names = Array.from({ length: reads }, (_, n) => `F${n}`)
+      const env = names.map((name) => `${name}: "{{ .inputs.${name} }}"`).join(", ")
+      const runbook = [
+        withFields(
+          '<Form id="config">',
+          names.flatMap((name) => [`- name: ${name}`, "  type: string"]),
+        ),
+        `<Run id="deploy" command="record" inputsId={["config"]} env={{ ${env} }} />`,
+      ].join("\n\n")
+      const checks = spyOn(showWhenModule, "showsOf")
+      try {
+        return await withEngine(
+          runbook,
+          { record: ok },
+          Effect.gen(function* () {
+            const rb = yield* commandsFor(yield* open)
+            yield* rb.trust
+            const status = yield* rb.status("deploy")
+            const waits = status._tag === "Blocked" ? status.by : []
+            return {
+              checks: checks.mock.calls.length,
+              emptyInputs: waits.filter(({ _tag }) => _tag === "EmptyInput").length,
+            }
+          }),
+        )
+      } finally {
+        checks.mockRestore()
+      }
+    }
+    const few = await checksFor(10)
+    const many = await checksFor(100)
+    // Each empty field is still waited for.
+    expect([few.emptyInputs, many.emptyInputs]).toEqual([10, 100])
+    expect(many.checks).toBe(few.checks)
   })
 
   it("waits for each input its env reads in its own form, naming itself", async () => {

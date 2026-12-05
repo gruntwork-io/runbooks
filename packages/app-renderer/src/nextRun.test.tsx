@@ -14,6 +14,7 @@ import { makeLiveStore } from "./live.ts"
 import { makeReloadingStore } from "./reload.ts"
 import { NO_NEXT_FILES } from "./nextFiles.ts"
 import { NO_SCRIPT_FILES, type ScriptFilesShown, type ScriptFilesStore } from "./scriptFiles.ts"
+import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { installDom } from "./testDom.ts"
 import { makeTrustingStore } from "./trust.ts"
@@ -105,6 +106,7 @@ const following = (
     reloading: makeReloadingStore(),
     scriptFiles: NO_SCRIPT_FILES,
     nextFiles: NO_NEXT_FILES,
+    sessionFolder: NO_SESSION_FOLDER,
     act: () => Effect.succeed(undefined),
     enter: () => Effect.succeed({ said: undefined, sequence: undefined }),
     resolve: () => Effect.succeed(undefined),
@@ -113,6 +115,8 @@ const following = (
     reload: () => Effect.void,
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
+    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
     ...rest,
   }
 }
@@ -466,19 +470,35 @@ describe("the invisible characters in a next run's script", () => {
     },
   )
 
-  it("marks a run of one character once, with how many, and each character of a mixed run", () => {
-    expect(renderToStaticMarkup(<ScriptText text={"a\u200B\u200Bb\u202E\u202Cc"} />)).toBe(
-      'a<mark class="next-run-invisible" title="2 invisible characters, each U+200B, from line 1, column 2">U+200B ×2</mark>b' +
-        '<mark class="next-run-invisible" title="An invisible character, U+202E, at line 1, column 5">U+202E</mark>' +
-        '<mark class="next-run-invisible" title="An invisible character, U+202C, at line 1, column 6">U+202C</mark>c',
+  /** `text` as `ScriptText` draws it, part by part: a text as it is, a mark by its words and its title. */
+  const partsOf = (text: string) => {
+    const box = globalThis.document.createElement("div")
+    box.innerHTML = renderToStaticMarkup(<ScriptText text={text} />)
+    return Array.from(box.childNodes, (part) =>
+      part instanceof globalThis.Element && part.tagName === "MARK"
+        ? [part.textContent, part.getAttribute("title")]
+        : part.textContent,
     )
+  }
+
+  it("marks a run of one character once, with how many, and each character of a mixed run", () => {
+    expect(partsOf("a\u200B\u200Bb\u202E\u202Cc")).toEqual([
+      "a",
+      ["U+200B ×2", "2 invisible characters, each U+200B, from line 1, column 2"],
+      "b",
+      ["U+202E", "An invisible character, U+202E, at line 1, column 5"],
+      ["U+202C", "An invisible character, U+202C, at line 1, column 6"],
+      "c",
+    ])
   })
 
   it("names a code point below U+1000 with four digits, as Unicode does", () => {
-    expect(renderToStaticMarkup(<ScriptText text={"co\u00ADst \u0008"} />)).toBe(
-      'co<mark class="next-run-invisible" title="An invisible character, U+00AD, at line 1, column 3">U+00AD</mark>st ' +
-        '<mark class="next-run-invisible" title="An invisible character, U+0008, at line 1, column 7">U+0008</mark>',
-    )
+    expect(partsOf("co\u00ADst \u0008")).toEqual([
+      "co",
+      ["U+00AD", "An invisible character, U+00AD, at line 1, column 3"],
+      "st ",
+      ["U+0008", "An invisible character, U+0008, at line 1, column 7"],
+    ])
   })
 
   it("stops past its marks, saying so, so a script of thousands apart draws no more and none raw", () => {

@@ -520,6 +520,27 @@ describe("TemplateInline's rendered file", () => {
     expect(renders).toBe(0)
   })
 
+  it("refuses a template that reads a key of a field that isn't a map, which its file would wait for forever", async () => {
+    const runbook = [
+      '<Form id="app">\n```yaml\n- name: Name\n  type: string\n  default: edge\n```\n</Form>',
+      inline('inputsId="app"', "name: {{ .inputs.Name.first }}"),
+    ].join("\n\n")
+    const errors = await withSession(runbook, (s) => Effect.succeed(errorsOf(s.blocks)))
+    expect(errors).toEqual([
+      [
+        undefined,
+        [
+          [
+            "badProp",
+            expect.stringMatching(
+              /\{\{ \.inputs\.Name\.first \}\}.*Name is a string field of <Form id="app">.*only a map field has keys.*\{\{ \.inputs\.Name \}\}/,
+            ),
+          ],
+        ],
+      ],
+    ])
+  })
+
   it("is a task's too, before a run, and the task waits for what its file waits for", async () => {
     const runbook = [
       '<Form id="app">\n```yaml\n- name: Name\n  type: string\n```\n</Form>',

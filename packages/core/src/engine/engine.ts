@@ -23,6 +23,8 @@ import {
 import type { Rpc } from "effect/rpc"
 import {
   type BlockId,
+  type LookupBadRequest,
+  type LookupFailed,
   type Notice,
   type Question,
   type RunbookPath,
@@ -31,8 +33,14 @@ import {
   TaskFailed,
   TaskTimedOut,
 } from "@runbooks/blocks-core/contract"
-import { type Registry, type ServicesOf, viewDataOf } from "@runbooks/blocks-core/registry"
+import {
+  lookupOf,
+  type Registry,
+  type ServicesOf,
+  viewDataOf,
+} from "@runbooks/blocks-core/registry"
 import { CredentialProviders } from "../credential/provider.ts"
+import { bugInRunbooks } from "../errors/bug.ts"
 import { prepareStateDir } from "../credential/stateDir.ts"
 import { type FileFact, readRunbookFile } from "../document/files.ts"
 import { loadRunbook } from "../document/load.ts"
@@ -62,6 +70,7 @@ import {
   type GetRepositoryInfo,
   type GetScriptFiles,
   type GetNextFiles,
+  type Lookup,
   type GetDocument,
   type GetOutputs,
   type GetSession,
@@ -206,6 +215,8 @@ export interface EngineShape {
   readonly getRepositoryFolder: Command<typeof GetRepositoryFolder, Caller>
   /** Person only: a repository's file may hold a value no read redacts. */
   readonly getRepositoryFile: Command<typeof GetRepositoryFile, Caller>
+  /** Person only: what an account can see is the person's to choose from. */
+  readonly lookup: Command<typeof Lookup, Caller>
   /** Enters values as if typed. An agent's are reviewed; a value a person changes is not. */
   readonly setValues: Command<typeof SetValues, Caller>
   /** An agent's counts every field the form shows as reviewed, defaults included; a person's changes nothing. */
@@ -367,6 +378,14 @@ export interface EngineOptions<R extends Registry> {
  * render holds a run's values in clear.
  */
 const RENDER_FOLDER_MODE = 0o700
+
+/**
+ * The remote runbook files the engine keeps while it runs: those opened
+ * last, and each with a session open. Every launch from a URL is a clone at
+ * a new path, so the set would grow with each one; past this many, the
+ * oldest go, but never one a session is open on.
+ */
+const MAX_REMOTE_RUNBOOKS = 256
 
 const decodeSessionId = Schema.decodeSync(SessionId)
 const isAbsolutePath = Schema.is(AbsolutePath)
@@ -585,6 +604,19 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               Effect.provideContext(prepareStateDir(config.stateDir), fileSystem),
               providers.open(provider, config),
             ),
+          // As `ask`: made as it runs, so a block that throws as it is asked dies as its effect does.
+          lookup: (block, props, input, request) => {
+            const answered: Effect.Effect<
+              Schema.Json,
+              LookupFailed | LookupBadRequest,
+              ServicesOf<R>
+            > = Effect.suspend(
+              () =>
+                lookupOf(block)?.answer(props, input, request) ??
+                bugInRunbooks(`a lookup was asked of ${block.name}, which declares none`),
+            )
+            return Effect.provideContext(answered, services)
+          },
           readViewData: (block, props, input) => {
             // As `start`'s run: the block is one of `registry`'s. Made as it runs, as `ask` is.
             const read: Effect.Effect<unknown, never, ServicesOf<R>> = Effect.suspend(
@@ -641,9 +673,25 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
          * (`LaunchRunbook`'s `remote`): each in a folder main made for that
          * open and removes as it starts and quits, so a file stays remote
          * while the engine runs, and each session on it is
-         * (`SessionSummary`'s `remote`).
+         * (`SessionSummary`'s `remote`). The `MAX_REMOTE_RUNBOOKS` opened
+         * last, in the order they were, the oldest first. Past the bound the
+         * oldest go except each one a session is open on: its session stays
+         * remote however many were launched since, and the set grows past the
+         * bound only by those.
          */
         const remoteRunbooks = new Set<string>()
+        const keepRemote = (file: string) => {
+          // Opened again, it is the latest.
+          remoteRunbooks.delete(file)
+          remoteRunbooks.add(file)
+          if (remoteRunbooks.size <= MAX_REMOTE_RUNBOOKS) return
+          const inUse = new Set(openEntries().map(({ session }) => session.summary().path))
+          for (const oldest of remoteRunbooks) {
+            if (remoteRunbooks.size <= MAX_REMOTE_RUNBOOKS) break
+            // `file` has no session yet: it opens once this returns.
+            if (oldest !== file && !inUse.has(oldest)) remoteRunbooks.delete(oldest)
+          }
+        }
         /**
          * Why a command can't take `session`, whose entry `entry` another
          * holds: SessionBusy while it is opening or being replaced, which
@@ -1265,7 +1313,7 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
             const from = Option.fromUndefinedOr(launchedFrom)
             if (file !== undefined) {
               // Before it opens, so its session is remote from the first.
-              if (remote === true) remoteRunbooks.add(file)
+              if (remote === true) keepRemote(file)
               return yield* openRunbook(file, watch, "person", from)
             }
             const nothing = { _tag: "NothingToResume" } as const
@@ -1514,6 +1562,11 @@ export class Engine extends Context.Service<Engine, EngineShape>()("@runbooks/co
               readRepositoryFile(folder, relative),
               repositoryReads,
             )
+          }),
+
+          lookup: Effect.fn("Engine.lookup")(function* ({ session, block, request }) {
+            yield* personOnly("Lookup")
+            return yield* (yield* lookup(session)).lookup(block, request)
           }),
 
           setValues: Effect.fn("Engine.setValues")(function* ({ session, block, values, parts }) {

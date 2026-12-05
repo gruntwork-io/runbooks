@@ -100,6 +100,8 @@ export interface NotDriven {
   readonly opens: ReadonlyArray<string>
   /** How `spec` drives them. */
   readonly how: string
+  /** The block's fixtures another spec in e2e/ opens, each with that spec. */
+  readonly openedBy?: Readonly<Record<string, string>>
   /** The block's other fixtures, each with why nothing opens it in the window. */
   readonly unopened?: Readonly<Record<string, string>>
 }
@@ -118,7 +120,7 @@ const NOT_OPENED_YET = "No spec opens it in the window yet."
 export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
   chapter: {
     spec: "chapter.spec.ts",
-    opens: ["chapters", "misconfigured"],
+    opens: ["chapters", "misconfigured", "sign-in"],
     how: "chapter by chapter",
   },
   check: { spec: "check.spec.ts", opens: ["end-to-end", "waits"], how: "with the Check button" },
@@ -150,6 +152,7 @@ export const NOT_DRIVEN: Readonly<Record<string, NotDriven>> = {
     spec: "git-clone.spec.ts",
     opens: ["adopt", "end-to-end", "existing-folder", "untrusted-folders"],
     how: "with a real git, and the trust prompt's words for a clone",
+    openedBy: { browsers: "git-clone-browsers.spec.ts" },
     unopened: {
       "credential-helper":
         "It checks what git sends a host the run's token is not for, which the window does not show: blocks/git-clone/cli.test.ts runs it with a home whose git config names a credential helper that answers with GITHUB_TOKEN, and a host on 127.0.0.1 that answers 401 and keeps each Authorization header. What it checks, that git gets no token variable, is the block's run (blocks/git-clone/run.ts), which the app runs too.",
@@ -199,39 +202,50 @@ export const blockFolderOf = (fixture: string): string | undefined =>
 /**
  * What is wrong with `notDriven` (NOT_DRIVEN), read against `fixtures`
  * and the specs it names, one line each, or none: a block with no fixture step 3 runs; a
- * fixture its entry names in neither `opens` nor `unopened`, or in both;
- * a name that is no such fixture; a name in `opens` its spec does not
- * hold as a string; an unopened fixture with no why. The spec and
+ * fixture its entry names in none of `opens`, `openedBy` and `unopened`,
+ * or in two; a name that is no such fixture; a name in `opens` its spec,
+ * or in `openedBy` the spec given, does not hold as a string; an unopened
+ * fixture with no why. The spec and
  * step3Fixtures.test.ts both check this one list of rules.
  */
 export function notDrivenProblems(
   notDriven: Readonly<Record<string, NotDriven>> = NOT_DRIVEN,
   fixtures: ReadonlyArray<string> = STEP_3_FIXTURES,
 ): ReadonlyArray<string> {
-  return Object.entries(notDriven).flatMap(([folder, { spec, opens, unopened = {} }]) => {
-    const at = (name: string) => `blocks/${folder}/testdata/${name}`
-    const have = fixtures
-      .filter((fixture) => blockFolderOf(fixture) === folder)
-      .map((fixture) => path.basename(path.dirname(fixture)))
-    const named = [...opens, ...Object.keys(unopened)]
-    const text = fs.readFileSync(path.join(ROOT, "e2e", spec), "utf8")
-    return [
-      ...(have.length === 0 ? [`blocks/${folder} has no fixture step 3 runs`] : []),
-      ...have
-        .filter((name) => !named.includes(name))
-        .map((name) => `${at(name)} is in neither opens nor unopened`),
-      ...opens
-        .filter((name) => Object.hasOwn(unopened, name))
-        .map((name) => `${at(name)} is in both opens and unopened`),
-      ...named
-        .filter((name) => !have.includes(name))
-        .map((name) => `${at(name)} is named, and is no fixture step 3 runs`),
-      ...opens
-        .filter((name) => !text.includes(JSON.stringify(name)))
-        .map((name) => `e2e/${spec} does not open ${at(name)}`),
-      ...Object.entries(unopened)
-        .filter(([, why]) => why.trim() === "")
-        .map(([name]) => `${at(name)} is unopened with no why`),
-    ]
-  })
+  return Object.entries(notDriven).flatMap(
+    ([folder, { spec, opens, openedBy = {}, unopened = {} }]) => {
+      const at = (name: string) => `blocks/${folder}/testdata/${name}`
+      const have = fixtures
+        .filter((fixture) => blockFolderOf(fixture) === folder)
+        .map((fixture) => path.basename(path.dirname(fixture)))
+      const elsewhere = Object.keys(openedBy)
+      const named = [...opens, ...elsewhere, ...Object.keys(unopened)]
+      const specText = (file: string) => fs.readFileSync(path.join(ROOT, "e2e", file), "utf8")
+      const text = specText(spec)
+      return [
+        ...(have.length === 0 ? [`blocks/${folder} has no fixture step 3 runs`] : []),
+        ...have
+          .filter((name) => !named.includes(name))
+          .map((name) => `${at(name)} is in none of opens, openedBy and unopened`),
+        ...opens
+          .filter((name) => Object.hasOwn(unopened, name))
+          .map((name) => `${at(name)} is in both opens and unopened`),
+        ...elsewhere
+          .filter((name) => opens.includes(name) || Object.hasOwn(unopened, name))
+          .map((name) => `${at(name)} is in openedBy and in opens or unopened`),
+        ...[...new Set(named)]
+          .filter((name) => !have.includes(name))
+          .map((name) => `${at(name)} is named, and is no fixture step 3 runs`),
+        ...opens
+          .filter((name) => !text.includes(JSON.stringify(name)))
+          .map((name) => `e2e/${spec} does not open ${at(name)}`),
+        ...Object.entries(openedBy)
+          .filter(([name, other]) => !specText(other).includes(JSON.stringify(name)))
+          .map(([name, other]) => `e2e/${other} does not open ${at(name)}`),
+        ...Object.entries(unopened)
+          .filter(([, why]) => why.trim() === "")
+          .map(([name]) => `${at(name)} is unopened with no why`),
+      ]
+    },
+  )
 }

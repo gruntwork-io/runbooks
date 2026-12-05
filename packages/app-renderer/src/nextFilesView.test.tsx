@@ -20,6 +20,7 @@ import { NO_NEXT_FILES, type NextFilesShown, type NextFilesStore } from "./nextF
 import { updateOffer } from "./nextFilesView.tsx"
 import { makeReloadingStore } from "./reload.ts"
 import { NO_SCRIPT_FILES } from "./scriptFiles.ts"
+import { NO_SESSION_FOLDER } from "./sessionFolder.ts"
 import { makeSettingsStore } from "./settings.ts"
 import { makeTrustingStore } from "./trust.ts"
 import { installDom } from "./testDom.ts"
@@ -150,6 +151,7 @@ const following = (
     trusting: makeTrustingStore(),
     reloading: makeReloadingStore(),
     scriptFiles: NO_SCRIPT_FILES,
+    sessionFolder: NO_SESSION_FOLDER,
     nextFiles: store,
     act: (_block, request) =>
       Effect.sync(() => {
@@ -163,6 +165,8 @@ const following = (
     reload: () => Effect.void,
     hide: () => Effect.void,
     keepWidth: () => Effect.void,
+    pickPath: () => Effect.succeed({ _tag: "Cancelled" }),
+    lookup: () => Effect.succeed({ _tag: "Failed", said: "No engine answers lookups." }),
   }
 }
 

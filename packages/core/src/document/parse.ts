@@ -6,7 +6,7 @@
  */
 import { createHash } from "node:crypto"
 import { posix } from "node:path"
-import { Option, Result, Schema, SchemaAST, SchemaIssue } from "effect"
+import { Cause, Effect, Exit, Option, Result, Schema, SchemaAST, SchemaIssue } from "effect"
 import { type Document, isMap, isScalar, type LineCounter } from "yaml"
 import { nodeAt, parseYaml, yamlData } from "./yamlData.ts"
 import {
@@ -31,7 +31,9 @@ import {
   byPlace,
   ConfigError,
   ConfigWarning,
+  type ConfigWarningCode,
   firstWarnings,
+  MAX_BUILT_PER_SOURCE,
   refusesRunbook,
   type RunbookErrorCode,
   type Span,
@@ -43,10 +45,12 @@ import {
   type Edge,
   type FrontMatter,
   type NodeFields,
+  type WrittenInput,
   type ParseResult,
   SharedProps,
 } from "./document.ts"
 import { ContentHash } from "./contentHash.ts"
+import { envNameProblem } from "./envName.ts"
 import type { TreeNode } from "./tree.ts"
 import {
   type FileFact,
@@ -62,6 +66,7 @@ import {
   referenceGraph,
   type WrittenReference,
 } from "./graph.ts"
+import { said } from "../domain/boilerplate/said.ts"
 import { refusals } from "./literalOnly.ts"
 import {
   attributeValue,
@@ -72,9 +77,10 @@ import {
   type PropValue,
   splitFrontMatter,
 } from "./mdx.ts"
+import { saidPath } from "../domain/boilerplate/said.ts"
 import { nearest } from "./nearest.ts"
 import { REQUIREMENT_KEY, versionProblem } from "./runbooksVersion.ts"
-import { templateReferences } from "./templateReferences.ts"
+import { rootReads, templateReferences } from "./templateReferences.ts"
 
 export interface ParseOptions {
   /** The runbook file, as every location names it. */
@@ -349,6 +355,16 @@ class Parse {
   /** Each block's errors, by its index. */
   private readonly blockErrors = new Map<number, ConfigError[]>()
   private readonly warnings: ConfigWarning[] = []
+  /** The warnings a source did not build, by code (`warnEach`). */
+  private readonly unbuilt = new Map<ConfigWarningCode, number>()
+  /** The references of each script file, by its path: the file is the same text for every block that names it. */
+  private readonly scanned = new Map<string, Reads<ScriptReference>>()
+  /**
+   * How to find a warning's suggestion, for one whose search is costly: it
+   * runs only if the document lists the warning (`listed`), so a warning
+   * past those costs none.
+   */
+  private readonly searches = new Map<ConfigWarning, () => string | undefined>()
   private readonly blocks: Array<Walked | undefined> = []
   /** Every reference a block makes, in file order, checked once every block is known. */
   private readonly references: WrittenReference[] = []
@@ -365,6 +381,8 @@ class Parse {
    * no edges, and one that is not text stops the block (`badFile`).
    */
   private readonly scriptFiles = new Map<number, ReadonlySet<string>>()
+  /** Where each block's `env` is written, by its index, for the warnings about what it reads. */
+  private readonly envAt = new Map<number, Span>()
   /** Each block's YAML children, parsed, by its index, and where the YAML starts in the file. */
   private readonly yamlRead = new Map<
     number,
@@ -500,7 +518,8 @@ class Parse {
       texts.set(named.index, own)
       fileBytes.set(named.index, ownBytes)
       // A script runs as written, so a `{{ }}` in it is no reference.
-      if (!script) this.fileReads(named, fact.texts)
+      if (script) this.scriptFileReferences(named, fact.texts)
+      else this.fileReads(named, fact.texts)
     }
     const blocks = this.blocks.filter((block) => block !== undefined)
     for (const walked of blocks) this.ignoredSettings(walked, texts.get(walked.index))
@@ -527,6 +546,7 @@ class Parse {
     const refusing = this.errors.find((error) => refusesRunbook(error.code))
     if (refusing !== undefined) return this.invalid(refusing)
     this.envNameConflicts(blocks, edges)
+    this.unknownFields(blocks, texts)
     const order = byPlace(this.options.file)
     return {
       _tag: "Parsed",
@@ -543,7 +563,7 @@ class Parse {
         ),
         edges,
         hash: documentHash(this.source, hashes),
-        warnings: firstWarnings([...this.warnings].sort(order)),
+        warnings: this.listed(),
       },
       texts,
       fileBytes,
@@ -588,6 +608,92 @@ class Parse {
         }
       }
     }
+  }
+
+  /**
+   * A warning for each field a block's `env` reads (`{{ .inputs.X }}`)
+   * that none of the forms it reads has, as a run reads them
+   * (`valueSourcesOf` in the engine): each form its `inputsId` names, a
+   * form nested in it among them, then its own. Its run fails before it
+   * starts, naming the variable. A block with configuration errors gets
+   * none, nor does one that reads a form whose fields can't be read here.
+   */
+  private unknownFields(
+    blocks: ReadonlyArray<Walked>,
+    texts: ReadonlyMap<number, RunbookTexts>,
+  ): void {
+    const byId = new Map<BlockId, Walked>()
+    for (const walked of blocks)
+      if (walked.id !== undefined && !byId.has(walked.id)) byId.set(walked.id, walked)
+    const known = new Map<number, ReadonlySet<string> | undefined>()
+    const fieldsOf = (walked: Walked | undefined): ReadonlySet<string> | undefined => {
+      if (walked === undefined) return undefined
+      if (!known.has(walked.index)) known.set(walked.index, this.fieldNames(walked, texts))
+      return known.get(walked.index)
+    }
+    for (const reader of blocks) {
+      const at = this.envAt.get(reader.index)
+      const reads = Object.entries(reader.shared.env ?? {}).flatMap(([variable, value]) =>
+        templateReferences(value).flatMap((reference) =>
+          reference._tag === "Input" ? [{ variable, path: reference.path }] : [],
+        ),
+      )
+      if (at === undefined || reads.length === 0) continue
+      const sources = [...(reader.shared.inputsId ?? []).map((id) => byId.get(id)), reader]
+      const fields = sources.map(fieldsOf)
+      if (fields.includes(undefined)) continue
+      // Each form once, though `inputsId` may name it twice.
+      const forms = [...new Set(fields)].filter((names) => names !== undefined)
+      const where = {
+        tag: reader.tag,
+        ...(reader.idAsWritten === undefined ? {} : { id: reader.idAsWritten }),
+      }
+      const warned = new Set<string>()
+      for (const { variable, path } of reads) {
+        const [field = path] = path.split(".")
+        if (forms.some((names) => names.has(field)) || warned.has(`${variable}.${field}`)) continue
+        warned.add(`${variable}.${field}`)
+        this.warn(
+          "unknownField",
+          `\`${said(variable)}\` in \`env\` reads \`{{ .inputs.${said(path)} }}\`, but no form ${blockName(reader)} reads has a field \`${said(field)}\`, so its run fails before it starts. Name the form that has it in \`inputsId\`, or write the field's name as that form does.`,
+          at,
+          where,
+          "env",
+          () =>
+            nearest(
+              field,
+              forms.flatMap((names) => [...names]),
+            ),
+        )
+      }
+    }
+  }
+
+  /**
+   * The names of `walked`'s form's fields, read as the engine reads them
+   * when a session opens (`fields`): none for a block that has no form.
+   * Undefined when they can't be known: the block has configuration
+   * errors, or its form can't be read here, as when its `fields` throws or
+   * waits on something.
+   */
+  private fieldNames(
+    walked: Walked,
+    texts: ReadonlyMap<number, RunbookTexts>,
+  ): ReadonlySet<string> | undefined {
+    const { block, props, index } = walked
+    if (props === undefined || this.blockErrors.has(index)) return undefined
+    const fields = block.class === "form" || block.class === "task" ? block.fields : undefined
+    if (fields === undefined) return new Set()
+    // `fields` gets no services and does no I/O, so it runs here as it does when a session opens.
+    const read = Effect.runSyncExit(
+      Effect.suspend(() => fields(props, texts.get(index) ?? new Map())),
+    )
+    if (Exit.isSuccess(read)) return new Set(read.value.fields.map(({ name }) => name))
+    // One that waits is still running: the parse returns now, and nothing reads it later.
+    const defect = Cause.findDefect(read.cause)
+    if (Result.isSuccess(defect) && Cause.isAsyncFiberError(defect.success))
+      defect.success.fiber.interruptUnsafe()
+    return undefined
   }
 
   /**
@@ -637,7 +743,7 @@ class Parse {
   private badFile(named: NamedFile, fact: BadFileFact | undefined): void {
     const { where, prop } = named
     const block = where.id === undefined ? `<${where.tag}>` : `<${where.tag} id="${where.id}">`
-    const subject = `${prop === undefined ? block : `\`${prop}\` on ${block}`} names ${named.path}`
+    const subject = `${prop === undefined ? block : `\`${prop}\` on ${block}`} names ${saidPath(named.path)}`
     const message = `${subject}${fileProblem(named.path, fact, named.noun)}`
     this.error("badFile", message, named.span, {
       index: named.index,
@@ -646,15 +752,30 @@ class Parse {
     })
   }
 
-  /** Each `{{ .outputs.<id>.<key> }}` in the files a block names, at its line in the file. */
+  /**
+   * Each `{{ .outputs.<id>.<key> }}` in the files a block names, at its line
+   * in the file, and each `{{ .inputs.<path> }}`, which joins the inputs its
+   * run is given (`NodeFields.inputs`) after its props'.
+   */
   private fileReads(named: NamedFile, texts: ReadonlyArray<FileText>): void {
+    const walked = this.blocks[named.index]
+    const inputs = new Map((walked?.inputs ?? []).map((input) => [input.path, input]))
     for (const { path: relative, text } of texts) {
       const inFile = {
         path: relative,
         location: namedFileLocation(this.options.file, relative),
       }
       for (const reference of templateReferences(text)) {
-        if (reference._tag !== "Output") continue
+        if (reference._tag === "Input") {
+          if (!inputs.has(reference.path))
+            inputs.set(reference.path, {
+              path: reference.path,
+              ...(named.prop !== undefined ? { prop: named.prop } : {}),
+              span: reference.span,
+              inFile: relative,
+            })
+          continue
+        }
         this.references.push({
           from: named.index,
           ...(named.prop !== undefined ? { prop: named.prop } : {}),
@@ -666,6 +787,41 @@ class Parse {
         })
       }
     }
+    if (walked !== undefined) this.blocks[named.index] = { ...walked, inputs: [...inputs.values()] }
+  }
+
+  /** A warning at each reference in a script file (`scriptReferences`), at its line in the file. */
+  private scriptFileReferences(named: NamedFile, texts: ReadonlyArray<FileText>): void {
+    for (const { path: relative, text } of texts) {
+      const reads = this.scanned.get(relative) ?? firstReads(scriptReferences(text))
+      this.scanned.set(relative, reads)
+      this.warnEach("referenceInScript", reads, (reference) =>
+        this.warn(
+          "referenceInScript",
+          referenceInScript(named.where, reference),
+          reference.span,
+          named.where,
+          named.prop,
+          undefined,
+          namedFileLocation(this.options.file, relative),
+        ),
+      )
+    }
+  }
+
+  /**
+   * Calls `warnAt` for each of one source's `reads`, in file order, and
+   * counts the others as `code` (`unbuilt`): the document lists no more
+   * than `MAX_BUILT_PER_SOURCE` of a source's warnings (`firstWarnings`),
+   * whatever the source holds.
+   */
+  private warnEach<Read>(
+    code: ConfigWarningCode,
+    { first, more }: Reads<Read>,
+    warnAt: (read: Read) => void,
+  ): void {
+    for (const read of first) warnAt(read)
+    if (more > 0) this.unbuilt.set(code, (this.unbuilt.get(code) ?? 0) + more)
   }
 
   /** Every error so far, in file order. `first` is one of them, so there is at least one. */
@@ -677,8 +833,28 @@ class Parse {
     return {
       _tag: "Invalid",
       errors: errors.sort(byPlace(this.options.file)),
-      warnings: firstWarnings([...this.warnings].sort(byPlace(this.options.file))),
+      warnings: this.listed(),
     }
+  }
+
+  /**
+   * The warnings the document lists (`firstWarnings`), in file order, each
+   * with its suggestion, searched for now (`searches`).
+   */
+  private listed(): ReadonlyArray<ConfigWarning> {
+    return firstWarnings([...this.warnings].sort(byPlace(this.options.file)), this.unbuilt).map(
+      (warning) => {
+        const suggestion = this.searches.get(warning)?.()
+        return suggestion === undefined
+          ? warning
+          : new ConfigWarning({
+              code: warning.code,
+              message: warning.message,
+              location: warning.location,
+              suggestion,
+            })
+      },
+    )
   }
 
   /** An error that refuses the runbook, or one in the block at `index`, which stops only it. */
@@ -725,23 +901,24 @@ class Parse {
     /** The block the warning is in, and its prop; neither for the front matter. */
     block: { readonly tag: string; readonly id?: string } | undefined,
     prop: string | undefined,
-    suggestion?: string,
+    /** The likely fix, or how to search for it if the document lists the warning (`searches`). */
+    suggestion?: string | (() => string | undefined),
     /** A file the runbook's blocks name, when the warning is in it. */
     file?: string,
   ): void {
-    this.warnings.push(
-      new ConfigWarning({
-        code,
-        message,
-        location: {
-          file: file ?? this.options.file,
-          span,
-          ...(block === undefined ? {} : { block }),
-          ...(prop === undefined ? {} : { prop }),
-        },
-        ...(suggestion !== undefined ? { suggestion } : {}),
-      }),
-    )
+    const warning = new ConfigWarning({
+      code,
+      message,
+      location: {
+        file: file ?? this.options.file,
+        span,
+        ...(block === undefined ? {} : { block }),
+        ...(prop === undefined ? {} : { prop }),
+      },
+      ...(typeof suggestion === "string" ? { suggestion } : {}),
+    })
+    this.warnings.push(warning)
+    if (typeof suggestion === "function") this.searches.set(warning, suggestion)
   }
 
   // -------------------------------------------------------------------------
@@ -1033,20 +1210,40 @@ class Parse {
       index,
       new Set(scripts.flatMap((s) => (s._tag === "File" ? [s.path] : []))),
     )
+    const envAt = written.get("env")?.span
+    if (envAt !== undefined) this.envAt.set(index, envAt)
     // A task whose props were refused cannot say which are its scripts, so none of its own props is read.
     const ownRead =
       block.class === "task" && block.scripts !== undefined && Result.isFailure(props) ? {} : input
-    // The inputs the block's run or request is given: from the props it doesn't only show.
-    const inputs = new Set<string>()
+    // The inputs the block's run or request is given, by path: from the props it doesn't only show.
+    const inputs = new Map<string, WrittenInput>()
     // A block may own a shared prop, as a display block its title: each prop is read once.
     const read = new Set<string>()
     for (const [prop, value] of [...Object.entries(ownRead), ...Object.entries(shared)]) {
-      if (scriptProps.has(prop) || read.has(prop)) continue
+      if (read.has(prop)) continue
       read.add(prop)
-      const shown = onlyShows(block, prop)
       const at = written.get(prop)?.span ?? (prop === childrenProp ? fence?.span : undefined)
+      if (scriptProps.has(prop)) {
+        // Each once: one place, the prop, holds them all.
+        this.warnEach(
+          "referenceInScript",
+          firstReads(typeof value === "string" ? distinctReferences(scriptReferences(value)) : []),
+          (reference) =>
+            this.warn(
+              "referenceInScript",
+              referenceInScript(where, reference),
+              at ?? span,
+              where,
+              prop,
+            ),
+        )
+        continue
+      }
+      const shown = onlyShows(block, prop)
       const reads = this.templateReads(index, prop, value, at ?? span, shown)
-      if (!shown) for (const path of reads) inputs.add(path)
+      if (!shown)
+        for (const path of reads)
+          if (!inputs.has(path)) inputs.set(path, { path, prop, span: at ?? span })
     }
 
     this.blocks[index] = {
@@ -1056,7 +1253,7 @@ class Parse {
       ...(id ? { id: id.id, idAsWritten: id.asWritten } : {}),
       props: Result.isSuccess(props) ? props.success : undefined,
       shared: decodedShared,
-      inputs: [...inputs],
+      inputs: [...inputs.values()],
       ...(showWhen !== undefined ? { showWhen } : {}),
       span,
     }
@@ -1658,6 +1855,106 @@ function blockFiles(block: AnyBlock, props: unknown): ReadonlyArray<RunbookPath>
   return [...new Set([...named, ...files])]
 }
 
+/** A reference an earlier version filled in a script, as `scriptReferences` finds it. */
+interface ScriptReference {
+  /**
+   * As a template writes it, such as `{{ .inputs.bucket }}`, or the root a
+   * template reads whole, `.inputs`: what makes two references one.
+   */
+  readonly written: string
+  /** As a message quotes it, each name in it cut (`said`). */
+  readonly shown: string
+  /** Whether it reads the values whole, so the `env` entry can only show the form of one. */
+  readonly whole: boolean
+  /**
+   * The `env` entry that passes its value: a variable, and its template.
+   * Undefined when a name in the reference is cut in `shown`, and the entry
+   * would not paste.
+   */
+  readonly entry: { readonly variable: string; readonly value: string } | undefined
+  /** Where it is in the script. */
+  readonly span: Span
+}
+
+/**
+ * Each `.inputs` and `.outputs` in `script` that starts a chain
+ * (`rootReads`), which earlier versions filled in before the script ran.
+ * One that goes on from another name belongs to another tool's template,
+ * so it is left out: `.inputs` in GitHub's `${{ github.event.inputs.env }}`,
+ * or in `{{ .Values.inputs.env }}` in a Helm chart a script writes.
+ */
+function* scriptReferences(script: string): Generator<ScriptReference> {
+  for (const read of rootReads(script)) {
+    const { span } = read
+    switch (read._tag) {
+      case "Input": {
+        const written = `{{ .inputs.${read.path} }}`
+        const shown = `{{ .inputs.${said(read.path)} }}`
+        const variable = variableFor(read.path.split(".").at(-1) ?? read.path)
+        const entry = shown === written ? { variable, value: written } : undefined
+        yield { written, shown, whole: false, entry, span }
+        break
+      }
+      case "Output": {
+        const written = `{{ .outputs.${read.blockAsWritten}.${read.key} }}`
+        const shown = `{{ .outputs.${said(read.blockAsWritten)}.${said(read.key)} }}`
+        const entry =
+          shown === written ? { variable: variableFor(read.key), value: written } : undefined
+        yield { written, shown, whole: false, entry, span }
+        break
+      }
+      case "Whole": {
+        const written = `.${read.root}`
+        const value = read.root === "inputs" ? "{{ .inputs.NAME }}" : "{{ .outputs.BLOCK.NAME }}"
+        yield { written, shown: written, whole: true, entry: { variable: "NAME", value }, span }
+        break
+      }
+    }
+  }
+}
+
+/** What a source holds that a warning is built for, and how many more it holds (`firstReads`). */
+interface Reads<Read> {
+  readonly first: ReadonlyArray<Read>
+  readonly more: number
+}
+
+/**
+ * The first `MAX_BUILT_PER_SOURCE` of `reads`, and the number of the rest,
+ * which are read and dropped: a MiB of references in one script costs the
+ * time to read it, and a hundred warnings' memory.
+ */
+function firstReads<Read>(reads: Iterable<Read>): Reads<Read> {
+  const first: Read[] = []
+  let more = 0
+  for (const read of reads) {
+    if (first.length < MAX_BUILT_PER_SOURCE) first.push(read)
+    else more += 1
+  }
+  return { first, more }
+}
+
+/** `references`, each as first written. */
+function* distinctReferences(references: Iterable<ScriptReference>): Generator<ScriptReference> {
+  const seen = new Set<string>()
+  for (const reference of references) {
+    if (seen.has(reference.written)) continue
+    seen.add(reference.written)
+    yield reference
+  }
+}
+
+/** A variable named for a value's last name, if a variable may take it. */
+const variableFor = (name: string): string => (envNameProblem(name) === undefined ? name : "VALUE")
+
+/** What a `referenceInScript` warning says: the reference, and the `env` entry to pass its value in, if it can be shown. */
+const referenceInScript = (where: Where, { shown, whole, entry }: ScriptReference): string =>
+  `${blockName({ tag: where.tag, ...(where.id === undefined ? {} : { idAsWritten: where.id }) })}'s script ${whole ? `reads \`${shown}\` in a \`{{ }}\`` : `holds \`${shown}\``}, which reaches it as that text: Runbooks fills in no \`{{ }}\` in a script. Pass ${whole ? "each value it reads" : "the value"} in \`env\`${
+    entry === undefined
+      ? ", and read its variable in the script. A name in it is too long to show the entry."
+      : `, as env={{ ${entry.variable}: "${entry.value}" }}, and read the variable ${entry.variable} in the script.`
+  }`
+
 /**
  * The last fenced code block among `node`'s children, at any depth but not
  * inside a block written in it, as today's TemplateInline takes its
@@ -1855,7 +2152,7 @@ export function fileProblem(
 ): string {
   if (fact === undefined)
     return ", which was not read. Load the runbook with loadRunbook, which reads the files its blocks name."
-  const at = (path: string) => (path === named ? ", which" : `, and ${path} in it`)
+  const at = (path: string) => (path === named ? ", which" : `, and ${saidPath(path)} in it`)
   switch (fact._tag) {
     case "Missing":
       return `${noun === undefined ? ", which doesn't exist" : `: ${noun} not found`}. The path is relative to the runbook's folder.`
@@ -1866,7 +2163,7 @@ export function fileProblem(
     case "NotAFile":
       return fact.path === named
         ? ", which is neither a file nor a folder. A block can only name a file or a folder."
-        : `, and ${fact.path} in it is neither a file nor a folder: a symbolic link, say. A folder a block names may hold only files and folders.`
+        : `, and ${saidPath(fact.path)} in it is neither a file nor a folder: a symbolic link, say. A folder a block names may hold only files and folders.`
     case "Unreadable":
       return `${at(fact.path)} can't be read. Check its permissions.`
     case "OverLimit":

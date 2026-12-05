@@ -16,7 +16,7 @@ const isLetter = (char: string | undefined) => char !== undefined && /^[a-zA-Z]$
 
 /** What a regex's `.` matches: any character but a line terminator. */
 const isAny = (char: string | undefined) =>
-  char !== undefined && char !== "\n" && char !== "\r" && char !== " " && char !== " "
+  char !== undefined && char !== "\n" && char !== "\r" && char !== "\u2028" && char !== "\u2029"
 
 /**
  * The end of the sequence that starts with the ESC at `at`, or -1 when none

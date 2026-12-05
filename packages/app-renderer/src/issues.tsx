@@ -8,10 +8,10 @@
  * (frame.tsx), and the warnings their list (runbook.tsx): those are the
  * places it goes to.
  */
-import { Effect } from "effect"
 import { AlertTriangle, CheckIcon, Copy, XCircle } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { useRef, useState } from "react"
 import type { DocumentView } from "@runbooks/core/protocol"
+import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 import { FIND_IGNORE } from "./find/matches.ts"
 import { place } from "./place.ts"
 
@@ -23,9 +23,6 @@ export const WARNINGS_CLASS = "warnings"
 
 /** The places the page shows an issue: the warnings' list, and each misconfigured frame's errors. */
 const ISSUE_PLACES = `.${WARNINGS_CLASS}, .${BLOCK_ERRORS_CLASS}`
-
-/** How long Copied! shows, as today's. */
-const COPIED_FOR_MS = 2_000
 
 /** Where the details link went last: the nth of the places, and how many there were. */
 interface Shown {
@@ -70,14 +67,9 @@ export function IssuesBar({
   /** The runbook's path, which each issue's place is relative to. */
   readonly runbook: string
 }) {
-  const [copied, setCopied] = useState(false)
+  const { result, copy: copyIssues } = useCopyToClipboard()
   const [went, setWent] = useState<Shown | undefined>(undefined)
   const last = useRef<Element | null>(null)
-  useEffect(() => {
-    if (!copied) return
-    const timer = setTimeout(() => setCopied(false), COPIED_FOR_MS)
-    return () => clearTimeout(timer)
-  }, [copied])
 
   const errors = shown.blocks.flatMap((block) =>
     block._tag === "Misconfigured"
@@ -92,17 +84,8 @@ export function IssuesBar({
   const issues = errors.length + warnings.length
   if (issues === 0) return null
 
-  const copy = () =>
-    Effect.runFork(
-      Effect.tryPromise(() =>
-        navigator.clipboard.writeText([...errors, ...warnings].join("\n")),
-      ).pipe(
-        Effect.matchEffect({
-          onSuccess: () => Effect.sync(() => setCopied(true)),
-          onFailure: (cause) => Effect.logWarning("The issues were not copied.", cause),
-        }),
-      ),
-    )
+  const copy = () => copyIssues([...errors, ...warnings].join("\n"))
+  const copied = result?._tag === "Copied"
 
   const showNext = () => {
     const places = [...window.document.querySelectorAll(ISSUE_PLACES)]
@@ -146,6 +129,9 @@ export function IssuesBar({
         {copied ? <CheckIcon aria-hidden="true" /> : <Copy aria-hidden="true" />}
         {copied ? "Copied!" : "Copy"}
       </button>
+      {result?._tag === "NotCopied" ? (
+        <span className="issues-not-copied">{`Not copied: ${result.reason}`}</span>
+      ) : null}
       <span className="issues-details">
         {cycling ? (
           <span className="issues-position">{`${went.position} of ${went.total}`}</span>

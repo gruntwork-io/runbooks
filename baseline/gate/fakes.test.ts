@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import path from "node:path"
 import {
+  caseFaultOf,
+  caseIn,
   COMPUTED,
   computedImports,
   computedIn,
@@ -18,7 +20,9 @@ import {
   proofHolds,
   proofRuns,
   realPickersOf,
+  skipsOf,
   staleLinesOf,
+  spanOf,
   SWITCHES,
   testCaseIn,
   verdictOf,
@@ -329,6 +333,77 @@ describe("the fakes gate's proofs", () => {
     expect(runs("is (dev) only?")).toBe(true)
     expect(runs("is dev only, and fails")).toBe(false)
     expect(runs("is gone")).toBe(false)
+  })
+})
+
+describe("the fakes gate's test cases", () => {
+  const CASE = 'it("holds", () => {\n  expect(1).toBe(1)\n})'
+  const found = (source: string) => caseIn(codeOf(source), "holds") !== undefined
+
+  it("finds a case by an it or test call that is code, whose title may start on the line after its parenthesis", () => {
+    expect(found(CASE)).toBe(true)
+    expect(
+      found(
+        'test(\n  "holds",\n  { tag: "@packaged" },\n  async () => {\n    expect(1).toBe(1)\n  },\n)',
+      ),
+    ).toBe(true)
+  })
+
+  it("finds no case in a title that a comment, a string or a template holds, or in a call whose name only ends in it or test", () => {
+    for (const source of [
+      `// ${CASE}`,
+      `/*\n${CASE}\n*/`,
+      `const text = \`${CASE}\``,
+      `const text = '${CASE.replaceAll('"', '\\"')}'`,
+      `submit("holds", () => {})`,
+      `latest("holds", () => {})`,
+    ])
+      expect(found(source), source).toBe(false)
+  })
+
+  it("flags a skip or a failure expected on a test or describe, and not a failing Effect, Stream or Result", () => {
+    const skipsIn = (source: string) => {
+      const code = codeOf(source)
+      const span = caseIn(code, "holds")
+      return span === undefined ? undefined : skipsOf(code, span)
+    }
+    expect(skipsIn(CASE)).toEqual([])
+    expect(
+      skipsIn(
+        `const bad = Effect.fail(1)\nconst worse = Stream.fail(2)\nconst none = Result.fail(3)\n${CASE.replace("expect(1)", "expect(Exit.fail(1))")}`,
+      ),
+    ).toEqual([])
+    for (const around of [
+      `describe.skip("a", () => {\n${CASE}\n})`,
+      `${CASE.replace("expect(1)", "it.skip(); expect(1)")}`,
+      `${CASE.replace("expect(1)", "testInfo.skip(); expect(1)")}`,
+      `${CASE.replace("expect(1)", "test.fixme(); expect(1)")}`,
+      `test.describe.skip("a", () => {\n${CASE}\n})`,
+    ])
+      expect(skipsIn(around)?.length, around).toBeGreaterThan(0)
+  })
+
+  it("says why a case can't be counted on: unreadable, no call, skipped, or asserting nothing", () => {
+    expect(caseFaultOf(CASE, "holds")).toBeUndefined()
+    expect(caseFaultOf(`const s = "unterminated\n${CASE}`, "holds")).toContain(
+      "can't be read as code",
+    )
+    expect(caseFaultOf(`it.todo("holds")`, "holds")).toContain(
+      "is no it(...) or test(...) call in code",
+    )
+    expect(caseFaultOf(`it.skip("holds", () => {\n  expect(1).toBe(1)\n})`, "holds")).toContain(
+      "is no it(...)",
+    )
+    expect(caseFaultOf(`describe.skip("a", () => {\n${CASE}\n})`, "holds")).toContain(
+      "is skipped, or marked to fail: line 1",
+    )
+    expect(caseFaultOf('it("holds", () => {\n  // expect(1).toBe(1)\n})', "holds")).toContain(
+      "asserts nothing",
+    )
+    expect(caseFaultOf('it("holds", () => {\n  const s = "expect(1)"\n})', "holds")).toContain(
+      "asserts nothing",
+    )
+    expect(spanOf(codeOf(CASE), caseIn(codeOf(CASE), "holds")).text).toContain("expect(1)")
   })
 })
 

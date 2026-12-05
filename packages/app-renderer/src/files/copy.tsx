@@ -1,23 +1,39 @@
 /** A Files panel button that copies a path, and says whether it did, and a folder shown with one. */
-import { Copy, Folder } from "lucide-react"
-import { useState } from "react"
+import { CheckIcon, Copy, Folder } from "lucide-react"
+import { useCopyToClipboard } from "@runbooks/ui/clipboard"
 
+/** How long the check mark shows, as today's Files panel (LocalPathRow.tsx, CollapsibleFileHeader.tsx). */
+const COPIED_FOR = { copiedForMs: 1500 }
+
+/**
+ * As today's: a copy shows a green check mark for a moment, said to a
+ * screen reader too. Where today's says nothing when the clipboard refuses,
+ * this says why beside it, until the next copy.
+ */
 export function CopyButton({ text, label }: { readonly text: string; readonly label: string }) {
-  const [copied, setCopied] = useState<"Copied" | "Not copied" | undefined>(undefined)
-  const copy = () => {
-    navigator.clipboard.writeText(text).then(
-      () => setCopied("Copied"),
-      () => setCopied("Not copied"),
-    )
-  }
+  const { result, copy } = useCopyToClipboard(COPIED_FOR)
   return (
     <>
-      <button type="button" className="files-copy" title={label} aria-label={label} onClick={copy}>
-        <Copy aria-hidden />
+      <button
+        type="button"
+        className="files-copy"
+        title={label}
+        aria-label={label}
+        onClick={() => copy(text)}
+      >
+        {result?._tag === "Copied" ? (
+          <CheckIcon aria-hidden data-copied="" />
+        ) : (
+          <Copy aria-hidden />
+        )}
       </button>
-      {copied === undefined ? null : (
-        <span className="files-copied" role="status">
-          {copied}
+      {result === undefined ? null : result._tag === "Copied" ? (
+        <span className="sr-only" role="status">
+          Copied
+        </span>
+      ) : (
+        <span className="files-not-copied" role="status">
+          {`Not copied: ${result.reason}`}
         </span>
       )}
     </>
