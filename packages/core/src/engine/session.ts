@@ -226,6 +226,7 @@ import {
   sectionsOf,
   outputsOf,
   restoreValues,
+  resumeValues,
   savedValuesOf,
   unreviewedOf,
   valuesOf,
@@ -2698,7 +2699,7 @@ export const makeSession = Effect.fnUntraced(function* (options: {
     const record = recordAt(slot.index)
     const { form } = record
     const values = resume?.values.get(slot.id)
-    if (values !== undefined && form !== undefined) form.now = restoreValues(form.now, values)
+    if (values !== undefined && form !== undefined) form.now = resumeValues(form.now, values)
     const saved = resume?.runs.get(slot.id)
     if (saved === undefined) continue
     // A resumed session saved the form as it was, not as it was submitted, so that is what its latest Submit took.

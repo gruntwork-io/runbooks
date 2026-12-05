@@ -788,13 +788,24 @@ function partRefusal(
 }
 
 /**
+ * Whether nobody has edited the field: it holds the value it started with
+ * (`startOf`), compared by content, and none of its template's parts has a
+ * value entered. A person who sets a field back to its default has left it
+ * unedited, as today's app counts it.
+ */
+const isUnedited = (entry: Entry): boolean =>
+  entry.entered.size === 0 && sameValue(revealed(entry), startOf(entry.field))
+
+/**
  * The values a person or agent may change, by field name, as a saved
- * session keeps them: null for a field left empty; and the values entered
- * in place of parts, by field and part. A locked or hidden field holds the
- * runbook's own, so it is not kept.
+ * session keeps them: null for a field left empty; the values entered in
+ * place of parts, by field and part; and the names of the fields no one has
+ * edited (`isUnedited`). A locked or hidden field holds the runbook's own,
+ * so it is not kept.
  */
 export function savedValuesOf(form: Form): SavedValues {
   const kept = form.filter(({ field }) => !field.locked && !field.hidden)
+  const unedited = kept.filter(isUnedited).map(({ field }) => field.name)
   const parts = kept.flatMap(({ field, entered }) =>
     entered.size === 0
       ? []
@@ -808,6 +819,7 @@ export function savedValuesOf(form: Form): SavedValues {
   return {
     values: Object.fromEntries(kept.map((entry) => [entry.field.name, revealed(entry) ?? null])),
     ...(parts.length === 0 ? {} : { parts: Object.fromEntries(parts) }),
+    ...(unedited.length === 0 ? {} : { unedited }),
   }
 }
 
@@ -843,6 +855,22 @@ export const restoreValues = (form: Form, saved: SavedValues): Form =>
     )
     return { ...restored, entered }
   })
+
+/**
+ * The form of a resumed session: `restoreValues`, except that a field no one
+ * had edited when the values were saved (`SavedValues.unedited`) starts from
+ * the runbook's default now, as the form was made, not the one it had then.
+ * A reload keeps the values it holds as they are (`restoreValues`).
+ */
+export const resumeValues = (form: Form, saved: SavedValues): Form => {
+  const unedited = new Set(saved.unedited)
+  return restoreValues(form, {
+    ...saved,
+    values: Object.fromEntries(
+      Object.entries(saved.values).filter(([name]) => !unedited.has(name)),
+    ),
+  })
+}
 
 function reviewedAfter(entry: Entry, origin: Origin, changed: boolean): boolean {
   switch (origin) {

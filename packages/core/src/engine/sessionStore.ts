@@ -125,6 +125,14 @@ export const SavedValues = Schema.Struct({
   parts: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
   ),
+  /**
+   * The fields, by name, that nobody had edited when this was saved: each
+   * held the default it started with, and no value entered in place of a
+   * part of its template. A resumed session starts them from the runbook's
+   * default now, whatever it was then (`resumeValues`); a reload keeps every
+   * value as it is (`restoreValues`). Absent when none was.
+   */
+  unedited: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 export type SavedValues = typeof SavedValues.Type
 

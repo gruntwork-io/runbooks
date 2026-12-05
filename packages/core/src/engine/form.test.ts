@@ -15,6 +15,7 @@ import {
   isReadable,
   makeForm,
   restoreValues,
+  resumeValues,
   savedValuesOf,
   sectionsOf,
   unreviewedOf,
@@ -1283,7 +1284,8 @@ describe("a field's template in parts", () => {
     const third = "x".repeat(Math.floor(LIMITS.maxValuesChars / 3) - 100)
     const one = enterParts(form, { bucket: [{ key: "inputs.Project", value: third }] })
     const two = enterParts(one.form, { bucket: [{ key: "inputs.Region", value: third }] })
-    const three = enter(two.form, { Project: third }, "agent", NONE)
+    // Each field is edited by now, so the saved values name none as unedited, which they would count.
+    const three = enter(two.form, { Project: third, Region: "ab" }, "agent", NONE)
     expect([one.rejected, two.rejected, three.rejected]).toEqual([{}, {}, {}])
     expect(savedChars(three.form)).toBeLessThanOrEqual(LIMITS.maxValuesChars)
     const room = LIMITS.maxValuesChars - savedChars(three.form)
@@ -1718,6 +1720,8 @@ describe("a field's template in parts", () => {
     expect(saved).toEqual({
       values: { Project: "acme", Region: "us", bucket: spec.fields[2]!.default! },
       parts: { bucket: { "inputs.Region": "eu" } },
+      // A field with a value entered in place of a part of its template is edited.
+      unedited: ["Project", "Region"],
     })
     expect(given(restoreValues(formOf(spec), saved))).toMatchObject({ bucket: "acme-eu-state" })
     const other = toyFormSpec([
@@ -1780,6 +1784,140 @@ describe("a field's template in parts", () => {
       },
       { value: [text("{{ .Env | lower }}-b")] },
     ])
+  })
+})
+
+describe("a form's fields nobody edited", () => {
+  const spec = (defaults: { readonly region: string; readonly tags: ReadonlyArray<string> }) =>
+    toyFormSpec([
+      field("region", { default: defaults.region }),
+      field("count", { type: "int", default: 3 }),
+      field("debug", { type: "bool" }),
+      field("tags", { type: "list", default: [...defaults.tags] }),
+      field("pair", {
+        type: "list",
+        items: { _tag: "Tuple", schema: { "0": "string", "1": "bool" } },
+      }),
+      field("note"),
+      field("token", { sensitive: true, default: "old-token" }),
+      field("fixed", { locked: true, default: "x" }),
+    ])
+  const OLD = spec({ region: "us-west-2", tags: ["web"] })
+  const NEW = spec({ region: "us-east-1", tags: ["web", "cache"] })
+
+  it("are named in what a session saves, each holding what its field started with", () => {
+    const form = formOf(OLD)
+    expect(savedValuesOf(form).unedited).toEqual([
+      "region",
+      "count",
+      "debug",
+      "tags",
+      "pair",
+      "note",
+      "token",
+    ])
+    const edited = enter(
+      form,
+      { region: "eu", count: 4, debug: true, tags: [], pair: ["a", true], note: "n", token: "t" },
+      "person",
+      NONE,
+    ).form
+    expect(savedValuesOf(edited)).not.toHaveProperty("unedited")
+  })
+
+  it("count a field set back to what it started with as unedited, and one cleared as edited", () => {
+    const form = formOf(OLD)
+    const typed = enter(form, { region: "eu", count: 4, tags: ["db"] }, "person", NONE).form
+    const back = enter(typed, { region: "us-west-2", count: 3 }, "person", NONE).form
+    expect(savedValuesOf(back).unedited).toEqual([
+      "region",
+      "count",
+      "debug",
+      "pair",
+      "note",
+      "token",
+    ])
+    const cleared = enter(form, { region: "", note: "" }, "person", NONE).form
+    expect(savedValuesOf(cleared).unedited).toEqual(["count", "debug", "tags", "pair", "token"])
+  })
+
+  it("start from the default the runbook gives now when the session is resumed, and keep each one that was edited", () => {
+    const edited = enter(
+      formOf(OLD),
+      { count: 5, tags: ["db"], token: "mine" },
+      "person",
+      NONE,
+    ).form
+    const resumed = resumeValues(formOf(NEW), savedValuesOf(edited))
+    expect(given(resumed)).toMatchObject({
+      region: "us-east-1",
+      count: 5,
+      tags: ["db"],
+      token: "mine",
+    })
+    // A secret edited stays one.
+    expect(viewOf(resumed, "token")?.value).toEqual({ _tag: "Hidden" })
+    // The one nobody edited, a secret too, is the runbook's now.
+    const untouched = resumeValues(
+      formOf(spec({ region: "r", tags: [] })),
+      savedValuesOf(formOf(OLD)),
+    )
+    expect(given(untouched)).toMatchObject({ region: "r", tags: [], token: "old-token" })
+    const newToken = toyFormSpec([field("token", { sensitive: true, default: "new-token" })])
+    expect(
+      given(
+        resumeValues(
+          formOf(newToken),
+          savedValuesOf(
+            formOf(toyFormSpec([field("token", { sensitive: true, default: "old-token" })])),
+          ),
+        ),
+      ),
+    ).toEqual({ token: "new-token" })
+  })
+
+  it("take a linked default as the runbook writes it now, and keep one whose value or part was edited", () => {
+    const linked = (link: string) =>
+      toyFormSpec([
+        field("Project", { default: "acme" }),
+        field("bucket", { default: `{{ .Project }}-${link}` }),
+        field("replica", { default: `{{ .Project }}-${link}` }),
+      ])
+    const typed = enter(formOf(linked("state")), { replica: "mine" }, "person", NONE).form
+    const entered = enter(typed, {}, "person", NONE, {
+      bucket: [{ key: "inputs.Project", value: "web" }],
+    }).form
+    const saved = savedValuesOf(entered)
+    // `bucket` has a value entered in place of a part of it; `replica` was typed over.
+    expect(saved.unedited).toEqual(["Project"])
+    const resumed = resumeValues(formOf(linked("lock")), saved)
+    // The edited ones stay as they were saved, the old link and its part's value included.
+    expect(given(resumed)).toMatchObject({ bucket: "web-state", replica: "mine" })
+    const plain = resumeValues(formOf(linked("lock")), savedValuesOf(formOf(linked("state"))))
+    expect(given(plain)).toMatchObject({ bucket: "acme-lock", replica: "acme-lock" })
+  })
+
+  it("leave a locked field the runbook's, a field the runbook no longer has dropped, and one it adds at its default", () => {
+    const resumed = resumeValues(
+      formOf(toyFormSpec([field("region", { default: "r" }), field("added", { default: "a" })])),
+      savedValuesOf(formOf(OLD)),
+    )
+    expect(given(resumed)).toEqual({ region: "r", added: "a" })
+    expect(savedValuesOf(formOf(OLD)).values).not.toHaveProperty("fixed")
+  })
+
+  it("keep what a form holds when it is restored in place, as a reload does", () => {
+    // `restoreValues` puts every value back as it is, whether or not it was edited.
+    const restored = restoreValues(formOf(NEW), savedValuesOf(formOf(OLD)))
+    expect(given(restored)).toMatchObject({ region: "us-west-2", tags: ["web"] })
+  })
+
+  it("name no field a session saved before the names were kept, so every value comes back as saved", () => {
+    const { unedited: _names, ...before } = savedValuesOf(formOf(OLD))
+    expect(given(resumeValues(formOf(NEW), before))).toMatchObject({
+      region: "us-west-2",
+      tags: ["web"],
+    })
   })
 })
 

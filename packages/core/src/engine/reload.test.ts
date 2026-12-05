@@ -387,6 +387,44 @@ describe("a form's first Submit, across a reload", () => {
     ))
 })
 
+describe("a form's values, across a reload", () => {
+  const withDefaults = (region: string, zone: string, ...more: ReadonlyArray<string>) =>
+    [
+      '<Form id="form">',
+      "```yaml",
+      "- name: region",
+      "  type: string",
+      `  default: ${region}`,
+      "- name: zone",
+      "  type: string",
+      `  default: ${zone}`,
+      ...more.flatMap((name) => [`- name: ${name}`, "  type: string"]),
+      "```",
+      "</Form>",
+    ].join("\n")
+
+  // A resumed session starts a field nobody edited from the runbook's default now; a reload
+  // keeps the values the form holds, as watch mode's page says.
+  it("keeps each field's value when the form changes, a field nobody edited and its new default included", () =>
+    withEngine(
+      withDefaults("us-west-2", "z1"),
+      Effect.gen(function* () {
+        const rb = yield* opened
+        yield* rb.trust
+        yield* rb.set("form", { zone: "mine" })
+        yield* rb.save(withDefaults("us-east-1", "z2", "extra"))
+        const values = Object.fromEntries(
+          ((yield* rb.form("form")).fields ?? []).map((field) => [field.name, field.value]),
+        )
+        expect(values).toMatchObject({
+          region: { _tag: "Shown", value: "us-west-2" },
+          zone: { _tag: "Shown", value: "mine" },
+        })
+        expect(Object.keys(values)).toEqual(["region", "zone", "extra"])
+      }),
+    ))
+})
+
 describe("a credential block's read of a form's latest Submit, across a reload", () => {
   it("keeps it while the form is as it was, so an edit not submitted starts nothing over, and drops it once the form changed", () => {
     const providers = providersOf({ cloud: finds })
